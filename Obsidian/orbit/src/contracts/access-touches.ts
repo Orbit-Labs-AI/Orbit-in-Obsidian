@@ -10,7 +10,7 @@ export type Touch =
   | { readonly does: "look-after" };
 export type Deed = Touch["does"];
 
-/** Which places an operation changes, worked out from its input alone and at once. Whoever declares the operation gives it; then access answers for its button, its call, the command line and an agent alike, and nobody asks for a role. */
-export interface Touches<I = any> { readonly of: Operation<I, any, any>; readonly places: (input: I) => readonly Touch[] }
+/** Which places an operation changes, worked out from its input and the folder where a note lives. Whoever declares the operation gives it; then access answers for its button, its call, the command line and an agent alike, and nobody asks for a role. */
+export interface Touches<I = any> { readonly of: Operation<I, any, any>; readonly places: (input: I, folderOf: (path: string) => string) => readonly Touch[] }
 export const touches = point<Touches>({ id: "access.touches", feature: "access.check", name: { zh: "操作会改动哪些文件", en: "Which files an operation changes" } });
-export const touching = <I>(of: Operation<I, any, any>, places: (input: I) => readonly Touch[]) => give(touches, { id: of.id, feature: of.feature, data: { of, places } });
+export const touching = <I>(of: Operation<I, any, any>, places: Touches<I>["places"]) => give(touches, { id: of.id, feature: of.feature, data: { of, places } });

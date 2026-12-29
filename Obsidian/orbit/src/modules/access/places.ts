@@ -2,17 +2,19 @@ import {
   enforceRules, localRights, placeRules, places, refusals, touches, type About, type AccessReads, type Place, type PlaceMay, type PlaceRule, type Touch, type Why,
 } from "../../contracts/access.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads } from "../../contracts/identity.ts";
+import { identityChanged, identityReads, known } from "../../contracts/identity.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
-import type { Asked, By, Context, Item, May, Point, Stamp } from "../../kernel/index.ts";
-import { authorOf, nameAuthor } from "../../shared/author.ts";
+import type { Asked, By, Context, Files, Item, May, Point, Stamp } from "../../kernel/index.ts";
+import { authorOf, isOpaqueId, nameAuthor } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
-import { folderKey } from "../../shared/home.ts";
+import { cleaned, folderKey } from "../../shared/home.ts";
 import { Judge, type Facts, type Word, type Writer } from "./judge.ts";
 
 export interface Located { readonly row: Place; readonly path: string }
 export interface Places {
   readonly reads: AccessReads;
+  readonly nameOf: Facts["nameOf"];
+  contacts(): ReadonlyMap<string, string>;
   /** Where something is that is named by its path or by its lasting key. */
   placed(path: string): string | "not-ready" | "outside";
   /** Whether the others may learn that there is such a place. Unknown, it goes into no shared record. */
@@ -33,7 +35,12 @@ const yes: PlaceMay = { yes: true };
 const no = (code: "not-ready" | "outside"): PlaceMay & Why => ({ yes: false, code, says: refusals[code], ask: [], from: null });
 export const isSet = (row: Place) => row.locked || !!(row.agents || row.edits || row.priority || row.duty || row.owners.length || row.editors.length);
 
-export function placesOf(context: Context): Places {
+export function placesOf(context: Context, vault: Files | undefined): Places {
+  const folderOf = (path: string) => {
+    const at = cleaned(path);
+    const file = at && vault?.get(at);
+    return file && !file.folder ? file.path.slice(0, Math.max(0, file.path.lastIndexOf("/"))) : at;
+  };
   const isTeam = context.workspace.kind === "team", who = identities(context.workspace.kind, context.me, context.device);
   const watching = new Set<() => void>();
   let isStale = true, newest: Stamp | undefined, located: readonly Located[] | null = null, judge: Judge | null = null;
@@ -68,9 +75,13 @@ export function placesOf(context: Context): Places {
   let others: readonly Item<unknown, PlaceRule>[] = [];
   context.defer(context.items(placeRules, items => { others = items; changed(); }));
   context.defer(context.rights(() => { changed(); now(); }));
+  context.defer(context.live(places, {}, changed));
+  if (isTeam) context.defer(context.settings([enforceRules], changed));
 
   const said = new Map<string, NonNullable<typeof touches.data>>();
+  let hasDirectory = false;
   context.modules(parts => {
+    hasDirectory = parts.some(({ of }) => of.collections?.includes(known));
     for (const { of } of parts) for (const gift of of.gives ?? []) if (gift.to === touches && "data" in gift) {
       const one = gift.data as NonNullable<typeof touches.data>;
       if (Object.values(of.operations ?? {}).includes(one.of)) said.set(one.of.id, one);
@@ -151,6 +162,21 @@ export function placesOf(context: Context): Places {
 
   now();
   return {
+    nameOf: facts.nameOf,
+    contacts() {
+      const found = new Map<string, string>();
+      if (!isTeam) return found;
+      const ids = new Set([context.me, ...facts.maintainers()]);
+      if (hasDirectory) for (const row of context.all(known)) if (row.whose && !row.gone && row.answer === "yes") ids.add(row.whose);
+      for (const { row } of all() ?? []) for (const id of [...row.owners, ...row.editors]) ids.add(id);
+      const source = identity();
+      for (const id of ids) {
+        const line = source?.byline({ by: { person: id }, device: null });
+        if (line && line.person === id && line.sure === "known" && !isOpaqueId(line.name, [id])) found.set(id, line.name);
+        else if (id === context.me) found.set(id, context.say({ zh: "我", en: "Me" }));
+      }
+      return found;
+    },
     all, placed, scope, waits: row => wordOf({ row, path: row.path }).waits, enforced: () => facts.enforced,
     at: (path, isFolder) => { const key = folderKey(path); return all()?.filter(one => !one.row.note === isFolder && folderKey(one.path) === key) ?? null; },
     sets(path, isFolder, by) {
@@ -161,7 +187,7 @@ export function placesOf(context: Context): Places {
     asked({ operation, input, by }) {
       now();
       const one = input === undefined ? undefined : said.get(operation.id);
-      for (const touch of one?.places(input) ?? []) {
+      for (const touch of one?.places(input, folderOf) ?? []) {
         const answer = may(touch, by);
         if (!answer.yes) return answer;
       }
