@@ -1,21 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { App, TAbstractFile } from "obsidian";
-import { listHost, revealFile, scopePane, settingMemberFolders, settingNewestFirst, splitHost, togglePane, updatePane, type ListHost, type PaneId } from "../../../src/contracts/split.ts";
-import { files, offer, Orbit } from "../../../src/kernel/index.ts";
+import { members, type Member, type Members } from "../../../src/contracts/identity.ts";
+import { createInPane, listHost, listPanes, revealFile, scopePane, settingMemberFolders, settingNewestFirst, splitHost, togglePane, toggleUnified, updatePane, type ListHost, type PaneId } from "../../../src/contracts/split.ts";
+import { contract, files, give, implement, offer, Orbit } from "../../../src/kernel/index.ts";
 import { newestFirst } from "../../../src/modules/split/newest.ts";
 import { discoverMemberFolders, memberLoginFromFolderName } from "../../../src/modules/split/find.ts";
 import { reorderPaneIds } from "../../../src/modules/split/view.ts";
-import { iconicPart } from "../../../src/platform/services/explorer-icons.ts";
 import { openPanes, type OpenPane } from "../../../src/platform/services/explorer-parts.ts";
-import { oneActiveMark, patchCoreReveal } from "../../../src/platform/services/explorer-reveal.ts";
+import { patchCoreReveal } from "../../../src/platform/services/explorer-reveal.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { makeHost, memoryFiles, splitMod } from "./kit.ts";
+import { makeHost, memoryFiles, openSplit, splitMod } from "./kit.ts";
 
-describe("split finding, newest-first order, Iconic icons, one active mark, and pane manager reorder", {
-  tags: ["split.reveal-in-pane", "split.member-folders", "split.iconic-icons", "split.hidden-extensions-and-sort", "split.manage-panes"],
-}, () => {
-  it("sorts date-prefixed files and folders newest first and returns the same array when already ordered", () => {
+describe("split finding, newest-first order, Iconic icons, one active mark, and pane manager reorder", () => {
+  it("sorts date-prefixed files and folders newest first and returns the same array when already ordered", { tags: ["split.hidden-extensions-and-sort"] }, () => {
     const rows = [
       { path: "2026-12-27-dir", name: "2026-12-27-dir", folder: true },
       { path: "2026-12-29-dir", name: "2026-12-29-dir", folder: true },
@@ -32,28 +31,28 @@ describe("split finding, newest-first order, Iconic icons, one active mark, and 
     assert.equal(newestFirst(sorted), sorted);
   });
 
-  it("reveals a file in a folded, differently scoped pane and uncovers collapsed Agent logs", async t => {
+  it("reveals a file in a folded, differently scoped pane and uncovers collapsed Agent logs", { tags: ["split.reveal-in-pane"] }, async t => {
     const world = new World(910);
     const device = new Device(world, [splitMod], "alice");
     const { service } = memoryFiles({
       "Notes/plan.md": "# Plan",
       "Logs/2026-12-29.md": "---\ntypes: [log]\n---\n# Log",
     }, ["Notes", "Logs"]);
-    const selected: { pane: string; paths: readonly string[] }[] = [];
-    const routes: ((path: string) => Promise<boolean>)[] = [];
-    const listSvc: ListHost = {
-      watchReveal(route) { routes.push(route); return () => {}; },
-      select(pane, paths) { selected.push({ pane, paths }); },
-      unfold() {},
-    };
+    const file = { path: "Logs/2026-12-29.md" } as TAbstractFile;
+    const selected: string[] = [];
+    const onScreen = openPanes();
+    const leave = onScreen.join({ id: "upper", view: { tree: {}, fileItems: { [file.path]: { file } } },
+      reveal: (item: TAbstractFile) => selected.push(item.path) } as unknown as OpenPane);
+    t.after(leave);
     let explorerShown = 0;
     const host = makeHost({
       showExplorer: async () => { explorerShown += 1; return true; },
       noteMeta: path => path === "Logs/2026-12-29.md" ? { frontmatter: { types: ["log"] }, tags: ["#orbit/log"] } : null,
     });
-    const orbit = await world.finish(Orbit.open(device.host(), [splitMod], {
+    const ui = { stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal) } as Screens;
+    const orbit: Orbit = await world.finish(Orbit.open(device.host(), [splitMod], {
       ...device.setup(),
-      services: [offer(files, service), offer(splitHost, host), offer(listHost, listSvc)],
+      services: [offer(files, service), offer(splitHost, host), offer(listHost, onScreen.host), offer(screens, ui)],
     }));
     t.after(async () => { await world.finish(orbit.close()); });
     await world.finish(orbit.part("split").start());
@@ -61,10 +60,15 @@ describe("split finding, newest-first order, Iconic icons, one active mark, and 
     await world.finish(orbit.me.call(scopePane, { pane: "upper", folder: "Notes" }));
     await world.finish(orbit.me.call(togglePane, { pane: "upper", collapsed: true }));
 
-    const res = (await world.finish(orbit.me.call(revealFile, { path: "Logs/2026-12-29.md" }))).out;
-    assert.deepEqual(res, { pane: "upper", why: null });
+    const reveal = () => onScreen.reveal(file, () => selected.push("native"));
+    await world.finish(reveal());
     assert.equal(explorerShown, 1);
-    assert.deepEqual(selected, [{ pane: "upper", paths: ["Logs/2026-12-29.md"] }]);
+    assert.deepEqual(selected, [file.path]);
+    const upper = (await world.finish(orbit.me.call(listPanes, {}))).out.panes.find(row => row.pane.id === "upper");
+    assert.deepEqual([upper?.collapsed, upper?.activeScope], [false, "Logs"]);
+    await world.finish(orbit.me.call(toggleUnified, { unified: true }));
+    await world.finish(reveal());
+    assert.deepEqual(selected, [file.path, "native"]);
 
     const missing = (await world.finish(orbit.me.call(revealFile, { path: "No/such.md" }))).out;
     assert.deepEqual(missing, { pane: null, why: "missing" });
@@ -104,7 +108,40 @@ describe("split finding, newest-first order, Iconic icons, one active mark, and 
     ]);
   });
 
-  it("keeps active mark only on the owning pane, routes core reveal, and syncs Iconic icons across panes", async () => {
+  it("uses the signed-in member's assigned folder when native lists open late and when a note has no other destination", { tags: ["split.member-folders", "split.new-item-routing"] }, async t => {
+    const mine = "Crew/Authors/A", other = "Crew/Authors/B";
+    let assigned = mine;
+    const people: Member[] = ["alice", "bob"].map(key => ({
+      key, name: key, also: [], ids: [key], hue: 1, me: key === "alice", left: false, stands: "confirmed",
+    }));
+    const roster: Members = {
+      list: () => people, groups: () => [], of: id => people.find(one => one.key === id) ?? null,
+      folder: (id, which) => which !== "own" ? null : id === "alice" ? assigned : other,
+    };
+    const of = contract({ id: "directory", points: [members], gives: [give(members, { id: "directory.members", feature: members.feature, data: {} })] });
+    const lists = openPanes();
+    const { world, orbit, mem } = await openSplit({
+      workspace: { kind: "team", name: "Crew" }, privacy: "guarded", confirmedFolder: "",
+      files: { "Books/a.md": "", [mine + "/a.md"]: "", [other + "/b.md"]: "" },
+      lists: lists.host, more: [{ of, load: async () => ({ default: implement(of, () => ({ gives: { "directory.members": roster } })) }) }],
+    });
+    t.after(async () => { await world.finish(orbit.close()); });
+    await world.finish(orbit.part("directory").start());
+    await world.finish(orbit.still());
+    const folded = new Map<string, boolean>();
+    const fileItems = Object.fromEntries([mine, other, "Crew", "Crew/Authors"].map(path => [path, { setCollapsed(value: boolean) { folded.set(path, value); } }]));
+    const leave = lists.join({ id: "middle", view: { fileItems } } as unknown as OpenPane);
+    t.after(leave);
+    await world.finish(orbit.still());
+    assert.deepEqual([folded.get(mine), folded.get(other), folded.get("Crew"), folded.get("Crew/Authors")], [false, true, false, false]);
+    await world.finish(orbit.me.call(createInPane, { kind: "note", name: "Welcome" }));
+    assert.ok(mem.map.has(mine + "/Welcome.md"));
+    assigned = "Books";
+    await world.finish(orbit.me.call(createInPane, { kind: "note", name: "Next" }));
+    assert.ok(mem.map.has("Books/Next.md"));
+  });
+
+  it("keeps active mark only on the owning pane, routes core reveal, and syncs Iconic icons across panes", { tags: ["split.iconic-icons", "split.reveal-in-pane"] }, async () => {
     const fileA = { path: "Notes/a.md" } as TAbstractFile;
     const fileB = { path: "Agent/b.md" } as TAbstractFile;
     const opened: { pane: string; path: string | null }[] = [];
@@ -133,8 +170,8 @@ describe("split finding, newest-first order, Iconic icons, one active mark, and 
     const makeRow = () => ({ classList: { contains: (c: string) => c === "tree-item" } }) as unknown as HTMLElement;
     const makePane = (id: PaneId, owns: TAbstractFile): OpenPane => ({
       id,
-      head: {} as HTMLElement,
-      body: {} as HTMLElement,
+      head: new EventTarget() as HTMLElement,
+      body: Object.assign(new EventTarget(), { ownerDocument: { defaultView: null } }) as unknown as HTMLElement,
       hears: {},
       scope: () => null,
       lists: f => f.path === owns.path,
@@ -148,16 +185,13 @@ describe("split finding, newest-first order, Iconic icons, one active mark, and 
     const onScreen = openPanes(app);
     const paneA = makePane("middle", fileA);
     const paneB = makePane("agent", fileB);
-    const stopA = oneActiveMark(app)(paneA);
-    const stopB = oneActiveMark(app)(paneB);
+    const stopA = onScreen.join(paneA);
+    const stopB = onScreen.join(paneB);
     assert.deepEqual(opened, [{ pane: "middle", path: "Notes/a.md" }, { pane: "agent", path: null }]);
     opened.length = 0;
     paneA.view.onFileOpen?.(fileB);
     paneB.view.onFileOpen?.(fileB);
     assert.deepEqual(opened, [{ pane: "middle", path: null }, { pane: "agent", path: "Agent/b.md" }]);
-    stopA();
-    stopB();
-
     const routed: string[] = [];
     const stopRoute = onScreen.host.watchReveal(async p => { routed.push(p); return true; });
     const stopCore = patchCoreReveal(app, onScreen);
@@ -168,19 +202,21 @@ describe("split finding, newest-first order, Iconic icons, one active mark, and 
     stopRoute();
     stopCore();
 
-    const part = iconicPart(app);
-    const end1 = part(paneA);
-    const end2 = part(paneB);
-    assert.equal(paints.length, 2);
+    assert.deepEqual(paints, [{ unloading: false, count: 1 }, { unloading: false, count: 1 }]);
     manager.refreshIcons(false);
     assert.equal(paints.length, 4);
     await plugins.disablePlugin("iconic");
     assert.equal(paints.at(-1)?.unloading, true);
-    end1();
-    end2();
+    await plugins.enablePlugin("iconic");
+    assert.deepEqual(paints.slice(-2), [{ unloading: false, count: 1 }, { unloading: false, count: 1 }]);
+    stopA();
+    stopB();
+    const count = paints.length;
+    manager.refreshIcons(false);
+    assert.equal(paints.length, count);
   });
 
-  it("reorders pane ids by drop spot without arrow buttons", () => {
+  it("reorders pane ids by drop spot without arrow buttons", { tags: ["split.manage-panes"] }, () => {
     assert.deepEqual(reorderPaneIds(["upper", "middle", "agent"], "agent", { at: "between", after: null, before: "upper" }), ["agent", "upper", "middle"]);
     assert.deepEqual(reorderPaneIds(["upper", "middle", "agent"], "upper", { at: "between", after: "middle", before: "agent" }), ["middle", "upper", "agent"]);
     assert.equal(reorderPaneIds(["upper", "middle", "agent"], "upper", { at: "onto", id: "middle" }), null);

@@ -19,7 +19,7 @@ const read = (screen: Screen, box: string, index: number) => screen.run((box: st
 
 /** Every name of an action that can be read now, beside it or on a slip, and the words of the page that lie below one beside it. */
 export const names = (screen: Screen, box: string) => screen.run((box: string) => {
-  const shown = [...document.querySelectorAll<HTMLElement>(box + " .orbit-unfolding-action-words")].filter(words => { const { visibility, clipPath } = getComputedStyle(words), group = words.closest(".orbit-toolbar-group"); return visibility === "visible" && ![clipPath, group ? getComputedStyle(group).clipPath : ""].some(cut => cut.includes("100%")); });
+  const shown = [...document.querySelectorAll<HTMLElement>(box + " .orbit-unfolding-action-words")].filter(words => { const { visibility, clipPath } = getComputedStyle(words), group = words.closest(".orbit-toolbar-group"); return !words.hasAttribute("data-unseen") && visibility === "visible" && ![clipPath, group ? getComputedStyle(group).clipPath : ""].some(cut => cut.includes("100%")); });
   const text = document.createTreeWalker(document.querySelector(box)!, NodeFilter.SHOW_TEXT), over: string[] = [];
   for (let node = text.nextNode(); node; node = text.nextNode()) {
     const range = document.createRange();

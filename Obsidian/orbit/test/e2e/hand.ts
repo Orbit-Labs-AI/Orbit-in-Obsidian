@@ -168,9 +168,23 @@ export class Hand {
 
   async picture(name: string) {
     if (!this.#shots) return;
+    await this.#rests();
     const file = `${this.#shots}${name}.png`;
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, Buffer.from((await this.#send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  }
+  /** Two frames in which nothing finite still moves, so that the picture shows what stays. */
+  async #rests() {
+    await this.run(() => new Promise<void>(done => {
+      let calm = 0;
+      const end = performance.now() + 1000;
+      const tick = () => {
+        calm = document.getAnimations().some(one => one.playState === "running" && one.effect?.getComputedTiming().iterations !== Infinity) ? 0 : calm + 1;
+        if (calm >= 2 || performance.now() >= end) done();
+        else requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    }));
   }
 }
 

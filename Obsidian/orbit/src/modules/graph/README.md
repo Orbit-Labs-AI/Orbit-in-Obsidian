@@ -6,6 +6,8 @@ Gives every view and agent one reading of task relations, readiness, deciding ch
 
 ## What it does
 
+- `graph.old` reads Team and Personal canvas files. The last move of each card wins across devices. The original files stay in place.
+
 - `graph.map` and `graph.open` show the way to one goal at a time on the board, from what can be done now at the left to the goal at the right, with a goal switcher ordered due-first, parent drill-down with a way back, per-device saved goal/trail/selection under `entries.place`, a side or bottom explanation of the chosen task (waits, roots, direct/frees/affects counts, separate parent vs. subtask dependents, goal and parent dates, contradictions with settling actions), keyboard walking, and narrow-width switching to `stepRows`.
 - `graph.explain` answers for one task whether it is ready, in which steps it stands, what it waits for and where that begins, what waits for it directly (`dependents`), what becomes free at once (`frees`), how many open tasks it affects in the end (`affects`), to which goals it leads, whether it lies on a deciding chain, and its faults.
 - `graph.list-next` lists the tasks in column Now (in progress, awaiting acceptance and ready, without open subtasks or waits), ordered by urgency, deciding chain, unlocked count and progress, with reasons and unlocked counts. Only a person accepts tasks awaiting acceptance.

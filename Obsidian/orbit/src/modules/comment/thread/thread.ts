@@ -4,8 +4,8 @@ import {
 } from "../../../contracts/comment.ts";
 import type { Key, Stamp } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, counted, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
-  type Child, type Line, type Live, type Words,
+  ActionRow, AlertBar, counted, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, Toolbar, UnfoldingAction,
+  type Child, type Live, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { checkDeleteThreadRight, standingOf } from "../rules.ts";
 import { replyIn } from "../window/sending.ts";
@@ -121,55 +121,25 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
 
     if (boxOf !== thread || !env.typing.value) { boxOf = thread; reopens = resolved; }
     const found = passages.forThread(row, canPoint), several = found.length > 1, [only] = found;
-    /** One passage that stands where it stood needs no second press beside it: choosing again is in More. */
     const again = !several && only && !only.lost ? only.onChoose : undefined, pointed = again ? [{ ...only!, onChoose: undefined }] : found;
     const changeStanding = writable && standing !== "resolved-unseen" ? {
       icon: resolved ? "rotate-ccw" : "check",
       label: resolved ? words.reopen : words.resolve,
       onPress: pressStanding(resolved ? reopenThread : resolveThread, row),
     } as const : null;
-    const moreLines: Line[] = [];
+    const others: ToolbarAction[] = [];
     if (canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages) {
-      moreLines.push({
-        id: "add-passage",
-        icon: "plus",
-        label: words.another,
-        onPress: () => env.away(() => choose({ on: row.on, thread })),
-      });
+      others.push({ id: "add-passage", icon: "text-quote", label: words.another, onPress: () => env.away(() => choose({ on: row.on, thread })) });
     }
-    if (again) moreLines.push({ id: "choose-again", icon: "text-select", label: words.choose, onPress: again });
-    if (canDeleteThread) {
-      moreLines.push({
-        id: "delete-thread",
-        icon: "trash-2",
-        label: words.deleteThread,
-        section: "danger",
-        onPress: () => removal.remove("thread", row),
-      });
-    }
-
-    const endActions: Child[] = [
-      ...(changeStanding
-        ? [h(UnfoldingAction, {
-            key: "resolve",
-            words: "shown",
-            toward: "start",
-            ...changeStanding,
-          })]
-        : []),
-      ...(moreLines.length > 0
-        ? [h(UnfoldingAction, {
-            key: "thread-more",
-            icon: "ellipsis",
-            words: "icon",
-            toward: "start",
-            label: words.moreActions,
-            onPress: menu(moreLines, { label: words.moreActions }),
-          })]
-        : []),
-    ];
-
-    const footer: Child = endActions.length > 0 && h(ActionRow, { key: "about", label: words.doable }, endActions);
+    if (again) others.push({ id: "choose-again", icon: "text-select", label: words.choose, onPress: again });
+    if (canDeleteThread) others.push({ id: "delete-thread", icon: "trash-2", label: words.deleteThread, tone: "danger", onPress: () => removal.remove("thread", row) });
+    const finger = env.ground.win.value.matchMedia("(hover: none)").matches;
+    const footer: Child = (changeStanding || others.length > 0) && h(ActionRow, { key: "about", label: words.doable },
+      changeStanding && h(UnfoldingAction, { key: "resolve", words: "shown", toward: "start", ...changeStanding }),
+      others.length > 0 && (finger
+        ? h(UnfoldingAction, { key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions,
+            onPress: menu(others.map(({ tone, ...line }) => ({ ...line, section: tone === "danger" ? "danger" : "other" })), { label: words.moreActions }) })
+        : h(Toolbar, { key: "others", label: words.moreActions, actions: others, edge: "start" })));
 
     return [
       deleter && h(KeptAfterDelete, {

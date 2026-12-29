@@ -37,7 +37,9 @@ export type Turn =
 /** What has to hold before the switch is offered, answered without a kernel and asked again at the press. */
 export interface TransferSupport {
   recordsReady?(): boolean;
+  missingReader?(): Words | undefined;
   carrierReady?(): boolean;
+  carrierProblem?(): Words | undefined;
   allSent?(): boolean;
   listIsLocal?(): boolean;
   carrierRunning?(): boolean;

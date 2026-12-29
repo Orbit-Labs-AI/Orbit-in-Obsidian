@@ -29,7 +29,7 @@ class BrandIcons {
 const brands = new BrandIcons();
 /** Always drawn above a layer of ours, by their own z-index. */
 const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
-const NAVBAR = ".mobile-navbar", BARS = `${NAVBAR}, .mobile-toolbar`, DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
+const NAVBAR = ".mobile-navbar", TABBAR = ".workspace-split.mod-root .workspace-tab-header-container, .workspace-tab-header-container", BARS = `${NAVBAR}, .mobile-toolbar`, DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
 const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .checkbox-container, .menu-item, .suggestion-item, .tree-item-self, .notice, .mobile-navbar-action, .mobile-toolbar-option";
 
 export function vaultKeep(app: App, report: (error: unknown) => void): Keep {
@@ -111,7 +111,8 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
   const cssRef = app.workspace.on("css-change", () => { css.value += 1; });
   life.own(() => app.workspace.offref(cssRef));
   const mobile = Platform.isMobile || Platform.isPhone || Platform.isTablet;
-  if (mobile && !life.ended) watchNavbar(win, life);
+  if (!life.ended) watchBar(win, life, "--orbit-tabbar", () => win.document.querySelector(TABBAR));
+  if (mobile && !life.ended) watchBar(win, life, "--orbit-navbar", () => win.document.querySelector(NAVBAR));
   let typed = false;
   const update = (pressed: boolean) => {
     if (!mobile) return;
@@ -193,19 +194,24 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
   return host;
 }
 
-function watchNavbar(win: Win, life: Life) {
+function watchBar(win: Win, life: Life, variable: string, find: () => Element | null) {
   const { body, documentElement } = win.document, style = documentElement.style;
-  const clear = () => style.removeProperty("--orbit-navbar");
-  let bar: Element | null = null, stop: End | undefined;
+  const clear = () => style.removeProperty(variable);
+  let bar: Element | null = null, parent: Element | null = null, stop: End | undefined, stopParent: End | undefined;
   const attach = () => {
-    const next = win.document.querySelector(NAVBAR);
+    const next = find();
     if (next === bar) return;
     stop?.();
     bar = next;
     if (!next) { clear(); return; }
-    const measure = () => style.setProperty("--orbit-navbar", px(next.getBoundingClientRect().height));
+    const measure = () => style.setProperty(variable, px(next.getBoundingClientRect().height));
     measure();
     stop = life.size(next, measure);
+    if (next.parentElement && next.parentElement !== parent) {
+      stopParent?.();
+      parent = next.parentElement;
+      stopParent = life.observe(parent, { childList: true }, attach);
+    }
   };
   life.own(clear);
   life.observe(body, { childList: true }, attach);

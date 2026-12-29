@@ -22,16 +22,19 @@ export function trackMoves(source: Pick<RecordHost, "paths" | "read">) {
       for (const history of events.values()) history.sort((a, b) => timeOf(a.at) - timeOf(b.at));
     },
     hasMoves: (path: string) => events.has(path),
-    moved(path: string, at: string) {
-      let next = path, after = at ? timeOf(at) : -Infinity, doc = "";
+    moved(path: string, at: string, stillHere = false) {
+      let next = path, after = at ? timeOf(at) : -Infinity;
+      let doc: string | undefined;
+      const last = events.get(path)?.at(-1);
+      if (!stillHere && last) after = Math.min(after, timeOf(last.at));
       const seen = new Set<string>();
       while (!seen.has(next)) {
         seen.add(next);
         const history = events.get(next) ?? [];
-        const steps = history.filter(event => timeOf(event.at) >= after && (!doc || event.doc === doc));
+        const steps = history.filter(event => timeOf(event.at) >= after && (doc === undefined || event.doc === doc));
         const first = steps[0];
         if (!first || first.event === "restored") return next === path ? null : next;
-        if (!first.to || steps[1]?.at === first.at) return null;
+        if (!first.to || (steps[1] && timeOf(steps[1].at) === timeOf(first.at))) return null;
         doc = first.doc;
         after = timeOf(first.at);
         next = first.to;

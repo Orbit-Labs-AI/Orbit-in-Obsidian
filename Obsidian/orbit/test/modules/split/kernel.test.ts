@@ -369,10 +369,14 @@ test("two lists put pinned notes in Files and restoring panes keeps the assignme
   assert.equal(await owner(), "upper");
 });
 
-test("one divider gesture preserves all folds and writes both sizes together", { tags: ["split.keyboard-resize", "split.collapse-panes"] }, async () => {
+test("one divider gesture preserves folds and both sizes through a round trip to the unified tree", { tags: ["split.keyboard-resize", "split.collapse-panes", "split.unified-view"] }, async () => {
   const { world, orbit } = await openSplit();
   await world.finish(orbit.me.call(togglePane, { pane: "middle", collapsed: true }));
   await world.finish(orbit.me.call(togglePane, { pane: "upper", weights: { upper: 37, agent: 63 } }));
+  for (const unified of [true, false]) {
+    await world.finish(orbit.me.call(toggleUnified, { unified }));
+    assert.equal((await world.finish(orbit.me.call(status, {}))).out.unified, unified);
+  }
   const { panes } = (await world.finish(orbit.me.call(listPanes, {}))).out;
   assert.deepEqual(panes.map(p => [p.pane.id, p.collapsed]), [["upper", false], ["middle", true], ["agent", false]]);
   const { weights } = [...orbit.me.all(deviceState)][0]!;

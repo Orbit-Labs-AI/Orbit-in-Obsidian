@@ -178,13 +178,15 @@ function liveSchedule(place: string, seed: readonly ScheduleItem[] = INITIAL_ITE
   return { items, onMove, place };
 }
 
+/** What the month view shows with its overdue items; the other views do not need them. */
+const current = INITIAL_ITEMS.filter(item => item.id !== "U-123" && item.id !== "U-005");
 const monthLive = liveSchedule("gallery-schedule-month");
-const weekLive = liveSchedule("gallery-schedule-week");
+const weekLive = liveSchedule("gallery-schedule-week", current);
 const timelineLive = liveSchedule("gallery-schedule-timeline");
-const narrowLive = liveSchedule("gallery-schedule-narrow");
+const narrowLive = liveSchedule("gallery-schedule-narrow", current);
 const overdueOnly = state(false);
 
-const LOCKED_ITEMS: readonly ScheduleItem[] = INITIAL_ITEMS.slice(0, 6).map(item => ({
+const LOCKED_ITEMS: readonly ScheduleItem[] = current.slice(0, 6).map(item => ({
   ...item,
   locked: ["仅项目维护者可更改发布排期", "Only project maintainers may reschedule this release"],
 }));

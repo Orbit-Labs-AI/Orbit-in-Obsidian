@@ -2,7 +2,7 @@
 
 [English](privacy.md) | 简体中文
 
-Orbit 把你的笔记保持为仓库里的普通 Markdown 文件，并默认关闭网络请求和外部进程（`host.offline-default`）。在你主动启用需要联网的功能（例如 AlphainO、链接卡片、Obsidian Sync、Git 同步或备份、GitHub）之前，不会有数据离开这台设备。默认社区构建不含任何使用数据代码；可选的 `--usage` 直发构建会先在首页说明可关闭开关（且目前尚未开放公共接收服务器）。
+Orbit 把你的笔记保持为仓库里的普通 Markdown 文件，并默认关闭网络请求和外部进程（`host.offline-default`）。在你主动启用需要联网的功能（例如 AlphainO、链接卡片、Obsidian Sync、Git 同步或备份、GitHub）之前，不会有数据离开这台设备。社区版不含使用数据发送模块。即使直发版包含该模块，[发送使用数据](#使用数据)也默认关闭。
 
 ## 数据存放在哪里
 
@@ -21,14 +21,13 @@ Orbit 把你的笔记保持为仓库里的普通 Markdown 文件，并默认关�
 
 ## 使用数据
 
-Orbit 将社区构建与可选的直发使用数据构建严格分开：
+社区版（`npm run build`）不包含使用数据发送模块、相关设置或上传地址。只要包含其中任何一项，`Obsidian/orbit/scripts/distribution.ts` 的构建检查就不会通过。
 
-- 社区构建（`npm run build`，默认）：不含任何使用数据代码、设置项（`telemetry.send`、`telemetry.sent`）或上传地址。`Obsidian/orbit/scripts/distribution.ts` 会自动校验产物，一旦出现相关标记即失败。
-- 直发使用数据构建（`--usage`）：包含按天汇总的发送模块（`Obsidian/orbit/src/modules/telemetry/`）。但接收程序（`Obsidian/orbit/server/telemetry/pulse.ts`）目前只监听 `127.0.0.1`，且尚未对外开放（截至 2026-12-29）。在接收服务器正式开放之前，不会发送任何使用数据。
+用 `--usage` 构建的直发版含有发送模块。只有首次设置页面向你展示了使用数据说明，并且你主动开启「发送使用数据」，Orbit 才会为此统计和发送使用数据。只看过说明不会开启这项功能。
 
 ### 使用数据包含哪些字段
 
-接收服务器开放后，`--usage` 构建会按 `Obsidian/orbit/src/shared/usage.ts` 中的 `v: 1` 格式向 `/v1/days` 发送每日汇总。设备会在 14 天内重试发送未送达的汇总。服务器只接收距今不超过 15 天的汇总。
+开启后，Orbit 可以在联网时发送每日汇总。汇总采用 `Obsidian/orbit/src/shared/usage.ts` 定义的 `v: 1` 格式，队列中的汇总最多可重试 14 天。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -46,8 +45,8 @@ Orbit 将社区构建与可选的直发使用数据构建严格分开：
 
 在带有 `--usage` 的构建中，打开设置 → Orbit in Obsidian → 维护：
 
-- 查看发送过的使用数据（`telemetry.sent`）：原文展示过去 30 天内已发出的每条消息、等待发送的消息以及今天的计数。
-- 自动发送使用数据（`telemetry.send`）：关闭后立即停止发送，并清空尚未发出的队列。
+- 「看看发送过什么」列出今天的计数、等待发送的汇总和最近 30 天的发送结果。「可能已送达」表示 Orbit 无法确认对方是否收到。
+- 关闭「发送使用数据」后，Orbit 会停止统计、取消正在进行的请求并清空队列，已经送达的消息无法撤回。
 
 ## AlphainO 与模型服务商
 

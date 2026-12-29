@@ -68,4 +68,23 @@ export const margin: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); });
     }
   } },
+  { name: "a short note keeps the table row visible below its toolbar and unfolds the original lines", async run({ screen }) {
+    await screen.size(1100, 800);
+    await stand(screen, 4, "1000px");
+    await screen.run(() => { document.querySelector<HTMLElement>("#strip .orbit-margin-ground")!.style.paddingBlockStart = "32px"; });
+    await screen.rest(120);
+    const read = () => screen.run(() => {
+      const head = document.querySelector(".orbit-margin-head")!.getBoundingClientRect();
+      const card = document.querySelector(".orbit-margin-card")!.getBoundingClientRect();
+      const passage = document.querySelector<HTMLElement>(".orbit-thread-passage-text")!;
+      return { clear: card.top > head.bottom, visible: passage.scrollHeight <= passage.clientHeight, text: passage.innerText };
+    });
+    const folded = await read();
+    assert.deepEqual(folded, { clear: true, visible: true, text: "Boat Fee Anna 40" });
+    await screen.click(await screen.at(".orbit-thread-fold-btn"));
+    assert.deepEqual(await read(), { clear: true, visible: true, text: "Boat\nFee\nAnna\n40" });
+    await screen.click(await screen.at(".orbit-thread-fold-btn"));
+    assert.deepEqual(await read(), folded);
+    await screen.run(() => { orbit.clear(); });
+  } },
 ];
