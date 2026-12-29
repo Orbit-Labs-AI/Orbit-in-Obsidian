@@ -4,13 +4,14 @@ import { createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createDecision, decisions } from "../../../src/contracts/decision.ts";
 import { documentModule, ensureFile, fileRegister, fileKey, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
 import { clock, inboxModule, listWaiting, updateEntries, waiting as waitingPoint, type Listed, type WaitingSource } from "../../../src/contracts/inbox.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
 import { createTask, tasks, TieSources, type TaskKey } from "../../../src/contracts/task.ts";
 import {
   approveReview, checkReview, enoughs, evaluateReview, giveBackReview, handIn, listReviews, listSteps, reviews, reviewKeyOf, reviewModule, reviewSeen,
   reviseReview, sendBackReview, submitReview, versionOf, type Review, type ReviewKey, type ReviewRequest,
 } from "../../../src/contracts/review.ts";
 import {
-  collection, contract, day, digest, files, filesChanged, flag, implement, key, list, maybe, offer, one, operation, orNull, shape, text, whole, writes,
+  collection, contract, day, digest, files, filesChanged, flag, implement, key, list, maybe, offer, one, operation, orNull, shape, text, updateSettings, whole, writes,
   type Context, type Day, type Eye, type FileChange, type Handlers, type Key, type Module, type Operation, type Options, type Speaker, type Tx,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -265,6 +266,12 @@ async function harness(t: TestContext, options: {
     for (const part of options.extraParts ?? []) await world.finish(orbit.part(part).start());
   }
   await world.run();
+  if (kind === "team") {
+    const keeper = peers[0]!;
+    keeper.orbit.setRole("maintainer");
+    await world.finish(keeper.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    keeper.orbit.setRole(null);
+  }
   for (const peer of peers) {
     const stop = peer.me.items(fileRegister, all => { const found = all[0]?.code; if (found) registers.set(peer, found); });
     stops.push(stop);

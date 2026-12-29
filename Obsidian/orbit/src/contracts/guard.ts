@@ -103,6 +103,7 @@ export interface SentChange {
   readonly files: readonly Moving[];
 }
 export interface Guard {
+  readonly privacyReady?: boolean;
   readonly audit?: ((commit: SentChange) => Promise<void>) | undefined;
   readonly generation: number;
   readonly limit: number;
