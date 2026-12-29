@@ -24,6 +24,7 @@
 {"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
 {"id":"export.run-word","name":{"zh":"将这篇笔记导出为 Word","en":"Export this note to Word"},"when":"a note is open"}
 {"id":"forge.open","name":{"zh":"打开 GitHub","en":"Open GitHub"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
+{"id":"forge.open-connect","name":{"zh":"打开 GitHub 连接窗口","en":"Open GitHub connection"}}
 {"id":"forge.publish-note","name":{"zh":"把这篇笔记发布到 GitHub","en":"Publish this note to GitHub"},"when":"a note is open and its project has a repository","replaces":["team/orbit-projects/command/publish","personal/orbit-projects/command/publish-note"]}
 {"id":"git.backup-now","name":{"zh":"立即备份","en":"Back up now"}}
 {"id":"git.open-backups","name":{"zh":"查看 Git 备份","en":"Show Git backups"}}
@@ -41,6 +42,9 @@
 {"id":"lint.open-vault","name":{"zh":"检查整个仓库","en":"Check the whole vault"}}
 {"id":"logs.open","name":{"zh":"打开日志与状态","en":"Open Logs and state"}}
 {"id":"logs.open-state","name":{"zh":"查看当前状态","en":"Open current state"}}
+{"id":"memory.create","name":{"zh":"新建记忆","en":"New memory"}}
+{"id":"memory.open","name":{"zh":"打开记忆","en":"Open Memory"}}
+{"id":"memory.open-new","name":{"zh":"记住这个","en":"Remember this"},"when":"a note is open"}
 {"id":"message.create","name":{"zh":"写消息","en":"Write a message"}}
 {"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"}}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}

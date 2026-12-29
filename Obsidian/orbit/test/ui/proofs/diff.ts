@@ -19,9 +19,9 @@ export const diff: readonly Proof[] = [
     await screen.rest();
     assert.deepEqual(await screen.run(() => {
       const root = document.querySelector(".orbit-diff")!;
-      return [root.querySelectorAll("button, img").length, ...["审核稿", "沈以宁", "<img src=x>", "CRLF"].map(s => root.textContent!.includes(s)),
+      return [root.querySelectorAll("button, img").length, ...["审核稿", "沈以宁", "<img src=x>", "Windows 换行", "普通换行", "CRLF"].map(s => root.textContent!.includes(s)),
         [...root.querySelectorAll("mark")].some(mark => mark.textContent === "冬")];
-    }), [0, true, true, true, true, true]);
+    }), [0, true, true, true, true, true, false, true]);
   } },
   { name: "the keyboard opens and closes a gap in a megabyte note without losing focus or drawing 10000 lines", async run({ screen }) {
     await screen.run(() => {
@@ -141,5 +141,78 @@ export const diff: readonly Proof[] = [
     ]), [true, true]);
     await screen.click(await screen.at('.orbit-diff-row:nth-last-child(2) .orbit-diff-line[data-side="before"]'));
     assert.equal(await screen.run(() => getComputedStyle(document.querySelector('.orbit-diff-line[data-side="after"]')!).userSelect), "none");
+  } },
+  { name: "clicking an unfolded block keeps keyboard focus in the diff and folds it back", async run({ screen }) {
+    await screen.run(() => {
+      const lines = Array.from({ length: 60 }, (_, i) => `row ${i} ` + "x".repeat(120));
+      orbit.stand("fold", () => orbit.h(orbit.Diff, { before: lines.join("\n"), after: lines.with(0, "changed").join("\n") }), "height:360px;overflow:auto;width:700px");
+    });
+    await screen.rest();
+    const state = () => screen.run(() => {
+      const details = document.querySelector<HTMLDetailsElement>(".orbit-diff details")!;
+      return { tag: document.activeElement?.tagName ?? "", inside: Boolean(document.activeElement?.closest(".orbit-diff")), open: details.open, rows: document.querySelectorAll(".orbit-diff-row").length };
+    });
+    const closed = await state();
+    assert.equal(closed.open, false);
+    await screen.click(await screen.at(".orbit-diff summary"));
+    await screen.rest();
+    const opened = await state();
+    assert.deepEqual([opened.tag, opened.inside, opened.open], ["SUMMARY", true, true]);
+    assert.ok(opened.rows > closed.rows);
+    await screen.click(await screen.at(".orbit-diff summary"));
+    await screen.rest();
+    const folded = await state();
+    assert.deepEqual([folded.tag, folded.inside, folded.open], ["SUMMARY", true, false]);
+    assert.equal(folded.rows, closed.rows);
+  } },
+  { name: "a change behind character 2000 of a long line is marked on both sides", async run({ screen }) {
+    await screen.run(() => {
+      const before = Array.from({ length: 620 }, () => "keep"), after = [...before];
+      before[470] = "oldword";
+      after[470] = "newword";
+      orbit.stand("wide", () => orbit.h(orbit.Diff, { before: before.join(" "), after: after.join(" ") }), "height:360px;overflow:auto;width:700px");
+    });
+    await screen.rest();
+    assert.deepEqual(await screen.run(() => {
+      const marks = [...document.querySelectorAll(".orbit-diff-row[data-changed] mark")].map(mark => mark.textContent);
+      const text = document.querySelector(".orbit-diff-row[data-changed] .orbit-diff-text")!.textContent!;
+      return [marks.includes("oldword"), marks.includes("newword"), text.includes("keep keep"), text.length > 2500];
+    }), [true, true, true, true]);
+  } },
+  { name: "each passage's decision buttons have their own accessible label with the line", async run({ screen }) {
+    await screen.run(() => {
+      const before = Array.from({ length: 30 }, (_, i) => `line ${i}`);
+      const after = before.with(1, "line one changed").with(25, "line twenty-five changed");
+      orbit.stand("decide", () => orbit.h(orbit.Diff, { before: before.join("\n"), after: after.join("\n"), decide: async () => {} }), "width:700px");
+    });
+    await screen.rest();
+    const labels = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-diff-hunk .orbit-button")].map(button => {
+      const id = button.getAttribute("aria-labelledby");
+      const named = id ? button.ownerDocument.getElementById(id)?.textContent : button.getAttribute("aria-label");
+      return named ?? button.textContent ?? "";
+    }));
+    assert.equal(labels.length, 4, JSON.stringify(labels));
+    assert.equal(new Set(labels).size, 4, JSON.stringify(labels));
+    assert.ok(labels.every(label => /第 \d+ 行/.test(label)), JSON.stringify(labels));
+    assert.ok(labels.some(label => label.includes("第 2 行")) && labels.some(label => label.includes("第 26 行")), JSON.stringify(labels));
+  } },
+  { name: "an added empty line stays empty and only a line-ending change is named in words", async run({ screen }) {
+    await screen.run(() => {
+      orbit.stand("blank", () => orbit.h(orbit.Diff, { before: "one\ntwo", after: "one\n\ntwo" }));
+    });
+    await screen.rest();
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-diff-row")].map(row => ({
+      no: row.querySelector(".orbit-diff-no")?.textContent,
+      text: row.querySelector('.orbit-diff-line[data-side="after"] .orbit-diff-text')?.textContent,
+    })).filter(row => row.no?.includes("+"))), [{ no: "2 +", text: "" }]);
+    await screen.run(() => { orbit.clear(); });
+    await screen.run(() => {
+      orbit.stand("ends", () => orbit.h(orbit.Diff, { before: "same\r\nchanged old\r\n", after: "same\nchanged new\n" }));
+    });
+    await screen.rest();
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll(".orbit-diff-row")].map(row => [...row.querySelectorAll(".orbit-diff-line")].map(line => line.querySelector(".orbit-diff-text")?.textContent ?? ""))), [
+      ["same Windows 换行", "same 普通换行"],
+      ["changed old", "changed new"],
+    ]);
   } },
 ];

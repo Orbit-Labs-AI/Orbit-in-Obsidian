@@ -29,15 +29,6 @@
     margin-block-start: 0.32em;
   }
 
-  .orbit-item-link-number {
-    font-size: 0.875em;
-  }
-
-  .orbit-item-link[data-missing] {
-    color: var(--orbit-soft);
-    cursor: default;
-  }
-
   @media (hover: none) {
     .orbit-item-link {
       padding-block: calc((45px - 1.2em) / 2);
