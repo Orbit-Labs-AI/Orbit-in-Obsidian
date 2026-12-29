@@ -1,6 +1,6 @@
 import { collection, either, flag, json, key, list, maybe, moment, one, operation, orNull, setting, shape, signal, text, whole, writes } from "../kernel/index.ts";
 import type { Json, Key, Language, Name, Of } from "../kernel/index.ts";
-import { net, secrets } from "./services.ts";
+import { net, processes, secrets } from "./services.ts";
 
 const LARGE = Number.MAX_SAFE_INTEGER;
 const number = whole(1, LARGE), many = whole(0, LARGE);
@@ -290,12 +290,71 @@ export const watchByItself = setting({
   words: [{ zh: "审阅请求 拉取请求 提醒 后台 流量 轮询", en: "review requests pull request background polling traffic" }],
 });
 
-/** For identity: one proof among others of who sits here. Signing in to GitHub gives nobody a right in this vault. */
+export const authMethod = one(["token", "gh", "git"]);
+export const authSource = one(["auto", "token", "gh", "git"]);
+export const connectedAccount = shape({
+  host: text(200), login, id: number, since: moment(), method: authMethod, source: authSource, temporary: flag(),
+});
+export type ConnectedAccount = Of<typeof connectedAccount>;
+/** For identity and consumers: active host, login, numeric id, confirmation time and credential source, never secrets. */
 export const getAccount = operation({
-  id: "forge.get-account", feature: "forge.account-pinned", does: "read", agent: "may",
+  id: "forge.get-account", feature: "auth.github-consumers", does: "read", agent: "may",
   name: { zh: "查看连接的 GitHub 账号", en: "See the connected GitHub account" },
-  what: { zh: "给出这台设备上连接的 GitHub 用户名、它的永久编号和确认时间；没有连接时返回 null。", en: "The GitHub username connected on this device, its permanent number and since when it is confirmed; null without a connection." },
-  input: shape({}), output: shape({ account: orNull(shape({ host: text(200), login, id: number, since: moment() })) }),
+  what: { zh: "给出这台设备上连接的 GitHub 用户名、永久编号、确认时间和凭证来源，不含令牌；没有连接时返回 null。", en: "The GitHub username connected on this device, its permanent number, confirmation time and credential source, never a token; null without a connection." },
+  input: shape({}), output: shape({ account: orNull(connectedAccount) }),
+});
+export const openConnect = operation({
+  id: "forge.open-connect", feature: "auth.github-connect", does: "read", agent: "may",
+  name: { zh: "打开 GitHub 连接窗口", en: "Open GitHub connection" },
+  what: { zh: "打开选择 GitHub 连接方式的窗口；Agent 调用时只提示本人打开。", en: "Open the dialog to choose how to connect GitHub; when called by an agent, offers to open it for the person." },
+  input: shape({}), output: shape({ shown: one(["here", "offered"]) }),
+});
+export const autoConnect = operation({
+  id: "forge.auto-connect", feature: "auth.github-auto", does: "read", agent: "may", uses: [net, secrets, processes],
+  name: { zh: "自动连接 GitHub", en: "Auto-connect to GitHub" },
+  what: { zh: "使用已保存的令牌；使用本机登录工具须本人点按确认。主动断开或等待身份核验时不自动连接。", en: "Try the saved token. Desktop sign-in tools require a personal confirmation. Skip after disconnect or while waiting for vault identity." },
+  input: shape({}),
+  output: shape({ connected: flag(), login: maybe(login), problem: maybe(problem), waitingIdentity: flag() }),
+});
+export const disconnectGitHub = operation({
+  id: "forge.disconnect", feature: "auth.github-disconnect", does: "write", silent: true, agent: "never", uses: [secrets],
+  name: { zh: "断开 GitHub 连接", en: "Disconnect GitHub" },
+  what: { zh: "立即结束当前 GitHub 会话，删除本机保存的访问令牌并停止自动连接，直到重新连接。", en: "End the active GitHub session, delete any saved access token on this device and stop auto-connecting until reconnected." },
+  input: shape({}), output: shape({ revision: number }),
+  writes: [writes(connection, { create: true, fields: ["revision", "copies", "active", "blocked", "old"] })],
+});
+export const accountMatch = operation({
+  id: "forge.account-match", feature: "auth.github-match", does: "read", agent: "may",
+  name: { zh: "核对 GitHub 用户名", en: "Verify GitHub username" },
+  what: { zh: "核对已连接的 GitHub 账号与预期用户名是否一致，并报告是否已确认使用其他账号或仍有待确认账号。", en: "Check the connected GitHub account against the expected login and report any confirmed alternate or pending account." },
+  input: shape({}),
+  output: shape({ expected: orNull(login), connected: orNull(login), pending: orNull(login), matched: flag(), alternate: flag() }),
+});
+export const retryConnection = operation({
+  id: "forge.retry-connection", feature: "auth.github-retry", does: "read", agent: "may", uses: [net, secrets],
+  name: { zh: "重试 GitHub 连接", en: "Retry GitHub connection" },
+  what: { zh: "查看 GitHub 连接失败原因、限流或下次重试时间；传入 now 时立即重试暂时性失败。", en: "Inspect why GitHub failed, rate limits and the next retry time; pass now to retry a transient failure immediately." },
+  input: shape({ now: maybe(flag()) }),
+  output: shape({
+    status: one(["connected", "retrying", "rejected", "mismatch", "limited", "offline", "storage", "waiting-identity", "signed-out"]),
+    retryAt: orNull(many),
+    attempts: many,
+    guidance: shape({ zh: text(500), en: text(500) }),
+  }),
+});
+export const memberScope = operation({
+  id: "forge.member-scope", feature: "auth.per-member", does: "read", agent: "may",
+  name: { zh: "查看 GitHub 成员隔离状态", en: "Inspect per-member GitHub isolation" },
+  what: { zh: "查看这台设备上当前成员独立的 GitHub 连接键、状态和本机副本数量，不含任何密钥。", en: "Inspect the current member's isolated GitHub connection scope and local copy count on this device, never secrets." },
+  input: shape({}),
+  output: shape({ isolated: flag(), storageKey: text(120), connected: flag(), copyCount: many }),
+});
+export const identityGate = operation({
+  id: "forge.identity-gate", feature: "auth.wait-identity", does: "read", agent: "may",
+  name: { zh: "查看 GitHub 身份就绪状态", en: "Check identity readiness for GitHub" },
+  what: { zh: "说明当前仓库是否正在等待已核验的身份就绪后再启用 GitHub 连接与发布。", en: "Report whether GitHub connection and publication are waiting for verified vault identity." },
+  input: shape({}),
+  output: shape({ waiting: flag(), reason: one(["ready", "unidentified", "stopped", "conflict"]), workspace: one(["solo", "team"]) }),
 });
 /** `auto` takes the saved token, then gh, then Git. The two programs exist on a computer only; a phone connects with a token. */
 export const signInWith = setting({

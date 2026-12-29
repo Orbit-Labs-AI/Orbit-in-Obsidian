@@ -21,7 +21,7 @@ const writing = operation({
   input: shape({ request: key("request"), run: key("run"), words: text(100), whole: flag() }),
   writes: [writes(answers, { create: true })],
 });
-const agent = contract({ id: "agent", collections: [requests, answers], points: [drivers], operations: { stage, writing } });
+const agent = contract({ id: "test-agent", collections: [requests, answers], points: [drivers], operations: { stage, writing } });
 const staged = implement(agent, () => ({ operations: {
   writing(tx, { request, run, words, whole }) {
     tx.create(answers, {
