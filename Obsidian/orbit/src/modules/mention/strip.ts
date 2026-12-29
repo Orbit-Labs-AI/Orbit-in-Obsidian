@@ -188,7 +188,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     }
     const says = runs && describe(runs), named = choices().find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
-    if (own) {
+    if (own && !(not && lacks(reading) && !match()?.program && !payers.value.length)) {
       const drawPopover = () => {
         const nowName = nameOf(agents.value, agent);
         const nowReading = offers.of(agent, choice.wish).value;
