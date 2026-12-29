@@ -1,4 +1,4 @@
-import { commentModule, comments, threads, type Comment, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import { commentModule, comments, projectThread, threads, visibleComment, type Comment, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { Discussion } from "../../contracts/context.ts";
 import { registeredFiles } from "../../contracts/document.ts";
 import { projects } from "../../contracts/project.ts";
@@ -19,7 +19,7 @@ function line(row: Comment): Discussion["lines"][number] {
 export const recordOf = (look: Pick<Look, "get">, key: Key) => key.startsWith("file:") ? look.get(registeredFiles, key as Key<"file">)
   : key.startsWith("task:") ? look.get(tasks, key as Key<"task">) : look.get(projects, key as Key<"project">);
 const revised = (thread: Thread | undefined, rows: readonly (Comment | undefined)[]): string => digest(JSON.stringify([thread?.$.revision, ...rows.map(row => row?.$.revision)]));
-/** The revision that a discussion would have now if it still consisted of the same lines. */
+/** The revision that a discussion would have now if it still consisted of the same lines. A thread that could be read is deleted only by a change to its own row or to one of these lines, so nobody has to look for others. */
 export const revisionNow = (look: Pick<Look, "get">, { key, lines }: Discussion): string => {
   const rows = lines.map(line => look.get(comments, line.key));
   return key.startsWith("comment:") ? digest(rows[0]?.$.revision ?? "") : revised(look.get(threads, key as ThreadKey), rows);
@@ -33,7 +33,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
     for (const thread of eye.all(threads)) if (thread.on === on) add(thread);
   } else {
     if (on.startsWith("comment:")) {
-      const row = eye.get(comments, on as Key<"comment">);
+      const row = visibleComment(eye, on as Key<"comment">);
       if (!row) return [];
       if (!row.thread) return [{
         key: row.comment, on: null, revision: digest(row.$.revision), current: [digest(row.$.revision)], private: row.$.private,
@@ -46,9 +46,9 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
   }
   if (!groups.size) return [];
   for (const row of eye.all(comments)) if (row.thread) groups.get(row.thread)?.rows.push(row);
-  return [...groups.values()].sort((a, b) => b.thread.$.last.n - a.thread.$.last.n).map(({ thread, rows }) => {
-    rows.sort((a, b) => (writtenAt(a.$.made) ?? "").localeCompare(writtenAt(b.$.made) ?? "")
-      || a.$.made.n - b.$.made.n || a.comment.localeCompare(b.comment));
+  return [...groups.values()].sort((a, b) => b.thread.$.last.n - a.thread.$.last.n).flatMap(group => {
+    const { thread, visible: rows } = projectThread(eye, group.thread, group.rows);
+    if (!thread || !rows.length) return [];
     const current: string[] = [];
     if (!rows.some(row => row.$.last.n > thread.$.last.n)) {
       current.push(digest(thread.$.revision));

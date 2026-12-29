@@ -39,7 +39,10 @@ const openNote = () => hand.run(async () => {
 });
 const looks = async (name: string, expect?: Readonly<Record<"en" | "zh", readonly string[]>>) => {
   for (const [lang, dark, width] of [["en", false, 0], ["zh", true, 0], ["en", true, 360], ["zh", false, 360]] as const) {
-    if (width) await send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 2, mobile: false }); else await send("Emulation.clearDeviceMetricsOverride", {});
+    if (width) {
+      await hand.run(() => { const { leftSplit, rightSplit } = (window as any).app.workspace; leftSplit.collapse(); rightSplit.collapse(); });
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 2, mobile: false });
+    } else await send("Emulation.clearDeviceMetricsOverride", {});
     await hand.run((lang: string, dark: boolean) => {
       document.body.classList.toggle("theme-dark", dark);
       document.body.classList.toggle("theme-light", !dark);

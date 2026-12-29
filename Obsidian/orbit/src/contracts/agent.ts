@@ -3,7 +3,7 @@ import {
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import { below, comments } from "./comment.ts";
+import { below, comments, threads } from "./comment.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
 import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
@@ -194,7 +194,7 @@ export const agentModule = contract({
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
   collections: [answers, requests],
-  reads: [comments],
+  reads: [comments, threads],
   uses: [agentEntry],
   operations: { createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
   points: [answering, desk, drivers, requestsView],

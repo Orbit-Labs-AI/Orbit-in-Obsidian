@@ -1,7 +1,7 @@
 import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN } from "../../../src/contracts/agent.ts";
-import { createComment, deleteComment, comments, replyTo, threads } from "../../../src/contracts/comment.ts";
+import { createComment, deleteComment, deleteThread, comments, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { packer, privacy, type ContextPacket, type Packer, type PrivacyClassifier } from "../../../src/contracts/context.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
@@ -42,6 +42,7 @@ const textOf = ({ sources }: ContextPacket): string => sources.map(({ text }) =>
 
 const changes: Record<string, (at: Packed) => unknown> = {
   "a line is deleted": ({ lab, me, comment }) => lab.soon(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, me.get(threads, me.get(comments, comment)!.thread!)!.$.revision] })),
+  "the thread is deleted": ({ lab, me, thread, comment }) => lab.soon(me.call(deleteThread, { thread }, { expect: [me.get(threads, thread)!.$.revision, me.get(comments, comment)!.$.revision] })),
   "the note is typed into": ({ pane }) => pane.type({ from: 0, to: 0, insert: "Now. " }),
   "the note is closed and changed by another device": ({ lab, pane }) => { lab.notes.close(pane); lab.notes.files.set(NOTE, "# Harbour, rewritten elsewhere\n"); },
   "the task gets another name": ({ lab, me, task }) => lab.soon(me.call(updateTask, { tasks: [task], set: { title: "Paint the pier" } }, { expect: me.get(tasks, task)!.$.revision })),

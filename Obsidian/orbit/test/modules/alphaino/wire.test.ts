@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { stopRequest } from "../../../src/contracts/agent.ts";
 import { sendQuestion } from "../../../src/contracts/alphaino.ts";
 import { authModule, deleteAccount, keyEntry, updateAccount, type AccountKey } from "../../../src/contracts/auth.ts";
-import { commentOf, comments, createComment, deleteComment, replyTo, threads, type CommentKey } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, threads, type CommentKey } from "../../../src/contracts/comment.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { choose, chooseAccount, createConsent, deleteConsent, exchanges, modelModule, status } from "../../../src/contracts/model.ts";
 import { net, secrets, type Net } from "../../../src/contracts/services.ts";
@@ -98,6 +98,7 @@ async function wired() {
   const request = lab.request({ key: asking, words: WORDS, about: [about(asking), here({ to: "file", file })] });
   return {
     act, account, old, asking, notes, request: request.ask.request,
+    removeThread: () => me.call(deleteThread, { thread }, { expect: [me.get(threads, thread)!, ...[old, asking].map(one => me.get(comments, one)!)].map(({ $ }) => $.revision) }),
     remove: (comment: CommentKey) => me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, me.get(threads, thread)!.$.revision] }),
     /** Asks, and lets something happen at that moment of the first sending, or of the second, after the model has asked for a tool. `waited`: how long after it the question reached the provider. */
     async ask(moment: Moment, happens: () => unknown, sending = 1) {
@@ -124,6 +125,7 @@ const nothing = (...is: readonly [string, string | null]) => ({ is, sent: [], pa
 const grown = (bytes: number) => `# Harbour\n\n${"x".repeat(bytes)}\n`;
 const withdrawals: Record<string, readonly [is: readonly [string, string | null], happens: (at: Wired) => unknown]> = {
   "the question is deleted": [["failed", "changed"], at => at.remove(at.asking)],
+  "the thread of the question is deleted": [["failed", "changed"], at => at.removeThread()],
   "the agent may no longer see the question": [["failed", "changed"], at => at.act(forbid, { who: "agent", what: at.asking })],
   "the agent may no longer send it": [["failed", "rule"], at => at.act(forbid, { who: "agent", what: sendQuestion.id })],
   "the person may no longer send it": [["failed", "rule"], at => at.act(forbid, { who: "person", what: sendQuestion.id })],

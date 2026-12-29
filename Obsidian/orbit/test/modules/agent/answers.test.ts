@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
 import { dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
 import { requestsOn } from "../../../src/contracts/agent.ts";
-import { commentOf, comments, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 import { TASK } from "./bench.ts";
 import { Desk, no, refused, SECRET, TEXT } from "./desk.ts";
@@ -59,6 +59,20 @@ test("a place that refuses keeps the answer: a private target, a thread that is 
   await taken.send(request);
   await taken.pass();
   assert.deepEqual([taken.by(TEXT).length, taken.by(TEXT)[0]!.$.made.by?.agent, taken.state(request), taken.kept(request)?.text], [1, undefined, ["failed", "not-placed"], TEXT]);
+});
+
+test("a deleted question or thread gives an answer no guessed destination, but keeps the draft", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const via of ["deleted comment", "covered comment", "thread"]) {
+    const desk = await new Desk().open(), comment = await desk.question();
+    const me = desk.orbit.me, row = me.get(comments, comment)!, thread = row.thread!;
+    const revision = me.get(threads, thread)!.$.revision;
+    if (via === "deleted comment") await desk.soon(me.call(deleteComment, { comment }, { expect: [row.$.revision, revision] }));
+    else await desk.soon(me.call(deleteThread, { thread }, { expect: revision }));
+    const sent = await desk.ask(via === "thread" ? thread : comment);
+    const kept = desk.kept(sent);
+    assert.deepEqual([desk.by(TEXT).length, kept?.text, kept?.to, (await desk.look(sent)).seen], [0, TEXT, null, null], via);
+    await desk.device.close();
+  }
 });
 
 test("Stop keeps what had been said and writes nothing, also when the program goes on", { tags: ["agent.answer-in-note", "agent.stop"] }, async () => {

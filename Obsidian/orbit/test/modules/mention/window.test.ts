@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
-import { commentModule, commentOf, comments, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
+import { commentModule, commentOf, comments, deleteComment, deleteThread, restoreComment, restoreThread, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { asking, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
@@ -155,6 +155,28 @@ test("without a real press the words go out, nobody is asked, and one press on A
   const out = await bench.soon(bench.asker.again("k1", bench.terms, undefined, bench.orbit.press()));
   assert.ok("asked" in out && out.asked.length === 1, JSON.stringify(out));
   assert.deepEqual([bench.program.runs.length, bench.stored()], [1, 0]);
+});
+
+test("Ask now cannot send or display a pending request from a deleted comment or thread until restored", { tags: ["mention.unasked"] }, async () => {
+  for (const whole of [false, true]) {
+    const bench = await new Window().open(), pick = await bench.pick("@AlphainO");
+    bench.presses = false;
+    assert.ok("done" in await bench.write("@AlphainO private cargo?", [pick]));
+    const me = bench.orbit.me, comment = commentOf("k1"), thread = bench.thread!;
+    const revision = () => me.get(threads, thread)!.$.revision;
+    if (whole) await bench.soon(me.call(deleteThread, { thread }, { expect: revision() }));
+    else await bench.soon(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, revision()] }));
+    const again = () => bench.soon(bench.asker.again("k1", bench.terms, undefined, bench.orbit.press()));
+    assert.equal((await bench.soon(bench.asker.unfinished())).length, 0);
+    assert.ok("stopped" in await again());
+    assert.deepEqual([bench.program.runs.length, bench.stored()], [0, 1]);
+    if (whole) await bench.soon(me.call(restoreThread, { thread }, { expect: revision() }));
+    else await bench.soon(me.call(restoreComment, { comment }, { expect: bench.orbit.store.lookUp.deleted(comments, comment)!.$.revision }));
+    assert.equal((await bench.soon(bench.asker.unfinished())).length, 1);
+    assert.ok("asked" in await again());
+    assert.deepEqual([bench.program.runs.length, bench.stored()], [1, 0]);
+    await bench.device.close();
+  }
 });
 
 test("under a posted comment stand both facts, that it is posted and why the agent wasn't asked, and the reason follows each further try", { tags: ["mention.unasked", "model.why-not"] }, async () => {
