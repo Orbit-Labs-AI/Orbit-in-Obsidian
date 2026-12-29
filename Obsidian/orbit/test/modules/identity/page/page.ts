@@ -1,5 +1,5 @@
 import {
-  confirmDevice, identityModule, identitySeed, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent, type ThisDevice,
+  confirmDevice, identityModule, identityReads, identitySeed, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent, type ThisDevice,
 } from "../../../../src/contracts/identity.ts";
 import { offer, Orbit, views, type Disk, type Draw, type Operation } from "../../../../src/kernel/index.ts";
 import { device, person } from "../../../../src/platform/host/device.ts";
@@ -50,6 +50,7 @@ class Dev {
       services: [offer(thisDevice, this.key), offer(identitySeed, { name: this.name, form: this.form, called: "" }), ...this.services],
     });
     await this.orbit.caughtUp();
+    await new Promise<void>(done => { this.orbit.me.items(identityReads, ([item]) => { if (item?.code) done(); }); });
     await this.rest();
     return this;
   }
