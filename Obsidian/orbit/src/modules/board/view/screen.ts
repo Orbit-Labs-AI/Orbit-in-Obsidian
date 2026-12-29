@@ -74,7 +74,7 @@ const BoardPage = component({
   props: { board: s.own<Board>(), onSelectKind: s.optional(s.own<(of: string) => void>()) }, words, role: "region",
   keys: [
     { press: "/", does: ["搜索", "Search"] }, { press: "f", does: ["筛选", "Filter"] }, { press: "n", does: ["新建任务", "New task"] }, { press: "s", does: ["改变这项任务的状态", "Changes the state of the task"] }, { press: "d", does: ["改变截止日期", "Changes the due date"] },
-    { press: "a", does: ["更改负责人", "Changes the assignee"] }, { press: "p", does: ["移到项目", "Moves it to a project"] }, { press: "Mod+Z", does: ["撤销刚才的修改", "Undoes the last change"] }, { press: "Escape", does: ["从回收站回到任务", "Returns from trash to tasks"] },
+    { press: "a", does: ["修改负责人", "Changes the assignee"] }, { press: "p", does: ["移到项目", "Moves it to a project"] }, { press: "Mod+Z", does: ["撤销刚才的修改", "Undoes the last change"] }, { press: "Escape", does: ["从回收站回到任务", "Returns from trash to tasks"] },
   ],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
