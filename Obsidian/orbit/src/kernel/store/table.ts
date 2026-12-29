@@ -51,11 +51,15 @@ export class Table {
 
   name = (id: string) => this.#order.name(id);
   key(row: Rec<any>): string { return row[Object.keys(this.of.key)[0]!] as string; }
-  source(id: string, snapshot?: Snapshot): Table {
+  history(id: string, from: string) {
+    return this.rows.get(id)?.snapshots?.filter(s => s.origin.from === from)
+      .sort((a, b) => created(this.#order.stamp(a.stamp), this.#order.stamp(b.stamp))) ?? [];
+  }
+  source(id: string, snapshot?: Snapshot, tips?: Stamp[]): Table {
     const table = new Table(this.of, this.#order);
     if (snapshot) {
       const { stamp, values } = snapshot, entries = Object.entries(values);
-      table.rows.set(id, { id, made: stamp, last: stamp, tips: [stamp], heads: new Map(entries.map(([p, h]) => [p, [h]])),
+      table.rows.set(id, { id, made: stamp, last: stamp, tips: tips ?? [stamp], heads: new Map(entries.map(([p, h]) => [p, [h]])),
         first: new Map(entries.map(([p, h]) => [p, h.stamp])) });
     }
     return table;

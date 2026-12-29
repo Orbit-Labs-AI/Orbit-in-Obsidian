@@ -54,7 +54,7 @@ export const oldKinds = point<{ feature: Feature }, OldKind>({
 
 const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
 const signed = { by, at: maybe(text(100)) };
-const input = shape({ key: text(200), sum: text(20), record: shape({
+const input = shape({ key: text(200), sum: maybe(text(20)), record: shape({
   from: text(200), place: text(4096), ...signed, made: maybe(shape(signed)), previous: maybe(text(20)), values: json(),
 }) });
 const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor"]);
@@ -74,10 +74,13 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
     solo: operation({ ...spec, id: id + "-solo", name: { en: "Import into this personal vault: " + name.en, zh: "接管到此个人仓库：" + name.zh }, when: { workspace: "solo" } }),
     take(tx: Tx, item: Of<typeof input>): Of<typeof output> {
       const key: KeyOf<C> = Object.values(of.key)[0]!.check(item.key, "key");
-      const record = item.record as OldRecord<C>, sums = tx.oldSums(of, key, record.from);
-      if (sums.includes(item.sum)) return tx.fate(of, key) === "deleted" ? "already-deleted" : "nothing-new";
-      if (record.values === null && (!record.previous || !sums.includes(record.previous))) return "no-predecessor";
-      return tx.takeOver(of, key, record);
+      const record = item.record as OldRecord<C>, deleted = tx.fate(of, key) === "deleted";
+      if (record.values === null) {
+        if (deleted) return "already-deleted";
+        if (!tx.oldSums(of, key, record.from).length) return "no-predecessor";
+      }
+      const result = tx.takeOver(of, key, record, "last-import");
+      return deleted && result === "nothing-new" ? "already-deleted" : result;
     },
   };
 }

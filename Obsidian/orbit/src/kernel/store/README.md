@@ -50,7 +50,7 @@ A change has `in` (collection), `id` (record), `seen`, `set` and optionally `mad
 
 ## Import and local storage
 
-An import writes one old record per act. In `old`, `from` names the source and `place` the file. Both in `old` and in its optional `made`, an unknown `by` or `at` is absent. The importer signs as itself. `old.sum` hashes canonical `[place, by or null, at or null, made or null, values]` in the same 20-digit form. The request uses `["", null, "old:<from>:<id>:<old.sum>"]`. Only supply `previous` to `takeOver` for a proven predecessor in that source. It is not a line property. Without it an import adds but cannot replace, certify or delete.
+An import writes one old record per act. In `old`, `from` names the source and `place` the file. Both in `old` and in its optional `made`, an unknown `by` or `at` is absent. The importer signs as itself. `old.sum` hashes canonical `[place, by or null, at or null, made or null, values]` in the same 20-digit form. The request uses `["", null, "old:<from>:<id>:<old.sum>"]`. The reader frame uses `last-import`: compare with the latest snapshot of this record from this source and only write changed fields. A deletion covers all its imported tips, not independent local edits. Direct calls to `takeOver` otherwise need `previous` for a proven predecessor; without it they can add but cannot replace, certify or delete. `previous` is not a line property.
 
 The local `kernel/head.json` checkpoint names images, file ranges, request identities, waits, warnings and work still due. An origin marker identifies a group until the checkpoint records it. Shared records rebuild from the log. Device collections in `kernel/device.<collection>` need their own backup. Private-log writes remain unavailable.
 

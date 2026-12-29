@@ -177,26 +177,29 @@ export class Tx {
   oldSums<C extends AnyCollection>(of: C, key: KeyOf<C>, from: string): readonly string[] {
     const view = this.visible;
     if (!this.#owned(of) || (view.get(of, key) ?? view.deleted(of, key))?.$.private !== false) return [];
-    return this.#store.table(of).rows.get(key)?.snapshots?.filter(s => s.origin.from === from).map(s => s.origin.sum) ?? [];
+    return this.#store.table(of).history(key, from).map(s => s.origin.sum);
   }
 
-  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>): "taken" | "nothing-new" | "deleted-here" {
+  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, predecessor: "named" | "last-import" = "named"): "taken" | "nothing-new" | "deleted-here" {
     const all = this.#store.table(of);
-    if (all.fate(key) === "deleted") return "deleted-here";
+    const latest = predecessor === "last-import", deleted = all.fate(key) === "deleted";
+    if (deleted && !latest) return "deleted-here";
     if (this.#edits.size) throw new Refusal("invalid", "one old record belongs in one act");
     const { previous, values, ...source } = old;
-    const snapshots = all.rows.get(key)?.snapshots?.filter(s => s.origin.from === source.from) ?? [];
-    const candidates = snapshots.filter(s => s.origin.sum === previous);
-    const prior = candidates.length === 1 ? candidates[0] : undefined;
+    const snapshots = all.history(key, source.from);
+    const candidates = latest ? snapshots.filter(s => !s.values[GONE]) : snapshots.filter(s => s.origin.sum === previous);
+    const prior = latest || candidates.length === 1 ? candidates.at(-1) : undefined;
     if (values === null && !prior) return "nothing-new";
     const edit = this.#edit(of, key);
-    edit.table = all.source(key, prior);
+    const tips = latest && values === null ? all.rows.get(key)?.tips.filter(tip =>
+      snapshots.some(s => all.name(s.stamp.act) === all.name(tip.act))) : undefined;
+    edit.table = all.source(key, prior, tips?.length ? tips : undefined);
     edit.old = { ...source, values };
     edit.shown = undefined;
     if (values === null) edit.set[GONE] = true;
     else this.#write(edit, values, true);
     const active = (path: string, value: unknown) => Boolean(of.fields[fieldOf(path)]?.apart && typeof value === "string") ? digest(String(value)) : value;
-    for (const snapshot of prior ? [prior] : snapshots) {
+    if (!latest) for (const snapshot of prior ? [prior] : snapshots) {
       const { sum, ...known } = snapshot.origin;
       const paths = new Set([...Object.keys(snapshot.values), ...Object.keys(edit.set)]);
       if (same(known, source) && [...paths].every(p => same(snapshot.values[p]?.value ?? null, active(p, edit.set[p] ?? null)))) {
@@ -211,7 +214,12 @@ export class Tx {
         if (same(active(p, edit.set[p]), head.value)) delete edit.set[p];
       }
     }
-    for (const path of Object.keys(edit.set)) edit.force.add(path);
+    const paths = Object.keys(edit.set);
+    if (latest && (deleted || !edit.made && !paths.length)) {
+      this.#edits.delete(of.id + "/" + key);
+      return edit.made || paths.length ? "deleted-here" : "nothing-new";
+    }
+    for (const path of paths) edit.force.add(path);
     return "taken";
   }
   do<I, O>(operation: Operation<I, O>, input: I): O {

@@ -118,6 +118,47 @@ test("unchanged deleted records stay quiet, but a later old edit is offered, nev
   await device.close();
 });
 
+test("an edit and deletion between two imports still cover the first version after reopening", { tags: ["transfer.import-records"] }, async () => {
+  let gone = false;
+  const { run, device, expected } = await setup("accident-cut-file", {
+    ...roots, async *read(source) {
+      for await (const entry of roots.read(source)) if ("record" in entry) {
+        yield gone ? { ...entry, record: { ...entry.record, values: { title: "Last words" } }, deletedAt: "2026-12-01T00:00:00Z" } : entry;
+      }
+    },
+  });
+  const key = `entry:${expected.collections.comments[0]!.oldId}` as const;
+  await run();
+  gone = true;
+  await run();
+  await device.close();
+  await device.open();
+  await run();
+  assert.equal(device.orbit.me.fate(rows, key), "deleted");
+  assert.equal(device.orbit.store.lookUp.deleted(rows, key)?.title, "Last words");
+  assert.deepEqual((await run()).added, []);
+  await device.close();
+});
+
+test("a return to the initial words is a new change, a different location alone is not", { tags: ["transfer.import-records"] }, async () => {
+  let title = "todo", place = "one";
+  const { run, device, expected } = await setup("accident-cut-file", {
+    ...roots, async *read(source) {
+      for await (const entry of roots.read(source)) if ("record" in entry) yield { ...entry, record: { ...entry.record, place, values: { title } } };
+    },
+  });
+  const key = `entry:${expected.collections.comments[0]!.oldId}` as const;
+  for (title of ["todo", "done", "todo", "done", "next"]) {
+    assert.deepEqual((await run()).added, [key]);
+    const row = device.orbit.me.get(rows, key)!;
+    assert.equal(row.title, title);
+    assert.equal(row.$.open.length, 0);
+    place += "x";
+    assert.deepEqual((await run()).added, []);
+  }
+  await device.close();
+});
+
 test("when both programs edited the same title the choice survives a second reading", { tags: ["transfer.import-records"] }, async () => {
   let title: string | undefined;
   const { run, world, device, expected } = await setup("accident-cut-file", {

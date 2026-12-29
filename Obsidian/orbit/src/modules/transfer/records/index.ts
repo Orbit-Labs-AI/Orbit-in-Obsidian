@@ -1,12 +1,11 @@
 import type { ImportCount, OldKind, OldRemark, Reading, RecordHost } from "../../../contracts/old-records.ts";
 import { Refusal, type AnyCollection, type Caller, type OldRecord } from "../../../kernel/index.ts";
-import { canonical, plain, sha256 } from "../../../shared/old.ts";
+import { canonical, plain } from "../../../shared/old.ts";
 import { sources } from "./source.ts";
 
 interface Request { edition: "team" | "personal" | "mixed" | "none"; missingFields: readonly string[]; dryRun: boolean }
 const removed = { en: "This was deleted here. Review the later old version before restoring anything.", zh: "此处已删除这条记录，请核对旧版中的后续修改，再决定是否恢复。" };
 const waiting = { en: "The version before this deletion has not arrived.", zh: "删除前的版本尚未到达。" };
-const sourceSum = (old: OldRecord<AnyCollection>) => sha256(canonical([old.place, old.by ?? null, old.at ?? null, old.made ?? null, old.values])).slice(0, 20);
 const count = (kind: string): ImportCount => ({ kind, seen: 0, here: 0, added: 0, deleted: 0, waiting: 0, unread: 0 });
 
 export function recordMigrator(host: RecordHost, caller: Caller, kinds: readonly OldKind[]) {
@@ -65,11 +64,11 @@ export function recordMigrator(host: RecordHost, caller: Caller, kinds: readonly
               for (const field of fields) pending.add(row.kind.split(".")[0] + "." + field);
             }
           }
-          const write = async (old: OldRecord<AnyCollection>) => (await caller.call(operation, { key, record: old, sum: sourceSum(old) }, { dry: dryRun })).out;
+          const write = async (old: OldRecord<AnyCollection>) => (await caller.call(operation, { key, record: old }, { dry: dryRun })).out;
           try {
             let outcome = await write(record), changed = outcome === "taken";
             if (deletedAt !== undefined && outcome !== "deleted-here" && outcome !== "already-deleted") {
-              if (!dryRun) outcome = await write({ from: record.from, place: record.place, at: deletedAt, values: null, previous: sourceSum(record) });
+              if (!dryRun) outcome = await write({ from: record.from, place: record.place, at: deletedAt, values: null });
               changed ||= outcome === "taken";
             }
             if (outcome === "deleted-here" || outcome === "no-predecessor") {
