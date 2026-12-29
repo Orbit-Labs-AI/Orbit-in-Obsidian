@@ -204,6 +204,40 @@ export const toasts: readonly Proof[] = [
     }
     await wait(screen, 11);
   } },
+  { name: "a long Undo stays visible beside Export without covering its title or footer at 900 by 600", async run({ screen }) {
+    await screen.size(900, 600);
+    await screen.run(() => orbit.speak("en"));
+    await screen.run(stand);
+    const title = "Done just before the export, with a title so long that its notice is as high as the buttons below";
+    await say(screen, title);
+    await screen.rest(60);
+    assert.equal((await standing(screen)).length, 1);
+    await screen.run(() => {
+      orbit.openDialog(orbit.grounds.get("view")!, orbit.lives.get("view")!, {
+        key: "export:autumn", title: ["导出秋季计数", "Export the autumn count"], start: {}, width: "large",
+        draw: () => orbit.createElement("div", { style: { height: "700px" } }),
+        save: { label: ["导出", "Export"], run: async () => { (window as unknown as Did).did.push("export"); } },
+      });
+    });
+    await screen.rest(300);
+    assert.deepEqual(await screen.run((title: string) => {
+      const card = document.querySelector<HTMLElement>(".orbit-toast-card")!, rect = card.getBoundingClientRect();
+      const undo = card.querySelector<HTMLElement>(".orbit-toast-actions > .orbit-button")!;
+      const clear = [".orbit-dialog-head", ".orbit-dialog-foot"].every(selector => {
+        const other = document.querySelector(selector)!.getBoundingClientRect();
+        return rect.bottom <= other.top || rect.top >= other.bottom || rect.right <= other.left || rect.left >= other.right;
+      });
+      return {
+        waits: card.hasAttribute("data-waits"), clear, title: card.innerText.includes(title),
+        undo: undo.innerText.trim(), visible: undo.getClientRects().length > 0 && getComputedStyle(undo).visibility === "visible",
+      };
+    }, title), { waits: false, clear: true, title: true, undo: "Undo", visible: true });
+    await screen.click(await screen.at(".orbit-dialog-foot [data-tone=main]"));
+    await screen.rest(300);
+    assert.deepEqual(await did(screen), ["export"]);
+    await press(screen, 1);
+    assert.deepEqual(await did(screen), [title]);
+  } },
   { name: "one notice avoids both a dialog title and its actions and waits when no corner is free", async run({ screen }) {
     await screen.run(stand);
     await screen.run(front);
