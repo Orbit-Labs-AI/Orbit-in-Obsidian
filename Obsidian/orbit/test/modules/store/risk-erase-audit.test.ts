@@ -40,10 +40,10 @@ test("shared agent run cannot read historical private versions of a note moved o
   await mkdir(join(repo.root, "Private"), { recursive: true });
   await mkdir(join(repo.root, "Public"), { recursive: true });
   await writeFile(join(repo.root, "Private", "secret.md"), secretText);
-  await repo.commit("add private note", 1_700_000_100);
+  await repo.commit("add private note");
   await rename(join(repo.root, "Private", "secret.md"), join(repo.root, "Public", "note.md"));
   await writeFile(join(repo.root, "Public", "note.md"), publicText);
-  await repo.commit("move note to public", 1_700_000_200);
+  await repo.commit("move note to public");
 
   const source = gitSource(repo.root);
   t.after(() => source.dispose());
