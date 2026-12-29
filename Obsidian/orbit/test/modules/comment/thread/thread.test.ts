@@ -114,7 +114,7 @@ function mountView(
   return { root, dispose };
 }
 
-test("thread view follows one-centre: quiet fact line above the words, quiet action row below, direct passage and thread tools, and one accent Reply act", {
+test("thread view follows one-centre: quiet fact line above the words, quiet action row with Resolve and More below, and one accent Reply act", {
   tags: ["comment.reply", "comment.resolve", "comment.copy", "comment.delete"],
 }, async () => {
   assert.equal(commentParts.length, 2);
@@ -159,10 +159,15 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
 
       assert.equal(actionRow.querySelectorAll(".orbit-button").length, 0, "no purple Button controls in the thread action row");
       const visible = [...actionRow.querySelectorAll<HTMLElement>("button")].filter(one => one.dataset.words !== "folded");
-      assert.deepEqual(visible.map(one => one.textContent?.trim()), ["Resolve", "Add another passage", "Delete thread"]);
+      assert.deepEqual(visible.map(one => one.textContent?.trim()), ["Resolve", "More actions"]);
       assert.equal(view.root.querySelectorAll('[data-tone="main"]').length, 1, "only Answer/Reply carries the main accent tone");
 
-      const addItem = visible.find(el => el.textContent?.trim() === "Add another passage")!;
+      const more = visible.find(el => el.textContent?.trim() === "More actions")!;
+      more.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
+      await settle(world, dom);
+      const menuItems = [...dom.win.document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')];
+      assert.deepEqual(menuItems.map(one => one.textContent?.trim()), ["Add another passage", "Delete thread"]);
+      const addItem = menuItems.find(el => el.textContent?.trim() === "Add another passage")!;
       addItem.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
       await settle(world, dom);
       assert.deepEqual(chosen, { on: NOTE_KEY, thread: first.thread });
