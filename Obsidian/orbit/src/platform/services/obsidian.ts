@@ -33,7 +33,7 @@ import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { transferHost, type TransferHost } from "../../contracts/transfer.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
-import { createObsidianTransferHost } from "./transfer.ts";
+import { createObsidianTransferHost, type TransferCarrierBridge } from "./transfer.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 
 export interface HostServicesRuntime {
@@ -52,6 +52,7 @@ export interface HostServicesRuntime {
   readonly saveAs: SaveAs | undefined;
   readonly printing: PrintingController | undefined;
   readonly leaving: LeavingController;
+  setTransferCarrier(carrier: TransferCarrierBridge | null): void;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -208,7 +209,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
 
-  const transferSvc = createObsidianTransferHost(app);
+  let transferCarrier: TransferCarrierBridge | null = null;
+  const transferSvc = createObsidianTransferHost(app, { carrier: () => transferCarrier });
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
@@ -263,6 +265,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     saveAs: saveAsSvc,
     printing: printingCtrl,
     leaving: leavingCtrl,
+    setTransferCarrier(carrier) { transferCarrier = carrier; },
     attach,
     dispose,
   };

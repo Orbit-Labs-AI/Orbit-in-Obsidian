@@ -35,6 +35,9 @@ interface ObsidianPluginsManager {
 interface ObsidianInternalSync {
   enabled?: boolean;
   instance?: {
+    vaultId?: string;
+    vaultName?: string;
+    syncStatus?: string;
     syncActivePlugins?: boolean;
     syncInstalledPlugins?: boolean;
     allowActivePlugins?: boolean;
@@ -139,7 +142,8 @@ export function createObsidianTransferHost(
     const bridge = options.carrier?.();
     if (bridge) return bridge.status();
     const obsSync = ext.internalPlugins?.plugins?.sync;
-    if (obsSync?.enabled) return { available: true, active: true, kind: "obsidian-sync" };
+    const obsConnected = Boolean(obsSync?.enabled && (obsSync.instance?.vaultId || obsSync.instance?.vaultName));
+    if (obsConnected) return { available: true, active: true, kind: "obsidian-sync" };
     return { available: false, active: false, kind: "none" };
   };
 
@@ -357,7 +361,7 @@ export function createObsidianTransferHost(
       const channels: PluginListChannel[] = [];
       if (await this.exists("Tools/obsidian/sync.json")) channels.push("orbit-sync");
       const obsSync = ext.internalPlugins?.plugins?.sync;
-      if (obsSync?.enabled) {
+      if (obsSync?.enabled && (obsSync.instance?.vaultId || obsSync.instance?.vaultName)) {
         const inst = obsSync.instance;
         if (inst?.syncActivePlugins !== false && inst?.allowActivePlugins !== false) channels.push("obsidian-sync-list");
         if (inst?.syncInstalledPlugins || inst?.allowInstalledPlugins) channels.push("obsidian-sync-plugins");
