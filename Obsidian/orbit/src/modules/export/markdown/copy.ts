@@ -18,8 +18,9 @@ import { makeBundle, noNote, type MarkdownSource, type MarkdownTools } from "./b
 import type { MakeBundle } from "./parts.ts";
 
 type Live = Operation<{ file: string; at: string; since?: string }, { markdown: string }, unknown>;
-export interface MarkdownHost extends Pick<ExportHostAdapter, "getLanguage" | "getVaultName" | "getVaultConfig" | "markdownPlace">,
+export interface MarkdownHost extends Pick<ExportHostAdapter, "getVaultName" | "getVaultConfig" | "markdownPlace">,
   Pick<WordHostAdapter, "drawDiagram"> {
+  getLanguage(): string;
   picked(): Picked | null;
   readonly stay?: Speaker;
   readonly getBlock?: Live;

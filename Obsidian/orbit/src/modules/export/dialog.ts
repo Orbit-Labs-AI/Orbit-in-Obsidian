@@ -54,7 +54,7 @@ const words = {
   pdfMobileSingle: ["移动端原生 PDF 每次仅支持导出单篇笔记；如需合并多篇笔记，请改选 Word 文档。", "Mobile native PDF exports one note at a time; switch to Word to export several notes together."],
   drawing: ["正在排版…", "Laying out the pages…"],
   reading: ["正在读取笔记…", "Reading the notes…"],
-  noLook: ["预览没有生成：{why}", "The preview could not be made: {why}"],
+  noLook: ["无法生成预览：{why}", "Could not generate preview: {why}"],
   again: ["重试", "Try again"],
 } satisfies Record<string, Words>;
 
@@ -94,7 +94,8 @@ function facts(session: ExportSession, module: ExportModule): Child {
   if (isMarkdown) return markdownFacts(session, module);
   const several = session.files.length > 1 ? [word("several", words.several, { options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }], value: options.text("multiMode") })] : [];
   if (isWord) {
-    return several.length ? listed(several) : module.wordAdapter.isMobile && sentence(module.canPrint ? words.vaultCanPdf : words.vault, {}, "side");
+    const mobileNote = module.wordAdapter.isMobile && sentence(module.canPrint ? words.vaultCanPdf : words.vault, {}, "side");
+    return several.length ? (mobileNote ? [listed(several), mobileNote] : listed(several)) : mobileNote;
   }
   if (session.isMobilePdf) {
     if (session.files.length > 1) return null;

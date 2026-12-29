@@ -1,5 +1,6 @@
 import type { NativePdfRequest } from "../../../contracts/services.ts";
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, MarkdownMemory, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
+import { MOBILE_PAPER_CHOICES } from "../options.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
 import { defaultPaperForLanguage } from "../word/themes.ts";
@@ -30,18 +31,20 @@ export class ExportPdfModule {
   cssVersion = 0;
   unloaded = false;
   readonly #memory: ExportMemory;
+  readonly #language: () => "zh" | "en";
   #choices: ExportChoices = { replaceBuiltin: DEFAULT_SETTINGS.replaceBuiltin, customCss: DEFAULT_SETTINGS.customCss };
   #documentFactory: ((files: readonly ExportNoteRef[], title: string) => PrintDocument) | null = null;
 
-  constructor(adapter: ExportHostAdapter, memory: ExportMemory) {
+  constructor(adapter: ExportHostAdapter, memory: ExportMemory, language: () => "zh" | "en") {
+    this.#language = language;
     this.adapter = adapter;
     this.#memory = memory;
-    this.settings = { ...DEFAULT_SETTINGS, pageSize: defaultPaperForLanguage(adapter.getLanguage()) };
+    this.settings = { ...DEFAULT_SETTINGS, pageSize: defaultPaperForLanguage(adapter.paperLocale()) };
     this.engineHost = {
       ...adapter,
       cssCache: this.cssCache,
       getCssVersion: () => this.cssVersion,
-      t: createTranslator(() => adapter.getLanguage().startsWith("zh")),
+      t: createTranslator(language),
     };
   }
 
@@ -61,7 +64,7 @@ export class ExportPdfModule {
 
   #check(job?: PrintDocument): void {
     const can = this.adapter.availability();
-    if (!can.available) throw new Error(this.adapter.getLanguage().startsWith("zh") ? can.reason.zh : can.reason.en);
+    if (!can.available) throw new Error(can.reason[this.#language()]);
     if (this.unloaded || job?.destroyed) throw new Error(CLOSED);
   }
 
@@ -92,7 +95,11 @@ export class ExportPdfModule {
     if (!file) throw new Error("There are no notes to export.");
     const mobile = await this.adapter.mobilePdf?.();
     if (!mobile) throw new Error(CLOSED);
-    const options: PdfPrintOptions = { ...this.settings, ...overrides };
+    const raw: PdfPrintOptions = { ...this.settings, ...overrides };
+    const options: PdfPrintOptions = {
+      ...raw,
+      pageSize: Object.hasOwn(MOBILE_PAPER_CHOICES, raw.pageSize) ? raw.pageSize : defaultPaperForLanguage(this.adapter.paperLocale()),
+    };
     const job = this.createDocument([file], title || file.basename);
     this.activeJobs.add(job);
     try {
@@ -146,7 +153,7 @@ export class ExportPdfModule {
   }
 
   async load(): Promise<void> {
-    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.getLanguage()));
+    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
     this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#choices };
     this.markdown = {
       reader: own.markdownReader === "plain" ? "plain" : "github",

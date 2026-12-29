@@ -311,6 +311,7 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
   };
 
   const adapter: ExportHostAdapter = {
+    paperLocale: () => language,
     isMacOS: opts.isMacOS ?? true,
     availability: () => opts.available ?? { available: true },
     async desktop() {
@@ -322,7 +323,6 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     async mobilePdf() {
       return opts.mobilePdf ?? null;
     },
-    getLanguage: () => language,
     getVaultName: () => "TestVault",
     getVaultConfig: key => opts.vaultConfig?.[key],
     readOldChoices: async () => ({ ...legacyData, ...storedOwnData }),

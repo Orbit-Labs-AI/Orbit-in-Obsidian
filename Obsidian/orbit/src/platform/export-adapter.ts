@@ -190,8 +190,8 @@ export interface PdfRenderHost {
 export interface ExportHostAdapter extends PdfRenderHost {
   markdownPlace?(pack: PackMarkdown): MarkdownPlace;
   availability(): ExportAvailability;
-  /** The language of Orbit. */
-  getLanguage(): string;
+  readonly paperLocale: () => string;
+
   /** What this plugin's file and that of the old plugin still say; the newer one counts. */
   readOldChoices(): Promise<Record<string, unknown>>;
   patchBuiltinExport(handler: (note: ExportNoteRef) => boolean): () => void;
@@ -283,16 +283,14 @@ class LifetimeBridge implements ExportRenderLifetime {
   }
 }
 
-export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdapter, "getLanguage"> {
+export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => string): ExportHostAdapter {
   const app = plugin.app;
   const vault = app.vault as unknown as App["vault"] & VaultInternals;
   const appInternals = app as unknown as AppInternals;
   let desktopPromise: Promise<PdfDesktopBackend> | null = null;
 
   const isMobileHost = (): boolean => Boolean(Platform.isMobile || appInternals.isMobile);
-  const probeMobile = (): MobilePdfBackend | null => createMobilePdfBackend({
-    platform: Platform as unknown as { readonly canExportPdf?: boolean },
-  });
+  const probeMobile = (): MobilePdfBackend | null => createMobilePdfBackend({ platform: Platform });
 
   const availability = (): ExportAvailability => {
     if (isMobileHost()) {
@@ -347,6 +345,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
     desktop: loadDesktop,
     mobilePdf: loadMobilePdf,
     markdownPlace: pack => createMarkdownPlace(loadDesktop, app.vault, pack),
+    paperLocale,
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {
       try {

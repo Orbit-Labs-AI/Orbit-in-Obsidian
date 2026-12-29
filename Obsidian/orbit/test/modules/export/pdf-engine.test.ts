@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PrintDocument, printRenderedPageToBytes } from "../../../src/modules/export/pdf/engine.ts";
+import { noteLanguage } from "../../../src/modules/export/note.ts";
 import { DEFAULT_SETTINGS } from "../../../src/modules/export/pdf/settings.ts";
 import { createGate, createMockPdfWorld } from "./helpers/pdf-host.ts";
 
@@ -30,6 +31,12 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
+  it("keeps the language named in the note or reads the body, not the interface", () => {
+    assert.equal(noteLanguage("Pages", "ja-JP"), "ja-JP");
+    assert.equal(noteLanguage("标题 正文"), "zh-CN");
+    assert.equal(noteLanguage("Notes of the meeting"), "en-US");
+  });
+
   it("puts the installed CJK family before generic fonts on headings, body and cells", { tags: ["export.pdf-fonts"] }, async () => {
     const markup = '<h1 style="font-family:serif">标题</h1><p style="font-family:sans-serif">正文</p>'
       + '<table><tr><td style="font-family:system-ui">单元格</td></tr></table>';

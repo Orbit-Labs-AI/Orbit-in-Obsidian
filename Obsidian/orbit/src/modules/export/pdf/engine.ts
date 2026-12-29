@@ -11,6 +11,7 @@ import type {
   PrintSurfaceHandle,
   PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
+import { noteLanguage } from "../note.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
@@ -169,24 +170,15 @@ export class PrintDocument {
     if (desktop) {
       this.desktop = desktop;
       const handle = await desktop.openPrintWindow({ width: 900, height: 900 });
-      if (this.destroyed) {
-        handle.close();
-        return;
-      }
-      this.handle = handle;
-      surface = handle;
+      if (this.destroyed) { handle.close(); return; }
+      this.handle = surface = handle;
     } else {
       const mobile = (await this.host.mobilePdf?.()) ?? null;
       if (this.destroyed) return;
-      if (!mobile) {
-        throw new Error("The print window could not be opened.");
-      }
+      if (!mobile) throw new Error("The print window could not be opened.");
       this.mobile = mobile;
       surface = mobile.openSurface({ width: 900, height: 900 });
-      if (this.destroyed) {
-        surface.close();
-        return;
-      }
+      if (this.destroyed) { surface.close(); return; }
     }
     this.surface = surface;
     this.win = surface.win;
@@ -209,7 +201,7 @@ export class PrintDocument {
       if (baseEl && typeof location !== "undefined") baseEl.href = location.href;
       doc.title = this.title;
       if (typeof document !== "undefined") {
-        doc.documentElement.lang = document.documentElement.lang || "";
+
         doc.documentElement.className = document.documentElement.className;
         for (const attr of Array.from(document.body.attributes)) {
           if (attr.name !== "class" && attr.name !== "style") sa(doc.body, attr.name, attr.value);
@@ -251,6 +243,8 @@ export class PrintDocument {
           await this.renderFile(this.files[i]!, i);
         }
       }
+      const first = this.docs[0];
+      if (first) doc.documentElement.lang = first.el.lang;
       await this.settle();
       if (this.dead()) return;
       this.copyStyles(Boolean(settings.usePrintStyles));
@@ -347,9 +341,11 @@ export class PrintDocument {
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
     const holder = this.doc!.createElement("div");
     holder.innerHTML = page.html;
+    entry.el.lang = noteLanguage(holder.textContent ?? "", page.frontmatter?.["language"] ?? page.frontmatter?.["lang"]);
     while (holder.firstChild) {
       entry.sz.appendChild(holder.firstChild);
     }
+
     this.wrapRenderedChildren(entry.sz, prev);
     this.docs.push(entry);
   }
@@ -360,6 +356,7 @@ export class PrintDocument {
     const fm = this.host.parseFrontmatter(md);
     const entry = this.createDocContainer(file, idx, undefined, fm);
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
+    entry.el.lang = noteLanguage(md, fm?.["language"] ?? fm?.["lang"]);
     await this.host.renderMarkdown(md, entry.sz, file.path, this.lifetime);
     if (this.dead()) return;
     this.wrapRenderedChildren(entry.sz, prev);
@@ -603,8 +600,11 @@ export class PrintDocument {
     rp(root, "width");
 
     if (this.pageS) {
+      const pageSettings = this.mobile
+        ? { ...settings, headerLeft: "", headerCenter: "", headerRight: "", footerLeft: "", footerCenter: "", footerRight: "" }
+        : settings;
       this.pageS.textContent = buildPageRuleCss(
-        { ...settings, pageBackground: settings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
+        { ...pageSettings, pageBackground: pageSettings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
         geom,
         this.title,
         this.host,
@@ -680,27 +680,10 @@ export class PrintDocument {
     this.destroyed = true;
     this.ready = false;
     const surface = this.surface ?? this.handle;
-    this.surface = null;
-    this.handle = null;
-    this.desktop = null;
-    this.mobile = null;
-    try {
-      surface?.close();
-    } catch {
-    }
-    try {
-      this.lifetime.unload();
-    } catch {
-    }
-    this.win = null;
-    this.doc = null;
-    this.root = null;
-    this.vc = null;
-    this.baseS = null;
-    this.optS = null;
-    this.pageS = null;
-    this.userS = null;
-    this.geom = null;
+    this.surface = this.handle = this.desktop = this.mobile = null;
+    try { surface?.close(); } catch {}
+    try { this.lifetime.unload(); } catch {}
+    this.win = this.doc = this.root = this.vc = this.baseS = this.optS = this.pageS = this.userS = this.geom = null;
     this.docs = [];
     this.links = [];
     this.embeddedEl = null;

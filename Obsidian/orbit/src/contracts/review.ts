@@ -501,7 +501,7 @@ export const reviewCreated = event({ id: "review.created", feature: "review.requ
 
 const on = itemKind("review");
 export const reviewItem = on.item({
-  wide: true,
+  wide: "changes",
   name: { zh: "审阅", en: "Review" }, icon: "file-check",
   fields: {
     title: on.field(text(limits.title), { name: reviewFields.title, in: "title" }),
@@ -517,7 +517,7 @@ export const reviewItem = on.item({
     changes: on.part({ name: { zh: "有什么变化", en: "What changed" }, place: "centre", order: 100, as: "own" }),
     people: on.part({ name: { zh: "审阅人", en: "Reviewers" }, for: "team", place: "folded", order: 200, as: "own" }),
     comments: on.part({ name: { zh: "评论", en: "Comments" }, place: "folded", order: 300, as: "own" }),
-    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "rows", empty: { zh: "还没有记录", en: "No steps yet" } }),
+    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "rows", says: { one: { zh: "{n} 条记录", en: "{n} step" }, many: { zh: "{n} 条记录", en: "{n} steps" } }, empty: { zh: "还没有记录", en: "No steps yet" } }),
   },
 });
 

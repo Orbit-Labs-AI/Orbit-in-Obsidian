@@ -183,6 +183,6 @@ export interface Screens {
   noteMargin?(setup: (margin: NoteMargin) => MarginOwner): End;
 }
 declare module "../kernel/declare.ts" {
-  interface Screen { readonly host?: Host }
+  interface Screen { readonly host?: Host; readonly places?: NonNullable<Ground["places"]> }
 }
 export const screens = service<Screens>("ui.host", { zh: "这里没有可以打开弹窗的窗口。", en: "There is no window here in which a dialog could open." });

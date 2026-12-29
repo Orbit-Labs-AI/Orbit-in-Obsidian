@@ -41,18 +41,15 @@ export interface SerializeNativeOptions {
   readonly readImageDataUrl?: (src: string, img: HTMLImageElement) => Promise<string | null>;
 }
 
-interface CapBridge {
-  getPlatform?: () => string;
-  isNativePlatform?: () => boolean;
-  PluginHeaders?: readonly { readonly name?: string; readonly methods?: readonly { readonly name?: string }[] }[];
-  Plugins?: { readonly App?: { printToPdf?: (payload: NativePdfRequest) => Promise<unknown> } };
-  nativePromise?: (plugin: string, method: string, options: NativePdfRequest) => Promise<unknown>;
+export interface ProbeMobilePdfDeps {
+  readonly platform?: object | null | undefined;
+  readonly win?: object | null | undefined;
 }
 
-export interface ProbeMobilePdfDeps {
-  readonly platform?: { readonly canExportPdf?: boolean | undefined } | undefined;
-  readonly win?: { readonly Capacitor?: CapBridge; readonly location?: { readonly href?: string } } | null | undefined;
-}
+const field = (value: unknown, key: string): unknown =>
+  value !== null && (typeof value === "object" || typeof value === "function")
+    ? Reflect.get(value, key)
+    : undefined;
 
 const SIZES: ReadonlySet<string> = new Set(["A3", "A4", "A5", "Legal", "Letter", "Tabloid"]);
 const DEV_PATH = /file:\/\/|capacitor_file_|app:\/\/(?!obsidian\.md(?:[/?#"'\s)]|$))|(?:^|[\s"'(=:])\/(?:Users|var\/mobile|private\/var|storage\/emulated|sdcard|Volumes)\/|(?:^|[\s"'(=:])\/home\/[^/\s"'<>]+\/|(?:^|[\s"'(=:])[A-Za-z]:(?:\\|\/(?:Users|Windows|Program Files|[^/\s"'<>]+\/))/i;
@@ -79,6 +76,8 @@ export const containsDevicePath = (text: string): boolean => DEV_PATH.test(text)
 
 const cleanCss = (css: string): string =>
   css
+    .replace(/@import\s+(?:"([^"]*)"|'([^']*)')[^;]*;?/gi, (full, d?: string, s?: string) =>
+      DEV_PATH.test(d ?? s ?? "") ? "" : full)
     .replace(URL_RE, (full, d?: string, s?: string, u?: string) => {
       const raw = d ?? s ?? u ?? "";
       return raw && !raw.startsWith("data:") && DEV_PATH.test(raw) ? "none" : full;
@@ -156,11 +155,26 @@ export async function serializePreparedPageForNative(
   }
 
   const hostDoc = options.hostDocument ?? (typeof document !== "undefined" ? document : undefined);
-  if (head && clone.querySelector("mjx-container") && !clone.querySelector("#MJX-CHTML-styles")) {
-    const mjx = hostDoc?.getElementById("MJX-CHTML-styles") as HTMLStyleElement | null;
-    let css = mjx?.textContent || "";
-    try { if (mjx?.sheet?.cssRules?.length) css = Array.from(mjx.sheet.cssRules, r => r.cssText).join("\n"); } catch {}
-    if (css) { const s = doc.createElement("style"); s.id = "MJX-CHTML-styles"; s.textContent = css; head.appendChild(s); }
+  if (head && clone.querySelector("mjx-container")) {
+    const existing = clone.querySelector<HTMLStyleElement>("#MJX-CHTML-styles");
+    if (!existing || !(existing.textContent || "").trim()) {
+      const mjx = hostDoc?.getElementById("MJX-CHTML-styles");
+      let css = mjx?.textContent || "";
+      try {
+        const sheet = field(mjx, "sheet");
+        const rules = field(sheet, "cssRules");
+        if (rules && typeof rules === "object" && "length" in rules) {
+          const list = Array.from(rules as ArrayLike<CSSRule>, r => r.cssText);
+          if (list.length) css = list.join("\n");
+        }
+      } catch {}
+      if (css) {
+        const s = existing ?? doc.createElement("style");
+        s.id = "MJX-CHTML-styles";
+        s.textContent = css;
+        if (!existing) head.appendChild(s);
+      }
+    }
   }
 
   if (head) {
@@ -173,7 +187,7 @@ export async function serializePreparedPageForNative(
   }
 
   for (const el of clone.querySelectorAll("*")) {
-    for (const a of ["href", "src", "data-src", "srcset", "poster"]) {
+    for (const a of ["href", "xlink:href", "src", "data-src", "srcset", "poster", "data"]) {
       const v = el.getAttribute(a);
       if (v && !(a === "href" && /^obsidian:/i.test(v.trim())) && DEV_PATH.test(v)) el.removeAttribute(a);
     }
@@ -195,18 +209,29 @@ export async function serializePreparedPageForNative(
 const stopped = () => new Refusal("stopped", { en: "PDF printing was stopped.", zh: "PDF 打印已中止。" });
 
 export function probeMobilePdf(deps: ProbeMobilePdfDeps = {}): MobilePdfPort | null {
-  if (!deps.platform?.canExportPdf) return null;
-  const win = deps.win !== undefined ? deps.win : (typeof window !== "undefined" ? (window as unknown as ProbeMobilePdfDeps["win"]) : null);
-  const cap = win?.Capacitor;
-  if (!cap) return null;
-  const native = typeof cap.isNativePlatform === "function" ? Boolean(cap.isNativePlatform()) : typeof cap.getPlatform === "function" ? cap.getPlatform() !== "web" : false;
+  if (field(deps.platform, "canExportPdf") !== true) return null;
+  const win = deps.win !== undefined ? deps.win : (typeof window !== "undefined" ? window : null);
+  const cap = field(win, "Capacitor");
+  if (!cap || typeof cap !== "object") return null;
+  const isNative = field(cap, "isNativePlatform"), getPlat = field(cap, "getPlatform");
+  const native = typeof isNative === "function"
+    ? Boolean(isNative.call(cap))
+    : typeof getPlat === "function"
+      ? getPlat.call(cap) !== "web"
+      : false;
   if (!native) return null;
-  if (Array.isArray(cap.PluginHeaders) && !cap.PluginHeaders.find(e => e.name === "App")?.methods?.some((m: { readonly name?: string }) => m.name === "printToPdf")) return null;
-  const app = cap.Plugins?.App;
-  const invoke = typeof app?.printToPdf === "function"
-    ? (req: NativePdfRequest) => app.printToPdf!(req)
-    : typeof cap.nativePromise === "function"
-      ? (req: NativePdfRequest) => cap.nativePromise!("App", "printToPdf", req)
+  const headers = field(cap, "PluginHeaders");
+  if (Array.isArray(headers)) {
+    const appHeader = headers.find(e => field(e, "name") === "App");
+    const methods = field(appHeader, "methods");
+    if (!Array.isArray(methods) || !methods.some(m => field(m, "name") === "printToPdf")) return null;
+  }
+  const app = field(field(cap, "Plugins"), "App");
+  const appPrint = field(app, "printToPdf"), nativePromise = field(cap, "nativePromise");
+  const invoke = typeof appPrint === "function"
+    ? (req: NativePdfRequest) => Promise.resolve(appPrint.call(app, req))
+    : typeof nativePromise === "function"
+      ? (req: NativePdfRequest) => Promise.resolve(nativePromise.call(cap, "App", "printToPdf", req))
       : null;
   if (!invoke) return null;
   return {
@@ -215,7 +240,10 @@ export function probeMobilePdf(deps: ProbeMobilePdfDeps = {}): MobilePdfPort | n
       await invoke({ ...request, baseUrl: safeBaseUrl(request.baseUrl) });
       if (signal?.aborted) throw stopped();
     },
-    baseUrl: () => safeBaseUrl(win?.location?.href ?? (typeof document !== "undefined" ? document.baseURI : undefined)),
+    baseUrl: () => {
+      const href = field(field(win, "location"), "href");
+      return safeBaseUrl(typeof href === "string" ? href : (typeof document !== "undefined" ? document.baseURI : undefined));
+    },
   };
 }
 

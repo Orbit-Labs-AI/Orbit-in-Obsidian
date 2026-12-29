@@ -351,7 +351,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
       mermaidLoadCalls = 0;
       const runtime = createObsidianDiagramAdapter({
         app: app as App,
-        getLanguage: () => lang,
+        language: () => lang,
         onDiagnostic: e => diagnostics.push(e),
         globalObject: globalObj,
         cssText: ".pele {}",
@@ -595,7 +595,7 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
           render() { return { svg: "<svg></svg>", width: 100, height: 100 }; },
         };
         const globalObj: Record<string, unknown> = { pele: basePele };
-        const runtime = createObsidianDiagramAdapter({ app: app as App, getLanguage: () => "en", globalObject: globalObj });
+        const runtime = createObsidianDiagramAdapter({ app: app as App, language: () => "en", globalObject: globalObj });
         runtime.start();
         const wrappedPele = globalObj["pele"] as PeleEngine;
 

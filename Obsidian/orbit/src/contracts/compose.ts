@@ -16,7 +16,7 @@ const place = (says: Words) => text(2_000, says);
 const since = (says: Words) => text(40, says);
 const from = {
   file: file({ zh: "从哪篇笔记：在仓库中的路径或持久编号（file:…）", en: "The note they come from: its path in the vault or its lasting key (file:…)" }),
-  since: maybe(since({ zh: "读这些块时笔记的版本，照抄 docmodel.get 的 version", en: "The version in which the blocks were read, as docmodel.get gave it" })),
+  since: maybe(since({ zh: "读这些块时笔记的版本，照抄 docmodel.get 的 version", en: "The `version` returned by docmodel.get when these blocks were read" })),
   blocks: list(place({ zh: "块的位置，照抄 docmodel.get；一个小标题带上它下面的整个章节", en: "Place of a block, as docmodel.get gave it; the place of a section takes all of it" }), limits.blocks, { zh: "哪些块，按原来的顺序放在一起", en: "Which blocks; they keep their order" }),
 };
 const target = {

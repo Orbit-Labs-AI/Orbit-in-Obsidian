@@ -411,7 +411,7 @@ export function mountBlock(options: BlockMountOptions): void {
           source: rawBody,
           findings: [{
             line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong",
-            says: { zh: "这个旧决策块里的编号格式不对，请检查 id。", en: "This old decision block has an invalid ID. Check its id." },
+            says: { zh: "这个旧决策块里的编号格式不对，请检查 ID。", en: "This old decision block has an invalid ID. Check its id." },
           }],
           here,
         });

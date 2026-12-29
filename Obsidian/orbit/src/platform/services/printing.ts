@@ -12,7 +12,7 @@ export async function createObsidianPrinting(options: {
   readonly desktop: boolean;
   readonly borrowed: BorrowedReport;
   readonly signal: AbortSignal;
-  readonly platform?: { readonly canExportPdf?: boolean };
+  readonly platform?: object | null | undefined;
   readonly mobilePdf?: MobilePdfPort | null;
 }): Promise<PrintingController | undefined> {
   if (options.desktop) {

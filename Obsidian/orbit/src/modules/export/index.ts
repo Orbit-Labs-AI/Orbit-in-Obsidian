@@ -19,10 +19,11 @@ const words = { offered: ["有笔记可以导出", "Something is ready to be exp
 
 export default implement(exportModule, async context => {
   const host = context.use(exportHost), ui = context.use(screens), me = ui.stay(context.signal), row = "last";
-  const { adapter, word } = await host.open() as { readonly adapter: Omit<ExportHostAdapter, "getLanguage">; readonly word: WordHostAdapter };
-  const fullAdapter: ExportHostAdapter = { ...adapter, getLanguage: () => ui.host.language.peek() };
+  const { adapter, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
   const markdown = markdownFor(context, {
-    ...fullAdapter,
+    ...adapter,
+    getLanguage: () => ui.host.language.peek(),
+    getBlock,
     stay: me,
     picked: () => ui.notes?.picked?.() ?? null,
     ...word.drawDiagram ? { drawDiagram: word.drawDiagram } : {},
