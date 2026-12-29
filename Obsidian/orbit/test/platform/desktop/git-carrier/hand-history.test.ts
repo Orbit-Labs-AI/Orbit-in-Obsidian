@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, type TestContext } from "node:test";
-import { lab } from "../git/lab.ts";
+import { test } from "node:test";
 import { shared, type Side } from "./two.ts";
 
 const tags = ["sync.exact-commit"];
@@ -66,30 +65,9 @@ for (const merged of [false, true]) {
   });
 }
 
-async function pair(t: TestContext, format: "sha1" | "sha256") {
-  const { home, server, at, add, open } = await shared(t);
-  if (format === "sha1") return { at, server, add };
-  const seed = await lab(t, "--object-format=sha256");
-  await seed.write("Plan.md", "one\n");
-  await seed.commit("first");
-  const bare = join(home, "wide.git");
-  await at(home, "clone", "-q", "--bare", seed.root, bare);
-  return {
-    at, server: bare,
-    async add(name: string) {
-      const root = join(home, name);
-      await at(home, "clone", "-q", bare, root);
-      await at(root, "config", "user.name", name);
-      await at(root, "config", "user.email", name + "@example.invalid");
-      await mkdir(join(home, name + " device"));
-      return open(name);
-    },
-  };
-}
-
 test("concurrent hand histories survive a push race with their original identities in both object formats", { tags }, async t => {
   for (const format of ["sha1", "sha256"] as const) {
-    const { at, server, add } = await pair(t, format);
+    const { at, server, add } = await shared(t, undefined, format);
     const [a, b] = await Promise.all([add("Anne"), add("Ben")]);
     await Promise.all([a.now(), b.now()]);
     assert.equal(await at(server, "rev-parse", "--show-object-format"), format);
