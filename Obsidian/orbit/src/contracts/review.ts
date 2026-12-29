@@ -4,6 +4,7 @@ import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
+import { reference } from "./reference.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import {
   collection, command, contract, day, dialog, digest, each, event, files, flag, give, key, list, long, maybe, moment, one, operation, orNull, setting, shape, text, way, whole, writes,
@@ -548,6 +549,7 @@ export const reviewModule = contract({
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
     give(startsWithOrbit, { id: "review.line", feature: "review.line", data: null }),
     reviewLink,
+    give(reference, { id: "review.reference", feature: "lifecycle.reference-registry", data: {} }),
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),
     way("menu", submitReview, { at: "file", group: "change", icon: "file-check" }),

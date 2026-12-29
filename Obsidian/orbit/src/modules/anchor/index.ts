@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { oldPassages } from "./old.ts";
 import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
@@ -9,7 +10,7 @@ import { implement, Refusal, type Context, type Eye, type Look, type Moment } fr
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/index.ts";
-import { createNoteManager, watchLatest, type NoteState } from "./notes.ts";
+import { createNoteManager, type NoteState } from "./notes.ts";
 import {
   choicesOf, fileOfPlace, normalizeText, pick, projectNow, projectWas, sameEvidence, shownOf,
   readEvidence, spotSpan, stand, stepOf, textAtSpot, toStanding, trail, validEvidence,
@@ -57,7 +58,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       await resolveBatch(keys, context, judged);
       return judged;
     });
-    const historyWatch = watchLatest(context, versionHistory, code => {
+    const historyWatch = watchPoint(context, versionHistory, code => {
       if (historyProvider === code) return;
       historyProvider = code;
       keeper.providerChanged();

@@ -18,7 +18,6 @@ export type EngineEvidence = engine.Evidence<Place, Version>;
 export type EngineStep = engine.Step<Place, Version>;
 export type EngineKept = engine.Kept<Place, Version>;
 export type EngineStanding = engine.Standing<Block>;
-export type EngineTarget = engine.Target<Place, Version>;
 
 export const digestOld = (text: string): string => sha256Hex(text);
 export const digest = (text: string): string => digestOld(text).slice(0, 16);
