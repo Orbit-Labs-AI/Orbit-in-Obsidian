@@ -32,6 +32,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 ### Fixed
 
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
+- After local storage is cleared, Orbit waits for you to choose an identity even if the vault has only one author. It warns about missing local drafts and no longer opens that author’s private records automatically.
 
 ## [0.1.0-dev.24] — in preparation
 

@@ -42,97 +42,101 @@ interface PreparedName {
   readonly flags: number;
 }
 
-const preparedCache = new WeakMap<Sheet, PreparedName>();
-const planCache = new Map<string, QueryPlan>();
-let lastNames = "";
-let lastPlan: QueryPlan | null = null;
-const sylScratch = new Uint32Array(8);
-const initPairScratch = new Uint32Array(4);
+class NameMatcher {
+  readonly #preparedCache = new WeakMap<Sheet, PreparedName>();
+  readonly #planCache = new Map<string, QueryPlan>();
+  #lastNames = "";
+  #lastPlan: QueryPlan | null = null;
+  readonly #sylScratch = new Uint32Array(8);
+  readonly #initPairScratch = new Uint32Array(4);
 
-function queryPlanOf(names: string): QueryPlan {
-  if (lastPlan !== null && names === lastNames) return lastPlan;
-  const cached = planCache.get(names);
-  if (cached) {
-    lastNames = names;
-    lastPlan = cached;
-    return cached;
-  }
-  const plan = buildQueryPlan(names);
-  if (planCache.size >= 16) planCache.delete(planCache.keys().next().value!);
-  planCache.set(names, plan);
-  lastNames = names;
-  lastPlan = plan;
-  return plan;
-}
-
-function prepareSheet(sheet: Sheet): PreparedName {
-  const cached = preparedCache.get(sheet);
-  if (cached && cached.title === sheet.title && cached.aliases === sheet.aliases) return cached;
-
-  sylScratch.fill(0);
-  initPairScratch.fill(0);
-
-  const titleFold = foldText(sheet.title);
-  const titleMasks = computeTextMasks(titleFold, sheet.title, sylScratch, initPairScratch);
-
-  let charMask = titleMasks.charMask;
-  let directAsciiMask = titleMasks.directAsciiMask;
-  let hanMaskLo = titleMasks.hanMaskLo;
-  let hanMaskHi = titleMasks.hanMaskHi;
-  let flags = titleMasks.isoIuvMask << FLAG_ISO_IUV_SHIFT;
-  if (titleMasks.hasHan) flags |= FLAG_HAS_HAN | FLAG_TITLE_HAN;
-  if (titleMasks.directAsciiMask !== 0) flags |= FLAG_TITLE_ASCII;
-
-  let aliasEntries: PreparedAlias[] | null = null;
-  if (sheet.aliases.length > 0) {
-    aliasEntries = [];
-    for (let i = 0; i < sheet.aliases.length; i++) {
-      const raw = sheet.aliases[i]!;
-      const fold = foldText(raw);
-      const m = computeTextMasks(fold, raw, sylScratch, initPairScratch);
-      aliasEntries.push({
-        raw,
-        fold,
-        charMask: m.charMask,
-        directAsciiMask: m.directAsciiMask,
-        hanMaskLo: m.hanMaskLo,
-        hanMaskHi: m.hanMaskHi,
-        hasHan: m.hasHan,
-        hasAscii: m.directAsciiMask !== 0,
-        wordInitMask: m.wordInitMask,
-        isoIuv: m.isoIuvMask,
-      });
-      charMask |= m.charMask;
-      directAsciiMask |= m.directAsciiMask;
-      hanMaskLo |= m.hanMaskLo;
-      hanMaskHi |= m.hanMaskHi;
-      if (m.hasHan) flags |= FLAG_HAS_HAN;
-      flags |= m.isoIuvMask << FLAG_ISO_IUV_SHIFT;
+  planOf(names: string): QueryPlan {
+    if (this.#lastPlan !== null && names === this.#lastNames) return this.#lastPlan;
+    const cached = this.#planCache.get(names);
+    if (cached) {
+      this.#lastNames = names;
+      this.#lastPlan = cached;
+      return cached;
     }
+    const plan = buildQueryPlan(names);
+    if (this.#planCache.size >= 16) this.#planCache.delete(this.#planCache.keys().next().value!);
+    this.#planCache.set(names, plan);
+    this.#lastNames = names;
+    this.#lastPlan = plan;
+    return plan;
   }
 
-  const hasHan = (flags & FLAG_HAS_HAN) !== 0;
-  const prepared: PreparedName = {
-    title: sheet.title,
-    aliases: sheet.aliases,
-    titleFold,
-    titleCharMask: titleMasks.charMask,
-    titleDirectAsciiMask: titleMasks.directAsciiMask,
-    titleHanMaskLo: titleMasks.hanMaskLo,
-    titleHanMaskHi: titleMasks.hanMaskHi,
-    titleWordInitMask: titleMasks.wordInitMask,
-    aliasEntries,
-    charMask,
-    directAsciiMask,
-    hanMaskLo,
-    hanMaskHi,
-    sylBloom: hasHan ? sylScratch.slice() : null,
-    initPairBloom: hasHan ? initPairScratch.slice() : null,
-    flags,
-  };
-  preparedCache.set(sheet, prepared);
-  return prepared;
+  prepare(sheet: Sheet): PreparedName {
+    const cached = this.#preparedCache.get(sheet);
+    if (cached && cached.title === sheet.title && cached.aliases === sheet.aliases) return cached;
+
+    this.#sylScratch.fill(0);
+    this.#initPairScratch.fill(0);
+
+    const titleFold = foldText(sheet.title);
+    const titleMasks = computeTextMasks(titleFold, sheet.title, this.#sylScratch, this.#initPairScratch);
+
+    let charMask = titleMasks.charMask;
+    let directAsciiMask = titleMasks.directAsciiMask;
+    let hanMaskLo = titleMasks.hanMaskLo;
+    let hanMaskHi = titleMasks.hanMaskHi;
+    let flags = titleMasks.isoIuvMask << FLAG_ISO_IUV_SHIFT;
+    if (titleMasks.hasHan) flags |= FLAG_HAS_HAN | FLAG_TITLE_HAN;
+    if (titleMasks.directAsciiMask !== 0) flags |= FLAG_TITLE_ASCII;
+
+    let aliasEntries: PreparedAlias[] | null = null;
+    if (sheet.aliases.length > 0) {
+      aliasEntries = [];
+      for (let i = 0; i < sheet.aliases.length; i++) {
+        const raw = sheet.aliases[i]!;
+        const fold = foldText(raw);
+        const m = computeTextMasks(fold, raw, this.#sylScratch, this.#initPairScratch);
+        aliasEntries.push({
+          raw,
+          fold,
+          charMask: m.charMask,
+          directAsciiMask: m.directAsciiMask,
+          hanMaskLo: m.hanMaskLo,
+          hanMaskHi: m.hanMaskHi,
+          hasHan: m.hasHan,
+          hasAscii: m.directAsciiMask !== 0,
+          wordInitMask: m.wordInitMask,
+          isoIuv: m.isoIuvMask,
+        });
+        charMask |= m.charMask;
+        directAsciiMask |= m.directAsciiMask;
+        hanMaskLo |= m.hanMaskLo;
+        hanMaskHi |= m.hanMaskHi;
+        if (m.hasHan) flags |= FLAG_HAS_HAN;
+        flags |= m.isoIuvMask << FLAG_ISO_IUV_SHIFT;
+      }
+    }
+
+    const hasHan = (flags & FLAG_HAS_HAN) !== 0;
+    const prepared: PreparedName = {
+      title: sheet.title,
+      aliases: sheet.aliases,
+      titleFold,
+      titleCharMask: titleMasks.charMask,
+      titleDirectAsciiMask: titleMasks.directAsciiMask,
+      titleHanMaskLo: titleMasks.hanMaskLo,
+      titleHanMaskHi: titleMasks.hanMaskHi,
+      titleWordInitMask: titleMasks.wordInitMask,
+      aliasEntries,
+      charMask,
+      directAsciiMask,
+      hanMaskLo,
+      hanMaskHi,
+      sylBloom: hasHan ? this.#sylScratch.slice() : null,
+      initPairBloom: hasHan ? this.#initPairScratch.slice() : null,
+      flags,
+    };
+    this.#preparedCache.set(sheet, prepared);
+    return prepared;
+  }
 }
+
+const matcher = new NameMatcher();
 
 function osaDistance(a: string, b: string, maxEdits: number): number {
   const la = a.length;
@@ -216,10 +220,10 @@ function toSpans(raw: string, hit: FieldScore): Span[] {
 }
 
 export function nameFit(sheet: Sheet, names: string, matchCase: boolean): Fit | null {
-  const plan = queryPlanOf(names);
+  const plan = matcher.planOf(names);
   if (!plan.norm) return null;
 
-  const rec = prepareSheet(sheet);
+  const rec = matcher.prepare(sheet);
   const hasHanAny = (rec.flags & FLAG_HAS_HAN) !== 0;
   if (!passesPrefilter(rec.charMask, rec.directAsciiMask, rec.hanMaskLo, rec.hanMaskHi, hasHanAny, false, plan)) {
     return null;

@@ -27,7 +27,7 @@ export const words = {
   disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
   search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], hint: ["搜索条目", "Search items"],
   all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"], published: ["已发布", "Published"],
-  mine: ["与我相关", "Mine"], everyone: ["全部", "All"],
+  mine: ["与我相关", "Mine"],
   kind: ["类型", "Type"], status: ["状态", "State"], open: ["未关闭", "Open"], closed: ["已关闭", "Closed"], merged: ["已合并", "Merged"],
   draft: ["草稿", "Draft"], author: ["作者", "Author"], updates: ["更新", "Updated"], checks: ["检查", "Checks"], review: ["审阅", "Review"], size: ["修改", "Changes"], labels: ["标签", "Labels"],
   unknown: ["未知", "Unknown"], pending: ["检查中", "Pending"], success: ["检查通过", "Checks passed"], failure: ["检查失败", "Checks failed"],
@@ -247,7 +247,7 @@ export async function findBacklinkedNotes(
   return found;
 }
 
-function metadataLines(item: Item): Line[] {
+function metadataLines(item: Item, team: boolean): Line[] {
   const lines: Line[] = [];
   const pull = item.facts?.pull;
   if (pull) {
@@ -261,13 +261,13 @@ function metadataLines(item: Item): Line[] {
     if (pull.decision === "approved") lines.push({ words: pair(words.approved) });
     else if (pull.decision === "changes") lines.push({ words: pair(words.changes), tone: "warn" });
     else if (pull.decision === "waiting") lines.push({ words: pair(words.waiting) });
-    if (pull.asked.length) {
+    if (team && pull.asked.length) {
       const asked = pull.asked.map(u => "@" + u).join(", ");
       lines.push({ words: { zh: `等待审阅：${asked}`, en: `Reviewers: ${asked}` } });
     }
   }
   const assignees = item.facts?.assignees ?? [];
-  if (assignees.length) {
+  if (team && assignees.length) {
     const names = assignees.map(u => "@" + u).join(", ");
     lines.push({ words: { zh: `负责人：${names}`, en: `Assignees: ${names}` } });
   }
@@ -277,21 +277,23 @@ function metadataLines(item: Item): Line[] {
   return lines;
 }
 
-function itemSteps(session: Session, repo: string, key: Key<"github">, item: Item, revision: Revision): Step[] {
+function itemSteps(session: Session, repo: string, key: Key<"github">, item: Item, revision: Revision, team: boolean): Step[] {
   const account = session.account;
   if (!account) return [];
   const seenItem = { key, title: item.title, revision };
   const steps: Step[] = [];
-  const mineAssigned = (item.facts?.assignees ?? []).some(u => u.toLowerCase() === account.login.toLowerCase());
   if (item.state === "open") {
-    steps.push({
-      id: mineAssigned ? "unassign-me" : "assign-me",
-      name: pair(mineAssigned ? words.unassignMe : words.assignMe),
-      after: pair(mineAssigned ? words.unassignedDone : words.assignedDone),
-      icon: mineAssigned ? "user-minus" : "user-plus",
-      item: seenItem,
-      act: () => act(updateItem, { account, repository: repo, number: item.number, title: item.title, change: { mine: !mineAssigned } }, []),
-    });
+    if (team) {
+      const mineAssigned = item.facts?.assignees.some(u => u.toLowerCase() === account.login.toLowerCase()) ?? false;
+      steps.push({
+        id: mineAssigned ? "unassign-me" : "assign-me",
+        name: pair(mineAssigned ? words.unassignMe : words.assignMe),
+        after: pair(mineAssigned ? words.unassignedDone : words.assignedDone),
+        icon: mineAssigned ? "user-minus" : "user-plus",
+        item: seenItem,
+        act: () => act(updateItem, { account, repository: repo, number: item.number, title: item.title, change: { mine: !mineAssigned } }, []),
+      });
+    }
     if (item.kind === "pull" && item.facts?.pull?.draft) {
       steps.push({
         id: "ready",
@@ -370,6 +372,7 @@ function typingTarget(target: EventTarget | null): boolean {
 }
 
 export function detail(ctx: Context, session: Session): ItemCode {
+  const team = ctx.workspace.kind === "team";
   const current = new WeakMap<Stay, { reader: Observer; answer: ReturnType<typeof state<Reading | undefined>> }>();
   return {
     watch(key, stay, show) {
@@ -406,8 +409,8 @@ export function detail(ctx: Context, session: Session): ItemCode {
           values: { title },
           texts: {},
           path: [{ title: point.repository + "#" + point.number }],
-          lines: item ? metadataLines(item) : [],
-          steps: item ? itemSteps(session, point.repository, key as Key<"github">, item, revision) : [],
+          lines: item ? metadataLines(item, team) : [],
+          steps: item ? itemSteps(session, point.repository, key as Key<"github">, item, revision, team) : [],
           mayNot: ["title"],
           open: [],
         });

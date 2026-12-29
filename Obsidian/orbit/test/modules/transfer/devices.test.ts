@@ -3,7 +3,8 @@ import { test, type TestContext } from "node:test";
 import {
   checkFormat, listDevices, setDevice, transferHost, type DeviceFiles, type TransferHost,
 } from "../../../src/contracts/transfer.ts";
-import { offer, type Operation } from "../../../src/kernel/index.ts";
+import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { contract, give, implement, offer, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -117,8 +118,50 @@ test("uncertain activity blocks old builds and an unreadable device or settings 
   await rejects(call(checkFormat, { format: "store" }), { reason: "not-ready" });
 });
 
+test("a new device with no old ID uses a confirmed member identity, never an ambiguous roster match", { tags: ["transfer.device-readiness"] }, async t => {
+  const of = contract({ id: "roster", gives: [give(identityReads, { id: "roster.reads", feature: "identity.me", data: {} })] });
+  const world = new World(), person = "person-1";
+  const reads = { byline: () => ({ person, sure: "known" }) } as unknown as IdentityReads;
+  const device = new Device(world, [...modules.filter(m => m.of.id === "transfer"),
+    { of, load: async () => ({ default: implement(of, () => ({ gives: { "roster.reads": reads } })) }) }], person);
+  const members = [{ id: "ada" }];
+  const versions: DeviceFiles = {
+    build: "0.1.0-dev.24", local: () => null, list: async () => [],
+    read: async path => path === "Collaboration/team/members.json" ? JSON.stringify({ schema: 1, members }) : null,
+  };
+  device.setup = () => ({
+    person, workspace: { kind: "team", name: "Vault" },
+    services: [offer(transferHost, { versions, open() {}, async inspect() { return { installed: [], carrierRunning: false }; } })],
+  });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.still());
+  const waiting = async () => (await world.finish(orbit.me.call(listDevices, {}))).out.waiting;
+  deepStrictEqual(await waiting(), []);
+  members.push({ id: "bea" });
+  deepStrictEqual(await waiting(), ["ada", "bea"]);
+});
+
+test("a returning installation acknowledges only observed old activity within a day of clock skew", { tags: ["transfer.announce-build", "transfer.device-readiness"] }, async t => {
+  const { call, report, device, start } = await open(t);
+  report("ada", id, -0.01, "0.1.0-dev.23", 2);
+  deepStrictEqual((await call(listDevices, {})).waiting, ["ada"]);
+  await device.close();
+  const again = await start();
+  const first = await again(listDevices, {});
+  deepStrictEqual(first.waiting, []);
+  equal(first.devices[0]?.here, true);
+  await again(setDevice, {});
+  deepStrictEqual(await again(listDevices, {}), first);
+  report("ada", id, -0.02, "0.1.0-dev.23", 2);
+  deepStrictEqual((await again(listDevices, {})).waiting, ["ada"]);
+  report("ada", id, -2, "0.1.0-dev.23", 2);
+  await again(setDevice, {});
+  deepStrictEqual((await again(listDevices, {})).waiting, ["ada"]);
+});
+
 test("the same device can go back to dev.23: recent old activity supersedes a move, but another person's device ID cannot", { tags: ["transfer.announce-build", "transfer.device-readiness"] }, async t => {
-  const { call, report } = await open(t);
+  const { call, report, device, start } = await open(t);
   report("ada", id, 2, "0.1.0-dev.23", 2);
   report("bea", id, 1, "0.0.5", 1);
   const moved = await call(listDevices, {});
@@ -127,4 +170,13 @@ test("the same device can go back to dev.23: recent old activity supersedes a mo
   report("ada", id, -0.01, "0.1.0-dev.23", 2);
   const back = await call(listDevices, {});
   deepStrictEqual(back.waiting, ["ada", "bea"]);
+  await device.close();
+  device.skew += day;
+  const returned = await start();
+  const sameBuild = await returned(listDevices, {});
+  deepStrictEqual(sameBuild.waiting, ["bea"]);
+  equal(sameBuild.devices.filter(row => row.here).length, 1);
+  const next = await returned(setDevice, {});
+  equal(next, undefined);
+  deepStrictEqual(await returned(listDevices, {}), sameBuild);
 });

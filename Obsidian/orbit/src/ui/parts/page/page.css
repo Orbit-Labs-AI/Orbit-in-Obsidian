@@ -409,6 +409,10 @@
     overscroll-behavior: contain;
   }
 
+  .orbit-page-main > :is(.orbit-alert-bar, .orbit-sentence-pattern) + .orbit-sentence-pattern[data-size="side"]:has(+ .orbit-action-row) {
+    margin-block: 12px;
+  }
+
   /* As wide as the line above, also where a scroll bar takes room beside it. */
   .orbit-page-main {
     inline-size: calc(100cqi - 2 * var(--orbit-page-side));

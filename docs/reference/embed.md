@@ -187,7 +187,7 @@ No output.
 
 ### Change how an item stands in a note (`embed.update`)
 
-Turns an item in a note into a link, a card or a live block. Nothing else in the note changes, and one undo takes it back.
+Turns an item in a note into a link, a card or a live block. Nothing else in the note changes, and one undo reverts it.
 
 | Property | Value |
 | --- | --- |
@@ -277,7 +277,7 @@ After items were renamed, puts their present titles in place of the old ones in 
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
 | `embed.act` | Act on an item in the text | `embed.open-here` | Opens the task, decision or thread at the cursor without a mouse. |
-| `embed.form` | Change how an item is shown | `embed.update` | Turns an item in a note into a link, a card or a live block. Nothing else in the note changes, and one undo takes it back. |
+| `embed.form` | Change how an item is shown | `embed.update` | Turns an item in a note into a link, a card or a live block. Nothing else in the note changes, and one undo reverts it. |
 | `embed.insert` | Put an item into a note | `embed.open-picker` | Chooses an item at the cursor and writes it as a link. |
 | `embed.places` | Where an item stands | `embed.list-places` | Lists the notes that name an item, each with its line. Look here before an item is archived or deleted. |
 | `embed.read` | Items of a note for an agent | `embed.get`, `embed.list` | Gives the Markdown that puts an item into a note. A reader without Orbit sees its title. Lists the tasks, decisions, threads and other items that a note names, each with its present title and state, so that none has to be looked up by itself. |

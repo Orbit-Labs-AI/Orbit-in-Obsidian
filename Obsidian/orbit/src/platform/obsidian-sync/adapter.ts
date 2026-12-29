@@ -50,12 +50,13 @@ export function createObsidianSyncAdapter({ app, clock, isOnline = () => true, s
   function inspect(): ObsidianSyncReport {
     const observed: Reading = stopped.aborted ? { reason: "stopped" } : sync.check();
     const result = observed.reason === "settled" && listeners.size && !stop ? { reason: "unknown" as const } : observed;
-    const { reason } = result;
+    const { reason } = result, conflicts = stopped.aborted ? undefined : sync.conflicts();
     return {
       phase: reason === "other-types-off" || reason === "too-large" || reason === "excluded" ? "failed" : reason,
       summary: words(result),
       otherTypesOff: reason === "other-types-off",
       canEnableOtherTypes: reason === "other-types-off" && sync.canEnable(),
+      conflictCopiesOff: !!conflicts, canEnableConflictCopies: conflicts?.canChange === true,
       canOpenSettings: !stopped.aborted && sync.canOpen(),
     };
   }
@@ -91,6 +92,12 @@ export function createObsidianSyncAdapter({ app, clock, isOnline = () => true, s
     inspect, watch, dispose, refreshOnline: changed,
     get active() { return !stopped.aborted && usesSync(app); },
     openSettings: () => !stopped.aborted && sync.open(),
+    enableConflictCopies() {
+      if (stopped.aborted) return false;
+      const saved = sync.saveCopies();
+      changed();
+      return saved;
+    },
     enableOtherTypes() {
       const before = revision;
       const enabled = !stopped.aborted && sync.enable();
