@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { Hand, installWith, otherWindow } from "../../e2e/hand.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 
-const [asked = "kept", shots] = process.argv.slice(2), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
+export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-one", "ways-six", "ways-ribbon", "kept-own", "off-own", "find-own"] as const;
+const [asked = appParts[0], shots] = process.argv.slice(2), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "settings-" + asked, deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n", ...scenario.startsWith("ways-") ? { ".obsidian/appearance.json": JSON.stringify({ showRibbon: scenario === "ways-ribbon" }) } : {} } });
 await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "ways-one" ? "oneWay" : scenario.startsWith("ways-") ? "sixWays" : "modules");

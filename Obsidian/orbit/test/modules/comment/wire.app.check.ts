@@ -220,7 +220,7 @@ async function openNoteAndRunCommand(session: OrbitAppSession, path: string): Pr
 }
 
 export async function runCommentWireAppCheck() {
-  const shotsDir = process.env["ORBIT_WIRE_SHOTS"]?.trim() || undefined;
+  const shotsDir = process.env.ORBIT_APP_PICTURES ?? (process.env["ORBIT_WIRE_SHOTS"]?.trim() || undefined);
   const session = await openOrbitApp({
     name: "comment-wire",
     deadlineMs: 180_000,
