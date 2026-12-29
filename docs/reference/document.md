@@ -21,20 +21,20 @@ Gives a file a lasting key when its sharing scope is known. A private path never
 
 ### Excluded folders (`document.excluded-folders`)
 
-Orbit looks for no tasks or mentions here and does not create or change notes. You can still read and comment.
+Orbit skips task and mention scans and automatic edits in these folders. You can still edit notes yourself or ask your agent to do so in a private chat.
 
 | Property | Value |
 | --- | --- |
 | Normal | `["Templates","Attachments","Tools","Memory","Guides","Collaboration"]` |
 | Type and limits | `array<string> (<= 100)` |
-| Who may set it | Team (maintainers) |
+| Who may set it | Person (all devices) |
 | Level | Advanced |
 
 | Value | Sentence |
 | --- | --- |
 | `[]` | Orbit excludes no additional folders. |
-| 1 item | Orbit leaves notes in A unchanged. |
-| Multiple items | Orbit leaves notes in … and … unchanged. |
+| 1 item | Orbit skips automatic edits in A. |
+| Multiple items | Orbit skips automatic edits in … and …. |
 
 ### Scanned folders (`document.watched-folders`)
 

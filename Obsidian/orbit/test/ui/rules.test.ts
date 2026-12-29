@@ -166,12 +166,21 @@ test("styles stay in our layers, on their own component, with the colours of the
   assert.deepEqual([said(columns, strip(".orbit-columns-card::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px; block-size: 40px;"))], [bar, bar, bar]);
 });
 
+test("only a touch corner toast clears the navbar and home bar; a foot toast stays in the page flow", () => {
+  const rules = rulesOf(read("src/ui/parts/toast/toast.css"));
+  const lifted = rules.filter(rule => rule.body.includes("--orbit-navbar"));
+  assert.deepEqual(lifted.map(rule => rule.selector), ['.orbit-toast[data-place="corner"]']);
+  assert.ok(lifted[0]!.within.includes("@media (hover: none)"));
+  assert.ok(lifted[0]!.body.includes("inset-block-end: calc(var(--orbit-navbar, 0px) + env(safe-area-inset-bottom, 0px) + 8px)"));
+  assert.ok(rules.some(rule => rule.selector === '.orbit-toast[data-place="foot"]' && rule.body.includes("position: static")));
+});
+
 test("every variable of Obsidian that we read exists in Obsidian and in all recorded themes", { tags: ["ui.window-styles"] }, () => {
   const themes = JSON.parse(read("test/ui/host/themes.json")) as Record<string, Record<string, string>>;
   const used = new Set([...styles().matchAll(/var\((--(?!orbit-)[a-z0-9-]+)/g)].map(match => match[1]!));
   for (const [theme, values] of Object.entries(themes)) assert.deepEqual([...used].filter(name => !(name in values)), [], theme);
   assert.ok(Object.keys(themes).length >= 12 && used.size > 10);
-  const own = new Set([...styles().matchAll(/(--orbit-[a-z-]+):/g)].map(match => match[1]!)), inline = new Set(["--orbit-acts", "--orbit-columns", "--orbit-digits", "--orbit-export-ratio", "--orbit-export-wide", "--orbit-gutter", "--orbit-level", "--orbit-port", "--orbit-share"]);
+  const own = new Set([...styles().matchAll(/(--orbit-[a-z-]+):/g)].map(match => match[1]!)), inline = new Set(["--orbit-acts", "--orbit-columns", "--orbit-digits", "--orbit-export-ratio", "--orbit-export-wide", "--orbit-gutter", "--orbit-level", "--orbit-navbar", "--orbit-port", "--orbit-share"]);
   assert.deepEqual([...styles().matchAll(/var\((--orbit-[a-z-]+)/g)].map(match => match[1]!).filter(name => !own.has(name) && !inline.has(name)), []);
 });
 
