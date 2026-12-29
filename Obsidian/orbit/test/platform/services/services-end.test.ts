@@ -40,7 +40,7 @@ async function on(work: (context: Context, turn: Speaker) => unknown) {
   };
 }
 
-test("no declaration of a service can be changed after it was made", () => {
+test("no declaration of a service can be changed after it was made", { tags: ["runtime.provider-ownership"] }, () => {
   for (const token of [...declared, files, pages]) {
     assert.ok(Object.isFrozen(token) && Object.isFrozen(token.missing), token.id);
     assert.throws(() => { (token as { only?: unknown }).only = undefined; }, TypeError);
@@ -51,7 +51,7 @@ test("no declaration of a service can be changed after it was made", () => {
   assert.equal(Object.isFrozen(words), false);
 });
 
-test("every handle that a module kept answers off once the module is off, and says that nothing was sent", async () => {
+test("every handle that a module kept answers off once the module is off, and says that nothing was sent", { tags: ["runtime.provider-ownership"] }, async () => {
   const { kit, context, off, close } = await on(() => {});
   await kit.secrets.service.set("model", "SYNTHETIC-KEY");
   const [n, s, p, w, c, a, r, v] = [net, secrets, processes, workers, clipboard, saveAs, printing, surroundings].map(token => context.use(token as Service)) as [any, any, any, any, any, any, any, any];
@@ -70,7 +70,7 @@ test("every handle that a module kept answers off once the module is off, and sa
   await close();
 });
 
-test("switching a module off ends the request, the process, the worker and the print that it began", async () => {
+test("switching a module off ends the request, the process, the worker and the print that it began", { tags: ["runtime.provider-ownership"] }, async () => {
   const { kit, context, off, close } = await on(() => {});
   const waits = (_: unknown, signal: AbortSignal) => new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("cut")), { once: true }));
   kit.net.setHandler(waits);
@@ -112,7 +112,7 @@ test("a key is neither written nor deleted once its module went off while the ca
   }
 });
 
-test("a service taken with the turn of another module ends with either of the two", async () => {
+test("a service taken with the turn of another module ends with either of the two", { tags: ["runtime.provider-ownership"] }, async () => {
   for (const first of ["module", "turn"]) {
     const { kit, context, speaker, stop, close } = await on(() => {});
     kit.workers.register("long", () => {});
@@ -127,7 +127,7 @@ test("a service taken with the turn of another module ends with either of the tw
   }
 });
 
-test("a handle lives as long as whoever asked: the operation that is named, otherwise the module, not the job that happens to run", async () => {
+test("a handle lives as long as whoever asked: the operation that is named, otherwise the module, not the job that happens to run", { tags: ["runtime.provider-ownership"] }, async () => {
   const kept: { mine?: { get(name: string): Promise<unknown> }; own?: { get(name: string): Promise<unknown> } } = {};
   const { context, run, go, close } = await on((context, turn) => {
     kept.mine = context.use(secrets, turn);

@@ -381,8 +381,8 @@ try {
           await ensureGuideActive();
           await execCommand("orbit:export.run-pdf");
         },
-        ".orbit-dialog",
-        [".orbit-dialog"],
+        ".orbit-dialog:has(.orbit-export-pages canvas)",
+        [".orbit-dialog:has(.orbit-export-pages)"],
         () => hand.until("pdf preview settled", () => Boolean(
           document.querySelector(".orbit-dialog .orbit-export-page canvas")
           && !document.querySelector(".orbit-dialog .orbit-loading-state"),
@@ -400,8 +400,8 @@ try {
           await ensureGuideActive();
           await execCommand("orbit:export.run-word");
         },
-        ".orbit-dialog",
-        [".orbit-dialog"],
+        ".orbit-dialog:has(.orbit-export-sheet)",
+        [".orbit-dialog:has(.orbit-export-sheet)"],
         () => hand.until("word summary settled", () => Boolean(
           document.querySelector(".orbit-dialog .orbit-export-sheet")
           && !document.querySelector(".orbit-dialog .orbit-loading-state"),
