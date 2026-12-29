@@ -79,7 +79,7 @@ export class Shell extends Component {
         if (at) this.#refused(error, at);
       },
     });
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections, () => this.host));
     this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
     this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, places: (declared, leaf) => this.#placesFor(declared.what.id, leaf) };
   }

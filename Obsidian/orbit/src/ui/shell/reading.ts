@@ -8,6 +8,9 @@ import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts";
 const NOT_OF_THE_NOTE = "button, .internal-embed, .collapse-indicator, .code-block-flair, .orbit, mjx-container, mjx-assistive-mml, .mod-header, .mod-footer";
 const WORDLESS = "img, video, audio, iframe, canvas, svg, .internal-embed, hr";
 
+/** A part of a drawn note, with the lines that it shows. */
+export interface DrawnSection { readonly element: HTMLElement; readonly line: number; readonly endLine: number }
+
 /** Obsidian tells which lines a drawn section shows only while it draws, so the way to ask again is kept with each. */
 export class Sections {
   readonly #asked = new WeakMap<Element, MarkdownPostProcessorContext>();
@@ -21,6 +24,14 @@ export class Sections {
     };
     const { startContainer, endContainer } = range, first = at(startContainer) ?? at(endContainer);
     return first?.parentElement ? [...first.parentElement.children].filter((one): one is HTMLElement => this.#asked.has(one) && range.intersectsNode(one)) : [];
+  }
+
+  /** What of the note is drawn in this column now, in the order of the text; nothing that is drawn from another text. */
+  drawnIn(column: HTMLElement, path: string, text: string): readonly DrawnSection[] {
+    return [...column.children].flatMap(element => {
+      const context = this.#asked.get(element), info = context?.sourcePath === path ? context.getSectionInfo(element as HTMLElement) : null;
+      return info && new FileText(info.text).text === text ? [{ element: element as HTMLElement, line: info.lineStart, endLine: info.lineEnd }] : [];
+    });
   }
 
   /** The characters of the note that this selection covers; null where that is not certain, because the note is drawn from another text or by somebody else. */
