@@ -9,6 +9,7 @@ import {
   listDevices,
   removeDevice,
   renewDevice,
+  takeFolder,
   trustDevice,
   unlinkRecords,
   update,
@@ -24,6 +25,7 @@ import {
   Button,
   component,
   confirm,
+  counted,
   Disclosure,
   FailedState,
   fill,
@@ -45,6 +47,16 @@ import {
   type Words,
 } from "../../ui/index.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
+import { joining } from "./team/join/view.ts";
+import { W as joinWords } from "./team/join/words.ts";
+import { comparison } from "./team/devices/view.ts";
+import { available, colleague } from "./team/devices/devices.ts";
+import type { Waiting } from "./team/folders/keep.ts";
+import { folderSays, W as folderWords } from "./team/folders/words.ts";
+import { groupPage } from "./team/groups/page.ts";
+import type { Directory } from "./team/members/list.ts";
+import { memberPage } from "./team/members/page.ts";
+import { W as memberWords } from "./team/members/words.ts";
 import { deviceLabel, W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
@@ -66,6 +78,7 @@ interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
+  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly folders: () => Waiting | null } | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -84,9 +97,21 @@ const IdentityPage = component(
     states: { rest: ["平时", "At rest"] },
   },
   ui => {
-    const { surface, claimPerson, oldAnswer } = ui.props.peek().deps;
+    const { surface, claimPerson, oldAnswer, team } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
     const focusSource = sourceOf(screen.input);
+    const asked = (screen.input ?? {}) as { readonly invitedBy?: string; readonly show?: string };
+    const invited = team && focusSource && asked.invitedBy !== undefined ? focusSource : undefined;
+    const mode = state<"home" | "join" | "devices" | "invite" | "members" | "groups">(invited ? "invite" : team && (asked.show === "members" || asked.show === "groups") ? asked.show : "home");
+    const back = () => { mode.value = "home"; };
+    const naming = team && joining(surface, team.members, team.suggestion, back);
+    const comparing = team && comparison(surface, team.members, back);
+    const myself = () => team?.members.list().find(member => member.me);
+    const listing = team && memberPage(surface, team.members, {
+      back, maintains: team.maintains, invite: () => myself() ? comparing!.copy() : null,
+      renameMe: me => { naming!.begin(me); mode.value = "join"; }, groups: () => { mode.value = "groups"; },
+    });
+    const grouping = team && groupPage(surface, team.members, () => { mode.value = "members"; });
 
     const read = state<{ readonly info: Here; readonly rows: readonly DeviceRow[]; readonly places: readonly Place[] } | null>(null);
     const error = state<unknown>(null);
@@ -99,6 +124,7 @@ const IdentityPage = component(
       try {
         const [info, rows, places] = await Promise.all([stay.call(getIdentity, {}), stay.call(listDevices, {}), stay.call(listAgents, {})]);
         if (life.ended || at !== refreshSerial) return;
+        comparing?.prepare(rows.out);
         read.value = { info: info.out, rows: rows.out, places: places.out };
         error.value = null;
       } catch (err) {
@@ -204,7 +230,8 @@ const IdentityPage = component(
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
     const actsOf = (row: DeviceRow, info: Here, leads: boolean): Child => {
-      const owner = focusSource === row.source ? claimPerson(row.source) : null;
+      const claim = focusSource === row.source ? claimPerson(row.source) : null;
+      const owner = team && claim ? colleague(team.members, claim, info.person)?.person : claim;
       if (row.is === "stopped" || row.removedBefore) return [
         trusting(row, W.stillMine, "quiet"),
         h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),
@@ -258,6 +285,16 @@ const IdentityPage = component(
       });
     };
 
+    const folderBar = () => {
+      const waits = team?.folders();
+      if (!waits) return null;
+      const { which, path } = waits;
+      return h(AlertBar, { key: "folder", tone: "warn", text: folderSays(waits), exits: waits.is === "occupied" ? [{ label: folderWords.mine, onPress: async ({ event }: From) => {
+        await stay.call(takeFolder, { which, path }, pressed(event));
+        toast(ground, { text: fill(folderWords.used, { path }) });
+      } }] : [] });
+    };
+
     return () => {
       if (error.value) {
         return h(
@@ -273,11 +310,22 @@ const IdentityPage = component(
       if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
       const { info, rows, places } = read.value, page = pageSays(info, rows, places);
+      const mine = myself();
+      if (mode.value === "join" && naming) return naming.draw(mine);
+      if (mode.value === "members" && listing) return listing.draw();
+      if (mode.value === "groups" && grouping) return grouping.draw();
+      if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined);
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
       return h(Page, { title: W.title, says: h(SettingIntro, { text: page.lead }) }, [
         ...page.bars.map(bar => barOf(bar, page, info, own)),
+        folderBar(),
+        !!naming && !!comparing && !!info.key && h(SettingItemRow, { key: "name", name: mine ? asWritten(mine.name) : joinWords.name },
+          h(Button, { label: mine ? joinWords.change : joinWords.join, tone: mine ? "quiet" : "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }),
+          rows.some(available) && comparing.open(() => { mode.value = "devices"; })),
+        !!team && h(SettingItemRow, { key: "members", name: memberWords.title, beside: counted(team.members.list().filter(member => !member.left).length, "人", "person", "people") },
+          h(Button, { label: memberWords.show, onPress: () => { mode.value = "members"; } })),
         fold(
           "agents",
           W.localAgentsHead,
@@ -336,8 +384,8 @@ const IdentityPage = component(
   },
 );
 
-export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"]) {
+export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"], team?: ViewDeps["team"]) {
   return (screen: Screen, stay: Stay) => {
-    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer } }));
+    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer, team } }));
   };
 }

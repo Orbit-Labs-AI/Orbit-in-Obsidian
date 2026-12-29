@@ -19,8 +19,8 @@ class Page {
   readonly screen: Screen;
   readonly language: Language;
   constructor(screen: Screen, language: Language) { this.screen = screen; this.language = language; }
-  static async open(t: TestContext, language: Language): Promise<Page> {
-    const screen = await chrome.page(`${files.url}/test/modules/identity/page/index.html?lang=${language}`), page = new Page(screen, language);
+  static async open(t: TestContext, language: Language, more = ""): Promise<Page> {
+    const screen = await chrome.page(`${files.url}/test/modules/identity/page/index.html?lang=${language}${more}`), page = new Page(screen, language);
     t.after(() => screen.close());
     await screen.size(1100, 820);
     await page.until("the page", () => "identity" in window && document.querySelector(".orbit-setting-item") !== null);
@@ -189,6 +189,102 @@ describe("the page Identity and devices in a window, on real kernels with real s
       }
       await screen.size(1100, 820);
     }
+    await page.clean();
+  });
+});
+
+const M = {
+  zh: { show: "查看成员", you: "你", waits: "还没加入", unchecked: "还没核对他的设备", more: "更多", add: "添加名字", act: "添加", rename: "改名", undo: "撤销", clash: "两台设备给了不同的名字", back: "返回身份与设备" },
+  en: { show: "Show members", you: "You", waits: "Hasn’t joined yet", unchecked: "Device not checked yet", more: "More", add: "Add a name", act: "Add", rename: "Rename", undo: "Undo", clash: "Two devices gave different names", back: "Back to identity and devices" },
+} as const;
+
+describe("the list of members in a team", { concurrency: 2 }, () => {
+  const rowsOf = (page: Page) => page.screen.run(() => [...document.querySelectorAll<HTMLElement>("#view [role=row]")].map(row => row.innerText.replace(/\s+/g, " ").trim()).filter(Boolean));
+  const picture = async (page: Page, name: string) => {
+    if (!pictures) return;
+    mkdirSync(pictures, { recursive: true });
+    for (const [width, height] of [[1100, 820], [390, 844]] as const) {
+      await page.screen.size(width, height);
+      await page.screen.rest(200);
+      writeFileSync(join(pictures, `${name}-${page.language}-${width}.png`), await page.screen.picture());
+    }
+    await page.screen.size(1100, 820);
+    await page.screen.rest(120);
+  };
+  const enter = async (page: Page, words: string) => {
+    await page.until(words, words => [...document.querySelectorAll<HTMLElement>("button, [role=menuitem]")].some(one => one.getClientRects().length > 0 && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)), words);
+    await page.screen.run(words => {
+      document.querySelector("[data-aim]")?.removeAttribute("data-aim");
+      [...document.querySelectorAll<HTMLElement>("button, [role=menuitem]")].find(one => one.getClientRects().length > 0 && (one.innerText.trim() === words || one.getAttribute("aria-label") === words))!.dataset.aim = "";
+    }, words);
+    await page.screen.click(await page.screen.at("[data-aim]"));
+  };
+
+  for (const language of ["zh", "en"] as const) test(`people stand in the middle, one fact each, and one act is filled (${language})`, { timeout: 40_000, tags: ["identity.members", "identity.avatar"] }, async t => {
+    const page = await Page.open(t, language, "&team"), { screen } = page, w = M[language];
+    await screen.run(async () => {
+      await identity.press("Mac", "join", { name: "Ada" });
+      await identity.press("Mac", "add", { members: [{ name: "Bob Miller", username: "bob" }, { name: "陈东" }, { name: "Gus" }] });
+      await identity.press("Mac", "change", { person: "name:gus", left: true });
+      await identity.bring("iPad");
+      await identity.press("iPad", "join", { name: "Lin" });
+      await identity.meet();
+    });
+    await enter(page, w.show);
+    await page.until("the list", () => document.querySelectorAll("#view [role=row]").length >= 5);
+    const rows = await rowsOf(page), of = (name: string) => rows.find(row => row.includes(name)) ?? "";
+    assert.ok(of("Ada").includes(w.you) && of("Bob Miller").includes("@bob") && of("Bob Miller").includes(w.waits) && of("Lin").includes(w.unchecked), rows.join(" | "));
+    assert.ok(!of("Ada").includes(w.unchecked) && rows.at(-1)!.includes("Gus"), rows.join(" | "));
+    const seen = await screen.run(() => {
+      const all = [...document.querySelectorAll<HTMLElement>("#view button")].filter(one => one.getClientRects().length > 0 && !one.closest("[role=row]"));
+      const hues = [...document.querySelectorAll<HTMLElement>("#view .orbit-person-mark-seal[data-hue]")].map(one => getComputedStyle(one).backgroundColor);
+      return { actions: all.length, filled: all.filter(one => one.dataset.tone === "main").length, colours: new Set(hues).size, wide: document.documentElement.scrollWidth <= innerWidth };
+    });
+    assert.ok(seen.actions <= 5 && seen.filled === 1 && seen.colours >= 4 && seen.wide, JSON.stringify(seen));
+    await picture(page, "members");
+    await page.clean();
+  });
+
+  test("a name is added and changed at once, each with a way back, and a clash of two names is settled by one press", { timeout: 40_000, tags: ["identity.members"] }, async t => {
+    const page = await Page.open(t, "en", "&team"), { screen } = page, w = M.en;
+    await enter(page, w.show);
+    await enter(page, w.more);
+    await enter(page, w.add);
+    await page.until("the slip", () => document.activeElement?.matches(".orbit-popover input"));
+    await screen.type("Cem");
+    await enter(page, w.act);
+    await page.until("Cem", () => document.querySelector("#view")!.textContent!.includes("Cem") && document.querySelector(".orbit-popover") === null);
+    await enter(page, w.undo);
+    await page.until("no Cem", () => ![...document.querySelectorAll<HTMLElement>("#view [role=row]")].some(row => row.innerText.includes("Cem")));
+
+    await screen.run(() => identity.press("Mac", "add", { members: [{ name: "Dana" }, { name: "Bob", username: "bob" }] }));
+    const row = (name: string) => screen.run(name => {
+      document.querySelector("[data-row]")?.removeAttribute("data-row");
+      const row = [...document.querySelectorAll<HTMLElement>("#view [role=row]")].find(row => row.innerText.includes(name))!;
+      row.dataset.row = "";
+    }, name);
+    await page.until("Dana", () => document.querySelector("#view")!.textContent!.includes("Dana"));
+    await row("Dana");
+    await screen.move(await screen.at("[data-row]"));
+    await screen.click(await screen.at("[data-row] button.orbit-unfolding-action"));
+    await enter(page, w.rename);
+    await page.until("the slip of the row", () => document.activeElement?.matches(".orbit-popover input"));
+    await screen.run(() => { (document.activeElement as HTMLInputElement).select(); });
+    await screen.type("Dana Lee");
+    await screen.key("Enter");
+    await page.until("the new name, with a way back", (undo: string) => document.querySelector("#view")!.textContent!.includes("Dana Lee") && document.body.innerText.includes(undo) && document.querySelector(".orbit-popover") === null, w.undo);
+
+    await screen.run(async () => {
+      await identity.bring("iPad");
+      await identity.press("Mac", "change", { person: "gh-bob", name: "Robert" });
+      await identity.press("iPad", "change", { person: "gh-bob", name: "Bobby" });
+      await identity.meet();
+    });
+    await page.until("the question", (words: string) => document.querySelector("#view")!.textContent!.includes(words), w.clash);
+    await enter(page, "Robert");
+    await page.until("it is settled", (words: string) => !document.querySelector("#view")!.textContent!.includes(words) && document.querySelector("#view")!.textContent!.includes("Robert"), w.clash);
+    await enter(page, w.back);
+    await page.until("the page before", (words: string) => [...document.querySelectorAll<HTMLElement>("#view button")].some(one => one.innerText.trim() === words), w.show);
     await page.clean();
   });
 });

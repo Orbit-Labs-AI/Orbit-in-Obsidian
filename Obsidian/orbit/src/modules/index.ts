@@ -23,7 +23,7 @@ import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { historyModule } from "../contracts/history.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
-import { identityModule } from "../contracts/identity.ts";
+import { identityModule, known, memberFolders, people } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
@@ -74,7 +74,7 @@ export const modules: readonly Module[] = [
   { of: guardModule, load: () => import("./guard/index.ts") },
   { of: historyModule, load: () => import("./history/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
-  { of: identityModule, load: () => import("./identity/index.ts") },
+  { of: guarded(identityModule, recordRule(people, "owner", [known]), recordRule(memberFolders, "owner", [memberFolders, people, known])), load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },

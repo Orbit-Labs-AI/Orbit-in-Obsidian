@@ -75,6 +75,19 @@
     font-size: var(--orbit-side);
   }
 
+  .orbit-thread-who-btn {
+    min-block-size: var(--orbit-target);
+    margin-block: calc((1.6em - var(--orbit-target)) / 2);
+    margin-inline: -4px;
+    padding-inline: 4px;
+    border-radius: var(--orbit-round);
+    cursor: pointer;
+  }
+
+  .orbit-thread-who-btn:hover {
+    background: var(--orbit-near);
+  }
+
   .orbit-thread-passage-btn[data-still] {
     cursor: auto;
   }

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { devices, identityModule, known } from "../../../src/contracts/identity.ts";
+import { devices, groups, identityModule, known, memberFolders, members, people } from "../../../src/contracts/identity.ts";
 import type { Card, Signed, ThisDevice } from "../../../src/contracts/identity.ts";
 import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
@@ -141,7 +141,8 @@ test("only operations that need a press write answer, whose, gone or kept; the v
 });
 
 test("alone no word about others stands in a command, tool, field or refusal", { tags: ["identity.me", "identity.overview"] }, () => {
-  const words = JSON.stringify(identityModule, (key, value) => (key === "replaces" || key === "member" || typeof value === "function" ? undefined : value));
+  const teamOnly = new Set<unknown>([people, groups, memberFolders, members]);
+  const words = JSON.stringify(identityModule, (key, value) => (teamOnly.has(value) || value?.when?.workspace === "team" || ["replaces", "feature", "member"].includes(key) || typeof value === "function" ? undefined : value));
   assert.deepEqual(words.match(/成员|同事|队友|团队|名册|指派|协作|\b(member|colleague|teammate|team|roster|assign)\w*/gi), null);
 });
 
