@@ -1044,6 +1044,7 @@ export const splitModule = contract({
     fileChanges(copyFiles),
     fileChanges(createInPane),
     command(createSnapshot, { replaces: replaces("save-split") }),
+    splitHistoryPart,
     dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
     kindMenu("split.menu-inherit", "inherit", 48, "list-restart", "恢复按规则标记", "Use inherited kind"),
@@ -1074,7 +1075,6 @@ export const splitModule = contract({
     command(openHistory, { replaces: replaces("show-history") }),
     dialogPaneManager,
     legacyTab("agent"), legacyTab("middle"),
-    splitHistoryPart,
     splitStatusPart,
     give(deviceTakers, { id: takeOver.id, feature: takeOver.feature, data: { name: takeOver.name, take: takeOver } }),
     command(togglePane, {

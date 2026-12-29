@@ -165,7 +165,6 @@ export const backupSummaryLines: Lines = (stay, show) => {
       show([{ kind: "state", id: "git.summary.unavailable", tone: "warn", name: { zh: "无法读取 Git 备份状态", en: "Git backup status is unavailable" } }]);
     });
   };
-  stay.settings([gitBackup], refresh);
   stay.on(backupChanged, refresh);
   stay.on(surroundingsChanged, refresh);
   refresh();

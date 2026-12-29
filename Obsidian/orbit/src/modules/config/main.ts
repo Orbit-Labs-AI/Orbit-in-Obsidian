@@ -30,7 +30,7 @@ export default implement(config, context => {
   void firstStart(ui, me, stay, context.has(surroundings) ? context.use(surroundings).form : tab.device.form).catch(error => { if (!context.signal.aborted) ui.host.report(error); });
   return {
     operations: {
-      open: ({ page, setting }) => { now.focused = !page; return tab.open(page ? [page] : [], setting); },
+      open: ({ page, setting }) => { now.focused = !page; if (setting) stop.leadTo(setting); return tab.open(page ? [page] : [], setting); },
       beginStart: begun,
       finishStart: finished,
       shareObsidian: shareObsidianHandler,

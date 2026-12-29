@@ -505,6 +505,20 @@ test("disconnect while Maintenance starts is quiet; a real loading fault still r
   }
 });
 
+test("whoever is led to a setting finds the advanced part of its page open, and only then", { tags: ["config.unified-settings"] }, () => {
+  const settings = loadRegisterSettings(["document.excluded-folders", "layout.text-width-default"]);
+  const modules: ModuleState[] = [{ id: "document", name: { zh: "文档", en: "Documents" }, what: { zh: "文档", en: "Documents" }, state: "running", takes: [], settings }];
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules }), folds: Folds = new Map();
+  const tab = connectSettingsTab({ host: fakeHost("en"), stay, folds, tab: {
+    device: { form: "computer", carrier: null }, fill() {}, refresh() {}, settle() {}, close() {}, async open() {},
+  } });
+  tab.leadTo("layout.text-width-default");
+  assert.equal(folds.get("general")?.peek() ?? false, false);
+  tab.leadTo("document.excluded-folders");
+  assert.equal(folds.get("files")?.peek(), true);
+  tab();
+});
+
 test("Maintenance follows a waiting record on the phone without opening the page and stops on disconnect", { tags: ["system.health-indicator"] }, () => {
   let notify!: Parameters<NonNullable<SettingsPartItem["code"]>>[1], stopped = 0, refreshes = 0;
   const part: SettingsPartItem = {
@@ -522,7 +536,7 @@ test("Maintenance follows a waiting record on the phone without opening the page
   assert.ok(page);
   assert.equal(page.warns(), false);
   const before = refreshes;
-  notify([{ kind: "item", id: "problem", name: { zh: "有些记录暂时读不了", en: "Unreadable records" }, waits: true }]);
+  notify([{ kind: "state", id: "problem", tone: "warn", name: { zh: "有些记录暂时读不了", en: "Unreadable records" } }]);
   assert.equal(page.warns(), true);
   assert.equal(page.value(), "Unreadable records");
   notify([]);
