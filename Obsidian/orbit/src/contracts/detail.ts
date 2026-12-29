@@ -147,6 +147,7 @@ export interface PartCode {
 }
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark }
 export interface ItemCode {
+  readonly version?: (item: Key, path: string, value: unknown, stay: Stay) => string | undefined;
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
   readonly parts: Readonly<Record<string, PartCode>>;
   readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];

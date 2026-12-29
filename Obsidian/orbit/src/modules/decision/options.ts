@@ -24,7 +24,6 @@ export const options = (context: Context): Draw => (screen, stay) => {
     let shown = "";
     life.effect(() => {
       const row = current.value, wording = row && wordingOf(row);
-      if (!shown && row && !row.options.length) life.frame(() => screen.el.querySelector<HTMLElement>("[data-first]")?.focus());
       if (wording !== shown || row && standing(row)) { choose.value = ""; shown = wording ?? ""; }
       for (const one of [...row?.options ?? [], ...row?.points ?? []]) {
         const value = entries.get(one.id);
@@ -85,6 +84,9 @@ export const options = (context: Context): Draw => (screen, stay) => {
             h(Button, { label: add, icon: "plus", onPress: () => { adding.value = !adding.value; } }),
             !!row.options.length && h(Button, { label: edit, icon: "pencil", onPress: () => { editing.value = !editing.value; } })),
           !deciding && (adding.value || !row.options.length) && input("new", ["新选项，按回车添加", "New option, Enter to add"], words => ({ options: { add: [{ words }] } })),
+          !row.options.length && !deciding && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => {
+            active.frame(() => screen.el.querySelector<HTMLElement>("input[data-first]")?.focus());
+          } }),
           editing.value && row.options.map(one => [
             change(one.id, pair(decisionFields.options)), pointFields(one.id, "for"), pointFields(one.id, "against"),
           ]),

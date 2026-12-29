@@ -136,7 +136,9 @@ export class Desk {
     this.#made.add(blank);
     if (kind && this.top === blank) {
       blank.busy.value = true;
-      if (await this.#show(kind, item, "instead", null, ++this.#turn)) return item;
+      try {
+        if (await this.#show(kind, item, "instead", null, ++this.#turn)) return item;
+      } finally { blank.busy.value = false; }
     }
     if (this.#ground.peek().length === 1 && this.top === blank) this.ports.say({ item, open: false });
     this.#clear();

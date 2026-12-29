@@ -30,6 +30,7 @@ const words = {
   done: ["{done} / {all}", "{done} of {all}"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],
   advanced: ["谁可以修改，以及平常用不到的内容。", "Who may change it, and what is rarely needed."], create: ["新建", "Create"], unfinished: ["“{title}”写到一半，还没有新建。", "{title} was begun and isn’t created yet."], untitled: ["没有标题的条目", "An item without a title"],
   goOn: ["接着写", "Go on with it"], discard: ["丢弃", "Throw it away"], elsewhere: ["归到别处", "Put it elsewhere"], belongs: ["归到项目或任务", "Put it in a project or task"], out: ["移出“{title}”", "Take it out of {title}"],
+  unreadable: ["无法显示这个值。", "This value cannot be shown."],
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
   keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], yes: ["是", "Yes"],
 } satisfies Record<string, Words>;
@@ -223,18 +224,30 @@ export class PageView extends View {
     return !by.agent && this.workspace === "solo" ? when : fill(words.wroteBy, { who: asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)), when });
   }
   version({ path, field }: Rival, { value }: Version): Words {
+    const described = this.page.code.version?.(this.page.key, path, value, this.page.stay);
+    if (described !== undefined) return asWritten(described);
     const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
-    if (known) return this.said(field, value) ?? words.nothing;
+    if (!type) return words.unreadable;
     if (!hasValue(value)) return words.nothing;
-    return value === true ? words.yes : typeof value === "string" ? pair(type && this.options(type)[value] || { zh: value, en: value }) : asWritten(text(value));
+    if (known) return this.said(field, value) ?? words.nothing;
+    if (typeof value === "object") return words.unreadable;
+    if (typeof value === "string") {
+      if (type.keys || type.of?.keys) {
+        const name = this.page.stay.nameOf(value);
+        return name === value ? words.unreadable : asWritten(name);
+      }
+      return pair(this.options(type)[value] ?? { zh: value, en: value });
+    }
+    return value === true ? words.yes : asWritten(text(value));
   }
   rivals(): Child {
     const { page, screen } = this;
     return page.rivals.value.map(rival => {
       const { path, field, long, here, other } = rival, name = pair(rival.name), stamps = { name, mine: this.wrote(here.wrote), theirs: this.wrote(other.wrote) }, ready = !long || other.text !== undefined, key = `rival:${path}:${other.wrote.act}`;
-      const free = ready && (!page.data.fields[field]?.write || page.may(field)), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
+      const first = this.version(rival, here), second = this.version(rival, other);
+      const free = ready && (long || first !== words.unreadable && second !== words.unreadable) && (!page.data.fields[field]?.write || page.may(field)), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
       return [
-        h(AlertBar, { key, tone: "warn", text: long ? fill(words.versionsLong, stamps) : fill(words.versions, { ...stamps, here: this.version(rival, here), other: this.version(rival, other) }),
+        h(AlertBar, { key, tone: "warn", text: long ? fill(words.versionsLong, stamps) : fill(words.versions, { ...stamps, here: first, other: second }),
           ...(free && { exits: [{ label: words.keep, onPress: settle("this") }, { label: words.takeOther, onPress: settle("other") }] as const }) }),
         long && ready && h(Disclosure, { key: `${key}:text`, title: fill(words.otherVersion, { name }), open: this.#other }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: other.text!, shape: "long" }); } })),
       ];

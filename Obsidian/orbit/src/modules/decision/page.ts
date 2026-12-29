@@ -108,6 +108,21 @@ export function page(context: Context): ItemCode {
         name === "replaces" ? others.filter(one => !row.replaces.includes(one.key)) : [...work, ...others].filter(one => !row.related.includes(one.key));
       return choices.map(one => ({ value: seen(one), title: seen(one).title }));
     },
+    version(item, path, value, stay) {
+      const row = stay.get(decisions, item as DecisionKey);
+      if (!row) return;
+      if (path === "outcome") {
+        const result = decisions.fields.outcome.check(value);
+        if (result.ok && result.value) return answer(row, result.value).join(stay.say({ zh: "、", en: ", " }));
+      }
+      const [field, id] = path.split("/");
+      if (id && (field === "points" || field === "options")) {
+        const point = value === undefined ? row[field].find(one => one.id === id) : decisions.fields[field].member.check(value);
+        if (point && "words" in point) return point.words;
+        if (point?.ok) return point.value.words;
+      }
+      return;
+    },
     nameOf: (_, value, stay) => stay.nameOf(String(value)),
   };
 }

@@ -107,6 +107,11 @@ test("concurrent options and points survive, and two decisions still offer both 
   const row = a.me.get(decisions, decision)!, other = row.$.open.find(x => x.is === "other-value" && x.field === "outcome");
   assert.ok(other && other.is === "other-value");
   assert.deepEqual(row.outcome, b.me.get(decisions, decision)!.outcome);
+  let page: ItemCode | undefined;
+  a.me.items(items, all => { page = all.find(one => one.id === "decision.item")?.code; });
+  await world.run();
+  const answers = [row.outcome, other.value].map(value => page?.version?.(decision, "outcome", value, a.me));
+  assert.deepEqual(answers.sort(), row.options.slice(0, 2).map(one => one.words).sort());
   const input = { of: decisions.id, key: decision, field: "outcome", take: other.wrote.act };
   await assert.rejects(world.finish(a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent").call(resolveConflict, input, { expect: row.$.revision })), only("person-only"));
   await a.call(resolveConflict, input, { expect: row.$.revision });

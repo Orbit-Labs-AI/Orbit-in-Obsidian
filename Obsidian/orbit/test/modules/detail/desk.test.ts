@@ -259,7 +259,9 @@ test("a kind that stays after Create replaces the blank in the same dialog; the 
   });
   const { world, desk, blank, shown, me, told, calls } = await begin(new Device(new World(31), withSample, "ada"));
   await world.finish(desk.openNew(createTask.id, { title: "Print" }));
-  const key = await world.finish(desk.create(blank(), "click")) as TaskKey;
+  const initial = blank();
+  const key = await world.finish(desk.create(initial, "click")) as TaskKey;
+  strictEqual(initial.busy.peek(), false, "the reused dialog is no longer inert");
   strictEqual(shown.at(-1)?.how, "instead");
   strictEqual(desk.top?.key, key);
   strictEqual(desk.top?.title, "Print");
@@ -520,6 +522,10 @@ test("what two devices wrote without knowing of each other stands there in both 
   const seen = Object.fromEntries(page.rivals.peek().map(one => [one.field, one])), both = (one: { readonly value: unknown; readonly text?: string }, two: typeof one, how: (version: typeof one) => unknown) => [how(one), how(two)].toSorted();
   deepStrictEqual(Object.keys(seen).toSorted(), ["description", "title"]);
   const { title, description } = seen as Record<string, Rival>;
+  const unknown = { ...title!, path: "unfamiliar", field: "unfamiliar" };
+  for (const value of [{ key: "task:hidden" }, "task:hidden"]) {
+    strictEqual(view.version(unknown, { value, wrote: null })[1], "This value cannot be shown.");
+  }
   deepStrictEqual([both(title!.here, title!.other, one => one.value), both(description!.here, description!.other, one => one.text)], [["Title A", "Title B"], ["First text", "Second text"]]);
   deepStrictEqual([title!.here.wrote?.by.person, title!.other.wrote.by.person].toSorted(), ["ada", "bob"]);
   const bars = (view.rivals() as readonly (readonly unknown[])[]).map(([bar]) => given(bar) as { text: readonly string[]; exits: readonly { label: readonly string[]; onPress: (from: { event: Event }) => Promise<boolean> }[] });
