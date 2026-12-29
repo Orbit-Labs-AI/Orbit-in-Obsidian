@@ -98,7 +98,8 @@ const compose = (before: string, steps: readonly string[]) => async () => {
   return before + steps.at(-1);
 };
 
-const steps: [string, () => Promise<void>][] = [["there is a task, a thread and a question", async () => {
+const steps: [string, () => Promise<void>][] = [["the fields are Obsidian's own editor, and there is a task, a thread and a question", async () => {
+  assert.equal((await call("me", "editor.status", {})).mode, "native");
   const { file } = await call("me", "document.ensure-key", { path: "Forms.md" });
   asked = "Shall I take the new form?";
   ({ thread } = await call("me", "comment.create", { on: { item: file }, text: "The old form is out of print." }));

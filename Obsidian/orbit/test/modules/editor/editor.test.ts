@@ -552,6 +552,23 @@ test("editor.composer: recording a send does not date an undated draft or expire
   await device.close();
 });
 
+test("editor.composer: a draft that was on its way when the app was killed is back with its picks, its base and the agreed send", { tags: ["editor.composer", "store.drafts"] }, async () => {
+  const world = new World(46);
+  const { device, fake } = await openDevice(world, [editor]);
+  const key: DraftKey = ["comment", "ada", "killed"], at = new Date(world.now).toISOString();
+  const pick = { id: "p1", trigger: "mention.name", value: "agent:AlphainO", text: "@AlphainO", from: 6, to: 15 };
+  const draft = { key, text: "Hello @AlphainO, 看一下", at, picks: [pick], base: { text: "Hello", revision: "r1" }, sending: "send-1", question: "agreed" as const };
+  await world.finish(fake.store().put(draft));
+  void fake.store().put({ ...draft, text: draft.text + " and this" }).catch(() => {});
+  await world.run(world.now + 1);
+  device.cut("killed");
+  const reopened = await openDevice(world, [editor], { device });
+  const back = await world.finish(reopened.fake.store().get(key));
+  assert.ok([draft.text, draft.text + " and this"].includes(back!.text), "one of the two, whole");
+  assert.deepEqual({ ...back, text: "" }, { ...draft, text: "" });
+  await reopened.device.close();
+});
+
 const DAY = 86_400_000;
 const previews = async (world: World, orbit: Orbit) =>
   (await world.finish(orbit.me.call(listDrafts, {}))).out.drafts.map(draft => draft.preview).sort();

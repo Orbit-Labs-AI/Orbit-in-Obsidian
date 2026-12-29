@@ -15,6 +15,14 @@ When you work alone, start a discussion on a note in a folder named `Private`, `
 
 Moving a note never publishes its private discussions or takes back words already shared. A discussion from the other log is read-only. Start a new discussion on the note to use its current sharing rule.
 
+## Words you have not sent
+
+What you type into a comment, a reply, a title or a description goes to this device with every change, before you send or save it. If Obsidian is ended or its web view crashes, the words are back in the same field. A word that an input method was still composing comes back as the letters that stood there. Nothing is sent by itself.
+
+If the device cannot keep the words, the field says so. Orbit tries again with your next key, when you leave the field and when the app goes into the background. If two changes follow each other within a few milliseconds and the app ends in that moment, the second can be lost.
+
+A draft stays until you send it or throw it away. Once its field is closed it goes after 90 days on which you used Orbit and did not change it. A wrong clock does not shorten that.
+
 ## Decisions in a solo workspace
 
 Use “New decision” to record the question. The dialog stays open. Add options and the points for and against each, then choose one or “Something else”. Write a reason and set a day to look again if you wish. If the options change, read them and choose again. Your draft stays with the question. Only “Decide” saves the answer.

@@ -700,8 +700,8 @@ export const ageDrafts = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清理久未改动的草稿", en: "Clear out old drafts" },
-  what: { zh: "每个使用日为已关闭的草稿计一天，并删除 90 天未改动的草稿。", en: "Count each day of use for closed drafts and delete those unchanged for 90 days." },
+  name: { zh: "清理长期未修改的草稿", en: "Clear out old drafts" },
+  what: { zh: "每个使用日为已关闭的草稿计一天，并删除 90 天未修改的草稿。", en: "Count each day of use for closed drafts and delete those unchanged for 90 days." },
   input: shape({}),
   output: shape({
     removed: list(shape({
