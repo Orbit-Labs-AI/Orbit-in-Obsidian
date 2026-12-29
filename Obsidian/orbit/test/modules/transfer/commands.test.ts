@@ -41,6 +41,28 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.equal(splitHistory?.fate, "place");
   });
 
+  it("maps the retired Review and banner commands to the commands that replace them", () => {
+    for (const [oldId, target] of [
+      ["orbit-split-explorer:show-review", "orbit:review.open-list"],
+      ["orbit-notify:retry-banners", "orbit:notify.send-test"],
+      ["orbit-notify:send-test-banner", "orbit:notify.send-test"],
+      ["orbit-notify:request-permission", "orbit:notify.send-test"],
+    ] as const) {
+      const mapping = LEGACY_COMMAND_MAP.get(oldId);
+      assert.equal(mapping?.fate, "mapped", oldId);
+      assert.equal(mapping?.newFullId, target, oldId);
+    }
+    const res = translateHotkeys({
+      "orbit-split-explorer:show-review": [{ modifiers: ["Mod"], key: "r" }],
+      "orbit-notify:retry-banners": [{ modifiers: ["Mod"], key: "b" }],
+    });
+    assert.deepEqual(res.record, {
+      "orbit:review.open-list": [{ modifiers: ["Mod"], key: "r" }],
+      "orbit:notify.send-test": [{ modifiers: ["Mod"], key: "b" }],
+    });
+    assert.deepEqual(res.untranslatable, []);
+  });
+
   it("translates hotkeys, preserves removed defaults, detects merge/target/cross-plugin conflicts, and reports untranslatable commands", () => {
     const source = {
       "orbit-board:open-board": [{ modifiers: ["Mod", "Shift"], key: "b" }],
