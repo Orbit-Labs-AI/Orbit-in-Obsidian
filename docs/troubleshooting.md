@@ -36,24 +36,24 @@ Each section below starts with what you see in Obsidian or Orbit, followed by th
 
 ## PDF export defaults to US Letter instead of A4
 
-- On systems whose OS language is English, PDF export defaults to US Letter. Change the paper size to A4 in the export dialog before exporting.
+- In preview `b845c33c1` (fixed on `next`), PDF export defaulted to US Letter on systems whose OS language is English. Change the paper size to A4 in the export dialog before exporting.
 - Chinese font selection for PDF and Word exports on Windows and Linux has not yet been verified.
 
 ## Notes sync, but tasks or comments do not appear on another device
 
-- Obsidian Sync: on both devices open Settings → Sync and turn on Sync all other types. Without it, Orbit's records inside `Orbit/` do not synchronize.
+- Obsidian Sync (personal vaults only): on both devices open Settings → Sync and turn on Sync all other types. Without it, Orbit's records inside `Orbit/` do not synchronize.
 - Oversized files: check Settings → Orbit in Obsidian → Sync for files named as oversized or blocked.
 - Conflicts: look for conflict cards in Orbit or conflict copies saved beside binary and canvas files.
-- Git sync: Git sync and Git backup run on desktop only. Phones and tablets rely on Obsidian Sync.
+- Git sync: Team spaces require Git on desktop, and Git backup also runs on desktop only. Phones and tablets do not run Git and rely on Obsidian Sync for personal vaults.
 
 ## Lower-right notices stack up and cover a dialog title
 
-- In preview `b845c33c1`, rapid consecutive actions can stack toast notices in the lower-right corner and overlap dialog titles. Dismiss or wait a moment for notices to clear.
+- In preview `b845c33c1` (fixed on `next`), rapid consecutive actions can stack toast notices in the lower-right corner and overlap dialog titles. Dismiss or wait a moment for notices to clear.
 
 ## Dialogs or buttons are hidden on a phone or tablet
 
-- On Android (emulator-observed; physical hardware untested), the status bar and Obsidian's floating bars can overlap the top or bottom of dialogs, and task dialogs opened from the right sidebar can mount behind the sidebar panel.
-- On a phone, close the right sidebar before opening a task, and note that real iPhone, iPad, and Android hardware testing is still incomplete.
+- On Android (emulator-observed; physical hardware untested; active Android work is currently deferred), the status bar and Obsidian's floating bars can overlap the top or bottom of dialogs, and task dialogs opened from the right sidebar can mount behind the sidebar panel.
+- On a phone, close the right sidebar before opening a task, and note that real iPhone and iPad hardware testing is still incomplete.
 
 ## You cannot edit a posted comment
 
