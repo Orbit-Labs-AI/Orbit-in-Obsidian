@@ -23,6 +23,8 @@ export type FileKind = keyof typeof fileKinds;
 export const leftOut = {
   "names-only": { zh: "只查了名称，里面的文字还不能搜索", en: "Only their names were searched; the words in them can't be searched yet" },
   "no-text": { zh: "只有图像，没有可以搜索的文字", en: "They hold pictures only, no words to search" },
+  "inside-on-computer": { zh: "手机和平板上只查名称，里面的文字请在电脑上搜索", en: "On a phone or tablet only their names are searched; search inside them on a computer" },
+  "meaning-on-computer": { zh: "按意思查找要在电脑上进行，这里按文字、名称和拼音查找", en: "Finding by meaning runs on a computer; here words, names and pinyin are searched" },
   closed: { zh: "在不搜索的文件夹里", en: "They are in folders that search leaves out" },
   private: { zh: "没有查找私密内容", en: "Private things were not looked through" },
   "too-large": { zh: "太大，没有查找", en: "They are too large to search" },
@@ -393,7 +395,7 @@ export const searchModule = contract({
     command(openSearch, { id: "search.open-obsidian", input: { with: "obsidian" }, name: { zh: "用 Obsidian 自带的搜索查找", en: "Search with Obsidian's own search" }, icon: "search" }),
   ],
   skill: {
-    zh: "找资料先用 search.find：words 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 file、at 和 since（即 version）读原文，附件用 search.list-excerpts。complete 为 false 或 left 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
-    en: "Begin with search.find: write words as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing file, at, and version as since; read attachments with search.list-excerpts. While complete is false or left isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
+    zh: "找资料先用 search.find：words 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 file、at 和 since（即 version）读原文，附件用 search.list-excerpts。被拒绝为 unsure 说明笔记已经改动，重新搜索即可。complete 为 false 或 left 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
+    en: "Begin with search.find: write words as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing file, at, and version as since; read attachments with search.list-excerpts. If that is refused as unsure, the note has changed since: search again. While complete is false or left isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
   },
 });
