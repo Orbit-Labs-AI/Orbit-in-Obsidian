@@ -144,19 +144,6 @@
     container: orbit / inline-size;
   }
 
-  .orbit-root:has(> .orbit-thread) {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .orbit-root:has(> .orbit-thread) > :not(.orbit-thread) {
-    flex: none;
-  }
-
-  .orbit-root:has(> .orbit-thread) > :is(.orbit-button, .orbit-unfolding-action) {
-    align-self: flex-start;
-  }
-
   .orbit-icon {
     flex: none;
     display: block;

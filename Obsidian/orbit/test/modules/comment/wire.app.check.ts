@@ -7,6 +7,9 @@ import { pastFirstPage } from "../../e2e/hand.ts";
 
 const NOTE_PATH = "Notes/Harbour.md";
 const OTHER_PATH = "Notes/Tide.md";
+const PRIVATE_PATH = "Notes/Private/Chart.md";
+const PRIVATE_TEXT = "Chart readings for my diary";
+const PRIVATE_REPLY = "Review at low tide";
 const NOTE_BODY = "# Harbour Fees\n\nSynthetic harbour note for comment wiring verification.\n\nSecond paragraph for selection check.\n";
 const OTHER_BODY = "# Tide Table\n\nSynthetic second note.\n";
 const COMMENT_TEXT = "The **fee** is 40 crowns — ask @harbour-master";
@@ -227,6 +230,7 @@ export async function runCommentWireAppCheck() {
     seedFiles: {
       [NOTE_PATH]: NOTE_BODY,
       [OTHER_PATH]: OTHER_BODY,
+      [PRIVATE_PATH]: "# Chart\n",
     },
   });
 
@@ -246,6 +250,20 @@ export async function runCommentWireAppCheck() {
     assert.deepEqual(inspect1.consoleErrors, [], "no console errors on initial load");
 
     const hostInfo1 = await waitOrbitReady(session);
+
+    await openNoteAndRunCommand(session, PRIVATE_PATH);
+    const local = await waitDialog(session, "private composer", snap => snap.open && snap.hasComposer && snap.focused);
+    assert.match(local.text, /kept with your private notes|和你的私密笔记保存在一起/);
+    await session.host.type(PRIVATE_TEXT);
+    await sendModEnter(session);
+    await waitDialog(session, "private discussion", snap => snap.entries === 1 && snap.text.includes(PRIVATE_TEXT));
+    await focusDialogComposer(session);
+    await session.host.type(PRIVATE_REPLY);
+    await sendModEnter(session);
+    await waitDialog(session, "private reply", snap => snap.entries === 2 && snap.text.includes(PRIVATE_REPLY) && snap.draft === "");
+    await captureShot(session, shotsDir, "private-reply");
+    await session.host.key("Escape", "Escape", 27);
+    await waitDialog(session, "close private discussion", snap => !snap.open);
 
     await openNoteAndRunCommand(session, NOTE_PATH);
     const opened = await waitDialog(session, "open-new dialog ready", snap => snap.open && snap.hasComposer && snap.focused);
@@ -345,6 +363,18 @@ export async function runCommentWireAppCheck() {
     assert.equal(noteAfterRestart.sha256, noteBefore.sha256, "source note must be byte-identical after comments and restart");
 
     const actsAfterRestart = await readLogActs(session.vault);
+    const common = JSON.stringify(actsAfterRestart);
+    const privateKeys = await session.host.eval(async (first: string, answer: string) => {
+      const orbit = (globalThis as any).app.plugins.plugins.orbit.running.orbit;
+      await orbit.part("comment").start();
+      await orbit.still();
+      const table = (id: string) => orbit.part("comment").of.collections.find((row: { id: string }) => row.id === id);
+      const replies = [...orbit.me.all(table("comment.comments"))].filter(row => row.said.text === first || row.said.text === answer);
+      const thread = replies.length && orbit.me.get(table("comment.threads"), replies[0].thread);
+      if (replies.length !== 2 || !thread?.$.private || replies.some(row => !row.$.private || row.thread !== thread.thread)) throw new Error("Missing private discussion after restart");
+      return [thread.thread, thread.on, ...replies.map(row => row.comment)] as string[];
+    }, PRIVATE_TEXT, PRIVATE_REPLY);
+    for (const token of [PRIVATE_PATH, PRIVATE_TEXT, PRIVATE_REPLY, ...privateKeys]) assert.ok(!common.includes(token));
     const commentOps = actsAfterRestart.filter(a => a.op?.startsWith("comment.")).map(a => a.op);
     assert.deepEqual(
       commentOps,
