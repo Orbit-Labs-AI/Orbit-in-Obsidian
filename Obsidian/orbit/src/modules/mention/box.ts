@@ -56,10 +56,10 @@ interface Field {
 export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOptions["send"] => async (text, { key, picks, lapsed }) => {
   const { press, terms, choice, shownOwn } = via.press(), { asker } = via;
   const draft = new AbortController(), signal = AbortSignal.any([stay.signal, draft.signal]);
-  const close = () => draft.abort();
-  const release = () => via.signal.removeEventListener("abort", close);
-  if (via.signal.aborted) close();
-  else via.signal.addEventListener("abort", close);
+  const closing = AbortSignal.any([via.signal]);
+  const release = () => { closing.onabort = null; };
+  if (closing.aborted) draft.abort();
+  else closing.onabort = () => draft.abort();
   try {
     const at = new Date(via.now()).toISOString(), source = field.source(key);
     const otherwise = norm(field.otherwise());
@@ -167,13 +167,11 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
           };
         }
       };
-      element.addEventListener("click", keep, true);
-      element.addEventListener("keydown", keep, true);
+      life.own(host.life.on(element, "click", keep, { capture: true }));
+      life.own(host.life.on(element, "keydown", keep, { capture: true }));
       life.own(() => {
         activeFields.delete(element);
         close.abort();
-        element.removeEventListener("click", keep, true);
-        element.removeEventListener("keydown", keep, true);
       });
       const run = sendFrom(stay, field, { asker, fileOf, now, signal: close.signal, press() {
         const captured = last;
