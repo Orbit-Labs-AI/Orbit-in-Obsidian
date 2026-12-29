@@ -6,7 +6,7 @@ Turns an @ into an agent or a note, and hands what somebody asks to the module `
 
 **A name never asks.** Only an entry that was taken from the list and still stands in the text is asked, and only by a Send or, in a note, by Ask or Mod+Enter. The line above Send, the waiting name and the asking itself use the same `recipients()`, so they can't differ. One agent has one model and one thinking level, however often it is picked.
 
-**Nobody asks on terms that he hasn't seen.** The line above Send and the one below a waiting name show what the offer of the module `agent` says: the model that will run, the account that pays, and unfolded the thinking level and the destination. If one of them differs at the press, the line shows the new terms, and nothing is written or sent. A caller of `send()` without such a line isn't checked.
+**Nobody asks on terms that he hasn't seen.** The line above Send and the one below a waiting name show what the offer of the module `agent` says: the model that will run, the account that pays, and unfolded the thinking level and the destination. What counts is what stood there at the moment of the press. If one of them differs, the line shows the new terms, and nothing is written or sent. A caller of `send()` without such a line isn't checked.
 
 | File | What it does |
 | --- | --- |

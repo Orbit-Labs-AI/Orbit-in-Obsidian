@@ -114,6 +114,17 @@ test("if account, model or destination change between looking and sending, the l
   }
 });
 
+test("what counts as shown is what stood there at the press, even if the line is read anew before the request leaves", { tags: ["mention.recipients"] }, async () => {
+  const bench = await new Joint().open(), reading = bench.offers.of(ME, noWish);
+  await bench.pass();
+  const pressed = bench.offers.now(), before = bench.program.current as unknown as Offer, now = { ...before, account: "account-2" };
+  bench.program.current = { ...bench.program.current, account: "account-2" };
+  bench.offers.renew();
+  await bench.pass();
+  assert.deepEqual(reading.value, runsOf(now));
+  assert.deepEqual([bench.offers.isShown(only!, now, pressed), bench.offers.isShown(only!, before, pressed), bench.offers.isShown(only!, now, new Map())], [false, true, true]);
+});
+
 test("terms that change after the yes and a discarded sending start nothing", { tags: ["agent.request", "agent.stop"] }, async () => {
   const bench = await new Joint().open();
   const out = done(await bench.ask({}, { leave: async () => { bench.committed = true; bench.program.current = { ...bench.program.current, account: "account-2" }; } }));
