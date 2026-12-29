@@ -317,21 +317,21 @@ export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => s
     return probeMobile();
   };
 
-  const readData = async (path: string): Promise<Record<string, unknown>> => {
-    if (!await app.vault.adapter.exists(path)) return {};
+  const readData = async (path: string): Promise<Record<string, unknown> | null> => {
+    if (!await app.vault.adapter.exists(path)) return null;
     let raw: string;
     try {
       raw = await app.vault.adapter.read(path);
     } catch (error) {
-      if ((error as { code?: string } | null)?.code === "ENOENT") return {};
+      if ((error as { code?: string } | null)?.code === "ENOENT") return null;
       throw error;
     }
     try {
       const found: unknown = JSON.parse(raw);
-      return isPlainObject(found) ? found : {};
+      return isPlainObject(found) ? found : null;
     } catch (error) {
       console.error(error);
-      return {};
+      return null;
     }
   };
 
@@ -359,7 +359,13 @@ export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => s
     async readOldChoices() {
       const { dir, id } = plugin.manifest, plugins = app.vault.configDir + "/plugins/";
       const [own, old] = await Promise.all([readData((dir ?? plugins + id) + "/data.json"), readData(plugins + "orbit-pdf/data.json")]);
-      return { ...validPdfFields(old), ...validPdfFields(own.exportPdf) };
+      const current = validPdfFields(own?.exportPdf);
+      const personal = { pageSize: "A4", pageBackground: true };
+      if (old) return { ...personal, ...validPdfFields(old), ...current };
+      if (!Object.keys(current).length && (await readData(plugins + "orbit-pdf/manifest.json"))?.id === "orbit-pdf") {
+        return { ...personal, usePersonalVaultDefaults: true };
+      }
+      return current;
     },
 
     patchBuiltinExport(handler) {
