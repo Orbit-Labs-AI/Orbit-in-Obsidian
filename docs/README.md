@@ -5,6 +5,15 @@ updated: 2026-12-30
 
 # Orbit in Obsidian guide
 
+<!-- markdownlint-disable MD033 -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/orbit-o-gold-dark.svg">
+    <img src="assets/readme/orbit-o-gold.svg" alt="The golden O of Orbit" width="96">
+  </picture>
+</p>
+<!-- markdownlint-enable MD033 -->
+
 English | [简体中文](README.zh-CN.md)
 
 Orbit in Obsidian brings notes, tasks and boards, passage comments, human review and decisions, sync and note history, rich content and PDF, Word, and Markdown export, and the built-in AlphainO agent into one Obsidian plugin (`orbit`). This page is the reading map for using Orbit on your own. The repository overview stands in [README.md](../README.md).

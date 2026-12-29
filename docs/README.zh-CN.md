@@ -5,6 +5,15 @@ updated: 2026-12-30
 
 # Orbit in Obsidian 使用指南
 
+<!-- markdownlint-disable MD033 -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/orbit-o-gold-dark.svg">
+    <img src="assets/readme/orbit-o-gold.svg" alt="Orbit 的金色 O 标志" width="96">
+  </picture>
+</p>
+<!-- markdownlint-enable MD033 -->
+
 [English](README.md) | 简体中文
 
 Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的审阅与决策、同步与笔记历史、富内容以及 PDF、Word、Markdown 导出，还有内置的 AlphainO Agent，放进同一个 Obsidian 插件（`orbit`）。本页是个人使用 Orbit 时的文档总览。仓库项目介绍见 [README.md](../README.zh-CN.md)。

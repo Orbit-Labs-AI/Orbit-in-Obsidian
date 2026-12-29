@@ -32,6 +32,8 @@ The documentation of the dev.20 to dev.23 multi-plugin editions moved here on 20
 
 Links inside these two folders keep their pre-archive relative paths and are not maintained. The retired multi-plugin packages remain beside the unified plugin under `Obsidian/` (the 10 Team plugins, `orbit-personal`, `orbit-core`, `orbit-collab-core` and `orbit-testkit`); each package README carries an archived banner pointing to [Obsidian/orbit/README.md](../../Obsidian/orbit/README.md) and `docs/wiki/`. The active plugin is [`Obsidian/orbit/`](../../Obsidian/orbit/README.md).
 
+Screenshots, marks and architecture drawings of earlier previews lie in [pictures/](pictures/); no current page shows them. The current pictures are in [docs/assets/readme/](../assets/readme/README.md).
+
 ## Earlier archived pages
 
 | Page | What it was | Counted until | Use instead |

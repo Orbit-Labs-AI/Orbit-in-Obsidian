@@ -2,11 +2,11 @@
 
 [English](architecture.md) | 简体中文
 
-Orbit in Obsidian 0.1.0-dev.24 以单一统一插件形态位于 `Obsidian/orbit/`。全部 63 个源码模块目录均构建在 1 个精简内核之上，仅通过声明的契约、操作、事件、信号与贡献项协作；同级模块之间不能直接互相导入，任何越界导入都会在静态检查阶段被拒绝。
+Orbit in Obsidian 是一个插件，源码在 `Obsidian/orbit/`。所有模块都建在同一个精简的内核上，只通过契约里声明的操作、事件、信号和扩展点配合。模块之间不能互相导入代码，越界的导入在静态检查时就会被拒绝。
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-overview-zh-dark.svg">
-  <img src="assets/architecture-overview-zh-light.svg" alt="Orbit in Obsidian 分层架构总览：入口层、注册层、63 个模块、共享 UI、平台与桌面端隔离层、Pi Durable Worker、契约层、内核层与纯共享层。">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-overview-zh-dark.svg">
+  <img src="assets/readme/architecture-overview-zh-light.svg" alt="四种来源提出同一项修改：你在看板上改日期、AlphainO、命令行脚本、经 MCP 接入的程序。它们汇成一条路，依次经过找到操作、核对权限、必要时请你确认、写入四关，每一关都可能停下并说明原因；写入以后看板、笔记、收件箱和其他设备一起更新。" width="100%">
 </picture>
 
 ## 分层依赖图
@@ -22,7 +22,7 @@ flowchart TB
   MAIN --> KERN["内核：src/kernel/"]
   MAIN --> SH["共享：src/shared/"]
 
-  REG --> MOD["模块：src/modules/*/（63 个目录，禁止同级互导）"]
+  REG --> MOD["模块：src/modules/*/（互相不导入）"]
   REG --> CON
   REG --> KERN
 
@@ -55,22 +55,22 @@ flowchart TB
   SH -. "仅类型" .-> CON
 ```
 
-## 10 层源码目录边界
+## 源码分层
 
 下表路径均相对于 `Obsidian/orbit/`。在仓库根目录运行 `npm run check:boundaries`，即可按 `Obsidian/orbit/scripts/policy.ts` 校验整个源码树的导入关系。
 
 | 分层 | 路径 | 职责 | 允许导入 |
 | --- | --- | --- | --- |
 | 入口层 | `src/main.ts` | 校验 ES2024 与 Web Locks，连接 Obsidian，注册视图和命令，启动模块注册表 | `kernel`、`contracts`、`platform`、`ui`、`shared`、`registry`、`obsidian` |
-| 注册层 | `src/modules/index.ts`、`src/modules/usage.ts` | 将 57 个已注册运行时模块接入内核，并绑定记录级访问守卫 | `kernel`、`contracts`、`modules` |
-| 模块层 | `src/modules/*/` | 实现覆盖 63 个模块目录的功能逻辑、记录、视图、弹窗与契约实现 | 仅限自身目录、`kernel`、`contracts`、`ui`、`shared`、`platform`（仅类型） |
+| 注册层 | `src/modules/index.ts`、`src/modules/usage.ts` | 将已注册的运行时模块接入内核，并绑定记录级访问守卫 | `kernel`、`contracts`、`modules` |
+| 模块层 | `src/modules/*/` | 实现各模块的功能、记录、视图和弹窗 | 仅限自身目录、`kernel`、`contracts`、`ui`、`shared`、`platform`（仅类型） |
 | 界面层 | `src/ui/` | 基于 Preact 与 Signals 的共享外壳、编辑器、字段、弹窗、设置行与界面组件 | `ui`、`kernel`、`contracts`、`shared`、`obsidian`、`preact`、`@preact/signals` |
 | 平台层 | `src/platform/` | 跨桌面端与移动端共用的宿主、存储、导出、同步与网络适配器 | `platform`、`kernel`、`contracts`、`shared`、`obsidian`、`desktop`（动态）、`fflate`（静态） |
 | 桌面层 | `src/platform/desktop/` | 隔离 Node.js 与 Electron 调用（Git、子进程、PDF 打印、保存弹窗、DoH 校验、CLI 桥接） | `desktop`、`platform`、`kernel`、`contracts`、`shared`、`obsidian`、Node.js 内置模块与 Electron |
 | Worker 层 | `src/workers/` | 基于 Pi Durable 的后台 Worker（`alphaino.ts`）及索引、统计与 Word 导出辅助目录 | `workers`、`kernel`、`shared`、`contracts`（仅类型）、`@earendil-works/pi-durable`、`@earendil-works/pi-ai`、`@earendil-works/pi-schema`、`@earendil-works/chord`、`docx`、`docx/math` |
-| 契约层 | `src/contracts/` | 声明带类型的记录结构、779 项操作、48 个事件、32 个信号、112 条命令、126 项设置与守卫 | `contracts`、`kernel` |
+| 契约层 | `src/contracts/` | 声明带类型的记录结构、操作、事件、信号、命令、设置与守卫 | `contracts`、`kernel` |
 | 内核层 | `src/kernel/` | 声明运行时、权限检查（`gate.ts`）、事件溯源存储、后台工作调度器与后续执行器 | `kernel`、`shared` |
-| 共享层 | `src/shared/` | 不依赖 DOM 或 Node API 的纯 ECMAScript 算法（4 层 Markdown 解析器、外发隐私核验器、路径与示意图工具） | `shared`、`contracts`（仅类型）、`yaml` |
+| 共享层 | `src/shared/` | 不依赖 DOM 或 Node API 的纯 ECMAScript 算法（Markdown 解析器、外发隐私核验器、路径与示意图工具） | `shared`、`contracts`（仅类型）、`yaml` |
 
 `Obsidian/orbit/scripts/policy.ts` 中的 `obsidian` 宿主包集合涵盖 `obsidian`、`@codemirror/*` 与 `@lezer/*`。
 
@@ -103,8 +103,8 @@ flowchart TB
 
 ## 相关文档
 
-- [Wiki 总索引](wiki/README.zh-CN.md)：按角色阅读路径与 63 模块总目录。
-- [第 01 章：架构、内核与存储](wiki/01-architecture-kernel-store.zh-CN.md)：内核执行模型、存储与生命周期详解。
-- [接口、操作、事件、MCP 与 CLI 总索引](wiki/api-operations-index.zh-CN.md)：契约实时统计、权限分级与多通道调用协议。
+- [Wiki](wiki/README.zh-CN.md)：每个模块做什么、怎样工作、和谁配合。
+- [第 1 章 Orbit 的内部结构](wiki/01-architecture-kernel-store.zh-CN.md)：内核、存储和归档怎样工作。
+- [从 Agent 和脚本调用 Orbit](wiki/api-operations-index.zh-CN.md)：权限分级、MCP、命令行和版本核对。
 - [模块编写指南](../Obsidian/orbit/src/kernel/README.zh-CN.md)：如何在内核上声明记录、操作、守卫和后续执行器。
 - [参与贡献](../CONTRIBUTING.zh-CN.md) 与 [检查、钩子与持续集成](contributing-checks.zh-CN.md)：开发环境配置、主题分支流程与 CI 检查。

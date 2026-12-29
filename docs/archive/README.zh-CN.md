@@ -32,6 +32,8 @@ dev.20 至 dev.23 多插件版本的文档于 2026-12-29 用 `git mv` 移到这�
 
 这两个目录内部的链接保留归档前的相对路径，不再维护。已退役的多插件包仍与统一插件一起放在 `Obsidian/` 下（10 个团队版插件、`orbit-personal`、`orbit-core`、`orbit-collab-core` 与 `orbit-testkit`）；每个包的 README 都带有归档横幅，指向 [Obsidian/orbit/README.zh-CN.md](../../Obsidian/orbit/README.zh-CN.md) 与 `docs/wiki/`。现行插件是 [`Obsidian/orbit/`](../../Obsidian/orbit/README.zh-CN.md)。
 
+更早预览版的截图、标志和架构图放在 [pictures/](pictures/)，现行页面不再使用；现行图片在 [docs/assets/readme/](../assets/readme/README.zh-CN.md)。
+
 ## 更早归档的页面
 
 | 页面 | 它是什么 | 有效期到 | 现在看哪里 |

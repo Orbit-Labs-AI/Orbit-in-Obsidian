@@ -2,14 +2,14 @@
 
 English | [简体中文](architecture.zh-CN.md)
 
-Orbit in Obsidian 0.1.0-dev.24 lives as a single unified plugin under `Obsidian/orbit/`. All 63 source module directories sit on 1 small kernel and collaborate solely through declared contracts, operations, events, signals, and contribution points. Direct imports between sibling modules are forbidden and rejected at check time.
+Orbit in Obsidian is one plugin with its source in `Obsidian/orbit/`. All modules stand on the same small kernel and work together only through the operations, events, signals and extension points declared in the contracts. Modules don't import each other's code; an import across that line is rejected by the static checks.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-overview-en-dark.svg">
-  <img src="assets/architecture-overview-en-light.svg" alt="Orbit in Obsidian layered architecture overview: entry, registry, 63 modules, shared UI, platform and desktop isolation, Pi Durable workers, contracts, kernel, and pure shared layer.">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/architecture-overview-en-dark.svg">
+  <img src="assets/readme/architecture-overview-en-light.svg" alt="Four callers ask for the same change: you on the board, AlphainO, a script, and programs connected through MCP. Their requests join one road with four gates: find the operation, check permission, ask you if it matters, and write it. Each gate can stop the change and say why. Afterwards board, note, inbox and other devices are updated." width="100%">
 </picture>
 
-## Layered Dependency Graph
+## Layered dependency graph
 
 The Mermaid diagram below reflects the exact dependency rules enforced by `Obsidian/orbit/scripts/policy.ts` and `Obsidian/orbit/scripts/boundaries.ts`. Arrows point in the direction of permitted static or typed imports; dashed arrows denote dynamic or type-only boundaries.
 
@@ -22,7 +22,7 @@ flowchart TB
   MAIN --> KERN["Kernel: src/kernel/"]
   MAIN --> SH["Shared: src/shared/"]
 
-  REG --> MOD["Modules: src/modules/*/ (63 folders, no sibling imports)"]
+  REG --> MOD["Modules: src/modules/*/ (no imports between them)"]
   REG --> CON
   REG --> KERN
 
@@ -55,26 +55,26 @@ flowchart TB
   SH -. "type-only" .-> CON
 ```
 
-## 10-Layer Source Layout
+## Source layers
 
 All paths below are relative to `Obsidian/orbit/`. Run `npm run check:boundaries` from the repository root to verify every import in the source tree against `Obsidian/orbit/scripts/policy.ts`.
 
 | Layer | Path | Responsibility | Allowed Imports |
 | --- | --- | --- | --- |
 | Entry | `src/main.ts` | Checks ES2024 and Web Locks, connects the plugin to Obsidian, registers views and commands, and boots the module registry | `kernel`, `contracts`, `platform`, `ui`, `shared`, `registry`, `obsidian` |
-| Registry | `src/modules/index.ts`, `src/modules/usage.ts` | Wires the 57 registered runtime modules into the kernel and attaches per-record access guards | `kernel`, `contracts`, `modules` |
-| Modules | `src/modules/*/` | Implements feature logic, records, views, dialogs, and declarations across 63 module folders | Own folder only, `kernel`, `contracts`, `ui`, `shared`, `platform` (type-only) |
+| Registry | `src/modules/index.ts`, `src/modules/usage.ts` | Wires the registered runtime modules into the kernel and attaches per-record access guards | `kernel`, `contracts`, `modules` |
+| Modules | `src/modules/*/` | Implements the functions, records, views and dialogs of each module | Own folder only, `kernel`, `contracts`, `ui`, `shared`, `platform` (type-only) |
 | UI | `src/ui/` | Shared shell, editors, fields, dialogs, settings rows, and design primitives built with Preact and Signals | `ui`, `kernel`, `contracts`, `shared`, `obsidian`, `preact`, `@preact/signals` |
 | Platform | `src/platform/` | Host, storage, export, sync, and network adapters shared across desktop and mobile | `platform`, `kernel`, `contracts`, `shared`, `obsidian`, `desktop` (dynamic), `fflate` (static) |
 | Desktop | `src/platform/desktop/` | Isolates Node.js and Electron APIs (Git, child processes, PDF printing, save dialogs, DNS-over-HTTPS, CLI bridge) | `desktop`, `platform`, `kernel`, `contracts`, `shared`, `obsidian`, Node.js built-ins and Electron |
 | Workers | `src/workers/` | Background worker (`alphaino.ts`) on Pi Durable plus helper folders for indexing, metrics, and Word export | `workers`, `kernel`, `shared`, `contracts` (type-only), `@earendil-works/pi-durable`, `@earendil-works/pi-ai`, `@earendil-works/pi-schema`, `@earendil-works/chord`, `docx`, `docx/math` |
-| Contracts | `src/contracts/` | Declares typed record schemas, 779 operations, 48 events, 32 signals, 112 commands, 126 settings, and guards | `contracts`, `kernel` |
+| Contracts | `src/contracts/` | Declares typed record schemas, operations, events, signals, commands, settings, and guards | `contracts`, `kernel` |
 | Kernel | `src/kernel/` | Declaration runtime, permission gate (`gate.ts`), event-sourced store, scheduler, and follower engine | `kernel`, `shared` |
-| Shared | `src/shared/` | Pure ECMAScript algorithms (4-layer Markdown parser, outgoing privacy verifier, path and diagram helpers) without DOM or Node APIs | `shared`, `contracts` (type-only), `yaml` |
+| Shared | `src/shared/` | Pure ECMAScript algorithms (Markdown parser, outgoing privacy verifier, path and diagram helpers) without DOM or Node APIs | `shared`, `contracts` (type-only), `yaml` |
 
 The `obsidian` host package group in `Obsidian/orbit/scripts/policy.ts` covers `obsidian`, `@codemirror/*`, and `@lezer/*`.
 
-## Runtime Module Registration
+## Runtime module registration
 
 To see which modules run at startup, inspect `src/modules/index.ts`; a feature declaration in `features.ts` alone never registers a module. Across the folders under `src/modules/`:
 
@@ -84,7 +84,7 @@ To see which modules run at startup, inspect `src/modules/index.ts`; a feature d
 
 Modules never poll for changes: the host reacts to startup, wake, and vault file events, commits writes through the single event-sourced store, and notifies followers strictly through the kernel event stream.
 
-## Automatic Enforcement Checks
+## Automatic checks
 
 Every architectural boundary is checked mechanically in CI and local development rather than left to manual review:
 
@@ -101,10 +101,10 @@ Every architectural boundary is checked mechanically in CI and local development
 | `npm run check:notices` | `Obsidian/orbit/scripts/notices.ts --check` | Verifies `THIRD_PARTY_NOTICES.txt` matches bundled third-party licenses. |
 | `npm run check:public` | `scripts/public-readiness.mjs --check-public` | Verifies public-release hygiene, metadata, and repository readiness gates. |
 
-## Related Pages
+## Related pages
 
-- [Documentation Wiki Master Hub](wiki/README.md) — Role-based reading paths and complete 63-module directory.
-- [Chapter 01: Architecture, Kernel and Store](wiki/01-architecture-kernel-store.md) — Deep dive into kernel execution, storage, and lifecycle.
-- [API, Operations, Events, MCP and CLI Index](wiki/api-operations-index.md) — Full contract census, permission model, and invocation protocols.
-- [Module Authoring Guide](../Obsidian/orbit/src/kernel/README.md) — Declaring records, operations, guards, and followers on the kernel.
-- [Contributing](../CONTRIBUTING.md) and [Checks, Hooks, and CI](contributing-checks.md) — Development setup, topic-branch workflow, and CI gates.
+- [Wiki](wiki/README.md): what each module does, how it works and what it works with.
+- [Chapter 1: How Orbit is built](wiki/01-architecture-kernel-store.md): how the kernel, the store and the archive work.
+- [Calling Orbit from agents and scripts](wiki/api-operations-index.md): permission levels, MCP, the command line and revision checks.
+- [Module authoring guide](../Obsidian/orbit/src/kernel/README.md): declaring records, operations, guards, and followers on the kernel.
+- [Contributing](../CONTRIBUTING.md) and [Checks, hooks and CI](contributing-checks.md): development setup, topic branches and CI checks.
