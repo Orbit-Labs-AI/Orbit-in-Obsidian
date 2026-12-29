@@ -6,6 +6,7 @@ import {
 import type { StoreInspection, StoreLogStats } from "../../../src/contracts/store.ts";
 import { storeState } from "../../../src/modules/store/logs-source.ts";
 import { GitCarrier } from "../../../src/platform/desktop/git-carrier/index.ts";
+import { simpleGuard } from "../../platform/desktop/git-carrier/simple-guard.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const notes = collection({
@@ -81,5 +82,17 @@ test("a private record that a real sync carrier refuses is still shown as held a
   assert.equal((await world.finish(orbit.health())).held.length, 1);
   const rows = await world.finish(Promise.resolve(storeState(inspectionOf(orbit, "obsidian-sync"), true).read({} as never)));
   assert.equal(rows.filter(row => row.bucket === "blocked").length, 1);
+  await device.close();
+});
+
+test("a private record is not held when Git runs and includes private work in its backup", { tags: ["store.held-records", "guard.private-folder"] }, async () => {
+  const carrier = folderGit();
+  carrier.use(true, simpleGuard);
+  assert.equal(carrier.kind, "git");
+  const world = new World(3);
+  const device = new Device(world, [demoModule], "ada", { carrier, privacy: { includeInBackup: true } });
+  const orbit = await device.open();
+  await world.finish(orbit.me.call(orbit.named("demo.write"), { title: "Mine" }));
+  assert.deepEqual((await world.finish(orbit.health())).held, []);
   await device.close();
 });
