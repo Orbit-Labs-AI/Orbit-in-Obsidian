@@ -5,6 +5,7 @@ import {
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
+import { localRights } from "../../../contracts/access.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
@@ -125,7 +126,7 @@ function windowOf(
   stay.on(identityChanged, () => { identityTick.value += 1; });
   const credit = derived(() => {
     void identityTick.value;
-    return creditFor(stay.by, device, identity, extraIds);
+    return creditFor(stay.by, device, identity ?? identityNow.value, extraIds, localRights(stay, stay.by).maintains);
   });
   const canWrite = (row: ThreadRow) => matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
   const canRestore = (row: CommentRow) => {

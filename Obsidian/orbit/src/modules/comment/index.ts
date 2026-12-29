@@ -1,3 +1,4 @@
+import { localRights } from "../../contracts/access.ts";
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
@@ -8,6 +9,7 @@ import type { FileKey } from "../../contracts/document.ts";
 import type { NoteMarksCode } from "../../contracts/editor.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { commentRules } from "./access.ts";
 import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
@@ -33,7 +35,7 @@ export interface CommentOptions {
   readonly currentPrivacy?: (on: Key) => TargetPrivacy;
   readonly same?: (a: Key, b: Key) => boolean;
   readonly myIds?: (by: By) => Iterable<string>;
-  readonly identity?: CommentIdentity;
+  readonly identity?: CommentIdentity | undefined;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
   readonly marks?: NoteMarksCode;
@@ -70,8 +72,8 @@ export function createCommentModule(options: CommentOptions = {}) {
   const same = options.same ?? ((one: Key, other: Key) => one === other);
 
   return implement(commentModule, context => {
-    const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds);
-    const { check, checkUndo, onThread, verify } = destinations(creditOf, options.privacy, options.currentPrivacy);
+    const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds, localRights(context, by).maintains);
+    const { check, checkUndo, onThread, verify } = destinations(options.privacy, options.currentPrivacy);
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));
       const first = targets[0];
@@ -302,6 +304,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       }, undefined, true),
     },
     gives: {
+      ...commentRules(context, creditOf, options.currentPrivacy),
       "comment.counted": countedComments,
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },

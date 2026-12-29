@@ -3,7 +3,7 @@ import { anchorModule } from "../contracts/anchor.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
-import { commentModule } from "../contracts/comment.ts";
+import { commentModule, comments, threads } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
 import { decisionModule, decisions } from "../contracts/decision.ts";
 import { detailModule } from "../contracts/detail.ts";
@@ -36,7 +36,7 @@ export const modules: readonly Module[] = [
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },
-  { of: commentModule, load: () => import("./comment/wire.ts") },
+  { of: guarded(commentModule, recordRule(comments, "owner", [threads]), recordRule(threads, "owner", [comments])), load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision)), load: () => import("./decision/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },

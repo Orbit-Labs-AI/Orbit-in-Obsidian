@@ -1,52 +1,59 @@
-import { accessModule, recordRules, type Actor, type RecordChange, type RecordRule } from "../../contracts/access.ts";
-import { implement, type AnyCollection, type By, type Change, type Context, type Guard, type May, type ModuleState } from "../../kernel/index.ts";
+import { accessModule, localRights, recordRules, type Actor, type RecordRule } from "../../contracts/access.ts";
+import { implement, resolveConflict, undo, type By, type Change, type Context, type Guard, type Item, type May, type ModuleState } from "../../kernel/index.ts";
 import { effects } from "./effects.ts";
 
 const yes: May = { yes: true };
 const waiting: May = { yes: false, code: "not-ready", says: { en: "The rules for this change are not ready yet. Try again.", zh: "暂时无法检查这次修改，请稍后重试。" } };
 const ambiguous: May = { yes: false, code: "no-rule", says: { en: "More than one rule applies to this record.", zh: "这条记录有多项修改规则，无法确定权限。" } };
 
-function identity(context: Context, mine: ReadonlySet<string>): RecordChange<AnyCollection>["who"] {
-  return (id, written) => {
-    if (written.old || !written.device || !id || id.trim() !== id || id === "unknown") return null;
-    if (id === "me" && written.device === context.device) return context.me;
-    if (mine.has(id)) return context.me;
-    return context.workspace.kind === "team" && id !== "me" ? id : null;
+function ownerRule(context: Context, owner: string, id: string): RecordRule["may"] {
+  let item: Item<unknown, RecordRule["may"]> | undefined;
+  return (change, by) => {
+    if (!item) {
+      const stop = context.items(recordRules, items => { item = items.find(one => one.module === owner && one.id === id); });
+      stop();
+    }
+    return item?.code?.(change, by) ?? waiting;
   };
 }
 
-export function guard(context: Context, mine: ReadonlySet<string> = new Set(context.me === "me" ? [] : [context.me])): Guard {
-  const who = identity(context, mine);
-  let owners: Map<string, ModuleState> | undefined;
-  let rules: Map<string, RecordRule | null> | undefined;
-  context.modules(parts => {
-    owners = new Map(parts.flatMap(part => (part.of.collections ?? []).map(of => [of.id, part])));
-  });
-  context.items(recordRules, items => {
-    rules = new Map();
-    for (const { module, data } of items) {
-      if (owners?.get(data.of.id)?.of.id !== module) continue;
-      rules.set(data.of.id, rules.has(data.of.id) ? null : data);
+function guard(context: Context): Guard {
+  const rules = new Map<string, { owner: ModuleState; rule: RecordRule } | null>();
+  let issue = 0;
+  const report = (error: unknown) => context.work.once("access.rule." + ++issue, "soon", () => { throw error; });
+  const stop = context.modules(parts => {
+    for (const owner of parts) for (const gift of owner.of.gives ?? []) {
+      if (gift.to !== recordRules || !("data" in gift)) continue;
+      const data = gift.data as NonNullable<typeof recordRules.data>;
+      const rule = { ...data, may: data.may === "owner" ? ownerRule(context, owner.of.id, gift.id) : data.may };
+      if (!owner.of.collections?.includes(rule.of)) {
+        report(new Error(`${owner.of.id} cannot give a rule for ${rule.of.id}`));
+        continue;
+      }
+      if (rules.has(rule.of.id)) {
+        report(new Error(`Duplicate record rule for ${rule.of.id}`));
+        rules.set(rule.of.id, null);
+      } else rules.set(rule.of.id, { owner, rule });
     }
   });
+  stop();
 
-  function check(by: By, changes: readonly Change[]): May {
-    if (!owners || !rules) return waiting;
-    const solo = context.workspace.kind === "solo" && by.person === context.me;
-    const actor: Actor = { ...by, device: context.device, maintains: solo, solo };
+  function check(by: By, changes: readonly Change[], restores: boolean): May {
+    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores };
     let ask: ReturnType<typeof effects> | undefined;
     for (const change of changes) {
-      const owner = owners.get(change.in);
-      const rule = rules.get(change.in);
-      if (rule === null) return ambiguous;
-      if (!owner || !rule && !owner.of.gives?.some(g => g.to === recordRules && g.id === change.in)) continue;
-      if (!rule || owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
-      if (rule.of.place === "device") continue;
-      ask ??= effects(context, changes, actor, who);
+      const entry = rules.get(change.in);
+      if (entry === null) return ambiguous;
+      if (!entry || entry.rule.of.place === "device") continue;
+      const { owner, rule } = entry;
+      if (owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
+      ask ??= effects(context, changes, actor);
       const answer = ask(rule, change);
-      if (answer instanceof Promise) void answer.catch(error => context.work.once("access.rule", "soon", () => { throw error; }));
-      if (answer?.yes === false) return answer;
-      if (answer?.yes !== true) return waiting;
+      if (answer instanceof Promise) void answer.catch(report);
+      if (answer?.yes === true) continue;
+      if (answer?.yes === false && typeof answer.code === "string" && typeof answer.says?.en === "string" && typeof answer.says.zh === "string") return answer;
+      report(new Error(`Invalid rule answer for ${change.in}`));
+      return waiting;
     }
     return yes;
   }
@@ -54,16 +61,17 @@ export function guard(context: Context, mine: ReadonlySet<string> = new Set(cont
   let checked: { changes: readonly Change[]; by: By; answer: May } | undefined;
   return {
     sees: () => true,
-    reads: of => rules?.get(of.id)?.reads ?? [],
-    may({ by, changes, past }) {
+    reads: of => rules.get(of.id)?.rule.reads ?? [],
+    may({ by, changes, past, operation }) {
       if (past || !changes?.length) return yes;
       if (checked?.changes === changes && checked.by === by) return checked.answer;
       try {
-        const answer = check(by, changes);
+        const answer = check(by, changes, operation === undo || operation === resolveConflict);
         checked = { changes, by, answer };
         queueMicrotask(() => { checked = undefined; });
         return answer;
-      } catch {
+      } catch (error) {
+        report(error);
         return waiting;
       }
     },

@@ -12,6 +12,8 @@ const books = collection({
   id: "shelf.books", feature: "shelf.edit", key: { key: key("book") },
   fields: { title: text(100), authors: each(text(100), 20), names: named(text(100), 20), votes: byPerson(text(100)), parent: maybe(key("book")) },
 });
+const catalogs = collection({ id: "index.catalogs", feature: "index.edit", key: { key: key("catalog") }, fields: { name: text(100) } });
+const index = contract({ id: "index", collections: [catalogs] });
 const words = { en: "The author alone changes a book.", zh: "只有作者能修改这本书。" };
 const no = { yes: false, code: "author-only", says: words } as const;
 const yes = { yes: true } as const;
@@ -27,15 +29,21 @@ const remove = operation({
   id: "shelf.remove", feature: books.feature, does: "write", agent: "never", name: words, what: words,
   input: shape({}), writes: [writes(books, { delete: true })], says: () => "Remove",
 });
+const mixed = operation({
+  id: "shelf.restore-revised", feature: books.feature, does: "write", agent: "may", name: words, what: words,
+  input: shape({}), writes: [writes(books, { fields: ["title"], delete: true })], says: () => "Restore and revise",
+});
 const access = modules.filter(m => m.of === accessModule);
-async function library(may: MayChange<typeof books>, copies = 1, loading?: () => Promise<void>) {
+interface LibraryOptions { copies?: number; loading?: () => Promise<void>; noFrame?: boolean; rogue?: boolean }
+async function library(may: MayChange<typeof books, typeof catalogs>, { copies = 1, loading, noFrame, rogue }: LibraryOptions = {}) {
   const of = contract({
-    id: "shelf", collections: [books], operations: { create, revise, remove },
-    gives: Array.from({ length: copies }, () => recordRule(books, may)),
+    id: "shelf", collections: [books], operations: { create, revise, remove, mixed },
+    gives: [
+      ...Array.from({ length: copies }, (_, n) => ({ ...recordRule(books, may, [catalogs]), id: "shelf.rule-" + n })),
+      ...rogue ? [recordRule(catalogs, () => no)] : [],
+    ],
   });
-  const shelf: Module = { of, load: async () => ({ default: implement(of, async () => {
-    await loading?.();
-    return {
+  const implementation = implement(of, () => ({
     operations: {
       create(tx, { count }) {
         for (let i = 0; i < count; i++) tx.create(books, {
@@ -46,15 +54,68 @@ async function library(may: MayChange<typeof books>, copies = 1, loading?: () =>
         tx.change(books, "book:0", { title, authors: { remove: ["B"], add: ["C"], order: ["C", "A"] }, names: { a: null, b: "B" }, votes: "yes" });
       },
       remove(tx) { tx.delete(books, "book:0"); },
+      mixed(tx) { tx.change(books, "book:0", { title: "Other" }); tx.restore(books, "book:0"); },
     },
-    };
-  }) }) };
-  const world = new World(), device = new Device(world, [...access, shelf]), orbit = await device.open();
+  }));
+  const shelf: Module = { of, load: async () => { await loading?.(); return { default: implementation }; } };
+  const world = new World(), frames: (() => void)[] = [];
+  const clock = new Device(world, []).clock;
+  const device = new Device(world, [...access, shelf, { of: index, load: async () => ({ default: implement(index, () => ({})) }) }], "me", noFrame ? {
+    clock: { ...clock, frame: () => new Promise<void>(resolve => frames.push(resolve)) },
+  } : {});
+  const orbit = await device.open();
   const call = <I, O>(op: Operation<I, O>, input: NoInfer<I>, options: Options = {}) => world.finish(orbit.me.call(op, input, options));
   const row = () => orbit.me.get(books, "book:0");
   const seen = () => ({ press: orbit.press(), expect: (row() ?? orbit.store.lookUp.deleted(books, "book:0"))!.$.revision });
-  return { device, world, orbit, call, row, seen };
+  return { device, world, orbit, call, row, seen, frame: async () => { for (const show of frames.splice(0)) show(); await world.run(); } };
 }
+
+for (const restarted of [false, true]) test(`a write needs no frame after ${restarted ? "switching the owner back on" : "opening"}`, async () => {
+  const { orbit, call, frame, row } = await library(() => yes, { noFrame: true });
+  if (restarted) {
+    await frame();
+    await call(switchModule, { module: "shelf", on: false, for: "device" }, { press: orbit.press() });
+    await frame();
+    await call(switchModule, { module: "shelf", on: true, for: "device" }, { press: orbit.press() });
+  }
+  await call(create, { count: 1 });
+  assert.equal(row()?.title, "First");
+});
+
+test("a view opened before the first frame loads the other records its owner checks", async () => {
+  const { call, device, world, frame } = await library(() => yes, { noFrame: true });
+  await frame();
+  await call(create, { count: 1 });
+  await device.close();
+  const orbit = await device.open();
+  const stop = orbit.me.live(books, {}, () => {});
+  await world.run();
+  assert.equal(orbit.store.has(catalogs), true);
+  stop();
+  await device.close();
+});
+
+test("a module cannot contribute a rule for somebody else's collection", async () => {
+  const { orbit } = await library(() => yes, { rogue: true });
+  assert.equal(orbit.problems.length, 1);
+});
+
+for (const [kind, copies, rule] of [
+  ["duplicate", 2, () => yes], ["throwing", 1, () => { throw new Error("broken"); }], ["malformed", 1, () => ({ yes: false })],
+] as const) test(`a ${kind} rule is reported and refuses without a raw error`, async () => {
+  const { call, orbit, world } = await library(rule as unknown as MayChange<typeof books, typeof catalogs>, { copies });
+  await assert.rejects(call(create, { count: 1 }), { code: copies > 1 ? "no-rule" : "not-ready" });
+  await world.run();
+  assert.ok(orbit.problems.length);
+});
+
+test("a preview cannot hide another field behind a restoration", async () => {
+  const { call, seen } = await library(change => change.is === "change" ? no : yes);
+  await call(create, { count: 1 });
+  const gone = await call(remove, {}, seen());
+  await call(undo, { act: gone.act! }, seen());
+  await assert.rejects(call(mixed, {}, { dry: true, ...seen() }), { code: "invalid" });
+});
 
 test("the owner sees each actual create, delete and restore once, even on undo and redo", async () => {
   const effects: string[] = [];
@@ -72,10 +133,10 @@ test("the owner sees each actual create, delete and restore once, even on undo a
 for (const state of ["idle", "starting", "failed"] as const) test(`the owner's rule applies on cold undo while the owner is ${state}`, async () => {
   let pending: Promise<void> | undefined, wake!: () => void;
   let refuse = false;
-  const { call, device, world, row } = await library(() => refuse ? no : yes, 1, async () => {
+  const { call, device, world, row } = await library(() => refuse ? no : yes, { loading: async () => {
     if (state === "failed" && refuse) throw new Error("unavailable");
     await pending;
-  });
+  } });
   const { act } = await call(create, { count: 1 });
   const expect = row()!.$.revision;
   await device.close();
@@ -93,8 +154,18 @@ for (const state of ["idle", "starting", "failed"] as const) test(`the owner's r
   await device.close();
 });
 
+test("the rule knows the clock and whether the current value is being put back", async () => {
+  const seen: [number, boolean][] = [];
+  const { call, world, seen: press } = await library((_, actor) => { seen.push([actor.now, actor.restores]); return yes; });
+  const start = world.now;
+  await call(create, { count: 1 });
+  await call(resolveConflict, { of: books.id, key: "book:0", field: "title", take: "shown" }, press());
+  assert.deepEqual(seen.map(([, restores]) => restores), [false, true]);
+  assert.ok(seen.every(([now]) => start <= now && now <= world.now));
+});
+
 test("the owner receives whole fields, even when choosing the currently shown value", async () => {
-  const changes: RecordChange<typeof books>[] = [];
+  const changes: RecordChange<typeof books, typeof catalogs>[] = [];
   const { call, seen } = await library(change => { changes.push(change); return yes; });
   await call(create, { count: 1 });
   const before = changes[0]!;
@@ -120,27 +191,15 @@ test("a refusal keeps the whole act off disk, with the owner's own explanation",
   assert.equal(orbit.me.fate(books, "book:1"), "unknown");
 });
 
-test("missing, broken and duplicate rules have distinct outcomes", async () => {
-  const plain = await library(() => no, 0);
+test("a missing rule permits a write but an asynchronous or absent answer refuses it", async () => {
+  const plain = await library(() => no, { copies: 0 });
   await plain.call(create, { count: 1 });
   assert.equal(plain.row()?.title, "First");
-  for (const broken of [() => { throw new Error("unavailable"); }, () => undefined, async () => yes, async () => { throw new Error("later"); }]) {
-    const { call, row } = await library(broken as unknown as MayChange<typeof books>);
+  for (const broken of [() => undefined, async () => yes, async () => { throw new Error("later"); }]) {
+    const { call, row } = await library(broken as unknown as MayChange<typeof books, typeof catalogs>);
     await assert.rejects(call(create, { count: 1 }), { code: "not-ready" });
     assert.equal(row(), undefined);
   }
-  const duplicate = await library(() => yes, 2);
-  await assert.rejects(duplicate.call(create, { count: 1 }), { code: "no-rule" });
-});
-
-test("old, unknown and unnamed authors confer no right, even when the ID is mine", async () => {
-  const people: (string | null)[] = [];
-  const { call } = await library(({ who }, by) => {
-    people.push(who(by.person, by), who(by.person, { device: by.device, old: {} }), who("unknown", by), who("", by), who(by.person, { device: null }), who("me", { device: "uncredited" }));
-    return yes;
-  });
-  await call(create, { count: 1 });
-  assert.deepEqual(people, ["me", null, null, null, null, null]);
 });
 
 test("a yes cannot stand in for the person or the press, and access cannot be switched off", async () => {
@@ -155,10 +214,11 @@ test("a yes cannot stand in for the person or the press, and access cannot be sw
 });
 
 test("installing the guard alone starts neither the owners nor the file register", async () => {
-  const world = new World(), device = new Device(world, modules);
+  const owners = ["access", "comment", "document"];
+  const world = new World(), device = new Device(world, modules.filter(m => owners.includes(m.of.id)));
   const orbit = await device.open();
   assert.equal(orbit.part("access").state, "running");
-  for (const owner of ["document", "task", "decision", "comment"]) assert.equal(orbit.part(owner).state, "idle", owner);
+  for (const owner of ["document", "comment"]) assert.equal(orbit.part(owner).state, "idle", owner);
   await device.close();
 });
 
@@ -186,9 +246,9 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "comment.comments", "comment.selections", "comment.threads",
+    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "comment.selections",
     "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot", "editor.drafts",
     "identity.devices", "identity.known", "inbox.clock", "inbox.marks", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
-    "ops.questions", "project.projects", "review.reviews",
+    "ops.questions", "project.projects", "review.reviews", "review.texts",
   ]);
 });

@@ -270,7 +270,7 @@ test("authorship edit rules keep personal words out of agent reach", { tags: ["c
   const nobody = { $: { ...stamped(ann).$, made: { ...stamped(ann).$.made, by: undefined } } } as unknown as Parameters<typeof mayChange>[0];
   assert.equal(mayChange(nobody, ann, () => true), false, "an author that nobody knows gives nobody a right");
   assert.equal(mayChange(stamped(ann, true), ann), false);
-  assert.equal(mayChange(stamped(ann, true), ann, () => true), true);
+  assert.equal(mayChange(stamped(ann, true), ann, () => true), false);
   assert.equal(mayChange(stamped(hers, true), hers, () => true), false);
   const me: By = { person: "me" };
   const myAgent: By = { person: "me", agent: { id: "alphaino" } };
