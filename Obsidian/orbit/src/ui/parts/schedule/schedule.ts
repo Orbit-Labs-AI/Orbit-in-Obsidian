@@ -25,7 +25,7 @@ import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import {
   addDays, buildMonthWeeks, buildTimelineDays, buildTimelineRows, buildWeekDays, clampDay,
   daysBetween, formatDay, formatRangeTitle, formatShortDay, formatSpokenDay, indexSchedule, inRange,
-  isDay, isWeekend, moveVerb, normalizeWeekStart, parseIsoParts, planMove, stepAnchor, timelineConnectors,
+  isDay, isWeekend, monthStart, moveVerb, normalizeWeekStart, parseIsoParts, planMove, stepAnchor, timelineConnectors,
   todayDay, weekdayHeader, weekdayOf, weekdayOrder,
   type Day, type DayMark, type MoveRequest, type ScheduleCanMove, type ScheduleEntry, type ScheduleGroup,
   type ScheduleItem, type ScheduleMode, type ScheduleMove, type ScheduleMoveOutcome, type TimelineRow,
@@ -76,6 +76,7 @@ const LEFT_DEFAULT = 216;
 const DAY_COL_PX = 42;
 const WEEK_COL_PX = 28;
 const TIMELINE_ROW_PX = 36;
+const TIMELINE_TOUCH_ROW_PX = 48;
 const TIMELINE_HEAD_PX = 40;
 const SWIPE_PX = 52;
 const HOLD_MENU_MS = 450;
@@ -88,12 +89,12 @@ const WORDS = {
   next: ["下一周期", "Next period"],
   today: ["今天", "Today"],
   modeLabel: ["排期视图", "Schedule view"],
-  month: ["月", "Month"],
-  week: ["周", "Week"],
+  month: ["按月", "Month"],
+  week: ["按周", "Week"],
   timeline: ["时间轴", "Timeline"],
-  scaleLabel: ["时间轴缩放", "Timeline zoom"],
-  scaleDay: ["按天", "Days"],
-  scaleWeek: ["按周", "Weeks"],
+  scaleLabel: ["时间轴跨度", "Timeline span"],
+  scaleDay: ["14 天", "14 days"],
+  scaleWeek: ["28 天", "28 days"],
   overdueTitle: ["已逾期", "Overdue"],
   overdueCount: ["{count} 项已逾期", "{count} overdue"],
   showAll: ["展开全部 {count} 项", "Show all {count}"],
@@ -234,8 +235,10 @@ export const Schedule = component({
   };
 
   const ownMode = state<ScheduleMode>(pickInitialMode());
+  const modeDisplay = state<string>(ownMode.peek());
   const ownAnchor = state<Day>(initialToday);
-  const scale = state<TimelineScale>(kept.scale ?? "day");
+  const scale = state<string>(kept.scale ?? "day");
+  const activeScale = derived<TimelineScale>(() => scale.value === "week" ? "week" : "day");
   const leftWidth = state<number>(kept.left ?? LEFT_DEFAULT);
   const folded = state<ReadonlySet<string>>(new Set(kept.folded ?? []));
   const overdueExpanded = state(false);
@@ -254,14 +257,14 @@ export const Schedule = component({
   let lastRangeKey = "";
   let watched = false;
   let dayPopover: Layer | null = null;
-  let dayPopoverAnchor: HTMLElement | null = null;
+  let dayPopoverAnchor: Element | null = null;
 
   const saveKept = () => {
     const p = ui.props.peek();
     const curMode = p.mode ? p.mode.peek() : ownMode.peek();
     ui.host.keep.write(keepKey, {
       mode: curMode,
-      scale: scale.peek(),
+      scale: activeScale.peek(),
       left: leftWidth.peek(),
       folded: [...folded.peek()].slice(-200),
     });
@@ -272,6 +275,11 @@ export const Schedule = component({
     const list = allowedModes(p.modes);
     const chosen = p.mode ? p.mode.value : ownMode.value;
     return list.includes(chosen) ? chosen : list[0]!;
+  });
+
+  ui.life.effect(() => {
+    const cur = activeMode.value;
+    if (modeDisplay.peek() !== cur) modeDisplay.value = cur;
   });
 
   const resolvedToday = derived<Day>(() => {
@@ -314,7 +322,7 @@ export const Schedule = component({
       const flat = weeks.flat();
       return { from: flat[0]!, to: flat.at(-1)!, days: flat, weeks };
     }
-    const count = scale.value === "day" ? 14 : 28;
+    const count = activeScale.value === "day" ? 14 : 28;
     const days = buildTimelineDays(a, count, ws);
     return { from: days[0]!, to: days.at(-1)!, days, weeks: [days] as readonly (readonly Day[])[] };
   });
@@ -323,6 +331,13 @@ export const Schedule = component({
     const { items } = ui.props.value;
     const { from, to } = visibleRange.value;
     return indexSchedule(items, resolvedToday.value, from, to);
+  });
+
+  const timelineColPx = derived<number>(() => {
+    const count = activeScale.value === "day" ? 14 : 28;
+    const minPx = activeScale.value === "day" ? DAY_COL_PX : WEEK_COL_PX;
+    const avail = Math.max(0, width.value - leftWidth.value - 8);
+    return avail > 0 ? Math.max(minPx, Math.floor(avail / count)) : minPx;
   });
 
   const timelineRows = derived<readonly TimelineRow[]>(() => {
@@ -384,7 +399,8 @@ export const Schedule = component({
           if (result.ok) {
             if (result.message || result.undo) {
               toast(ui.ground, {
-                message: result.message ?? [moveVerb(change, "zh", resolvedToday.peek()), moveVerb(change, "en", resolvedToday.peek())],
+                key: `schedule:${cur.item.id}`,
+                text: result.message ?? [moveVerb(change, "zh", resolvedToday.peek()), moveVerb(change, "en", resolvedToday.peek())],
                 ...(result.undo ? { action: { label: ["撤销", "Undo"], onPress: () => result.undo!() } } : {}),
               });
             }
@@ -410,7 +426,7 @@ export const Schedule = component({
     runMove(entry.item, plan.change, event);
   };
 
-  const openRescheduleSlip = (entry: ScheduleEntry, anchorEl: HTMLElement) => {
+  const openRescheduleSlip = (entry: ScheduleEntry, anchorEl: Element) => {
     const safeAnchor = anchorEl.isConnected && !anchorEl.closest(".orbit-layer") ? anchorEl : (dayPopoverAnchor ?? rootRef.current ?? anchorEl);
     const p = ui.props.peek();
     if (!p.onMove) return;
@@ -460,13 +476,13 @@ export const Schedule = component({
     });
   };
 
-  const itemMenuLines = (entry: ScheduleEntry, anchorEl: HTMLElement): readonly Line[] => {
+  const itemMenuLines = (entry: ScheduleEntry, anchorEl: Element): readonly Line[] => {
     const p = ui.props.peek();
     const lines: Line[] = [];
     if (p.onOpen) {
       lines.push({
         id: "open",
-        section: "main",
+        section: "open",
         icon: "external-link",
         label: ui.words("openItem"),
         onPress: from => {
@@ -478,7 +494,7 @@ export const Schedule = component({
     if (p.onMove) {
       lines.push({
         id: "reschedule",
-        section: "main",
+        section: "change",
         icon: "calendar",
         label: entry.start ? ui.words("reschedule") : ui.words("schedule"),
         blocked: entry.item.locked,
@@ -489,10 +505,10 @@ export const Schedule = component({
     return [...lines, ...extra];
   };
 
-  const openItemMenu = (entry: ScheduleEntry, anchorEl: HTMLElement, event: Event, spot?: { readonly x: number; readonly y: number }) => {
+  const openItemMenu = (entry: ScheduleEntry, anchorEl: Element, event: Event, spot?: { readonly x: number; readonly y: number }) => {
     const lines = itemMenuLines(entry, anchorEl);
     if (!lines.length) return;
-    menu(lines, asWritten(entry.item.title))({ at: anchorEl, ground: ui.ground, life: ui.life, event, spot });
+    menu(lines, { label: asWritten(entry.item.title) })({ at: anchorEl, ground: ui.ground, life: ui.life, event, spot });
   };
 
   const startKeyboardLift = (entry: ScheduleEntry, originEl: HTMLElement) => {
@@ -714,7 +730,7 @@ export const Schedule = component({
     watched = true;
     const rootEl = rootRef.current;
     width.value = rootEl.clientWidth;
-    ui.life.resize(rootEl, box => { width.value = box.width; });
+    ui.life.size(rootEl, box => { width.value = box.width; });
 
     hint(ui.ground, ui.life, rootEl, {
       at: target => target.closest<HTMLElement>("[data-schedule-tip]"),
@@ -772,7 +788,7 @@ export const Schedule = component({
           : "move";
 
       const originDay = itemEl?.closest<HTMLElement>("[data-day]")?.dataset.day;
-      const colPx = scale.peek() === "day" ? DAY_COL_PX : WEEK_COL_PX;
+      const colPx = timelineColPx.peek();
       const baseToday = resolvedToday.peek();
       const isTimeline = activeMode.peek() === "timeline" && !narrow.peek();
 
@@ -829,14 +845,48 @@ export const Schedule = component({
       };
 
       const endThis = () => dragLife.end();
+      const isTouch = down.pointerType === "touch";
+      let moved = !isTouch;
+      let holdMenuTimer: End | null = null;
       stopPointerDrag = endThis;
-      dragLife.own(() => { if (stopPointerDrag === endThis) stopPointerDrag = null; });
-      updateAt(0, down);
+      dragLife.own(() => {
+        holdMenuTimer?.();
+        holdMenuTimer = null;
+        if (stopPointerDrag === endThis) stopPointerDrag = null;
+      });
+      if (isTouch) {
+        holdMenuTimer = dragLife.after(200, () => {
+          holdMenuTimer = null;
+          if (moved || !itemEl?.isConnected) return;
+          const live = indexed.peek().byId.get(itemId);
+          dragEndedExternally = true;
+          dragLife.end();
+          dragEndedExternally = false;
+          if (live) openItemMenu(live, itemEl, down, { x: down.clientX, y: down.clientY });
+        });
+      } else {
+        updateAt(0, down);
+      }
       return {
-        move(dx, _dy, event) { updateAt(dx, event); },
+        move(dx, dy, event) {
+          if (!moved && Math.hypot(dx, dy) < HOLD_SLOP_PX) return;
+          if (!moved) {
+            moved = true;
+            holdMenuTimer?.();
+            holdMenuTimer = null;
+          }
+          updateAt(dx, event);
+        },
         drop(event) {
+          holdMenuTimer?.();
+          holdMenuTimer = null;
           const snap = dragging.peek();
           dragging.value = null;
+          if (isTouch && !moved) {
+            const live = indexed.peek().byId.get(itemId);
+            if (live && itemEl?.isConnected) openItemMenu(live, itemEl, event, { x: down.clientX, y: down.clientY });
+            return;
+          }
           if (!snap) return;
           const live = indexed.peek().byId.get(itemId);
           if (!live || live.start !== startEntry.start || live.end !== startEntry.end || live.item.locked) {
@@ -852,8 +902,10 @@ export const Schedule = component({
           }
         },
         cancel() {
+          holdMenuTimer?.();
+          holdMenuTimer = null;
           dragging.value = null;
-          if (!dragEndedExternally) said.value = ui.say("canceled");
+          if (!dragEndedExternally && moved) said.value = ui.say("canceled");
         },
       };
     }, { hold: true });
@@ -1007,16 +1059,16 @@ export const Schedule = component({
     },
     createElement("span", { class: "orbit", "data-unseen": "" }, spokenParts),
     createElement("span", { ...ui.at("chip-head"), "aria-hidden": "true" },
-      startsBefore && createElement("span", ui.at("cont"), "←"),
       createElement("span", ui.at("chip-sign"), entrySign(entry)),
+      createElement("span", ui.at("chip-title"), entry.item.title)),
+    (startsBefore || endsAfter || entry.item.time || entry.conflict || entry.item.locked || (detailed && (entry.item.under || (!solo && entry.item.owner) || (solo && (entry.item.owner?.kind === "agent" || entry.item.owner?.kind === "me"))))) && createElement("span", { ...ui.at("chip-sub"), "aria-hidden": "true" },
+      startsBefore && createElement("span", ui.at("cont"), "←"),
       entry.item.time && createElement("span", ui.at("chip-time"), entry.item.time),
-      createElement("span", ui.at("chip-title"), entry.item.title),
       entry.conflict && createElement("span", ui.at("chip-warn"), createElement(Icon, { name: "circle-alert" })),
       entry.item.locked && createElement("span", ui.at("chip-lock"), createElement(Icon, { name: "lock" })),
-      endsAfter && createElement("span", ui.at("cont"), "→")),
-    detailed && (entry.item.under || (!solo && entry.item.owner) || (solo && entry.item.owner?.kind === "agent")) && createElement("span", { ...ui.at("chip-sub"), "aria-hidden": "true" },
-      entry.item.under && createElement("span", ui.at("under"), entry.item.under),
-      renderOwner(entry.item, solo)));
+      endsAfter && createElement("span", ui.at("cont"), "→"),
+      detailed && entry.item.under && createElement("span", ui.at("under"), entry.item.under),
+      detailed && renderOwner(entry.item, solo)));
   };
 
   const renderMonthOrWeek = (
@@ -1189,13 +1241,14 @@ export const Schedule = component({
     rows: readonly TimelineRow[],
     mark: ((day: Day) => DayMark | undefined) | undefined,
   ) => {
-    const colPx = scale.value === "day" ? DAY_COL_PX : WEEK_COL_PX;
+    const colPx = timelineColPx.value;
+    const rowPx = ui.ground.win.value.matchMedia("(hover: none)").matches ? TIMELINE_TOUCH_ROW_PX : TIMELINE_ROW_PX;
     const trackWidth = days.length * colPx;
     const rangeStart = days[0]!;
     const rangeEnd = days.at(-1)!;
     const todayIndex = days.indexOf(today);
     const connectors = timelineConnectors(rows, rangeStart, days.length);
-    const bodyHeight = Math.max(TIMELINE_ROW_PX, rows.length * TIMELINE_ROW_PX);
+    const bodyHeight = Math.max(rowPx, rows.length * rowPx);
     const leftW = leftWidth.value;
     const activeDrag = dragging.value;
     const canEdit = Boolean(ui.props.value.onMove);
@@ -1208,7 +1261,7 @@ export const Schedule = component({
         rows.map(row => {
           if (row.kind === "group") {
             const key = `group:${row.id}`;
-            return createElement("div", { ...ui.at("tree-row", { group: true }), key, style: { blockSize: `${TIMELINE_ROW_PX}px` } },
+            return createElement("div", { ...ui.at("tree-row", { group: true }), key, style: { blockSize: `${rowPx}px` } },
               createElement("button", {
                 ...ui.at("fold-btn"),
                 type: "button",
@@ -1224,7 +1277,7 @@ export const Schedule = component({
           return createElement("div", {
             ...ui.at("tree-row", { done: entry.done }),
             key,
-            style: { blockSize: `${TIMELINE_ROW_PX}px`, paddingInlineStart: `${8 + Math.min(depth, 4) * 16}px` },
+            style: { blockSize: `${rowPx}px`, paddingInlineStart: `${8 + Math.min(depth, 3) * 12}px` },
             "data-schedule-item": entry.item.id,
             "data-schedule-tip": "",
           },
@@ -1301,9 +1354,9 @@ export const Schedule = component({
             },
             connectors.map(edge => {
               const x1 = (dayIndexClamped(edge.fromDay) + 1) * colPx - 4;
-              const y1 = edge.fromRow * TIMELINE_ROW_PX + TIMELINE_ROW_PX / 2;
+              const y1 = edge.fromRow * rowPx + rowPx / 2;
               const x2 = dayIndexClamped(edge.toDay) * colPx + 4;
-              const y2 = edge.toRow * TIMELINE_ROW_PX + TIMELINE_ROW_PX / 2;
+              const y2 = edge.toRow * rowPx + rowPx / 2;
               const midX = x1 + 10;
               const d = x2 >= x1 + 8
                 ? `M ${x1} ${y1} H ${(x1 + x2) / 2} V ${y2} H ${x2}`
@@ -1319,7 +1372,7 @@ export const Schedule = component({
                 return createElement("div", {
                   ...ui.at("axis-row", { group: true }),
                   key: `gr-${row.id}`,
-                  style: { blockSize: `${TIMELINE_ROW_PX}px`, insetBlockStart: `${rowIdx * TIMELINE_ROW_PX}px` },
+                  style: { blockSize: `${rowPx}px`, insetBlockStart: `${rowIdx * rowPx}px` },
                 });
               }
               const { entry } = row;
@@ -1340,7 +1393,7 @@ export const Schedule = component({
               return createElement("div", {
                 ...ui.at("axis-row"),
                 key: `tr-${entry.item.id}`,
-                style: { blockSize: `${TIMELINE_ROW_PX}px`, insetBlockStart: `${rowIdx * TIMELINE_ROW_PX}px` },
+                style: { blockSize: `${rowPx}px`, insetBlockStart: `${rowIdx * rowPx}px` },
               },
               visible && createElement("div", {
                 ...ui.at("bar", {
@@ -1382,23 +1435,10 @@ export const Schedule = component({
     const idx = indexed.value;
     const modesList = allowedModes(props.modes);
     const modeOptions: readonly Option[] = modesList.map(id => ({ id, label: WORDS[id] }));
-    const modeBinding: State<string> = {
-      get value() { return activeMode.value; },
-      set value(next: string) {
-        if (next === "month" || next === "week" || next === "timeline") setMode(next);
-      },
-      peek() { return activeMode.peek(); },
+    const onPickMode = (next: string) => {
+      if (next === "month" || next === "week" || next === "timeline") setMode(next);
     };
-    const scaleBinding: State<string> = {
-      get value() { return scale.value; },
-      set value(next: string) {
-        if (next === "day" || next === "week") {
-          scale.value = next;
-          saveKept();
-        }
-      },
-      peek() { return scale.peek(); },
-    };
+    const onPickScale = () => { saveKept(); };
 
     const rangeTitle = formatRangeTitle(isNarrow ? "week" : m, m === "month" && !isNarrow ? monthStart(a) : range.from, range.to, lang);
     const hasVisibleItems = range.days.some(d => (idx.byDay.get(d)?.length ?? 0) > 0);
@@ -1427,12 +1467,15 @@ export const Schedule = component({
         !isNarrow && m === "timeline" && createElement(Segmented, {
           label: ui.words("scaleLabel"),
           options: [{ id: "day", label: WORDS.scaleDay }, { id: "week", label: WORDS.scaleWeek }],
-          value: scaleBinding,
+          value: scale,
+          onPick: onPickScale,
         }),
+        !isNarrow && m === "timeline" && modesList.length > 1 && createElement("span", { ...ui.at("controls-sep"), "aria-hidden": "true" }),
         !isNarrow && modesList.length > 1 && createElement(Segmented, {
           label: ui.words("modeLabel"),
           options: modeOptions,
-          value: modeBinding,
+          value: modeDisplay,
+          onPick: onPickMode,
         }))),
 
     props.filters && props.filters.length > 0 && createElement("div", ui.at("filters"),

@@ -13,7 +13,7 @@ type HeldSchedule = {
   weekStart: { value: 1 | 7 };
   showHolidays: { value: boolean };
   solo: { value: boolean };
-  moves: { id: string; kind: string; to: Day; deltaDays: number; start?: Day; due?: Day; trusted: boolean }[];
+  moves: { id: string; kind: string; to: Day; deltaDays: number; start?: Day | undefined; due?: Day | undefined; trusted: boolean }[];
   opens: { id: string; trusted: boolean; beside: boolean }[];
   adds: { day: Day; trusted: boolean }[];
   ranges: string[];
@@ -32,6 +32,7 @@ const mountSample = (opts: {
   stress?: boolean;
   allowMove?: boolean;
 } = {}) => {
+  orbit.clear();
   const { mode = "month", style = "width:1060px;padding:16px", weekStart = 1, holidays = true, solo = false, useUgly = false, stress = false, allowMove = true } = opts;
   let initial: readonly ScheduleItem[];
   let groups: readonly { readonly id: string; readonly name: readonly [string, string] }[] | undefined;
@@ -57,10 +58,10 @@ const mountSample = (opts: {
     groups = [{ id: "guide", name: ["候鸟手册", "Guide"] }, { id: "tidelog", name: ["TideLog", "TideLog"] }];
     initial = [
       { id: "late1", title: "逾期环志核对", due: "2026-12-26", state: "in-progress", group: "guide", owner: { name: "周牧远", kind: "person" } },
-      { id: "t1", title: "整理观测数据", start: "2026-12-29", due: "2026-12-31", state: "in-progress", group: "guide", owner: { name: "林澈", kind: "me" } },
+      { id: "t1", title: "整理观测数据", start: "2026-12-29", due: "2027-01-01", state: "in-progress", group: "guide", owner: { name: "林澈", kind: "me" } },
       { id: "t2", title: "跨年三季度大项", start: "2026-11-15", due: "2027-02-20", state: "in-progress", group: "guide" },
-      { id: "t3", title: "前置冲突任务", start: "2026-12-30", due: "2027-01-02", dependsOn: ["t1"], state: "todo", group: "tidelog", owner: { name: "AlphainO", kind: "agent" } },
-      { id: "t4", title: "当天任务二", due: "2026-12-29", state: "todo", group: "tidelog" },
+      { id: "t3", title: "前置冲突任务", start: "2026-12-31", due: "2027-01-03", dependsOn: ["t1"], state: "todo", group: "tidelog", owner: { name: "AlphainO", kind: "agent" } },
+      { id: "t4", title: "当天任务二", due: "2026-12-29", time: "09:00", state: "todo", group: "tidelog" },
       { id: "t5", title: "当天任务三", due: "2026-12-29", state: "todo", group: "tidelog" },
       { id: "t6", title: "当天任务四（折叠在更多里）", due: "2026-12-29", state: "todo", group: "tidelog" },
       { id: "lock1", title: "已锁定里程碑", due: "2026-12-30", state: "todo", group: "guide", locked: ["无权限修改此日程", "No permission to reschedule"] },
@@ -250,7 +251,7 @@ export const schedule: readonly Proof[] = [
       await screen.run(mountSample, { mode: "timeline" });
       await screen.rest(80);
       const endHandle = await screen.at('.orbit-schedule-bar[data-schedule-item="t1"] .orbit-schedule-handle[data-side="end"]');
-      await screen.drag(endHandle, { x: endHandle.x + 84, y: endHandle.y });
+      await screen.drag(endHandle, { x: endHandle.x + 120, y: endHandle.y });
       await screen.rest(80);
       const resizeMove = await screen.run(() => heldSched.moves.at(-1));
       assert.equal(resizeMove?.id, "t1");
@@ -370,28 +371,52 @@ export const schedule: readonly Proof[] = [
     },
   },
   {
+    name: "schedule moving into a popout window cancels an active drag cleanly and continues working there",
+    async run({ screen, popout }) {
+      const other = await popout();
+      await screen.run(mountSample, { mode: "month", style: "width:700px;padding:12px" });
+      await screen.rest(80);
+      const from = await screen.at('.orbit-schedule-cell[data-day="2026-12-29"] [data-schedule-item="t4"]');
+      const to = await screen.at('.orbit-schedule-cell[data-day="2026-12-30"] .orbit-schedule-cell-items');
+      await screen.drag(from, to, { drop: false });
+      await screen.rest(40);
+      assert.ok(await screen.run(() => Boolean(document.querySelector(".orbit-schedule-ghost"))));
+      await screen.run(() => {
+        const { other } = window as unknown as { other: Window };
+        orbit.stage(other.document).append(document.querySelector("#sched")!);
+      });
+      await screen.mouse("mouseReleased", from);
+      await other.rest(80);
+      assert.equal(await other.run(() => document.querySelector(".orbit-schedule-ghost")), null);
+      assert.equal(await screen.run(() => heldSched.moves.length), 0);
+      const fromOther = await other.at('.orbit-schedule-cell[data-day="2026-12-29"] [data-schedule-item="t4"]');
+      const toOther = await other.at('.orbit-schedule-cell[data-day="2026-12-30"] .orbit-schedule-cell-items');
+      await other.drag(fromOther, toOther);
+      await other.rest(80);
+      assert.equal(await screen.run(() => heldSched.moves.length), 1);
+      assert.equal(await screen.run(() => heldSched.moves[0]?.to), "2026-12-30");
+      await other.run(() => { document.querySelector("#sched")?.remove(); });
+    },
+  },
+  {
     name: "schedule mounts and unmounts fifty times without leaking elements, listeners or observers",
     async run({ screen }) {
-      await screen.run(() => { orbit.clear(); });
-      await screen.rest(60);
-      const before = await remains(screen);
-      await screen.run(async () => {
-        for (let i = 0; i < 50; i += 1) {
-          const mounted = orbit.stand("leak", () => orbit.h(orbit.Schedule, {
+      let round = 0;
+      const leaked = await remains(screen, async () => {
+        const mode = round % 3 === 0 ? "month" : round % 3 === 1 ? "week" : "timeline";
+        round += 1;
+        await screen.run((m: "month" | "week" | "timeline") => {
+          orbit.stand("leak", () => orbit.h(orbit.Schedule, {
             label: ["日程", "Schedule"],
             place: "leak",
             items: [{ id: "a", title: "任务", due: "2026-12-29", state: "todo" }],
             today: "2026-12-29",
-            initialMode: i % 3 === 0 ? "month" : i % 3 === 1 ? "week" : "timeline",
+            initialMode: m,
           }), "width:900px");
-          await new Promise(done => requestAnimationFrame(done));
-          mounted.end();
-        }
-        orbit.clear();
-      });
-      await screen.rest(80);
-      const after = await remains(screen);
-      assert.deepEqual(after, before);
+          orbit.clear();
+        }, mode);
+      }, 50);
+      assert.deepEqual(leaked, []);
     },
   },
 ];

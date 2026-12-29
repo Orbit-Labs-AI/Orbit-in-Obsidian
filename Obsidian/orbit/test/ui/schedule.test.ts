@@ -183,6 +183,13 @@ test("timeline rows nest groups and parents, fold cleanly and compute prerequisi
 
   const folded = buildTimelineRows(indexed, groups, new Set(["item:p1"]));
   assert.deepEqual(folded.map(r => r.kind === "group" ? `G:${r.id}` : `I:${r.entry.item.id}`), ["G:g1", "I:p1", "G:", "I:x1"]);
+
+  const cyclic = indexSchedule([
+    { id: "a", title: "Alpha", parent: "b", due: "2027-01-02" },
+    { id: "b", title: "Beta", parent: "a", due: "2027-01-03" },
+  ], "2026-12-29", "2026-12-28", "2027-01-10");
+  const cycleRows = buildTimelineRows(cyclic, undefined, new Set());
+  assert.equal(cycleRows.length, 2);
 });
 
 test("ugly.json 200 tasks index cleanly without errors", () => {

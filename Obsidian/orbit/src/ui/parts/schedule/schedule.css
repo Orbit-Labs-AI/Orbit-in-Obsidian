@@ -3,7 +3,6 @@
     position: relative;
     display: grid;
     gap: 14px;
-    padding-block-end: 32px;
     color: var(--orbit-ink);
     font-size: var(--orbit-text);
   }
@@ -21,17 +20,30 @@
     gap: 8px 16px;
   }
 
-  .orbit-schedule-nav,
+  .orbit-schedule-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-inline-size: 0;
+  }
+
   .orbit-schedule-controls {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px 18px;
     min-inline-size: 0;
   }
 
+  .orbit-schedule-controls-sep {
+    flex: none;
+    inline-size: 1px;
+    block-size: 16px;
+    background: var(--orbit-line);
+  }
+
   .orbit-schedule-range {
-    margin-inline-start: 4px;
     font-size: var(--orbit-part);
     font-weight: 600;
     line-height: 1.35;
@@ -132,9 +144,10 @@
 
   .orbit-schedule-cell-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
+    gap: 2px 4px;
   }
 
   .orbit-schedule-day-btn {
@@ -203,7 +216,7 @@
   }
 
   .orbit-schedule-chip[data-span] {
-    background: var(--orbit-near);
+    background: color-mix(in srgb, var(--orbit-here) 7%, var(--orbit-ground));
   }
 
   .orbit-schedule-chip[data-done] {
@@ -248,8 +261,24 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-schedule-chip[data-span]:not([data-detailed]) .orbit-schedule-chip-title {
+    -webkit-line-clamp: 1;
+  }
+
   .orbit-schedule-chip[data-detailed] .orbit-schedule-chip-title {
     -webkit-line-clamp: 3;
+  }
+
+  .orbit-schedule-cell,
+  .orbit-schedule-chip,
+  .orbit-schedule-day-btn,
+  .orbit-schedule-more-btn,
+  .orbit-schedule-bar,
+  .orbit-schedule-agenda-item,
+  .orbit-schedule-strip-day,
+  .orbit-schedule-undated,
+  .orbit-schedule-undated button {
+    scroll-margin-block-end: 96px;
   }
 
   .orbit-schedule-chip-warn {
@@ -268,9 +297,9 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 2px 6px;
-    padding-inline-start: 18px;
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
+    min-inline-size: 0;
   }
 
   .orbit-schedule-more-btn {
@@ -801,7 +830,12 @@
     .orbit-schedule-fold-btn,
     .orbit-schedule-fold-icon,
     .orbit-schedule-tree-title {
-      min-inline-size: 44px;
+      min-inline-size: 24px;
+      min-block-size: 44px;
+    }
+
+    .orbit-schedule-bar {
+      inset-block: 2px;
       min-block-size: 44px;
     }
 

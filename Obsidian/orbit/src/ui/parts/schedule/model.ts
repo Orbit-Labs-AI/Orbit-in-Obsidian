@@ -431,11 +431,31 @@ export function buildTimelineRows(
 
   const childrenOf = new Map<string, ScheduleEntry[]>();
   const datedIds = new Set(dated.map(e => e.item.id));
+  const parentOf = new Map<string, string>();
   const roots: ScheduleEntry[] = [];
 
   for (const entry of dated) {
     const p = entry.item.parent;
-    if (p && p !== entry.item.id && datedIds.has(p)) {
+    if (p && p !== entry.item.id && datedIds.has(p)) parentOf.set(entry.item.id, p);
+  }
+  const brokenCycles = new Set<string>();
+  const walkState = new Map<string, 1 | 2>();
+  for (const entry of dated) {
+    if (walkState.has(entry.item.id)) continue;
+    const trail: string[] = [];
+    let cur: string | undefined = entry.item.id;
+    while (cur && !walkState.has(cur)) {
+      walkState.set(cur, 1);
+      trail.push(cur);
+      cur = parentOf.get(cur);
+    }
+    if (cur && walkState.get(cur) === 1) brokenCycles.add(cur);
+    for (const id of trail) walkState.set(id, 2);
+  }
+
+  for (const entry of dated) {
+    const p = parentOf.get(entry.item.id);
+    if (p && !brokenCycles.has(entry.item.id)) {
       let kids = childrenOf.get(p);
       if (!kids) childrenOf.set(p, kids = []);
       kids.push(entry);
