@@ -528,28 +528,12 @@
     "limit": 1
   },
   {
-    "page": "gallery/columns#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 4,
-    "limit": 2
-  },
-  {
     "page": "gallery/columns#2",
     "size": "1100x800",
     "owner": "ui",
     "metric": "columns",
     "count": 4,
     "limit": 1
-  },
-  {
-    "page": "gallery/columns#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 10,
-    "limit": 2
   },
   {
     "page": "gallery/columns#4",
@@ -558,14 +542,6 @@
     "metric": "columns",
     "count": 3,
     "limit": 1
-  },
-  {
-    "page": "gallery/columns#4",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 8,
-    "limit": 2
   },
   {
     "page": "gallery/date-field#0",
@@ -700,7 +676,7 @@
     "size": "1100x800",
     "owner": "ui",
     "metric": "lineKinds",
-    "count": 8,
+    "count": 7,
     "limit": 4
   },
   {
@@ -724,7 +700,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "lineKinds",
-    "count": 6,
+    "count": 5,
     "limit": 4
   },
   {
@@ -1452,27 +1428,11 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "gallery/trend-chart#1",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 4,
-    "limit": 1
-  },
-  {
-    "page": "gallery/trend-chart#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "bars",
     "count": 2,
     "limit": 1
   },
   {
-    "page": "gallery/trend-chart#4",
+    "page": "gallery/trend-chart#1",
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
