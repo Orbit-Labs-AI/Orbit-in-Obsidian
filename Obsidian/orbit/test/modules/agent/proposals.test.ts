@@ -145,7 +145,8 @@ test("erasing a waiting plan cannot save its old steps again after the approval 
 
 for (const via of ["note", "answer source", "prior run", "step input"] as const) test(`erasing via ${via} scrubs linked copies but preserves unrelated requests`, { tags: ["store.erase-copies", "agent.ask-back", "agent.proposals", "tool.changes"] }, async t => {
   const desk = await open(t, { team: false }), { bench } = desk, { me } = bench.orbit;
-  const note = "note:salary" as Key, other = "note:salary-extra" as Key;
+  const note = via === "answer source" ? "task:salary" as const : "note:salary" as const;
+  const other = `${note}-extra` as const;
   me.live(plans, {}, () => undefined);
   me.live(answers, {}, () => undefined);
   for (const target of [note, other]) {
@@ -157,7 +158,7 @@ for (const via of ["note", "answer source", "prior run", "step input"] as const)
         bench.program.context.items(answering, items => { service = items[0]?.code; })();
         const draft = via === "answer source" ? service!.begin(handoff, {
           request: handoff.request, words, limit: 60_000, used: words.length, hasPrivate: true, omitted: [],
-          sources: [{ id: "S1", address: target, kind: "note", revision: "one", seen: null, changed: false, private: true, why: "chosen", title: "Note", text: words, chars: words.length }],
+          sources: [{ id: "S1", address: target, kind: "task", revision: "one", seen: null, changed: false, private: true, why: "chosen", title: "Note", text: words, chars: words.length }],
         }) : undefined;
         draft?.say("Answer: " + words);
         const { answer } = await handoff.askBack({ question: "Confirm " + words, defaultAnswer: words });
@@ -178,7 +179,9 @@ for (const via of ["note", "answer source", "prior run", "step input"] as const)
   }
   const first = bench.rows().find(row => row.request === [...me.all(askBacks)].find(q => q.defaultAnswer === SECRET)!.request)!;
   if (via === "prior run") await bench.soon(me.call(purgeRequests, { requests: [first.request] }, { press: bench.orbit.press(), expect: first.$.revision }));
-  const targets = [via === "prior run" ? { in: "logs.runs", id: first.run! } : { in: "document.notes", id: note }], context = bench.program.context;
+  if (via === "answer source") assert.ok(me.get(answers, first.request)?.sources?.some(key => key === note));
+  const targets = [via === "prior run" ? { in: "logs.runs", id: first.run! } : { in: via === "answer source" ? "task.tasks" : "document.notes", id: note }];
+  const context = bench.program.context;
   const counted = await bench.soon(countLocalCopies(context, targets));
   const { scrubbedCopies } = await bench.soon(eraseLocalCopies(context, targets, t.signal));
   for (const rows of copies()) {
