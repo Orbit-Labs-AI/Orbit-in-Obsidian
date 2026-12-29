@@ -5,7 +5,7 @@ import {
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
+import { cardFor, identityChanged, identityReads, openCard, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
@@ -195,9 +195,10 @@ function windowOf(
     });
     const name = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
+    const of = cardFor(made), opens = of ? { onOpen: () => stay.call(openCard, of) } : {};
     const author: ThreadAuthor = named.kind === "agent"
-      ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
-      : { kind: named.kind, name };
+      ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}), ...opens }
+      : { kind: named.kind, name, ...opens };
     return { author, label: say(authorLabel(named)), you: named.you };
   };
 

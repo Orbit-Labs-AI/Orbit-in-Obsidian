@@ -1,0 +1,6 @@
+@layer orbit.parts {
+  .orbit-identity-card > .orbit-root {
+    display: grid;
+    gap: 14px;
+  }
+}
