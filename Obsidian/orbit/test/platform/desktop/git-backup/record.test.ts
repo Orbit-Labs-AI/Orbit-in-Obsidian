@@ -61,7 +61,7 @@ test("two computers keep independent roots and never move the staged index, chec
   const index = await a.read(".git/index"), head = await a.git("rev-parse", "HEAD");
   await a.write("Plan.md", "mine");
   await a.write("local.md", "ignored");
-  await a.write("Orbit/private/draft.md", "secret");
+  await a.write("Orbit-Ob/private/draft.md", "secret");
   await a.write("Forbidden.md", "remote policy");
   await b.write("Plan.md", "yours");
   await writeFile(join(seed, ".gitignore"), "Forbidden.md\n");

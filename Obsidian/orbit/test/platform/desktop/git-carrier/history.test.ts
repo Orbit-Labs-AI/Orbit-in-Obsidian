@@ -123,7 +123,7 @@ test("a new exclusion in either copy never enters even the private snapshot", { 
   await s.at(s.seed, "add", ".gitignore");
   await s.at(s.seed, "commit", "-qm", "exclude");
   await s.at(s.seed, "push", "-q", "origin", "main");
-  const names = ["local.txt", "server.txt", "restricted.txt", "Orbit/private/a.txt"];
+  const names = ["local.txt", "server.txt", "restricted.txt", "Orbit-Ob/private/a.txt"];
   for (const path of names) await a.write(path, path);
   armed = true;
   await a.now();

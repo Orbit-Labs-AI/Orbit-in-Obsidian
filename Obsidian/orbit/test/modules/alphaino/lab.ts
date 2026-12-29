@@ -5,7 +5,7 @@ import { commentModule, commentOf, comments, createComment, threads, type Commen
 import { contextModule, packer, type ContextPacket } from "../../../src/contracts/context.ts";
 import { registeredFiles } from "../../../src/contracts/document.ts";
 import { modelDoor } from "../../../src/contracts/door.ts";
-import { requests } from "../../../src/contracts/agent.ts";
+import { isActive, requests } from "../../../src/contracts/agent.ts";
 import { createProject, projectModule, type ProjectKey } from "../../../src/contracts/project.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { workers } from "../../../src/contracts/services.ts";
@@ -126,7 +126,7 @@ export class Lab extends Bench {
     }
   }
   state({ ask }: NewRequest) { const row = this.row(ask.request); return [row?.state, row?.why ?? null]; }
-  ends(sent: NewRequest, ms?: number) { return this.until("the end of the request", () => !["working", "publishing"].includes(this.row(sent.ask.request)?.state ?? "working"), ms); }
+  ends(sent: NewRequest, ms?: number) { return this.until("the end of the request", () => !isActive(this.row(sent.ask.request)?.state ?? "waiting"), ms); }
   said() { return [...this.orbit.me.all(comments)].filter(one => one.$.made.by?.agent).map(one => ({ text: one.said.text, by: one.$.made.by!.agent!, thread: one.thread })); }
   kept({ ask }: NewRequest) { return this.orbit.me.get(answers, ask.request); }
 }

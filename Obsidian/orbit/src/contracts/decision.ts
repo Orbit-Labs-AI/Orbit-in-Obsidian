@@ -1,6 +1,7 @@
 import { itemRules } from "./comment-items.ts";
 import { happened } from "./happened.ts";
 import { decisions as tellDecisions } from "./notify.ts";
+import { itemSources } from "./search.ts";
 import { kinds as boardKinds, type KindData } from "./board.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
@@ -712,6 +713,7 @@ export const decisionModule = contract({
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),
+    give(itemSources, { id: "decision.found", feature: "search.items", data: { kind: "decision", name: decisionItem.name, icon: decisionItem.icon } }),
     give(happened, { id: "decision.happened", feature: "decision.start-end", data: { name: { zh: "投票结果", en: "Vote results" }, tells: tellDecisions }, when: { workspace: "team" } }),
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     way("link", openDecisions, { id: "decision.link" }),

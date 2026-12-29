@@ -43,7 +43,7 @@ interface UiSnapshot {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function readLogActs(vaultDir: string): Promise<PersistedAct[]> {
-  const root = join(vaultDir, "Orbit", "log");
+  const root = join(vaultDir, "Orbit-Ob", "log");
   if (!existsSync(root)) return [];
   const acts: PersistedAct[] = [];
   for (const device of (await readdir(root)).sort()) {

@@ -1,4 +1,5 @@
-import { canonical, compare, isZoneDeciding, timeOf, uninterrupted, uuidOf, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, isZoneDeciding, timeOf, uninterrupted, type Remark } from "../../../shared/old.ts";
+import { uuidOf } from "../../../kernel/index.ts";
 import { zoneSays, type Gone, type OldTasks } from "./events.ts";
 import { oldFields, type OldTask } from "./fields.ts";
 import { lineTask, sortPages, type OldBox, type OldPage } from "./note.ts";

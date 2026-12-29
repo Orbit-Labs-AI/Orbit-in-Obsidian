@@ -1,7 +1,9 @@
 import { watchPoint } from "../../shared/points.ts";
 import { accessReads, type AccessReads } from "../../contracts/access.ts";
-import { agentModule, BUILT_IN, drivers, requests as rows, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
+import { agentModule, canDeliver, drivers, requests as rows, requestsBy, requestsView, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { comments, visibleComment } from "../../contracts/comment.ts";
+import { listPrograms, programKinds } from "../../contracts/crew.ts";
+import { programChoices, type ProgramChoice } from "./program-choices.ts";
 import { deliveryModule, evidence, send, type Route } from "../../contracts/delivery.ts";
 import { getBlocks, noteMoments, type NoteMoments } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -13,6 +15,7 @@ import { isOpaqueId } from "../../shared/author.ts";
 import { derived, mount, screens, state, toast, type Life, type Live, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
+import { createBox, turnStanding } from "./box.ts";
 import { openCard } from "./buttons.ts";
 import { leftOn } from "./left.ts";
 import { listOf, nameOf, type AgentRow } from "./list.ts";
@@ -48,6 +51,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     watchPoint(context, accessReads, code => { rights.value = code; });
     watchPoint(context, noteMoments, code => { pages.value = code; });
   }
+  const programs = state<readonly ProgramChoice[]>([]);
   const agents = derived((): readonly AgentRow[] => {
     void told.value;
     const reads = identity.value;
@@ -55,15 +59,16 @@ export function wireMention(context: Context): { readonly around: Around; readon
     const here = reads.here(), person = context.me, ids = [person, here.device, here.key];
     const owner = team ? [here.called, reads.byline({ by: { person }, device: null }).name].find(value => !isOpaqueId(value, ids))?.trim() : undefined;
     const device = isOpaqueId(here.name, ids) ? "" : here.name.trim();
-    const local = here.agents.map(({ id, name }): AgentRow => ({
-      is: "agent", agent: { to: "agent", person, agent: id }, name, device, ...(owner ? { owner } : {}),
-      can: driven.value.filter(one => one === id).length === 1,
+    const installed = programs.value.map(program => ({ id: program.agent, name: program.name, program }));
+    const local = [...here.agents.filter(({ id }) => !Object.hasOwn(programKinds, id)), ...installed].map((one): AgentRow => ({
+      is: "agent", agent: { to: "agent", person, agent: one.id }, name: one.name, device, ...(owner ? { owner } : {}),
+      ...("program" in one && { program: one.program }), can: driven.value.filter(id => id === one.id).length === 1,
     }));
     if (!context.isOn(deliveryModule)) return local;
     return [...local, ...reads.places().filter(place => place.mine || team).map((place): AgentRow => {
       const { agent, person, device } = place;
       const owner = place.mine ? here.called : reads.byline({ by: { person }, device }).name || place.on;
-      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, device: place.on, name: place.mine ? place.name : owner + "/" + place.name, can: agent === BUILT_IN };
+      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, device: place.on, name: place.mine ? place.name : owner + "/" + place.name, can: canDeliver(agent, place.mine) };
     })];
   });
   const names = derived(() => {
@@ -113,15 +118,16 @@ export function wireMention(context: Context): { readonly around: Around; readon
       }));
     }
     if (!port && context.isOn(agentModule)) {
-      port = requestsBy(stay, () => press);
+      port = requestsBy({ ...stay, get: context.get }, () => press);
       context.defer(stay.live(rows, {}, () => offers.renew()));
     }
     offers.renew();
   });
   const madeIn = (source: Key): Known | "hidden" => {
-    if (!source.startsWith("comment:")) return "unsure";
-    const id = source as Key<"comment">;
     try {
+      if (source.startsWith("turn:")) return turnStanding(context, source as Key<"turn">);
+      if (!source.startsWith("comment:")) return "unsure";
+      const id = source as Key<"comment">;
       if (visibleComment(context, id)) return "here";
       const fate = context.fate(comments, id);
       return fate === "unknown" ? "never" : fate === "on-its-way" ? "unsure" : "hidden";
@@ -135,9 +141,10 @@ export function wireMention(context: Context): { readonly around: Around; readon
     create(request, seal) {
       press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
       const to = request.ask.wish.at;
-      if (to && stay) {
+      if (to) {
         const by = press;
         press = undefined;
+        if (!stay || !context.isOn(deliveryModule)) return Promise.resolve("off");
         return Promise.resolve(stay.call(send, { ...request, to }, { plan: seal, press: by })).then(() => null, error => {
           if (!(error instanceof Refusal)) throw error;
           return error.code === "plan-changed" ? "plan-changed" as const : { cannot: "unavailable" as const, says: error.says };
@@ -146,7 +153,18 @@ export function wireMention(context: Context): { readonly around: Around; readon
       try { return requests().create(request, seal); } finally { press = undefined; }
     },
     known: request => sent?.has(request) ? "here" : requests().known(request),
-    stop: request => requests().stop(request),
+    async stop(request) {
+      if (!stay?.signal.aborted) return await requests().stop(request);
+      if (!context.isOn(agentModule)) throw new Refusal("off", { zh: "Agent 模块没有开启", en: "The agent module is off" });
+      for (;;) {
+        try {
+          await context.work.run({ lane: "now" }, by => by.call(stopRequest, { request }));
+          return;
+        } catch (error) {
+          if (!(error instanceof Refusal && error.code === "stale")) throw error;
+        }
+      }
+    },
     made: madeIn,
     me: () => context.me,
     shares: ask => ask.asker === context.me && (!!ask.wish.at || ask.to.person === context.me),
@@ -160,7 +178,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     },
     async question(shown, signal) {
       const reads = identity.peek(), earlier = sent ? [...sent.values()] : [];
-      if (reads && shown.terms.every(term => "remote" in term && !term.tools.length && earlier.some(({ from, to }) =>
+      if (reads && shown.terms.every(term => "remote" in term && earlier.some(({ from, to }) =>
         reads.isHere(from) && from.person === context.me && to.person === term.person && to.agent === term.agent &&
         to.device === term.remote.device && to.key === term.remote.key))) return true;
       return ui !== null && askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent));
@@ -175,16 +193,47 @@ export function wireMention(context: Context): { readonly around: Around; readon
     context.hear(filesChanged, change => { notes.change(change); });
     context.work.once("note-names", "idle", () => notes.fill(() => context.work.breathe()));
   }
-  if (context.isOn(modelModule)) {
-    stay.answer(listModels, {}, answer => {
-      models.value = answer.models.map(({ blocked, ...model }) => ({ ...model, blocked: blocked && [blocked.says.zh, blocked.says.en] }));
+  let stopPrograms: (() => void) | undefined;
+  context.modules(() => {
+    if (context.isOn(agentModule)) {
+      stopPrograms ??= stay.answer(listPrograms, {}, answer => {
+        programs.value = answer.canRunHere ? programChoices(answer.programs) : [];
+        offers.renew();
+      }, () => { programs.value = []; });
+    } else {
+      stopPrograms?.();
+      stopPrograms = undefined;
+      programs.value = [];
+    }
+  });
+  context.defer(() => stopPrograms?.());
+  let stopModels: (() => void) | undefined, stopAccounts: (() => void) | undefined, stopStatus: (() => void) | undefined;
+  const stopModelReads = (): void => {
+    stopModels?.();
+    stopAccounts?.();
+    stopStatus?.();
+    stopModels = stopAccounts = stopStatus = undefined;
+    models.value = [];
+    payers.value = [];
+  };
+  context.modules(() => {
+    if (context.isOn(modelModule)) {
+      if (!stopModels) {
+        stopModels = stay.answer(listModels, {}, answer => {
+          models.value = answer.models.map(({ blocked, ...model }) => ({ ...model, blocked: blocked && [blocked.says.zh, blocked.says.en] }));
+          offers.renew();
+        }, () => { models.value = []; });
+        stopStatus = stay.answer(status, {}, () => offers.renew(), () => undefined);
+        stopAccounts = stay.answer(listAccounts, {}, ({ accounts }) => { payers.value = accounts; offers.renew(); }, () => { payers.value = []; });
+      }
+    } else if (stopModels) {
+      stopModelReads();
       offers.renew();
-    }, () => { models.value = []; });
-    stay.answer(listAccounts, {}, ({ accounts }) => { payers.value = accounts; offers.renew(); }, () => { payers.value = []; });
-    stay.answer(status, {}, () => offers.renew(), () => undefined);
-  }
+    }
+  });
+  context.defer(stopModelReads);
   const setUp = (): void => { context.emit(settingUp, null, stay); };
-  const { going, strip, lines, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp });
+  const { going, strip, lines, line, underLine, scope, end } = stripOf({ host: ui.host, agents, models, payers, offers, setUp, names: () => names.peek() });
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
@@ -199,6 +248,12 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
   context.defer(() => unfile?.());
   watchPoint(context, requestsView, code => { seen.value = code; });
+  const fileOf = async (path: string): Promise<FileKey> => {
+    const known = register.peek()?.keyOf(path, stay);
+    if (known) return known;
+    if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
+    return (await stay.call(ensureFile, { path })).out.file;
+  };
   context.defer(stay.live(putAway, {}, (_, change) => {
     if (change.all) return;
     for (const request of change.came) {
@@ -237,12 +292,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
         inlay(code.draw, el, own, stay, { host: ui.host, input: { on: request, done: true, ...beside && { beside }, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
       }));
     },
-    async fileOf(path) {
-      const known = register.peek()?.keyOf(path, stay);
-      if (known) return known;
-      if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
-      return (await stay.call(ensureFile, { path })).out.file;
-    },
+    fileOf,
     async read(file, at) {
       const { version, blocks } = (await stay.call(getBlocks, { file, at, budget: WHOLE })).out;
       return { version, text: blocks.map(({ text }) => text).join("\n\n") };
@@ -264,11 +314,10 @@ export function wireMention(context: Context): { readonly around: Around; readon
       return true;
     },
     by: asker => waiting.by(asker),
-    line(asks, place) {
-      offers.renew();
-      const box = mount(ui.host, place, () => lines(asks.map(({ to, wish }) => ({ agent: to, how: "asked", choice: { target: to, wish, ask: true }, picks: [] })), null, { label: words.asked }));
-      return () => box.end();
-    },
+    box: asker => createBox(stay, asker, {
+      host: ui.host, pressed: event => ui.pressed(event), now: () => context.now(), fileOf, line, scope,
+    }),
+    line: underLine,
     async paying(key, gesture, work) {
       if (!gesture || paying.has(key)) return await work();
       paying.set(key, gesture);

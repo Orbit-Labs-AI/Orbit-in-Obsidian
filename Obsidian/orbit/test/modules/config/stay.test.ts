@@ -8,6 +8,9 @@ import { createObsidianSettings } from "../../../src/platform/services/obsidian-
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
 import { switchOffNotice } from "../../../src/modules/config/switches.ts";
+import { approvals, createApproval, deleteApproval } from "../../../src/contracts/tool.ts";
+import { instructions } from "../../../src/contracts/alphaino.ts";
+import { scopeWords } from "../../../src/modules/config/sentence.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -18,7 +21,7 @@ const modules = [...own.filter(({ of }) => of.id !== "ui"), ...cards(register), 
 
 async function open(person?: string, kind: "team" | "solo" = "solo", files?: ObsidianFilesPort) {
   const all = [...modules, ...teamModules];
-  const world = new World(5), mac = new Device(world, all, person), opened: unknown[] = [];
+  const world = new World(5), mac = new Device(world, all, person, { privacy: { tell() {} } }), opened: unknown[] = [];
   let groups: readonly TabGroup[] = [], fills = 0;
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
@@ -26,9 +29,24 @@ async function open(person?: string, kind: "team" | "solo" = "solo", files?: Obs
   orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(files && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
-  return { world, orbit, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
+  return { world, orbit, disk: mac.disk, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
     rows: (page: string) => groups.flatMap(({ rows }) => rows).flatMap(row => row.id === page && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []) };
 }
+
+test("AlphainO instructions in a team stay with their owner, including a reset", { tags: ["alphaino.instructions"] }, async () => {
+  const { world, orbit, disk } = await open("lin", "team");
+  const words = "Keep my private wording intact.";
+  const set = (value: string | null) => world.finish(orbit.me.call(updateSettings, { for: "person", set: { [instructions.id]: value } }));
+  const result = await set(words);
+  assert.equal(disk.names().some(path => disk.peek(path)?.includes(words)), false);
+  assert.equal(JSON.stringify(result.out ?? null).includes(words), false);
+  assert.equal(orbit.me.setting(instructions), words);
+  assert.equal(explained(orbit.me, instructions as never, true).from, "person");
+  assert.deepEqual(scopeWords(instructions as never, { kind: "team", name: "Harbour", role: "member" }), ["仅自己可见", "Only you"]);
+  await set(null);
+  assert.equal(orbit.me.setting(instructions), "");
+  assert.equal(explained(orbit.me, instructions as never, true).from, "normal");
+});
 
 test("the real config module applies delivered app settings through the host port without a manual sync", { tags: ["config.obsidian-shared"] }, async t => {
   const data = new Map([[".custom/app.json", '{"strictLineBreaks":false}']]);
@@ -195,6 +213,31 @@ test("the first page holds the settings that are marked for it, in their order, 
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "telemetry" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), []);
   assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
   assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
+});
+
+test("settingsStay.invoke preserves the saw-time revision in expect and refuses missing or stale revisions", async () => {
+  const { world, orbit } = await open();
+  const stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => orbit.press(), open: async () => {}, note: () => null });
+  await world.finish(orbit.me.call(createApproval, { agent: "alphaino", rule: { kind: "ask", operation: "task.create" } }, { press: orbit.press() }));
+  await world.finish(orbit.me.call(createApproval, { agent: "codex", rule: { kind: "ask", operation: "task.create" } }, { press: orbit.press() }));
+  const [first, second] = [...orbit.me.all(approvals)];
+  assert.ok(first && second);
+  await assert.rejects(
+    () => world.finish(stay.invoke!({ by: deleteApproval, input: { approval: first.approval } })),
+    (error: { code?: string }) => error.code === "unseen",
+  );
+  await assert.rejects(
+    () => world.finish(stay.invoke!({ by: deleteApproval, input: { approval: first.approval }, expect: second.$.revision })),
+    (error: { code?: string }) => error.code === "unseen",
+  );
+  const parsed = JSON.parse(first.$.revision) as [string, string, Record<string, string>, string];
+  const stale = JSON.stringify([parsed[0], parsed[1], parsed[2], parsed[3] + "-stale"]) as typeof first.$.revision;
+  await assert.rejects(
+    () => world.finish(stay.invoke!({ by: deleteApproval, input: { approval: first.approval }, expect: stale })),
+    (error: { code?: string }) => error.code === "changed" || error.code === "stale",
+  );
+  await world.finish(stay.invoke!({ by: deleteApproval, input: { approval: first.approval }, expect: first.$.revision }));
+  assert.equal([...orbit.me.all(approvals)].length, 1);
 });
 
 test("core-98: stay.check adapts document.check { path } -> { reads, why, setting } into findings and skips when no note is open", { tags: ["config.complaints"] }, async () => {

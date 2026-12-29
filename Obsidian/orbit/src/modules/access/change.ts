@@ -4,6 +4,7 @@ import {
 import { ensureFile } from "../../contracts/document.ts";
 import { filesChanged, Refusal, type Asked, type Context, type FileInfo, type Files, type May, type Of, type Patch, type Tx, type Values, type Words } from "../../kernel/index.ts";
 import { cleaned, folderKey, movedFolder } from "../../shared/home.ts";
+import { isOrbitRoot } from "../../shared/orbit-root.ts";
 import { placeKey } from "./key.ts";
 import type { Located, Places } from "./places.ts";
 
@@ -22,7 +23,7 @@ const notByAgents = (path: string) => no("agents", { zh: refusals.agents.zh.repl
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const isSame = (a: string, b: string) => folderKey(a) === folderKey(b);
 const isIn = (path: string, folder: string) => (folderKey(path) + "/").startsWith(folderKey(folder) + "/");
-const takesRule = (path: string) => { const parts = cleaned(path).split("/"); return !parts.some(part => !part || part.startsWith(".")) && !isSame(parts[0]!, "Orbit"); };
+export const takesRule = (path: string) => { const parts = cleaned(path).split("/"); return !parts.some(part => !part || part.startsWith(".")) && !isOrbitRoot(parts[0]!); };
 const words = ["locked", "agents", "edits", "owners", "editors", "duty", "priority"] as const;
 const hasRule = ({ row }: Located) => !!(row.edits || row.duty || row.owners.length || row.editors.length);
 /** Where something is after all moves of one moment: the innermost folder that moved takes it along, and only once. */

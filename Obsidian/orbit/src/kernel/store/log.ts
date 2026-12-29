@@ -1,3 +1,4 @@
+import { privateFolder } from "../../shared/orbit-root.ts";
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
 import type { PendingEraseDeviceInfo, RedactResult } from "./erase.ts";
 import { anonymous, wasUnpublished, writeWhole, type Host } from "./host.ts";
@@ -37,6 +38,36 @@ interface File { readonly directory?: Directory; readonly holds: Seen; readonly 
 type Pending = Omit<Act, "act" | "after">;
 const PURPOSE = "orbit/log/1\n";
 interface Content { readonly acts: Act[]; readonly warning: string; readonly text: string }
+
+export const logChecksum = (path: string) => NAME.exec(path)?.[5];
+
+export async function decodeLog(name: string, raw: string, hash: Host["hash"], accept?: (act: Act, seal: Seal, previous: string) => string | undefined): Promise<Content> {
+  const shortHash = async (text: string) => (await hash(text)).slice(0, 20);
+  const text = raw.replaceAll("\r\n", "\n"), sum = logChecksum(name);
+  const damaged = !sum || await shortHash(text) !== sum;
+  const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
+  let newer = 0, start = 0, foreign = "";
+  const decoded = lines.map(readLine);
+  for (const [i, seal] of decoded.entries()) {
+    if (seal === "newer") newer++;
+    if (typeof seal === "string" || !("seal" in seal)) continue;
+    const begin = i - seal.of;
+    if (begin < start || await shortHash(lines.slice(begin, i).join("\n") + "\n") !== seal.sum) continue;
+    for (let j = start; j < begin; j++) broken.add(j + 1);
+    for (let j = begin; j < i; j++) {
+      const entry = decoded[j]!;
+      if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
+      const denied = accept?.(entry, seal, foreign);
+      if (denied) { foreign = denied; continue; }
+      acts.push(entry);
+    }
+    start = i + 1;
+  }
+  for (let j = start; j < lines.length - Number(text.endsWith("\n")); j++) broken.add(j + 1);
+  const warning = [foreign, damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
+    newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
+  return { acts, warning, text };
+}
 
 class Writer {
   readonly folder: string;
@@ -217,34 +248,15 @@ export class Log {
   }
   async decode(name: string, raw: string, learn = false): Promise<Content> {
     const writer = this.#writer(name);
-    const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
-    const damaged = !sum || await this.#hash(text) !== sum;
-    const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
-    let newer = 0, start = 0, foreign = "";
-    const decoded = lines.map(readLine);
-    for (const [i, seal] of decoded.entries()) {
-      if (seal === "newer") newer++;
-      if (typeof seal === "string" || !("seal" in seal)) continue;
-      const begin = i - seal.of;
-      if (begin < start || await this.#hash(lines.slice(begin, i).join("\n") + "\n") !== seal.sum) continue;
-      for (let j = start; j < begin; j++) broken.add(j + 1);
-      for (let j = begin; j < i; j++) {
-        const entry = decoded[j]!;
-        if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-        if (writer === this.personal && !this.#belongs(entry)) { foreign = !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : foreign || HIDDEN; continue; }
-        acts.push(entry);
-        if (learn && seal.sum && this.#markers.has(seal.sum)) {
-          if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
-          this.origins.add(...splitId(entry.act));
-          this.captured.add(seal.sum);
-        }
+    return decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous) => {
+      if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
+      if (learn && seal.sum && this.#markers.has(seal.sum)) {
+        if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
+        this.origins.add(...splitId(entry.act));
+        this.captured.add(seal.sum);
       }
-      start = i + 1;
-    }
-    for (let j = start; j < lines.length - Number(text.endsWith("\n")); j++) broken.add(j + 1);
-    const warning = [foreign, damaged && (sum ? "is cut or was changed" : "unrecognised log name"), broken.size && `invalid lines: ${[...broken].join(", ")}`,
-      newer && `holds ${newer} acts of a newer Orbit`, !text.endsWith("\n") && "missing final line break"].filter(Boolean).join("; ");
-    return { acts, warning, text };
+      return undefined;
+    });
   }
 
   #report(name: string, content: Content | string): void {
@@ -321,8 +333,8 @@ export class Log {
     else if (!this.#warned && unknown.some(path => !this.unread.get(path)!.startsWith(HIDDEN))) {
       this.#warned = true;
       this.#host.privacy?.tell?.({
-        en: "Some work in Orbit/private/ is hidden because Orbit cannot confirm it belongs to you. The files are unchanged.",
-        zh: "Orbit 无法确认 Orbit/private/ 中的部分内容归你所有，已将其隐藏。文件未作更改。",
+        en: `Some work in ${privateFolder} is hidden because Orbit cannot confirm it belongs to you. The files are unchanged.`,
+        zh: `Orbit 无法确认 ${privateFolder} 中的部分内容归你所有，已将其隐藏。文件未作更改。`,
       });
     }
   }
@@ -384,7 +396,7 @@ export class Log {
   }
 
   #arrived(path: string, file: File): boolean {
-    const sum = NAME.exec(path)?.[5];
+    const sum = logChecksum(path);
     return !!sum && this.#carried(this.#writer(path)) && this.#host.carrier?.arrived({ path, bytes: file.length, sum }) === "yes";
   }
 
@@ -643,7 +655,7 @@ export class Log {
     const loose = own.filter(([, file]) => !joined.some(([, whole]) => whole.length > file.length && file.holds.within(whole.holds)));
     for (const [kind, files] of Map.groupBy(loose, ([, file]) => size(file.length))) {
       if (kind === 3 || files.length < MANY || (carrier.kind !== "none" && files.every(([path, file]) =>
-        carrier.arrived({ path, bytes: file.length, sum: NAME.exec(path)![5]! }) === "never"))) continue;
+        carrier.arrived({ path, bytes: file.length, sum: logChecksum(path)! }) === "never"))) continue;
       const parts: string[] = [];
       let length = 0;
       for (const [name, file] of files.sort(([a], [b]) => a < b ? -1 : 1)) {

@@ -1,3 +1,4 @@
+import { isOrbitRoot } from "../../shared/orbit-root.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveFolder, archiveNote, archiveOf, attachmentLists, inArchive, limits, moves, noteLinks, outcomes,
@@ -89,7 +90,7 @@ export function isSystemProtected(path: string): boolean {
   if (!clean || /[\0:]/.test(clean)) return true;
   const parts = clean.split("/");
   if (parts.some(part => !part || part === "." || part === ".." || part.startsWith("."))) return true;
-  return /^orbit$/i.test(parts[0]!);
+  return isOrbitRoot(parts[0]!);
 }
 
 

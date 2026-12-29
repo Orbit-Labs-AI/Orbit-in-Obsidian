@@ -1,9 +1,9 @@
-import { FileView, MarkdownView, TFile, type App, type WorkspaceLeaf } from "obsidian";
+import { FileView, MarkdownView, Platform, TFile, type App, type WorkspaceLeaf } from "obsidian";
 import type { EditorView } from "@codemirror/view";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { Span } from "../../shared/markdown/tree.ts";
 import { state, type Child, type Ground, type Live, type State } from "../component.ts";
-import type { Host, Notes, OpenNote, Picked } from "../host.ts";
+import type { Cursor, Host, Notes, OpenNote, Picked } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
 import { mount, type Mounted } from "../mount.ts";
 import { caretOf, nextCaretStamp } from "../note-layer/caret.ts";
@@ -143,6 +143,16 @@ export function openNote(app: App, { life, tab }: { readonly life: Life; readonl
       const text = view.getViewData(), span = drawn && sections.spanOf(drawn, path, text);
       return { path, text: new FileText(text).text, spans: span ? [span] : [] };
     },
+    cursor(): Cursor | null {
+      come(active());
+      const view = leaf?.view, path = now.peek()?.path;
+      if (!path || !(view instanceof MarkdownView)) return null;
+      if (inSource(view)) {
+        const { editor } = view, text = editor.getValue();
+        return { path, text, offset: Math.min(editor.posToOffset(editor.getCursor("to")), text.length) };
+      }
+      return { path, text: new FileText(view.getViewData()).text, offset: null };
+    },
     async text(path) {
       const { view } = showing(path) ?? {}, file = vault.getAbstractFileByPath(path);
       return view instanceof MarkdownView ? view.getViewData() : file instanceof TFile ? vault.cachedRead(file) : null;
@@ -152,13 +162,16 @@ export function openNote(app: App, { life, tab }: { readonly life: Life; readonl
       const at = leaf?.view instanceof MarkdownView && leaf.view.file?.path === path ? leaf : showing(path);
       return at?.view instanceof MarkdownView ? pointIn(app, host(), at.view, sections, owner) : null;
     },
-    async show(path, rawPlace, rawHow) {
+    async show(path, rawPlace, rawHow, target) {
       const { fresh = false, quiet = false, current } = typeof rawHow === "function" ? { current: rawHow } : (rawHow ?? {});
       const place = rawPlace && "from" in rawPlace && "to" in rawPlace ? { span: rawPlace } : rawPlace;
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return "none";
-      const at = tabFor(path, fresh ? "new" : tab());
-      if (!(at.view instanceof FileView) || at.view.file !== file) await at.openFile(file, { active: !quiet });
+      const where = target?.beside;
+      const at = where && where !== "here" ? workspace.getLeaf(where === "window" && Platform.isMobile ? "tab" : where)
+        : target ? showing(path) ?? workspace.getLeaf(false) : tabFor(path, fresh ? "new" : tab());
+      if (target?.page) await at.openFile(file, { active: !quiet, eState: { subpath: `#page=${target.page}` } });
+      else if (!(at.view instanceof FileView) || at.view.file !== file) await at.openFile(file, { active: !quiet });
       await workspace.revealLeaf(at);
       workspace.setActiveLeaf(at, { focus: !quiet });
       if (!place) return "shown";
@@ -166,7 +179,11 @@ export function openNote(app: App, { life, tab }: { readonly life: Life; readonl
       if (!(view instanceof MarkdownView) || view.file?.path !== path || current && !current(view.getViewData())) return "gone";
       const { text } = new FileText(view.getViewData()), span = locate(text, place);
       if (!span) return "gone";
-      await (inSource(view) ? showSource(view, span) : showDrawn(view, text, span));
+      if (inSource(view)) await showSource(view, span);
+      else {
+        await showDrawn(view, text, span);
+        if (target) sections.select(view.contentEl, path, text, span, life);
+      }
       return "shown";
     },
   };

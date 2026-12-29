@@ -208,7 +208,7 @@ const injectVaultFiles = async (files: readonly (readonly [string, string])[]) =
   await hand.run(async (entries: readonly (readonly [string, string])[]) => {
     const { vault } = (window as any).app;
     for (const [rel, body] of entries) {
-      const full = "Orbit/" + rel;
+      const full = "Orbit-Ob/" + rel;
       const parts = full.split("/");
       for (let i = 1; i < parts.length; i++) {
         const dir = parts.slice(0, i).join("/");
