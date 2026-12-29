@@ -544,7 +544,7 @@ export const charts: readonly Proof[] = [
     assert.equal(zoomBox.overflow, "auto");
     assert.ok(zoomBox.vpBottom <= zoomBox.afterTop + 1, `viewport overlapped next paragraph: ${JSON.stringify(zoomBox)}`);
 
-    await pressDiag("全屏查看");
+    await pressDiag("全屏");
     await screen.rest(60);
     assert.match(await screen.run(() => document.querySelector(".orbit-diagram-full-canvas")!.textContent!), /原版/);
     await screen.run(() => {
