@@ -30,11 +30,14 @@ class GitDevice extends VaultDevice {
   team = true;
   override setup(): Setup { const base = super.setup(); return { ...base, workspace: { kind: this.team ? "team" : "solo", name: "" }, services: [...base.services ?? [], offer(vaultHistory, this.git)] }; }
 }
+/** Loaded before the first question: the clock of the test runs on while Node still reads a module from the disk. */
+await Promise.all([import("../../../src/modules/document/index.ts"), import("../../../src/modules/activity/index.ts")]);
 async function repository(team: boolean, fill: (git: History, now: number) => void) {
   const world = new World(51), device = new GitDevice(world, [activity], team ? "gh-ada" : "ada");
   device.team = team;
   fill(device.git, world.now);
   const orbit = await device.open();
+  for (const part of ["document", "activity"]) await world.finish(orbit.part(part).start());
   await world.run(world.now + 1_000);
   const list = async (asked: Of<typeof listActivity.input> = {}, who: Pick<typeof orbit.me, "call"> = orbit.me) => (await world.finish(who.call(listActivity, { what: ["document"], ...asked }))).out;
   return { world, device, orbit, git: device.git, list };

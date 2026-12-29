@@ -8,8 +8,11 @@ import { activity, DAY, HOUR } from "./fixture.ts";
 
 const quick = { timeout: 45_000 }, typed: Origin = { is: "typed" }, sync: Origin = { is: "carrier" }, other: Origin = { is: "other" }, agent: Origin = { is: "orbit", by: { person: "ada", agent: { id: "alphaino" } }, module: "agent" };
 
+/** Loaded before the first question: the clock of the test runs on while Node still reads a module from the disk. */
+await Promise.all([import("../../../src/modules/document/index.ts"), import("../../../src/modules/activity/index.ts")]);
 async function vault(world = new World(41), device = new VaultDevice(world, [activity])) {
   const orbit = await device.open(), rest = () => world.run(world.now + 31_000);
+  for (const part of ["document", "activity"]) await world.finish(orbit.part(part).start());
   await world.run(world.now + 1_000);
   const call = async <I, O>(who: Pick<typeof orbit.me, "call">, operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}) => (await world.finish(who.call(operation, input, options))).out;
   const list = async (asked: Parameters<typeof listActivity.input.check>[0] = {}) => (await call(orbit.me, listActivity, { what: ["document"], ...asked as object })).lines;

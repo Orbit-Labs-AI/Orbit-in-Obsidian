@@ -2,8 +2,15 @@ import {
   collection, command, contract, day, files, flag, give, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Eye, Key, Name, Of, Setting, Stay } from "../kernel/index.ts";
-import { vaultHistory } from "./services.ts";
+import { comments, threads } from "./comment.ts";
+import { decisions } from "./decision.ts";
 import type { Act as Press } from "./detail.ts";
+import { registeredFiles } from "./document.ts";
+import { projects } from "./project.ts";
+import { reviews } from "./review.ts";
+import { vaultHistory } from "./services.ts";
+import { tasks } from "./task.ts";
+import { runs } from "./transfer.ts";
 
 export const limits = { page: 50, most: 500, title: 300, path: 1_000, days: 120, notes: 5_000, arrived: 1_000_000, sources: 50 } as const;
 
@@ -68,10 +75,10 @@ export const happened = point<{ readonly name: Name; readonly tells?: Setting<bo
 
 // What this device keeps
 
-/** One record: what was here when the person last looked, and up to when changes of notes are noted. */
+/** One record: what was here when the person last looked, and from when and up to when changes of notes are noted. */
 export const here = collection({
   id: "activity.here", feature: "activity.visit", name: { zh: "上次查看动态", en: "The last visit to Activity" }, place: "device",
-  key: { here: key("here") }, fields: { arrived: maybe(text(limits.arrived)), visited: maybe(moment()), noted: maybe(moment()) },
+  key: { here: key("here") }, fields: { arrived: maybe(text(limits.arrived)), visited: maybe(moment()), began: maybe(moment()), noted: maybe(moment()) },
 });
 export const thisDevice = "here:activity" satisfies Key<"here">;
 
@@ -100,7 +107,7 @@ export const noteChanged = operation({
     changes: list(shape({ path: text(limits.path), is: one(noteChanges), from: one(["here", "mine", "away", "outside"]), at: moment(), was: maybe(text(limits.path)), by: maybe(shape({ person, agent })) }), limits.notes),
     noted: moment({ zh: "到什么时候为止都已记下", en: "Everything up to this moment is noted" }),
   }),
-  writes: [writes(noteDays, { create: true, fields: ["date", "notes"] }), writes(here, { create: true, fields: ["noted"] })],
+  writes: [writes(noteDays, { create: true, fields: ["date", "notes"] }), writes(here, { create: true, fields: ["began", "noted"] })],
 });
 export const markSeen = operation({
   id: "activity.mark-seen", feature: "activity.visit", does: "write", silent: true, agent: "may",
@@ -170,6 +177,8 @@ export const activityModule = contract({
   alarms: true, uses: [files, vaultHistory],
   collections: [here, noteDays],
   operations: { listActivity, markSeen, noteChanged, openActivity },
+  /** What its lines are about. Whoever brings old records over has to stand here, or they can't be told of. */
+  reads: [comments, decisions, projects, registeredFiles, reviews, runs, tasks, threads],
   points: [happened],
   gives: [
     give(happened, { id: "activity.acts", feature: "activity.timeline", data: { name: { zh: "Orbit 里的操作", en: "What was done in Orbit" } } }),

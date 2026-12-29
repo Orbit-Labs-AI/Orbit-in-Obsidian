@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listActivity } from "../../../src/contracts/activity.ts";
+import { activityModule, listActivity } from "../../../src/contracts/activity.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { runs } from "../../../src/contracts/transfer.ts";
 import { collection, contract, event, implement, json, key, maybe, moment, operation, shape, text, writes, type Module } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { DAY, desk, told } from "./fixture.ts";
 
@@ -19,6 +20,13 @@ const transfer: Module = { of, load: async () => ({ default: implement(of, () =>
   take(tx, { key, old }) { tx.takeOver(plans, key, { from: `plans/${key}`, place: "Plans.md", ...old as object } as never); },
   note(tx, { began }) { tx.create(runs, { store: "team", began, late: false, from: [], counts: [] } as never); },
 } })) }) };
+
+test("whatever takes old records over is open to Activity, also before its module has begun", () => {
+  const reads = new Set(activityModule.reads.map(one => one.id));
+  const told = new Set(modules.flatMap(({ of }) => (of.events ?? []).flatMap(({ of }) => of.oldRights && (of.shownAs || of.id.startsWith("comment.")) ? [of.id] : [])));
+  assert.deepEqual([...told].filter(id => !reads.has(id)), []);
+  assert.ok(reads.has(runs.id) && told.has("task.tasks"));
+});
 
 test("what the old version knew stands at its own time, and the page can say from when on everything is here", { timeout: 45_000 }, async () => {
   const world = new World(14), { me, agent, list } = await desk(world, { more: [transfer] }), moved = new Date(world.now).toISOString();

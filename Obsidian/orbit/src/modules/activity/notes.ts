@@ -123,8 +123,9 @@ export function noteDown(tx: Tx, { changes, noted }: Of<typeof noteChanged.input
     if (row) tx.change(noteDays, row.day, { notes: Object.fromEntries(notes) });
     else tx.create(noteDays, { date: day as NonNullable<Day["date"]>, notes: Object.fromEntries([...notes].filter((one): one is [string, Note] => one[1] !== null)) }, { key: `day:${day}` });
   }
-  if (tx.get(here, thisDevice)) tx.change(here, thisDevice, { noted });
-  else tx.create(here, { noted }, { key: thisDevice });
+  const kept = tx.get(here, thisDevice), upTo = { noted, ...!kept?.began && { began: noted } };
+  if (kept) tx.change(here, thisDevice, upTo);
+  else tx.create(here, upTo, { key: thisDevice });
 }
 
 /** The notes that have changed, from what this device has written down. */
@@ -153,10 +154,10 @@ export const notesSource = (context: Context): HappenedSource => {
           });
         }
       }
-      const noted = look.get(here, thisDevice)?.noted ?? null, oldest = rows.at(-1)?.date;
+      const forgotten = rows.length >= limits.days ? rows.at(-1)!.date : null, since = forgotten ? new Date(`${forgotten}T00:00:00`).toISOString() : look.get(here, thisDevice)?.began ?? null;
       return {
         lines: lines.sort(inOrder).slice(0, most), end: read === rows.length && lines.length <= most,
-        since: context.has(vaultHistory) ? null : oldest ? new Date(`${oldest}T00:00:00`).toISOString() : noted,
+        since: context.has(vaultHistory) ? null : since,
       };
     },
   };
