@@ -15,7 +15,7 @@ import {
   update,
   updateAgent,
 } from "../../contracts/identity.ts";
-import type { DeviceRow, Here, Place, Source } from "../../contracts/identity.ts";
+import type { DeviceRow, Here, Member, Place, Source } from "../../contracts/identity.ts";
 import type { Gesture, Screen, Stay } from "../../kernel/index.ts";
 import {
   ActionRow,
@@ -96,7 +96,7 @@ interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
-  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly folders: () => Waiting | null } | undefined;
+  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly role: (member: Member) => "administrator" | "maintainer" | null; readonly folders: () => Waiting | null } | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -126,7 +126,7 @@ const IdentityPage = component(
     const comparing = team && comparison(surface, team.members, back);
     const myself = () => team?.members.list().find(member => member.me);
     const listing = team && memberPage(surface, team.members, {
-      back, maintains: team.maintains, invite: () => myself() ? comparing!.copy() : undefined,
+      back, maintains: team.maintains, role: team.role, invite: () => myself() ? comparing!.copy() : undefined,
       renameMe: me => { naming!.begin(me); mode.value = "join"; }, groups: () => { mode.value = "groups"; },
     });
     const grouping = team && groupPage(surface, team.members, () => { mode.value = "members"; });

@@ -1,11 +1,18 @@
-import { cardDialog, cardLines, type CardLine, type CardLineData, type CardOf, type CardShown, type IdentityReads } from "../../../contracts/identity.ts";
+import { cardDialog, cardLines, type CardLine, type CardLineData, type CardOf, type CardShown, type IdentityReads, type PersonId } from "../../../contracts/identity.ts";
 import { Refusal, type By, type Context, type Eye, type Item } from "../../../kernel/index.ts";
 import { nameAuthor } from "../../../shared/author.ts";
 import { fill, screens, toast, type Words } from "../../../ui/index.ts";
 import { why, writtenOn, type Around } from "./why.ts";
 import { W } from "./words.ts";
 
-export function cardOperations(context: Context, reads: IdentityReads, around: (eye: Eye) => Around) {
+export type VerifiedRole = "administrator" | "maintainer" | null;
+
+export function cardOperations(
+  context: Context,
+  reads: IdentityReads,
+  around: (eye: Eye) => Around,
+  roleOf: (ids: readonly PersonId[]) => VerifiedRole = () => null,
+) {
   let lines: readonly Item<CardLineData, CardLine>[] = [];
   context.defer(context.items(cardLines, now => { lines = now; }));
   const say = ([zh, en]: Words): string => context.say({ zh, en });
@@ -29,10 +36,15 @@ export function cardOperations(context: Context, reads: IdentityReads, around: (
         return null;
       }
     }));
+    const entry = there.team ? (there.member?.(of.person) ?? null) : null;
+    const confirmed = there.team && !of.old && (mine || row?.answer === "yes" || entry?.stands === "confirmed");
+    const roleIds = entry ? entry.ids : mine ? own : row?.whose ? [row.whose] : [of.person];
+    const role = !agent && confirmed ? roleOf(roleIds) : null;
+    const roleSays = role === "administrator" ? say(W.administrator) : role === "maintainer" ? say(W.maintainer) : null;
     return {
       name: say(name),
       kind,
-      says: agent && whose ? say(fill(model ? W.agentWithModel : W.agentSays, { agent: say(whose), model: model ?? "" })) : null,
+      says: agent && whose ? say(fill(model ? W.agentWithModel : W.agentSays, { agent: say(whose), model: model ?? "" })) : roleSays,
       lines: found.filter(line => line !== null),
       missing,
       because: why(of, there).map(say),

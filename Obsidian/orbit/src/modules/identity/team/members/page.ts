@@ -15,6 +15,8 @@ import { W } from "./words.ts";
 export interface MemberWays {
   /** Whether I look after this team; only then I may say of somebody else who has joined that he has left. */
   maintains(): boolean;
+  /** Verified authority role read from guard.maintainers only, never from names or claims. */
+  role(member: Member): "administrator" | "maintainer" | null;
   /** The one act of the page; nothing before I have joined myself. */
   invite(): { readonly label: Words; readonly icon?: string; readonly tone?: "main" | "quiet" | "danger"; readonly onPress: (from: From) => unknown } | undefined;
   renameMe(me: Member): void;
@@ -85,6 +87,7 @@ export function memberPage(surface: Surface<Screen, Stay>, members: Directory, w
     title: (row: Member) => h(PersonMark, { name: row.name, kind: row.me ? "me" : "person", seal: true, hue: row.hue, left: row.left }),
     more: clash,
     facts: [
+      { id: "role", name: W.role, width: 120, draw: (row: Member) => { const r = ways.role(row); return r === "administrator" ? W.administrator : r === "maintainer" ? W.maintains : null; } },
       { id: "username", name: W.who, width: 130, draw: (row: Member) => { const login = usernameOf(row.key); return login && login !== row.name.toLowerCase() ? `@${login}` : null; } },
       { id: "stands", name: W.stands, width: 170, draw: standing },
     ],

@@ -222,8 +222,25 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     const roster = directory(context, now, me);
     let chain: Maintainers | undefined;
-    if (team) context.items(maintainers, ([item]) => { chain = item?.code; });
+    let stopChain: (() => void) | undefined;
+    if (team) {
+      context.defer(context.items(maintainers, ([item]) => {
+        stopChain?.();
+        chain = item?.code;
+        stopChain = chain?.watch(() => context.work.once("maintainers", "now", turn => { context.emit(identityChanged, null, turn); }));
+      }));
+      context.defer(() => { stopChain?.(); });
+    }
     const maintains: Maintains = person => chain?.maintains(person) ?? null;
+    const verifiedRole = (ids: readonly PersonId[]): "administrator" | "maintainer" | null => {
+      if (!team || !chain) return null;
+      const admin = chain.administrator();
+      if (admin && ids.includes(admin)) return "administrator";
+      if (ids.some(id => chain!.maintains(id) === true)) return "maintainer";
+      return null;
+    };
+    const memberRole = (member: { readonly ids: readonly PersonId[]; readonly me: boolean; readonly stands: string }): "administrator" | "maintainer" | null =>
+      member.me || member.stands === "confirmed" ? verifiedRole(member.ids) : null;
     const myself = () => roster.list().find(member => member.me);
     const places = team ? folders(context, myself, caller => context.emit(identityChanged, null, caller)) : null;
     const claiming = (name: string) => fill(memberWords.claiming, { name })[language() === "zh" ? 0 : 1];
@@ -426,14 +443,14 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             if (list) keep(tx, list, found);
           },
         },
-        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of })),
+        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of }), verifiedRole),
       },
       gives: {
         ...teamRules(context, now, me, maintains),
         "identity.card": drawCard,
         "identity.reads": reads,
         "identity.members": roster,
-        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, folders: () => places!.waits() } : undefined),
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, role: memberRole, folders: () => places!.waits() } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
         "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host.language : undefined, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
         "identity.workspace": drawWorkspace,
