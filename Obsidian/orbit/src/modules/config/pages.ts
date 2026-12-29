@@ -48,6 +48,11 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "笔记正文的宽度",
         "en": "how wide note text is"
+      },
+      {
+        "of": ["task.default-due"],
+        "zh": "新任务的默认截止日期",
+        "en": "when new tasks are due"
       }
     ],
     "tells": "identity.workspace",
@@ -72,7 +77,13 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "窗口",
           "en": "Window"
-        }
+        },
+        "parts": [
+          {
+            "part": "layout.window",
+            "after": "layout.status-bar-entries"
+          }
+        ]
       },
       {
         "id": "work",
@@ -84,6 +95,13 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
+      {
+        "of": [
+          "layout.window"
+        ],
+        "zh": "窗口布局和标签页",
+        "en": "window layout and tabs"
+      },
       {
         "of": [
           "layout.status-bar-entries"
@@ -144,7 +162,8 @@ export const PAGES: readonly Page[] = [
       {
         "of": [
           "sync.",
-          "obsidian-sync."
+          "obsidian-sync.",
+          "git.backup"
         ],
         "zh": "这台设备怎样与其他设备保持一致",
         "en": "how this device stays in step with your others"
@@ -308,6 +327,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "split.member-folders"
+        ],
+        "zh": "成员文件夹",
+        "en": "member folders"
+      },
+      {
+        "of": [
           "document.watched-folders",
           "document.excluded-folders"
         ],
@@ -374,6 +400,20 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "导出",
         "en": "export"
+      },
+      {
+        "of": [
+          "lint."
+        ],
+        "zh": "笔记检查",
+        "en": "note checks"
+      },
+      {
+        "of": [
+          "template."
+        ],
+        "zh": "模板",
+        "en": "templates"
       }
     ],
     "groups": [
@@ -486,7 +526,8 @@ export const PAGES: readonly Page[] = [
       {
         "of": [
           "notify.",
-          "calendar."
+          "calendar.",
+          "forge.pull-news"
         ],
         "zh": "什么事情通知你，在这台设备上怎样通知",
         "en": "what you are told about, and how on this device"
@@ -520,10 +561,11 @@ export const PAGES: readonly Page[] = [
     "advanced": [
       {
         "of": [
-          "notify.group-minutes"
+          "notify.group-minutes",
+          "notify.quiet-hours"
         ],
-        "zh": "多次修改怎样合成一条通知",
-        "en": "how several edits become one notification"
+        "zh": "多次修改怎样合成一条通知，以及免打扰时段",
+        "en": "how several edits become one notification, and quiet hours"
       },
       {
         "of": [
@@ -555,6 +597,11 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "AlphainO 怎样回答",
         "en": "how AlphainO answers"
+      },
+      {
+        "of": ["memory.along", "memory.by-itself"],
+        "zh": "Agent 会记住什么",
+        "en": "what agents remember"
       },
       {
         "of": [
@@ -605,6 +652,11 @@ export const PAGES: readonly Page[] = [
         ]
       },
       {
+        "id": "chat",
+        "level": "advanced",
+        "name": { "zh": "对话和记忆", "en": "Chat and memory" }
+      },
+      {
         "id": "runs",
         "level": "advanced",
         "as": "lines",
@@ -633,6 +685,11 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "怎样发送",
         "en": "how a message is sent"
+      },
+      {
+        "of": ["memory.most-along"],
+        "zh": "一次提问带上几条记忆",
+        "en": "how many memories accompany a question"
       },
       {
         "of": [

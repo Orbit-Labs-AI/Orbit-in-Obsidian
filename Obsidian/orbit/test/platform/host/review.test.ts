@@ -493,7 +493,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
   });
   const hooks = registerHooks({
     resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
-    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export class PopoverSuggest {} export class EditorSuggest {} export class FuzzySuggestModal {} export class Modal {} export class PluginSettingTab {} export class TFile {} export class TFolder {} export class Keymap {} export class MarkdownPreviewRenderer {} export class MarkdownRenderer {} export const debounce = run => run; export const setIcon = () => {}; export const setTooltip = () => {}; export const getFrontMatterInfo = () => ({ exists: false }); export const htmlToMarkdown = text => text; export const loadPdfJs = async () => null; export const parseFrontMatterAliases = frontmatter => frontmatter?.aliases ?? null; export const parseLinktext = path => ({ path, subpath: '' }); export const parseYaml = () => ({}); export const prepareFuzzySearch = () => () => null; export const requireApiVersion = () => true; export const getIcon = () => null; export class Plugin { manifest = { id: 'orbit', dir: '.obsidian/plugins/orbit' }; constructor(app) { this.app = app; } register() {} registerView() { this.app.registrations.push('view'); } registerDomEvent() {} addSettingTab() { this.app.registrations.push('settings'); } addCommand(command) { this.app.registrations.push('command'); return command; } removeCommand() {} addStatusBarItem() { this.app.registrations.push('status'); return {dataset:{},setAttribute(){},setText(){}}; } addRibbonIcon() { this.app.registrations.push('ribbon'); return { detach() {} }; } registerMarkdownCodeBlockProcessor() { this.app.registrations.push('fence'); } async loadData() { return null; } async saveData() {} registerEvent() {} addChild(child) { this.app.registrations.push('child'); child.onload?.(); return child; } removeChild(child) { child.onunload?.(); return child; } registerEditorExtension() { this.app.registrations.push('editor'); } registerMarkdownPostProcessor() {} registerObsidianProtocolHandler() {} } export class MarkdownView {} export const editorLivePreviewField = {}; export const editorInfoField = {}; export class ButtonComponent { static choices = new Map(); setButtonText(text) { this.text = text; return this; } onClick(click) { ButtonComponent.choices.set(this.text, click); return this; } } export class Notice { static active = 0; static total = 0; constructor(message, duration) { globalThis.__orbitTestNotices?.push({ message, duration }); Notice.active++; Notice.total++; } hide() { Notice.active--; ButtonComponent.choices.clear(); } } export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export class PopoverSuggest {} export class EditorSuggest {} export class FuzzySuggestModal {} export class Modal {} export class PluginSettingTab {} export class TFile {} export class TFolder {} export class Keymap {} export class MarkdownPreviewRenderer {} export class MarkdownRenderer {} export const debounce = run => run; export const setIcon = () => {}; export const setTooltip = () => {}; export const getFrontMatterInfo = () => ({ exists: false }); export const htmlToMarkdown = text => text; export const loadPdfJs = async () => null; export const parseFrontMatterAliases = frontmatter => frontmatter?.aliases ?? null; export const parseLinktext = path => ({ path, subpath: '' }); export const parseYaml = () => ({}); export const prepareFuzzySearch = () => () => null; export const requireApiVersion = () => true; export const getIcon = () => null; export const addIcon = () => {}; export const removeIcon = () => {}; export class Plugin { manifest = { id: 'orbit', dir: '.obsidian/plugins/orbit' }; constructor(app) { this.app = app; } register() {} registerView() { this.app.registrations.push('view'); } registerDomEvent() {} addSettingTab() { this.app.registrations.push('settings'); } addCommand(command) { this.app.registrations.push('command'); return command; } removeCommand() {} addStatusBarItem() { this.app.registrations.push('status'); return {dataset:{},setAttribute(){},setText(){}}; } addRibbonIcon() { this.app.registrations.push('ribbon'); return { detach() {} }; } registerMarkdownCodeBlockProcessor() { this.app.registrations.push('fence'); } async loadData() { return null; } async saveData() {} registerEvent() {} addChild(child) { this.app.registrations.push('child'); child.onload?.(); return child; } removeChild(child) { child.onunload?.(); return child; } registerEditorExtension() { this.app.registrations.push('editor'); } registerMarkdownPostProcessor() {} registerObsidianProtocolHandler() {} } export class MarkdownView {} export const editorLivePreviewField = {}; export const editorInfoField = {}; export class ButtonComponent { static choices = new Map(); setButtonText(text) { this.text = text; return this; } onClick(click) { ButtonComponent.choices.set(this.text, click); return this; } } export class Notice { static active = 0; static total = 0; constructor(message, duration) { globalThis.__orbitTestNotices?.push({ message, duration }); Notice.active++; Notice.total++; } hide() { Notice.active--; ButtonComponent.choices.clear(); } } export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
   });
   t.after(() => hooks.deregister());
   const { default: OrbitPlugin } = await import("../../../src/main.ts");
@@ -729,15 +729,36 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
   const { modules } = await import("../../../src/modules/index.ts");
   const { attachRole } = await import("../../../src/platform/host/role.ts");
+  const { contract, give, implement } = await import("../../../src/kernel/index.ts");
+  const { identityReads } = await import("../../../src/contracts/identity.ts");
   const { handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
   const { Hub } = await import("../../kit/world/carriers.ts");
-  const guard = modules.filter(m => m.of.id === "guard");
+  const idContract = contract({
+    id: "identity", fixed: true, name: { en: "Identity", zh: "身份" }, what: { en: "Verified test devices", zh: "已验证测试设备" },
+    points: [identityReads], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })],
+  });
+  const verifiedIdentity = {
+    of: idContract,
+    load: async () => ({
+      default: implement(idContract, context => ({
+        gives: {
+          "identity.reads": {
+            here: () => ({ called: context.me }) as never,
+            author: (wrote: Stamp) => (wrote.device === "device-" + wrote.by?.person ? wrote.by!.person : null),
+            mine: () => [context.me],
+          } as never,
+        },
+      })),
+    }),
+  };
+  const guard = [...modules.filter(m => m.of.id === "guard"), verifiedIdentity];
   const world = new World(243), hub = new Hub(world);
   const open = async (person: string) => {
     const dev = new Device(world, guard, person);
     dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, ...(person === "alice" && { environment: { role: "maintainer" } }) });
     await dev.open();
     t.after(() => dev.close());
+    await world.finish(dev.orbit.part("identity").start());
     await world.finish(dev.orbit.part("guard").start());
     await world.finish(dev.orbit.still());
     return dev;
@@ -807,6 +828,7 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
       else await world.finish(orbit.still());
       assert.ok(api);
       assert.deepEqual([first, middle, after].map(s => api!.maintained(s)), [true, true, true]);
+      assert.equal(api.maintained({ ...after, device: "device-stranger" }), null);
       assert.deepEqual(api.people(), ["bob"]);
     }
     assert.equal(cold.unmet({ role: "maintainer" }), undefined, "normal host open should follow the current roster");

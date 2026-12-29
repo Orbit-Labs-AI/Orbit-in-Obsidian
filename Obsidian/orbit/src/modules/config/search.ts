@@ -32,6 +32,7 @@ type Around = {
   readonly stay: SettingsStay; readonly tab: SettingsTab; readonly now: Search; readonly mod: string; env(): SettingEnv;
   modules(): readonly ModuleState[]; parts?(): readonly SettingsPartItem[]; /** The pages that are there, each with the line below its name. */
   pages(): ReadonlyMap<string, string>; commands(): readonly Line[];
+  pathOf?(id: string): readonly string[] | undefined;
 };
 
 const Cause = component({
@@ -138,7 +139,9 @@ const Results = component({
     for (const hit of hits) if (hit.kind === "setting") { const { page, advanced } = levelOf(hit.of), key = `${page.id}${advanced ? ".advanced" : ""}`; groups.set(key, [...groups.get(key) ?? [], hit.of]); }
     return [...groups].map(([key, all]) => {
       const { page, advanced } = levelOf(all[0]!), [zh, en] = toWords(page.name);
-      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: go(page.id, all[0]!.id) },
+      const target = around.pathOf?.(all[0]!.id);
+      const open = target && target.length > 0 ? () => tab.open(target, all[0]!.id) : go(page.id, all[0]!.id);
+      return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: open },
         ...all.map((of): Child => {
           if (matchesWhen(of.when, around.env())) return h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) });
           const on = of.when?.device ?? "computer", detail = insteadOn(of.feature, on);

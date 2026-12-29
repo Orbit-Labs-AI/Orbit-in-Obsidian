@@ -18,6 +18,7 @@ import {
   OLD_SETTINGS,
   readLegacyProjectRoot,
 } from "../../../src/shared/old-settings.ts";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import { Device, MemoryDisk, World } from "../../kit/world/world.ts";
 
 const words = (en: string) => ({ en, zh: en });
@@ -133,10 +134,11 @@ test("legacy projectRoot is read safely, filters disallowed folders via whyNoPro
   assert.equal(langEntry?.entry.to, "ui.language");
 
   const dataDir = path.resolve(import.meta.dirname, "../../../scripts/settings");
-  const reg = fs.readFileSync(path.join(dataDir, "register.jsonl"), "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
-  const expectedMapped = reg.reduce((sum: number, row: { replaces?: unknown[] }) => sum + (row.replaces?.length ?? 0), 0);
+  const expand = (edition: string) => edition === "both" ? 2 : 1;
+  const oldExpanded = OLD_SETTINGS.reduce((sum, row) => sum + expand(row.edition), 0);
+  const expectedMapped = allSettings().reduce((sum, row) => sum + (row.replaces ?? []).reduce((n, r) => n + expand(r.edition), 0), 0);
   const droppedLines = fs.readFileSync(path.join(dataDir, "dropped.csv"), "utf8").trim().split(/\r?\n/).slice(1).filter(Boolean).length;
-  assert.equal(OLD_SETTINGS.length, expectedMapped);
+  assert.equal(oldExpanded, expectedMapped);
   assert.equal(DROPPED_SETTINGS.length, droppedLines);
 });
 

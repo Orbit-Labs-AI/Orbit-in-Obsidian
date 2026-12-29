@@ -24,6 +24,7 @@
     margin-inline-start: max(-14px, calc(-1 * var(--orbit-inset)));
   }
 
+  .orbit-unfolding-action[data-words="icon"],
   .orbit-unfolding-action[data-words="icon"] {
     padding-inline: var(--orbit-inset);
   }
@@ -78,7 +79,7 @@
   }
 
   @media (hover: hover) {
-    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) {
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"], [data-words="slip"]) {
       padding-inline: var(--orbit-inset);
     }
 
@@ -131,10 +132,6 @@
 
     .orbit-unfolding-action[data-words="row"]:not([data-named]) > .orbit-unfolding-action-words {
       transition: none;
-    }
-
-    .orbit-unfolding-action[data-words="slip"] {
-      padding-inline: var(--orbit-inset);
     }
 
     .orbit-unfolding-action[data-words="slip"] > .orbit-unfolding-action-words {

@@ -8,5 +8,4 @@ import { sheets } from "./proofs/sheet.ts";
 import { scrolling, windows } from "./proofs/window.ts";
 
 provePages({ scrolling }, { bars: true });
-
 provePages({ above, back: backProofs, confirms, windows, layers, pages, sheets });

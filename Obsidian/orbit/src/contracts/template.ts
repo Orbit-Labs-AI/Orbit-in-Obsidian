@@ -239,7 +239,7 @@ export const keepRun = operation({
 export const folderSetting = setting({
   id: "template.folder", feature: "template.folder", agent: "may", type: { ...text(1_000), placeholder: { zh: "模板", en: "Templates" } }, normal: "", for: "team", level: "main", at: "writing/everyday", order: 70,
   name: { zh: "模板文件夹", en: "Template folder" },
-  what: { zh: "这个文件夹里的笔记都可以当模板用。不填时，沿用 Obsidian 或 Templater 设置的模板文件夹。", en: "Every note in this folder can be used as a template. Without one, the folder that Obsidian or Templater uses counts." },
+  what: { zh: "这个文件夹里的笔记都可以当模板用，不填时沿用 Obsidian 或 Templater 设置的模板文件夹。", en: "Every note in this folder can be used as a template, falling back to the folder set in Obsidian or Templater when left blank." },
   words: [{ zh: "模板 文件夹 Templater 位置", en: "template folder templater location" }],
   says: { none: { zh: "模板放在 {Obsidian 或 Templater 设置的文件夹}里。", en: "Templates are in {the folder that Obsidian or Templater uses}." }, some: { zh: "模板放在{你选的文件夹}里。", en: "Templates are in {the folder you chose}." } },
 });

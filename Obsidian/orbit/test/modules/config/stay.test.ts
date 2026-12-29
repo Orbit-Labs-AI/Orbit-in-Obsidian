@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
+import { contract, dialog, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { importMaintainers } from "../../../src/contracts/guard-team.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -66,6 +67,13 @@ test("the real config module applies delivered app settings through the host por
   await world.finish(orbit.me.call(shareObsidianFile, { path: "app.json", content: '{"strictLineBreaks":true}' }));
   await world.finish(orbit.still());
   await world.run();
+  assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, false);
+  await world.finish(orbit.me.call(importMaintainers.team, {
+    key: "roster:team",
+    record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json",
+      values: { members: ["ada"], written: ["ada"], logins: { ada: "ada" }, genesis: null, source: "old" } },
+  }, { press: orbit.press() }));
+  await world.finish(orbit.still());
   assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, true);
   await assert.rejects(files.write(".custom/app.json", "{}", "before"), { code: "changed" });
   await assert.rejects(files.write(".custom/../app.json", "{}", undefined), { code: "invalid" });
@@ -116,10 +124,13 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
   const { world, orbit, opened, pages, rows } = await open();
   assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "github", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
+  assert.ok(rows("files").includes("split.layout"));
   assert.ok(rows("github").includes("part:forge.account"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "split.layout" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));
-  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "lifecycle.archive-days"]]);
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" }));
+  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "split.layout"], [["files"], "lifecycle.archive-days"], [["files"], "document.excluded-folders"]]);
 });
 
 for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`the nearest layer decides for ${person} (${kind}): this device, then me, then the team, then the default`, { tags: ["config.explain", "config.unified-settings"] }, async () => {
@@ -214,6 +225,50 @@ test("the first page holds the settings that are marked for it, in their order, 
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "telemetry" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), []);
   assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
   assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
+});
+
+test("Features lists only modules with a reachable view, command, setting, or sign, never dialog-only or empty modules like Accounts", async () => {
+  const dialogOnly = contract({
+    id: "dialog-only",
+    name: { zh: "仅弹窗", en: "Dialog only" },
+    gives: [dialog({ id: "dialog-only.open", feature: "dialog-only.open", name: { zh: "弹窗", en: "Dialog" }, icon: "box", size: "small" })],
+  });
+  const emptyMod = contract({ id: "empty-mod", name: { zh: "空模块", en: "Empty module" } });
+  const extra: readonly Module[] = [
+    { of: dialogOnly, load: async () => ({ default: implement(dialogOnly, () => ({ gives: { "dialog-only.open": () => {} } })) }) },
+    { of: emptyMod, load: async () => ({ default: implement(emptyMod, () => ({})) }) },
+  ];
+  const all = [...modules, ...teamModules, ...extra];
+  const world = new World(5), mac = new Device(world, all, "me");
+  let groups: readonly TabGroup[] = [];
+  const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; }, refresh() {}, settle() {}, close() {}, async open() {} };
+  let checkOrbit!: Orbit;
+  const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => checkOrbit.stay(checkOrbit.me, signal), pressed: () => checkOrbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
+  checkOrbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind: "solo", name: "" }, services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
+  checkOrbit.me.items(startsWithOrbit, () => {});
+  await world.finish(checkOrbit.still());
+  const listed = groups.flatMap(({ rows }) => rows).flatMap(row => row.id === "features" && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []);
+  assert.equal(listed.includes("feature:auth"), false, "dialog-only Accounts must not be listed");
+  assert.equal(listed.includes("feature:dialog-only"), false, "dialog-only module must not be listed");
+  assert.equal(listed.includes("feature:empty-mod"), false, "empty module must not be listed");
+  assert.equal(listed.includes("feature:anchor"), false, "internal-only Anchor module must not be listed");
+  assert.equal(listed.includes("feature:context"), false, "internal-only Context module must not be listed");
+  for (const id of ["board", "inbox", "comment", "diagram", "task", "layout", "model", "alphaino", "obsidian-sync", "agent"]) {
+    assert.ok(listed.includes(`feature:${id}`), `reachable module ${id} should be listed in features`);
+  }
+  const { orbit } = await open("me", "solo");
+  const phoneStay = settingsStay(orbit.me, { device: { form: "phone", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+  const deskStay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+  const readModules = (s: ReturnType<typeof settingsStay>) => {
+    let found: readonly { readonly id: string; readonly reachable?: boolean }[] = [];
+    const stop = s.modules(list => { found = list; });
+    stop();
+    return found;
+  };
+  const [phoneMods, deskMods] = [readModules(phoneStay), readModules(deskStay)];
+  assert.equal(phoneMods.find(m => m.id === "auth")?.reachable, false);
+  assert.equal(deskMods.find(m => m.id === "auth")?.reachable, false);
+  assert.equal(deskMods.find(m => m.id === "board")?.reachable, undefined);
 });
 
 test("settingsStay.invoke preserves the saw-time revision in expect and refuses missing or stale revisions", async () => {

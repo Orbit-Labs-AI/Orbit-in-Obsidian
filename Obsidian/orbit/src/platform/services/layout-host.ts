@@ -1,11 +1,10 @@
 import { normalizeVaultPath } from "../../shared/path.ts";
-import { MarkdownView, setIcon, TFile, TFolder, type App, type EventRef, type Menu, type Plugin, type WorkspaceLeaf } from "obsidian";
+import { MarkdownView, setIcon, TFile, type App, type EventRef, type Plugin, type WorkspaceLeaf } from "obsidian";
 import {
   DEFAULT_STATUS_MAX_VISIBLE, parseNoteWidth, ribbonRegistration, TEXT_WIDTH_MAX, TEXT_WIDTH_MIN,
-  type HostMenuEntry, type LayoutHost, type MenuTarget, type RenderedStatusEntry,
+  type LayoutHost, type RenderedStatusEntry,
   type StartupEntry, type StatusBarHandlers, type TextWidthSliderState,
 } from "../../contracts/layout.ts";
-import type { Json } from "../../kernel/index.ts";
 
 const WIDTH_VARS = ["--file-line-width", "--line-width"] as const;
 const LEGACY_KEYS = ["orbit-text-width", "orbit-sidebar-tabs", "orbit-sync-team-layout", "orbit-sync-workspace-applied", "orbit-board-view"] as const;
@@ -66,7 +65,8 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     container.addClass("orbit-status-bar-host");
     return container;
   };
-  const clearStatusBar = () => { container?.remove(); container = null; };
+  let cancelPreview: (() => void) | undefined;
+  const clearStatusBar = () => { cancelPreview?.(); container?.remove(); container = null; };
   const statusBarCapacity = () => {
     const width = (container?.ownerDocument?.defaultView ?? (typeof window !== "undefined" ? window : undefined))?.innerWidth ?? 1200;
     return width < 640 ? 2 : width < 900 ? 3 : DEFAULT_STATUS_MAX_VISIBLE;
@@ -99,14 +99,16 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
       item.dataset.dragging = "";
       badge.setText(slider.words(Number(input.value)));
       if (rafId || !win) return;
-      rafId = win.requestAnimationFrame(() => { rafId = 0; slider.onPreview(Number(input.value)); });
+      rafId = win.requestAnimationFrame(() => { cancelPreview = undefined; rafId = 0; slider.onPreview(Number(input.value)); });
+      cancelPreview = () => { win.cancelAnimationFrame(rafId); rafId = 0; cancelPreview = undefined; };
     });
-    input.addEventListener("change", () => { if (rafId && win) { win.cancelAnimationFrame(rafId); rafId = 0; } delete item.dataset.dragging; slider.onCommit(Number(input.value)); });
+    input.addEventListener("change", () => { cancelPreview?.(); delete item.dataset.dragging; slider.onCommit(Number(input.value)); });
     input.addEventListener("dblclick", () => slider.onReset());
     bindPress(badge, () => slider.onReset());
   };
 
   const renderStatusBar = (visible: readonly RenderedStatusEntry[], overflow: readonly RenderedStatusEntry[], handlers: StatusBarHandlers) => {
+    cancelPreview?.();
     if (!options.desktop) { clearStatusBar(); return; }
     if (!visible.length && !overflow.length) { if (container) { container.replaceChildren(); container.hidden = true; } return; }
     const root = ensureContainer();
@@ -221,21 +223,16 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
   };
 
   const rightLeaves = (): WorkspaceLeaf[] => { const out: WorkspaceLeaf[] = []; collectLeaves(internal.workspace.rightSplit, out); return out; };
-  const rightSidebarTypes = () => rightLeaves().map(leafTypeOf).filter(Boolean);
+  const rightSidebarTypes = () => rightLeaves().map(leafTypeOf);
   const otherLeafTypes = () => {
     const right = new Set(rightLeaves()), types: string[] = [];
     app.workspace.iterateAllLeaves(leaf => { if (!right.has(leaf)) { const t = leafTypeOf(leaf); if (t) types.push(t); } });
     return types;
   };
-  const closeRightLeaves = (types: readonly string[], keepFirstOf: readonly string[] = []) => {
-    const drop = new Set(types), dedup = new Set(keepFirstOf), seen = new Set<string>();
-    let count = 0;
-    for (const leaf of rightLeaves()) {
-      const type = leafTypeOf(leaf);
-      if (drop.has(type) || (dedup.has(type) && seen.has(type))) { try { leaf.detach(); count += 1; } catch {} }
-      else if (dedup.has(type)) seen.add(type);
-    }
-    return count;
+  const closeRightLeaves = (indices: readonly number[]) => {
+    const leaves = rightLeaves(), close = new Set(indices);
+    for (const [index, leaf] of leaves.entries()) if (close.has(index)) leaf.detach();
+    return close.size;
   };
   const seedRightLeaf = async (type: string): Promise<boolean> => {
     if (typeof internal.workspace.ensureSideLeaf === "function") { await internal.workspace.ensureSideLeaf(type, "right", { reveal: false, active: false }); return true; }
@@ -285,29 +282,6 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     if (ribbon.hiddenItems) for (const [k, v] of Object.entries(hidden)) { if (v) ribbon.hiddenItems[k] = true; else delete ribbon.hiddenItems[k]; }
     for (const { id, el } of ribbon.ribbonItems ?? []) if (id && el) apply(id, el);
   };
-  const bindContextMenus = (collector: (target: MenuTarget, about: Json) => readonly HostMenuEntry[], language: () => "zh" | "en") => {
-    const addEntries = (menu: Menu, entries: readonly HostMenuEntry[]) => {
-      const lang = language();
-      for (const entry of entries) menu.addItem(item => {
-        item.setSection(`orbit-${entry.group}`).setTitle(entry.title[lang]).onClick(event => entry.onPress(event));
-        if (entry.icon) item.setIcon(entry.icon);
-        if (entry.group === "danger") item.setWarning(true);
-      });
-    };
-    const refs: EventRef[] = [
-      app.workspace.on("file-menu", (menu, file, source) => {
-        if (source === "pane-header" || source === "tab-header") addEntries(menu, collector("pane-header", { path: file.path }));
-        else if (file instanceof TFolder) addEntries(menu, collector("folder", { path: file.path }));
-      }),
-      app.workspace.on("files-menu", (menu, files) => {
-        if (files.length) addEntries(menu, collector("files-multi", { paths: files.map(f => f.path) }));
-      }),
-      app.workspace.on("editor-menu", (menu, _editor, info) => {
-        if (info.file) addEntries(menu, collector("note-editor", { path: info.file.path }));
-      }),
-    ];
-    return () => { for (const ref of refs) app.workspace.offref(ref); };
-  };
   const watchWorkspace = (handlers: { onLayoutChange(): void; onActiveLeafChange(type: string | null, inRight: boolean): void; onNoteWidthChange(): void; onIdleBlur(): void }) => {
     let blurTimer: number | null = null;
     const refs: EventRef[] = [
@@ -316,17 +290,18 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
       app.workspace.on("file-open", () => handlers.onNoteWidthChange()),
       app.workspace.on("window-open", () => handlers.onNoteWidthChange()),
       app.workspace.on("window-close", win => { const doc = (win as { doc?: Document })?.doc; if (doc) styledDocs.delete(doc); }),
-      ...(app.metadataCache?.on ? [app.metadataCache.on("changed", file => {
-        let open = app.workspace.getActiveFile()?.path === file.path;
-        if (!open) app.workspace.iterateAllLeaves(leaf => { if (leaf.view instanceof MarkdownView && leaf.view.file?.path === file.path) open = true; });
-        if (open) handlers.onNoteWidthChange();
-      })] : []),
     ];
+    const changed = app.metadataCache.on("changed", file => {
+      let open = app.workspace.getActiveFile()?.path === file.path;
+      if (!open) app.workspace.iterateAllLeaves(leaf => { if (leaf.view instanceof MarkdownView && leaf.view.file?.path === file.path) open = true; });
+      if (open) handlers.onNoteWidthChange();
+    });
     const onBlur = () => { if (typeof window !== "undefined") { if (blurTimer !== null) window.clearTimeout(blurTimer); blurTimer = window.setTimeout(() => { blurTimer = null; handlers.onIdleBlur(); }, IDLE_BLUR_MS); } };
     const onFocus = () => { if (typeof window !== "undefined" && blurTimer !== null) { window.clearTimeout(blurTimer); blurTimer = null; } };
     if (typeof window !== "undefined") { window.addEventListener("blur", onBlur); window.addEventListener("focus", onFocus); }
     return () => {
       for (const ref of refs) app.workspace.offref(ref);
+      app.metadataCache.offref(changed);
       if (typeof window !== "undefined") { window.removeEventListener("blur", onBlur); window.removeEventListener("focus", onFocus); if (blurTimer !== null) window.clearTimeout(blurTimer); }
     };
   };
@@ -348,7 +323,7 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     hasNote: path => app.vault.getAbstractFileByPath(normalizeVaultPath(path)) instanceof TFile,
     registeredViews: () => Object.keys(internal.viewRegistry?.viewByType ?? {}),
     rightSidebarTypes, otherLeafTypes, closeRightLeaves, seedRightLeaf, guardSideLeaf,
-    applyRibbonPrefs, bindContextMenus, watchWorkspace,
+    applyRibbonPrefs, watchWorkspace,
     dispose: () => { clearStatusBar(); clearWidths(); },
   };
 }

@@ -19,10 +19,12 @@ export interface Naming {
   readonly has: (path: string) => boolean;
 }
 
-type Declared = { readonly id: string; readonly data: Pick<ViewData, "place" | "type"> };
+type Declared = { readonly id: string; readonly data: Pick<ViewData, "place" | "type" | "input"> };
 export const typesOf = ({ id, data: { type } }: Declared): readonly string[] => [viewType(id), ...(type ? [type] : [])];
 /** Orbit's own panels beside the notes. They belong to the person, whatever the team's layout says. */
-export const sideTabs = (views: readonly Declared[]): readonly string[] => views.filter(({ data }) => data.place === "side").flatMap(typesOf);
+const onSide = ({ data }: Declared) => data.place === "side";
+export const sideTabs = (views: readonly Declared[]): readonly string[] => views.filter(onSide).flatMap(typesOf);
+export const defaultSideTabs = (views: readonly Declared[]) => views.filter(one => onSide(one) && (!one.data.input || one.data.input.check({}).ok)).map(typesOf);
 
 const read = (leaf: unknown): Panel => {
   const type = leafType(leaf)!, state = isObj(leaf) && isObj(leaf.state) ? leaf.state : {}, inner = isObj(state.state) ? state.state : {};

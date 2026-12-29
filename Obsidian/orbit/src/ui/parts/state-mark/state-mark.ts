@@ -15,9 +15,8 @@ const SHAPES: Partial<Record<string, (part: number) => readonly VNode[]>> = {
   "in-review": () => [ring, e("path", { d: tick })],
   done: () => [e("circle", { class: `orbit orbit-${full}`, cx: 8, cy: 8, r: 6.9 }), e("path", { class: "orbit orbit-state-mark-cut", d: tick })],
   canceled: () => [ring, e("path", { d: "M5.300 8h5.400" })],
-  running: () => [e("circle", { class: `orbit orbit-${full}`, cx: 8, cy: 8, r: 2.5 }), e("ellipse", { cx: 8, cy: 8, rx: 7, ry: 3.8, transform: "rotate(-32 8 8)" })],
 };
-const ICONS: Partial<Record<string, string>> = { ready: "circle-play", waiting: "hourglass", overdue: "clock-alert", failed: "circle-alert", locked: "lock", synced: "check" };
+const ICONS: Partial<Record<string, string>> = { running: "orbit-agent", ready: "circle-play", waiting: "hourglass", overdue: "clock-alert", failed: "circle-alert", locked: "lock", synced: "check" };
 
 export const StateMark = component({
   id: "state-mark",

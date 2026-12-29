@@ -4,6 +4,7 @@ import { Icon } from "../icon.ts";
 import { PlainField } from "../parts/plain-field/plain-field.ts";
 import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
 import type { Keep } from "../draft.ts";
+import { Writer } from "../writer.ts";
 import { composing } from "../layers.ts";
 import type { From } from "../press.ts";
 import { s } from "../schema.ts";
@@ -157,7 +158,7 @@ export const SettingListEditor = component({
           icon: "plus",
           label: ui.words("add"),
           words: "shown",
-          onPress: () => { field()?.blur(); field()?.focus(); },
+          onPress: ({ event }) => { Writer.submit(entry, event); field()?.focus(); },
         })),
       items.length === 0
         ? createElement("p", ui.at("empty"), ui.say("empty"))

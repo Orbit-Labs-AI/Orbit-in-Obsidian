@@ -28,11 +28,11 @@ export function property<T, const M extends Meta>(spec: Omit<Property<T>, "kind"
 }
 
 export interface Writes<P extends "space" | "device" = "space" | "device"> {
-  readonly in: string; readonly place?: P; readonly create?: true; readonly delete?: true; readonly fields?: readonly string[]; readonly only?: Readonly<Record<string, readonly Json[]>>;
+  readonly in: string; readonly place?: P; readonly create?: true; readonly delete?: true; readonly restore?: true; readonly fields?: readonly string[]; readonly only?: Readonly<Record<string, readonly Json[]>>;
   readonly takes?: Readonly<Record<string, readonly Json[]>>;
 }
 export function writes<C extends AnyCollection>(of: C, what: {
-  readonly create?: true; readonly delete?: true; readonly fields?: readonly FieldOf<C>[];
+  readonly create?: true; readonly delete?: true; readonly restore?: true; readonly fields?: readonly FieldOf<C>[];
   readonly only?: { readonly [F in FieldOf<C>]?: readonly Extract<Values<C>[F & keyof Values<C>], Json>[] };
   readonly takes?: { readonly [F in FieldOf<C>]?: readonly Extract<Values<C>[F & keyof Values<C>], Json>[] };
 }): Writes<C extends Collection<any, any, any, infer P> ? P : "space" | "device"> {
@@ -157,6 +157,7 @@ export interface ViewData extends Surface {
   readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
   /** While Orbit starts, its last picture may stand here. Only for a view that shows nothing but what lies in this vault on this device. */
   readonly picture?: true;
+  readonly keepLayout?: true;
 }
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
 export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number; readonly words?: readonly Words[] }
@@ -181,7 +182,7 @@ export interface StatusData extends Surface { readonly opens?: Given }
 export interface FenceData extends Surface { readonly fence: string }
 export interface Way {
   readonly id?: string; readonly kind: "command" | "menu" | "ribbon" | "link" | "button"; readonly invokes: Operation; readonly input?: Json;
-  readonly at?: string; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
+  readonly at?: string | readonly string[]; readonly group?: "open" | "change" | "copy" | "danger"; readonly order?: number; readonly icon?: string;
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
   readonly needs?: "note";

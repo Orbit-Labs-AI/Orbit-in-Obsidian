@@ -43,20 +43,15 @@
     box-shadow: 0 0 0 1px var(--orbit-line);
   }
 
-  .orbit-export-page,
-  .orbit-export-sheet,
-  .orbit-export-look:empty::before {
-    background: white;
-    color: black;
-    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
-  }
-
   .orbit-export-look:empty::before {
     content: "";
     display: block;
     margin-inline: auto;
     inline-size: min(100cqi, 794px);
     aspect-ratio: 210 / 297;
+    background: white;
+    color: black;
+    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
   }
 
   .orbit-export-look[data-sheets]:empty::before { inline-size: min(100cqi, (100cqb - var(--orbit-target) - 4px) * 0.707); }
@@ -84,6 +79,9 @@
     inline-size: var(--orbit-export-sheet);
     aspect-ratio: var(--orbit-export-ratio);
     margin-block-end: calc(var(--orbit-target) + 4px);
+    background: white;
+    color: black;
+    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
     cursor: zoom-in;
     scroll-margin: 6px;
   }
@@ -141,6 +139,9 @@
     min-block-size: calc(100cqb - 24px);
     margin-inline: auto;
     padding: 48px clamp(20px, 10%, 72px);
+    background: white;
+    color: black;
+    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
     overflow-wrap: anywhere;
     user-select: text;
   }
@@ -161,12 +162,10 @@
   .orbit-export-sheet s { text-decoration: line-through; }
   .orbit-export-sheet mark { background: yellow; }
   .orbit-export-sheet code { font-family: var(--font-monospace); }
-  .orbit-export-sheet :is(sup, sub) { font-size: 0.75em; }
-  .orbit-export-sheet sup { vertical-align: super; }
-  .orbit-export-sheet sub { vertical-align: sub; }
-  .orbit-export-sheet :is(ul, ol) { padding-inline-start: 1.6em; }
-  .orbit-export-sheet ul { list-style: disc; }
-  .orbit-export-sheet ol { list-style: decimal; }
+  .orbit-export-sheet sup { font-size: 0.75em; vertical-align: super; }
+  .orbit-export-sheet sub { font-size: 0.75em; vertical-align: sub; }
+  .orbit-export-sheet ul { padding-inline-start: 1.6em; list-style: disc; }
+  .orbit-export-sheet ol { padding-inline-start: 1.6em; list-style: decimal; }
   .orbit-export-sheet li { display: list-item; }
   .orbit-export-sheet li[data-task] { list-style: none; margin-inline-start: -1.2em; }
   .orbit-export-sheet blockquote { padding-inline-start: 1em; border-inline-start: 1px solid currentcolor; }

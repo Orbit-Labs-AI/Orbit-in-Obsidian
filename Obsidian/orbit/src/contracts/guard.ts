@@ -62,6 +62,7 @@ export function privateFolderFromProtection(source: string): string | null {
 
 const invalid = { zh: "请只填一个文件夹名，不要填路径或隐藏文件夹。", en: "Enter a single folder name, not a path or a hidden folder." };
 export const privateFolder = setting({
+  words: [{ zh: "私有文件夹 不共享 暂停发送", en: "private folder keep files private pause uploads" }],
   id: "guard.private-folder", feature: "guard.private-folder", for: "person", normal: "",
   type: checked(orNull(text(201)).json, raw => {
     if (raw === null) return null;
@@ -70,9 +71,9 @@ export const privateFolder = setting({
     return name;
   }, invalid),
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
-  level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
+  level: "main", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
-  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享；默认没有额外的私有文件夹，私有、私人、private 和 Git 忽略文件仍保持私密。只有旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name. Matching folders at any depth stay private. By default no extra folder is set. The built-in English and Chinese private folder names and Git-ignored files stay private; sending pauses only if an existing legacy protection file cannot be read." },
+  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹及内置私有文件夹和 Git 忽略文件均不共享，仅旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name so matching folders at any depth stay private alongside built-in private folders and Git-ignored files, pausing uploads only if a legacy protection file cannot be read." },
   says: {
     some: { zh: "名为 {<text>} 的文件夹也不共享。", en: "Folders named {<text>} also stay private." },
     none: { zh: "{没有额外的私有文件夹}。", en: "{No additional private folders}." },
@@ -153,9 +154,10 @@ export const restoreKept = operation({
 
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "person",
-  at: "sync/method", order: 30, level: "advanced", agent: "asks",
+  at: "sync/method", order: 30, level: "main", agent: "asks",
+  words: [{ zh: "大量删除 确认 上限", en: "many deletions confirmation limit" }],
   name: { zh: "删除限额", en: "Deletion limit" },
-  what: { zh: "十分钟内删除超过这个数量的文件需要确认。各项设置中以最低的限额为准。", en: "Ask before deleting more files than this in ten minutes. The lowest limit applies." },
+  what: { zh: "十分钟内删除的文件数超过各项设置中最低的限额时，需要确认。", en: "Ask before deleting more files in ten minutes than the lowest applicable limit allows." },
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
 });
 

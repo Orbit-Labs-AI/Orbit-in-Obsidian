@@ -56,10 +56,8 @@
   }
 
   .orbit-thread-passage-text {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow: hidden;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
     text-align: start;
     white-space: pre-line;
   }
@@ -99,12 +97,16 @@
     justify-self: start;
     gap: 8px;
     min-block-size: var(--orbit-target);
-    margin-inline-start: -8px;
+    max-inline-size: 100%;
     padding: 4px 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     cursor: pointer;
+  }
+
+  .orbit-thread-head-tools > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
   }
 
   .orbit-thread-passage-btn:not([data-still]):hover,
@@ -363,6 +365,7 @@
 
   .orbit-thread-resolved-toggle {
     flex: 1 1 200px;
+    flex-wrap: wrap;
     justify-content: flex-start;
     text-align: start;
   }

@@ -151,6 +151,14 @@ export const windows: readonly Proof[] = [
     await screen.type("sk-123");
     await screen.key("Escape");
     await screen.rest(60);
+    assert.equal(await count(screen, ".orbit-confirm"), 1, "the secret cannot be recovered");
+    await screen.key("Escape");
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelectorAll<HTMLInputElement>(".orbit-dialog input")[1]?.value), "sk-123");
+    await screen.key("Escape");
+    await screen.rest(60);
+    await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+    await screen.rest(60);
     assert.deepEqual([await screen.run(() => orbit.host.keep.read("draft:account:1")), await toasts(screen)], [{ values: { name: "Lin" }, since: { name: "" }, sent: {} }, ["没有保存。输入的内容还留着，只有密钥没有留下。"]]);
   } },
   { name: "each conflict names its field, the choice belongs to that field alone, and a secret is quoted nowhere", async run({ screen }) {
@@ -250,7 +258,11 @@ export const windows: readonly Proof[] = [
       await screen.key("Meta+Enter");
       await screen.run(() => { (window as unknown as Own).stored.value = { key: "sk-theirs" }; });
       await screen.rest(30);
-      if (closed) await screen.key("Escape");
+      if (closed) {
+        await screen.key("Escape");
+        await screen.rest();
+        await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+      }
       await screen.run((what: string) => { (window as unknown as Own).fail(what); }, what);
       await screen.rest(60);
       const told = await screen.run(() => orbit.errors.splice(0)), page = await screen.run(() => document.documentElement.outerHTML + JSON.stringify(orbit.host.keep.read("draft:account:4") ?? null));
@@ -444,6 +456,8 @@ export const windows: readonly Proof[] = [
       return seen;
     };
     assert.deepEqual([await open(610), await open(390)], [{ dialogs: 2, back: 0, whole: true }, { dialogs: 1, back: 1, whole: true }]);
+    await screen.run(() => { Object.assign(orbit.host, { hands: orbit.state({ form: "phone", keyboard: "screen" }) }); });
+    assert.deepEqual(await open(860), { dialogs: 1, back: 1, whole: true });
   } },
   { name: "a dialog stays when the button or the menu line that opened it is drawn no longer, and ends with its view", async run({ screen }) {
     await screen.run(() => {

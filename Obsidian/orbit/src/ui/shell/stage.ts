@@ -52,7 +52,8 @@ export interface Seat {
   draw(code: (...all: any[]) => unknown, screen: Screen, stay: Stay): unknown;
 }
 
-export const NEUTRAL = { title: "Orbit", icon: "orbit" } as const;
+/** What a tab shows of something that is not for this workspace, or of which that is not known yet. */
+export const NEUTRAL = { title: "Orbit", icon: "orbit-mark" } as const;
 
 const words = {
   nothing: ["这里现在没有可以显示的内容。", "There is nothing to show here right now."],
@@ -103,6 +104,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
   let quietStop: (() => void) | null = null;
   let stalledStop: (() => void) | null = null;
   let liveReady = false;
+  let drawing = false;
   let captured = false;
   let liveHost: HTMLElement | null = null;
   let cover: Mounted | null = null;
@@ -122,6 +124,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     cover = null;
     liveHost = null;
     liveReady = false;
+    drawing = false;
     captured = false;
     place.replaceChildren();
   };
@@ -176,7 +179,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
   };
   const showPicture = (markup: string) => {
     const win = place.ownerDocument.defaultView as Win | null;
-    if (!win || liveReady || life.ended || seat.signal.aborted) return;
+    if (!win || liveReady || drawing || life.ended || seat.signal.aborted) return;
     const copy = place.ownerDocument.createElement("div");
     copy.className = "orbit orbit-picture-copy";
     copy.setAttribute("aria-hidden", "true");
@@ -267,12 +270,15 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
       target = place;
       liveHost = place;
     }
+    drawing = true;
+    gen += 1;
     const finishReveal = () => {
       if (turn.ended) return;
       stopStalled();
+      drawing = false;
       liveReady = true;
       gen += 1;
-      if (hadPicture) dropPictureCover();
+      dropPictureCover();
       scheduleCapture();
     };
     const activeHost = kernel.sessionHost ? kernel.sessionHost() : host;
@@ -322,7 +328,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     });
     void Promise.resolve(seat.picture!.storage.read(seat.picture!.of))
       .then(pic => {
-        if (!pic || life.ended || seat.signal.aborted || liveReady || readGen !== gen) return;
+        if (!pic || life.ended || seat.signal.aborted || liveReady || drawing || readGen !== gen) return;
         if (ours.peek() === false || there.peek() === false || isWords(kernel.orbit.peek())) return;
         const win = place.ownerDocument.defaultView as Win | null;
         if (!win) return;

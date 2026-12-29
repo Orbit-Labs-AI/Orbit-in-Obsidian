@@ -158,7 +158,9 @@
   }
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
-  :is(.orbit-dialog, .orbit-dialog-text, .orbit-page-title) .orbit-text {
+  :is(.orbit-dialog, .orbit-dialog-text, .orbit-page-title) .orbit-text,
+  .orbit-dialog-title .orbit-field:not(.orbit-text *),
+  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *) {
     margin-inline: -11px;
   }
 
@@ -171,15 +173,6 @@
     border-color: transparent !important;
     background: none !important;
     box-shadow: none !important;
-  }
-
-  .orbit-dialog-title .orbit-field:not(.orbit-text *) {
-    margin-inline: -11px;
-  }
-
-  /* In an empty page only the field in use has an edge. Its words stand in the line of the page all the time. */
-  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *) {
-    margin-inline: -11px;
   }
 
   .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *, :hover, :focus-within) {

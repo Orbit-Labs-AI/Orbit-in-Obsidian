@@ -4,7 +4,7 @@ import {
 } from "../../contracts/layout.ts";
 import { views, type Draw, type Item, type Operation, type Stay, type ViewData } from "../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, confirm, counted, derived, EmptyState, fill, h, menu, mount, PersonMark, sentence, state, Time, toast,
+  ActionRow, asWritten, Button, counted, derived, EmptyState, fill, h, menu, mount, PersonMark, sentence, state, Time, toast,
   UnfoldingAction, WindowSketch, type From, type Line, type SketchPanel, type SketchSide, type Words,
 } from "../../ui/index.ts";
 import { changes, notesOf, sideTabs, sketchOf, typesOf, withStartup, type Naming } from "./panels.ts";
@@ -39,8 +39,8 @@ const w = {
   others: ["另外 {n} 个", "{n} others"],
   more: ["更多", "More"],
   remove: ["删除这个布局", "Delete this layout"],
-  removeAsk: ["不再向团队提供“{name}”？", "Stop offering “{name}” to the team?"],
-  removeSay: ["谁都不会再看到它。已经用上它的人，窗口不变。", "Nobody will see it anymore. The windows of those who use it stay as they are."],
+  published: ["团队可以使用“{name}”了。", "Your team can now use “{name}”."],
+  available: ["团队新布局：{name}", "New team layout: {name}"],
   removed: ["团队不再有“{name}”这个布局。", "“{name}” is no longer offered to the team."],
   applied: ["窗口换成了“{name}”。", "Your window now has the layout “{name}”."],
   kept: ["你的窗口布局没有变。", "Your window layout stays as it is."],
@@ -63,12 +63,20 @@ export const tabsName = (tab: TabHandoffRec): Words => fill(w.tabs, { device: de
 export const emptyReason = (inTeam: boolean, desktop: boolean, carriesTabs: boolean): Words =>
   inTeam ? desktop ? w.emptyTeam : w.emptyPhone : carriesTabs ? w.emptySolo : localTabs;
 
+export const layoutNotice = (kind: "published" | "removed" | "applied" | "available", offer: TeamTemplateRec) => fill(w[kind], { name: offerName(offer) });
+export const openedNotice = ({ opened, skippedMissing: missing }: { opened: number; skippedMissing: number }) =>
+  missing ? fill(w.openedSome, { notes: notesIn(opened), missing }) : fill(w.opened, { notes: notesIn(opened) });
+export const restoredNotice = w.restored;
+export const offerOrder = (offer: TeamTemplateRec) => (offer.publishedAt ?? "") + ":" + offer.id;
 const latest = (a: string | null | undefined, b: string | null | undefined) => (b ?? "").localeCompare(a ?? "");
-/** What the person has not decided yet: the layouts of the team on a computer, and alone the notes open on his other devices. */
+export function availableOffers(offers: readonly TeamTemplateRec[], dismissed: readonly string[]) {
+  const seen = new Set(dismissed);
+  return offers.filter(one => !seen.has(one.id)).sort((a, b) => latest(offerOrder(a), offerOrder(b)));
+}
 export function waiting(stay: Pick<Stay, "me" | "workspace">, device: string, desktop: boolean, own: DeviceLayoutRec | undefined, offers: readonly TeamTemplateRec[], tabs: readonly TabHandoffRec[]) {
-  const inTeam = stay.workspace.kind === "team", seen = new Set(own?.dismissedTeamTemplates ?? []), applied = own?.lastAppliedTabsAt ?? "";
+  const inTeam = stay.workspace.kind === "team", applied = own?.lastAppliedTabsAt ?? "";
   return {
-    offers: inTeam && desktop ? offers.filter(one => !seen.has(one.id)).sort((a, b) => latest(a.publishedAt, b.publishedAt)) : [],
+    offers: inTeam && desktop ? availableOffers(offers, own?.dismissedTeamTemplates ?? []) : [],
     tabs: inTeam ? [] : tabs.filter(one => one.$.private && one.device !== device && one.paths.length > 0 && (!applied || (one.savedAt ?? "") > applied)).sort((a, b) => latest(a.savedAt, b.savedAt)),
   };
 }
@@ -123,7 +131,6 @@ export function drawLayoutOffers({ device, host, carriesTabs, filterTabs, act }:
         const apply = async (from: From) => {
           await stay.call(applyTeamLayout, { templateId: offer.id, preserveOwnSizes: true, preserveKeptCoreTabs: true, openTeamStartup: offer.startupViews.length > 0 }, pressed(from));
           screen.close();
-          toast(home(from), { key: "layout.offer", text: fill(w.applied, { name: matter.name }), action: { label: w.undo, onPress: again => act(restorePreviousSidebars, {}, again) } });
         };
         const keep = async (from: From) => {
           const seen = [...own.peek()?.dismissedTeamTemplates ?? []], last = matters.peek().length === 1;
@@ -131,13 +138,9 @@ export function drawLayoutOffers({ device, host, carriesTabs, filterTabs, act }:
           if (last) screen.close();
           toast(home(from), { key: "layout.offer", text: w.kept, action: { label: w.undo, onPress: again => act(saveDeviceState, { dismissedTeamTemplates: seen }, again) } });
         };
-        const remove = confirm(() => ({
-          title: fill(w.removeAsk, { name: matter.name }), says: w.removeSay, tone: "danger",
-          act: { label: w.remove, onPress: async from => {
-            await stay.call(deleteTeamLayout, { id: offer.id, expectedDigest: offer.digest }, { ...pressed(from), expect: [offer.$.revision] });
-            toast(from.ground, { key: "layout.offer", text: fill(w.removed, { name: matter.name }) });
-          } },
-        }));
+        const remove = async (from: From) => {
+          await stay.call(deleteTeamLayout, { id: offer.id, expectedDigest: offer.digest }, { ...pressed(from), expect: [offer.$.revision] });
+        };
         const may = stay.may(deleteTeamLayout, { id: offer.id, expectedDigest: offer.digest }).yes;
         return {
           says, sketch: h(WindowSketch, { key: matter.key, label: matter.name, ...all }), acts: [
@@ -153,7 +156,6 @@ export function drawLayoutOffers({ device, host, carriesTabs, filterTabs, act }:
         const back = async (from: From) => {
           await stay.call(restorePreviousSidebars, {}, pressed(from));
           screen.close();
-          toast(home(from), { key: "layout.offer", text: w.restored });
         };
         return { says: sentence(w.formerSays, {}), sketch: h(WindowSketch, { key: matter.key, label: matter.name, left, right, middle: { groups: [middle] } }), acts: [h(Button, { key: "back", tone: "main", label: w.back, onPress: back })] };
       };
@@ -161,9 +163,8 @@ export function drawLayoutOffers({ device, host, carriesTabs, filterTabs, act }:
       const tabsDrawn = (matter: Matter & { readonly is: "tabs" }) => {
         const { tab } = matter, { open, middle } = sideways({ left: { groups: [] }, right: { groups: [] } }), notes = notesIn(tab.paths.length);
         const go = (mode: "append" | "replace") => async (from: From) => {
-          const { opened, skippedMissing: missing } = (await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode }, pressed(from))).out;
+          await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode }, pressed(from));
           screen.close();
-          toast(home(from), { key: "layout.offer", text: missing ? fill(w.openedSome, { notes: notesIn(opened), missing }) : fill(w.opened, { notes: notesIn(opened) }) });
         };
         return {
           says: tab.savedAt ? sentence(w.tabsSay, { when: h(Time, { at: tab.savedAt }), notes }) : sentence(w.tabsSayUndated, { notes }),

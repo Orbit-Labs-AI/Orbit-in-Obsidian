@@ -7,6 +7,8 @@ import { createElement } from "preact";
 import { h, state } from "../../src/ui/component.ts";
 import { mount } from "../../src/ui/mount.ts";
 import { EmptyState } from "../../src/ui/parts/empty-state/empty-state.ts";
+import { IconRow } from "../../src/ui/parts/icon-row/icon-row.ts";
+import { Page } from "../../src/ui/parts/page/page.ts";
 import { SettingListEditor } from "../../src/ui/settings-row/settings-row.ts";
 import { absence, explain } from "../../src/ui/shell/absence.ts";
 import { registerLinks } from "../../src/ui/shell/links.ts";
@@ -226,5 +228,97 @@ describe("frame-sight", () => {
     const entryField = box.querySelector("input[data-first]");
     assert.ok(entryField, "the add field is marked as the keyboard focus target");
     assert.ok(env.dom.document.activeElement === entryField, "physical keys return to the add field");
+  });
+
+  it("Page clears cached toolbar measurements and re-folds when host.css changes at the same width", t => {
+    const env = domHost();
+    t.after(() => env.dispose());
+    const box = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(box);
+    const css = signal(0);
+    const view = state("all");
+    const mounted = mount({ ...env.host, css }, box, () => h(Page, {
+      title: ["任务", "Tasks"],
+      views: {
+        label: ["视图", "Views"],
+        value: view,
+        options: [
+          { id: "all", label: ["全部任务", "All tasks"], icon: "list" },
+          { id: "mine", label: ["我的任务", "My tasks"], icon: "user" },
+        ],
+      },
+      tools: [{ id: "filter", label: ["筛选", "Filter"], icon: "filter", onPress: () => {} }],
+    }));
+    t.after(() => mounted.end());
+
+    const top = box.querySelector<HTMLElement>(".orbit-page-top")!;
+    const bar = box.querySelector<HTMLElement>(".orbit-page-bar")!;
+    const second = box.querySelector<HTMLElement>(".orbit-page-second")!;
+    let enlarged = false;
+    Object.defineProperty(bar, "clientWidth", { configurable: true, get: () => 600 });
+    Object.defineProperty(bar, "scrollWidth", {
+      configurable: true,
+      get: () => (enlarged && Number(top.dataset.fold ?? 0) < 1 ? 680 : 560),
+    });
+    Object.defineProperty(second, "clientWidth", { configurable: true, get: () => 600 });
+    Object.defineProperty(second, "scrollWidth", {
+      configurable: true,
+      get: () => (enlarged && Number(top.dataset.turn ?? 0) < 1 ? 660 : 540),
+    });
+
+    css.value += 1;
+    assert.equal(top.dataset.fold, "0");
+    assert.equal(top.dataset.turn, "0");
+
+    enlarged = true;
+    (env.host.hands as unknown as { value: { form: "computer"; keyboard: "keys" } }).value = { form: "computer", keyboard: "keys" };
+    assert.equal(top.dataset.fold, "0");
+    assert.equal(top.dataset.turn, "0");
+
+    css.value += 1;
+    assert.equal(top.dataset.fold, "1");
+    assert.equal(top.dataset.turn, "1");
+  });
+
+  it("IconRow shows a tooltip for the chosen item when its label is hidden via display:none", t => {
+    const env = domHost();
+    t.after(() => env.dispose());
+    const box = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(box);
+    const mounted = mount(env.host, box, () => h(IconRow, {
+      label: ["文件夹", "Folders"],
+      choices: [
+        { id: "Notes", label: ["笔记", "Notes"], icon: "folder" },
+        { id: "Archive", label: ["归档", "Archive"], icon: "archive" },
+      ],
+      chosen: "Notes",
+      onChoose: () => {},
+    }));
+    t.after(() => mounted.end());
+
+    const chosen = box.querySelector<HTMLElement>('[data-choice="Notes"]')!;
+    const words = chosen.lastElementChild as HTMLElement;
+    let hidden = true;
+    Object.defineProperty(words, "scrollWidth", { configurable: true, get: () => (hidden ? 0 : 40) });
+    Object.defineProperty(words, "clientWidth", { configurable: true, get: () => (hidden ? 0 : 40) });
+    words.getClientRects = (() => (hidden ? [] : [{ width: 40, height: 16 }])) as unknown as typeof words.getClientRects;
+
+    const pointer = (type: string) => {
+      const event = new env.win.Event(type, { bubbles: true }) as Event & { pointerType: string };
+      event.pointerType = "mouse";
+      return event;
+    };
+
+    chosen.dispatchEvent(pointer("pointerover"));
+    env.clock.pass(500);
+    const hintLayer = env.dom.document.querySelector<HTMLElement>('.orbit-layer[data-kind="hint"]');
+    assert.ok(hintLayer, "expected tooltip layer when chosen label is hidden");
+    assert.equal(hintLayer.textContent?.trim(), "Notes");
+
+    chosen.dispatchEvent(pointer("pointerleave"));
+    hidden = false;
+    chosen.dispatchEvent(pointer("pointerover"));
+    env.clock.pass(500);
+    assert.equal(env.dom.document.querySelector('.orbit-layer[data-kind="hint"]'), null);
   });
 });

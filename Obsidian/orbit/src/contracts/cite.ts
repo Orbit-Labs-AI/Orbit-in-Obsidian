@@ -464,7 +464,7 @@ export const referenceCreated = event({ id: "cite.reference-created", feature: "
 export const referenceWarned = event({ id: "cite.reference-warned", feature: "cite.check-online", name: { zh: "文献有撤稿、关注或更正", en: "A reference was retracted, doubted or corrected" }, of: references, is: "changed", fields: ["notice"] });
 
 export const styleSetting = setting({
-  id: "cite.style", feature: "cite.styles", type: one(citeStyles), normal: "plain", for: "team", level: "main", agent: "may", at: "writing/everyday", order: 60,
+  id: "cite.style", feature: "cite.styles", type: one(citeStyles), normal: "plain", for: "team", level: "advanced", agent: "may", at: "writing/citations", order: 5,
   name: {"zh":"文献引用样式","en":"Citation style"},
   what: {"zh":"设置新增条目的样式，已有条目仅在整理参考文献时更新。","en":"Choose a style for new entries and for existing entries when you tidy a bibliography."},
   words: [{"zh":"参考文献 引文 国标 脚注","en":"footnotes bibliography APA IEEE GB/T"}],
@@ -488,7 +488,7 @@ export const headingSetting = setting({
 });
 
 export const askRegisters = setting({
-  id: "cite.ask-registers", feature: "cite.look-up", type: flag(), normal: false, for: "device", level: "main", agent: "asks", at: "writing/everyday", order: 61,
+  id: "cite.ask-registers", feature: "cite.look-up", type: flag(), normal: false, for: "device", level: "advanced", agent: "asks", at: "writing/citations", order: 30,
   name: {"zh":"联网查询文献","en":"Online reference lookup"},
   what: {"zh":"开启后，仅在手动查询时向 Crossref、DataCite、Europe PMC 或 Open Library 发送文献编号或标题。","en":"When you request a lookup, this device sends only an identifier or title to Crossref, DataCite, Europe PMC or Open Library."},
   words: [{"zh":"文献核对 联网 隐私","en":"DOI ISBN look up privacy"}],

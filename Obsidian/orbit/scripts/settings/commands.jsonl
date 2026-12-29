@@ -36,6 +36,7 @@
 {"id":"inbox.mark-read","name":{"zh":"把收件箱全部标为已读","en":"Mark everything in the inbox as read"},"when":"something is unread","replaces":["team/orbit-notify/command/mark-all-read","personal/orbit-notify/command/mark-notices-read"]}
 {"id":"inbox.open","name":{"zh":"打开收件箱","en":"Open the inbox"},"replaces":["team/orbit-notify/command/open-inbox","personal/orbit-notify/command/open-inbox","team/orbit-identity/command/show-my-reminders","personal/orbit-personal/command/show-my-reminders"]}
 {"id":"layout.narrow-text","name":{"zh":"收窄正文","en":"Make text narrower"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-narrower","personal/orbit-personal/command/text-width-narrower"]}
+{"id":"layout.open-offers","name":{"zh":"打开窗口布局和标签页","en":"Open window layout and tabs"}}
 {"id":"layout.reset-text-width","name":{"zh":"恢复默认正文宽度","en":"Reset text width"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-reset","personal/orbit-personal/command/text-width-reset"]}
 {"id":"layout.widen-text","name":{"zh":"加宽正文","en":"Make text wider"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-wider","personal/orbit-personal/command/text-width-wider"]}
 {"id":"lifecycle.archive","name":{"zh":"归档","en":"Archive"},"when":"a note is open that isn't archived","replaces":["team/orbit-identity/command/archive-document","personal/orbit-personal/command/archive-note-safely"]}
@@ -51,7 +52,7 @@
 {"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"}}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
 {"id":"notify.send-test","name":{"zh":"发送测试横幅","en":"Send a test banner"},"replaces":["team/orbit-notify/command/send-test-banner","personal/orbit-notify/command/send-test-banner","team/orbit-notify/command/request-permission","team/orbit-notify/command/retry-banners"]}
-{"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["personal/orbit-personal/command/undo-normalize-document-properties","team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
+{"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["personal/orbit-personal/command/undo-normalize-document-properties"]}
 {"id":"project.create","name":{"zh":"新建项目","en":"New project"}}
 {"id":"project.open","name":{"zh":"打开项目","en":"Open projects"}}
 {"id":"property.tidy","name":{"zh":"整理这篇笔记的属性","en":"Tidy the properties of this note"},"when":"a note with properties is open","replaces":["team/orbit-identity/command/normalize-document-properties","personal/orbit-personal/command/normalize-document-properties"]}
@@ -60,10 +61,19 @@
 {"id":"review.open-new","name":{"zh":"请人审阅","en":"Ask for a review"},"when":"a note is open"}
 {"id":"review.reopen","name":{"zh":"重新打开审阅","en":"Reopen review"},"when":"a note is open"}
 {"id":"review.submit","name":{"zh":"提交审阅","en":"Submit for review"},"when":"a note is open"}
-{"id":"split.move-to-agent","name":{"zh":"把这个文件换到 Agent 分区","en":"Put this file into the Agent section"},"when":"split view is on; the file is in the other section","replaces":["team/orbit-split-explorer/command/move-to-agent","personal/orbit-split-explorer/command/move-to-agent"]}
-{"id":"split.move-to-human","name":{"zh":"把这个文件换到人工分区","en":"Put this file into the Human section"},"when":"split view is on; the file is in the other section","replaces":["team/orbit-split-explorer/command/move-to-human","personal/orbit-split-explorer/command/move-to-human"]}
+{"id":"split.move-to-agent","name":{"zh":"把这个文件换到 Agent 分区","en":"Put this file into the Agent file section"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-agent","personal/orbit-split-explorer/command/move-to-agent"]}
+{"id":"split.move-to-human","name":{"zh":"把这个文件换到人工分区","en":"Put this file into the Human file section"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-human","personal/orbit-split-explorer/command/move-to-human"]}
 {"id":"split.open-agent","name":{"zh":"打开 Agent 栏","en":"Open the Agent pane"},"when":"split view is on","replaces":["team/orbit-split-explorer/command/show-agent-section","personal/orbit-split-explorer/command/show-agent-section"]}
 {"id":"split.toggle-unified","name":{"zh":"切换分栏和单个列表","en":"Switch between panes and one list"},"replaces":["team/orbit-split-explorer/command/toggle-unified-view","personal/orbit-split-explorer/command/toggle-unified-view"]}
+{"id":"split.toggle-upper","name":{"zh":"收起或展开上栏","en":"Collapse or expand the upper pane"},"replaces":["team/orbit-split-explorer/command/toggle-section-upper","personal/orbit-split-explorer/command/toggle-section-upper"]}
+{"id":"split.toggle-middle","name":{"zh":"收起或展开中栏","en":"Collapse or expand the middle pane"},"replaces":["team/orbit-split-explorer/command/toggle-section-middle","personal/orbit-split-explorer/command/toggle-section-middle"]}
+{"id":"split.toggle-agent","name":{"zh":"收起或展开 Agent 栏","en":"Collapse or expand the Agent pane"},"replaces":["team/orbit-split-explorer/command/toggle-section-agent","personal/orbit-split-explorer/command/toggle-section-agent"]}
+{"id":"split.toggle-logs","name":{"zh":"显示或收起 Agent 日志","en":"Show or hide Agent logs"},"replaces":["team/orbit-split-explorer/command/show-records","personal/orbit-split-explorer/command/show-records"]}
+{"id":"split.toggle-agent-notes","name":{"zh":"显示或收起 Agent 笔记","en":"Show or hide Agent notes"},"replaces":["team/orbit-split-explorer/command/show-audits","personal/orbit-split-explorer/command/show-audits"]}
+{"id":"split.open-history","name":{"zh":"打开分区操作历史","en":"Open file section history"},"replaces":["team/orbit-split-explorer/command/show-history","personal/orbit-split-explorer/command/show-history"]}
+{"id":"split.create-snapshot","name":{"zh":"保存本机分区快照","en":"Save device split snapshot"},"replaces":["team/orbit-split-explorer/command/save-split","personal/orbit-split-explorer/command/save-split"]}
+{"id":"split.undo-last-change","name":{"zh":"撤销文件列表中的上次操作","en":"Undo the last action in Files"},"replaces":["team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}
+{"id":"split.open-folder-picker","name":{"zh":"将当前笔记移动到文件夹…","en":"Move the current note to a folder…"},"when":"a note is open","replaces":["team/orbit-split-explorer/command/move-to-folder","personal/orbit-split-explorer/command/move-to-folder"]}
 {"id":"sync.open","name":{"zh":"查看同步状态","en":"Show the state of sync"},"when":"this device syncs","replaces":["team/orbit-sync/command/open-status"]}
 {"id":"sync.pause","name":{"zh":"暂停同步","en":"Pause sync"},"when":"sync runs","replaces":["team/orbit-sync/command/pause-sync"]}
 {"id":"sync.resume","name":{"zh":"继续同步","en":"Resume sync"},"when":"sync is paused","replaces":["team/orbit-sync/command/resume-sync"]}
@@ -77,22 +87,6 @@
 {"id":"transfer.open","name":{"zh":"查看旧版插件","en":"Review legacy plugins"}}
 {"id":"ui.use-orbit-look","name":{"zh":"使用 Orbit 的外观","en":"Use Orbit's own look"}}
 {"id":"ui.use-own-theme","name":{"zh":"换回我自己的主题","en":"Go back to my own theme"}}
-{"old":"team/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
-{"old":"personal/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
-{"old":"team/orbit-split-explorer/command/show-history","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}
-{"old":"team/orbit-split-explorer/command/save-split","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}
-{"old":"personal/orbit-split-explorer/command/show-history","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}
-{"old":"personal/orbit-split-explorer/command/save-split","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}
-{"old":"team/orbit-split-explorer/command/show-records","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"team/orbit-split-explorer/command/show-audits","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"personal/orbit-split-explorer/command/show-records","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"personal/orbit-split-explorer/command/show-audits","fate":"place","says":{"zh":"在 Agent 栏的顶部切换。","en":"At the top of the Agent pane."}}
-{"old":"team/orbit-split-explorer/command/toggle-section-upper","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
-{"old":"team/orbit-split-explorer/command/toggle-section-middle","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
-{"old":"team/orbit-split-explorer/command/toggle-section-agent","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
-{"old":"personal/orbit-split-explorer/command/toggle-section-upper","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
-{"old":"personal/orbit-split-explorer/command/toggle-section-middle","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
-{"old":"personal/orbit-split-explorer/command/toggle-section-agent","fate":"place","says":{"zh":"按一下这一栏的标题。","en":"Press the heading of the pane."}}
 {"old":"team/orbit-identity/command/normalize-all-document-properties","fate":"place","says":{"zh":"设置，维护，整理所有笔记的属性。","en":"Settings, Maintenance, Tidy the properties of all notes."}}
 {"old":"personal/orbit-personal/command/normalize-all-document-properties","fate":"place","says":{"zh":"设置，维护，整理所有笔记的属性。","en":"Settings, Maintenance, Tidy the properties of all notes."}}
 {"old":"team/orbit-identity/command/rebuild-caches","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}

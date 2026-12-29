@@ -225,6 +225,18 @@ test("trash lists the last whole record even while an edit waits for its parent"
   assert.deepEqual([...look.deletedOf(article)], []);
 });
 
+test("a second restore cannot combine a live null deletion head with another edit", async () => {
+  const a = await open(31);
+  await decide(a, tx => tx.create(article, { title: "old", stage: "draft" }, { key: id }));
+  await decide(a, tx => tx.delete(article, id));
+  await decide(a, tx => tx.restore(article, id));
+  await assert.rejects(decide(a, tx => {
+    tx.restore(article, id);
+    tx.change(article, id, { point: "unexpected" });
+  }), { code: "stale" });
+  assert.equal(a.store.lookUp.get(article, id)?.point, null);
+});
+
 test("a restore that also clears the parent writes nothing under the one-field deletion rule", async () => {
   const a = await open(1);
   const parent = (await a.create("parent")).out.id, child = (await a.create("child")).out.id;

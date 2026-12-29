@@ -1,11 +1,13 @@
 import { command, contract, flag, implement, list, one, operation, setting, shape, text, view, way, whole, type Module, type Setting, type Type } from "../../../src/kernel/index.ts";
 import { screens } from "../../../src/ui/host.ts";
 
-const access = contract({ id: "team-access", name: { zh: "权限", en: "Access" }, when: { workspace: "team" } });
-const roster = contract({ id: "roster", name: { zh: "名单", en: "Roster" }, needs: [access] });
+const openTeamAccess = operation({ id: "team-access.open", feature: "team-access.open", name: { zh: "查看权限", en: "Open team access" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
+const openRoster = operation({ id: "roster.open", feature: "roster.open", name: { zh: "查看名单", en: "Open roster" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
+const teamAccess = contract({ id: "team-access", name: { zh: "权限", en: "Access" }, when: { workspace: "team" }, operations: { openTeamAccess }, gives: [command(openTeamAccess)] });
+const roster = contract({ id: "roster", name: { zh: "名单", en: "Roster" }, needs: [teamAccess], operations: { openRoster }, gives: [command(openRoster)] });
 export const teamModules: readonly Module[] = [
-  { of: access, load: async () => ({ default: implement(access, () => ({})) }) },
-  { of: roster, load: async () => ({ default: implement(roster, () => ({})) }) },
+  { of: teamAccess, load: async () => ({ default: implement(teamAccess, () => ({ operations: { openTeamAccess: () => {} } })) }) },
+  { of: roster, load: async () => ({ default: implement(roster, () => ({ operations: { openRoster: () => {} } })) }) },
 ];
 
 type Row = { readonly id: string; readonly page: string; readonly group: string; readonly type: { readonly kind: string; readonly options?: any; readonly min?: number; readonly max?: number } } & Record<string, unknown>;
@@ -24,10 +26,11 @@ export function cards(register: readonly unknown[]): readonly Module[] {
     id: "card", name: { zh: "链接卡片", en: "Link cards" }, what: { zh: "把链接显示成卡片", en: "Shows links as cards" },
     settings: registered(register, "card"), operations: { refresh }, gives: [cardView, command(refresh)],
   });
-  const thumbs = contract({ id: "thumbs", name: { zh: "缩略图", en: "Thumbnails" }, what: { zh: "卡片上的图", en: "The pictures of cards" }, needs: [card] });
+  const showThumbs = operation({ id: "thumbs.show", feature: "thumbs.show", name: { zh: "查看缩略图", en: "Show thumbnails" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
+  const thumbs = contract({ id: "thumbs", name: { zh: "缩略图", en: "Thumbnails" }, what: { zh: "卡片上的图", en: "The pictures of cards" }, needs: [card], operations: { showThumbs }, gives: [command(showThumbs)] });
   return [
     { of: card, load: async () => ({ default: implement(card, context => ({ operations: { refresh: () => context.use(screens).open(cardView) }, gives: { "card.list": screen => { screen.el.createDiv({ text: "cards stand here" }); } } })) }) },
-    { of: thumbs, load: async () => ({ default: implement(thumbs, () => ({})) }) },
+    { of: thumbs, load: async () => ({ default: implement(thumbs, () => ({ operations: { showThumbs: () => {} } })) }) },
   ];
 }
 

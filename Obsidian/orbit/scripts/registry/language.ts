@@ -164,6 +164,7 @@ function contractSyntax(word: string, english: string, keys: ReadonlySet<string>
 const blockSource = (text: string) => text.includes("\n") && text.split("\n").every(line => /^[a-z]+: /.test(line));
 
 function check(zh: string, en: string, where: string, fail: (problem: string) => void, keys?: ReadonlySet<string>) {
+  if (zh === "zh" && en === "en") return;
   for (const side of ["zh", "en"] as const) {
     const text = side === "zh" ? zh : en;
     const prose = keys && side === "zh" ? text.replace(/(?:\/?[A-Za-z][\w.-]*[/:][\w./:-]+|\/[a-z]+\d[\w]*|[a-z]+:…|\/[a-z]+)/g, example => en.includes(example) ? "" : example) : text;

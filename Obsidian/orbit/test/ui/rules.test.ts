@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
@@ -9,8 +10,11 @@ import { hostPackages } from "../../scripts/policy.ts";
 import { stock } from "./stock.ts";
 import { styles } from "./kit/serve.ts";
 
-const orbit = resolve(import.meta.dirname, "../..");
+const uiDir = fileURLToPath(new URL("../../src/ui/", import.meta.url));
+const modulesDir = fileURLToPath(new URL("../../src/modules/", import.meta.url));
+const orbit = resolve(uiDir, "../..");
 const read = (file: string) => readFileSync(join(orbit, file), "utf8");
+const listModules = (pattern: string) => globSync(pattern, { cwd: modulesDir }).map(file => "src/modules/" + file.split(sep).join("/")).sort();
 const list = (pattern: string) => globSync(pattern, { cwd: orbit }).map(file => file.replaceAll("\\", "/")).sort();
 
 /** Things of one window. Taken by their bare name they are always those of the first window. */
@@ -48,7 +52,7 @@ export function offences(api: API, name: string, text: string): string[] {
 test("no source of the interface or of a module takes a window by its bare name or starts what nobody ends", () => {
   const api = new API();
   try {
-    assert.deepEqual([...list("src/ui/**/*.ts"), ...list("src/modules/**/*.ts")].flatMap(file => offences(api, file, read(file))), []);
+    assert.deepEqual([...list("src/ui/**/*.ts"), ...listModules("**/*.ts")].flatMap(file => offences(api, file, read(file))), []);
     const wrong = 'const a = document.createElement("p"); setTimeout(run, 5); el.addEventListener("x", run); new ResizeObserver(run); p.innerHTML = x; const b = { "aria-label": "x" }; const right = win.document.body;';
     assert.deepEqual(offences(api, "wrong.ts", wrong), ["document", "setTimeout", "addEventListener", "ResizeObserver", "innerHTML", "aria-label"].map(name => `wrong.ts: ${name}`));
   } finally { api.close(); }
@@ -85,7 +89,7 @@ test("the interface draws with two packages, and only its adapter, its shell and
   } finally { api.close(); }
 });
 
-test("modules get components, not tags and not the library", async () => {
+test("modules get components, not tags and not the library", { tags: ["ui.components"] }, async () => {
   const names = Object.keys(await import("../../src/ui/index.ts"));
   for (const name of ["createElement", "render", "Component", "signal", "effect", "openLayer", "EditorView", "EditorState"]) assert.equal(names.includes(name), false, name);
 });
@@ -194,7 +198,7 @@ test("the stylesheet keeps its budget in bytes and in rules", () => {
   assert.ok(rules <= 2_000, `${rules} rules`);
 });
 
-test("every component is in the stock, speaks both languages, and shows each of its states in an example", () => {
+test("every component is in the stock, speaks both languages, and shows each of its states in an example", { tags: ["ui.components"] }, () => {
   assert.deepEqual(stock.map(({ declaration }) => declaration.id).sort(), readdirSync(join(orbit, "src/ui/parts")).sort());
   for (const { declaration, examples } of stock) {
     const shown = new Set(examples.flatMap(example => example.shows)), states = Object.keys(declaration.states);

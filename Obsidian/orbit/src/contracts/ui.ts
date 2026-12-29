@@ -25,7 +25,7 @@ export const looks = collection({
 });
 
 export const setLook = operation({
-  id: "ui.set-look", feature: "ui.look", does: "reach", agent: "asks", uses: [themes, surroundings],
+  id: "ui.set-look", feature: "ui.look", does: "reach", agent: "may", uses: [themes, surroundings],
   name: { zh: "更换窗口的外观", en: "Change the look of the window" },
   what: {
     zh: "让 Obsidian 的窗口使用 Orbit 自己的外观，或换回本人自己的主题。返回之前用的是哪一个；已经是它时什么也不改变。失败时一切保持原样。",

@@ -27,7 +27,7 @@ export function provePages(groups: Readonly<Record<string, readonly Proof[]>>, o
       }
       throw new Error(`the page did not start: ${chrome.logs.join("\n")}`);
     };
-    for (const [group, proofs] of Object.entries(groups)) for (const proof of proofs) test(`${group}: ${proof.name}`, { timeout: 30_000 }, async () => {
+    for (const [group, proofs] of Object.entries(groups)) for (const proof of proofs) test(`${group}: ${proof.name}`, { timeout: 30_000, ...proof.tags && { tags: [...proof.tags] } }, async () => {
       const opened: Screen[] = [], failed: unknown[] = [], keep = (screen: Screen) => { opened.unshift(screen); return screen; };
       try {
         const screen = keep(await chrome.page(`${files.url}/test/ui/gallery/index.html?bare`));

@@ -38,7 +38,8 @@
 
   .orbit-diff-no { user-select: none; text-align: end; white-space: pre; }
   .orbit-diff-text { white-space: pre-wrap; }
-  .orbit-diff-row[data-changed] { background: var(--orbit-near); }
+  .orbit-diff-row[data-changed],
+  .orbit-diff-fold:hover { background: var(--orbit-near); }
   .orbit-diff-version,
   .orbit-diff-row[data-changed] .orbit-diff-no,
   .orbit-diff-mark { color: var(--orbit-diff-ink); font-weight: 600; }
