@@ -14,7 +14,7 @@
 {"id":"decision.create","name":{"zh":"新建决策","en":"New decision"},"replaces":["team/orbit-decisions/command/insert-decision","team/orbit-decisions/command/start-vote","personal/orbit-board/command/new-choice","personal/orbit-personal/command/insert-choice"]}
 {"id":"decision.open","name":{"zh":"打开决策","en":"Open decisions"},"replaces":["team/orbit-decisions/command/open-decision"]}
 {"id":"editor.focus-panel","name":{"zh":"聚焦笔记面板","en":"Focus note panel"},"when":"a note is open"}
-{"id":"editor.list-drafts","name":{"zh":"列出未发送草稿","en":"List unsent drafts"}}
+{"id":"editor.open-drafts","name":{"zh":"打开未发送草稿","en":"Open unsent drafts"}}
 {"id":"export.open","name":{"zh":"导出这篇笔记","en":"Export this note"},"when":"a note is open","replaces":["personal/orbit-pdf/command/export"]}
 {"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
 {"id":"export.run-word","name":{"zh":"将这篇笔记导出为 Word","en":"Export this note to Word"},"when":"a note is open"}
