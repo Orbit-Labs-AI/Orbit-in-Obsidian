@@ -182,6 +182,7 @@ const MARKED = "nine of them pay", passage: Steps = [
     await hand.until("what became of the passage", standing);
     const said = await hand.run(standing);
     console.log("    the thread says: " + said);
+    await hand.picture("3-standing");
     await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
     await mention("and now?");
     await hand.press("reply", "Reply");
