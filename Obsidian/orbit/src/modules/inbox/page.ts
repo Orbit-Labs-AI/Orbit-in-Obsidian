@@ -3,19 +3,19 @@ import { fields } from "../../contracts/editor.ts";
 import { kinds, limits, listWaiting, updateEntries, waiting, type Kind, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
 import { Refusal, type Context, type Draw, type Item, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, derived, EmptyState, fill, FootLine, h, list, LoadingState, menu, mount, Native, Page, PlainField, Segmented, sentence, state, Time,
+  AlertBar, asWritten, Button, derived, EmptyState, fill, FootLine, h, list, LoadingState, menu, mount, Native, Page, PlainField, Segmented, sentence, state, Time,
   type Child, type Fact, type From, type Group, type Life, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 
 const HOUR = 3_600_000;
 const words = {
-  title: ["收件箱", "Inbox"], which: ["显示哪些", "What is shown"], waiting: ["等你处理", "Waiting"], away: ["已收起", "Put away"], search: ["搜索收件箱", "Search the inbox"], tools: ["收件箱的操作", "Actions of the inbox"],
-  all: ["全部标为已读", "Mark all as read"], open: ["打开", "Open"], reply: ["回复", "Reply"], close: ["不回复了", "Close the reply"], answer: ["回复“{title}”", "Reply to “{title}”"],
+  title: ["收件箱", "Inbox"], which: ["显示哪些", "What is shown"], waiting: ["等你处理", "Waiting"], away: ["已收起", "Put away"], search: ["搜索收件箱", "Search the inbox"],
+  all: ["全部标为已读", "Mark all as read"], reply: ["回复", "Reply"], answer: ["回复“{title}”", "Reply to “{title}”"],
   read: ["标为已读", "Mark as read"], unread: ["标为未读", "Mark as unread"], put: ["收起", "Put away"], back: ["放回收件箱", "Put back"], later: ["稍后提醒", "Remind me later"],
   hour: ["1 小时后", "In 1 hour"], tomorrow: ["明天这个时候", "Tomorrow at this time"], until: ["推迟到 {time}", "Put off until {time}"], late: ["推迟的", "Put off"],
   none: ["没有等你处理的事", "Nothing waits for you"], what: ["等你验收的任务、等你回复的评论和快到期的任务会出现在这里。", "Tasks to accept, comments to answer and tasks that are due soon appear here."],
   noneAway: ["没有收起或推迟的条目", "Nothing is put away or put off"], noFit: ["没有符合的条目", "No entry fits"], clear: ["清除搜索", "Clear the search"],
-  shown: ["共 {n} 条", "{n} in all"], unreadOnes: ["{n} 条未读", "{n} unread"], more: ["再显示一些", "Show more"], some: ["显示前 {n} 条，共 {all} 条", "The first {n} of {all}"],
+  shown: ["共 {n} 条", "{n} in all"], shownUnread: ["共 {n} 条，{unread} 条未读", "{n} in all, {unread} unread"], more: ["再显示一些", "Show more"], some: ["显示前 {n} 条，共 {all} 条", "The first {n} of {all}"],
   missing: ["有些内容没能读取，列表不完整：{why}", "Some of it could not be read, so this list is not complete: {why}"], failed: ["没有完成：{why}", "That did not work: {why}"], again: ["重试", "Try again"],
   since: ["等待时间", "Waiting since"], due: ["截止日期", "Due date"], from: ["来自", "From"], where: ["位置", "Where"],
 } as const satisfies Record<string, Words>;
@@ -105,9 +105,9 @@ export const page = (context: Context): Draw => (screen, stay) => {
       ? h(EmptyState, { reason: words.noFit, kind: "filtered", primary: { label: words.clear, onPress: () => { search.value = ""; } } })
       : of.value === "away" ? h(EmptyState, { reason: words.noneAway, icon: "archive" }) : h(EmptyState, { reason: words.none, detail: words.what, icon: "circle-check" });
     const foot = (answer: Answer): Child => {
-      const { entries, all, counts } = answer, unreadCount = of.value === "waiting" ? counts.unread : 0;
+      const { entries, all, counts } = answer, unread = of.value === "waiting" ? counts.unread : 0;
       return h(FootLine, {}, [
-        sentence(entries.length < all ? fill(words.some, { n: entries.length, all }) : fill(words.shown, { n: all }), {}), unreadCount > 0 && sentence(fill(words.unreadOnes, { n: unreadCount }), {}),
+        sentence(entries.length < all ? fill(words.some, { n: entries.length, all }) : unread > 0 ? fill(words.shownUnread, { n: all, unread }) : fill(words.shown, { n: all }), {}),
         entries.length < all && h(Button, { label: words.more, onPress: () => { limit.value = Math.min(limits.most, limit.value + limits.atOnce); } }),
       ]);
     };
@@ -119,7 +119,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
         title: words.title,
         tools: some && of.value === "waiting" && unreadRows.length > 0 && h(Button, { label: words.all, icon: "check-check", onPress: () => set(unreadRows, { read: true }) }),
         controls: some ? [h(Segmented, { label: words.which, options: options.value, value: of }), h(PlainField, { label: words.search, placeholder: words.search, value: search, place: "cell", icon: "search", kind: "words" })] : [],
-        foot: one ? h(ActionRow, { label: words.reply, end: h(Button, { icon: "x", label: words.close, onPress: closeReply }) }, h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) })) : answer && answer.entries.length > 0 && foot(answer),
+        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
       problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
       !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
