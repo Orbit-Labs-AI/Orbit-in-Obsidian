@@ -1,7 +1,8 @@
 import {
-  collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Key, type Of, type Words,
+  collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, way, whole, writes, type Key, type Of, type Words,
   type Gesture,
 } from "../kernel/index.ts";
+import { readLink } from "./links.ts";
 import { comments, threads } from "./comment.ts";
 import { notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 
@@ -208,7 +209,9 @@ function stands<Block extends { readonly kind: string }>(pick: Picked, agent: Ag
   const parts = syntax.inline(block).filter(part => overlap(part, name)), literals = syntax.literals(block).filter(span => overlap(span, name));
   if (written.startsWith("[")) {
     const link = parts.find(part => part.kind === "link" && !part.embed && part.from === name.from && part.to === name.to);
-    return link?.address === linkTo({ to: "agent", ...agent }) && literals.every(span => within(span, name))
+    if (!link?.address) return false;
+    const wanted = { to: "agent" as const, ...agent }, target = readLink(mentionLink, link.address)?.target;
+    return (target ? sameAddress(target, wanted) : link.address === linkTo(wanted)) && literals.every(span => within(span, name))
       && parts.every(part => part === link || part.kind === "emphasis" || part.kind === "highlight" || part.kind === "footnote");
   }
   const before = syntax.text.slice(Math.max(0, name.from - 2), name.from), after = syntax.text.slice(name.to, name.to + 3);
@@ -340,9 +343,9 @@ export const stops = {
 const words = text(1_000_000), offset = whole(0, 10_000_000), id = text(200);
 const toFile = shape({ to: one(["file"]), file: key("file") }), toPlace = shape({ to: one(["place"]), place: text(4_000) });
 const toItem = shape({ to: one(["item"]), item: text<Key>(400) }), toTool = shape({ to: one(["tool"]), tool: text(400) });
-const toAgent = shape({ to: one(["agent"]), person: id, agent: id });
+const toAgent = shape({ to: one(["agent"]), person: id, agent: id }), toPerson = shape({ to: one(["person"]), person: id });
 const target = either(
-  toFile, toPlace, toItem, toTool, toAgent, shape({ to: one(["person"]), person: id }), shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) }),
+  toFile, toPlace, toItem, toTool, toAgent, toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) }),
 );
 export const asked = shape({
   request: key("request"),
@@ -392,7 +395,7 @@ export const storeSending = operation({
   feature: "mention.unasked",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "存下将要发出的请求", en: "Store the requests that are about to leave" },
   what: { zh: "在文字发出之前，把原样请求存到这台设备；已经存下的不能改写，文字或请求已经发出后也不再存。", en: "Keep the exact requests on this device before the words leave; what is stored is never rewritten, and nothing is stored once the words or a request have left." },
   input: shape({
@@ -411,7 +414,7 @@ export const settleSending = operation({
   feature: "mention.unasked",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "清除已有结果的发送", en: "Clear a sending that is settled" },
   what: { zh: "只清除每个请求都已有结果，或文字确定没有发出的记录。", en: "Clear a record only when every request is known, or its words certainly never left." },
   input: shape({ key: sendingKey }),
@@ -424,12 +427,33 @@ export const putAwayRequest = operation({
   feature: "mention.ask-here",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "收起笔记里的请求", en: "Put a request away in its note" },
   what: { zh: "一个已经结束的请求不再显示在它的笔记里；保留的回答仍在这台设备上。", en: "A request that has ended is no longer shown in its note; an answer that was kept stays on this device." },
   input: shape({ request: key("request"), at: text(40) }),
   writes: [writes(putAway, { create: true })],
 });
+
+export const showRequest = operation({
+  id: "mention.show-request",
+  feature: "mention.ask-here",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "重新显示收起的请求", en: "Show a hidden request again" },
+  what: { zh: "让收起的请求回到原来的笔记里，不重新发送。", en: "Show a hidden request in its note without sending it again." },
+  input: shape({ request: key("request") }),
+  writes: [writes(putAway, { delete: true })],
+});
+
+export const openMention = operation({
+  id: "mention.open-name", feature: "mention.name-button", does: "read", agent: "may",
+  name: { zh: "打开提及的身份", en: "Open a mentioned identity" },
+  what: { zh: "在身份与设备中查看自己或这台设备上的 Agent，不发出请求。", en: "Show me or a local agent in Identity and devices without asking the agent." },
+  input: shape({ target: either(toPerson, toAgent) }),
+  refuses: { missing: { zh: "这里找不到这个名字。", en: "This name is no longer available here." } },
+});
+export const mentionLink = way("link", openMention, { id: "mention.link" });
 
 export const mentionModule = contract({
   id: "mention",
@@ -437,11 +461,12 @@ export const mentionModule = contract({
   what: { zh: "把 @ 变成人、Agent 或条目，并把请求交给 Agent。", en: "Turns an @ into a person, an agent or an item, and hands requests to agents." },
   collections: [putAway, sendings],
   reads: [comments, threads],
-  operations: { putAwayRequest, settleSending, storeSending },
+  operations: { openMention, putAwayRequest, settleSending, showRequest, storeSending },
   points: [asking],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
+    mentionLink,
     give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
   ],
 });

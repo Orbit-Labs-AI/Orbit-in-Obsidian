@@ -129,6 +129,16 @@ Maintainers preview changes to [the labels](.github/labels.json) with `node scri
 
 Use the [pull request template](.github/pull_request_template.md) to state the summary, risk, verification commands and evidence in both languages.
 
+## Pre-public release checklist
+
+Complete every gate below before changing the repository visibility to public or submitting to the Obsidian community directory.
+
+- AlphainO provenance and PR #23: obtain and archive written MIT consent plus confirmation that no Beaver or third-party copyleft material remains (or replace with a clean-room implementation), and confirm explicit maintainer approval before closing or merging PR #23.
+- Community distribution and display name: verify that Community directory builds exclude client-side telemetry, and keep the display name "Orbit in Obsidian" in a single source location so it can be renamed cleanly before submitting to the Obsidian community directory.
+- Pre-public readiness check: run `npm run check:public` and confirm provenance, Community distribution, and `.github/rulesets/` validation all pass.
+- Public-only branch rulesets: preview `.github/rulesets/` with `node scripts/rulesets.mjs`, and run `node scripts/rulesets.mjs --apply` only after the repository is public.
+- Pull request comment hygiene: review PR #87 and remove or redact any internal local machine paths from its override comments before making the repository public.
+
 ## License
 
 Contributions are provided under the repository's [MIT license](LICENSE). Keep copyright and permission notices intact, and do not add material that you are not permitted to distribute under these terms.
