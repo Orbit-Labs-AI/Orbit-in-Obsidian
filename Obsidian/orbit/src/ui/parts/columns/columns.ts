@@ -84,10 +84,22 @@ const EntryView = component({
   const { doing } = ui.props.peek(), name = createRef<HTMLElement>(), whole = state(false), cut = state(false);
   const stop = derived(() => doing.here.value === ui.props.value.id), lifted = derived(() => doing.lifted.value === ui.props.value.id);
   /** A name is folded only when that saves two lines at least: the word that unfolds it takes one itself. */
-  ui.drawn(() => {
+  const measure = () => {
     const at = name.current;
     if (!at || whole.peek()) return;
-    if (isCut(at) && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true; else cut.value = isCut(at);
+    const clipped = isCut(at);
+    if (clipped && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true;
+    else cut.value = clipped;
+  };
+  let watched: HTMLElement | null = null;
+  let stopWatching: (() => void) | undefined;
+  ui.drawn(() => {
+    if (watched !== name.current) {
+      stopWatching?.();
+      watched = name.current;
+      stopWatching = watched ? ui.life.size(watched, measure) : undefined;
+    }
+    measure();
   });
   return ({ card, row, id, kind, depth, count, lead, how, doing }) => {
     const { at } = doing, say = (words: Words) => ui.say(words), { path } = card, done = kind === "row" && Boolean(how.done?.(row));

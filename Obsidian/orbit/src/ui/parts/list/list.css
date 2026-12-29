@@ -147,6 +147,10 @@
     font-weight: 400;
   }
 
+  .orbit-list-cell > .orbit-time {
+    white-space: normal;
+  }
+
   .orbit-list-cell[data-end],
   .orbit-list-head[data-end] {
     text-align: end;
@@ -240,6 +244,11 @@
 
     .orbit-list-line:not([data-kind="group"]) {
       padding-block: 0.65em;
+    }
+
+    .orbit-list-actions:has(> [data-words="unfold"]) {
+      grid-column: 1 / -1;
+      margin-block: 0;
     }
 
     .orbit-list-actions {

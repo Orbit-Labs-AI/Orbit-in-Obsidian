@@ -427,46 +427,6 @@
     "page": "dialog/export-word",
     "size": "1100x800",
     "owner": "content",
-    "metric": "levels",
-    "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "dialog/export-word",
-    "size": "1100x800",
-    "owner": "content",
-    "metric": "lineKinds",
-    "count": 8,
-    "limit": 4
-  },
-  {
-    "page": "dialog/export-word",
-    "size": "1100x800",
-    "owner": "content",
-    "metric": "columns",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "dialog/export-word",
-    "size": "1100x800",
-    "owner": "content",
-    "metric": "accent",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "dialog/export-word",
-    "size": "390x844",
-    "owner": "content",
-    "metric": "levels",
-    "count": 3,
-    "limit": 1
-  },
-  {
-    "page": "dialog/export-word",
-    "size": "390x844",
-    "owner": "content",
     "metric": "lineKinds",
     "count": 7,
     "limit": 4
@@ -475,9 +435,9 @@
     "page": "dialog/export-word",
     "size": "390x844",
     "owner": "content",
-    "metric": "accent",
-    "count": 2,
-    "limit": 1
+    "metric": "lineKinds",
+    "count": 5,
+    "limit": 4
   },
   {
     "page": "dialog/new-task",

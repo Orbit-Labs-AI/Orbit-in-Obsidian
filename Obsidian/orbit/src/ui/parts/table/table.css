@@ -271,6 +271,21 @@
       min-block-size: var(--orbit-target);
     }
 
+    .orbit-table-actions {
+      justify-content: end;
+    }
+
+    .orbit-table-cell:has(.orbit-item-link) {
+      padding-block: 0;
+      line-height: var(--orbit-target);
+    }
+
+    .orbit-table-cell .orbit-item-link {
+      display: inline-block;
+      vertical-align: top;
+      padding-block: 0;
+    }
+
     .orbit-table-edge {
       inline-size: 28px;
     }
