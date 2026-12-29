@@ -75,6 +75,8 @@ export async function check(row, page) {
   await until(() => innerWidth === row.width, "resize");
   await pause(100);
   const errors = (window[global]?.errors ?? []).map(String);
+  const diagnostics = window.appleErrors.splice(0);
+  errors.push(...diagnostics.filter(message => !message.startsWith("ResizeObserver loop completed with undelivered notifications.")));
   if (page === "document") {
     const input = document.querySelector(".orbit-dialog input[type=text]");
     input.focus();
@@ -94,7 +96,7 @@ export async function check(row, page) {
   if (document.documentElement.scrollWidth > innerWidth + 1) errors.push("Horizontal page overflow");
   return {
     width: innerWidth, height: innerHeight, theme: document.body.classList.contains("theme-dark") ? "dark" : "light",
-    controls: controls.length, errors, findings, title: root.innerText.slice(0, 100), font: getComputedStyle(root).fontFamily,
+    controls: controls.length, errors, findings, diagnostics, title: root.innerText.slice(0, 100), font: getComputedStyle(root).fontFamily,
     support: { has: CSS.supports("selector(:has(*))"), container: CSS.supports("container-type", "inline-size"),
       backdrop: CSS.supports("backdrop-filter", "blur(1px)"), dialog: typeof HTMLDialogElement === "function",
       clipboard: !!navigator.clipboard, touch: navigator.maxTouchPoints, visibility: document.visibilityState, nativeHover: window.appleHover, simulatedCSSHover: "none" },

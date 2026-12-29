@@ -24,12 +24,12 @@ struct WebView {
         let url = URL(string: args[1])!
         let output = URL(fileURLWithPath: args[2], isDirectory: true)
         let script = """
-        if (window.appleErrors.length) return {errors: window.appleErrors};
+        if (window.appleFixtureFailure) return {errors: window.appleFixtureFailure};
         const test = import(location.origin + '/test/ui/apple/inspect.js').then(m => m.check(row, page));
         const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout: " + document.body.innerText.slice(0, 120))), 6000));
         return await Promise.race([test, timeout]).catch(e => {
-          window.appleErrors.push(String(e), String(e.stack));
-          return {errors: window.appleErrors};
+          window.appleFixtureFailure = [String(e), String(e.stack), ...window.appleErrors];
+          return {errors: window.appleFixtureFailure};
         });
         """
         let rows = try JSONSerialization.jsonObject(with: Data(args[3].utf8)) as! [[String: Any]]
@@ -69,7 +69,7 @@ struct WebView {
                 let height = row["height"] as! Int
                 let theme = row["theme"] as! String
                 let name = "\(page)-\(width)-\(theme)"
-                window.setContentSize(NSSize(width: width, height: height))
+                window.setFrame(NSRect(x: screen.visibleFrame.maxX - 2, y: screen.visibleFrame.minY, width: width, height: height), display: true)
                 window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
                 let path = output.appendingPathComponent(name)
                 try name.write(to: log, atomically: true, encoding: .utf8)
