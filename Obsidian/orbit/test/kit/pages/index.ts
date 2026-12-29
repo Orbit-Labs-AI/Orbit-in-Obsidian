@@ -362,6 +362,20 @@ export class MemoryPages {
     return pane;
   }
 
+  switchPane(pane: MemoryPane, path: string): void {
+    const clean = normalizeVaultPath(path);
+    const diskRaw = this.#found(clean);
+    const previous = (this.#open.get(pane.path) ?? []).filter(item => item !== pane);
+    if (previous.length) this.#open.set(pane.path, previous); else this.#open.delete(pane.path);
+    pane.path = clean;
+    pane.state = EditorState.create({ doc: plain(diskRaw), extensions: [history(), EditorState.allowMultipleSelections.of(true)] });
+    pane.lastSavedData = bare(diskRaw);
+    pane.dirty = false;
+    pane.composing = false;
+    this.#open.set(clean, [pane, ...(this.#open.get(clean) ?? []).filter(item => item !== pane)]);
+    this.engine.onPaneOpened(clean, this.#wrapPane(pane), diskRaw);
+  }
+
   openDialogField(path: string, text = "", windowId = "main"): MemoryPane {
     const clean = normalizeVaultPath(path);
     const pane = new MemoryPane({

@@ -3,11 +3,11 @@ import { test } from "node:test";
 import { reminded, type Reminded } from "../../../src/contracts/calendar.ts";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { showing } from "../../../src/contracts/detail.ts";
-import { inboxModule, inboxView, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
+import { inboxModule, inboxView, listWaiting, ring, updateEntries, waiting, type Found } from "../../../src/contracts/inbox.ts";
 import { comments, groupMinutes, here, notifyModule, rememberTold, thisDevice, told } from "../../../src/contracts/notify.ts";
 import { banners, type Banner, type BannerState } from "../../../src/contracts/services.ts";
 import { createTask, tasks, updateTask } from "../../../src/contracts/task.ts";
-import { contract, implement, offer, updateSettings, type Context, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { contract, give, implement, offer, updateSettings, type Context, type Key, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { matchesWhen } from "../../../src/modules/config/sentence.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
@@ -227,5 +227,32 @@ test("notify.blocked-storage: unreadable device storage is set aside and notific
   assert.equal(sent.length, 2);
   await answer("After zero rebuild");
   assert.equal(sent.length, 3);
+  await device.close();
+});
+
+const late = contract({ id: "late", name: { zh: "迟到", en: "Late" }, gives: [give(waiting, { id: "late.waiting", feature: "inbox.open", data: {} })] });
+
+test("an answer that arrives after Orbit began is told although its source could not be read at the baseline", { tags: ["notify.initial-baseline"] }, async () => {
+  let readable = false;
+  const rows: Found[] = [];
+  const source: Module = {
+    of: late,
+    load: async () => ({
+      default: implement(late, () => ({
+        gives: { "late.waiting": { read: () => { if (!readable) throw new Error("not read yet"); return { entries: rows }; } } },
+      })),
+    }),
+  };
+  const { device, world, sent } = await open(false, 0, [source]);
+  assert.equal(device.orbit.me.get(here, thisDevice)?.sources?.includes("late.waiting"), false);
+  readable = true;
+  rows.push({
+    entry: "answer/late:1", round: "1", kind: "answer", item: "file:k7m2q9xd4p" as Key, title: "The harbour fees", line: null,
+    where: "Harbour guide", since: new Date(world.now + 1_000).toISOString(), due: null,
+    from: { person: device.person, agent: "alphaino" }, revision: null, private: false,
+  });
+  await world.run(world.now + 5_000);
+  await world.finish(device.orbit.me.call(ring, { at: new Date(world.now).toISOString() }));
+  assert.equal(sent.length, 1);
   await device.close();
 });
