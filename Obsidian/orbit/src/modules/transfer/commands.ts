@@ -76,12 +76,11 @@ export interface ExportedShortcut {
 
 export interface ExportedShortcutTranslation {
   readonly translated: ReadonlyArray<ExportedShortcut & { readonly from?: string }>;
-  readonly untranslatable: ReadonlyArray<{ readonly entry: ExportedShortcut; readonly fate: "menu" | "place" | "gone" | "unknown"; readonly says: Name }>;
+  readonly untranslatable: ReadonlyArray<{ readonly entry: ExportedShortcut; readonly fate: "menu" | "place" | "gone" | "unknown" | "unavailable"; readonly targetId?: string; readonly says: Name }>;
   readonly externalUnchanged: readonly ExportedShortcut[];
 }
 
-
-export function translateExportedShortcuts(entries: readonly ExportedShortcut[]): ExportedShortcutTranslation {
+export function translateExportedShortcuts(entries: readonly ExportedShortcut[], available?: ReadonlySet<string>): ExportedShortcutTranslation {
   const translated: (ExportedShortcut & { from: string })[] = [], externalUnchanged: ExportedShortcut[] = [];
   const untranslatable: Array<ExportedShortcutTranslation["untranslatable"][number]> = [];
   for (const entry of entries) {
@@ -90,8 +89,21 @@ export function translateExportedShortcuts(entries: readonly ExportedShortcut[])
       continue;
     }
     const mapping = LEGACY_COMMAND_MAP.get(entry.id);
-    if (mapping?.newFullId && mapping.fate === "mapped") translated.push({ ...entry, id: mapping.newFullId, from: entry.id });
-    else untranslatable.push({
+    if (mapping?.newFullId && mapping.fate === "mapped") {
+      if (available && !available.has(mapping.newFullId)) {
+        untranslatable.push({
+          entry,
+          fate: "unavailable",
+          targetId: mapping.newFullId,
+          says: {
+            zh: "此版本尚未提供对应命令，待该命令可用时会自动迁入。",
+            en: "This build does not have this command yet; it will be carried over when available.",
+          },
+        });
+      } else {
+        translated.push({ ...entry, id: mapping.newFullId, from: entry.id });
+      }
+    } else untranslatable.push({
       entry, fate: mapping && mapping.fate !== "mapped" ? mapping.fate : "unknown",
       says: mapping?.says ?? { zh: "没有对应的新命令。", en: "No matching command." },
     });
@@ -99,9 +111,9 @@ export function translateExportedShortcuts(entries: readonly ExportedShortcut[])
   return { translated, untranslatable, externalUnchanged };
 }
 
-export function translateHotkeys(source: HotkeysMap) {
+export function translateHotkeys(source: HotkeysMap, available?: ReadonlySet<string>) {
   const entries = Object.entries(source).map(([id, hotkeys]) => ({ id, hotkeys }));
-  const { translated, untranslatable, externalUnchanged } = translateExportedShortcuts(entries);
+  const { translated, untranslatable, externalUnchanged } = translateExportedShortcuts(entries, available);
   const others = externalUnchanged.filter(item => !item.id.startsWith("orbit:"));
   const record: Record<string, readonly HotkeySpec[]> = {}, conflicts: HotkeyConflict[] = [];
   for (const [targetId, items] of Object.entries(Object.groupBy(translated, item => item.id))) {
@@ -145,14 +157,6 @@ export function translateHotkeys(source: HotkeysMap) {
   }
   return {
     next, record, conflicts, preservedOtherCount: others.length,
-    untranslatable: untranslatable.map(({ entry, fate, says }) => ({ oldFullId: entry.id, hotkeys: entry.hotkeys!, fate, says })),
+    untranslatable: untranslatable.map(({ entry, fate, targetId, says }) => ({ oldFullId: entry.id, hotkeys: entry.hotkeys!, fate, ...(targetId ? { targetId } : {}), says })),
   };
-}
-
-export function restoreHotkeys(current: HotkeysMap, added: HotkeysMap) {
-  const next = { ...current };
-  for (const [key, value] of Object.entries(added)) {
-    if (key.startsWith("orbit:") && JSON.stringify(next[key]) === JSON.stringify(value)) delete next[key];
-  }
-  return { next };
 }

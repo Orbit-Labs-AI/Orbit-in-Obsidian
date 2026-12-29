@@ -1,5 +1,5 @@
 import { checkExportPaths } from "../../../shared/export-name.ts";
-import { crc32 } from "../crc32.ts";
+import { crc32 } from "../../../shared/crc32.ts";
 import type { BundleWatch, MarkdownBundle } from "./parts.ts";
 
 const encoder = new TextEncoder();

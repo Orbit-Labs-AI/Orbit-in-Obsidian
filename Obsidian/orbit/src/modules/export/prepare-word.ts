@@ -6,7 +6,7 @@ import type { StillPaperSize } from "../../shared/still-theme.ts";
 import { detectImageKind, readImageDimensions } from "./image-size.ts";
 import { describeOmission, fromNote, type ExportOmission, type ExportOmissionKind, type NoteExportWays } from "./note.ts";
 import { walkStill } from "./still-walk.ts";
-import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "./word/index.ts";
+import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "../../shared/word-export.ts";
 
 /** What a look at the document makes only once its place is on the sheet, by the data that stands there until then. */
 export type Drawings = ReadonlyMap<StillImageData, () => Promise<Still>>;
@@ -220,16 +220,13 @@ export function describeWarnings(warnings: readonly WordExportWarning[]): readon
   });
 }
 
-export async function renderStillToWordBytes(doc: StillDocument, availableFonts?: ReadonlySet<string>, paperSize?: StillPaperSize): Promise<WordExportResult> {
-  const { exportWord, mergeTheme, themeForLanguage } = await import("./word/index.ts");
-  const base = themeForLanguage(doc.meta.language);
-  const theme = mergeTheme(base, {
-    ...(paperSize ? { paper: { size: paperSize } } : {}),
-    cover: { enabled: false },
-    contents: { enabled: false },
-    headerFooter: {
-      differentFirstPage: false,
-    },
-  });
-  return exportWord(doc, { theme, ...(availableFonts && { availableFonts }) });
+export async function renderStillToWordBytes(
+  doc: StillDocument,
+  availableFonts?: ReadonlySet<string>,
+  paperSize?: StillPaperSize,
+  renderWord?: WordHostAdapter["renderWord"],
+  signal?: AbortSignal,
+): Promise<WordExportResult> {
+  if (!renderWord) throw new Error("Word export renderer is not available.");
+  return renderWord(doc, availableFonts, paperSize, signal);
 }

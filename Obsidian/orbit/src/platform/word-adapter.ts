@@ -1,8 +1,12 @@
 import { Component, MarkdownRenderer, Platform, TFile, type App, type Plugin } from "obsidian";
 
 import { titleIn } from "../shared/diagram/svg.ts";
+import type { StillDocument } from "../shared/still.ts";
+import type { StillPaperSize } from "../shared/still-theme.ts";
+import type { WordExportResult } from "../shared/word-export.ts";
 import { saveVaultExport } from "./export-files.ts";
 import { svgElementToPngBytes } from "./services/image-copy.ts";
+import { startWorker } from "./worker.ts";
 
 export interface DrawnPicture {
   readonly png: Uint8Array;
@@ -22,6 +26,12 @@ export interface WordHostAdapter {
   pictureToPng?(bytes: Uint8Array, type: string): Promise<DrawnPicture | null>;
   /** A block of a note as the picture that stands in the note, on white paper; null where the note shows none. */
   drawDiagram?(language: string, source: string, sourcePath: string): Promise<DrawnDiagram | null>;
+  renderWord?(
+    doc: StillDocument,
+    availableFonts?: ReadonlySet<string>,
+    paperSize?: StillPaperSize,
+    signal?: AbortSignal,
+  ): Promise<WordExportResult>;
   saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string>;
 }
 
@@ -109,6 +119,57 @@ async function drawDiagramInObsidian(app: App, language: string, source: string,
   }
 }
 
+let nextWordJob = 0;
+
+function renderWordInWorker(
+  doc: StillDocument,
+  availableFonts?: ReadonlySet<string>,
+  paperSize?: StillPaperSize,
+  signal?: AbortSignal,
+): Promise<WordExportResult> {
+  if (signal?.aborted) return Promise.reject(new Error("Word export cancelled."));
+  const worker = startWorker("word");
+  const id = ++nextWordJob;
+  return new Promise<WordExportResult>((resolve, reject) => {
+    const stop = () => {
+      signal?.removeEventListener("abort", onAbort);
+      worker.removeEventListener("message", onMessage);
+      worker.removeEventListener("error", onError);
+      worker.removeEventListener("messageerror", onMessageError);
+      worker.terminate();
+    };
+    const onAbort = () => {
+      stop();
+      reject(new Error("Word export cancelled."));
+    };
+    const onError = (event: ErrorEvent) => {
+      stop();
+      reject(new Error(event.message || "Word export worker failed."));
+    };
+    const onMessageError = () => {
+      stop();
+      reject(new Error("Word export worker returned an unreadable message."));
+    };
+    const onMessage = (event: MessageEvent<{ readonly id: number; readonly ok: boolean; readonly result?: WordExportResult; readonly message?: string }>) => {
+      const payload = event.data;
+      if (!payload || payload.id !== id) return;
+      stop();
+      if (payload.ok && payload.result) resolve(payload.result);
+      else reject(new Error(payload.message || "Word export failed."));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    worker.addEventListener("message", onMessage);
+    worker.addEventListener("error", onError);
+    worker.addEventListener("messageerror", onMessageError);
+    worker.postMessage({
+      id,
+      doc,
+      ...(availableFonts ? { availableFonts: [...availableFonts] } : {}),
+      ...(paperSize ? { paperSize } : {}),
+    });
+  });
+}
+
 export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
   const app = plugin.app;
   const appInternals = app as unknown as AppInternals;
@@ -129,6 +190,8 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
     pictureToPng: rasterPictureToPng,
 
     drawDiagram: (language, source, sourcePath) => drawDiagramInObsidian(app, language, source, sourcePath),
+
+    renderWord: (doc, availableFonts, paperSize, signal) => renderWordInWorker(doc, availableFonts, paperSize, signal),
 
     async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string> {
       return saveVaultExport(app.vault, defaultName, "docx", bytes, folderPath);

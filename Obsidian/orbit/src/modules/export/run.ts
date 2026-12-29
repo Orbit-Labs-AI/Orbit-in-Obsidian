@@ -8,8 +8,7 @@ import type { ExportOmission, ExportOmissionKind } from "./note/omissions.ts";
 import { parsePageRange } from "./pdf/layout.ts";
 import type { ExportPdfModule } from "./pdf/module.ts";
 import { inspectNotesForWord, mergeOmissions, renderStillToWordBytes } from "./prepare-word.ts";
-import type { WordExportWarning } from "./word/index.ts";
-import { defaultPaperForLanguage } from "./word/themes.ts";
+import { defaultPaperForLanguage, type WordExportWarning } from "../../shared/word-export.ts";
 
 export { describeWarnings, inspectNotesForWord, type Drawings, type WordInspectionResult } from "./prepare-word.ts";
 
@@ -316,7 +315,13 @@ export async function runExportOperation(
     }
     checkAborted(signal, zh);
     progress("render");
-    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts, defaultPaperForLanguage(adapter.paperLocale()));
+    const exported = await renderStillToWordBytes(
+      inspected.doc,
+      deps.fonts,
+      defaultPaperForLanguage(adapter.paperLocale()),
+      wordAdapter.renderWord,
+      signal,
+    );
     checkAborted(signal, zh);
     if (separate) progress("write");
     else progress("write", notes.length, notes.at(-1)!.path);

@@ -1,6 +1,15 @@
 import type { BorrowedReport } from "../borrowed.ts";
 import type { Printing } from "../../contracts/services.ts";
 import { createMobilePrinting, probeMobilePdf, type MobilePdfPort } from "../mobile-pdf.ts";
+import { Refusal } from "../../kernel/index.ts";
+
+export function requirePdf(data: Uint8Array): Uint8Array {
+  const read = new TextDecoder();
+  if (!/^%PDF-\d\.\d/.test(read.decode(data.subarray(0, 8))) || !/%%EOF\s*$/.test(read.decode(data.subarray(-1024)))) {
+    throw new Refusal("failed", { en: "The printer did not return a complete PDF.", zh: "打印服务没有返回完整的 PDF 文件。" });
+  }
+  return data;
+}
 
 export interface PrintingController {
   readonly service: Printing;

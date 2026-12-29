@@ -13,7 +13,7 @@ import { parsePageRange } from "./pdf/layout.ts";
 import { PdfPreview, type PdfPreviewInfo } from "./pdf/preview.ts";
 import { settingsKey } from "./pdf/settings.ts";
 import { describeWarnings, type WordInspectionResult } from "./run.ts";
-import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "./word/themes.ts";
+import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "../../shared/word-themes.ts";
 
 export type Format = "pdf" | "docx" | "md";
 type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo; readonly native?: NativePdfRequest };

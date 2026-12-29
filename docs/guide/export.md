@@ -12,7 +12,7 @@ On a computer, open the note and run **Export this note**, **Export this note to
 
 For Markdown, choose **For whom** (**GitHub and the like** or **Any other editor, or a mail**), whether to save as a **Folder** or a **ZIP archive**, and which **Properties** to keep (none by default). Switch between **Preview** and **Source** above the text, and review **Going along** and **Stays in the vault** beside it. If words from embedded notes are included, a banner above the preview names them with **Leave them out**.
 
-On a phone or tablet, open **Export…** in the note menu or run **Export this note to Word** or **Export this note to Markdown** from the command palette. Word files and Markdown archives save here; PDF export needs the print window on a computer.
+On a phone or tablet, open **Export…** in the note menu or run **Export this note to Word** or **Export this note to Markdown** from the command palette. You can save Word files and Markdown archives. On Obsidian 1.16 or later, if the device supports native printing, choose **PDF** to export one note at a time. For several notes in one PDF, use a computer.
 
 ## Set the page
 
