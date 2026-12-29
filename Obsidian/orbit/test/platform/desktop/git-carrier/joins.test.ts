@@ -38,6 +38,30 @@ test("if recording fails after a landing, the old common version and both sides 
   assert.equal(reopened.carrier.place(path)?.at, "elsewhere");
 });
 
+test("a transient join hold retries, but a recorded clash waits for changed versions", { tags: ["sync.conflict-records"] }, async t => {
+  const space = await shared(t);
+  let attempts = 0;
+  const a = await space.add("A", { async join() {
+    attempts++;
+    return [{ path, hold: "clash", ...(attempts === 1 && { retry: true as const }) }];
+  } });
+  const b = await space.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await a.write(path, "mine");
+  await b.write(path, "theirs");
+  await b.now();
+  await a.now();
+  await a.now();
+  await a.now();
+  assert.equal(attempts, 2);
+  assert.equal(a.carrier.place(path)?.why, "clash");
+  await b.write(path, "theirs again");
+  await b.now();
+  await a.now();
+  assert.equal(attempts, 3);
+  assert.equal(await a.read(path), "mine");
+});
+
 for (const deleted of ["here", "there"]) {
   test("editing a note deleted " + deleted + " goes through both policies and the join, never one-sided delivery", { tags: ["sync.conflict-records", "sync.merge-text"] }, async t => {
     const space = await shared(t), events: string[] = [];

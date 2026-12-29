@@ -1,7 +1,6 @@
 @layer orbit.parts {
   .orbit-table {
     --orbit-row: var(--orbit-control);
-    position: relative;
   }
 
   @media (hover: hover) {
@@ -25,18 +24,15 @@
     min-inline-size: 100%;
   }
 
-  .orbit-table-head {
+  .orbit-table-head,
+  .orbit-table-name[data-first] {
     position: sticky;
-    inset-block-start: 0;
     z-index: 3;
     background: linear-gradient(var(--orbit-line), var(--orbit-line)) var(--orbit-gutter) 100% / 100% 1px no-repeat, var(--orbit-ground);
-    color: var(--orbit-soft);
   }
 
   .orbit-table-name {
     position: relative;
-    display: flex;
-    align-items: center;
     gap: 4px;
     min-block-size: var(--orbit-row);
     padding-inline: 8px;
@@ -45,20 +41,9 @@
     -webkit-user-select: none;
   }
 
-  .orbit-table-name[data-end] {
-    justify-content: flex-end;
-  }
-
   .orbit-table-name[data-first] {
-    position: sticky;
     inset-inline-start: 0;
-    z-index: 3;
     padding-inline-start: calc(var(--orbit-gutter) + var(--orbit-pick));
-    background: linear-gradient(var(--orbit-line), var(--orbit-line)) var(--orbit-gutter) 100% / 100% 1px no-repeat, var(--orbit-ground);
-  }
-
-  .orbit-table-name > .orbit-table-words {
-    font-size: var(--orbit-side);
   }
 
   .orbit-table-words > .orbit-icon {
@@ -69,13 +54,7 @@
     vertical-align: -2px;
   }
 
-  .orbit-table-name[aria-sort] {
-    font-weight: 600;
-  }
-
   .orbit-table-edge {
-    position: absolute;
-    inset-block: 0;
     inset-inline-end: 0;
     z-index: 2;
     inline-size: 12px;
@@ -85,9 +64,7 @@
 
   .orbit-table-edge::after {
     content: "";
-    position: absolute;
     inset-block: 25%;
-    inset-inline-end: 0;
     inline-size: 1px;
     background: var(--orbit-line);
   }
@@ -105,12 +82,9 @@
   }
 
   .orbit-table-place {
-    position: absolute;
-    inset-block: 0;
     z-index: 2;
     inline-size: 2px;
     margin-inline-start: -1px;
-    background: var(--orbit-here);
   }
 
   .orbit-table-line {
@@ -132,29 +106,15 @@
     block-size: var(--orbit-control);
   }
 
-  .orbit-table-line:hover {
-    --orbit-bed: var(--orbit-near);
-  }
-
-  .orbit-table-line[data-chosen] {
-    --orbit-bed: var(--orbit-chosen);
-  }
-
   .orbit-table[data-opens] .orbit-table-line,
   .orbit-table-line:is([data-kind="group"], [data-kind="rest"]) {
     cursor: pointer;
-  }
-
-  .orbit-table-line[data-away] {
-    position: absolute;
   }
 
   .orbit-table-title {
     position: sticky;
     inset-inline-start: 0;
     z-index: 1;
-    display: flex;
-    align-items: center;
     block-size: 100%;
     padding-inline: calc(var(--orbit-gutter) + var(--orbit-from) + var(--orbit-sign)) 8px;
     background:
@@ -182,21 +142,6 @@
   .orbit-table-cell {
     padding-inline: 8px;
     padding-block: 5px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
-
-  /* The ground of a word that can be changed hangs over the edge of its column and takes no room there. */
-  .orbit-table-cell .orbit-editable-word {
-    --orbit-air: 0px;
-  }
-
-  .orbit-table-cell .orbit-editable-word:not([data-state="locked"]):is(:hover, [aria-expanded="true"]) {
-    box-shadow: -4px 0 var(--orbit-touched), 4px 0 var(--orbit-touched);
-  }
-
-  .orbit-table-line:is([data-done], [data-kind="rest"]) {
-    color: var(--orbit-soft);
   }
 
   .orbit-table-counts,
@@ -211,18 +156,6 @@
   .orbit-table-belongs {
     flex: 0 0 auto;
     max-inline-size: 45%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .orbit-table-cell .orbit-state-mark[data-state="waiting"] {
-    color: var(--orbit-soft);
-  }
-
-  /* A table shows its values. What is empty and what one can do show themselves in the line one points at. */
-  .orbit-table-line:not(:hover, :focus-within, [data-chosen]) .orbit-editable-word[data-missing] {
-    color: transparent;
   }
 
   @media (hover: hover) {
@@ -244,8 +177,6 @@
   }
 
   .orbit-table-more {
-    position: absolute;
-    inset-block: 0;
     inset-inline-end: 0;
     z-index: 4;
     inline-size: 20px;
@@ -262,7 +193,6 @@
 
   .orbit-table-empty {
     padding: 16px 0 16px var(--orbit-gutter);
-    color: var(--orbit-soft);
   }
 
   @media (hover: none) {
