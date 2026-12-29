@@ -36,6 +36,7 @@ export interface RosterTerm {
 }
 
 export interface ResolvedRoster {
+  readonly administrator: string | null;
   readonly verified: boolean | null;
   readonly maintainers: readonly string[];
   readonly logins: Readonly<Record<string, string>>;
@@ -48,12 +49,14 @@ export interface ResolvedRoster {
 }
 
 export interface HandoverInput {
+  readonly successor?: string | undefined;
   readonly add?: readonly string[] | undefined;
   readonly remove?: readonly string[] | undefined;
   readonly confirmDiverged?: boolean | undefined;
 }
 
 export interface HandoverPlan {
+  readonly administrator: string;
   readonly members: readonly string[];
   readonly written: readonly string[];
   readonly diverged: false;
@@ -126,6 +129,7 @@ export function resolveRoster(
     if (fatalOpen) {
       return {
         verified: null,
+        administrator: null,
         maintainers: [],
         logins: {},
         terms: [],
@@ -178,8 +182,11 @@ export function resolveRoster(
     }
 
     if (effective.length > 0) {
+      const disputedAdmin = record.$.open.some(item => item.is === "other-value" && item.field === "administrator");
+      const candidate = record.administrator ?? (!diverged && effective.length === 1 ? effective[0] : undefined);
       return {
         verified: true,
+        administrator: !disputedAdmin && candidate && effective.includes(candidate) ? candidate : null,
         maintainers: effective,
         logins,
         terms,
@@ -194,6 +201,7 @@ export function resolveRoster(
   if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length > 0) {
     return {
       verified: true,
+      administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
       maintainers: uniqueSorted(gitSnapshot.maintainers),
       logins: {},
       terms: [],
@@ -206,6 +214,7 @@ export function resolveRoster(
 
   return {
     verified: null,
+    administrator: null,
     maintainers: [],
     logins: {},
     terms: [],
@@ -217,10 +226,6 @@ export function resolveRoster(
   };
 }
 
-/**
- * Isolated maintainer handover authority policy (see library/talk/design/identity/team.md #1).
- * Changing between equal co-maintainers and a single steward touches only this function.
- */
 export function applyHandover(
   current: ResolvedRoster,
   input: HandoverInput,
@@ -231,13 +236,7 @@ export function applyHandover(
     throw new Refusal("unverified", handOverMaintainers.refuses.unverified);
   }
   const actor = normalizePerson(actorPerson);
-  const resolvedActor = current.logins[normalizeLogin(actor)] ?? actor;
-  if (!current.maintainers.includes(actor) && !current.maintainers.includes(resolvedActor)) {
-    throw new Refusal("denied", {
-      zh: "只有已验证的团队维护者才能转交或更新维护者名单。",
-      en: "Only a verified team maintainer can hand over or update the maintainer list.",
-    });
-  }
+  if (current.administrator !== actor) throw new Refusal("denied", handOverMaintainers.refuses.denied);
 
   const next = new Set(current.maintainers);
   for (const raw of input.add ?? []) {
@@ -266,17 +265,22 @@ export function applyHandover(
     });
   }
 
-  return { members: sorted, written: sorted, diverged: false };
+  const administrator = input.successor === undefined
+    ? next.has(actor) ? actor : sorted.length === 1 ? sorted[0] : undefined
+    : normalizePerson(input.successor);
+  if (!administrator || !next.has(administrator)) throw new Refusal("successor", handOverMaintainers.refuses.successor);
+  return { administrator, members: sorted, written: sorted, diverged: false };
 }
 
 export interface MaintainerRecordActor {
+  readonly agent?: unknown;
   readonly person: string;
   readonly maintains: boolean;
   readonly solo: boolean;
 }
 
 export type MaintainerRecordChange =
-  | { readonly is: "create"; readonly key: Key<"roster">; readonly set: Partial<Pick<MaintainerRoster, "members" | "written" | "terms" | "logins" | "genesis" | "source">> }
+  | { readonly is: "create"; readonly key: Key<"roster">; readonly set: Partial<Pick<MaintainerRoster, "administrator" | "members" | "written" | "terms" | "logins" | "genesis" | "source">> }
   | { readonly is: "delete" | "restore"; readonly key: Key<"roster">; readonly before: MaintainerRoster }
   | { readonly is: "change"; readonly key: Key<"roster">; readonly field: string; readonly old: unknown; readonly new: unknown; readonly before: MaintainerRoster };
 
@@ -287,18 +291,16 @@ export function checkTeamRule(_change: unknown, by: MaintainerRecordActor): May 
   };
 }
 
-const ONLY_MAINTAINERS: Words = {
-  zh: "只有维护者可以修改团队维护者名单。",
-  en: "Only a verified maintainer can change the team maintainer list.",
-};
-
 /**
  * Structural match for access.record-rules (MayChange<typeof maintainerRoster>).
  * Enforces that undo, conflict choice and synced edits follow the same maintainer and non-empty rules (#4301).
  */
-export function checkMaintainerRecord(change: MaintainerRecordChange, by: MaintainerRecordActor): May {
+export function checkMaintainerRecord(change: MaintainerRecordChange, by: MaintainerRecordActor, foundingAdmin?: string | null): May {
   if (by.solo) return { yes: true };
-  if (!by.maintains) return { yes: false, code: "maintainers", says: ONLY_MAINTAINERS };
+  const administrator = change.is === "create" ? foundingAdmin : resolveRoster(change.before).administrator;
+  if (by.agent || !by.maintains || by.person !== administrator || change.key !== TEAM_ROSTER_KEY) {
+    return { yes: false, code: "maintainers", says: handOverMaintainers.refuses.denied };
+  }
   if (change.is === "delete") {
     return {
       yes: false,
