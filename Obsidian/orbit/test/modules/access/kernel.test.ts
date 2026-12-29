@@ -305,24 +305,28 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "config.device-settings", "config.start", "detail.blanks", "docmodel.intents",
-    "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection", "guard.signer-pin",
-    "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
-    "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
-    "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "logs.incidents", "logs.runs",
-    "mention.note-calls", "mention.put-away", "mention.sendings", "message.drafts", "message.messages", "model.choices", "model.consents", "model.exchanges", "model.payers",
-    "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
+    "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.requests", "alphaino.chats",
+    "alphaino.nexts", "alphaino.readings", "alphaino.turns", "anchor.passages", "anchor.seen", "auth.accounts",
+    "board.looks", "board.own-views", "board.views", "component.device", "config.appearance-state",
+    "config.device-settings", "config.obsidian-shared", "config.start", "delivery.choices", "delivery.evidence",
+    "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files",
+    "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection",
+    "forge.publications", "git.receipts", "graph.places", "guard.private-moves", "guard.signer-pin",
+    "history.looks", "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
+    "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
+    "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves",
+    "lifecycle.outcomes", "logs.incidents", "logs.runs", "mention.note-calls", "mention.put-away",
+    "mention.sendings", "message.drafts", "message.messages", "model.choices", "model.consents", "model.exchanges",
+    "model.payers", "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews",
+    "review.texts", "sync.conflict-receipts", "transfer.devices", "transfer.personal-devices", "ui.looks",
   ]);
 });
 
 test("every operation that can write files names its targets or explains where their rights are checked", () => {
-  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).filter(g => g.to === touches).map(g => g.id)));
+  const said = new Set(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(g => g.to === touches && "data" in g ? [(g.data as NonNullable<typeof touches.data>).of.id] : [])));
   const reads = "reads the text of a note and writes only records";
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
-    "forge.publish-note": "reads a note and publishes the approved plan without changing local files",
     "review.hand-in": "submits notes through review.submit and only writes review and message records",
     "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",
     "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,

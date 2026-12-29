@@ -19,7 +19,7 @@ type Proof = Readonly<Record<string, { readonly from?: string; readonly until?: 
 const guardOf = (proof: Proof): Module => {
   const of = contract({ id: "keepers", points: [maintainers], gives: [give(maintainers, { id: "keepers.maintainers", feature: maintainers.feature, data: {} })] });
   const maintained = ({ by, at = "" }: Stamp) => { const one = by && proof[by.person]; return one === undefined ? null : one ? (!one.from || at >= one.from) && (!one.until || at < one.until) : false; };
-  const code: Maintainers = { maintains: () => { throw new Error("only the role of the kernel says who may"); }, maintained, people: () => ["alice"], watch: () => () => {} };
+  const code: Maintainers = { administrator: () => "alice", maintains: () => { throw new Error("only the role of the kernel says who may"); }, maintained, people: () => ["alice"], watch: () => () => {} };
   return { of, load: async () => ({ default: implement(of, () => ({ gives: { "keepers.maintainers": code } })) }) };
 };
 async function press(people: readonly string[], { proof, roles = ["alice"], withTasks }: { proof?: Proof; roles?: readonly string[]; withTasks?: boolean } = {}) {

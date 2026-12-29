@@ -3,6 +3,7 @@ import {
   type ConflictFiles, type ConflictKey, type ConflictLedger, type ConflictVersion,
 } from "../../../contracts/conflict.ts";
 import type { ManagedNotes } from "../../../contracts/docmodel.ts";
+import { accessReads, type AccessReads } from "../../../contracts/access.ts";
 import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { digest, Refusal, same, type Context, type Eye, type Key, type Of, type Reach, type Values } from "../../../kernel/index.ts";
 import { minimalChange } from "../../../shared/markdown/tree.ts";
@@ -24,7 +25,8 @@ const shared = (key: ConflictKey): key is Key<"conflict"> => key.startsWith("con
 
 export function choices(context: Context, ledger: ConflictLedger, files: ConflictFiles | undefined) {
   const choosing = new Set<ConflictKey>();
-  let guard: Guard | undefined, notes: ManagedNotes | undefined;
+  let guard: Guard | undefined, notes: ManagedNotes | undefined, access: AccessReads | undefined;
+  context.defer(context.items(accessReads, items => { access = items.find(item => item.module === "access")?.code; }));
   context.defer(context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; }));
 
   async function inspect(found: Found, eye: Eye) {
@@ -37,6 +39,8 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
       context.signal.throwIfAborted();
       if (guard !== rule || rule.generation !== generation) throw stale();
       found.check?.();
+      const verdict = access?.may({ does: "edit", path }, eye.by);
+      if (verdict && !verdict.yes) throw new Refusal("denied", verdict.says);
     };
     const inspectFile = async (name: string) => {
       check();
@@ -83,7 +87,7 @@ export function choices(context: Context, ledger: ConflictLedger, files: Conflic
       const { current, allowed, review, reason } = await compare(found, eye);
       return { entry, issue, picks, current, allowed, review: allowed.length ? review : null, reason };
     } catch (error) {
-      if (!(error instanceof Refusal) || !["busy", "waiting", "stale"].includes(error.code)) throw error;
+      if (!(error instanceof Refusal) || !["busy", "waiting", "stale", "denied"].includes(error.code)) throw error;
       return { ...paused, reason: error.says };
     }
   }
