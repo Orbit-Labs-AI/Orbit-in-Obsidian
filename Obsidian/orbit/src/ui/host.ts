@@ -82,8 +82,8 @@ export interface Notes {
   caret?(path: string): number | null;
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
-  /** Opens the note, or brings it forward, and shows this place selected. */
-  show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean): Promise<void>;
+  /** Opens the note, or brings it forward, and shows this place selected. `quiet`: the keyboard stays where it is. */
+  show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean, quiet?: boolean): Promise<void>;
 }
 
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
@@ -133,6 +133,6 @@ export interface Screens {
   noteMargin?(setup: (margin: NoteMargin) => MarginOwner): End;
 }
 declare module "../kernel/declare.ts" {
-  interface Screen { readonly host?: Host }
+  interface Screen { readonly host?: Host; readonly places?: NonNullable<Ground["places"]> }
 }
 export const screens = service<Screens>("ui.host", { zh: "这里没有可以打开弹窗的窗口。", en: "There is no window here in which a dialog could open." });

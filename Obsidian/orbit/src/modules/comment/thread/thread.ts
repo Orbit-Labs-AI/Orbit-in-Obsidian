@@ -4,7 +4,7 @@ import {
 } from "../../../contracts/comment.ts";
 import type { Key, Stamp } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
+  ActionRow, AlertBar, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
   type Child, type Line, type Live, type Words,
 } from "../../../ui/index.ts";
 import { checkDeleteThreadRight, standingOf } from "../rules.ts";
@@ -35,18 +35,10 @@ export interface ThreadDrawer {
   clear(): void;
 }
 
-function factLine(count: number, writable: boolean, resolved: boolean, isPrivate: boolean, keeping: typeof words | typeof onDevice): Child {
-  if (writable && resolved) {
-    return sentence(isPrivate ? keeping.isResolvedPrivate : words.isResolved, {}, "side");
-  }
-  if (writable && isPrivate) {
-    return count === 1
-      ? sentence(keeping.factOnePrivate, {}, "side")
-      : sentence(keeping.factManyPrivate, { n: asWritten(String(count)) }, "side");
-  }
-  return count === 1
-    ? sentence(words.factOne, {}, "side")
-    : sentence(words.factMany, { n: asWritten(String(count)) }, "side");
+/** What changes how one writes here, or else that it is about the whole note. How many comments there are, one sees. */
+function standingLine(resolved: boolean, isPrivate: boolean, whole: boolean, keeping: typeof words | typeof onDevice): Child {
+  const says = resolved ? isPrivate ? keeping.isResolvedPrivate : words.isResolved : isPrivate ? keeping.privateHere : whole ? words.wholeNote : null;
+  return says && sentence(says, {}, "side");
 }
 
 export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
@@ -56,6 +48,8 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
 
   let active: { readonly id: ThreadKey; readonly row: ReturnType<typeof state<Thread>>; readonly entries: ThreadEntries } | null = null;
   const clear = () => { active?.entries.end(); active = null; };
+  /** What the button of the box says. While somebody writes in it nothing is changed there, or his place in the words would be lost. */
+  let reopens = false, boxOf: ThreadKey | null = null;
   life.own(clear);
 
   const sessionFor = (row: Thread) => {
@@ -86,7 +80,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
   const drawBack = (): Child => {
     const label = backLabel();
     return label && onBack
-      ? h(UnfoldingAction, { key: "back", icon: "arrow-left", words: "shown", label, onPress: onBack })
+      ? h(UnfoldingAction, { key: "back", icon: "messages-square", words: "shown", toward: "start", label, onPress: onBack })
       : null;
   };
 
@@ -124,8 +118,10 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     const deleter = deletedStamp ? whoOf(deletedStamp) : null;
     const canDeleteThread = canWrite(row, "visibility") && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
 
-    const pointed = passages.forThread(row, canPoint);
-    const several = pointed.length > 1;
+    if (boxOf !== thread || !env.typing.value) { boxOf = thread; reopens = resolved; }
+    const found = passages.forThread(row, canPoint), several = found.length > 1, [only] = found;
+    /** One passage that stands where it stood needs no second press beside it: choosing again is in More. */
+    const again = !several && only && !only.lost ? only.onChoose : undefined, pointed = again ? [{ ...only!, onChoose: undefined }] : found;
     const changeStanding = writable && standing !== "resolved-unseen" ? {
       icon: resolved ? "rotate-ccw" : "check",
       label: resolved ? words.reopen : words.resolve,
@@ -141,6 +137,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
         onPress: () => env.away(() => choose({ on: row.on, thread })),
       });
     }
+    if (again) moreLines.push({ id: "choose-again", icon: "text-select", label: words.choose, onPress: again });
     if (canDeleteThread) {
       moreLines.push({
         id: "delete-thread",
@@ -172,12 +169,9 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
         : []),
     ];
 
-    const footer: Child = (back || endActions.length > 0)
-      ? h(ActionRow, { key: "about", label: words.doable, ...(endActions.length > 0 ? { end: endActions } : {}) }, back)
-      : undefined;
+    const footer: Child = endActions.length > 0 && h(ActionRow, { key: "about", label: words.doable }, endActions);
 
     return [
-      factLine(visibleComments.length, writable, resolved, Boolean(row.$.private), stay.workspace.kind === "team" ? onDevice : words),
       deleter && h(KeptAfterDelete, {
         key: "deleted-before-reply",
         who: deleter.words,
@@ -212,17 +206,19 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
           restoreComment: commentRow => removal.restore("comment", commentRow),
         }),
         place: thread,
+        says: standingLine(writable && resolved, writable && Boolean(row.$.private), !pointed.length && row.on.startsWith("file:"), stay.workspace.kind === "team" ? onDevice : words),
+        ...(back ? { aside: back } : {}),
         ...(at ? { at } : {}),
         ...(footer ? { footer } : {}),
         ...(readOnly() || !writable
           ? {}
           : {
               composer: {
-                key: `${thread} ${resolved} ${host.language.value}`,
+                key: `${thread} ${reopens} ${host.language.value}`,
                 mount: env.writer(
                   asks => replyIn(stay, thread, asks),
                   words.answer,
-                  resolved ? words.replyReopen : words.reply,
+                  reopens ? words.replyReopen : words.reply,
                   at ? Infinity : NARROW_PX,
                 ),
               },

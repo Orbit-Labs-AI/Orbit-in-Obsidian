@@ -18,9 +18,13 @@ If Orbit can't place a selection inside the note, press **Comment on the whole n
 
 ## Find your comments again
 
-Open the note and run **Comment on the selection or the note** to browse its threads or return to the text they point at.
+Run **Show comments in the sidebar**, or choose it from the menu of a note. The list stands beside the note, follows you from note to note, and is the right drawer on a phone.
 
-Open threads sit under **Open threads**, resolved ones under **Resolved threads**, and deleted ones under **Deleted**. Press a thread to read it; each comment shows its author (**Me** until you set a name in [Settings](settings.md)) and time. Press any passage at the top of a thread to jump back to that spot in the note, or press **All threads on this note** to return to the list. Renaming a note keeps its threads attached.
+Threads that are not resolved stand there in the order of the text, each with its first words, the passage it points at, who wrote last and when, and what was said last. What you haven't sent, and what is resolved or deleted, is folded into the last line, under **Not sent yet**, **Resolved** and **Deleted**. Press a thread to read and answer it there: the note moves to its passage while the keyboard stays in the list. Each comment shows its author (**Me** until you set a name in [Settings](settings.md)) and time. Press any passage at the top of a thread to go to that spot in the note, and **All threads** beside it, or Escape, to return to the list. A thread that you leave open is open again when you come back to its note, with the reply you had begun. Renaming a note keeps its threads attached.
+
+To find a comment, press `/` and type a word from the comments, the passage or the name of the note. **More** also narrows the list to **Resolved**, **Mine**, **With agents** or **Passage not found**. One line below the title says what is in effect, and **Clear the filter** lifts it. **Everywhere** lists the threads of all notes and items below their names, those with the latest comment first; the threads of a deleted note can still be read there. When nothing fits, the list says which choice hides how many threads.
+
+While the sidebar is closed, a mark in the note or a link opens its thread in a window, and **Comment on the selection or the note** shows the same list there.
 
 ## Answer, change and react
 
@@ -30,7 +34,7 @@ Open the thread, type in **Write a reply**, and press **Reply**. If the thread w
 
 ## Resolve, reopen or delete
 
-Leave a thread open while a question is still active. Press **Resolve** once it is settled: the thread moves under **Resolved threads**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log.
+Leave a thread open while a question is still active. Press **Resolve** once it is settled: the thread moves under **Resolved**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log.
 
 - To continue a resolved thread, open it and press **Reopen**, or send a reply. If an unseen reply arrived from another device before you pressed **Resolve**, Orbit keeps the thread open; press **Resolve it anyway** if it is still settled.
 - To delete one comment, open **More actions** on it and press **Delete comment**; replies stay below **Comment deleted**. To delete a whole thread, open **More actions** at the top of the thread, press **Delete thread**, and confirm.
@@ -40,7 +44,7 @@ Leave a thread open while a question is still active. Press **Resolve** once it 
 
 Unsent words stay on this device so you can close the window, switch notes, or restart Obsidian without losing what you started.
 
-Drafts for the whole note and for threads return in the same input box. Passage drafts are listed under **Comments not sent yet**. Nothing appears in a thread until you press **Comment** or **Reply**, and closing an empty passage draft releases the unused selection.
+Drafts for the whole note and for threads return in the same input box. Passage drafts are listed under **Not sent yet**. Nothing appears in a thread until you press **Comment** or **Reply**, and closing an empty passage draft releases the unused selection.
 
 ## When the passage changes
 

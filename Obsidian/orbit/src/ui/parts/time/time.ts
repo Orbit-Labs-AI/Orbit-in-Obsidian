@@ -3,7 +3,7 @@ import { component } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import { minute } from "../../minute.ts";
 import { s } from "../../schema.ts";
-import { ago, due, whole } from "./said.ts";
+import { ago, due, left, whole } from "./said.ts";
 
 export const Time = component({
   id: "time",
@@ -12,7 +12,7 @@ export const Time = component({
   props: {
     /** A day such as 2027-01-09, or a moment with its zone. */
     at: s.text(),
-    as: s.preset(s.choice("ago", "due"), "ago"),
+    as: s.preset(s.choice("ago", "due", "left"), "ago"),
     /** What is finished is no longer overdue. */
     closed: s.preset(s.flag(), false),
   },
@@ -22,6 +22,7 @@ export const Time = component({
   states: {
     ago: ["过去的时间，越近越细", "What has been, the nearer the finer"],
     due: ["还没到的截止日期", "A due date ahead"],
+    left: ["还剩多久，不写日期", "How long is left, without the day"],
     near: ["今天或明天截止", "Due today or tomorrow"],
     overdue: ["已逾期", "Overdue"],
     closed: ["已完成，不再算逾期", "Done, no longer overdue"],
@@ -35,7 +36,7 @@ export const Time = component({
     hint(ui.ground, ui.life, element.current, { text: () => ui.say(whole(ui.props.peek().at)) });
   });
   return ({ at, as, closed }) => {
-    const { text, tone } = as === "due" ? due(at, now.value, closed) : ago(at, now.value);
+    const { text, tone } = as === "due" ? due(at, now.value, closed) : as === "left" ? left(at, now.value) : ago(at, now.value);
     return createElement("time", { ...ui.at(undefined, { tone }), ref: element, dateTime: at }, ui.say(text));
   };
 });

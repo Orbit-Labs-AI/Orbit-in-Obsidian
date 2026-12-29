@@ -10,12 +10,11 @@ import { obsidianHost } from "../obsidian.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
-import { Places, type Place } from "../parts/places/places.ts";
-import { mount } from "../mount.ts";
+import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Win } from "../life.ts";
-import { pair, type Language, type Words } from "../words.ts";
+import { fill, pair, type Language, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
 import { noteTop, openNote } from "./note.ts";
@@ -52,6 +51,7 @@ export class Shell extends Component {
   });
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
+  readonly #waiting = signal(0);
   /** The places that are there for this person; null until the kernel has said it. */
   readonly #places = computed(() => {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running);
@@ -83,7 +83,7 @@ export class Shell extends Component {
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
     this.#margins = new Margins(plugin.app, this.host, this.#sections);
-    this.#around = { host: this.host, looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
+    this.#around = { host: this.host, looks: new Looks(this.host.keep), stage: this.#stage, places: (declared, leaf) => this.#placesFor(declared.what.id, leaf) };
   }
 
   get #views() { return [...this.#declared.values()].filter(({ what }) => what.to === views); }
@@ -191,11 +191,23 @@ export class Shell extends Component {
     });
     stay.items(ways, items => { this.#ways.value = items; });
     stay.rights(() => { this.#turn.value += 1; });
-    stay.modules(all => { this.#turn.value += 1; this.#broken.value = new Set(all.filter(one => one.state === "failed").map(({ of }) => of.id)); });
+    let stop: (() => void) | undefined;
+    stay.modules(all => {
+      this.#turn.value += 1;
+      this.#broken.value = new Set(all.filter(one => one.state === "failed").map(({ of }) => of.id));
+      const inbox = all.some(one => one.of.id === inboxModule.id && one.state !== "off" && one.state !== "failed");
+      if (inbox && !stop) stop = stay.answer(countWaiting, {}, ({ count }) => { this.#waiting.value = count; }, () => { this.#waiting.value = 0; });
+      if (!inbox && stop) {
+        stop();
+        stop = undefined;
+        this.#waiting.value = 0;
+      }
+    });
   }
   /** There is no kernel now; with words, because it could not open. */
   detach(why: Words | null = null) {
     this.#attached?.abort();
+    this.#waiting.value = 0;
     this.#orbit.value = why;
     this.#given.value = null;
     this.#ways.value = [];
@@ -218,28 +230,33 @@ export class Shell extends Component {
     front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
   }, this.pressed, place, declared, seat);
 
-  #place({ what }: Declared, open: (event: Event | undefined) => Promise<unknown>): Place {
-    return { id: what.id, icon: what.icon, name: pair(what.name), onOpen: event => this.#told(open(event)) };
+  #waitingFor(id: string) {
+    const count = this.#waiting.value;
+    return id === inboxView.id && count ? fill(["{count} 条待处理", "{count} waiting"], { count }) : undefined;
   }
-  /** The places above the page in this tab. It stands in the middle only, and only where it leads somewhere else; while the kernel starts, its height is kept. */
-  #line(place: HTMLElement, { what: { id } }: Declared, leaf: WorkspaceLeaf) {
+  #placesFor(id: string, leaf: WorkspaceLeaf) {
     const { app } = this.#plugin;
-    return mount(this.host, place, () => {
+    return computed(() => {
       this.#layout.value;
       const all = this.#places.value;
-      if (isBeside(app, leaf) || (all ? all.every(({ what }) => what.id === id) : this.#orbit.value !== null || placesOf(this.#views).length < 2)) return null;
-      const sides = (all ?? []).filter(isSide);
-      return h(Places, {
-        here: id, more: all ? this.#lines("places") : [], open: new Set(sides.filter(one => besideNow(app, one)).map(({ what }) => what.id)),
-        pages: (all ?? []).filter(one => !isSide(one)).map(one => this.#place(one, event => change(app, leaf, one, event))),
-        beside: sides.map(one => this.#place(one, event => toggle(app, one, event, activeWindow))),
+      if (!all || isBeside(app, leaf)) return [];
+      const more = this.#lines("places");
+      if (!more.length && all.every(({ what }) => what.id === id)) return [];
+      const lines = all.map((one, order): Line => {
+        const { what } = one, side = isSide(one), current = side ? Boolean(besideNow(app, one)) : what.id === id;
+        return {
+          id: `places.${what.id}`, label: pair(what.name), icon: current ? "check" : what.icon, current, note: this.#waitingFor(what.id),
+          section: side ? "change" : "open", order,
+          onPress: ({ event }) => this.#told(side ? toggle(app, one, event, activeWindow) : change(app, leaf, one, event)),
+        };
       });
-    }).end;
+      return [...lines, ...more];
+    });
   }
   /** A new vault shows no ribbon, but this bar: here all places can be reached from everywhere. */
   #entry(item: HTMLElement) {
     const { life } = this.host, open = menu(() => [
-      ...(this.#places.value ?? []).map((one, order): Line => ({ id: `places.${one.what.id}`, icon: one.what.icon, label: pair(one.what.name), section: "open", order, onPress: () => this.open(one.what) })),
+      ...(this.#places.value ?? []).map((one, order): Line => ({ id: `places.${one.what.id}`, icon: one.what.icon, label: pair(one.what.name), note: this.#waitingFor(one.what.id), section: "open", order, onPress: () => this.open(one.what) })),
       ...this.#lines("places"),
     ]);
     const press = (event: Event) => { if (this.#running) open({ at: item, ground: this.here, life, event }); else this.refused(notReady()); };

@@ -15,6 +15,8 @@ import { words } from "../window/words.ts";
 import type { CommentEnv } from "./ground.ts";
 
 export interface PassageSet {
+  /** The note whose places are known, though perhaps none of them was found. */
+  readonly located: Live<Key | null>;
   readonly places: Live<ReadonlyMap<string, NotePassage>>;
   readonly quotes: Live<ReadonlyMap<string, string>>;
   jump(anchor: AnchorKey): () => void;
@@ -37,6 +39,7 @@ export function createPassages(
   const { around, stay, life, host, on } = env;
   const { passages: marks, choose, show: goTo, release, snapshot, versionOf, privacy } = around;
   const places = state<ReadonlyMap<string, NotePassage>>(new Map());
+  const located = state<Key | null>(null);
   const writingAt = state<ReadonlyMap<Evidence, { version: string; span: Evidence["span"]; changed: boolean }>>(new Map());
 
   life.effect(() => {
@@ -48,8 +51,9 @@ export function createPassages(
       void versionOf(note as FileKey).then(version => {
         if (turn === mine) {
           places.value = new Map(found.filter(one => !one.shown.span || one.shown.version === version).map(one => [one.anchor, one]));
+          located.value = note;
         }
-      }, error => host.report(error));
+      }, error => { if (turn === mine) located.value = note; host.report(error); });
     });
     return () => { turn++; stop(); };
   });
@@ -161,5 +165,5 @@ export function createPassages(
     ];
   };
 
-  return { places, quotes, jump, forThread, offer, drawDraft };
+  return { places, located, quotes, jump, forThread, offer, drawDraft };
 }

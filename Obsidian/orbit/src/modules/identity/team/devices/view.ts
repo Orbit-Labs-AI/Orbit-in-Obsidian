@@ -34,7 +34,8 @@ export function comparison({ screen, stay, ground }: Surface<Screen, Stay>, memb
         await stay.call(trustDevice, { key: first.source, seen: [], also: also.map(row => ({ key: row.source, seen: [] })), ...whose && { person: whose } }, { press: screen.pressed(from.event) });
         back();
       };
-      return h(Page, { title: W.compare, says: h(SettingIntro, { text: shown.length ? W.compareWith : W.missing }) }, [
+      return h(Page, { title: W.compare }, [
+        h(SettingIntro, { key: "how", text: shown.length ? W.compareWith : W.missing }),
         ...shown.map(row => {
           const who = row.elsewhere.filter(one => one.state === "lets").map(one => one.device).join(", ");
           return h(Checkbox, { key: row.source, label: deviceLabel(row.name), checked: mark(row.source),
