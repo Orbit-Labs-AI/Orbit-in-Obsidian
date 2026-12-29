@@ -1,5 +1,5 @@
-import { deviceLog, diagnosticFields, diagnosticRow, logLimit, type Diagnostic, type DiagnosticRow } from "../../contracts/system.ts";
-import type { Look, Tx } from "../../kernel/index.ts";
+import { deviceLog, diagnosticFields, diagnosticRow, logLimit, type recent, type Diagnostic, type DiagnosticRow } from "../../contracts/system.ts";
+import type { Look, Of, Tx } from "../../kernel/index.ts";
 
 const monthOf = (row: DiagnosticRow) => new Date(row.at).toISOString().slice(0, 7);
 
@@ -32,7 +32,7 @@ export class DeviceLog {
   record(entry: Diagnostic, at: number) {
     if (!entry || typeof entry !== "object") return false;
     const { step, level, ms, count } = entry;
-    const clean = diagnosticFields.check({ step, level, ms, count });
+    const clean = diagnosticFields.check({ step, level, ms: typeof ms === "number" && ms > 0 ? Math.round(ms) : ms, count });
     if (!clean.ok) return false;
     if (step === "store.aside") {
       if (count === undefined || count === this.#aside || level !== (count ? "warning" : "resolved")) return false;
@@ -45,8 +45,10 @@ export class DeviceLog {
     return true;
   }
 
-  recent({ step, level, limit = logLimit }: Partial<Diagnostic> & { limit?: number } = {}) {
-    return this.#rows.filter(row => (!step || step === row.step) && (!level || level === row.level)).slice(-limit).reverse();
+  recent({ module, step, level, since, limit = logLimit }: Of<typeof recent.input> = {}) {
+    const after = since ? Date.parse(since) : 0;
+    return this.#rows.filter(row => row.at >= after && (!module || row.step.startsWith(module + ".")) &&
+      (!step || step === row.step) && (!level || level === row.level)).slice(-limit).reverse();
   }
 
   stats(look: Look) {

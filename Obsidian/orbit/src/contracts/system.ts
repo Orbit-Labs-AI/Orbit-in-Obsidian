@@ -1,4 +1,4 @@
-import { collection, contract, dialog, give, list, maybe, one, operation, service, settingsPart, shape, signal, statusItems, text, whole, writes, type Of, type Stop } from "../kernel/index.ts";
+import { collection, contract, dialog, give, list, maybe, moment, one, operation, service, settingsPart, shape, signal, statusItems, text, whole, writes, type Of, type Stop } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { clipboard } from "./services.ts";
 
@@ -40,8 +40,12 @@ export const recordHealth = service<{ watch(show: (aside: number) => void): Stop
 export const recent = operation({
   id: "system.recent", feature: query, does: "read", agent: "may",
   name: { zh: "查看本机日志", en: "Read the device log" },
-  what: { zh: "按步骤和类型筛选，最近的记录排在前面。", en: "Filter entries by step and kind, newest first." },
-  input: shape({ step: maybe(step), level: maybe(level), limit: maybe(whole(1, logLimit, { zh: "最多返回几条", en: "How many entries to return" })) }),
+  what: { zh: "按功能、步骤、类型和时间筛选，最近的记录排在前面。", en: "Filter by module, step, kind and time, newest first." },
+  input: shape({
+    module: maybe(one(["card", "diagram", "project", "store", "sync", "system"], { zh: "哪项功能", en: "Reporting module" })),
+    step: maybe(step), level: maybe(level), since: maybe(moment({ zh: "从何时起", en: "At or after this time" })),
+    limit: maybe(whole(1, logLimit, { zh: "最多返回几条", en: "How many entries to return" })),
+  }),
   output: list(diagnosticRow, logLimit), example: { input: { level: "warning" } },
 });
 export const stats = operation({

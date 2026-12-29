@@ -27,11 +27,13 @@ async function start() {
   return { device, world, orbit, report: (entry: Diagnostic) => from.emit(diagnostic, entry), count: () => publish, copied: () => copied };
 }
 
-test("system.diagnostics-log system.diagnostics-query system.card-diagnostics system.diagram-diagnostics system.project-diagnostics: only approved facts reach this device, queries and the report", async () => {
+test("only approved diagnostic facts reach this device, queries and the report", {
+  tags: ["system.diagnostics-log", "system.diagnostics-query", "system.card-diagnostics", "system.diagram-diagnostics", "system.project-diagnostics"],
+}, async () => {
   const { device, world, orbit, report, copied } = await start();
   const marks = { text: "note-MARK", title: "title-MARK", path: "/personal-MARK", address: "address-MARK@invalid.test", name: "name-MARK", token: "token-MARK", body: "remote-MARK" };
   report({ step: "card.fetch", level: "refused", ms: 4, ...marks });
-  report({ step: "diagram.render", level: "slow", ms: 111, ...marks });
+  report({ step: "diagram.render", level: "slow", ms: 110.8, ...marks });
   report({ step: "project.binding", level: "error", ...marks });
   report({ step: "error-MARK", level: "error" } as unknown as Diagnostic);
   report({ step: "card.fetch", level: "error", ms: "token-MARK" } as unknown as Diagnostic);
@@ -39,6 +41,8 @@ test("system.diagnostics-log system.diagnostics-query system.card-diagnostics sy
   const rows = (await world.finish(orbit.me.call(recent, {}))).out;
   deepStrictEqual(rows.map(row => row.step), ["project.binding", "diagram.render", "card.fetch"]);
   deepStrictEqual((await world.finish(orbit.me.call(recent, { level: "slow", limit: 1 }))).out, [rows[1]]);
+  deepStrictEqual((await world.finish(orbit.me.call(recent, { module: "project" }))).out, [rows[0]]);
+  deepStrictEqual((await world.finish(orbit.me.call(recent, { since: new Date(world.now + 1).toISOString() }))).out, []);
   deepStrictEqual((await world.finish(orbit.me.call(stats, {}))).out, { retained: 3, pending: 0, dropped: 0 });
   await rejects(world.finish(orbit.me.call(copyReport, {})), { reason: "person-only" });
   await world.finish(orbit.me.call(copyReport, {}, { press: orbit.press() }));
@@ -54,7 +58,7 @@ test("system.diagnostics-log system.diagnostics-query system.card-diagnostics sy
   await device.close();
 });
 
-test("system.diagnostics-log keeps the newest entries in order, bounds a burst and rolls over the device months", async () => {
+test("the newest entries stay in order through a burst and device month rollover", { tags: ["system.diagnostics-log"] }, async () => {
   const { device, world, orbit, report } = await start();
   for (let ms = 0; ms < logLimit + 4; ms++) report({ step: "card.fetch", level: "info", ms });
   await world.run();
@@ -74,7 +78,7 @@ test("system.diagnostics-log keeps the newest entries in order, bounds a burst a
   await device.close();
 });
 
-test("system.diagnostics-query a failed save remains pending; flush retries, quit drains the last event", async () => {
+test("a failed save remains pending; flush retries, quit drains the last event", { tags: ["system.diagnostics-query"] }, async () => {
   const { device, world, orbit, report } = await start();
   device.local.fails = 1;
   report({ step: "project.request", level: "error" });
@@ -90,7 +94,7 @@ test("system.diagnostics-query a failed save remains pending; flush retries, qui
   await device.close();
 });
 
-test("system.health-indicator one sign and the same settings entry disappear on repair, not on an unrelated warning", async () => {
+test("one sign and the same settings entry disappear on repair, not on an unrelated warning", { tags: ["system.health-indicator"] }, async () => {
   const { device, world, orbit, count, report } = await start();
   let words = "", lines: readonly Line[] = [];
   const life = new AbortController(), stay = orbit.stay(orbit.me, life.signal);
