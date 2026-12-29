@@ -208,7 +208,7 @@ export const SettingFind = component({
         createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
         createElement(Icon, { name: "search" }),
         createElement("input", { ...ui.at("input"), ref: field, type: "search", spellcheck: false, autocomplete: "off", value: value.value, placeholder: ui.say(placeholder), "aria-labelledby": ui.id("label"), onInput: (event: Event) => { value.value = (event.currentTarget as HTMLInputElement).value; } })),
-      value.value !== "" && createElement(UnfoldingAction, { icon: "x", label: ui.words("clear"), words: "slip", onPress: () => { value.value = ""; field.current?.focus(); } })),
+      value.value !== "" && createElement(UnfoldingAction, { icon: "x", label: ui.words("clear"), words: "icon", onPress: () => { value.value = ""; field.current?.focus(); } })),
     createElement("div", { ...ui.at("results"), "aria-live": "polite" }, children));
 });
 

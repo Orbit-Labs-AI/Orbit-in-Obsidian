@@ -14,6 +14,16 @@
     box-shadow: none !important;
   }
 
+  /* The heading of a group is told from the page's title by room, not by a paler ink. */
+  .orbit-settings-plain > .setting-item-heading {
+    padding-block-start: 14px !important;
+  }
+
+  .orbit-settings-plain > .setting-item-heading > .setting-item-info > .setting-item-name {
+    color: var(--text-normal) !important;
+    font-size: var(--font-text-size);
+  }
+
   /* The pages of the settings: nothing stands between two of them, and the row says itself that it can be pressed. */
   .orbit-settings-plain .setting-item.mod-navigable {
     padding: 10px 18px !important;

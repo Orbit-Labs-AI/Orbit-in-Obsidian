@@ -1,6 +1,6 @@
 import { switchModule, type Screen, type Stay } from "../../kernel/index.ts";
 import { switchOff, type ModuleState, type Name, type SettingsStay, type TabRow } from "../../contracts/config.ts";
-import { Button, Checkbox, component, h, mount, s, SettingIntro, state, type Host, type Language } from "../../ui/index.ts";
+import { Button, Checkbox, component, h, mount, s, SettingIntro, SettingSheet, state, type Host, type Language } from "../../ui/index.ts";
 import { aliasesOf, sayName, toWords } from "./sentence.ts";
 
 const off: Name = { zh: "已停用，笔记和记录都还在。", en: "Switched off; its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
@@ -92,13 +92,12 @@ const SwitchOff = component({
     const one = all.value.find(({ id }) => id === module);
     if (!one) return null;
     const { zh, en } = nameOf(all.value, module), names = along(all.value, one).map(({ name }) => name), more = { zh: names.map(one => one.zh).join("、"), en: names.map(one => one.en).join(", ") };
-    return [
-      h(SettingIntro, { text: [`“${zh}”停用后，${more.zh} 也会一起停用。笔记和记录都会留着。`, `Without ${en}, these stop too: ${more.en}. Notes and records stay.`] }),
-      h(Button, { label: ["停用", "Switch off"], tone: "main", onPress: async from => {
+    return h(SettingSheet, {
+      act: h(Button, { label: ["停用", "Switch off"], tone: "main", onPress: async from => {
         await stay.call(switchModule, { module, on: false, for: "device" }, { press: screen.pressed(from.event) });
         screen.close();
       } }),
-    ];
+    }, h(SettingIntro, { text: [`“${zh}”停用后，${more.zh} 也会一起停用。笔记和记录都会留着。`, `Without ${en}, these stop too: ${more.en}. Notes and records stay.`] }));
   };
 });
 
