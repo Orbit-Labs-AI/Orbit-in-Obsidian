@@ -2,7 +2,8 @@ import {
   listHost, panes, revealFile, scopePane, settingLayout, settingMemberFolders, toggleKindVisibility, togglePane,
   type ListHost, type PaneId, type SplitHostAdapter,
 } from "../../contracts/split.ts";
-import { filesChanged, type Files, type Of, type Speaker, type Stay } from "../../kernel/index.ts";
+import { identityChanged, members, type Members } from "../../contracts/identity.ts";
+import { filesChanged, type Files, type Of, type Speaker } from "../../kernel/index.ts";
 import { parentOf } from "../../shared/paths.ts";
 import type { SplitEngine } from "./engine.ts";
 import { visibilityOf } from "./hidden.ts";
@@ -151,35 +152,46 @@ export async function revealInPane(
 export function watchFinding(
   engine: SplitEngine,
   host: SplitHostAdapter | undefined,
-  actor: () => Stay,
-  flush?: () => Promise<void>,
-): { readonly currentMemberFolder: () => string | undefined; readonly applyMemberFolders: () => void } {
+  actions: { readonly actor: Speaker; report(error: unknown): void } | undefined,
+): { readonly currentMemberFolder: () => string | undefined } {
   const { context } = engine;
   const lists = context.has(listHost) ? context.use(listHost) : undefined;
-  let memberFolder = host?.currentMemberFolder;
+  let discovered: string | undefined;
+  let directory: Members | undefined;
+  const assignedFolder = () => directory?.folder(context.me, "own");
+  let generation = 0;
 
-  if (lists) {
+  if (lists && actions) {
     context.defer(lists.watchReveal(async path => {
       const layout = engine.readDeviceState(context);
       if (layout.unified || context.setting(settingLayout) === "single") return false;
       try {
-        const { out } = await actor().call(revealFile, { path });
+        const { out } = await actions.actor.call(revealFile, { path });
         return out.pane !== null;
-      } catch {
+      } catch (error) {
+        if (!context.signal.aborted) actions.report(error);
         return false;
       }
     }));
   }
 
   const applyMemberFolders = () => {
+    generation++;
     if (context.workspace.kind !== "team" || !context.setting(settingMemberFolders)) return;
     context.work.once("member-folders", "idle", async () => {
+      const turn = generation;
       if (context.signal.aborted || !context.setting(settingMemberFolders)) return;
       const layout = engine.readDeviceState(context);
       if (layout.unified || context.setting(settingLayout) === "single") return;
-      const found = await discoverMemberFolders(engine.files, context.me, host?.currentMemberFolder);
-      if (context.signal.aborted) return;
-      memberFolder = found.own[0] ?? host?.currentMemberFolder;
+      const assigned = assignedFolder();
+      const found = assigned && directory
+        ? { own: [assigned], others: directory.list().flatMap(person => {
+            const folder = directory?.folder(person.key, "own");
+            return folder && folder !== assigned ? [folder] : [];
+          }) }
+        : await discoverMemberFolders(engine.files, context.me.replace(/^gh-/, ""), host?.currentMemberFolder);
+      if (context.signal.aborted || generation !== turn) return;
+      discovered = assigned ? undefined : found.own[0];
       if (!lists || (!found.own.length && !found.others.length)) return;
       engine.syncClassifier(context);
       const resolved = engine.resolve(context);
@@ -196,6 +208,9 @@ export function watchFinding(
   };
 
   if (context.workspace.kind === "team") {
+    context.defer(context.items(members, ([item]) => { directory = item?.code; applyMemberFolders(); }));
+    context.hear(identityChanged, applyMemberFolders);
+    if (lists?.watchMount) context.defer(lists.watchMount(applyMemberFolders));
     context.defer(context.settings([settingMemberFolders, settingLayout], applyMemberFolders));
     context.defer(context.live(panes, {}, () => applyMemberFolders()));
     context.hear(filesChanged, change => {
@@ -205,7 +220,6 @@ export function watchFinding(
   }
 
   return {
-    currentMemberFolder: () => memberFolder,
-    applyMemberFolders,
+    currentMemberFolder: () => assignedFolder() ?? discovered ?? host?.currentMemberFolder,
   };
 }

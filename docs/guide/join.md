@@ -43,3 +43,5 @@ Settings work as described in [Change a setting](settings.md#change-a-setting). 
 - Team settings show a lock sign to members who are not maintainers and display **This setting counts for the whole team; only a maintainer can change it**.
 - When the team sets a suggested value for a personal or device setting that differs from yours, the setting shows the suggested value below its explanation. Press the arrow beside its name to follow the team's value again.
 - When another member changes an open setting, or when you change it on another device, opening the word shows the new value and who changed it.
+
+In a team, opening the file list expands your assigned member folder and folds the others. You can turn this off in the file settings. When no folder is selected or pinned in a pane, Orbit tries your member folder for a new note if it belongs in that pane and you can write there.
