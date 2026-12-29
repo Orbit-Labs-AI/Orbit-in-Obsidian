@@ -54,9 +54,11 @@ try {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.part("orbit").start();
       await orbit.still();
-      orbit.setRole("maintainer");
+      const team = await orbit.me.call(orbit.named("guard.team-status"), {});
+      if (team.out?.verified !== true) await orbit.me.call(orbit.named("guard.begin-team"), { folder: "" }, { press: orbit.press() });
       await orbit.still();
     });
+    await hand.until("the maintainer is verified", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.role() === "maintainer");
     await hand.until("the folder row", name => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
       .some(row => row.getClientRects().length > 0 && row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name), rowName);
     if (await clearsGuide()) await settled();
