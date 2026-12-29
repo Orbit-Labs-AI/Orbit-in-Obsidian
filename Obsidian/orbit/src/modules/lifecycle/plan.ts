@@ -216,7 +216,7 @@ function deduplicateRoots(selected: readonly FileInfo[]): FileInfo[] {
   return out;
 }
 
-async function checkTeamRules(
+export async function checkTeamRules(
   deps: PlanDeps,
   action: Action,
   pathsToCheck: readonly string[],
