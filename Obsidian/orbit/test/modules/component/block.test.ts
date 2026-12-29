@@ -250,6 +250,7 @@ const finishOp = operation({
 
 function createHarnessModules() {
   let hostCtx: Context | undefined;
+  const finished: string[] = [];
   let emitFiles: ((change: FileChange) => void) | undefined;
   let askCount = 0;
   const seenDays: string[] = [];
@@ -340,7 +341,7 @@ function createHarnessModules() {
           return {
             operations: {
               sampleRead: () => { askCount += 1; return { n: String(askCount) }; },
-              finishOp: { async run() {} },
+              finishOp: { async run({ id }) { finished.push(id); } },
             },
             gives: {
               "demo.live": liveCode,
@@ -361,6 +362,7 @@ function createHarnessModules() {
     get askCount() { return askCount; },
     emitFiles(change: FileChange) { emitFiles!(change); },
     seenDays,
+    finished,
   };
 }
 
@@ -692,6 +694,35 @@ test("a press aims at its table as the note stands now: prose elsewhere doesn't 
     assert.ok(!text().includes("Curlew"), "the heads of the first table are others now");
     await send(0, "Curlew");
     assert.match(text(), /\| Godwit \| 1 \|\n\| Curlew \| 2 \|\n/);
+    stop.abort();
+  } finally {
+    env.dispose();
+    await one.close();
+  }
+});
+
+test("what reaches out of the vault is asked once, in its own words: no does nothing, yes does it once", { tags: ["component.block"] }, async () => {
+  const env = domHost(), harness = createHarnessModules(), one = await desk({}, true, harness.modules), stop = new AbortController(), { document } = env.dom;
+  try {
+    for (const id of ["component", "demo-harness"]) await one.world.finish(one.orbit.part(id).start());
+    let draw!: (text: string, screen: Screen & { readonly host: Host }, stay: ReturnType<typeof one.orbit.stay>) => void;
+    one.orbit.me.items(orbitFence.to, items => { const code = items.find(({ id }) => id === "component.orbit")?.code; if (code) draw = code as unknown as typeof draw; });
+    const settle = async () => { for (let turn = 0; turn < 4; turn += 1) { await one.world.run(one.world.now + 100); await flushMicrotasks(); env.flushFrames(); } };
+    await settle();
+    const el = document.createElement("div"), stands: NotePlace = { path: "Board.canvas", around: () => null, archived: () => false, pressed: () => ({ by: one.orbit.as({ person: "ada" }, "note"), press: one.orbit.press() }) };
+    document.body.append(el);
+    draw("live: Check", { el, signal: stop.signal, input: undefined, host: env.host, stands, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stop.signal));
+    await settle();
+    for (const [answer, done] of [[0, []], [1, ["r1"]]] as const) {
+      el.querySelector<HTMLButtonElement>(".orbit-component-tick")!.click();
+      await settle();
+      const asked = document.querySelector(".orbit-confirm");
+      assert.match(asked?.textContent ?? "", /Finish r1/);
+      assert.deepEqual(harness.finished, [], "nothing runs while it is asked");
+      asked!.querySelectorAll<HTMLButtonElement>(".orbit-confirm-foot > button")[answer]!.click();
+      await settle();
+      assert.deepEqual([harness.finished, document.querySelector(".orbit-confirm")], [done, null]);
+    }
     stop.abort();
   } finally {
     env.dispose();

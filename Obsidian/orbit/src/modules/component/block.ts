@@ -595,7 +595,7 @@ export function mountBlock(options: BlockMountOptions): void {
           }
           return presses.press(act, press, form && typed ? { at: form, typed } : null, {
             stands: async () => await placedNow() !== null,
-            look: says => yesTo(says, registry.operation(act.does)?.name, event),
+            look: (_, plan) => yesTo(plan.says[lang], registry.operation(act.does)?.name, event),
           });
         },
         go(act: Act, _event: Event) {
