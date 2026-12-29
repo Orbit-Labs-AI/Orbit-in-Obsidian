@@ -1,11 +1,17 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { normalizeNewlines } from "./pairs.ts";
 import type { DocFault } from "./types.ts";
 
 const VALUE_MARK = /<!--\s*value\s+setting:([a-z0-9._-]+)\s*-->([\s\S]*?)<!--\s*end\s*-->/g;
 
-export function loadSettingDefaults(rootDir: string): Map<string, string> {
+export async function loadSettingDefaults(rootDir: string): Promise<Map<string, string>> {
+  const file = join(rootDir, "Obsidian", "orbit", "scripts", "settings", "all.ts");
+  if (existsSync(file)) {
+    const { allSettings } = await import(pathToFileURL(file).href);
+    return new Map(allSettings().map(({ id, normal }: { id: string; normal: unknown }) => [id, String(normal)]));
+  }
   const out = new Map<string, string>();
   const regPath = join(rootDir, "Obsidian", "orbit", "scripts", "settings", "register.jsonl");
   if (!existsSync(regPath)) return out;
@@ -26,7 +32,7 @@ export function loadSettingDefaults(rootDir: string): Map<string, string> {
 export function syncGuideValues(
   rootDir: string,
   guideFiles: readonly string[],
-  defaults: ReadonlyMap<string, string> = loadSettingDefaults(rootDir),
+  defaults: ReadonlyMap<string, string>,
 ): string[] {
   const changed: string[] = [];
   for (const rel of guideFiles) {
@@ -63,7 +69,7 @@ export function checkGuideValues(
           file: rel,
           line,
           message: `unknown setting "${id}" in value marker`,
-          fix: "use a setting ID declared in scripts/settings/register.jsonl",
+          fix: "use a setting ID from a module contract or scripts/settings/register.jsonl",
         });
       } else if (actual !== expected) {
         faults.push({

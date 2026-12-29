@@ -135,6 +135,7 @@ export interface Stay extends Speaker, Watch {
 export interface Context extends Watch {
   look(from: Speaker): Look & { readonly requested: RequestVia | undefined; readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
+  readonly privateCarried: boolean;
   readonly linked?: string | undefined;
   /** Reads the records that lie on this device again, also those of which nobody told, and lets every module do the same with what it keeps of files. */
   reread(): Promise<void>;
@@ -986,9 +987,11 @@ export class Orbit {
         all: (of, scope) => known(of) ? all(of, scope) : [],
       };
     };
+    const privateFiles = this.store.privateFiles, host = this.host;
     const context: Context = {
       ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
+      get privateCarried() { return privateFiles.carried && host.carrier !== undefined && host.carrier.kind !== "none"; },
       linked: this.store.log.linked,
       reread: () => { living(); return this.reread(); },
       receiveLog: async paths => {
