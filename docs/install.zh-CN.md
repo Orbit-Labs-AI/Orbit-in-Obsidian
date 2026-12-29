@@ -5,7 +5,7 @@
 这是内部开发版，仅供隔离测试。如果你只有插件压缩包，或是自己从源码构建了插件，请按[手动安装](#手动安装)操作。只有拿到对应版本的 `orbit-installer.zip` 时，才使用下面的离线安装步骤。
 
 > [!CAUTION]
-> 请新建一个空测试仓库，切勿使用存有真实笔记的仓库。如果测试仓库里已经装了 Orbit，请先阅读[更新与迁移](update.zh-CN.md)。切勿同时启用新旧插件。
+> 请新建一个空测试仓库，不要使用存有真实笔记的仓库。如果测试仓库里已经装了 Orbit，请先阅读[更新与迁移](update.zh-CN.md)。不要同时启用新旧插件。
 
 ## 环境要求
 
@@ -24,7 +24,7 @@
 1. 将安装包完整解压到仓库外的新文件夹。两个启动文件、`install.sh`、`install.ps1`、`SHA256SUMS`、`release.json` 和 `THIRD_PARTY_NOTICES.txt` 要放在一起。里面的插件压缩包不要解压，安装程序会用随附的 `SHA256SUMS` 校验它，再根据 `release.json` 核对构建内容。
 2. macOS 上双击 `Install-Orbit.command`；Windows 上双击 `Install-Orbit.cmd`；Linux 上在解压后的目录中打开终端，运行 `bash ./install.sh`。
 3. 安装程序会列出 Obsidian 识别的仓库，请核对完整路径。只有一个仓库时，看到 `Install into this vault? [Y/n]` 后按回车确认，或输入 `n` 停止。有多个仓库时，在 `Number of the vault to install into` 后输入 `Orbit Test` 旁的编号，之后不会再次确认。如果提示退出 Obsidian，请退出后按回车，或输入 `q` 停止。
-4. 看到 `Installed Orbit in Obsidian` 后，重新打开测试仓库。如有提示，请在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件。安装程序已将 Orbit 加入启用列表，请确认 Orbit in Obsidian 已开启。
+4. 看到 `Installed Orbit in Obsidian` 后，重新打开测试仓库。如有提示，请在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件。安装程序已将 Orbit 加入启用列表，请确认 Orbit in Obsidian 已启用。
 
 如果 Gatekeeper 或 SmartScreen 拦截了启动文件，请保留系统防护，重新核对下载来源和校验值。无法验证安装包时请停止。如果本机策略只允许手动安装，请按下文使用已校验的插件文件。
 
@@ -65,7 +65,7 @@ npm run build
 
 ## 首次启动
 
-重新打开测试仓库并关闭设置。Orbit 会立即启动，不改动你当前的主题。首页 **Orbit 可以用了** 说明在这台设备上从哪里打开看板、收件箱和设置：电脑在右下角，平板在左侧边栏，手机在右下角的菜单。需要你选择的设置和选项列在它下面，例如窗口的外观；带下划线的词都可以改。点 **开始使用** 确认。这一页最多出现两次。
+重新打开测试仓库并关闭设置。Orbit 会立即启动，不修改你当前的主题。首页 **Orbit 可以用了** 说明在这台设备上从哪里打开看板、收件箱和设置：电脑在右下角，平板在左侧边栏，手机在右下角的菜单。需要你选择的设置和选项列在它下面，例如窗口的外观；带下划线的词都可以改。点 **开始使用** 确认。这一页最多出现两次。
 
 在 macOS 上按 `Cmd+P`，在 Windows 和 Linux 上按 `Ctrl+P` 打开命令面板，运行 **打开看板**。新建一个测试任务，重启 Obsidian 后检查任务是否还在。Orbit 把记录存放在仓库根目录的 `Orbit-Ob/` 中，笔记仍是 Markdown 文件。
 
@@ -75,8 +75,8 @@ npm run build
 
 请先在电脑上准备一个可丢弃的个人测试仓库。桌面端启动文件不能在移动设备上运行，请选择以下一种方式传送插件。
 
-- Obsidian Sync： 在电脑上连接一个单独的测试用远程仓库。在手机或平板上新建本地仓库 `Orbit Test`，连接同一个远程仓库。两端都在“设置 → Sync”中开启“已安装的第三方插件”和“已启用的第三方插件”，并开启“同步所有其他文件类型”以同步 Orbit 记录，等待同步完成。Obsidian Sync 仅供个人仓库使用，团队空间必须使用 Git。
-- iCloud 云盘： 在手机或平板的 Obsidian 中将 `Orbit Test` 建在 iCloud 云盘里。如果“文件”应用隐藏了 `.obsidian`，请在 Mac 访达中按 `Cmd+Shift+.`，将已校验的插件文件夹复制到 `iCloud Drive/Obsidian/Orbit Test/.obsidian/plugins/orbit/`，等三个文件全部同步完成。
+- Obsidian Sync：在电脑上连接一个单独的测试用远程仓库。在手机或平板上新建本地仓库 `Orbit Test`，连接同一个远程仓库。两端都在“设置 → Sync”中启用“已安装的第三方插件”和“已启用的第三方插件”，并启用“同步所有其他文件类型”以同步 Orbit 记录，等待同步完成。Obsidian Sync 仅供个人仓库使用，团队空间必须使用 Git。
+- iCloud 云盘：在手机或平板的 Obsidian 中将 `Orbit Test` 建在 iCloud 云盘里。如果“文件”应用隐藏了 `.obsidian`，请在 Mac 访达中按 `Cmd+Shift+.`，将已校验的插件文件夹复制到 `iCloud Drive/Obsidian/Orbit Test/.obsidian/plugins/orbit/`，等三个文件全部同步完成。
 
 在设备上打开仓库，进入“设置 → 第三方插件”，允许使用第三方插件，刷新列表并启用 Orbit in Obsidian。
 

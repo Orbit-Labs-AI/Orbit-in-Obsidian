@@ -22,7 +22,7 @@
 | `npm run check:public` | 公开前就绪检查：来源台账、分发检查与分支规则集 |
 | `npm run build` | 将统一插件构建到 `Obsidian/orbit/dist/`（可传 `-- --out <dir>` 指定目录） |
 | `npm test -- <file>` | 直接在 TypeScript 源码上运行 `Obsidian/orbit/test/` 下指定的测试（本地夹具，不联网、不调用付费模型） |
-| `npm run test:changed -- --base <ref>` | 仅运行受相对 `<ref>` 改动影响的测试 |
+| `npm run test:changed -- --base <ref>` | 仅运行受相对 `<ref>` 修改影响的测试 |
 | `npm run test:apps` | 构建一次 Orbit，并在全新的 Obsidian 配置和虚构仓库中运行每个 `*.app.check.ts` |
 | `git diff --check` | 检查尾随空白与冲突标记 |
 
@@ -36,24 +36,24 @@
 
 - 拒绝直接向长期分支（`main`、`next`、`orbit-collab` 和 `orbit-personal`）提交。
 - 要求提交标题为纯 ASCII 的 `type(scope): summary`，不超过 120 个字符，作用域小写。标准的 Git revert 和 reapply 标题可以包裹合规标题或合并标题。
-- 扫描暂存文件和提交信息，拦截疑似凭据、私钥、子模块、空白错误以及新增的生成文件（例如 `main.js`、日志、压缩包、`node_modules` 或 `.obsidian`）。
+- 扫描暂存文件和提交信息，拦截疑似密钥、私钥、子模块、空白错误以及新增的生成文件（例如 `main.js`、日志、压缩包、`node_modules` 或 `.obsidian`）。
 - 测试夹具中的 URL 密码可以使用占位符（`pass`、`password`、`secret`、`token`、`$NAME`、`${...}`）或保留域名（`example.invalid`、`example.com`、`example.net`、`example.org`、`*.test`、`localhost`）。刻意保留异常空白或冲突标记的夹具须在 `.gitattributes` 中声明 `-whitespace conflict-marker-size=99`。
 
-运行 `node scripts/repo-check.mjs range BASE HEAD`（且 `BASE` 是 `HEAD` 的祖先）可以扫描整个提交范围。已推送的提交若未通过检查，不要重写历史：从目标分支另开干净分支，只重新应用修正后的改动。如凭据泄露，应立即吊销。
+运行 `node scripts/repo-check.mjs range BASE HEAD`（且 `BASE` 是 `HEAD` 的祖先）可以扫描整个提交范围。已推送的提交若未通过检查，不要重写历史：从目标分支另开干净分支，只重新应用修正后的修改。如密钥泄露，应立即吊销。
 
 本地钩子不会拦截 revert、cherry-pick、无冲突合并、未跟踪文件、其他克隆或直接推送。远端保护在应用仓库规则集之后生效（见[治理规则](../GOVERNANCE.zh-CN.md#公开前发布门槛)）。
 
 ## 持续集成
 
-发布流程每半小时最多把 `ci/next` 推进一次，指向最新发布的 `next`。推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上较旧的运行；如果检出时提交已与 `next` 不再一致，这次运行会跳过过期提交。`Fast checks` 在 `ubuntu-latest` 上用 Node.js 26、6 分钟超时运行 `node scripts/ci.mjs --phase fast`：检查提交标题与提交范围、许可证、来源台账，并在受影响时检查文档、注册表、类型、分层边界、代码健康、可复现构建、体积预算以及本次改动触及的测试，然后写入 `test_groups`、`test_mode` 和 `windows_checks`。推送时，插件包测试会分成 18 个并行 Linux 分片（`Tests (<group>)`）；`Verify` 任务汇合各分片的 `round.json`，拒绝遗漏或重复的文件，并确认每个分片报告的是同一个干净提交。
+发布流程每半小时最多把 `ci/next` 推进一次，指向最新发布的 `next`。推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上较旧的运行；如果检出时提交已与 `next` 不再一致，这次运行会跳过过期提交。`Fast checks` 在 `ubuntu-latest` 上用 Node.js 26、6 分钟超时运行 `node scripts/ci.mjs --phase fast`：检查提交标题与提交范围、许可证、来源台账，并在受影响时检查文档、注册表、类型、分层边界、代码健康、可复现构建、体积预算以及本次修改触及的测试，然后写入 `test_groups`、`test_mode` 和 `windows_checks`。推送时，插件包测试会分成 18 个并行 Linux 分片（`Tests (<group>)`）；`Verify` 任务汇合各分片的 `round.json`，拒绝遗漏或重复的文件，并确认每个分片报告的是同一个干净提交。
 
-面向 `next` 的非草稿拉取请求，请先添加 `state: ready`，再添加 `ci: cross-platform`。这是唯一会触发拉取请求检查的事件：向主题分支推送普通提交、修改标题或正文、切换草稿状态或其他标签都不会触发。它会运行 `Fast checks`、选定的插件包测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）、在 `windows-latest` 上的 `windows`，以及在 `macos-latest` 上的 `cross-platform`；`Verify` 确认所有必选任务都成功。改动后需要重跑时，先移除再重新添加 `ci: cross-platform`。在 `state: ready` 之前添加它不会触发运行。
+面向 `next` 的非草稿拉取请求，请先添加 `state: ready`，再添加 `ci: cross-platform`。这是唯一会触发拉取请求检查的事件：向主题分支推送普通提交、修改标题或正文、切换草稿状态或其他标签都不会触发。它会运行 `Fast checks`、选定的插件包测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）、在 `windows-latest` 上的 `windows`，以及在 `macos-latest` 上的 `cross-platform`；`Verify` 确认所有必选任务都成功。修改后需要重跑时，先移除再重新添加 `ci: cross-platform`。在 `state: ready` 之前添加它不会触发运行。
 
-推送 `ci/package` 会运行 `.github/workflows/next-package.yml`：构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml`，在 `windows-latest` 和 `ubuntu-latest` 上分 5 个分片运行 Obsidian 应用检查，并在合成仓库上运行 `Obsidian/orbit/test/e2e/installer-app.mjs` 的安装程序检查。`.github/workflows/next-daily.yml` 需要手动启动（`workflow_dispatch`），通过 `node scripts/ci.mjs --phase daily` 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，并运行所有插件包测试分组。
+推送 `ci/package` 会运行 `.github/workflows/next-package.yml`：构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml`，在 `windows-latest` 和 `ubuntu-latest` 上分 5 个分片运行 Obsidian 应用检查，并在虚构仓库上运行 `Obsidian/orbit/test/e2e/installer-app.mjs` 的安装程序检查。`.github/workflows/next-daily.yml` 需要手动启动（`workflow_dispatch`），通过 `node scripts/ci.mjs --phase daily` 在 `ubuntu-latest` 和 `windows-latest` 上运行完整检查，并运行所有插件包测试分组。
 
 拉取最新 `next` 后，可在干净的主题分支上用 `node scripts/ci.mjs origin/next` 在本地预览同样的检查；设置 `PR_TITLE` 可以校验拟用的拉取请求标题。完整平台检查用 `node scripts/ci.mjs --phase daily`。
 
-请把付费 Actions 预算保持为 0，并禁止超额支出。只有需要 Windows 和 macOS 检查的改动才使用 `ci: cross-platform`。当前额度和费率见 [GitHub 共享计算额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。
+请把付费 Actions 预算保持为 0，并禁止超额支出。只有需要 Windows 和 macOS 检查的修改才使用 `ci: cross-platform`。当前额度和费率见 [GitHub 共享计算额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。
 
 ## 语言与文档规范
 
@@ -74,14 +74,14 @@
 - 反引号用于代码标识符与路径，加粗用于与界面词表完全一致的文字。
 - 在更新日志以外的活跃文档中，只在标题为 `Older builds`（或 `旧版本`）的小节下出现 Orbit 版本号字符串，以通过名称检查。
 - 不要编辑或翻译 `docs/archive/`；已废止的页面移入该目录，并注明替代它的页面。
-- 禁止链接私人团队仓库；示例使用虚构名称。
+- 禁止链接私密团队仓库；示例使用虚构名称。
 - 配图使用存放在 `docs/assets/` 下的 SVG（或压缩 PNG），通过 `<picture>` 同时提供浅色和深色版本，并附带说明性替代文本。
 - 保留非英文回归夹具和精确匹配字节。
 - 编辑任何双语配对后运行 `npm run check:docs`；它会检查结构、数字、代码片段、链接和锚点。
 
 ### 改动对应要更新的页面
 
-| 你的改动 | 需要更新 |
+| 你的修改 | 需要更新 |
 | --- | --- |
 | `Obsidian/orbit/` 中用户可见的行为 | `docs/guide/pages.json` 分配的页面（双语） |
 | 功能状态、契约或设置 | `Obsidian/orbit/src/modules/<module>/features.ts` 和 `Obsidian/orbit/src/contracts/<module>.ts`，然后运行 `npm run docs` |
@@ -106,7 +106,7 @@ node scripts/labels.mjs --apply
 
 ## 设计原则
 
-- 精简内核，模块隔离：共享能力只写在 `src/kernel/`、`src/contracts/`、`src/shared/` 或 `src/ui/` 中一次。模块之间通过声明的操作、事件和扩展点通信。
+- 精简内核，模块隔离：共享能力只写在 `src/kernel/`、`src/contracts/`、`src/shared/` 或 `src/ui/` 中一次。模块之间通过声明的操作、事件和贡献项通信。
 - 单一数据源：名称、文案、默认值与上限只声明一处，由检查脚本核对生成文件与源是否一致。
 - 跨设备兼容：不同设备会先后更新。新版本读取旧记录，旧版本忽略未知字段而不报错；设备专属状态留在按设备拆分的文件里。例外须经维护者批准，并在更新日志的 Major changes 首位写明。
 - 失败即止：操作无法安全继续时，明确停止并说明原因，不做静默降级。

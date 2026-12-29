@@ -38,7 +38,7 @@ Orbit is not published to npm or the Obsidian community plugin directory without
 Notable changes to the unified plugin live in root [CHANGELOG.md](../CHANGELOG.md) and [CHANGELOG.zh-CN.md](../CHANGELOG.zh-CN.md), newest first, following Keep a Changelog:
 
 - `## [Unreleased]` collects work merged on `next` that has not entered a tagged build.
-- A release section must have the exact heading form `## [<version>] — <YYYY-MM-DD>` (an em dash or hyphen followed by an ISO date is accepted by `orbitHeading`, and brackets around the version are required). Both files must carry the same date for the release and a non-empty body under that heading before the same date is written until the release date is fixed.
+- A release section must have the exact heading form `## [<version>] — <YYYY-MM-DD>` (an em dash or hyphen followed by an ISO date is accepted by `orbitHeading`, and brackets around the version are required). Both files must carry the same date for the release and a non-empty body under that heading.
 - Group entries under Added, Changed, Fixed, Removed, and Known limitations. Write one plain sentence per change from the user's perspective, stating real limits where relevant. Link legacy changelogs under Earlier release lines instead of copying them.
 - User-facing release notes for a tagged build live in pairs at `docs/release-notes/<version>.md` and `docs/release-notes/<version>.zh-CN.md`, for example [0.1.0-dev.24 release notes](release-notes/0.1.0-dev.24.md). A GitHub Release body holds the complete English text first and the complete Simplified Chinese below it in the same release, matching repository policy.
 
@@ -93,7 +93,7 @@ Notes on what those commands prove and what they leave to you:
 
 On every OS, `verifyFiles` checks that all four launcher files above are present and non-empty. Inside `orbit-installer.zip`, `offlineInstaller` bundles the offline form of all four launchers together with the plugin archive, notices, `release.json`, and `SHA256SUMS`, storing executable Unix permissions on the command and shell launchers. The Windows command launcher calls the PowerShell launcher, and the macOS command launcher calls the shell launcher.
 
-`verifyFiles` also verifies integrity and deterministic structure, not just names:
+`verifyFiles` also verifies integrity and deterministic structure, not only names:
 
 - `SHA256SUMS` lists one line per asset other than itself as lowercase 64-character SHA-256 hex, two spaces, and the bare filename; the listed names and hashes must match the directory exactly.
 - `release.json` must have exactly the schema version `1`, plugin ID, name, version, tag (`orbit-v<version>`), `minAppVersion` from `manifest.json`, `prerelease` equal to whether the version contains a hyphen, archive filename, per-file `size` and `sha256` for `pluginFiles` and all other assets, and no extra keys.
