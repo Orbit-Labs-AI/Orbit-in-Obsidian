@@ -1,5 +1,5 @@
 import { computed, signal } from "@preact/signals";
-import { Component, MarkdownRenderChild, Platform, type Plugin, type WorkspaceLeaf } from "obsidian";
+import { Component, editorInfoField, MarkdownRenderChild, Platform, type Plugin, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, statusItems, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type StatusData, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
@@ -14,6 +14,7 @@ import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
+import { caretSource } from "../note-layer/caret.ts";
 import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
@@ -131,6 +132,7 @@ export class Shell extends Component {
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
+    this.#plugin.registerEditorExtension(caretSource(editorInfoField));
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);
