@@ -6,8 +6,10 @@ import { copyFile, link, lstat, mkdir, open, readdir, readFile, rename, rm, stat
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { blobId } from "../git/index.ts";
+import { inspectWindows } from "../windows-job.ts";
 import type { MoveJournal, MoveStep } from "../../pages/carried-moves.ts";
 import { most, neverMoves } from "./left-out.ts";
+import type { Rename } from "./renames.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 
 interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
@@ -262,27 +264,25 @@ export class Folder {
     const held = new Set<string>();
     for (let i = 0; i < paths.length; i += 96) {
       const batch = paths.slice(i, i + 96), files = batch.map(path => displaced ? join(path, "prior") : join(this.#root, path));
-      const windows = process.platform === "win32";
-      const program = windows ? join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe")
-        : process.platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof";
-      const args = windows ? ["-NoProfile", "-NonInteractive", "-Command",
-        "$i=0; foreach ($f in (ConvertFrom-Json $env:ORBIT_PATHS)) { try { [IO.File]::Open($f,'Open','Read','None').Dispose() } catch { $i }; $i++ }"]
-        : ["-nP", "-Fi", "--", ...files];
-      const result = await promisify(execFile)(program, args, { windowsHide: true, timeout: 5000,
-        env: windows ? { ...process.env, ORBIT_PATHS: JSON.stringify(files) } : process.env,
-      }).catch(error => {
-        if (!windows && error.code === 1 && (!error.stderr || /WARNING:|No such file or directory/.test(error.stderr))) return { stdout: String(error.stdout) };
+      if (process.platform === "win32") {
+        const indexes = await inspectWindows("--files", files);
+        for (const index of indexes.split(/\s+/)) if (index) held.add(batch[Number(index)]!);
+        continue;
+      }
+      const program = process.platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof";
+      const result = await promisify(execFile)(program, ["-nP", "-Fi", "--", ...files], { timeout: 5000 }).catch(error => {
+        if (error.code === 1 && (!error.stderr || /WARNING:|No such file or directory/.test(error.stderr))) return { stdout: String(error.stdout) };
         if (process.platform === "linux" && error.code === "ENOENT") return null;
-        return { stdout: "*" };
+        throw error;
       });
       const ids = new Set(result?.stdout.split(/\s+/));
       if (!result) for (const fd of await readdir("/proc/self/fd")) {
         const info = await targetStat("/proc/self/fd/" + fd).catch(absent);
         if (info) ids.add("i" + info.ino);
       }
-      batch.forEach((path, n) => {
+      batch.forEach(path => {
         const key = displaced ? this.#clean.get(path) : this.files.get(path);
-        if (ids.has("*") || ids.has(windows ? String(n) : "i" + key?.stamp.split(":")[1])) held.add(path);
+        if (ids.has("i" + key?.stamp.split(":")[1])) held.add(path);
       });
     }
     return held;
@@ -340,6 +340,60 @@ export class Folder {
     if (bytes) await rm(install);
     await flush(dirname(file));
     return true;
+  }
+
+  async respell(pairs: readonly Rename[], verify: () => Promise<void>) {
+    const result = new Map<string, HeldWhy | null>();
+    const active = pairs.map(pair => ({ ...pair, current: pair.from }));
+    for (const pair of active) {
+      if (result.has(pair.from)) continue;
+      const parts = pair.to.split("/");
+      for (let i = 0; i < parts.length; i++) {
+        const before = pair.current.split("/").slice(0, i + 1).join("/"), after = parts.slice(0, i + 1).join("/");
+        if (before === after) continue;
+        const dir = i < parts.length - 1, group = dir ? active.filter(item => item.current.startsWith(before + "/")) : [pair];
+        const old = join(this.#root, before), next = join(this.#root, after);
+        const temporary = before + " (Orbit kept " + randomUUID() + ")", temp = join(this.#root, temporary);
+        try {
+          if (this.#movePending || await this.#exactPath(after) || !await this.#exactPath(before) || await stat(temp)) throw busy();
+          if (dir) {
+            const expected = new Set(group.map(item => item.current));
+            const todo = [before];
+            for (let path; (path = todo.pop());) {
+              for (const entry of await readdir(join(this.#root, path), { withFileTypes: true })) {
+                const name = path + "/" + entry.name.normalize("NFC");
+                if (entry.isDirectory() && !neverMoves(name)) todo.push(name);
+                else if (!entry.isFile() || !expected.delete(name)) throw busy();
+              }
+            }
+            if (expected.size) throw busy();
+          }
+          for (const item of group) {
+            if (!await this.eligible(item.current) || (await this.#read(join(this.#root, item.current), item.current))?.seen.oid !== item.seen) throw busy();
+          }
+          await verify();
+          await this.moveJournal.begin(temporary, [{ from: before, to: temporary }, { from: temporary, to: after }]);
+          await rename(old, temp);
+          await verify();
+          if (await stat(next)) throw busy();
+          if (dir) await rename(temp, next);
+          else {
+            if ((await this.#read(temp, pair.from))?.seen.oid !== pair.seen) throw busy();
+            await link(temp, next);
+            await rm(temp);
+          }
+          await flush(dirname(next));
+          await this.moveJournal.end();
+          for (const item of group) item.current = after + item.current.slice(before.length);
+        } catch (error) {
+          if (this.#movePending) await this.#recoverMove(new Set());
+          for (const item of group) result.set(item.from, fileIssue(error));
+          break;
+        }
+      }
+      if (!result.has(pair.from)) result.set(pair.from, null);
+    }
+    return result;
   }
 
   async #recoverMove(doubtful: Set<string>) {
