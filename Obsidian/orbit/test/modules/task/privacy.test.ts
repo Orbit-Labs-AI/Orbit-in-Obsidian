@@ -57,7 +57,7 @@ test("a guarded history opens the guard's inputs before it decides whether a col
     },
     may: () => ({ yes: true }),
   } })) }) };
-  const device = new Device(world, [...taskModules, guard], "ada");
+  const device = new Device(world, [...taskModules.filter(m => m.of.id !== "access"), guard], "ada");
   const a = await device.open();
   const { project } = (await world.finish(a.me.call(createProject, { name: "Public" }))).out;
   const [key] = (await world.finish(a.me.call(createTask, { title: "Open", project }))).out.tasks;

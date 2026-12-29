@@ -345,10 +345,9 @@ export const detailModule = contract({
   collections: [blanks],
   operations: { dropBlank, keepBlank, listChanges, openItem, openNew },
   signals: [showing],
-  gives: [itemLink],
+  gives: [itemLink, history],
   needs: [editorModule],
   points: [items, parts],
-  gives: [history],
   skill: {
     zh: "只有在使用者想看某一条时才用 detail.open；回答里提到条目时写链接就够了。需要他自己填写时用 detail.open-new 带上已知内容，不要替他新建。",
     en: "Use detail.open only when the person wants to see an item; in an answer a link is enough. When he should fill something in himself, use detail.open-new with what you know instead of creating it.",

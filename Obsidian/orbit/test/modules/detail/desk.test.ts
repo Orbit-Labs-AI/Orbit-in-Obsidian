@@ -667,13 +667,14 @@ test("a kept page belongs to who wrote it and to the workspace: nobody else is o
 
 test("everything besides the text is a word of the one folded line, and what is empty isn't there", async () => {
   const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page), folds = () => view.folds().map(({ id, says, waits }) => [id, says[1], waits === true]);
-  deepStrictEqual(folds(), []);
+  const history = ["detail.history", "History", false];
+  deepStrictEqual(folds(), [history]);
   await world.finish(page.add("prerequisites", { all: [{ key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision }] }));
-  deepStrictEqual(folds(), [["prerequisites", "waits for 1", false]]);
+  deepStrictEqual(folds(), [["prerequisites", "waits for 1", false], history]);
   await make({ title: "Part", parent: key });
   await world.finish(page.change("tags", { add: ["plates"] }));
   await world.run();
-  deepStrictEqual(folds(), [["subtasks", "1 subtask", true], ["prerequisites", "waits for 1", false], ["facts", "1 more fact", false]]);
+  deepStrictEqual(folds(), [["subtasks", "1 subtask", true], ["prerequisites", "waits for 1", false], history, ["facts", "1 more fact", false]]);
   await world.finish(page.take(page.rows["subtasks"]!.peek()![0]!.tick!.step!, click));
   await world.run();
   deepStrictEqual(folds()[0], ["subtasks", "1 subtask, all done", false]);
