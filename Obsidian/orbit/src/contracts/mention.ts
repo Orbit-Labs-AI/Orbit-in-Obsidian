@@ -424,7 +424,7 @@ export type MentionKind = "agent" | "person" | "group" | "everyone" | "file" | "
 
 /** Key for append-only name maps such as task.names: binds a written spelling to one target without offsets. */
 export const meantKey = (words: string, target: Address): string =>
-  `${words} ${sha256(JSON.stringify([
+  `${words} ${sha256Url(JSON.stringify([
     target.to,
     "person" in target ? target.person : null,
     "agent" in target ? target.agent : null,
@@ -433,7 +433,7 @@ export const meantKey = (words: string, target: Address): string =>
 
 /** Deterministic key per mention source and recipient so concurrent conversions stay separate per person and idempotent per holder. */
 export const mentionLinkKey = (source: string, person: string): string =>
-  `ml:${sha256(canonical([source, person])).slice(0, 24)}`;
+  `ml:${sha256Url(canonical([source, person])).slice(0, 24)}`;
 
 /** Synchronous/in-memory reading and writing of mentions, shared by notes, comments, tasks, decisions, inbox and lint. */
 export interface MentionReads {
