@@ -3,13 +3,9 @@ import assert from "node:assert/strict";
 import {
   DAY_MS,
   VOTE_GRACE_MS,
-  canAct,
   checkEarlyCloseClock,
   countDecision,
-  countDecisions,
   parseMoment,
-  parseRevisitMoment,
-  validateBallot,
   wakeDelay,
   type Actor,
   type BallotEvent,
@@ -48,7 +44,6 @@ function baseWording(overrides: Partial<WordingRevision> = {}): WordingRevision 
 function baseDecision(overrides: Partial<DecisionInput> = {}): DecisionInput {
   return {
     id: DECISION_ID,
-    workspace: "team",
     owner: "alice",
     status: "open",
     title: "Budget plan?",
@@ -187,7 +182,7 @@ describe("wording versions and decisions-41", () => {
     assert.deepEqual(s2.needsRevote, ["bob"]);
   });
 
-  it("refuses a ballot submitted against a stale wording", () => {
+  it("excludes a ballot submitted against a stale wording and counts one on the current wording", () => {
     const w1 = baseWording();
     const w2: WordingRevision = {
       id: "w2",
@@ -201,26 +196,12 @@ describe("wording versions and decisions-41", () => {
       allowOther: false,
     };
     const decision = baseDecision({ wordings: [w1, w2] });
-    const stale = validateBallot(decision, {
-      decisionId: DECISION_ID,
-      voter: "bob",
-      by: human("bob"),
-      at: at(3),
-      wordingId: "w1",
-      choices: ["a"],
-    }, { now: ms(3) });
-    assert.equal(stale.valid, false);
-    assert.equal(stale.code, "stale-wording");
-
-    const fresh = validateBallot(decision, {
-      decisionId: DECISION_ID,
-      voter: "bob",
-      by: human("bob"),
-      at: at(3),
-      wordingId: "w2",
-      choices: ["a"],
-    }, { now: ms(3) });
-    assert.equal(fresh.valid, true);
+    const state = countDecision(decision, [
+      ballot("bob", 3, ["a"], { wordingId: "w1" }),
+      ballot("carol", 3, ["b"], { wordingId: "w2" }),
+    ], { now: ms(3) });
+    assert.deepEqual(state.tally.counts, { a: 0, b: 1 });
+    assert.deepEqual(state.tally.void.map(v => [v.voter, v.reason]), [["bob", "wording-changed"]]);
   });
 });
 
@@ -287,7 +268,7 @@ describe("one time scale, conflicts, grace, and extensions", () => {
 });
 
 describe("final acts come from a person (TS-08 B)", () => {
-  it("treats agent close, tiebreak, and apply records as proposals and ignores agent ballots", () => {
+  it("ignores agent close, tiebreak, and ballots", () => {
     const decision = baseDecision({
       closesAt: at(3),
       lifecycle: [
@@ -296,9 +277,6 @@ describe("final acts come from a person (TS-08 B)", () => {
       ],
       tiebreaks: [
         { id: "tb1", at: at(4), by: agentOf("alice"), choice: "a" },
-      ],
-      applications: [
-        { id: "ap1", at: at(5), by: agentOf("alice"), note: "Apply to task" },
       ],
     });
     const ballots = [
@@ -311,130 +289,38 @@ describe("final acts come from a person (TS-08 B)", () => {
     assert.equal(state.phase, "ended");
     assert.equal(state.waiting, "tiebreak");
     assert.equal(state.outcome, "");
-    assert.equal(state.applied, null);
     assert.deepEqual(state.tally.counts, { a: 1, b: 1 });
     assert.deepEqual(state.tally.void.map(v => [v.voter, v.reason]), [["dave", "agent"]]);
-    assert.deepEqual(state.proposals.map(p => p.kind), ["conclude", "tiebreak"]);
-    assert.equal(canAct(state, "tiebreak", human("alice")).allowed, true);
-    const agentCheck = canAct(state, "tiebreak", agentOf("alice"));
-    assert.equal(agentCheck.allowed, false);
-    assert.equal(agentCheck.asProposal, true);
-    const agentVote = canAct(state, "vote", agentOf("bob"));
-    assert.equal(agentVote.allowed, false);
-    assert.equal(agentVote.asProposal, false);
   });
 
-  it("finalizes when a person breaks the tie and applies the outcome", () => {
+  it("finalizes when a person breaks the tie", () => {
     const decision = baseDecision({
       closesAt: at(3),
       tiebreaks: [
         { id: "tb-agent", at: at(4), by: agentOf("alice"), choice: "b" },
         { id: "tb-human", at: at(4.5), by: human("alice"), choice: "a" },
       ],
-      applications: [
-        { id: "ap-human", at: at(5), by: human("alice"), note: "Updated task" },
-      ],
     });
     const state = countDecision(decision, [ballot("bob", 1, ["a"]), ballot("carol", 1, ["b"])], { now: ms(6) });
-    assert.equal(state.phase, "applied");
+    assert.equal(state.phase, "ended");
     assert.equal(state.outcome, "a");
     assert.equal(state.decidedBy, "tiebreak");
     assert.deepEqual(state.decidedByActor, human("alice"));
-    assert.equal(state.applied?.id, "ap-human");
-    assert.deepEqual(state.proposals, []);
   });
 });
 
-describe("one person alone (solo workspace)", () => {
-  it("moves through open, chosen, applied, and due to be looked at again with pros and cons on options", () => {
-    const soloBase: DecisionInput = {
-      id: DECISION_ID,
-      workspace: "solo",
-      owner: "me",
-      status: "open",
-      title: "Which database?",
-      options: [
-        { id: "sqlite", label: "SQLite", pros: ["Single file", "Fast"], cons: ["Local only"] },
-        { id: "jsonl", label: "JSONL", pros: ["Append-only", "Sync-friendly"], cons: ["Linear scan"] },
-      ],
-      revisitAt: "2026-12-10",
-    };
-
-    const openState = countDecision(soloBase, [], { now: Date.parse("2026-12-01T08:00:00.000Z") });
-    assert.equal(openState.phase, "open");
-    assert.equal(openState.allowed.vote.allowed, false);
-    assert.equal(openState.allowed.conclude.allowed, true);
-    assert.deepEqual(openState.wording.options[0]?.pros, ["Single file", "Fast"]);
-    assert.equal(openState.revisit.status, "scheduled");
-    assert.equal(openState.nextChangeAt, Date.parse("2026-12-10T00:00:00.000Z"));
-
-    const agentChosen = countDecision({
-      ...soloBase,
-      lifecycle: [{ id: "l1", at: at(1), by: agentOf("me"), kind: "close", outcome: "jsonl" }],
-    }, [], { now: Date.parse("2026-12-02T08:00:00.000Z") });
-    assert.equal(agentChosen.phase, "open");
-    assert.equal(agentChosen.proposals.length, 1);
-    assert.equal(agentChosen.proposals[0]?.outcome, "jsonl");
-
-    const chosen = countDecision({
-      ...soloBase,
-      status: "closed",
-      outcome: "jsonl",
-      closedAt: at(1),
-      closedBy: human("me"),
-    }, [], { now: Date.parse("2026-12-02T08:00:00.000Z") });
-    assert.equal(chosen.phase, "chosen");
-    assert.equal(chosen.outcome, "jsonl");
-    assert.equal(chosen.decidedBy, "person");
-    assert.equal(chosen.allowed.apply.allowed, true);
-
-    const applied = countDecision({
-      ...soloBase,
-      status: "closed",
-      outcome: "jsonl",
-      closedAt: at(1),
-      closedBy: human("me"),
-      applications: [{ id: "ap1", at: at(2), by: human("me") }],
-    }, [], { now: Date.parse("2026-12-10T00:00:00.000Z") });
-    assert.equal(applied.phase, "applied");
-    assert.equal(applied.revisit.status, "due");
-    assert.equal(applied.revisit.due, true);
-    assert.equal(applied.waiting, "revisit");
-    assert.equal(applied.nextChangeAt, null);
-
-    const reviewed = countDecision({
-      ...soloBase,
-      status: "closed",
-      outcome: "jsonl",
-      closedAt: at(1),
-      closedBy: human("me"),
-      applications: [{ id: "ap1", at: at(2), by: human("me") }],
-      revisits: [{ id: "rv1", at: "2026-12-10T09:00:00.000Z", by: human("me"), note: "Still good" }],
-    }, [], { now: Date.parse("2026-12-11T00:00:00.000Z") });
-    assert.equal(reviewed.revisit.status, "reviewed");
-    assert.equal(reviewed.revisit.due, false);
-    assert.equal(reviewed.waiting, null);
-  });
-});
-
-describe("batch counting and wake delay", () => {
-  it("counts multiple decisions in one call and caps wake delays at 15 minutes", () => {
+describe("wake delay", () => {
+  it("caps wake delays at 15 minutes", () => {
     const d1 = baseDecision({ id: "d1", closesAt: at(5) });
-    const d2 = baseDecision({ id: "d2", closesAt: at(10) });
-    const results = countDecisions([d1, d2], [
-      ballot("bob", 1, ["a"], { decisionId: "d1" }),
-      ballot("carol", 2, ["b"], { decisionId: "d2" }),
-    ], { now: ms(1) });
-    assert.equal(results.length, 2);
-    assert.equal(results[0]?.tally.counts.a, 1);
-    assert.equal(results[1]?.tally.counts.b, 1);
-    assert.equal(wakeDelay(results[0]!.nextChangeAt, ms(1)), 15 * 60_000);
-    assert.equal(wakeDelay(results[0]!.nextChangeAt, ms(5) - 5_000), 5_000);
+    const result = countDecision(d1, [ballot("bob", 1, ["a"], { decisionId: "d1" })], { now: ms(1) });
+    assert.equal(result.tally.counts.a, 1);
+    assert.equal(wakeDelay(result.nextChangeAt, ms(1)), 15 * 60_000);
+    assert.equal(wakeDelay(result.nextChangeAt, ms(5) - 5_000), 5_000);
   });
 });
 
 describe("adversarial edge cases", () => {
-  it("parses real ISO timestamps and calendar days strictly without guessing or rolling over", () => {
+  it("parses real ISO timestamps strictly without guessing or rolling over", () => {
     for (const invalid of [
       "2027-02-29",
       "2027-02-31T10:00Z",
@@ -447,9 +333,7 @@ describe("adversarial edge cases", () => {
       "",
     ]) {
       assert.equal(Number.isNaN(parseMoment(invalid)), true, invalid);
-      assert.equal(Number.isNaN(parseRevisitMoment(invalid)), true, invalid);
     }
-    assert.equal(parseRevisitMoment("2028-02-29"), Date.UTC(2028, 1, 29));
     assert.equal(parseMoment("2027-01-05T10:00:00+08:00"), Date.UTC(2027, 0, 5, 2, 0, 0));
     assert.equal(parseMoment("2028-02-29T23:30-02:00"), Date.UTC(2028, 2, 1, 1, 30, 0));
     assert.equal(parseMoment("2028-02-29T23:30:12.5Z"), Date.UTC(2028, 1, 29, 23, 30, 12, 500));
@@ -469,14 +353,6 @@ describe("adversarial edge cases", () => {
         }),
       ],
     });
-    const dupCheck = validateBallot(
-      decision,
-      { decisionId: DECISION_ID, voter: "bob", by: human("bob"), at: at(1), wordingId: "w1", choices: ["toString", "toString"] },
-      { now: ms(1) },
-    );
-    assert.equal(dupCheck.valid, false);
-    assert.equal(dupCheck.code, "duplicate-choice");
-
     const state = countDecision(
       decision,
       [ballot("bob", 1, ["toString", "toString", "constructor"])],
@@ -522,86 +398,21 @@ describe("adversarial edge cases", () => {
   });
 
   it("locks tiebreak during 2-minute grace in non-extending mode and wakes at tiebreak-unlock", () => {
-    const decision = baseDecision({ closesAt: at(3) });
+    const decision = baseDecision({
+      closesAt: at(3),
+      tiebreaks: [{ id: "tb1", at: new Date(ms(3) + VOTE_GRACE_MS).toISOString(), by: human("alice"), choice: "a" }],
+    });
     const tiedBallots = [ballot("bob", 1, ["a"]), ballot("carol", 1, ["b"])];
     const duringGrace = countDecision(decision, tiedBallots, { now: ms(3) + 30_000, allowExtensions: false });
     assert.equal(duringGrace.phase, "ended");
     assert.equal(duringGrace.waiting, "tiebreak");
-    assert.equal(duringGrace.allowed.tiebreak.allowed, false);
-    assert.equal(duringGrace.allowed.tiebreak.reason, "grace-period");
+    assert.equal(duringGrace.outcome, "");
     assert.equal(duringGrace.nextChangeAt, ms(3) + VOTE_GRACE_MS);
     assert.equal(duringGrace.nextChangeReason, "tiebreak-unlock");
 
     const unlocked = countDecision(decision, tiedBallots, { now: ms(3) + VOTE_GRACE_MS, allowExtensions: false });
-    assert.equal(unlocked.allowed.tiebreak.allowed, true);
+    assert.equal(unlocked.outcome, "a");
+    assert.equal(unlocked.decidedBy, "tiebreak");
     assert.equal(unlocked.nextChangeAt, null);
-  });
-
-  it("validates ballots against counting grace, extended windows, agents, archived, and solo decisions", () => {
-    const decision = baseDecision({ closesAt: at(3), quorum: 2 });
-    const duringGrace = validateBallot(
-      decision,
-      { decisionId: DECISION_ID, voter: "bob", by: human("bob"), at: at(3), wordingId: "w1", choices: ["a"] },
-      { now: ms(3) + 10_000 },
-    );
-    assert.equal(duringGrace.valid, false);
-    assert.equal(duringGrace.code, "counting");
-
-    const duringExtension = validateBallot(
-      decision,
-      { decisionId: DECISION_ID, voter: "bob", by: human("bob"), at: at(4), wordingId: "w1", choices: ["a"] },
-      { now: ms(4) },
-    );
-    assert.equal(duringExtension.valid, true);
-
-    assert.equal(
-      validateBallot(decision, { decisionId: DECISION_ID, voter: "bob", by: agentOf("bob"), at: at(1), wordingId: "w1", choices: ["a"] }, { now: ms(1) }).code,
-      "agent",
-    );
-    assert.equal(
-      validateBallot({ ...decision, archived: true }, { decisionId: DECISION_ID, voter: "bob", by: human("bob"), at: at(1), wordingId: "w1", choices: ["a"] }, { now: ms(1) }).code,
-      "archived",
-    );
-    assert.equal(
-      validateBallot({ ...decision, workspace: "solo" }, { decisionId: DECISION_ID, voter: "me", by: human("me"), at: at(1), wordingId: "w1", choices: ["a"] }, { now: ms(1) }).code,
-      "solo",
-    );
-  });
-
-  it("emits exact revisit-soon and revisit-due transitions with revisitLeadMs and ignores agent close on draft", () => {
-    const solo: DecisionInput = {
-      id: DECISION_ID,
-      workspace: "solo",
-      owner: "me",
-      status: "closed",
-      outcome: "a",
-      closedAt: at(0),
-      closedBy: human("me"),
-      title: "Pick tool",
-      options: baseOptions,
-      revisitAt: "2026-12-10",
-    };
-    const lead = 3 * DAY_MS;
-    const dueMs = Date.UTC(2026, 11, 10);
-    const s1 = countDecision(solo, [], { now: Date.UTC(2026, 11, 5), revisitLeadMs: lead });
-    assert.equal(s1.revisit.status, "scheduled");
-    assert.equal(s1.nextChangeAt, dueMs - lead);
-    assert.equal(s1.nextChangeReason, "revisit-soon");
-
-    const s2 = countDecision(solo, [], { now: dueMs - lead, revisitLeadMs: lead });
-    assert.equal(s2.revisit.status, "soon");
-    assert.equal(s2.nextChangeAt, dueMs);
-    assert.equal(s2.nextChangeReason, "revisit-due");
-
-    const draftWithAgentClose = countDecision(
-      {
-        ...baseDecision({ status: "draft", workspace: "solo" }),
-        lifecycle: [{ id: "l1", at: at(1), by: agentOf("alice"), kind: "close", outcome: "a" }],
-      },
-      [],
-      { now: ms(2) },
-    );
-    assert.equal(draftWithAgentClose.phase, "draft");
-    assert.deepEqual(draftWithAgentClose.proposals, []);
   });
 });

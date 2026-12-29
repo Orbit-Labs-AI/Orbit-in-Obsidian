@@ -120,7 +120,7 @@ test("only the revision that includes all current heads may settle a conflict, e
   assert.equal(a.store.lookUp.get(article, id)!.$.open.length, 0);
 });
 
-test("trash lists the last whole record even while an edit waits for its parent", async () => {
+test("trash lists the last whole record even while an edit waits for its parent", { tags: ["store.deletion-receipts"] }, async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "work", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -167,7 +167,7 @@ test("a restore that also clears the parent writes nothing under the one-field d
   assert.equal(a.store.lookUp.deleted(tasks, child)?.parent, parent);
 });
 
-test("withdrawing a deletion does not withdraw another deletion or replace the original author", async () => {
+test("withdrawing a deletion does not withdraw another deletion or replace the original author", { tags: ["store.deletion-receipts"] }, async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "work", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -208,7 +208,7 @@ test("live updates name exactly the changed rows and long text stays out of the 
     [0, "article.write", { came: [], went: [id], changed: [] }]]);
 });
 
-test("withdrawing approval alone is not a judgement, and two rival titles cannot be approved together", async () => {
+test("withdrawing approval alone is not a judgement, and two rival titles cannot be approved together", { tags: ["store.record-flags"] }, async () => {
   const a = await open(69), b = await open(70);
   const name = { en: "Withdraw", zh: "撤销" };
   const withdraw = operation({ id: "article.withdraw", name, what: name, feature: "article.write", does: "write", agent: "may", input: text(50),
@@ -338,7 +338,7 @@ test("a proven old predecessor can replace its own fields but not an unrelated b
   assert.ok(b.store.lookUp.get(article, id)!.$.open.some(q => q.is === "deleted-unseen"));
 });
 
-test("device-only drafts survive restart, evict only older drafts and never reach a shared log", { tags: ["store.drafts"] }, async () => {
+test("device-only drafts survive restart, evict only older drafts and never reach a shared log", { tags: ["store.drafts", "store.device-caches"] }, async () => {
   const drafts = collection({ id: "notes.drafts", feature: "notes.draft", key: { id: text(40) }, fields: { title: text(100), body: long(5000) }, place: "device", most: 2 });
   const a = await open(1);
   for (const key of ["one", "two", "three"]) await decide(a, tx => tx.create(drafts, { title: key, body: "Draft " + key }, { key }), drafts);
