@@ -2,6 +2,7 @@ import {
   collection, command, contract, day, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, point, property, service, setting, shape, signal, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Language, Of, Solid } from "../kernel/index.ts";
+import { accessModule, recordRule } from "./access.ts";
 import { startsWithOrbit } from "./config.ts";
 import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
 import { deviceTakers, oldDevice, taken } from "./transfer.ts";
@@ -128,12 +129,12 @@ export const updatePeople = operation({
   name: { zh: "修改作者和审阅人", en: "Change authors and reviewers" },
   what: { zh: "加入或去掉作者、审阅人，或改成指定的名单。Agent 可以是作者，写作 agent；不能是审阅人。", en: "Adds or takes out authors and reviewers, or sets exactly this list. An agent can be an author, written as agent, never a reviewer." },
   input: shape({ path: notePath, authors: maybe(listChange(person)), reviewers: maybe(listChange(person)) }),
-  refuses: peopleRefusals,
+  refuses: { ...peopleRefusals, "not-yours": { zh: "这篇笔记没有所有者，不能把自己加为作者并获得转交权限", en: "You cannot give yourself the right to hand over an unowned note by adding yourself as an author" } },
   says: ({ path }, language) => language === "zh" ? `修改“${path}”的作者或审阅人` : `Change the authors or reviewers of "${path}"`,
   replaces: ["team/orbit-identity/operation/document.author", "team/orbit-identity/operation/document.authors", "team/orbit-identity/operation/document.reviewers"],
 });
 export const handOver = operation({
-  id: "property.hand-over", feature: "property.transfer-owner", ...inNote, ...inTeam, agent: "asks", properties: [owner, updated],
+  id: "property.hand-over", feature: "property.transfer-owner", ...inNote, ...inTeam, agent: "asks", resumes: true, properties: [owner, updated],
   name: { zh: "转交笔记", en: "Hand over a note" },
   what: { zh: "把笔记交给另一位成员。只有所有者或维护者可以转交；没有所有者时，作者也可以。Agent 不能成为所有者。", en: "Gives the note to another member. Only its owner or a maintainer can; without an owner an author can too. An agent never becomes the owner." },
   input: shape({ path: notePath, to: person, from: orNull(person, { zh: "读到的所有者；null 表示没有。读不懂时不要写 null，会被拒绝并说明 unclear", en: "The owner as it was read; null for nobody. One who can't be read isn't nobody: refused as `unclear`" }) }),
@@ -386,7 +387,7 @@ export const tidyDialog = dialog({ id: "property.tidy-window", feature: "propert
 export const propertyModule = contract({
   id: "property", name: { zh: "属性", en: "Properties" },
   what: { zh: "按工作空间自己的方案读写和整理笔记开头的属性。", en: "Reads, writes and tidies the properties at the head of a note after the workspace's own scheme." },
-  needs: [docmodelModule], collections: [handovers, runs],
+  needs: [docmodelModule, accessModule], collections: [handovers, runs],
   operations: {
     continueTidy, creditNote, getProperties, getRun, handOver, listChanges, listRuns, openTidy, saveHandover, saveRun, takeOver, tidyNote, tidyAll, undoTidy, updateProperties, updatePeople,
   },
@@ -396,6 +397,14 @@ export const propertyModule = contract({
   points: [propertyReads],
   gives: [
     give(startsWithOrbit, { id: "property.credit", feature: "property.edit-credit", data: null }),
+    recordRule(handovers, (change, by) => {
+      if (!by.restores && !by.solo) {
+        if (change.is === "create" && change.set.file && change.set.to && change.set.done === false) return { yes: true };
+        if (change.is === "change" && change.field === "done" && !change.old && change.new &&
+          change.before.$.made.device === by.device && change.before.$.made.by?.person === by.person) return { yes: true };
+      }
+      return { yes: false, code: "not-allowed", says: { zh: "转交记录只能随笔记的转交更新。", en: "Only handing over the note can change its history." } };
+    }),
     give(managedNotes, { id: "property.notes", feature: "property.safe-edit", data: {} }),
     give(noteRegions, { id: "property.owner", feature: "property.transfer-owner", data: { use: handOver.id, sealed: true }, ...inTeam }),
     give(propertyReads, { id: "property.reads", feature: "property.model", data: {} }),

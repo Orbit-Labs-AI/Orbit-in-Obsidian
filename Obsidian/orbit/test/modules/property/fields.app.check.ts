@@ -44,6 +44,12 @@ async function ready() {
       await plugins.enablePlugin("orbit");
     });
     await hand.until("the kernel runs for a team", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      orbit.setRole("maintainer");
+      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": "" } });
+      await orbit.still();
+    });
   }
 }
 
@@ -90,6 +96,11 @@ if (scenario === "team") {
     await hand.press("yes", "Hand over");
     await says("Owner", ["Marta Silva"]);
     await onDisk(DELTA, "Owner: marta\n");
+    await hand.until("the completed handover is shared", () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const records = orbit.part("property").of.collections.find((entry: any) => entry.id === "property.handovers");
+      return [...orbit.me.all(records)].some(row => row.from === "ben" && row.to === "marta" && row.done && !row.$.private);
+    });
   });
   step("folded properties, the source and a hidden head leave the authors in the title bar; the reading view has its rows", async () => {
     await inTitle(null);
