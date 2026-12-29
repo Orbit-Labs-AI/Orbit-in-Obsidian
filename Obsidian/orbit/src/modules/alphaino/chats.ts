@@ -1,10 +1,10 @@
 import { BUILT_IN, cannot, isActive, requests } from "../../contracts/agent.ts";
 import {
   answerOf, chatOf, chatRefusals, chats, keepReading, limits, NEW, nextOf, nexts, readingOf, readings, turns, updateChat,
-  type alphainoModule, type Chat, type ChatKey, type getChat, type Turn, type TurnKey,
+  type alphainoModule, type Chat, type ChatKey, type clearNext, type getChat, type setNext, type Turn, type TurnKey,
 } from "../../contracts/alphaino.ts";
 import { answers } from "../../contracts/answer.ts";
-import { digest, Refusal, type Act, type By, type Eye, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
+import { digest, Refusal, type Act, type By, type Eye, type Implementation, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 
 type Handlers = Pick<Implementation<typeof alphainoModule>["operations"],
   "addAnswer" | "clearNext" | "createQuestion" | "deleteChat" | "getChat" | "keepReading" | "listChats" | "restoreChat" | "setNext" | "updateChat">;
@@ -143,6 +143,32 @@ export async function keepSources(caller: Speaker, input: Reading): Promise<void
   finally { active.delete(exact); }
 }
 
+function nextState(row: Rec<typeof nexts> | undefined) {
+  return { about: row?.about ?? [], files: row?.files ?? [], model: row?.model ?? null, thinking: row?.thinking ?? null };
+}
+
+function nextVersion(row: Rec<typeof nexts> | undefined) {
+  return row ? digest(JSON.stringify(nextState(row))) : null;
+}
+
+function changeNext(tx: Tx, me: string, input: Of<typeof setNext.input> | Of<typeof clearNext.input>) {
+  const { chat, after } = input;
+  if (tx.by.person !== me) throw missing();
+  if ("about" in input && chat !== NEW) current(tx.visible, chat as ChatKey);
+  const key = nextOf(chat), had = tx.get(nexts, key);
+  if (had && tx.by.agent && had.$.last.by?.agent?.id !== tx.by.agent.id && !tx.readPrivate()) throw notAllowed();
+  if (after !== undefined && after !== nextVersion(had)) throw changed();
+  if (!("about" in input)) {
+    if (had) tx.delete(nexts, key);
+  } else {
+    const { about, files, model, thinking } = input;
+    const value = { about, files, ...(model !== undefined && { model }), ...(thinking !== undefined && { thinking }) };
+    if (had) tx.change(nexts, key, value);
+    else if (about.length || files.length || model || thinking) tx.create(nexts, value, { key });
+  }
+  return { back: { chat, ...nextState(had), after: nextVersion(tx.get(nexts, key)) } };
+}
+
 export function chatHandlers(me: string): Handlers {
   return {
     createQuestion: {
@@ -237,17 +263,7 @@ export function chatHandlers(me: string): Handlers {
         tx.create(readings, { sources, left, earlier }, { key, private: true });
       },
     },
-    clearNext(tx, { chat }) {
-      if (tx.by.person !== me) throw missing();
-      tx.delete(nexts, nextOf(chat));
-    },
-    setNext(tx, { chat, about, files, model, thinking }) {
-      if (tx.by.person !== me) throw missing();
-      if (chat !== NEW) current(tx.visible, chat as ChatKey);
-      const key = nextOf(chat), had = tx.get(nexts, key);
-      const value = { about, files, ...(model !== undefined && { model }), ...(thinking !== undefined && { thinking }) };
-      if (had) tx.change(nexts, key, value);
-      else if (about.length || files.length || model || thinking) tx.create(nexts, value, { key });
-    },
+    clearNext(tx, input) { return changeNext(tx, me, input); },
+    setNext(tx, input) { return changeNext(tx, me, input); },
   };
 }
