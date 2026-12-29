@@ -1,5 +1,5 @@
 import {
-  checked, collection, command, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
+  checked, collection, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
   type By, type Eye, type Fields, type Key, type Name, type Of, type Revision, type Speaker, type Values,
 } from "../kernel/index.ts";
 import { recordRule } from "./access.ts";
@@ -152,10 +152,6 @@ export const oldConflictWriter = oldWriter(conflicts, "sync.conflict-records");
 export const conflictHistory = give(oldKinds, {
   id: "sync.old-conflicts", feature: oldConflictWriter.team.feature, data: { feature: oldConflictWriter.team.feature },
 });
-export const conflictOperations = {
-  importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
-  keepConflictReceipt, listConflicts, readConflict, recordConflict, resolveFileConflict, showConflicts,
-};
 export const conflictNotes = give(managedNotes, { id: "sync.conflict-notes", feature: "sync.conflict-safe-choice", data: {} });
 export const conflictDialog = dialog({
   id: "sync.conflicts-dialog", feature: "sync.conflict-card", name: showName, icon: "columns-2", size: "large", input: showConflicts.input,
@@ -163,7 +159,6 @@ export const conflictDialog = dialog({
 export const conflictWays = [
   way("menu", showConflicts, { id: "sync.conflicts-in-editor", at: "editor", group: "open", name: showName }),
   way("menu", showConflicts, { id: "sync.conflicts-in-file", at: "file", group: "open", name: showName }),
-  command(showConflicts, { input: {} }),
 ] as const;
 export const conflictWaiting = give(waiting, {
   id: "sync.conflict-todos", feature: "sync.conflict-todo", data: {}, name: { en: "Conflicts to settle", zh: "待处理的同步冲突" },

@@ -3,8 +3,9 @@ import {
   type AnyOperation, type Name, type Of, type Service,
 } from "../kernel/index.ts";
 import {
-  conflictAuthority, conflictCollections, conflictDialog, conflictEvents, conflictHistory, conflictNotes, conflictOperations,
-  conflictWaiting, conflictWays, type JoinConflicts,
+  conflictAuthority, conflictCollections, conflictDialog, conflictEvents, conflictHistory, conflictNotes, conflictWaiting,
+  conflictWays, keepConflictReceipt, listConflicts, oldConflictWriter, readConflict, recordConflict, resolveFileConflict,
+  showConflicts, type JoinConflicts,
 } from "./conflict.ts";
 import { docmodelModule } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
@@ -220,10 +221,15 @@ export const syncModule = contract({
   settings: [gitCarries],
   signals: [syncChanged],
   needs: [docmodelModule], reads: [registeredFiles], collections: conflictCollections, events: conflictEvents,
-  operations: { ...conflictOperations, syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus },
+  operations: {
+    syncChoose, followAgain, syncHeld, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
+    keepBranch, keepConflictReceipt, listConflicts, syncNow, openSync, readConflict, recordConflict, resolveFileConflict,
+    showConflicts, syncStatus,
+  },
   gives: [
-    conflictAuthority, conflictDialog, conflictHistory, conflictNotes, conflictWaiting, ...conflictWays,
+    conflictNotes, conflictWaiting, conflictAuthority, conflictDialog, ...conflictWays, conflictHistory,
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
-    command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,
+    command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }),
+    command(showConflicts, { input: {} }), syncItem,
   ],
 });
