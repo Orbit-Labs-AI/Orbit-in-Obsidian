@@ -639,8 +639,8 @@
       "en": "Put live parts into a note",
       "zh": "在笔记里放交互块",
       "question": {
-        "en": "How do I get buttons, forms and charts into a note?",
-        "zh": "怎样在笔记里放按钮、表单和统计图？"
+        "en": "How do I add a row to a table from a form in my note?",
+        "zh": "怎样用笔记里的表单给表格加一行？"
       },
       "lines": 60,
       "old": [],
@@ -936,7 +936,7 @@
             "cite.set",
             "cite.look-up"
           ],
-          "says": "What leaves this device when a number is looked up."
+          "says": "A lookup needs explicit device consent and a press. Explain which identifier or title is sent."
         },
         {
           "id": "check",
@@ -2061,6 +2061,7 @@
             "mention.recipients",
             "mention.question",
             "context.pack",
+            "context.freshness",
             "context.privacy"
           ]
         },
@@ -2562,7 +2563,16 @@
           "from": [
             "memory"
           ],
-          "owns": [],
+          "owns": [
+            "memory.along",
+            "memory.browse",
+            "memory.by-itself",
+            "memory.in-item",
+            "memory.look-up",
+            "memory.sources",
+            "memory.sum-up",
+            "memory.write"
+          ],
           "says": "By person, project, time and further dimensions."
         },
         {
@@ -2573,7 +2583,12 @@
           "from": [
             "memory"
           ],
-          "owns": [],
+          "owns": [
+            "memory.correct",
+            "memory.forget",
+            "memory.merge",
+            "memory.now"
+          ],
           "says": "What happens to what was drawn from it."
         },
         {
@@ -2584,7 +2599,9 @@
           "from": [
             "memory"
           ],
-          "owns": []
+          "owns": [
+            "memory.dimensions"
+          ]
         }
       ]
     },
@@ -3022,8 +3039,8 @@
       "en": "Keep files in order",
       "zh": "整理文件",
       "question": {
-        "en": "How do I move, archive or delete notes without breaking anything?",
-        "zh": "怎样移动、归档或删除笔记，又不弄坏别的内容？"
+        "en": "How do I archive, delete or restore a note and its tasks?",
+        "zh": "怎样归档、删除或恢复一篇笔记和它的任务？"
       },
       "lines": 45,
       "old": [
@@ -3148,7 +3165,9 @@
           ],
           "owns": [
             "document.agent-create-update",
+            "document.auto-attribution",
             "document.create-attributed",
+            "document.set-people",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -3510,9 +3529,18 @@
           "zh": "连接账号",
           "for": "everybody",
           "from": [
+            "auth",
             "forge"
           ],
           "owns": [
+            "auth.github-auto",
+            "auth.github-connect",
+            "auth.github-consumers",
+            "auth.github-disconnect",
+            "auth.github-match",
+            "auth.github-retry",
+            "auth.github-secret",
+            "auth.wait-identity",
             "forge.settings"
           ],
           "says": "Where the token lies, how one knows which account is used, and how to end it."
@@ -3935,6 +3963,7 @@
           "for": "team",
           "from": [],
           "owns": [
+            "auth.per-member",
             "config.explain",
             "config.own-appearance"
           ]
@@ -4226,6 +4255,14 @@
             "agent.rules"
           ],
           "says": "What each may have changed, and how often."
+        },
+        {
+          "id": "sharing",
+          "en": "Share a memory or allow it in a shared answer",
+          "zh": "分享记忆或允许在共享回答中使用记忆",
+          "for": "team",
+          "from": ["memory"],
+          "owns": ["memory.lend", "memory.share"]
         },
         {
           "id": "ask",
@@ -4833,6 +4870,7 @@
         "comment.agent-read",
         "comment.agent-write",
         "editor.find-drafts",
+        "embed.read",
         "genui.skill",
         "logs.agent-read",
         "mention.places",
@@ -4848,6 +4886,20 @@
       "features": [
         "diagram.old-crop",
         "sync.merge-tasks"
+      ]
+    },
+    {
+      "why": "Shown inline in a note with its title, state and menu; commands and the card speak for themselves.",
+      "features": [
+        "embed.act",
+        "embed.block",
+        "embed.card",
+        "embed.form",
+        "embed.insert",
+        "embed.link",
+        "embed.paper",
+        "embed.places",
+        "embed.titles"
       ]
     }
   ]

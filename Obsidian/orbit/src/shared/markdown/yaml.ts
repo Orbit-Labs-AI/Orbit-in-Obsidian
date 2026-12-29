@@ -650,8 +650,8 @@ function listText(values: YamlScalar[], old: Entry | undefined, indent: string, 
 
 function unsupported(line: number | null) {
   return makeError("unsupported-entry", line, null,
-    `${line === null ? "One property" : `The property in line ${line}`} holds more than a simple value or list, such as nested lines or a text over several lines, so it stays as it is.`,
-    `${line === null ? "有一条属性" : `第 ${line} 行的属性`}不是简单的值或列表，例如含有嵌套内容或多行文字，因此保持原样。`);
+    "Edit this property in the note. Orbit can change only simple values or lists under a name on its own line.",
+    "请在笔记中手动修改这个属性。Orbit 只能修改独占一行的属性名下的简单值或列表。");
 }
 
 function render(change: Change, source: Entry | undefined, indent: string, eol: string): string | YamlError {

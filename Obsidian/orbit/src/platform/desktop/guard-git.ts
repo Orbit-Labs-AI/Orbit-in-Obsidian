@@ -1,6 +1,7 @@
 import type { Clock } from "../../kernel/index.ts";
 import type { GitSignerStatus, GitTeamFileVerdict, GuardGit, TeamChecks, TrustedTeam } from "../../contracts/guard-team.ts";
 import { GitError, openGit, type GitRepository, type Settings } from "./git/index.ts";
+import { createHash } from "node:crypto";
 import { sortIgnored } from "./git/private-sort.ts";
 import { syncHook } from "./git/hooks.ts";
 import { Folder } from "./git-carrier/folder.ts";
@@ -73,14 +74,14 @@ export class DesktopGuard implements GuardGit {
     finally { await repo.dispose(); }
   }
 
-  async #trust(repo: GitRepository, signal: AbortSignal) {
-    const source = this.#source, head = await repo.head(signal);
+  async #trust(repo: GitRepository, signal: AbortSignal, tip?: string) {
+    const source = this.#source, head = tip ?? await repo.head(signal);
     if (!source || !head) throw new GitError("not-repository");
     const revision = source.revision;
     if (head === this.#last?.head && revision === this.#last.revision) return this.#last;
     const ledger = await repo.signing.ledger(head, signal);
     const team = await source.inspect(ledger);
-    if (source !== this.#source || revision !== source.revision || head !== await repo.head(signal)) throw new GitError("cancelled");
+    if (source !== this.#source || revision !== source.revision || !tip && head !== await repo.head(signal)) throw new GitError("cancelled");
     return this.#last = { head, revision, team };
   }
 
@@ -96,17 +97,23 @@ export class DesktopGuard implements GuardGit {
     });
   }
 
-  verifyTeamFile(path: string, signal: AbortSignal): Promise<GitTeamFileVerdict> {
+  verifyTeamFile(path: string, signal: AbortSignal, tip?: string): Promise<GitTeamFileVerdict> {
     return this.withGit(signal, async repo => {
-      const { head, team, revision } = await this.#trust(repo, signal);
+      const { head, team, revision } = await this.#trust(repo, signal, tip);
       const version = await repo.signing.last(head, path, signal);
       if (!version) return { path, trusted: false, unverifiable: false, reason: "untracked", author: "", headBlob: "" };
       const permitted = team.allows(version.id);
       const valid = permitted === true && (team.status.required === false || team.status.required === true &&
         (await repo.signing.verify([version.id], team.keys, signal)).has(version.id));
-      const current = this.#source?.revision === revision && await repo.head(signal) === head;
+      let sha256: string | undefined;
+      if (valid && /\/plugins\/[^/]+\/(main\.js|manifest\.json|styles\.css)$/i.test(path)) {
+        for await (const blob of repo.objects([{ oid: version.blob }], { signal })) {
+          if (blob?.type === "blob") sha256 = createHash("sha256").update(blob.bytes).digest("hex");
+        }
+      }
+      const current = this.#source?.revision === revision && (tip ?? await repo.head(signal)) === head;
       const trusted = valid && current, unverifiable = permitted === null || !current;
-      return { path, trusted, unverifiable, reason: trusted ? "ok" : unverifiable ? "unverified" : "untrusted", author: version.email, headBlob: version.blob };
+      return { path, trusted, unverifiable, reason: trusted ? "ok" : unverifiable ? "unverified" : "untrusted", author: version.email, headBlob: version.blob, ...(sha256 && { sha256 }) };
     });
   }
 
@@ -123,7 +130,7 @@ export class DesktopGuard implements GuardGit {
     return this.withGit(signal, async repo => {
       if (await repo.hooksConfigured(signal)) return { status: "skipped", reason: {
         en: "Your Git hooks are configured separately. Nothing was changed.",
-        zh: "你的 Git 钩子已单独配置，未作改动。",
+        zh: "你的 Git 钩子已单独配置，未作修改。",
       } };
       return syncHook(repo.common, script, signal);
     });

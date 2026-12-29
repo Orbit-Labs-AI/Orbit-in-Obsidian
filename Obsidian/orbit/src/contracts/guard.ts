@@ -1,4 +1,5 @@
 import {
+  isPrivateVaultPath,
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
@@ -6,16 +7,17 @@ import { recordRule } from "./access.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
-  approvedBuilds, guardOldOperations, guardReasons, handOverMaintainers, maintainerRoster, maintainersChanged,
-  protectedRules, signerPin, teamSigners, type GuardReason,
-  privateMoves, rememberGit, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
+  approvedBuilds, approvePluginBuild, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, maintainerRoster, maintainersChanged,
+  protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
+  handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
+  privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
 export { guardReasons, type GuardReason };
 
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
-  version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true;
+  version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true; topLevelChange?: true; tip?: string;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -29,7 +31,7 @@ export const vaultParts = (path: string) => path.split(/[\\/]/);
 
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
   const parts = vaultParts(path);
-  if (ignored || parts.slice(0, -1).some(part => {
+  if (ignored || isPrivateVaultPath(path) || parts.slice(0, -1).some(part => {
     const name = folded(part);
     return name === "私有" || name === "私人" || name === "private" ||
       (folder && name === folded(folder)) || additional.some(other => other && name === folded(other));
@@ -210,11 +212,14 @@ export const setupFolder = {
 export const guardModule = contract({
   id: "guard", fixed: true, name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
-  collections: [approvedBuilds, maintainerRoster, privateMoves, protectedRules, signerPin, teamSigners],
+  collections: [approvedBuilds, heldConfig, maintainerRoster, privateMoves, protectedRules, signerPin, teamSigners],
   operations: {
+    approvePluginBuild,
     decideDeletions,
+    forgetHeldConfig,
     handOverMaintainers,
     ...guardOldOperations,
+    runInstallPreflight,
     listKept,
     pinSignersOp,
     rememberGit,
@@ -223,22 +228,28 @@ export const guardModule = contract({
     signerStatusOp,
     sortPrivateNow,
     guardStatus,
+    teamGuardStatus,
+    updateProtectedPaths,
   },
   reads: [settings, deviceSettings, maintainerRoster, protectedRules],
   settings: [deletionLimit, privateFolder, autoSortPrivate],
-  signals: [deletionDecided, filesHeld, maintainersChanged, policyChanged, signersChanged],
+  signals: [deletionDecided, filesHeld, heldConfigChanged, maintainersChanged, policyChanged, signersChanged],
   points: [maintainers, transferGuard],
   gives: [
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
+    handOverDialog,
     { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },
     give(oldKinds, { id: "guard.old", feature: "guard.hand-over-maintainers", data: { feature: "guard.hand-over-maintainers" } }),
     give(oldKinds, { id: "guard.old-approved-builds", feature: "guard.unapproved-plugins", data: { feature: "guard.unapproved-plugins" } }),
     give(oldKinds, { id: "guard.old-protected", feature: "guard.protected-paths", data: { feature: "guard.protected-paths" } }),
     give(oldKinds, { id: "guard.old-signer-pin", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
     give(oldKinds, { id: "guard.old-signers", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
+    protectedPathsDialog,
     { ...recordRule(protectedRules, "owner"), id: "guard.protected" },
     give(maintainers, { id: "guard.roster", feature: "guard.maintainer-chain", data: {} }),
     { ...recordRule(teamSigners, "owner"), id: "guard.signers" },
+    signersDialog,
+    teamProtectionPart,
   ],
 });

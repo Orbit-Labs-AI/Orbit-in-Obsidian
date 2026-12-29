@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addRow, addRowAct, blockDrafts, blockLimits, checkBlocks, dropDraft, getBlock, keepDraft, noteAct } from "../../../src/contracts/component.ts";
-import { createTask } from "../../../src/contracts/task.ts";
+import { createTask, updateTask } from "../../../src/contracts/task.ts";
 
 const rest = { into: "row", names: "column" } as const, words = { zh: "标题", en: "Title" };
 const open = { ...createTask, inNotes: true as const };
@@ -21,7 +21,7 @@ test("an operation is opened to notes only with everything it needs, and a name 
   // @ts-expect-error nobody would say what goes into the row
   noteAct({ operation: addRow, inputs: {}, table: "table" });
   // @ts-expect-error the operation isn't open to notes
-  noteAct({ operation: createTask, inputs: { title: { words } } });
+  noteAct({ operation: updateTask, inputs: {} });
   // @ts-expect-error a task needs a title
   noteAct({ operation: open, inputs: { due: { words } } });
   // @ts-expect-error a name is no assignee

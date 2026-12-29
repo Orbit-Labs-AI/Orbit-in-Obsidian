@@ -1,14 +1,17 @@
+import { logFolder, orbitFolder } from "../../shared/orbit-root.ts";
 import {
   ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
-import { protectedRules } from "../../contracts/guard-team.ts";
+import { approvedBuilds, installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
 import { createSignerPart } from "./signers.ts";
+import { teamUi } from "./team-ui.ts";
 import { privateSorting } from "./private-sort.ts";
+import { teamProtection } from "./team-wire.ts";
 import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
 
 type Direction = "going" | "coming";
@@ -32,15 +35,15 @@ interface Review {
   decided: Decision | null; applied?: boolean;
 }
 
-const log = /^Orbit\/log\//i;
+const log = logFolder.toLowerCase();
 const legacy = /^(?:Agent\/)?Collaboration\//i;
 
 async function preserved(context: Context, { removed, kept }: LogPieces, signal: AbortSignal) {
   const covered = new Set<string>(), acts = new Set<string>();
   for (const files of [kept, removed]) for (const [path, raw] of files) {
     signal.throwIfAborted();
-    if (!path.startsWith("Orbit/log/") || files === kept && removed.has(path)) continue;
-    const content = await context.inspectLog(path.slice(6), raw);
+    if (!path.startsWith(logFolder) || files === kept && removed.has(path)) continue;
+    const content = await context.inspectLog(path.slice(orbitFolder.length), raw);
     if (content.warning || !content.acts.length) continue;
     const device = path.split("/")[2]!;
     const keys = content.acts.map(act => device + ":" + JSON.stringify(act));
@@ -129,7 +132,7 @@ class Moves {
     const pendingMoves: string[] = [], missing = new Map<string, Loss>();
     for (const file of this.#gone) {
       const { path, version } = file;
-      const name = path.replaceAll("\\", "/"), piece = log.test(name);
+      const name = path.replaceAll("\\", "/"), piece = name.toLowerCase().startsWith(log);
       const record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
       if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
       const prior = reverse?.applied && reverse.decided === "restore" && reverse.files.get(path);
@@ -162,6 +165,8 @@ function sameBatch(old: Review, files: ReadonlyMap<string, Loss>): boolean {
 export default implement(guardModule, (context, caller) => {
   const signing = createSignerPart(context, () => maintainersPart.maintainers);
   const maintainersPart = createMaintainersPart(context, caller);
+  const sorting = privateSorting(context, maintainersPart.maintainers, signing.remember);
+  const team = teamProtection(context, maintainersPart, signing.remember, sorting.status);
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[]; counts: Map<GuardReason, number> }>();
   let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), protStamp = context.newest(protectedRules), rules = policy(context);
@@ -187,8 +192,18 @@ export default implement(guardModule, (context, caller) => {
     announced = updated;
     changed();
   };
-  for (const table of [settings, deviceSettings]) context.live(table, { where: row => /^(guard|document|lifecycle)(@|$)/.test(row.id) }, refresh);
-  context.live(protectedRules, { where: row => row.rule === GUARD_PROTECTED_KEY }, refresh);
+  for (const table of [settings, deviceSettings]) context.defer(context.live(table, { where: row => /^(guard|document|lifecycle)(@|$)/.test(row.id) }, refresh));
+  for (const table of [protectedRules, approvedBuilds]) {
+    let seen = context.newest(table);
+    context.defer(context.live(table, {}, () => {
+      const latest = context.newest(table);
+      if (seen === latest) return;
+      seen = latest;
+      announced = current();
+      changed();
+    }));
+  }
+  context.defer(maintainersPart.maintainers.watch(changed));
   changed();
   const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...current(), ignored });
 
@@ -253,16 +268,35 @@ export default implement(guardModule, (context, caller) => {
     };
     const covered = logs && await preserved(context, logs, signal);
     const reverse = direction === "coming" ? reviews.get("going") : undefined;
-    const moves = new Moves();
+    const moves = new Moves(), pending: Moving[] = [];
+    const batch = rules.team ? team.batch(direction === "coming", signal) : null;
     for (const [i, file] of files.entries()) {
       if (i && i % 512 === 0) {
         await context.work.breathe();
         signal.throwIfAborted();
         context.signal.throwIfAborted();
       }
-      const reason = checkPrivacy(file, direction, privacy);
+      let reason = checkPrivacy(file, direction, privacy);
+      if (batch && (!reason || reason === "unknown" && file.ignored === false)) {
+        const check = batch.check(file);
+        if (check instanceof Promise) {
+          await check;
+          pending.push(file);
+          continue;
+        }
+        reason = check ?? reason;
+      }
       if (reason) hold(file.path, reason);
       moves.consider(file, direction, held.get(file.path));
+    }
+    if (pending.length && batch) {
+      signal.throwIfAborted();
+      const heldBack = await batch.finish();
+      for (const file of pending) {
+        const reason = heldBack.get(file.path) ?? checkPrivacy(file, direction, privacy);
+        if (reason) hold(file.path, reason);
+        moves.consider(file, direction, reason);
+      }
     }
     signal.throwIfAborted();
     context.signal.throwIfAborted();
@@ -279,6 +313,7 @@ export default implement(guardModule, (context, caller) => {
 
   return {
     gives: {
+      ...teamUi,
       "guard.roster": maintainersPart.maintainers,
       "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.maintainers.administrator()),
       "guard.protected": checkTeamRule,
@@ -314,8 +349,11 @@ export default implement(guardModule, (context, caller) => {
     operations: {
       handOverMaintainers: (tx, input) => maintainersPart.handOver(tx, input),
       ...signing.operations,
-      sortPrivateNow: privateSorting(context, maintainersPart.maintainers, signing.remember),
+      sortPrivateNow: sorting,
+      ...team.operations,
       ...guardOldTakeHandlers,
+      runInstallPreflight: ({ mode = "install", teamVaultOverride = false }) =>
+        context.use(installPreflightHost).check({ mode, teamVaultOverride }),
       listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),
       showKept: ({ id, offset = 0 }) => context.use(keptVersions).show(id, offset),
       restoreKept: { run: ({ id }, turn) => context.use(keptVersions, turn).restore(id, turn.signal) },

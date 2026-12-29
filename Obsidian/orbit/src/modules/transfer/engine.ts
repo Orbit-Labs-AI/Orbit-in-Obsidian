@@ -28,7 +28,7 @@ export interface Device {
 
 const git = "obsidian-git";
 const legacy = (id: string) => isLegacyPluginId(id) || id === git;
-const changed = () => new Refusal("changed", { zh: "插件列表已变化，请重新加载 Obsidian。", en: "The plugin list changed. Reload Obsidian." });
+const changed = () => new Refusal("changed", { zh: "插件列表已修改，请重新加载 Obsidian。", en: "The plugin list has changed. Reload Obsidian." });
 function parseList(raw: string | null): string[] {
   const value: unknown = raw && JSON.parse(raw);
   if (!Array.isArray(value) || !value.every(id => typeof id === "string" && id.length)) throw changed();
@@ -82,7 +82,7 @@ export class Switch {
     if (!proof.carrierReady?.() || !proof.recordsReady?.()) throw new Refusal("preview", {
       zh: "新版同步和旧记录导入尚未全部就绪。旧版将继续运行。", en: "Sync and record import are not both ready. The old plugins will keep running.",
     });
-    if (!proof.allSent?.()) throw new Refusal("pending", { zh: "请等所有更改都同步后再切换。", en: "Wait until all changes have been sent." });
+    if (!proof.allSent?.()) throw new Refusal("pending", { zh: "请等所有修改都同步后再切换。", en: "Wait until all changes have been sent." });
     if (!proof.listIsLocal?.()) throw new Refusal("shared", { zh: "请先停止在设备间同步插件列表。", en: "Stop sharing the active plugin list between devices first." });
   }
 
@@ -99,7 +99,7 @@ export class Switch {
     const unread = await this.device.support.unread?.();
     if (unread && unread.length > 0) {
       throw new Refusal("unread", {
-        zh: "此版本尚不能读取：" + unread.map(one => one.zh).join("、") + "。",
+        zh: "当前版本尚不能读取：" + unread.map(one => one.zh).join("、") + "。",
         en: "This build cannot read yet: " + unread.map(one => one.en).join(", ") + ".",
       });
     }

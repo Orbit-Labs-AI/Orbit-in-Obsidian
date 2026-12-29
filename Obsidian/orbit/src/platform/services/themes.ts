@@ -5,7 +5,7 @@ import { switchTheme, type BorrowedReport } from "../borrowed.ts";
 
 const words = {
   unwritten: {
-    zh: "主题文件没能写进去，所以什么都没有改变。请检查剩余空间，以及 Obsidian 能不能写入仓库的设置文件夹，然后再试一次。",
+    zh: "无法写入主题文件，原有设置保持不变。请检查可用磁盘空间，以及 Obsidian 是否能写入仓库的设置文件夹，然后再试一次。",
     en: "The files of the theme could not be written, so nothing has changed. Check the free space and whether Obsidian may write into the settings folder of this vault, then try again.",
   },
   halfWritten: {

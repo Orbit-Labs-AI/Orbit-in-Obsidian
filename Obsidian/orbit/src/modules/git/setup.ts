@@ -6,7 +6,7 @@ export function gitSetup(context: Context) {
     async run({ version }: { version: string }, turn: Speaker) {
       const authorize = async (team: string) => {
         if (context.workspace.kind !== "team" || !turn.may(updateIgnoreBlock).yes) {
-          throw new Refusal("forbidden", { en: "A maintainer needs to approve the team repository.", zh: "请维护者批准团队仓库。" });
+          throw new Refusal("forbidden", { en: "A maintainer needs to approve the team repository.", zh: "请维护者批准团队 Git 仓库。" });
         }
         await turn.call(updateSettings, { for: "team", set: { [gitTeamDestination.id]: team } });
       };

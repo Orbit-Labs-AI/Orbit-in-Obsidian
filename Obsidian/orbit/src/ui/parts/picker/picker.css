@@ -1,15 +1,4 @@
 @layer orbit.parts {
-  .orbit-picker {
-    min-inline-size: 0;
-  }
-
-  .orbit-picker-single-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    min-block-size: var(--orbit-target);
-  }
-
   .orbit-picker-trigger {
     flex: 1 1 0;
     display: flex;
@@ -37,17 +26,13 @@
     background: var(--orbit-touched);
   }
 
-  .orbit-picker[data-wrong] .orbit-picker-val {
-    text-decoration: underline wavy 1.5px var(--orbit-crit);
-    text-decoration-skip-ink: none;
-    text-underline-offset: 0.3em;
-  }
-
   .orbit-picker-trigger[data-empty] {
     color: var(--orbit-soft);
   }
 
-  .orbit-picker-trigger[aria-disabled="true"] {
+  .orbit-picker-trigger[aria-disabled="true"],
+  .orbit-picker-add[aria-disabled="true"],
+  .orbit-picker-list-option[data-refused] {
     color: var(--orbit-soft);
     cursor: default;
   }
@@ -98,12 +83,6 @@
     font-size: var(--orbit-side);
   }
 
-  .orbit-picker-caret {
-    flex: none;
-    display: inline-flex;
-    color: var(--orbit-soft);
-  }
-
   .orbit.orbit-picker-tokens {
     display: flex;
     flex-wrap: wrap;
@@ -124,15 +103,6 @@
     color: var(--orbit-here);
     font-size: var(--orbit-text);
     cursor: pointer;
-  }
-
-  .orbit-picker-add:hover:not([aria-disabled="true"]) {
-    background: var(--orbit-touched);
-  }
-
-  .orbit-picker-add[aria-disabled="true"] {
-    color: var(--orbit-soft);
-    cursor: default;
   }
 
   @media (hover: none) {
@@ -195,21 +165,12 @@
     outline: none;
   }
 
-  .orbit-picker-list-search::placeholder {
-    color: var(--orbit-soft);
-    opacity: 1;
-  }
-
   .orbit-picker-list-listbox {
-    max-block-size: 280px;
+    max-block-size: min(280px, calc(100vh - var(--orbit-room-top) - var(--orbit-room-bottom)));
     overflow-y: auto;
     display: grid;
     grid-auto-rows: max-content;
     gap: 1px;
-  }
-
-  .orbit-picker-list-listbox:focus {
-    outline: none;
   }
 
   .orbit-picker-list-group {
@@ -229,17 +190,10 @@
     cursor: pointer;
   }
 
-  .orbit-picker-list-option[data-on] {
-    background: var(--orbit-near);
-  }
-
-  .orbit-picker-list-option[data-refused] {
-    color: var(--orbit-soft);
-    cursor: default;
-  }
-
-  .orbit-picker-list-option[data-create] {
-    color: var(--orbit-here);
+  @media (pointer: coarse) {
+    .orbit-picker-list-option {
+      min-block-size: max(44px, var(--orbit-target));
+    }
   }
 
   .orbit-picker-list-tick {
@@ -271,10 +225,6 @@
     font-size: var(--orbit-small);
   }
 
-  .orbit-picker-list-status[data-status="ready"] {
-    color: var(--orbit-ai);
-  }
-
   .orbit-picker-list-away {
     color: var(--orbit-warn);
     font-size: var(--orbit-small);
@@ -287,16 +237,6 @@
     font-size: var(--orbit-side);
     line-height: 1.45;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-picker-list-note,
-  .orbit-picker-list-more,
-  .orbit-picker-list-empty {
-    color: var(--orbit-soft);
-  }
-
-  .orbit-picker-list-refused {
-    color: var(--orbit-crit);
   }
 
   .orbit-picker-list-empty,

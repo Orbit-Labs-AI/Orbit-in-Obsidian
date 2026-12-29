@@ -1,7 +1,20 @@
+import { requests, runJournal } from "./agent.ts";
+import { answers } from "./answer.ts";
+import { readings } from "./alphaino.ts";
+import { comments } from "./comment.ts";
+import { decisions } from "./decision.ts";
+import { registeredFiles } from "./document.ts";
+import { entries } from "./memory.ts";
+import { exchanges } from "./model.ts";
+import { projects } from "./project.ts";
+import { tasks } from "./task.ts";
+import { syncChanged } from "./sync.ts";
 import {
-  collection, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, service, shape, signal, text, view, whole, writes,
+  collection, give, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, runtimeDiagnostics, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
-import type { Act, ActId, Change, Contract, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import type { Act, ActId, Change, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import { clipboard } from "./services.ts";
+import { eraseCopies } from "./erase.ts";
 
 export type IncidentDayKey = Key<"day">;
 export type RunKey = Key<"run">;
@@ -170,7 +183,7 @@ export interface Past {
     readonly acts: readonly {
       readonly act: Act;
       readonly fresh: boolean;
-      readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[];
+      readonly happened: readonly { readonly event: Event; readonly change: Change }[];
     }[];
     readonly next: string | null;
     readonly arrived: string;
@@ -205,7 +218,7 @@ export interface StateSource {
 }
 
 /** `changes`: the signals after which its entries are read again. Records that `read` looks at need none. */
-export const stateSources = point<{ readonly changes?: readonly Signal<any>[] }, StateSource>({
+export const stateSources = point<{ readonly changes?: readonly Signal<never>[] }, StateSource>({
   id: "logs.state-sources",
   feature: "logs.state",
   name: { zh: "当前状态来源", en: "Live state sources" },
@@ -245,27 +258,7 @@ export const runSources = point<{ readonly order?: number }, RunSource>({
   name: { zh: "Agent 运行补充来源", en: "Agent run enrichment sources" },
 });
 
-export interface ProblemEvent {
-  readonly at: Moment;
-  readonly kind: IncidentKind;
-  readonly where: string;
-  readonly code: string;
-  readonly op?: string;
-  readonly person?: string;
-  readonly agent?: string;
-  readonly item?: Key;
-  readonly message: string;
-  readonly private?: boolean;
-}
-
-export interface RuntimeDiagnostics {
-  watch(hear: (event: ProblemEvent) => void, signal: AbortSignal): void;
-}
-
-export const runtimeDiagnostics = service<RuntimeDiagnostics>("runtimeDiagnostics", {
-  en: "Runtime diagnostics are not connected on this device.",
-  zh: "这台设备尚未接入运行诊断服务。",
-}, "named");
+export { runtimeDiagnostics, type RuntimeDiagnostics, type ProblemEvent } from "../kernel/index.ts";
 
 const onlyOrbit: Words = {
   zh: "只有 Orbit 程序本身可以写入日志记录。",
@@ -349,6 +342,42 @@ export const clearIncidents = operation({
   writes: [writes(incidentDays, { delete: true })],
   refuses: { "person-only": { zh: "只有本人可以在窗口中清空这台设备的错误日志。", en: "Only the person in the window can clear this device’s error log." } },
   example: { input: {} },
+});
+
+export const scrubIncidents = operation({
+  id: "logs.scrub-incidents",
+  feature: "logs.incidents",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的本机错误条目", en: "Remove local incident entries referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上关联到该记录的错误条目。",
+    en: "Removes local incident entries referencing permanently erased records.",
+  },
+  input: shape({
+    incidents: list(shape({ day: key("day"), entries: list(text(80), logLimits.incidentsPerDay) }), 30),
+  }),
+  output: shape({ removed: whole(0, 10_000) }),
+  writes: [writes(incidentDays, { fields: ["entries"], delete: true })],
+  refuses: { "not-allowed": onlyOrbit },
+});
+
+export const scrubRuns = operation({
+  id: "logs.scrub-runs",
+  feature: "logs.runs",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的本机运行记录", en: "Remove local run traces referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上关联到该记录的运行记录。",
+    en: "Removes local run traces referencing permanently erased records.",
+  },
+  input: shape({ runs: list(key("run"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(runs, { delete: true })],
+  refuses: { "not-allowed": onlyOrbit },
 });
 
 export const clearRuns = operation({
@@ -466,7 +495,7 @@ export const getState = operation({
   feature: "logs.state",
   does: "read",
   agent: "may",
-  name: { zh: "查看当前状态", en: "Read current state" },
+  name: { zh: "读取当前状态", en: "Read current state" },
   what: { zh: "列出正在进行、等待、同步和无法继续的事项，附原因与可做的一步，最急的在前。等本人决定的事在 inbox.list。", en: "Lists what is running, waiting, syncing or blocked right now, with the reason and one action for each, the most urgent first. What waits for the person's decision is in inbox.list." },
   input: shape({
     bucket: maybe(one(stateBuckets, { zh: "只列这一类", en: "Only this group" })),
@@ -526,7 +555,8 @@ export const openLogs = operation({
     ...listFilter,
     run: maybe(key("run")),
   }),
-  example: { input: { tab: "state" } },
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  example: { input: { tab: "state" }, output: { shown: "here" } },
 });
 
 export const logsPage = view({
@@ -543,30 +573,27 @@ export const logsModule = contract({
   id: "logs",
   name: { zh: "日志与状态", en: "Logs and state" },
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
-  collections: [incidentDays, runs],
+  collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges, comments, decisions, registeredFiles, entries, projects, tasks],
+  uses: [clipboard, runtimeDiagnostics],
   signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, recordIncident, recordRun, getState },
+  operations: { clearIncidents, clearRuns, exportReport, getRun, listEntries, openLogs, recordIncident, recordRun, scrubIncidents, scrubRuns, getState },
   points: [stateSources, runSources],
+  gives: [
+    give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),
+    give(eraseCopies, {
+      id: "logs.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [runs.id, incidentDays.id], label: { en: "Local run traces and error log", zh: "本机运行记录与错误日志" } },
+    }),
+    command(openLogs, { icon: "scroll-text" }),
+    command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
+    logsPage,
+    give(runSources, { id: "logs.usage", feature: "logs.runs", data: {} }),
+    give(stateSources, { id: "logs.work", feature: "logs.state", data: { changes: [syncChanged] } }),
+  ],
   labels: { ...logKinds, ...incidentKinds, ...runOutcomes, ...stateBuckets },
   skill: {
     zh: "日志与状态由这台设备上的程序维护。不要改写记录，也不要把日志内容发给他人。",
     en: "Orbit maintains logs and state on this device. Do not edit the records or send their contents to others.",
   },
 });
-
-/**
- * Pieces to land after piece 1 (library/agent/design/journal.md).
- * Each piece moves its slice into logsModule and adds its handlers in src/modules/logs/index.ts; the last removes this.
- */
-export const toBuild = {
-  read: { operations: { getRun, listEntries } },
-  report: { operations: { exportReport } },
-  page: {
-    operations: { openLogs },
-    gives: [
-      command(openLogs, { icon: "scroll-text" }),
-      command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
-      logsPage,
-    ],
-  },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;

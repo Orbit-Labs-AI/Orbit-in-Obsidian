@@ -1,10 +1,6 @@
 @layer orbit.parts {
-  .orbit-person-mark[data-kind="agent"] {
-    color: var(--orbit-ai);
-  }
-
-  .orbit-person-mark[data-left] {
-    color: var(--orbit-soft);
+  .orbit-person-mark-name {
+    color: var(--orbit-ink);
   }
 
   .orbit-person-mark-seal {

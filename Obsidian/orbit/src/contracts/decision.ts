@@ -1,7 +1,13 @@
 import { happened } from "./activity.ts";
 import { decisions as tellDecisions } from "./notify.ts";
+import { itemSources } from "./search.ts";
+import { kinds as boardKinds, type KindData } from "./board.ts";
 import { dated } from "./calendar.ts";
 import { kinds } from "./component.ts";
+import { decisionDrafts, discardDecisionDraft, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft } from "./decision-drafts.ts";
+import { decisionHistory } from "./decision-history.ts";
+export { DECISION_DRAFT_UNDO_MS, decisionDrafts, discardDecisionDraft, draftSources, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft, type DecisionDraftKey } from "./decision-drafts.ts";
+export { decisionHistory, decisionHistoryKinds, decisionHistoryStates } from "./decision-history.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { reference } from "./reference.ts";
 import { progress, waiting } from "./inbox.ts";
@@ -266,11 +272,11 @@ export const decisionRefusals = {
   "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
   "draft-first": { zh: "请先创建草稿，再开始投票", en: "Create a draft before starting a vote" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
   deadline: { zh: "请给出新的截止时间，或写明不设截止时间。", en: "Say until when people can vote, or that there is no deadline." },
-  "task-changed": { zh: "相关任务已变化或无法查看，请按最新内容再决定。", en: "A related task changed or is no longer available. Review the updated effects before deciding." },
+  "task-changed": { zh: "相关任务已变化或无法查看，请按最新内容再决定。", en: "A related task changed or is no longer available. Check the updated effects before deciding." },
   unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
   "unknown-person": { zh: "请先确认你的身份。", en: "Confirm your identity first." },
   "not-owner": { zh: "请由发起人操作。", en: "Only the owner can do that." },
-  changed: { zh: "记录已变，请核对后再确认。", en: "The record changed. Review it before confirming." },
+  changed: { zh: "记录已变，请核对后再确认。", en: "The record changed. Check it before confirming." },
   "clock-ahead": { zh: "一张选票的时间过早，请检查设备时间。", en: "A voter's clock is too far ahead. Check the time before closing." },
   "voting-rules": { zh: "请检查投票人和投票规则。", en: "Check the voters and voting rules." },
   untitled: { zh: "请写下要决定的问题", en: "It needs a question" },
@@ -561,20 +567,20 @@ export const applied = event({ id: "decision.applied", feature: "decision.apply"
 export const voteCast = event({ id: "decision.vote-cast", feature: "decision.vote", name: { zh: "有人投票", en: "Vote cast" }, of: decisions, is: "changed", fields: ["ballots"] });
 export const started = event({ id: "decision.started", feature: "decision.start-end", name: { zh: "投票开始", en: "Vote started" }, of: decisions, is: "changed", fields: ["asked"] });
 export const turned = signal<{ readonly decision: DecisionKey; readonly state: DecisionState }>({ id: "decision.turned", feature: "decision.state", name: { zh: "到时间，状态变了", en: "Its time came and the state changed" } });
-const on = itemKind("decision");
+const on = itemKind("decision"), relationsTab = { id: "relations", name: { zh: "关联", en: "Relations" }, order: 200 } as const;
 export const decisionItem = on.item({
   name: { zh: "决策", en: "Decision" }, icon: "scale", addLabel: { zh: "补充信息", en: "Add details" },
   fields: {
     question: on.field(f.question, { name: decisionFields.question, in: "title", write: ({ key, revision }, question) => act(updateDecision, { decision: key, set: { question: question ?? "" } }, [revision]) }),
-    closes: on.field(maybe(day()), { name: decisionFields.closes, in: "sentence", empty: { zh: "没有截止时间", en: "no deadline" }, write: ({ key, revision }, closes) => act(updateDecision, { decision: key, closes: closes ?? null }, [revision]) }),
+    closes: on.field(maybe(day()), { name: decisionFields.closes, icon: "calendar", in: "sentence", empty: { zh: "没有截止时间", en: "no deadline" }, write: ({ key, revision }, closes) => act(updateDecision, { decision: key, closes: closes ?? null }, [revision]) }),
     owner: on.field(maybe(person), { name: { zh: "发起人", en: "Owner" }, in: "sentence", for: "team" }),
     decider: on.field(maybe(person), { name: { zh: "作决定的人", en: "Who decides" }, in: "sentence", for: "team" }),
     preparedBy: on.field(maybe(text(300)), { name: { zh: "拟定人", en: "Prepared by" }, in: "sentence" }),
     hour: on.field(maybe(text(5)), { name: { zh: "截止时刻", en: "Hour of the deadline" }, in: "sentence", for: "team" }),
     voted: on.field(maybe(whole(0, 1_000)), { name: { zh: "投票人数", en: "How many voted" }, in: "sentence", for: "team", unit: { one: { zh: "人", en: "person" }, many: { zh: "人", en: "people" } } }),
     closed: on.field(maybe(day()), { name: { zh: "哪天结束", en: "The day it ended" }, in: "sentence" }),
-    again: on.field(f.again, { name: decisionFields.again, in: "facts", write: ({ key, revision }, again) => act(updateDecision, { decision: key, set: { again: again ?? null } }, [revision]) }),
-    priority: on.field(f.priority, { name: decisionFields.priority, in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateDecision, { decision: key, set: { priority: priority ?? "none" } }, [revision]) }),
+    again: on.field(f.again, { name: decisionFields.again, icon: "repeat", in: "facts", write: ({ key, revision }, again) => act(updateDecision, { decision: key, set: { again: again ?? null } }, [revision]) }),
+    priority: on.field(f.priority, { name: decisionFields.priority, icon: "flag", in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateDecision, { decision: key, set: { priority: priority ?? "none" } }, [revision]) }),
     options: on.field(f.options, { name: decisionFields.options, in: "rows" }),
     reason: on.field(f.reason, { name: decisionFields.reason, in: "text", shown: "set", write: ({ key, revision }, reason) => act(updateDecision, { decision: key, set: { reason: String(reason ?? "") } }, [revision]) }),
     background: on.field(f.background, { name: decisionFields.background, in: "text", shown: "set", write: ({ key, revision }, background) => act(updateDecision, { decision: key, set: { background: String(background ?? "") } }, [revision]) }),
@@ -588,7 +594,7 @@ export const decisionItem = on.item({
     { for: "team", has: ["decider", "closed"], words: { zh: "{state}，{decider}在{closed}作出决定。", en: "{state} by {decider} on {closed}." } },
     { for: "team", has: ["decider"], words: { zh: "{state}，由{decider}决定。", en: "{state}: {decider} decides." } },
     { for: "team", has: ["voted", "closed"], words: { zh: "{state}，{voted}投票，{closed}截止。", en: "{state}, {voted} voted until {closed}." } },
-    { for: "team", has: ["owner", "closes", "hour"], words: { zh: "{state}，{owner}发起，{closes} {hour} 截止。", en: "{state}, asked by {owner}, open until {closes}, {hour}." } },
+    { for: "team", has: ["owner", "closes", "hour"], words: { zh: "{state}，{owner}发起，{closes} {hour} 截止。", en: "{state}, asked by {owner}, open until {hour} on {closes}." } },
     { for: "team", has: ["owner", "closes"], words: { zh: "{state}，{owner}发起，{closes}截止。", en: "{state}, asked by {owner}, open until {closes}." } },
     { for: "team", has: ["owner"], words: { zh: "{state}，{owner}发起，{closes}。", en: "{state}, asked by {owner}, {closes}." } },
     { for: "team", has: ["counting"], words: { zh: "{state}，约两分钟后有结果。", en: "{state}, with the result in about two minutes." } },
@@ -602,25 +608,26 @@ export const decisionItem = on.item({
     options: on.part({ name: decisionFields.options, place: "centre", order: 100, as: "own", empty: { zh: "写下可以选的办法，每行一个", en: "Write down what can be chosen, one in each line" }, edit: { zh: "编辑选项和优缺点", en: "Edit options and points" } }),
     reason: on.part({ name: decisionFields.reason, place: "centre", order: 150, as: "text", empty: { zh: "为什么这样决定，以后回头看时用得着", en: "Why it was decided so, for the day you look at it again" } }),
     background: on.part({ name: decisionFields.background, place: "centre", order: 50, as: "text", empty: { zh: "为什么现在要决定，有哪些限制", en: "Why it has to be decided now, and what limits there are" } }),
-    votes: on.part({ name: { zh: "投票情况", en: "The vote" }, place: "folded", order: 50, as: "own", for: "team" }),
-    objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 60, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
+    votes: on.part({ name: { zh: "投票", en: "Votes" }, place: "folded", order: 140, as: "own", for: "team" }),
+    objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 150, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
     waiting: on.part<"task">({
-      name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, as: "rows", says: { one: { zh: "1 项后续任务", en: "1 dependent task" }, many: { zh: "{n} 项后续任务", en: "{n} dependent tasks" } },
+      name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, tab: relationsTab, as: "rows", says: { one: { zh: "1 项后续任务", en: "1 dependent task" }, many: { zh: "{n} 项后续任务", en: "{n} dependent tasks" } },
       add: {
         name: { zh: "添加后续任务", en: "Add a task that follows" }, typed: ({ key }, title) => act(createTask, { title, prerequisites: [key] }, []),
         chosen: ({ key, revision }, all) => act(updateTask, { tasks: all.map(one => one.key), set: { prerequisites: { add: [key] } } }, [revision, ...all.map(one => one.revision)]),
       },
     }),
     related: on.part<Related extends Key<infer K> ? K : never>({
-      name: decisionFields.related, place: "folded", order: 210, as: "rows",
+      name: decisionFields.related, place: "folded", order: 210, tab: relationsTab, as: "rows",
       add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { related: { add: all.map(one => one.key) } } }, [revision]) },
     }),
-    follows: on.part<"decision">({ name: decisionFields.follows, place: "folded", order: 215, as: "rows",
+    follows: on.part<"decision">({ name: decisionFields.follows, place: "folded", order: 215, tab: relationsTab, as: "rows",
       add: { name: { zh: "添加前一条决策", en: "Add an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { follows: { add: all.map(one => one.key) } } }, [revision]) },
     }),
-    replaces: on.part<"decision">({ name: decisionFields.replaces, place: "folded", order: 220, as: "rows",
+    replaces: on.part<"decision">({ name: decisionFields.replaces, place: "folded", order: 220, tab: relationsTab, as: "rows",
       add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { replaces: { add: all.map(one => one.key) } } }, [revision]) },
     }),
+    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "own" }),
   },
   creates: {
     by: createDecision, stays: true, name: { zh: "新决策", en: "New decision" }, needs: ["question"], asks: { zh: "要决定什么？", en: "What has to be decided?" }, missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
@@ -637,17 +644,44 @@ export const openDecisions = operation({
 
 export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, picture: true, type: "orbit-decisions" });
 
+export const decisionBoardKind: KindData = {
+  of: "decision",
+  name: { zh: "决策", en: "Decisions" },
+  icon: "scale",
+  fields: {
+    state: { name: { zh: "状态", en: "State" }, can: ["column", "group", "order", "filter"], width: 130 },
+    votes: { name: { zh: "投票", en: "Votes" }, for: "team", can: ["column"], width: 96 },
+    closes: { name: decisionFields.closes, none: { zh: "无截止时间", en: "No deadline" }, can: ["column", "order", "filter"], width: 136 },
+    outcome: { name: decisionFields.outcome, none: { zh: "未定", en: "Undecided" }, can: ["column"], width: 180 },
+    priority: { name: decisionFields.priority, can: ["column", "group", "order", "filter"], width: 84 },
+    owner: { name: { zh: "发起人", en: "Owner" }, for: "team", can: ["column", "group", "filter"], width: 124 },
+    again: { name: decisionFields.again, can: ["column", "order", "filter"], width: 120, rare: true },
+    waitingMe: { name: { zh: "待我处理", en: "Needs me" }, for: "team", can: ["filter"] },
+    due: { name: { zh: "该再看一次", en: "Look again" }, can: ["filter"] },
+    older: { name: { zh: "较早结束", en: "Older closed" }, can: ["filter"] },
+    archived: { name: decisionFields.archived, can: ["filter"] },
+  },
+  chips: {
+    open: { name: { zh: "待决定", en: "Open" }, filters: { state: ["open", "draft", "counting", "tie", "unanswered", "incomplete"] } },
+    mine: { name: { zh: "待我处理", en: "Needs me" }, for: "team", tone: "warn", filters: { waitingMe: [true] } },
+    due: { name: { zh: "该再看一次", en: "Look again" }, filters: { due: [true] } },
+  },
+  views: {
+    list: { layout: "list", group: "state", order: [{ field: "state" }, { field: "closes" }], fields: ["state", "votes", "closes", "outcome"], done: 0 },
+    table: { layout: "table", group: "state", order: [{ field: "state" }, { field: "closes" }], fields: ["state", "votes", "closes", "outcome", "priority", "owner"], done: 0 },
+    columns: { layout: "columns", group: "state", order: [{ field: "closes" }], fields: ["votes", "closes", "outcome"], done: "all" },
+  },
+  states: { done: { older: [true] }, archived: { archived: [true] } },
+};
+
 export const decisionBlockKind = give(kinds, {
   id: "decision.block", feature: "component.decision-block", order: 60,
   data: {
     name: "decision", icon: "scale", words: { zh: "决策", en: "Decision" },
     when: { zh: "一个决策或投票，在讨论它的地方直接回答。", en: "One decision or vote, answered where it is discussed." },
-    examples: [
-      { zh: "decision: 第一版印多少册？\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4", en: "decision: How many copies for the first print?\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4" },
-    ],
+    examples: [{ zh: "decision: 第一版印多少册？\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4", en: "decision: How many copies for the first print?\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4" }],
   },
 });
-
 export const decisionsBlockKind = give(kinds, {
   id: "decision.list-block", feature: "decision.card", order: 65,
   data: {
@@ -669,14 +703,16 @@ const metrics: readonly Metric[] = [
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
-  collections: [decisions, proposals], reads: [tasks],
-  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, propose, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
+  collections: [decisions, decisionDrafts, proposals], reads: [tasks],
+  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, discardDecisionDraft, getDecision, decisionHistory, importLegacyDecisionDrafts, keepDecisionDraft, listDecisions, listDecisionDrafts, objectToDecision, openDecisions, propose, purgeDecisionDraft, reopenDecision, restoreDecision, restoreDecisionDraft, reword, startVote, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     decisionBlockKind,
+    give(boardKinds, { id: "decision.board", feature: "board.kinds", data: decisionBoardKind }),
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),
+    give(itemSources, { id: "decision.found", feature: "search.items", data: { kind: "decision", name: decisionItem.name, icon: decisionItem.icon } }),
     give(happened, { id: "decision.happened", feature: "decision.start-end", data: { name: { zh: "投票结果", en: "Vote results" }, tells: tellDecisions }, when: { workspace: "team" } }),
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     way("link", openDecisions, { id: "decision.link" }),

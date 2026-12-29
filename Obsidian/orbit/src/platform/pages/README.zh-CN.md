@@ -50,8 +50,8 @@
 
 ## 测试
 
-`test/kit/pages` 在测试中代替 Obsidian。它与适配器一样只交出事实：读取失败或没有找到文件，由引擎判断含义。在隔离的 Obsidian 中，请在桌面端和手机模拟下运行 `test/platform/pages` 中的 `obsidian.mjs`、`judge.mjs` 和 `clashes.mjs`；后两个支持 `--phone` 和 `--only=`（后接用例名称）。
+`test/kit/pages` 在测试中代替 Obsidian。它与适配器一样只交出事实：读取失败或没有找到文件，由引擎判断含义。在隔离的 Obsidian 中，请在桌面端和手机模拟下运行 `test/platform/pages` 中的 `obsidian.mjs`、`judge.mjs` 和 `clashes.mjs`。`judge.mjs` 和 `clashes.mjs` 都支持 `--phone` 和 `--only=`（后接用例名称）。
 
-在仓库根目录运行 `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs`，可观察一次未中断的批量写入，并检查强制终止隔离应用后的恢复情况。测试在十次批量写入和两次流式回答中途终止应用，流式回答分别写入已关闭和已打开的笔记。
+在仓库根目录运行 `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs`，可观察一次未中断的批量写入。测试还会在批量写入时，或在向已打开或已关闭的笔记流式写入回答时，强制终止隔离应用，检查重启后的恢复情况。
 
 运行 `node Obsidian/orbit/test/platform/pages/recovery-notice.app.check.mjs`，可在隔离应用中核对文件时间戳、恢复链接和两次恢复的先后顺序。

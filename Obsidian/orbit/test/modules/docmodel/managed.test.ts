@@ -77,16 +77,16 @@ test("an overlapping shared patch cannot hide a private note from its owner at t
 })
 
 test("the owner can still read a note outside the register while a shared reader cannot use creation to discover it", { tags: ["docmodel.managed-regions"] }, async t => {
-  const file = "Orbit/Tasks.md", { one, notes, bounded } = await start({ [file]: KEPT })
+  const file = "Orbit-Ob/Tasks.md", { one, notes, bounded } = await start({ [file]: KEPT })
   t.after(() => one.close())
   const turn = bounded("ao", () => true).speaker
-  for (const path of [file, "Orbit/Absent.md"]) {
+  for (const path of [file, "Orbit-Ob/Absent.md"]) {
     assert.equal(await refused(one, notes.read({ file: path }, turn)), "no-note")
     assert.equal(await refused(one, notes.create({ path, text: "new" }, forWork(turn))), "no-note")
   }
   assert.equal(one.pages.origins.length, 0)
   assert.equal((await one.world.finish(notes.read({ file }, one.orbit.me))).text, KEPT)
-  assert.equal(one.pages.files.has("Orbit/Absent.md"), false)
+  assert.equal(one.pages.files.has("Orbit-Ob/Absent.md"), false)
 })
 
 for (const way of ["before", "read", "make", "wrote"] as const) test(`a module sees no private text or undo through a shared run: hidden at ${way}`, { tags: ["docmodel.managed-regions"] }, async t => {
@@ -150,6 +150,20 @@ for (const writer of ["patch", "remove", "managed", "growing", "properties", "bl
     }
   })
 }
+
+test("inserting before a list preserves a lone CR and undo restores the original spacing", { tags: ["docmodel.patch"] }, async t => {
+  const raw = "Intro\r- first\n- second\n"
+  const one = await openDesk({ [DELTA]: raw })
+  t.after(() => one.close())
+  const { blocks, version } = await one.read({ file: DELTA })
+  const list = blocks.find(block => block.kind === "list")
+  assert.ok(list)
+  const done = await one.patch({ file: DELTA, since: version, edits: [{ do: "insert", at: list.at, where: "before", text: "New paragraph" }] })
+  const written = one.pages.files.get(DELTA)!
+  await one.patch({ file: DELTA, since: done.version, edits: done.back })
+  assert.equal(written, "Intro\r\r\nNew paragraph\n\n- first\n- second\n")
+  assert.equal(one.pages.files.get(DELTA), raw)
+})
 
 test("the same key and its inverse restore two different ends between blocks but not a new ending on disk", { tags: ["docmodel.patch"] }, async () => {
   const raw = "Alpha\r\n\nBeta\n\nGamma\r\n"
@@ -257,8 +271,8 @@ test("of the regions that modules keep only its own is open to a module", { tags
   one.pages.files.set("Vote.md", "One <vote>3</vote> two.\n")
   assert.equal(await refused(one, notes.write(asTask({ file: "Vote.md", make: swap("two", "more") }), forWork(me))), "spills", "docmodel.patch can't say it without the region")
   assert.equal(one.pages.files.get(PAGE), KEPT.replace("old", "new\nlines").replace("Mine.", "Ours."))
-  assert.equal(await refused(one, notes.create({ path: "Orbit/Votes.md", text: "<vote>\n9\n</vote>\n" }, forWork(me))), "managed")
-  assert.equal(one.pages.files.has("Orbit/Votes.md"), false)
+  assert.equal(await refused(one, notes.create({ path: "Orbit-Ob/Votes.md", text: "<vote>\n9\n</vote>\n" }, forWork(me))), "managed")
+  assert.equal(one.pages.files.has("Orbit-Ob/Votes.md"), false)
   assert.equal(await refused(one, notes.write(asTask({ file: PAGE, make: () => [{ from: 0, to: 0, insert: "<poll>\n" }, { from: 9, to: 9, insert: "<property>\n9\n</property>\n\n" }] }), forWork(me))), "managed", "nor does a new one come into a note that is there")
   assert.equal(await refused(one, notes.write(at("new", "x"), forWork(me, "x", "vote"))), "not-allowed", "the operation of another module")
   assert.ok((await one.world.finish(doors.vote.write(at("3", "4"), forWork(me, "x", "vote")))).saved)
@@ -300,7 +314,7 @@ test("a note is made whole, once, and never over one that is there", { tags: ["d
   assert.ok((await one.world.finish(notes.create(page(), forWork(me)))).already)
   assert.equal(await refused(one, notes.create(page({ text: "Other.\n" }), forWork(me))), "reused")
   assert.equal(await refused(one, notes.create(page({ key: "p2" }), forWork(me))), "exists")
-  assert.equal(await refused(one, notes.create(page({ path: "Orbit/Tasks", key: "p3" }), forWork(me))), "invalid")
+  assert.equal(await refused(one, notes.create(page({ path: "Orbit-Ob/Tasks", key: "p3" }), forWork(me))), "invalid")
   for (const text of ["\uFEFFMarked.\n", "~~~\nopen\n", "half \ud83d"]) assert.equal(await refused(one, notes.create(page({ path: "New.md", key: undefined, text }), forWork(me))), "broken")
   assert.equal(one.pages.files.has("New.md"), false)
   const next = await one.world.finish(notes.write(asTask({ file: PAGE, make: swap("None.", "One.") }), forWork(me)))

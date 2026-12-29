@@ -123,7 +123,7 @@ type ListProps = {
 export const PickerList = component({
   id: "picker-list",
   name: ["选择列表", "Choice list"],
-  purpose: ["支持中英文、拼音和容错检索的共享选择列表，也用于行内 @ 与 / 补全。", "Shared searchable choice list for Picker and inline @ / / completion."],
+  purpose: ["支持中英文、拼音和容错搜索的共享选择列表，也用于行内 @ 与 / 补全。", "Shared searchable choice list for Picker and inline @ / / completion."],
   props: {
     spec: s.own<ListProps>(),
   },
@@ -504,7 +504,7 @@ export const PickerList = component({
 export const Picker = component({
   id: "picker",
   name: ["选择器", "Picker"],
-  purpose: ["支持单选、多选、新建和行内 @ / / 补全的可搜索选择器；团队中显示休假与 Agent 状态，个人空间不出现同事。", "Searchable single- or multi-value selector and inline @ / / completion list; shows away status in teams and omits colleagues when alone."],
+  purpose: ["支持单选、多选、新建和行内 @ / / 补全的可搜索选择器；团队中显示休假与 Agent 状态，个人空间不出现团队成员。", "Searchable single- or multi-value selector and inline @ / / completion list; shows away status in teams and omits team members when alone."],
   props: {
     label: s.words(),
     options: s.own<PickerSource>(),

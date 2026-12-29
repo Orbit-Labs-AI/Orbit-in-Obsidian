@@ -81,7 +81,7 @@ export class NoteList {
     for (const id of ids) {
       const path = this.#known.get(id)!.path;
       if (!allowed(path, this.#spec, linked)) throw new Refusal("stale", {
-        zh: "所选笔记已变动，请重新选择。", en: "A selected note has changed. Choose again.",
+        zh: "所选笔记已被修改，请重新选择。", en: "A selected note has changed. Choose again.",
       });
       paths.push(path);
       linked.add(path);

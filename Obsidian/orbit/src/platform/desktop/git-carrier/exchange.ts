@@ -1,3 +1,4 @@
+import { logFolder, orbitFolder } from "../../../shared/orbit-root.ts";
 import { isUtf8 } from "node:buffer";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
@@ -59,6 +60,7 @@ export class Exchange {
   readonly held = new Map<string, HeldWhy>();
   readonly #is: Parts;
   readonly #there = new Map<string, string>();
+  readonly #roots = new Map<string, number>();
   readonly #links = new Set<string>();
   readonly #executable = new Set<string>();
   readonly #reported: { from: string; to: string; folder: boolean }[] = [];
@@ -196,6 +198,7 @@ export class Exchange {
   async #begin(signal: AbortSignal) {
     const { repo, copy } = this.#is, { shared, common } = copy.points;
     this.#there.clear();
+    this.#roots.clear();
     this.#renames.clear();
     this.#apart.clear();
     for await (const { path, oid, mode } of repo.tree(shared, signal)) this.#set(path, mode, oid);
@@ -240,6 +243,11 @@ export class Exchange {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);
     }
     if (why === "hidden") return false;
+    if (path.includes("/") && !!oid !== this.#there.has(path)) {
+      const root = path.slice(0, path.indexOf("/"));
+      const count = (this.#roots.get(root) ?? 0) + (oid ? 1 : -1);
+      if (count) this.#roots.set(root, count); else this.#roots.delete(root);
+    }
     if (oid) this.#there.set(path, oid); else this.#there.delete(path);
     if (oid && !mode.startsWith("100")) this.#links.add(path); else this.#links.delete(path);
     if (oid && mode === "100755") this.#executable.add(path); else this.#executable.delete(path);
@@ -416,7 +424,7 @@ export class Exchange {
       if (why) this.held.set(path, why); else this.held.delete(path);
     }
     await this.#checkouts(signal);
-    const collisions = this.#list("clash").filter(path => this.#apart.get(path) === null && !path.startsWith("Orbit/"));
+    const collisions = this.#list("clash").filter(path => this.#apart.get(path) === null && !path.startsWith(orbitFolder));
     this.#aside = await untracked(this.#is.repo, this.#is.copy.head, collisions, signal);
     for (const path of collisions) if (!this.#aside.has(path)) this.held.set(path, "busy");
     await this.#inspect(signal);
@@ -451,7 +459,7 @@ export class Exchange {
   }
 
   #pendingLog(path: string) {
-    return !!this.#is.receive && path.startsWith("Orbit/log/") && this.#there.has(path) && this.#apart.has(path);
+    return !!this.#is.receive && path.startsWith(logFolder) && this.#there.has(path) && this.#apart.has(path);
   }
 
   async #readLog(signal: AbortSignal) {
@@ -466,7 +474,7 @@ export class Exchange {
     for (const path of pending) if (!this.held.has(path) && !this.#touched.has(path) && this.#way(path) === "settled" && await folder.unchanged(path)) ready.push(path);
     if (ready.length) {
       try {
-        await receive(ready.map(path => path.slice(6)));
+        await receive(ready.map(path => path.slice(orbitFolder.length)));
         for (const path of ready) if (!this.#touched.has(path) && await folder.unchanged(path)) {
           this.#apart.delete(path);
           this.#dirty = true;
@@ -511,11 +519,20 @@ export class Exchange {
     }
     const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out") : [];
     const earlier = await reversions(this.#is, this.#tip, candidates, guard.limit, signal);
+    const roots = new Map<string, number>();
+    if (way === "going") for (const path of list) {
+      if (this.held.has(path) || !path.includes("/")) continue;
+      const root = path.slice(0, path.indexOf("/"));
+      roots.set(root, (roots.get(root) ?? this.#roots.get(root) ?? 0) + Number(folder.files.has(path)) - Number(this.#there.has(path)));
+    }
     const files = list.filter(path => !this.held.has(path)).map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path);
       const [arriving, current] = way === "going" ? [here, there] : [there, here], version = arriving ?? current;
+      const root = path.slice(0, path.indexOf("/"));
       return {
         path, gone: !arriving, ignored: this.ignored(path), tracked: !!there,
+        ...(way === "coming" && this.#tip && { tip: this.#tip }),
+        ...(roots.has(root) && (!this.#roots.has(root) || !roots.get(root)) && { topLevelChange: true }),
         ...(version && { version }), ...(arriving && !current && { created: true }),
         ...(earlier.has(path) && { earlier: true }), ...(!arriving && current && copy.removed.get(path) === current && { byOrbit: true }),
       };
@@ -544,12 +561,12 @@ export class Exchange {
 
   async #logs(files: Moving[], signal: AbortSignal) {
     const { repo, folder } = this.#is;
-    const missing = new Map(files.flatMap(file => file.gone && file.version && /^Orbit\/log\/[^/]+\/[^/]+\.jsonl$/.test(file.path)
+    const missing = new Map(files.flatMap(file => file.gone && file.version && file.path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(file.path.slice(logFolder.length))
       ? [[file.path, file.version] as const] : []));
     if (!missing.size) return;
     const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
     const versions = new Map(missing);
-    for (const [path, oid] of this.#there) if (path.startsWith("Orbit/log/") && devices.has(path.split("/")[2])
+    for (const [path, oid] of this.#there) if (path.startsWith(logFolder) && devices.has(path.split("/")[2])
       && folder.files.get(path)?.oid === oid && !this.#open.has(path)) versions.set(path, oid);
     const removed = new Map<string, string>(), kept = new Map<string, string>();
     const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
@@ -699,7 +716,7 @@ export class Exchange {
         }
         const pick = this.#picks.get(path);
         if (pick?.version === this.#version(path) && pick.action === "send") pick.applied = true;
-        this.#newLog ||= path.startsWith("Orbit/log/") && folder.files.has(path);
+        this.#newLog ||= path.startsWith(logFolder) && folder.files.has(path);
         this.#set(path, "100644", folder.files.get(path)?.oid ?? null);
         this.#apart.delete(path);
       }
@@ -820,7 +837,7 @@ export class Exchange {
         }
         if (chosen) { pick.applied = true; folder.resolved(path); }
         await passed("landed");
-        this.#newLog ||= path.startsWith("Orbit/log/") && !!bytes;
+        this.#newLog ||= path.startsWith(logFolder) && !!bytes;
         brought.push(bytes ? { path } : { path, gone: true });
       } catch (error) {
         this.held.set(path, fileIssue(error));

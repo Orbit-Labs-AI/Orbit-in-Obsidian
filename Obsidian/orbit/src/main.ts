@@ -325,13 +325,13 @@ export default class OrbitPlugin extends Plugin {
         );
         return;
       }
-      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" };
+      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Check the switch" };
       status(asleep);
       if (phone() || wasAwake) {
         showNotice(asleep, {
           key: "transfer:asleep",
           lasting: phone(),
-          action: { label: { zh: "查看", en: "Review" }, onPress: open },
+          action: { label: { zh: "查看", en: "Check" }, onPress: open },
         });
       }
     };
@@ -478,7 +478,7 @@ export default class OrbitPlugin extends Plugin {
         const { me } = running.orbit;
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
         follow();
-        me.settings([uiLanguage], follow);
+        active.register(me.settings([uiLanguage], follow));
         if (modules.some(({ of }) => of.id === guardModule.id)) {
           const guard = running.orbit.part(guardModule.id);
           if (guard.on) await guard.start().catch(error => running.orbit.report(guardModule.id, error));
@@ -527,7 +527,7 @@ export default class OrbitPlugin extends Plugin {
             try { await gate.awake(); }
             catch (error) {
               console.error(error);
-              tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未改动。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
+              tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未作修改。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
             }
             if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
             if (await gate.sleep(true)) return pause("list");

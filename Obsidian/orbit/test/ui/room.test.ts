@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { signal } from "@preact/signals";
 import type { App } from "obsidian";
+import { createClock } from "../../../orbit-testkit/clock.mjs";
 import { createDom } from "../../../orbit-testkit/dom.mjs";
 import { installObsidianStub } from "./rich-field/obsidian-stub.ts";
 
@@ -211,6 +212,43 @@ test("opening a dialog on a phone collapses expanded sidebar drawers first witho
   } finally {
     (Platform as { isPhone: boolean }).isPhone = prevIsPhone;
     env.dispose();
+  }
+});
+
+test("touch toasts follow the navbar as it resizes, leaves and returns, only while the host lives", async () => {
+  const clock = createClock(), dom = createDom({ clock }), leaving = new AbortController();
+  const { body, documentElement } = dom.document, phone = Platform.isPhone;
+  const containerEl = body.appendChild(dom.document.createElement("div"));
+  containerEl.className = "app-container";
+  const navbar = containerEl.appendChild(dom.document.createElement("div"));
+  navbar.className = "mobile-navbar";
+  navbar.style.height = "56px";
+  const inset = () => documentElement.style.getPropertyValue("--orbit-navbar");
+  try {
+    (Platform as { isPhone: boolean }).isPhone = true;
+    const app = { workspace: { containerEl } } as unknown as App;
+    obsidianHost(app, { language: signal("en"), clock: fakeClock(), leaving: leaving.signal, report: error => { throw error; } });
+    assert.equal(inset(), "56px");
+    navbar.style.height = "88px";
+    await clock.advance(32);
+    assert.equal(inset(), "88px");
+    navbar.remove();
+    await clock.advance(32);
+    assert.equal(inset(), "");
+    const next = containerEl.appendChild(dom.document.createElement("div"));
+    next.className = "mobile-navbar";
+    next.style.height = "44px";
+    await clock.advance(32);
+    assert.equal(inset(), "44px");
+    leaving.abort();
+    next.style.height = "90px";
+    await clock.advance(32);
+    assert.equal(inset(), "");
+  } finally {
+    leaving.abort();
+    (Platform as { isPhone: boolean }).isPhone = phone;
+    dom.dispose?.();
+    clock.dispose?.();
   }
 });
 

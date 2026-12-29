@@ -1,8 +1,4 @@
 @layer orbit.parts {
-  .orbit-state-mark[data-short] {
-    white-space: nowrap;
-  }
-
   .orbit-state-mark-sign {
     display: inline-block;
     font-size: 0.889em;
@@ -33,9 +29,4 @@
   .orbit-state-mark-words:not([data-unseen]) {
     margin-inline-start: 0.4em;
   }
-
-  .orbit-state-mark:is([data-state="backlog"], [data-state="done"], [data-state="canceled"], [data-state="locked"], [data-state="synced"]) { color: var(--orbit-soft); }
-  .orbit-state-mark:is([data-state="overdue"], [data-state="failed"]) { color: var(--orbit-crit); }
-  .orbit-state-mark[data-state="waiting"] { color: var(--orbit-warn); }
-  .orbit-state-mark[data-state="running"] { color: var(--orbit-ai); }
 }

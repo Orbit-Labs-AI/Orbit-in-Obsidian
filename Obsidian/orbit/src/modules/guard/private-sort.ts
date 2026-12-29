@@ -13,6 +13,7 @@ import { GUARD_PROTECTED_KEY } from "./old.ts";
 type Remember = (apply: (tx: Tx) => void) => Promise<void>;
 
 export function privateSorting(context: Context, roles: Maintainers, remember: Remember) {
+  let hookStatus: "installed" | "removed" | "skipped" | "off" | "unavailable" = "unavailable";
   const rules = () => context.get(protectedRules, GUARD_PROTECTED_KEY);
   const folder = () => {
     const policy = rules();
@@ -41,7 +42,7 @@ export function privateSorting(context: Context, roles: Maintainers, remember: R
   if (context.workspace.kind === "team" && context.has(guardGit)) {
     const service = context.use(guardGit);
     const hook = () => {
-      if (!context.setting(gitCarries)) return;
+      if (!context.setting(gitCarries)) { hookStatus = "off"; return; }
       context.work.once("git-hook", "soon", async turn => {
         const policy = rules();
         if (!policy || !context.setting(gitCarries)) return;
@@ -51,19 +52,19 @@ export function privateSorting(context: Context, roles: Maintainers, remember: R
           policy.unproven || verified === null ? { paths: [...new Set([...fallbackProtection.paths, ...policy.paths])], allow: [], topLevel: true } : policy,
           { person: context.me, login },
         );
-        await service.syncPreCommitHook(script, turn.signal);
+        hookStatus = (await service.syncPreCommitHook(script, turn.signal)).status;
       });
     };
-    context.live(protectedRules, {}, hook);
-    context.settings([gitCarries], hook);
+    context.defer(context.live(protectedRules, {}, hook));
+    context.defer(context.settings([gitCarries], hook));
     context.defer(roles.watch(hook));
     service.onPass?.(async signal => {
       if (context.setting(autoSortPrivate) && folder()) await sort(service, false, AbortSignal.any([signal, context.signal]));
     }, context.signal);
   }
 
-  return { async run({ dryRun }: Of<typeof sortPrivateNow.input>, turn: Speaker & Eye) {
-    if (!turn.readPrivate()) throw new Refusal("not-allowed", { en: "Private file names stay on this device.", zh: "私有文件名只保留在本机。" });
+  return { status: () => hookStatus, async run({ dryRun }: Of<typeof sortPrivateNow.input>, turn: Speaker & Eye) {
+    if (!turn.readPrivate()) throw new Refusal("not-allowed", { en: "Private file names stay on this device.", zh: "私有文件名只保留在这台设备。" });
     return sort(context.use(guardGit, turn), dryRun === true, turn.signal);
   } };
 }

@@ -162,31 +162,49 @@ test("a write that never says how it went ends as unclear and blocks nobody", { 
   await bench.sealed(bench.request({ key: "comment-2" }));
 });
 
-test("only one request is worked on at a time; the next is refused and never queued", { tags: ["agent.request"] }, async () => {
-  const bench = new Bench(), end = Promise.withResolvers<null>();
+test("five requests wait in sending order, with cancellation and fresh terms before the next run", { tags: ["agent.request", "alphaino.correct"] }, async () => {
+  const bench = await new Bench().open(), end = Promise.withResolvers<null>();
   bench.program.work = () => end.promise;
-  await bench.open();
-  const first = bench.request(), second = bench.request({ key: "comment-2" });
-  const seals = [await bench.sealed(first), await bench.sealed(second)] as const;
-  assert.equal(await bench.soon(bench.port().create(first, seals[0])), null);
-  assert.deepEqual(await bench.soon(bench.port().offer(second)), { cannot: "limit" });
-  assert.equal(await bench.soon(bench.port().create(second, seals[1])), "limit");
+  const first = await bench.send(), queue: NewRequest[] = [];
+  for (let i = 1; i <= 5; i++) queue.push(await bench.send(bench.request({ key: "queue-" + i })));
+  assert.deepEqual(queue.map(one => bench.row(one.ask.request)?.state), Array(5).fill("waiting"));
+  const overflow = bench.request({ key: "overflow" });
+  assert.deepEqual(await bench.soon(bench.port().offer(overflow)), { cannot: "limit" });
+  await bench.soon(bench.port().stop(queue[1]!.ask.request));
+  await bench.send(overflow);
+  const terms = bench.program.terms;
+  bench.program.terms = async (one, reader) => one.ask.request === queue[2]!.ask.request ? { ...bench.program.current, account: "another" } : terms(one, reader);
+  bench.program.work = handoff => bench.program.answer(handoff);
   end.resolve(null);
   await bench.pass();
-  assert.deepEqual([bench.program.runs.length, bench.port().known(second.ask.request)], [1, "never"]);
+  assert.deepEqual(bench.program.runs.map(row => row.request), [first, queue[0]!, queue[3]!, queue[4]!, overflow].map(one => one.ask.request));
+  assert.equal(bench.row(queue[1]!.ask.request)?.state, "stopped");
+  assert.equal(bench.row(queue[2]!.ask.request)?.why, "changed");
 });
 
-test("two clicks at the same moment on two requests start one run, and the other says why not", { tags: ["agent.request"] }, async () => {
+test("a restart never sends what was waiting", { tags: ["agent.request", "alphaino.correct"] }, async () => {
+  const bench = await new Bench().open();
+  bench.program.work = never;
+  await bench.send();
+  const waiting = await bench.send(bench.request({ key: "waiting" }));
+  bench.device.cut("killed");
+  await bench.open();
+  await bench.sealed(bench.request({ key: "third" }));
+  await bench.pass();
+  const row = bench.row(waiting.ask.request)!;
+  assert.deepEqual([bench.program.runs.length, row.state, row.why], [1, "failed", "unsent"]);
+});
+
+test("two clicks at the same moment work on only one request at a time", { tags: ["agent.request"] }, async () => {
   for (let seed = 1; seed <= 30; seed++) {
     const bench = new Bench({ seed });
     bench.program.work = never;
     await bench.open();
     const pair = [bench.request(), bench.request({ key: "comment-2" })] as const, seals = [await bench.sealed(pair[0]), await bench.sealed(pair[1])] as const;
     const said = await bench.soon(Promise.all(pair.map((one, i) => bench.port().create(one, seals[i]!))));
-    const states = bench.rows().map(row => row.state).toSorted();
     assert.equal(bench.program.runs.length, 1, `seed ${seed}`);
-    assert.deepEqual(states.filter(state => state === "working"), ["working"]);
-    assert.equal(said.filter(one => one === "limit").length + bench.rows().filter(row => row.why === "busy").length, 1, `seed ${seed}: ${states}`);
+    assert.deepEqual(said, [null, null]);
+    assert.deepEqual(bench.rows().map(row => row.state).toSorted(), ["waiting", "working"]);
   }
 });
 
@@ -343,7 +361,7 @@ test("a view of the task follows the request and stops saying Working when the m
   start.resolve();
   await bench.pass();
   const states = shown.map(one => one.state).filter((state, i, all) => state !== all[i - 1]);
-  assert.deepEqual(states, ["working", "publishing", "answered"]);
+  assert.deepEqual(states, ["waiting", "working", "publishing", "answered"]);
   assert.deepEqual([shown.at(-1)!.request, shown.at(-1)!.model, shown.at(-1)!.answer], [ask.request, "small-1", bench.replies()[0]!.reply]);
   bench.program.work = never;
   for (const [i, [module, why]] of ([["sample", "unavailable"], [agentModule.id, "interrupted"]] as const).entries()) {

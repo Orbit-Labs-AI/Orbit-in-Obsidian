@@ -16,9 +16,8 @@ export const PersonMark = component({
     model: s.optional(s.text()),
     /** In a sentence the name is enough; where names stand below each other, the seal leads the eye. An agent always has its sign. */
     seal: s.preset(s.flag(), false),
-    /** "hidden" where the seal says enough, as in a title bar; the name is still read aloud. */
-    words: s.preset(s.choice("shown", "hidden"), "shown"),
     left: s.preset(s.flag(), false),
+    words: s.preset(s.choice("shown", "none", "hidden"), "shown"),
   },
   words: { left: ["已离开", "left the team"] },
   role: "text",
@@ -31,12 +30,13 @@ export const PersonMark = component({
     agent: ["我的 Agent，和别人的", "My agent, and somebody else’s"],
     left: ["已离开团队的人", "Somebody who has left the team"],
   },
-}, ui => ({ name, kind, behalf, model, seal, words, left }) => {
-  const unseen = words === "hidden" ? "" : undefined;
-  const agent = kind === "agent", said = agent && behalf ? ui.say(agentLabel([behalf, behalf], [name, name])) : name;
+}, ui => ({ name, kind, behalf, model, seal, left, words }) => {
+  const agent = kind === "agent", bare = words === "none", said = agent && behalf ? ui.say(agentLabel([behalf, behalf], [name, name])) : name;
+  const initial = !agent && (seal || bare) ? [...name][0] : undefined;
+  const edge = bare ? { style: { marginInlineEnd: "0" } } : {};
   return createElement("span", ui.at(undefined, { kind, left }),
-    agent ? createElement("svg", { class: "orbit orbit-person-mark-orbit", viewBox: "0 0 20 20", "aria-hidden": "true" }, createElement("circle", { cx: 10, cy: 10, r: 3.2 }), createElement("ellipse", { cx: 10, cy: 10, rx: 8.6, ry: 4.6, transform: "rotate(-32 10 10)" }))
-      : seal && createElement("i", { ...ui.at("seal"), "aria-hidden": "true" }, [...name][0]),
-    createElement("span", { class: "orbit", "data-unseen": unseen }, said),
-    (model || left) && createElement("span", { ...ui.at("more"), "data-unseen": unseen }, " ", left ? ui.say("left") : model));
+    agent ? createElement("svg", { class: "orbit orbit-person-mark-orbit", viewBox: "0 0 20 20", "aria-hidden": "true", ...edge }, createElement("circle", { cx: 10, cy: 10, r: 3.2 }), createElement("ellipse", { cx: 10, cy: 10, rx: 8.6, ry: 4.6, transform: "rotate(-32 10 10)" }))
+      : initial && createElement("i", { ...ui.at("seal"), "aria-hidden": "true", ...edge }, initial),
+    !bare && createElement("span", ui.at("name", { unseen: words === "hidden" || initial === said }), said),
+    !bare && (model || left) && createElement("span", ui.at("more", { unseen: words === "hidden" }), " ", left ? ui.say("left") : model));
 });

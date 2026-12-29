@@ -30,7 +30,7 @@ export const Switch = component({
     person: ["个人", "Person"],
     device: ["这台设备", "This device"],
     reset: ["恢复默认", "Reset"],
-    failed: ["未能保存更改，已恢复原状态。", "Could not save change; reverted."],
+    failed: ["未能保存修改，已恢复原状态。", "Could not save change; reverted."],
   },
   role: "switch",
   keys: [
