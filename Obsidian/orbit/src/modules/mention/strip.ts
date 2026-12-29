@@ -73,6 +73,7 @@ const thinking = (level: string): Words => { const { zh, en } = levelName(level)
 const choiceWords = {
   which: ["模型和思考档位", "Model and thinking level"],
   brief: ["{agent} · {model} · {level} · {account} · {to}", "{agent} · {model} · {level} · {account} · {to}"],
+  briefShort: ["{agent} · {model} · {account} · {to}", "{agent} · {model} · {account} · {to}"],
   pending: ["{agent} · {model} · {account}", "{agent} · {model} · {account}"],
   cost: ["思考得越多，回答越慢，费用越高。", "More thinking makes answers slower and costs more."],
 } as const;
@@ -193,6 +194,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         : fill(choiceWords.pending, { agent: name, model: on, account: not ? [not.zh, not.en] : words.looking });
       return h(UnfoldingAction, {
         icon: "chevron-down", words: "shown", label: shownLabel,
+        ...says && { short: fill(choiceWords.briefShort, { agent: name, model: says.model, account: says.account, to: says.to }) },
         onPress: popover({ title: choiceWords.which, draw: drawPopover }),
       });
     }

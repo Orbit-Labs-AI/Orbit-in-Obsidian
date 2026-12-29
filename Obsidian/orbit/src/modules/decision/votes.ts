@@ -2,7 +2,7 @@ import { correctWording, decisionFields, decisions, decisionRefusals, reword, tu
 import { sends } from "../../contracts/detail.ts";
 import { digest, type Context, type Draw, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  keepWords, ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, Segmented, sentence, state, UnfoldingAction, WritingField, type Child, type From, type Keep, type Life, type State, type Words,
+  keepWords, ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, Segmented, sentence, state, UnfoldingAction, WritingField, writtenEach, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
@@ -82,7 +82,10 @@ export const votes = (context: Context, people: People, who?: Who): Draw => (scr
       void tick.value;
       if (!row) return null;
       const frozen = row.archived || Boolean(row.missingPack) || nearby.value.length > 1 || row.$.open.length > 0, now = poll(row, stay, context.now(), who), info = showPoll(row, now, stay.me, !frozen), writes = !frozen && managesDecision(info.owner, stay);
-      const name = (person: string): Words => pair(people.name(person, stay)), said = ({ labels = [], words }: { readonly labels?: readonly string[]; readonly words: string }): Words => { const all = [...labels, ...words ? [words] : []]; return [all.join("、"), all.join(", ")]; };
+      const name = (person: string): Words => pair(people.name(person, stay)), said = ({ labels = [], words }: { readonly labels?: readonly string[]; readonly words: string }): Child => {
+        const all = [...labels, ...words ? [words] : []], between = surface.ground.host.language.value === "zh" ? "、" : ", ";
+        return writtenEach(all, between, surface.ground.host);
+      };
       const label = (id: string) => row.options.find(one => one.id === id)?.words ?? "";
       if (now.state === "draft") return [error.value && h(AlertBar, { tone: "crit", text: error.value }), rules(row, writes)];
       if (draft.value && writes && now.state === "open") return [error.value && h(AlertBar, { tone: "crit", text: error.value }), wording(row, info.ballots.length)];

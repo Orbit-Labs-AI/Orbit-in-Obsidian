@@ -54,7 +54,7 @@ export class Rows {
     const { all, done } = item.subtasks, told = fill(all === 1 ? words.child : words.children, item.subtasks)
     const progress = all > 0 && h(Tooltip, { key: "subtasks", says: told }, h(Chip, { icon: "list-checks", label: told, count: done, of: all, words: "hidden" }))
     const layout = this.board.layout.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
-    const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
+    const waits = (layout === "list" || layout === "today") && !this.board.fields.value.includes("waits") && about(this.board, item, false)
     const holds = this.#holds(item)
     if (!repeat && !waits && !comments && !priv && !holds) return progress
     const parts: Child[] = []

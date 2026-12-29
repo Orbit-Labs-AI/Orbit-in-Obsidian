@@ -8,7 +8,7 @@ import type { Context, Day, Stay } from "../../kernel/index.ts";
 import { writtenAt } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { closed } from "../../shared/tasks.ts";
-import { screens } from "../../ui/index.ts";
+import { screens, withoutMarks } from "../../ui/index.ts";
 import { cast, nothing } from "./ballots.ts";
 import { hourOf } from "./dated.ts";
 import { historyPart } from "./history.ts";
@@ -20,7 +20,7 @@ import { managesDecision, ownerOf, personOf, poll, showPoll, type Poll, type Who
 import { answer, links, stateOf, waiting } from "./read.ts";
 import { votes, votesSay } from "./votes.ts";
 
-const seen = (row: Decision | Task): Seen => ({ key: row.key, title: "question" in row ? row.question : row.title, revision: row.$.revision });
+const seen = (row: Decision | Task): Seen => ({ key: row.key, title: "question" in row ? withoutMarks(row.question) : row.title, revision: row.$.revision });
 const remove = { zh: "移除关联", en: "Remove link" };
 const restore = { zh: "恢复", en: "Restore" };
 const restored = { zh: "已恢复", en: "Restored" };
@@ -140,8 +140,8 @@ export function page(context: Context, receipts: ProposalReads, notes: DecisionN
           show({ ...base, fate: "damaged", lines: [{ tone: "warn", words: { zh: "内容不完整，暂时不能修改。", en: "This decision is incomplete. Wait for the missing parts before editing." } }] });
           return;
         }
-        const lines: Line[] = [], said = (answers: readonly string[]) => answers.join(stay.say({ zh: "、", en: ", " })) || stay.say({ zh: "已移除的选项", en: "a removed option" });
-        for (const one of after) lines.push({ words: { zh: "已被“{title}”取代", en: "Replaced by “{title}”" }, with: { title: { item: one.key, title: one.question } } });
+        const lines: Line[] = [], said = (answers: readonly string[]) => answers.map(withoutMarks).join(stay.say({ zh: "、", en: ", " })) || stay.say({ zh: "已移除的选项", en: "a removed option" });
+        for (const one of after) lines.push({ words: { zh: "已被“{title}”取代", en: "Replaced by “{title}”" }, with: { title: { item: one.key, title: withoutMarks(one.question) } } });
         const earlier = current?.state === "open" && current.count.needsRevote.includes(stay.me) && showPoll(row, current, stay.me, true).excluded.find(one => one.voter === stay.me);
         if (earlier) lines.push({ tone: "warn", words: { zh: "你投票后问题已修改。你当时选的是“{answer}”，请重新投票。", en: "The question changed after you voted. You had chosen “{answer}”. Please vote again." }, with: { answer: said([...earlier.labels, ...earlier.words ? [earlier.words] : []]) } });
         if (row.outcome && outcome !== row.outcome) lines.push(current && outcome
