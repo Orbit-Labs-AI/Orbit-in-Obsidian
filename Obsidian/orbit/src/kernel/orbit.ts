@@ -19,7 +19,7 @@ export interface Speaker {
   readonly by: By;
   readonly via: string;
   became<O>(operation: Operation<any, O, any>, key: string): Promise<Outcome<O>>;
-  may<I>(operation: Operation<I, any, any>, input?: I): May;
+  may<I>(operation: Operation<I, any, any>, input?: I, check?: "permission"): May;
   call<I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P>;
 }
 export interface AgentEntry {
@@ -113,7 +113,7 @@ interface Kept { readonly soloPerson?: string; readonly follows: KeptFollows; re
 type Reader = (value: any, act?: Act, local?: boolean, error?: unknown) => void;
 interface Answer { readers: Set<Reader>; refresh(act?: Act, local?: boolean, force?: boolean): void; stop(): void; current?: [unknown, Act | undefined, boolean, unknown] }
 
-export interface Setup { readonly person?: string; readonly language?: keyof Words; readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
+export interface Setup { readonly person?: string; readonly language?: keyof Words | (() => keyof Words); readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
   readonly onAside?: (count: number, newer: boolean) => void;
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
@@ -168,7 +168,7 @@ export class Orbit {
   readonly #rights = new Set<(act?: Act, local?: boolean) => void>();
   readonly #states = new Set<() => void>();
   #environment: When;
-  readonly #language: keyof Words;
+  readonly #language: () => keyof Words;
   readonly person: string;
   readonly problems: { where: string; error: unknown }[] = [];
   readonly #gate: Gate;
@@ -190,7 +190,7 @@ export class Orbit {
 
   private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused, onAside }: Setup) {
     this.#workspace = freeze(workspace);
-    this.#language = language;
+    this.#language = typeof language === "function" ? language : () => language;
     const { role: initialRole, ...restEnv } = environment ?? {};
     this.#environment = { workspace: workspace.kind, ...restEnv, ...(initialRole === "maintainer" ? { role: "maintainer" as const } : {}) };
     this.host = host;
@@ -455,7 +455,7 @@ export class Orbit {
     const speaker: Speaker = {
       by, via, signal,
       became: (operation, key) => this.#gate.became(caller, operation, effect ? JSON.stringify([effect, key]) : key),
-      may: (operation, input) => this.#gate.may(caller, operation, input),
+      may: (operation, input, check) => this.#gate.may(caller, operation, input, undefined, check),
       call: (operation, input, options) => {
         const from = options?.press ? caller : this.#drawing.has(signal) ? { ...caller, signal: AbortSignal.abort() } : this.#source(caller);
         if (!counts) return this.#gate.call(operation, input, from, options);
@@ -728,7 +728,7 @@ export class Orbit {
       ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true), part?.of.guards === true ? part : undefined),
       me: by.person, workspace: this.#workspace, signal,
       role: () => by.person === this.person ? this.#environment.role : undefined,
-      say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
+      say: (words, values = {}) => words[this.#language()].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {
         if (error !== undefined) return failed ? failed(error) : this.report(operation.id, error);
         draw(scope, operation.id, caller => show(answer, caller), act, local);

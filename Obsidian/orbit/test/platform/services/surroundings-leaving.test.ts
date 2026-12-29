@@ -52,7 +52,7 @@ test("Obsidian Sync carries a vault only when it is connected to one, not becaus
   const surroundings = (form: "computer" | "phone", instance?: object) => {
     const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
     return createObsidianSurroundings({
-      app, clock, device: hostDevice({ isPhone: form === "phone" }), apiVersion: "1.16.2",
+      app, clock, language: () => "en", device: hostDevice({ isPhone: form === "phone" }), apiVersion: "1.16.2",
       borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal,
       ...(form === "computer" ? { detectGit: () => true } : {}),
     }).service;
@@ -115,6 +115,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   const emitted: Surroundings[] = [];
   const borrowed = probeBorrowed(fakeApp, { desktop: true });
   const ctrl = createObsidianSurroundings({
+    language: () => "en",
     app: fakeApp as any,
     device: { form: "computer", platform: "mac", system: "mac", macKeys: true },
     apiVersion: "1.16.2-beta.1",

@@ -7,7 +7,7 @@ import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { digest, Refusal, same, type Context, type Eye, type Key, type Of, type Reach, type Values } from "../../../kernel/index.ts";
 import { minimalChange } from "../../../shared/markdown/tree.ts";
 import { canonical, sha256 } from "../../../shared/old.ts";
-import { checksum } from "./join.ts";
+import { checksum } from "./sources.ts";
 import { receiptKey } from "./records.ts";
 import { alternatives, decoded } from "./review.ts";
 
@@ -26,7 +26,7 @@ const shared = (key: ConflictKey): key is Key<"conflict"> => key.startsWith("con
 export function choices(context: Context, ledger: ConflictLedger, files: ConflictFiles) {
   const choosing = new Set<ConflictKey>();
   let guard: Guard | undefined, notes: ManagedNotes | undefined;
-  context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  context.defer(context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; }));
 
   async function inspect(found: Found, eye: Eye) {
     const { entry, issue } = found, { path, conflict } = entry;

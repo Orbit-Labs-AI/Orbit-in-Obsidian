@@ -280,7 +280,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
         handle.setModules([{ ...taskModOff, state: "running" }, boardModOn]);
         await waitFor(() => handle.root.querySelector(".orbit-alert-bar") === null, "alert cleared when module turns on");
 
-        const backBtn = handle.root.querySelector<HTMLButtonElement>(".orbit-page-head button");
+        const backBtn = handle.root.querySelector<HTMLButtonElement>(".orbit-page-bar > button");
         const hasBack = Boolean(backBtn);
         backBtn?.click();
         await waitFor(() => handle.root.innerText.includes("Start here"), "Back to home");
@@ -295,7 +295,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
         settingsLink?.click();
         await waitFor(() => (handle.root.querySelector(".orbit-page-title")?.textContent?.trim() ?? "") === "Make Orbit fit you", "settings page via link");
 
-        const backFromSettings = handle.root.querySelector<HTMLButtonElement>(".orbit-page-head button");
+        const backFromSettings = handle.root.querySelector<HTMLButtonElement>(".orbit-page-bar > button");
         backFromSettings?.click();
         await waitFor(() => (handle.root.querySelector(".orbit-page-title")?.textContent?.trim() ?? "") === "Start with Orbit", "Back from settings to start");
 
@@ -314,7 +314,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
           await new Promise(r => setTimeout(r, 25));
         }
         const restoredTitle = restored.root.querySelector(".orbit-page-title")?.textContent?.trim() ?? "";
-        restored.root.querySelector<HTMLButtonElement>(".orbit-page-head button")?.click();
+        restored.root.querySelector<HTMLButtonElement>(".orbit-page-bar > button")?.click();
         for (let i = 0; i < 80; i++) {
           if ((restored.root.querySelector(".orbit-page-title")?.textContent?.trim() ?? "") === "Start with Orbit") break;
           await new Promise(r => setTimeout(r, 25));

@@ -65,7 +65,7 @@ export const desktopNetTransport: NetTransport = async (request, signal, follow)
     }
     const nextUrl = new URL(location, url);
     if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
-      throw new Refusal("invalid", { en: "Redirect target is not http or https.", zh: "重定向目标不是 http 或 https 地址。" });
+      throw new Refusal("invalid", { en: "Redirect target is not http or https.", zh: "重定向目标不是 HTTP 或 HTTPS 地址。" });
     }
     if (nextUrl.origin !== url.origin) headers = openHeaders(headers);
     if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {

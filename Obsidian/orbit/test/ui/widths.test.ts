@@ -11,9 +11,9 @@ test("with room enough each column has what it needs and the title has the rest"
 });
 
 test("with less room all give way alike, dates never, and nothing scrolls", () => {
-  for (const room of [58, 52, 47, 44]) {
+  for (const room of [58, 52, 47, 45]) {
     const { title, facts, over } = whole(room);
-    assert.ok(title >= 16 && over === 0, `${room}: title ${title}, over by ${over}`);
+    assert.ok(title >= 17 && over === 0, `${room}: title ${title}, over by ${over}`);
     assert.deepEqual([facts[1], facts[3]], [5, 10]);
     assert.ok(facts[0]! >= 6.5 && facts[2]! >= 6.5);
   }
@@ -21,7 +21,7 @@ test("with less room all give way alike, dates never, and nothing scrolls", () =
 
 test("when even the least widths have no room it scrolls, and then nothing is narrow", () => {
   const { title, facts, over } = whole(40);
-  assert.deepEqual([facts, title >= 16, over > 0], [[13, 5, 8, 10], true, true]);
+  assert.deepEqual([facts, title >= 17, over > 0], [[13, 5, 8, 10], true, true]);
 });
 
 test("what a person has set is never touched: every column and the title keep it, in a narrow place and in a wide one", () => {

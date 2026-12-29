@@ -281,7 +281,7 @@ describe("config settings pages in Chrome", () => {
         note: document.querySelector(".orbit-layer .orbit-editable-word-note")?.textContent,
         reset: document.querySelector(".orbit-layer .orbit-editable-word-foot button")?.textContent,
       }));
-      assert.equal(overrideSlip.note, "团队建议：English");
+      assert.equal(overrideSlip.note, "团队建议：英文");
       assert.equal(overrideSlip.reset, "移除我的选择");
       await screen.click(await screen.at(".orbit-layer .orbit-editable-word-foot button"));
       await screen.rest(240);

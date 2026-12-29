@@ -109,7 +109,7 @@ step("search finds tasks, opens page with inline theme-aware SVG and macOS short
     const view = document.querySelector<HTMLElement>(".orbit-view")!;
     const title = view.querySelector(".orbit-page-title")?.textContent?.trim() ?? "";
     const text = view.querySelector(".orbit-guide-markdown")?.textContent ?? "";
-    const hasBack = Boolean(view.querySelector(".orbit-page-head button"));
+    const hasBack = Boolean(view.querySelector(".orbit-page-bar > button"));
     const drawing = view.querySelector<HTMLElement>(".orbit-guide-drawing")?.dataset.drawing ?? null;
     const svgStyle = view.querySelector(".orbit-guide-svg style")?.textContent ?? "";
     const brokenImgs = view.querySelectorAll(".orbit-guide-markdown img").length;
@@ -128,7 +128,7 @@ step("search finds tasks, opens page with inline theme-aware SVG and macOS short
   assert.equal(pageInfo.text.includes("简体中文"), false, "GitHub language switcher stripped");
   await hand.picture("tasks");
 
-  await hand.run(() => { document.querySelector<HTMLButtonElement>(".orbit-view .orbit-page-head button")?.click(); });
+  await hand.run(() => { document.querySelector<HTMLButtonElement>(".orbit-view .orbit-page-bar > button")?.click(); });
   await hand.until("Back returns to Guide home", () => document.body.innerText.includes("Start here"));
 });
 
@@ -156,7 +156,7 @@ step("internal links navigate inside Guide and Back restores the position beyond
   await hand.until("settings page opens inside Guide", () =>
     (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Make Orbit fit you");
 
-  await hand.run(() => { document.querySelector<HTMLButtonElement>(".orbit-view .orbit-page-head button")?.click(); });
+  await hand.run(() => { document.querySelector<HTMLButtonElement>(".orbit-view .orbit-page-bar > button")?.click(); });
   await hand.until("Back returns from settings to start", () =>
     (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Start with Orbit"
     && Boolean(document.querySelector(".orbit-guide-markdown h2")));

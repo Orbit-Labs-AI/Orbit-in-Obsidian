@@ -194,7 +194,7 @@ export class Gate {
   readonly #host: Host;
   readonly #session: string;
   readonly #work: Work;
-  readonly #find: (name: string) => Collection<any> | undefined;
+  readonly #find: (name: string) => Collection | undefined;
   readonly #speak: Speak;
   readonly #enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>;
   readonly #aliases = new Map<string, Operation>();
@@ -208,7 +208,7 @@ export class Gate {
   readonly #lentRuns = new Set<AgentRun>();
   readonly #sharedCreations = new Map<string, number[]>();
 
-  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection<any> | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>, team: () => boolean = () => true) {
+  constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>, team: () => boolean = () => true) {
     this.#speak = speak;
     this.#enter = enter;
     this.#find = find;
@@ -220,7 +220,7 @@ export class Gate {
     this.#team = team;
   }
 
-  #isLent(of: Collection<any> | undefined, row: Rec<any> | undefined): boolean {
+  #isLent(of: Collection | undefined, row: Rec<AnyCollection> | undefined): boolean {
     if (!of?.lends || !row?.$.private) return false;
     return !this.#team() || row[of.lends] === true;
   }
@@ -318,8 +318,9 @@ export class Gate {
     return true;
   }
 
-  may(caller: Pick<Caller, "by" | "via"> & Partial<Caller>, operation: Operation, input?: unknown, changes?: readonly Change[], past?: true): May {
+  may(caller: Pick<Caller, "by" | "via"> & Partial<Caller>, operation: Operation, input?: unknown, changes?: readonly Change[], check?: "past" | "permission"): May {
     const { by, via, run, own, signal } = caller;
+    const past = check === "past";
     if (via === "note" && signal?.aborted) return no("over", "This operation ended.", "本次操作已结束。");
     if (own && (signal?.aborted || own === "view" || !this.#ownWrites(own, operation))) return no("not-allowed", "Every step must be this module's silent device write without a look or service.", "每一步都必须是本模块的本机静默写入，且不能预读或调用服务。");
     if (run?.signal.aborted) return no("over", "the run is over", "本次运行已结束");
@@ -362,7 +363,7 @@ export class Gate {
       return no("not-allowed", "this run cannot do that", "本次运行不允许此操作");
     }
     this.checkLent(run);
-    if (!past && run?.reads.signal.aborted && leaves(operation)) return { yes: false, code: "private", says: privateRunSays };
+    if (!check && run?.reads.signal.aborted && leaves(operation)) return { yes: false, code: "private", says: privateRunSays };
     return notice ? { yes: true, notice } : { yes: true };
   }
 
@@ -545,7 +546,7 @@ export class Gate {
     if (readers === "private") this.#inPrivate.add(caller);
   }
 
-  #sharedCreateCollection(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): Collection<any> | undefined {
+  #sharedCreateCollection(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): Collection | undefined {
     const { run } = caller;
     if (!run?.shared || run.reads.signal.aborted || operation.does !== "write" || changes.length !== 1) return undefined;
     const change = changes[0]!;
@@ -749,7 +750,7 @@ export class Gate {
     const targets = "targets" in act ? act.targets : act.do;
     await this.#openRules(targets);
     const effective = operation === undo ? undo : this.named(act.op);
-    if (!this.may(caller, effective, input, "do" in act ? act.do : undefined, true).yes || (operation !== effective && !this.may(caller, operation, input, undefined, true).yes)) throw new Refusal("not-allowed", "this answer is private");
+    if (!this.may(caller, effective, input, "do" in act ? act.do : undefined, "past").yes || (operation !== effective && !this.may(caller, operation, input, undefined, "past").yes)) throw new Refusal("not-allowed", "this answer is private");
     if (this.#guards.length) for (const change of targets) {
       const of = this.#find(change.in);
       if (!of || !this.sees(caller.by, of, change.id)) throw new Refusal("not-allowed", "this answer is private");
@@ -761,7 +762,7 @@ export class Gate {
     if (caller.signal.aborted) throw new Refusal("over", "the callback is over");
     if (caller.own) throw new Refusal("not-allowed", "a module cannot look up past calls");
     if (!namedAuthor(caller.by)) throw new Refusal("invalid", "a named author is required");
-    if (caller.run) allow(this.may(caller, operation, undefined, undefined, true));
+    if (caller.run) allow(this.may(caller, operation, undefined, undefined, "past"));
     await this.#store.indexAnswers();
     const key = await request(this.#store, caller.by, token), had = this.#store.keys.get(key), device = this.#store.deviceAnswers.get(key);
     if (caller.run?.signal.aborted) throw new Refusal("over", "the run is over");
@@ -864,7 +865,7 @@ export class Gate {
           if (caller.run.shared) unavailable();
           caller.run.reads.abort();
         }
-        if (!done.act) allow(this.may(caller, operation, input, [], true));
+        if (!done.act) allow(this.may(caller, operation, input, [], "past"));
       }
       const result = await replay(done);
       if (before.sum !== sum) differs();
