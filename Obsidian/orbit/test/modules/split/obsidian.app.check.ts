@@ -5,10 +5,11 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
+assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
 const seedFiles: Record<string, string> = {
   ...scenario === "hidden" && { ".claude/notes.md": "# Guide", ".git/internal.md": "# Not a note" },
-  ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide", "Private/brief.md": "# Private" },
+  ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide" },
+  ...(scenario === "team" || scenario === "solo-private") && { "Private/brief.md": "# Private" },
   "Notes/plan.md": "# Q4 Plan\n",
   "Notes/2026-12-28-brief.md": "# Brief\n",
   "Drafts/idea.md": "# Draft idea\n",
@@ -63,7 +64,36 @@ const setting = (set: Record<string, unknown>) => hand.run(async set => {
   await orbit.still();
 }, set);
 
-if (scenario === "legacy") {
+if (scenario === "solo-private") {
+  step("a solo vault keeps both choices inside Private across a rename and restart", async () => {
+    await sidebar();
+    const paths = ["Private/brief.md", "Private/plan.md"];
+    const keepsBoth = () => hand.until("both files in the Agent section and no mark at the old path", async paths => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const sections = await Promise.all([...paths, "Notes/plan.md"].map(async path =>
+        (await orbit.me.call(orbit.named("split.inspect-path"), { path })).out.section));
+      return sections.join() === "agent,agent,human";
+    }, paths);
+    const mode = await hand.run(async () => {
+      const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("split.switch-section"), { paths: ["Private/brief.md", "Notes/plan.md"], section: "agent" });
+      await app.fileManager.renameFile(app.vault.getFileByPath("Notes/plan.md"), "Private/plan.md");
+      return orbit.me.workspace.kind;
+    });
+    assert.equal(mode, "solo");
+    await keepsBoth();
+    await session.relaunch();
+    await ready();
+    await sidebar();
+    await keepsBoth();
+    await hand.run(() => {
+      const item = document.querySelector<HTMLElement>('[data-orbit-pane="agent"] [data-path="Private"]');
+      if (item?.parentElement?.classList.contains("is-collapsed")) item.click();
+    });
+    await settle();
+    await hand.picture("restart");
+  });
+} else if (scenario === "legacy") {
   step("the old Agent and middle tabs lead to native Files without destroying their saved state", async () => {
     for (const pane of ["agent", "middle"]) {
       await hand.run(async pane => {
