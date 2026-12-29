@@ -67,6 +67,7 @@ export const words = {
   showList: ["显示评论", "Show comments"],
   asksBlock: ["Agent 想知道评论针对哪一块", "Your agent asks which block the comment is about"],
   pickBlock: both(labels["pick-block"]),
+  placeGone: ["笔记已打开，但评论所指的文字已经改动", "The note is open, but the words of this comment have changed"],
   whileWriting: both(passage["while-writing"]),
   whole: ["评论整篇笔记", "Comment on the whole note"],
   failed: ["没有完成：{reason}", "Not done: {reason}"],

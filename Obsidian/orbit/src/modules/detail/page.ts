@@ -105,6 +105,7 @@ export class Page {
   readonly rows: Readonly<Record<string, State<readonly Row[] | null>>>;
   /** What parts that draw themselves say about themselves; null while they have nothing to say. */
   readonly says: Readonly<Record<string, State<Name | null>>>;
+  readonly counts: Readonly<Record<string, State<string | number | null>>>;
   readonly troubles = state<ReadonlyMap<string, Trouble>>(new Map());
   readonly question = state<Question | null>(null);
   readonly report = state<Line | null>(null);
@@ -139,7 +140,11 @@ export class Page {
     this.stay = ports.during(this.#end.signal);
     this.rows = Object.fromEntries(this.parts.filter(part => part.data.as === "rows" || part.code?.rows).map(part => [part.name, state<readonly Row[] | null>(null)]));
     this.says = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<Name | null>(null)]));
-    for (const { name, code } of this.parts) code?.says?.(key, this.stay, words => { this.says[name]!.value = words; });
+    this.counts = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<string | number | null>(null)]));
+    for (const { name, code } of this.parts) code?.says?.(key, this.stay, (words, count) => {
+      this.says[name]!.value = words;
+      this.counts[name]!.value = words === null ? null : (count ?? null);
+    });
     code.watch(key, this.stay, now => { this.#show(now); });
     if (code.report) this.stay.rights(() => this.#report());
     for (const { name, code } of this.parts) code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#follow(); this.#wake(); });

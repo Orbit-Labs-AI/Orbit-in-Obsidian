@@ -914,7 +914,7 @@ export const commentModule = contract({
     give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },

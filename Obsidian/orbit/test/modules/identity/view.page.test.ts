@@ -181,7 +181,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
     ],
     renewed: [
       ["12-new", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); const kept = identity.kept(); await identity.press("Mac", "remove", {}, "iPad"); await identity.again(kept, true); }, /当作新设备|counts this device as a new one/],
-      ["13-answered", async () => { const former = (await identity.rows("Mac")).find(row => row.former)!; await identity.press("Mac", "link", { source: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /重新算作新设备之前|before this device counted as a new one/],
+      ["13-answered", async () => { const former = (await identity.rows("Mac")).find(row => row.former)!; await identity.press("Mac", "link", { source: former.source }); [...document.querySelectorAll<HTMLElement>("#view button[aria-expanded=false]")].at(-1)!.click(); }, /被识别为新设备之前|before this device was treated as a new one/],
     ],
   };
   for (const [story, steps] of Object.entries(scenes)) for (const language of ["zh", "en"] as const) test(`${story}: each state says what holds, and no words are squeezed at 1100 and 360 px (${language})`, { timeout: 60_000, tags: ["identity.overview", "identity.devices"] }, async t => {

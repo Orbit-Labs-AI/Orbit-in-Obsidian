@@ -128,7 +128,12 @@ export async function createHarness(options: HarnessOptions = {}) {
     notes: {
       picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
       text: async path => options.texts?.[path] ?? NOTE_BODY,
-      show: async (path, span, _, quiet = false) => { shownPlaces.push({ path, span, quiet }); activeNote.value = { path, selected: false }; },
+      show: async (path, place, how) => {
+        const span = place && "from" in place ? place : place?.span;
+        shownPlaces.push({ path, span, quiet: typeof how === "object" && !!how.quiet });
+        activeNote.value = { path, selected: false };
+        return "shown";
+      },
     },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined,

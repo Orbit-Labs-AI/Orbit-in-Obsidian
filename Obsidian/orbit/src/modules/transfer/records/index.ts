@@ -8,7 +8,7 @@ const removed = { en: "This was deleted here. Check the later old version before
 const collision = { en: "This key belongs to private work on this device. Give the private page a copy of its own or make it shared, then import again.", zh: "这个编号已用于这台设备的私密内容。请为私密页面另存一份副本或将其改为共享，然后再重新导入。" };
 const missing = { en: "This record was not found in the old store. It has not been deleted here.", zh: "旧存储中未找到这条记录，这里仍然保留。" };
 const earlier = { en: "Another device brought a different version. Check this earlier content before using it.", zh: "另一台设备已导入不同的版本。请先核对这份较早的内容，再决定是否采用。" };
-const rights = { en: "Check the proposed change of rights. The old record cannot grant access.", zh: "请核对旧记录提出的权限变更。旧记录不能授予权限。" };
+const rights = { en: "Check the proposed change of rights. The old record cannot grant access.", zh: "请核对旧记录提出的权限修改。旧记录不能授予权限。" };
 const waiting = { en: "The version before this deletion has not arrived.", zh: "删除前的版本尚未到达。" };
 const ledger = () => ({
   counts: [] as ImportCount[], remarks: [] as OldRemark[], later: new Map<string, unknown>(),

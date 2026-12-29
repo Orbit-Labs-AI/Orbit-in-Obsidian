@@ -193,7 +193,7 @@ function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, ov
   const above = index.goneAbove(row.key), up = index.parents(row.key).at(-1);
   if (above) lines.push({ words: up ? says.orphanBelow : says.orphan, with: { name: { item: above.key, title: above.title }, ...up && { up: index.rows.get(up)!.title } } });
   if (index.circles.has(row.key) || waits.some(one => one.on === "circle") || waits.length > 0 && index.graph.task(row.key)?.issues.some(one => one.code === "cycle")) lines.push({ tone: "warn", words: says.circle });
-  if (overdue) { const days = daysBetween(row.due!, work.today); lines.push({ tone: "crit", words: days === 1 ? says.late : says.overdue, with: { days } }); }
+  if (overdue) { const days = daysBetween(row.due!, work.today); lines.push({ of: "due", tone: "crit", words: days === 1 ? says.late : says.overdue, with: { days } }); }
   const named = waits.filter(one => one.on === "prerequisite"), first = named[0];
   if (first) {
     const name = { item: first.key, title: first.title };

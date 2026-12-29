@@ -11,7 +11,9 @@ import { watchPoint } from "../../shared/points.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { createRestoreHandler } from "./restore.ts";
 import { TextCache } from "./texts.ts";
-import { HistoryTimeline, NoteResolver } from "./timeline.ts";
+import { NoteResolver } from "./resolver.ts";
+import { HistoryTimeline } from "./timeline.ts";
+import { createHistoryView } from "./view.ts";
 
 function sameMarks(
   a: readonly { readonly source: SourceId; readonly mark: string }[],
@@ -191,9 +193,10 @@ export default implement(historyModule, context => {
       },
     },
     gives: {
-      "history.note": screen => {
-        screen.title(context.say(historyView.name));
-      },
+      "history.note": createHistoryView({
+        notes: () => (context.has(screens) ? context.use(screens).notes : undefined),
+        fileKeys: (path, stay) => register?.keysOf(path, stay) ?? [],
+      }),
       "history.notes": notes => {
         managed = notes;
       },

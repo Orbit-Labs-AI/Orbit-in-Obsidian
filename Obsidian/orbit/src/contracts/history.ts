@@ -11,7 +11,7 @@ export const sources = {
   git: { zh: "Git", en: "Git" },
   "obsidian-sync": { zh: "Obsidian Sync", en: "Obsidian Sync" },
   recovery: { zh: "文件恢复", en: "File recovery" },
-  kept: { zh: "本机保留的版本", en: "Kept on this device" },
+  kept: { zh: "这台设备保留的版本", en: "Kept on this device" },
 } as const;
 export type SourceId = keyof typeof sources;
 
@@ -25,27 +25,27 @@ export const sourceSays = {
     partial: { zh: "这个 Git 仓库只克隆了最近的提交，更早的版本不在这里。", en: "This Git repository was cloned without its older commits, so earlier versions are missing here." },
     off: { zh: "这个仓库不在 Git 仓库的根目录，或电脑上没有 Git 2.46 以上的版本。", en: "This vault isn’t the root of a Git repository, or this computer lacks Git 2.46 or later." },
     "not-here": { zh: "手机和平板没有 Git。请在电脑上查看 Git 中的版本。", en: "Phones and tablets have no Git. See the versions in Git on a computer." },
-    unreadable: { zh: "暂时读不了 Git 历史，请重试。", en: "Git’s history can’t be read right now. Try again." },
+    unreadable: { zh: "暂时无法读取 Git 历史，请重试。", en: "Git’s history can’t be read right now. Try again." },
   },
   "obsidian-sync": {
     empty: { zh: "Obsidian Sync 还没有这篇笔记的版本。", en: "Obsidian Sync has no version of this note yet." },
     partial: { zh: "只读到 Obsidian Sync 的一部分版本，请检查网络后重试。", en: "Only some versions came from Obsidian Sync. Check the connection and try again." },
-    off: { zh: "这个仓库没有开启 Obsidian Sync。", en: "Obsidian Sync isn’t on for this vault." },
+    off: { zh: "这个仓库没有启用 Obsidian Sync。", en: "Obsidian Sync isn’t on for this vault." },
     "not-here": { zh: "这个版本的 Obsidian 不提供 Obsidian Sync 的历史版本。", en: "This version of Obsidian doesn’t offer Sync’s version history." },
-    unreadable: { zh: "读不到 Obsidian Sync 的历史版本，请检查网络后重试。", en: "Obsidian Sync’s versions can’t be read. Check the connection and try again." },
+    unreadable: { zh: "无法读取 Obsidian Sync 的历史版本，请检查网络后重试。", en: "Obsidian Sync’s versions can’t be read. Check the connection and try again." },
   },
   recovery: {
     empty: { zh: "“文件恢复”还没有这篇笔记的快照。", en: "File recovery has no snapshot of this note yet." },
-    partial: { zh: "“文件恢复”只在本机保留最近的快照。", en: "File recovery keeps only recent snapshots, on this device." },
-    off: { zh: "没有开启 Obsidian 的核心插件“文件恢复”。", en: "Obsidian’s core plugin File recovery is off." },
+    partial: { zh: "“文件恢复”只在这台设备保留最近的快照。", en: "File recovery keeps only recent snapshots, on this device." },
+    off: { zh: "尚未启用 Obsidian 的核心插件“文件恢复”。", en: "Obsidian’s core plugin File recovery is off." },
     "not-here": { zh: "这个版本的 Obsidian 不提供“文件恢复”的快照。", en: "This version of Obsidian doesn’t offer the snapshots of File recovery." },
-    unreadable: { zh: "暂时读不了“文件恢复”的快照，请重试。", en: "The snapshots of File recovery can’t be read right now. Try again." },
+    unreadable: { zh: "暂时无法读取“文件恢复”的快照，请重试。", en: "The snapshots of File recovery can’t be read right now. Try again." },
   },
   kept: {
     empty: { zh: "Orbit 近 30 天没有替换过这篇笔记，因此没有保留版本。", en: "Orbit hasn’t replaced this note in the last 30 days, so it kept no version." },
-    off: { zh: "本机的版本存储不可用。", en: "The store for kept versions isn’t available on this device." },
-    unreadable: { zh: "暂时读不了本机保留的版本，请重试。", en: "The versions kept on this device can’t be read right now. Try again." },
-    "person-only": { zh: "本机保留的版本只给本人查看。", en: "Only the person can see the versions kept on this device." },
+    off: { zh: "这台设备的版本存储不可用。", en: "The store for kept versions isn’t available on this device." },
+    unreadable: { zh: "暂时无法读取这台设备保留的版本，请重试。", en: "The versions kept on this device can’t be read right now. Try again." },
+    "person-only": { zh: "这台设备保留的版本仅限本人查看。", en: "Only the person can see the versions kept on this device." },
   },
 } as const satisfies { readonly [Source in SourceId]: { readonly [State in SourceState]?: Words } };
 
@@ -98,13 +98,13 @@ const refusals = {
   "no-note": { zh: "没有这篇笔记。", en: "There is no such note." },
   gone: { zh: "这个版本已不在来源中，请刷新列表。", en: "The source no longer has this version. Refresh the list." },
   "too-large": { zh: "这篇笔记超过 1 MB，无法显示或恢复这个版本。", en: "The note is larger than 1 MB, so this version can’t be shown or brought back." },
-  unreadable: { zh: "暂时读不了这个版本，请重试。", en: "This version can’t be read right now. Try again." },
+  unreadable: { zh: "暂时无法读取这个版本，请重试。", en: "This version can’t be read right now. Try again." },
 } as const satisfies Record<string, Words>;
 
 export const listVersions = operation({
   id: "history.list-versions", feature: "history.note-timeline", does: "read", agent: "may", uses: [noteVersions],
   name: { zh: "列出笔记的历史版本", en: "List the versions of a note" },
-  what: { zh: "把 Git、Obsidian Sync、文件恢复和本机保留的版本排成一列，新的在前，包括改名之前的。没有版本的来源会说明原因。", en: "One list from Git, Obsidian Sync, File recovery and what Orbit kept, newest first, also from before a rename. A source without versions says why." },
+  what: { zh: "把 Git、Obsidian Sync、文件恢复和这台设备保留的版本排成一列，新的在前，包括改名之前的。没有版本的来源会说明原因。", en: "One list from Git, Obsidian Sync, File recovery and what Orbit kept, newest first, also from before a rename. A source without versions says why." },
   input: shape({
     path: notePath,
     from: maybe(list(source, 4, { zh: "只看这些来源", en: "Only these sources" })),
@@ -123,7 +123,7 @@ export const listVersions = operation({
 export const getVersion = operation({
   id: "history.get-version", feature: "history.note-timeline", does: "read", agent: "may", uses: [noteVersions],
   name: { zh: "读取一个历史版本", en: "Read an earlier version" },
-  what: { zh: "给出笔记在那个版本的全文，不改动现在的笔记。", en: "Gives the whole text of a note in that version and leaves the note as it is." },
+  what: { zh: "给出笔记在那个版本的全文，不修改现在的笔记。", en: "Gives the whole text of a note in that version and leaves the note as it is." },
   input: shape({ path: notePath, version: versionId }),
   output: shape({ text: text(TEXT), version: textVersion }),
   refuses: refusals,
@@ -133,7 +133,7 @@ export const getVersion = operation({
 const nothing = shape({ is: one({
   "no-source": { zh: "这台设备没有任何来源", en: "This device has no source at all" },
   "not-here-yet": { zh: "来源中还没有所问的版本", en: "No source has the version yet" },
-  unreadable: { zh: "来源暂时读不了", en: "The sources can’t be read right now" },
+  unreadable: { zh: "来源暂时无法读取", en: "The sources can’t be read right now" },
 }) });
 
 export const getVersions = operation({
@@ -189,7 +189,7 @@ export const looks = collection({
 export const keepLook = operation({
   id: "history.keep-look", feature: "history.since-last-look", does: "write", silent: true, agent: "never",
   name: { zh: "记下看到的版本", en: "Remember what was looked at" },
-  what: { zh: "本人看过修改记录后，由页面记下各来源当时的最新版本，只留在本机。", en: "Called by the page once the person has seen it: the newest version of each source, on this device only." },
+  what: { zh: "本人看过修改记录后，由页面记下各来源当时的最新版本，只留在这台设备。", en: "Called by the page once the person has seen it: the newest version of each source, on this device only." },
   input: shape({ path: text(PATH), marks: looks.fields.marks }),
   writes: [writes(looks, { create: true, fields: ["marks"] })],
 });

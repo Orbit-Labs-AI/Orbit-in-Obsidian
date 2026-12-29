@@ -5,7 +5,9 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { compressedBytes } from "../../src/platform/worker.ts";
+import { packBytes } from "../../scripts/pack-text.ts";
 import { buildPlugin, buildWorkers, checkPartCaps, checkSize, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
 import { partCaps } from "../../scripts/bundle-caps.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
@@ -52,6 +54,10 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
     "manifest.json": "{}",
     "src/main.ts": `export function read(id) { return { id, data: ${JSON.stringify(data)}, other: ${JSON.stringify(JSON.stringify(data))} }; }
       export function add(x) { ${steps} return x.longCounter; }
+      export function mixed(value) {
+        [[], [], [], [], [], [], [], []] = value;
+        return { value, label: { zh: "内容", en: "Contents" }, kind: "mixed", enabled: true, count: value.length };
+      }
       export function classify(x) {
         switch (typeof x === "string" ? x : "") { case "small value": return \`untagged text with \\\\ and 𠮷\`; default: return ""; }
       }
@@ -73,12 +79,28 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   const exports = {} as {
     read(id: number): { id: number; data: typeof data; other: string };
     add(x: unknown): number;
+    mixed(value: unknown[]): { label: { zh: string; en: string }; count: number };
     classify(x: unknown): string;
     unusual(): [{ value: number }, [number], number[], Record<string, number>];
   };
   const module = { exports };
-  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  let inflations = 0;
+  const decoder = class extends TextDecoder {
+    override decode(bytes?: AllowSharedBufferSource) {
+      if (bytes?.byteLength) inflations++;
+      return super.decode(bytes);
+    }
+  };
+  runInNewContext(main.toString(), { module, atob, TextDecoder: decoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  assert.equal(inflations, 0, "unread data does not inflate on import");
   const api = module.exports;
+  const rows = Array.from({ length: 8 }, () => []);
+  api.mixed(rows).label.en = "Changed";
+  const fresh = api.mixed(rows);
+  assert.equal(fresh.label.en, "Contents");
+  assert.equal(inflations, 1, "the same data inflates once");
+  assert.equal(fresh.count, rows.length);
+  assert.deepEqual(Object.keys(fresh), ["value", "label", "kind", "enabled", "count"]);
   const first = api.read(1);
   first.data.nested[0]!.list.push("changed");
   first.data.nested[0]!.text = "changed";
@@ -99,6 +121,42 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   assert.equal(1 in hole, false);
   assert.equal(key["a long property name"], 1);
   assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
+});
+
+test("a large character table is shared with the isolated worker without rewriting its source", { tags: ["runtime.staged-startup"] }, async t => {
+  const table = readFileSync(new URL("../../src/shared/match/pinyin-data.ts", import.meta.url), "utf8");
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/shared/table.ts": table,
+    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+    "src/workers/index.ts": 'import { PINYIN_TABLE } from "../shared/table.ts"; postMessage([PINYIN_TABLE, "末尾"]);',
+    "src/main.ts": 'export { PINYIN_TABLE } from "./shared/table.ts"; export { startWorker } from "./platform/worker.ts";',
+  });
+  linkDependencies(root);
+  const main = (await buildPlugin(root)).get("main.js")!;
+  const module = { exports: {} as { PINYIN_TABLE: string; startWorker(name: string): { source: Blob } } };
+  runInNewContext(main.toString(), {
+    module, atob, Blob, TextDecoder, Uint8Array, URL,
+    Worker: class { source: Blob; constructor(url: string) { this.source = resolveObjectURL(url)!; } },
+  }, { contextCodeGeneration: { strings: false, wasm: false } });
+  const restored = await module.exports.startWorker("index").source.text();
+  assert.ok(restored === (await buildWorkers(root)).sources.index);
+  assert.ok(restored.includes(module.exports.PINYIN_TABLE));
+  assert.ok(main.length < Buffer.byteLength(table) + 10_000, `table charged twice in ${main.length} bytes`);
+});
+
+test("printable byte pairs preserve the exact gzip stream at every final bit offset", () => {
+  const offsets = new Set<number>();
+  const source = Array.from({ length: 900 }, (_, i) => `中文\\${i}/${(i * 313) % 701}`).join("\n");
+  for (let end = source.length; end > source.length - 100 && offsets.size < 13; end--) {
+    const value = source.slice(0, end), data = gzipSync(value, { level: 9 }), packed = packBytes(value);
+    assert.ok(!/[^!-~]|["'\\\\]/.test(packed));
+    assert.ok(packed.length < data.toString("base64").length);
+    assert.ok(data.equals(compressedBytes(packed)));
+    offsets.add(data.length * 8 % 13);
+  }
+  assert.equal(offsets.size, 13);
 });
 
 test("a script runs as the entry point even on Node without import.meta.main", () => {
@@ -129,9 +187,10 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
   const intended = (await buildWorkers()).sources.alphaino;
   assert.ok(intended);
-  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*)["']/g)];
-  const matches = payloads.filter(([, data]) => gunzipSync(Buffer.from(data!, "base64")).equals(Buffer.from(intended)));
+  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)];
+  const matches = payloads.filter(([, data]) => gunzipSync(compressedBytes(data!)).equals(Buffer.from(intended)));
   assert.equal(matches.length, 1, "main.js must contain exactly one gzip copy of the built AlphainO worker");
+  assert.match(matches[0]![1]!.slice(0, 4), /^~[01]!#$/, "large worker payloads use printable byte pairs");
   assert.match(mainText, /UNICODE LICENSE V3/);
   assert.match(mainText, /Apache License/);
   assert.doesNotMatch(mainText, /Notify listeners when watched paths change\./);
