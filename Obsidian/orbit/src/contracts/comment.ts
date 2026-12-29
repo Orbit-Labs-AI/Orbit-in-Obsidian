@@ -254,8 +254,8 @@ export const commentModule = contract({
         "personal/orbit-personal/command/comment-structure",
       ],
     }),
-    commentWindowDialog,
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
+    commentWindowDialog,
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },

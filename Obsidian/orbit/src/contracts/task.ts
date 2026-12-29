@@ -629,7 +629,7 @@ export const taskModule = contract({
 
     beside, ties,
   ],
-  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
+  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }), give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} })],
   labels: {
     ...taskFields, ...other,
     askedBy: { ...taskFields.askedBy, feature: "task.permission" }, acceptor: { ...taskFields.acceptor, feature: "task.permission" },
