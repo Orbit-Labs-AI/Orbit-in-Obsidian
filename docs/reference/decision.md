@@ -9,7 +9,7 @@ Keeps questions to decide with their options, outcome and reason, so that they c
 | Module | `decision` |
 | Needs | [`detail`](detail.md), [`task`](task.md) |
 | Availability | Can be switched off |
-| Platforms | 37 not stated |
+| Platforms | 37 all |
 
 ## Commands
 
@@ -145,6 +145,29 @@ Settles on one option, on several, or on words of one's own, with the reason. Ta
 | `task-changed` | A related task changed or is no longer available. Check the updated effects before deciding. |
 | `unrelated` | Choose a task related to this decision or waiting for it. |
 
+### Copy decision block (`decision.copy-block`)
+
+Returns the block for another note. Only a person’s press also copies it to the clipboard.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; uses `clipboard` |
+| Feature | `decision.place` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `block` | `string (<= 8192)` | Yes | — |
+| `copied` | `boolean` | Yes | — |
+
 ### Correct the wording (`decision.correct`)
 
 Corrects a slip without changing the meaning. Only a person can keep existing votes. An agent can correct before a ballot is cast or use decision.reword to ask anew.
@@ -209,9 +232,11 @@ Writes down a question with its options, what speaks for and against them, backg
 | `again` | `date` | No | The day on which to look again whether it still holds |
 | `priority` | `enum: none \| low \| medium \| high \| urgent` | No | Which one comes first |
 | `related` | `array<string> (<= 100)` | No | Tasks, notes and decisions that it is about |
+| `sourceNote` | `string (<= 1100)` | No | Source note, registered only when the decision is created |
 | `follows` | `array<string> (<= 100)` | No | Decisions from which it follows |
 | `replaces` | `array<string> (<= 100)` | No | Decisions that it replaces |
 | `waiting` | `array<string> (<= 100)` | No | Tasks that have to wait for it |
+| `open` | `boolean` | No | Open right away after creation |
 
 #### Answer
 
@@ -224,8 +249,12 @@ Writes down a question with its options, what speaks for and against them, backg
 | Code | Meaning |
 | --- | --- |
 | `decided` | This decision has been made. Reopen it before making changes. |
+| `not-voting` | It isn't open for votes |
+| `past` | The deadline has passed |
 | `same-option` | This option is there already |
+| `two-options` | A vote needs two options |
 | `untitled` | It needs a question |
+| `voting-rules` | Check the voters and voting rules. |
 
 #### Example
 
@@ -500,6 +529,27 @@ Saves half-written decision words on this device scoped by account and workspace
 | --- | --- | --- | --- |
 | `draft` | `key(decision-draft)` | Yes | Key of an unsaved decision draft |
 
+### Remember decision positions (`decision.keep-placements`)
+
+Only the decision module updates this device’s index when a note changes.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `decision.places` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `key(file)` | Yes | Lasting file key (file:…) |
+| `cards` | `array<object> (<= 500)` | Yes | — |
+
+#### Answer
+
+No output.
+
 ### List decisions (`decision.list`)
 
 Finds decisions by words, state and relation. Without a state: those to decide first, then those to look at again, then the decided ones.
@@ -626,6 +676,58 @@ No input.
 | --- | --- | --- | --- |
 | `shown` | `enum: here \| offered` | Yes | — |
 
+### Put the decision in a note (`decision.place`)
+
+Inserts a block referring to this decision. Supply the note version with an explicit offset.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `decision.place` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | — |
+| `path` | `string (<= 1100)` | No | Path of the note in the vault |
+| `since` | `string (<= 40)` | No | Note version that was read |
+| `at` | `integer (0..100000000)` | No | Offset in the note with LF line endings |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | — |
+| `block` | `string (<= 8192)` | Yes | — |
+| `path` | `string (<= 1100) \| null` | Yes | Path of the note in the vault |
+| `version` | `string (<= 40) \| null` | Yes | Note version that was read |
+| `receipt` | `string (<= 200) \| null` | Yes | Receipt for undoing this insertion |
+
+### Notes containing a decision (`decision.places`)
+
+Lists visible references to a decision, including renamed, archived and deleted notes.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `decision.places` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `places` | `array<object> (<= 10000)` | Yes | — |
+| `archived` | `boolean` | Yes | — |
+
 ### Prepare a decision (`decision.propose`)
 
 Privately prepares an answer, reason, and task changes, shown only when it is your turn to decide. Does not vote, decide, or change a task. The suggestion expires when the question or counted ballots change.
@@ -689,6 +791,39 @@ By the module itself: permanently removes a discarded decision draft once its 10
 
 No output.
 
+### Turn a list into a decision (`decision.quick`)
+
+Uses the line above a selection as the question and the list as options. Team votes end in three days by default.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `decision.quick` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | No | Path of the note in the vault |
+| `since` | `string (<= 40)` | No | Note version that was read |
+| `at` | `integer (0..100000000)` | No | Offset in the note with LF line endings |
+| `end` | `integer (0..100000000)` | No | Offset in the note with LF line endings |
+| `question` | `string (<= 300)` | No | — |
+| `options` | `array<string (<= 200)> (<= 20)` | No | — |
+| `closes` | `date` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: dialog \| placed` | Yes | — |
+| `decision` | `key(decision) \| null` | Yes | — |
+| `block` | `string (<= 8192)` | Yes | — |
+| `path` | `string (<= 1100) \| null` | Yes | Path of the note in the vault |
+| `version` | `string (<= 40) \| null` | Yes | Note version that was read |
+| `receipt` | `string (<= 200) \| null` | Yes | Receipt for undoing this insertion |
+
 ### Decide again (`decision.reopen`)
 
 Only a person can reopen a decision. The previous reason can be changed or cleared. History stays and dependent tasks wait again. A vote opens again; what was never voted on goes back to a draft.
@@ -723,6 +858,33 @@ Only a person can reopen a decision. The previous reason can be changed or clear
 | `past` | The deadline has passed |
 | `replaced` | This decision has been replaced. Open its successor instead. |
 | `two-options` | A vote needs two options |
+
+### Propose a decision (`decision.request`)
+
+Opens a new decision from a #decision paragraph with a link back to the source, without writing to the note.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `decision.request` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | No | Path of the note in the vault |
+| `since` | `string (<= 40)` | No | Note version that was read |
+| `at` | `integer (0..100000000)` | No | Offset in the note with LF line endings |
+| `file` | `key(file)` | No | Lasting file key (file:…) |
+| `paragraph` | `string (<= 10000)` | No | — |
+| `task` | `key(task)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: dialog \| offered` | Yes | — |
 
 ### Restore a decision (`decision.restore`)
 
@@ -852,6 +1014,28 @@ Opens a draft for votes. The voters see it at once.
 | --- | --- |
 | `past` | The deadline has passed |
 | `two-options` | A vote needs two options |
+
+### Undo decision insertion (`decision.undo-placement`)
+
+Restores the original text and undoes only the decision created by that insertion.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `decision.quick` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `receipt` | `string (<= 200)` | Yes | Receipt for undoing this insertion |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | Yes | Path of the note in the vault |
 
 ### Change a decision (`decision.update`)
 

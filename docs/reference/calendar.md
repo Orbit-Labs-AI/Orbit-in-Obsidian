@@ -15,8 +15,9 @@ Puts what has a date on its day, and reminds you in time.
 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
+| `calendar.export` | Save the calendar as an .ics file | — | `calendar.export` | — |
 | `calendar.open` | Open the calendar | — | — | — |
-| `calendar.open-reminders` | Open my reminders | — | — | — |
+| `calendar.open-reminders` | Open my reminders | — | `calendar.open-reminders` | — |
 
 ## Settings
 
@@ -36,6 +37,22 @@ Marks days off and the weekends that are worked instead.
 | `true` | The calendar marks Chinese holidays and the days worked instead. |
 | `false` | The calendar doesn't mark Chinese holidays. |
 
+### Reminder count in the status bar (`calendar.reminder-count`)
+
+Shows the number of unread reminders in the desktop status bar, where you can select it to open the Inbox.
+
+| Property | Value |
+| --- | --- |
+| Normal | `true` |
+| Type and limits | `boolean` |
+| Who may set it | Person (all devices) |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `true` | Show the reminder count in the status bar. |
+| `false` | Hide the reminder count in the status bar. |
+
 ### A task is due (`calendar.reminders`)
 
 Reminds once a day from three days before, until it is dealt with.
@@ -52,23 +69,73 @@ Reminds once a day from three days before, until it is dealt with.
 | `true` | When a task is due, tell me. |
 | `false` | When a task is due, don't tell me. |
 
-### My reminders (`calendar.reminders-in`)
+## Operations
 
-Dealt with in the Inbox, or counted in the status bar and dealt with in a dialog.
+### Remember today's notification (`calendar.announce`)
+
+Prevents a second notification on this device today.
 
 | Property | Value |
 | --- | --- |
-| Normal | `inbox` (Inbox) |
-| Type and limits | `inbox` (Inbox), `dialog` (Status bar and a dialog) |
-| Who may set it | Person (all devices) |
-| Level | Advanced |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `calendar.reminders` |
 
-| Value | Sentence |
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `first` | `boolean` | Yes | — |
+
+### Save the calendar as an .ics file (`calendar.export`)
+
+Saves tasks and decisions with a date from 30 days ago on as an .ics file: all, only mine or one project. Private items are never included, and the answer says how many stayed out.
+
+| Property | Value |
 | --- | --- |
-| `inbox` (Inbox) | My reminders stand in the inbox. |
-| `dialog` (Status bar and a dialog) | My reminders stand in the status bar and a dialog. |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `calendar.file` |
 
-## Operations
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `scope` | `enum: all \| mine \| project` | Yes | What to include |
+| `project` | `key(project)` | No | Only this project (required when scope is project) |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `saved` | `boolean` | Yes | Whether a file was written; false when Save as was cancelled |
+| `place` | `enum: disk \| vault` | Yes | Where the file was saved |
+| `path` | `string (<= 4000) \| null` | Yes | Saved file path, or null if cancelled |
+| `count` | `integer (0..10000)` | Yes | Number of dated items written |
+| `excluded` | `integer (0..10000)` | Yes | Number of private items left out |
+| `missing` | `array<object> (<= 50)` | Yes | Sources that could not be read, so the list is not complete |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-destination` | This device cannot save a calendar file. |
+| `no-project` | Choose a project. |
+| `not-written` | Could not save the calendar file. Try again. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "scope": "all"
+  }
+}
+```
 
 ### List what has a date (`calendar.list`)
 
@@ -113,6 +180,91 @@ Lists tasks and decisions with a date between two days. When today lies between 
     "from": "2026-12-28",
     "to": "2027-01-03",
     "mine": true
+  }
+}
+```
+
+### List my reminders (`calendar.list-reminders`)
+
+Lists what is up to the person: overdue first, then today and the next three days. Everything else that waits is in inbox.list.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `calendar.due` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `day` | `date` | No | As it would be on this day; today without it |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `day` | `date` | Yes | — |
+| `reminders` | `array<object> (<= 10000)` | Yes | — |
+| `counts` | `object` | Yes | — |
+| `unread` | `integer (0..10000)` | Yes | Those that have not been read today |
+| `missing` | `array<object> (<= 50)` | Yes | Sources that could not be read, so the list is not complete |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
+### Mark reminders as read (`calendar.mark-read`)
+
+Says no more about these today, on all devices of the person. The items stay as they are, and what is still open reminds again tomorrow.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `calendar.acknowledge` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `reminders` | `array<string (<= 80)> (<= 10000)` | Yes | Which reminders |
+
+#### Answer
+
+No output.
+
+### Open my reminders (`calendar.open-reminders`)
+
+Opens the Inbox with dated items first, or today in the Calendar if the Inbox is off.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `calendar.dialog` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {},
+  "output": {
+    "shown": "here"
   }
 }
 ```

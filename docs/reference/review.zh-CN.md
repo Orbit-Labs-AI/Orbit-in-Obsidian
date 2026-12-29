@@ -21,6 +21,42 @@
 | `review.reopen` | 重新打开审阅 | — | `review.reopen` | 打开笔记时 |
 | `review.submit` | 提交审阅 | — | `review.submit` | 打开笔记时 |
 
+## 设置
+
+### 几个人通过才算数 (`review.enough`)
+
+选“每个人”后，发起人不能放宽审阅要求。
+
+| 属性 | 值 |
+| --- | --- |
+| 默认值 | `one` (一人通过即可) |
+| 类型与范围 | `one` (一人通过即可)、`every` (每个人都要通过) |
+| 适用层级 | 团队（维护者） |
+| 层级 | 主要 |
+| 条件 | 团队空间 |
+
+| 取值 | 说明句 |
+| --- | --- |
+| `one` (一人通过即可) | 请了几个人审阅时，一人通过即可。 |
+| `every` (每个人都要通过) | 请了几个人审阅时，每个人都要通过。 |
+
+### 修改后不必重新审阅的属性 (`review.free-properties`)
+
+只改了这些属性时，通过仍然有效；其他任何修改都会标出。
+
+| 属性 | 值 |
+| --- | --- |
+| 默认值 | `["Status","Reviewer","updated","modified"]` |
+| 类型与范围 | `array<string> (<= 50)` |
+| 适用层级 | 团队（维护者） |
+| 层级 | 高级 |
+
+| 取值 | 说明句 |
+| --- | --- |
+| `[]` | 通过之后，任何属性有修改都要重新审阅。 |
+| 1 项 | 通过之后，只改了属性A时不必重新审阅。 |
+| 多项 | 通过之后，只改了… 等 … 个属性时不必重新审阅。 |
+
 ## 操作
 
 ### 通过 (`review.approve`)
@@ -51,18 +87,23 @@
 | `file` | `key(file)` | 是 | 持久文件编号（file:…） |
 | `round` | `integer (1..100000)` | 是 | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | 是 | — |
-| `version` | `string (<= 64)` | 是 | 笔记全文的版本摘要 |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
 
 #### 拒绝情况
 
 | 错误码 | 说明 |
 | --- | --- |
+| `already-approved` | 当前版本已经通过，无需重复发起；如需再次审阅请由本人重新打开。 |
 | `changed` | 你查看之后这篇笔记又改过了，请先看修改内容再决定。 |
 | `deleted` | 这篇笔记已删除，无法继续审阅。 |
 | `folder` | 只能审阅笔记文件，不能审阅文件夹。 |
 | `no-note` | 找不到这篇笔记。 |
 | `no-target` | 请指明哪篇笔记或哪条审阅。 |
+| `not-asked` | 这次审阅没有请你参加。 |
 | `on-its-way` | 这篇笔记还在同步中，请稍后再试。 |
+| `private` | 私密笔记只留在你这里，不能请别人审阅。 |
+| `unsaved` | 这篇笔记还有没保存的修改，请稍等再决定。 |
+| `unseen` | 你还没有看过这一版，请先打开笔记。 |
 
 #### 示例
 
@@ -106,8 +147,8 @@
 | `fileState` | `enum: here \| on-its-way \| deleted \| unknown` | 是 | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn \| null` | 是 | — |
 | `round` | `integer (1..100000) \| null` | 是 | — |
-| `currentVersion` | `string (<= 64) \| null` | 是 | 笔记全文的版本摘要 |
-| `approvedVersion` | `string (<= 64) \| null` | 是 | 笔记全文的版本摘要 |
+| `currentVersion` | `string (<= 64) \| null` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
+| `approvedVersion` | `string (<= 64) \| null` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
 | `reason` | `string (<= 4000)` | 是 | — |
 | `note` | `string (<= 2000)` | 是 | — |
 | `waiting` | `boolean` | 是 | — |
@@ -122,6 +163,12 @@
 | `can` | `array<enum (8)> (<= 8)` | 是 | 调用者现在可以做什么 |
 | `seen` | `boolean` | 否 | 调用者在这台设备上看过这一版；没有就是不知道 |
 | `answered` | `string (<= 64) \| null` | 是 | 调用者上次答复的是哪一版；没有答复过，或不知道是哪一版，就是 null |
+| `textVersion` | `string (<= 64)` | 否 | 笔记正文、属性和嵌入内容的版本摘要 |
+| `changedParts` | `array<string (<= 1000)> (<= 500)` | 否 | — |
+| `unchecked` | `array<string (<= 1000)> (<= 500)` | 否 | — |
+| `changedProperties` | `array<string (<= 1000)> (<= 500)` | 否 | — |
+| `onlyProperties` | `boolean` | 否 | — |
+| `tooLong` | `boolean` | 否 | 任一版本过长，无法比较全文 |
 | `answeredText` | `string (<= 2000000) \| null` | 否 | 调用者上次答复时的全文，没有答复过就是通过的那一版；null 表示没有保存 |
 | `currentText` | `string (<= 2000000) \| null` | 否 | — |
 | `revision` | `string (<= 20000) \| null` | 是 | — |
@@ -138,6 +185,56 @@
 {
   "input": {
     "path": "Notes/Plan.md"
+  }
+}
+```
+
+### 交还 (`review.give-back`)
+
+说明这次不能审阅，可撤销。发起人会收到，可以改请别人；其他审阅人不受影响。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 本人或 Agent；团队空间；依赖服务 `files` |
+| 所属功能 | `review.give-back` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 否 | 审阅编号（review:…） |
+| `file` | `key(file)` | 否 | 持久文件编号（file:…） |
+| `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
+| `note` | `string (<= 2000)` | 否 | 为什么，或建议请谁（可选） |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 是 | 审阅编号（review:…） |
+| `file` | `key(file)` | 是 | 持久文件编号（file:…） |
+| `round` | `integer (1..100000)` | 是 | — |
+| `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | 是 | — |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `answered` | 已经答复的人不能移除，他的意见保留到下一轮。 |
+| `no-note` | 找不到这篇笔记。 |
+| `no-review` | 这篇笔记还没有审阅记录。 |
+| `no-target` | 请指明哪篇笔记或哪条审阅。 |
+| `not-asked` | 这次审阅没有请你参加。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md",
+    "note": "On holiday until Monday"
   }
 }
 ```
@@ -190,6 +287,27 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
   }
 }
 ```
+
+### 记住看过的版本 (`review.keep-seen`)
+
+由 Orbit 自己调用：笔记在屏幕上显示时，在这台设备上记下是哪一版。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `review.in-order` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | `key(file)` | 是 | 持久文件编号（file:…） |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
+
+#### 返回
+
+无返回值。
 
 ### 查询审阅列表 (`review.list`)
 
@@ -412,6 +530,9 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `review` | `key(review)` | 否 | 审阅编号（review:…） |
 | `file` | `key(file)` | 否 | 持久文件编号（file:…） |
 | `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
+| `people` | `array<string (<= 80)> (<= 50)` | 否 | 请哪些成员审阅；Agent 不写就是请它的使用者 |
+| `enough` | `enum: one \| every` | 否 | — |
+| `due` | `date \| null` | 否 | 希望哪天之前看完；null 去掉日期 |
 
 #### 返回
 
@@ -421,7 +542,7 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `file` | `key(file)` | 是 | 持久文件编号（file:…） |
 | `round` | `integer (1..100000)` | 是 | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | 是 | — |
-| `version` | `string (<= 64)` | 是 | 笔记全文的版本摘要 |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
 
 #### 拒绝情况
 
@@ -432,8 +553,14 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `no-note` | 找不到这篇笔记。 |
 | `no-review` | 这篇笔记还没有审阅记录。 |
 | `no-target` | 请指明哪篇笔记或哪条审阅。 |
+| `nobody-asked` | 请选择由谁审阅。 |
 | `not-approved` | 只有已通过的笔记才能重新打开。 |
 | `on-its-way` | 这篇笔记还在同步中，请稍后再试。 |
+| `past-due` | 请选择今天或之后的日期。 |
+| `private` | 私密笔记只留在你这里，不能请别人审阅。 |
+| `too-loose` | 团队要求每个人都通过。 |
+| `too-many` | 请减少审阅人数。 |
+| `unknown-person` | 找不到这位成员，或他已离开团队。 |
 
 #### 示例
 
@@ -472,7 +599,7 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `file` | `key(file)` | 是 | 持久文件编号（file:…） |
 | `round` | `integer (1..100000)` | 是 | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | 是 | — |
-| `version` | `string (<= 64)` | 是 | 笔记全文的版本摘要 |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
 
 #### 拒绝情况
 
@@ -515,7 +642,7 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `file` | `key(file)` | 否 | 持久文件编号（file:…） |
 | `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
 | `version` | `string (<= 64)` | 否 | 看到的是哪一版，来自 review.check 或 review.list；不写就是这台设备上最后显示的那一版 |
-| `reason` | `string (<= 4000)` | 是 | 需要改什么，为什么 |
+| `reason` | `string (<= 4000)` | 否 | 需要改什么，为什么（写过评论时可不填） |
 
 #### 返回
 
@@ -525,7 +652,7 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `file` | `key(file)` | 是 | 持久文件编号（file:…） |
 | `round` | `integer (1..100000)` | 是 | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | 是 | — |
-| `version` | `string (<= 64)` | 是 | 笔记全文的版本摘要 |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
 
 #### 拒绝情况
 
@@ -537,7 +664,11 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `no-note` | 找不到这篇笔记。 |
 | `no-reason` | 要求修改时请写明理由。 |
 | `no-target` | 请指明哪篇笔记或哪条审阅。 |
+| `not-asked` | 这次审阅没有请你参加。 |
 | `on-its-way` | 这篇笔记还在同步中，请稍后再试。 |
+| `private` | 私密笔记只留在你这里，不能请别人审阅。 |
+| `unsaved` | 这篇笔记还有没保存的修改，请稍等再决定。 |
+| `unseen` | 你还没有看过这一版，请先打开笔记。 |
 
 #### 示例
 
@@ -567,6 +698,9 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `review` | `key(review)` | 否 | 审阅编号（review:…） |
 | `file` | `key(file)` | 否 | 持久文件编号（file:…） |
 | `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
+| `people` | `array<string (<= 80)> (<= 50)` | 否 | 请哪些成员审阅；Agent 不写就是请它的使用者 |
+| `enough` | `enum: one \| every` | 否 | — |
+| `due` | `date \| null` | 否 | 希望哪天之前看完；null 去掉日期 |
 | `note` | `string (<= 2000)` | 否 | 修改说明（可选） |
 
 #### 返回
@@ -577,18 +711,25 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | `file` | `key(file)` | 是 | 持久文件编号（file:…） |
 | `round` | `integer (1..100000)` | 是 | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | 是 | — |
-| `version` | `string (<= 64)` | 是 | 笔记全文的版本摘要 |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
 
 #### 拒绝情况
 
 | 错误码 | 说明 |
 | --- | --- |
 | `already-approved` | 当前版本已经通过，无需重复发起；如需再次审阅请由本人重新打开。 |
+| `already-asked` | 这篇笔记正在审阅中；要换人、改日期，请找发起审阅的人。 |
 | `deleted` | 这篇笔记已删除，无法继续审阅。 |
 | `folder` | 只能审阅笔记文件，不能审阅文件夹。 |
 | `no-note` | 找不到这篇笔记。 |
 | `no-target` | 请指明哪篇笔记或哪条审阅。 |
+| `nobody-asked` | 请选择由谁审阅。 |
 | `on-its-way` | 这篇笔记还在同步中，请稍后再试。 |
+| `past-due` | 请选择今天或之后的日期。 |
+| `private` | 私密笔记只留在你这里，不能请别人审阅。 |
+| `too-loose` | 团队要求每个人都通过。 |
+| `too-many` | 请减少审阅人数。 |
+| `unknown-person` | 找不到这位成员，或他已离开团队。 |
 
 #### 示例
 
@@ -601,8 +742,115 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 }
 ```
 
+### 调整审阅 (`review.update`)
+
+加入或移除审阅人，修改日期，或改变几个人通过才算数。已经给出的意见和之前的轮次保留。只有发起人和维护者可以这样做。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 本人或 Agent；团队空间；依赖服务 `files` |
+| 所属功能 | `review.new-reviewer` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 否 | 审阅编号（review:…） |
+| `file` | `key(file)` | 否 | 持久文件编号（file:…） |
+| `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
+| `people` | `object` | 否 | — |
+| `enough` | `enum: one \| every` | 否 | — |
+| `due` | `date \| null` | 否 | 希望哪天之前看完；null 去掉日期 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 是 | 审阅编号（review:…） |
+| `file` | `key(file)` | 是 | 持久文件编号（file:…） |
+| `round` | `integer (1..100000)` | 是 | — |
+| `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | 是 | — |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `answered` | 已经答复的人不能移除，他的意见保留到下一轮。 |
+| `no-note` | 找不到这篇笔记。 |
+| `no-review` | 这篇笔记还没有审阅记录。 |
+| `no-target` | 请指明哪篇笔记或哪条审阅。 |
+| `nobody-asked` | 请选择由谁审阅。 |
+| `not-yours` | 只有发起审阅的人或维护者可以这样做。 |
+| `past-due` | 请选择今天或之后的日期。 |
+| `private` | 私密笔记只留在你这里，不能请别人审阅。 |
+| `too-loose` | 团队要求每个人都通过。 |
+| `too-many` | 请减少审阅人数。 |
+| `unknown-person` | 找不到这位成员，或他已离开团队。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md",
+    "due": "2027-01-08"
+  }
+}
+```
+
+### 撤回审阅 (`review.withdraw`)
+
+不再需要审阅这篇笔记：不再等待任何人。之前的意见和轮次保留。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 本人或 Agent；依赖服务 `files` |
+| 所属功能 | `review.withdraw` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 否 | 审阅编号（review:…） |
+| `file` | `key(file)` | 否 | 持久文件编号（file:…） |
+| `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
+| `note` | `string (<= 2000)` | 否 | 为什么（可选） |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 是 | 审阅编号（review:…） |
+| `file` | `key(file)` | 是 | 持久文件编号（file:…） |
+| `round` | `integer (1..100000)` | 是 | — |
+| `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | 是 | — |
+| `version` | `string (<= 64)` | 是 | 笔记正文、属性和嵌入内容的版本摘要 |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `no-note` | 找不到这篇笔记。 |
+| `no-review` | 这篇笔记还没有审阅记录。 |
+| `no-target` | 请指明哪篇笔记或哪条审阅。 |
+| `not-yours` | 只有发起审阅的人或维护者可以这样做。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md"
+  }
+}
+```
+
 ## 无需单独说明的功能
 
 | 功能 | 名称 | 声明项 | 说明 |
 | --- | --- | --- | --- |
+| `review.in-order` | 按所见版本串行执行单篇笔记的审阅流转 | `review.keep-seen` | 由 Orbit 自己调用：笔记在屏幕上显示时，在这台设备上记下是哪一版。 |
 | `review.list` | 允许 Agent 与收件箱查询审阅列表 | `review.list` | 列出正在审阅或已审阅的笔记，默认将等待处理的排在前面。 |

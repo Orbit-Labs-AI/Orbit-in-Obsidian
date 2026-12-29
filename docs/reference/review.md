@@ -21,6 +21,42 @@ Tracks review rounds on a note by its lasting file key, approves one version, re
 | `review.reopen` | Reopen review | — | `review.reopen` | A note is open |
 | `review.submit` | Submit for review | — | `review.submit` | A note is open |
 
+## Settings
+
+### How many have to approve (`review.enough`)
+
+If everybody must approve, the person requesting a review cannot loosen that rule.
+
+| Property | Value |
+| --- | --- |
+| Normal | `one` (One approval is enough) |
+| Type and limits | `one` (One approval is enough), `every` (Everybody has to approve) |
+| Who may set it | Team (maintainers) |
+| Level | Main |
+| When | Team space |
+
+| Value | Sentence |
+| --- | --- |
+| `one` (One approval is enough) | When several people review a note, one approval is enough. |
+| `every` (Everybody has to approve) | When several people review a note, everybody has to approve. |
+
+### Properties exempt from review (`review.free-properties`)
+
+An approval still counts if only these properties change.
+
+| Property | Value |
+| --- | --- |
+| Normal | `["Status","Reviewer","updated","modified"]` |
+| Type and limits | `array<string> (<= 50)` |
+| Who may set it | Team (maintainers) |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `[]` | After an approval, a change of any property needs another look. |
+| 1 item | After approval, only A can change without another review. |
+| Multiple items | After approval, … and … can change without another review. |
+
 ## Operations
 
 ### Approve (`review.approve`)
@@ -51,18 +87,23 @@ Approves the version of a note that the person saw and keeps its text, so later 
 | `file` | `key(file)` | Yes | Lasting file key (file:…) |
 | `round` | `integer (1..100000)` | Yes | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | Yes | — |
-| `version` | `string (<= 64)` | Yes | Digest of the whole note text |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
 
 #### Refusals
 
 | Code | Meaning |
 | --- | --- |
+| `already-approved` | This version is already approved. Only a person can reopen an unchanged note. |
 | `changed` | This note changed since you looked at it. Check what changed before deciding. |
 | `deleted` | This note has been deleted. |
 | `folder` | Only notes can be reviewed, not folders. |
 | `no-note` | This note cannot be found. |
 | `no-target` | Name a note path, file key or review key. |
+| `not-asked` | You weren’t asked to review this note. |
 | `on-its-way` | This note is still syncing. Try again in a moment. |
+| `private` | A private note stays with you, so nobody else can review it. |
+| `unsaved` | This note has changes that aren’t saved yet. Wait a moment, then decide. |
+| `unseen` | You haven’t seen this version yet. Open the note first. |
 
 #### Example
 
@@ -106,8 +147,8 @@ Returns the current review state, round, reason, any competing decision and vers
 | `fileState` | `enum: here \| on-its-way \| deleted \| unknown` | Yes | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn \| null` | Yes | — |
 | `round` | `integer (1..100000) \| null` | Yes | — |
-| `currentVersion` | `string (<= 64) \| null` | Yes | Digest of the whole note text |
-| `approvedVersion` | `string (<= 64) \| null` | Yes | Digest of the whole note text |
+| `currentVersion` | `string (<= 64) \| null` | Yes | Digest of the note, its properties and what it embeds |
+| `approvedVersion` | `string (<= 64) \| null` | Yes | Digest of the note, its properties and what it embeds |
 | `reason` | `string (<= 4000)` | Yes | — |
 | `note` | `string (<= 2000)` | Yes | — |
 | `waiting` | `boolean` | Yes | — |
@@ -122,6 +163,12 @@ Returns the current review state, round, reason, any competing decision and vers
 | `can` | `array<enum (8)> (<= 8)` | Yes | What the caller may do now |
 | `seen` | `boolean` | No | The caller has had this version on this screen; without it nobody knows |
 | `answered` | `string (<= 64) \| null` | Yes | The version that the caller answered last; null when he hasn’t answered, or nobody knows for which one |
+| `textVersion` | `string (<= 64)` | No | Digest of the note, its properties and what it embeds |
+| `changedParts` | `array<string (<= 1000)> (<= 500)` | No | — |
+| `unchecked` | `array<string (<= 1000)> (<= 500)` | No | — |
+| `changedProperties` | `array<string (<= 1000)> (<= 500)` | No | — |
+| `onlyProperties` | `boolean` | No | — |
+| `tooLong` | `boolean` | No | One of the versions is too long for a full comparison |
 | `answeredText` | `string (<= 2000000) \| null` | No | The text that the caller answered last, else the one that was approved; null when none was kept |
 | `currentText` | `string (<= 2000000) \| null` | No | — |
 | `revision` | `string (<= 20000) \| null` | Yes | — |
@@ -138,6 +185,56 @@ Returns the current review state, round, reason, any competing decision and vers
 {
   "input": {
     "path": "Notes/Plan.md"
+  }
+}
+```
+
+### Give back (`review.give-back`)
+
+Says this reviewer can’t review it this time, with Undo. Whoever asked hears of it and can ask somebody else; the other reviewers go on.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent; Team space; uses `files` |
+| Feature | `review.give-back` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | No | Review key (review:…) |
+| `file` | `key(file)` | No | Lasting file key (file:…) |
+| `path` | `string (<= 1000)` | No | Vault-relative note path |
+| `note` | `string (<= 2000)` | No | Why, or whom to ask instead (optional) |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | Yes | Review key (review:…) |
+| `file` | `key(file)` | Yes | Lasting file key (file:…) |
+| `round` | `integer (1..100000)` | Yes | — |
+| `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | Yes | — |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `answered` | Somebody who has answered can’t be taken off. The answer stays until the next round. |
+| `no-note` | This note cannot be found. |
+| `no-review` | This note has no review yet. |
+| `no-target` | Name a note path, file key or review key. |
+| `not-asked` | You weren’t asked to review this note. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md",
+    "note": "On holiday until Monday"
   }
 }
 ```
@@ -190,6 +287,27 @@ Called once by an agent that has finished: one sentence of summary with the note
   }
 }
 ```
+
+### Remember the version that was shown (`review.keep-seen`)
+
+Called by Orbit itself: notes on this device which version of a note stood on the screen.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `review.in-order` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `key(file)` | Yes | Lasting file key (file:…) |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
+
+#### Answer
+
+No output.
 
 ### List reviews (`review.list`)
 
@@ -412,6 +530,9 @@ Places an approved note back into review for a new round. Only a person can do t
 | `review` | `key(review)` | No | Review key (review:…) |
 | `file` | `key(file)` | No | Lasting file key (file:…) |
 | `path` | `string (<= 1000)` | No | Vault-relative note path |
+| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it; an agent that names nobody asks its own person |
+| `enough` | `enum: one \| every` | No | — |
+| `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
 
 #### Answer
 
@@ -421,7 +542,7 @@ Places an approved note back into review for a new round. Only a person can do t
 | `file` | `key(file)` | Yes | Lasting file key (file:…) |
 | `round` | `integer (1..100000)` | Yes | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | Yes | — |
-| `version` | `string (<= 64)` | Yes | Digest of the whole note text |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
 
 #### Refusals
 
@@ -432,8 +553,14 @@ Places an approved note back into review for a new round. Only a person can do t
 | `no-note` | This note cannot be found. |
 | `no-review` | This note has no review yet. |
 | `no-target` | Name a note path, file key or review key. |
+| `nobody-asked` | Choose who should review it. |
 | `not-approved` | Only an approved note can be reopened. |
 | `on-its-way` | This note is still syncing. Try again in a moment. |
+| `past-due` | Choose today or a later date. |
+| `private` | A private note stays with you, so nobody else can review it. |
+| `too-loose` | Your team requires everybody’s approval. |
+| `too-many` | Ask fewer reviewers. |
+| `unknown-person` | This member can’t be found, or has left the team. |
 
 #### Example
 
@@ -472,7 +599,7 @@ Marks a note as revised after the requested changes were made, so the next round
 | `file` | `key(file)` | Yes | Lasting file key (file:…) |
 | `round` | `integer (1..100000)` | Yes | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | Yes | — |
-| `version` | `string (<= 64)` | Yes | Digest of the whole note text |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
 
 #### Refusals
 
@@ -515,7 +642,7 @@ Requests changes to the current version of a note, with a reason. Only a person 
 | `file` | `key(file)` | No | Lasting file key (file:…) |
 | `path` | `string (<= 1000)` | No | Vault-relative note path |
 | `version` | `string (<= 64)` | No | The version that was seen, from review.check or review.list; without it the one that stood on this screen last |
-| `reason` | `string (<= 4000)` | Yes | What should change, and why |
+| `reason` | `string (<= 4000)` | No | What should change, and why (optional if you have commented) |
 
 #### Answer
 
@@ -525,7 +652,7 @@ Requests changes to the current version of a note, with a reason. Only a person 
 | `file` | `key(file)` | Yes | Lasting file key (file:…) |
 | `round` | `integer (1..100000)` | Yes | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | Yes | — |
-| `version` | `string (<= 64)` | Yes | Digest of the whole note text |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
 
 #### Refusals
 
@@ -537,7 +664,11 @@ Requests changes to the current version of a note, with a reason. Only a person 
 | `no-note` | This note cannot be found. |
 | `no-reason` | Say what should change when you request changes. |
 | `no-target` | Name a note path, file key or review key. |
+| `not-asked` | You weren’t asked to review this note. |
 | `on-its-way` | This note is still syncing. Try again in a moment. |
+| `private` | A private note stays with you, so nobody else can review it. |
+| `unsaved` | This note has changes that aren’t saved yet. Wait a moment, then decide. |
+| `unseen` | You haven’t seen this version yet. Open the note first. |
 
 #### Example
 
@@ -567,6 +698,9 @@ Submits a note for review so it waits for you at the top of the page and in revi
 | `review` | `key(review)` | No | Review key (review:…) |
 | `file` | `key(file)` | No | Lasting file key (file:…) |
 | `path` | `string (<= 1000)` | No | Vault-relative note path |
+| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it; an agent that names nobody asks its own person |
+| `enough` | `enum: one \| every` | No | — |
+| `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
 | `note` | `string (<= 2000)` | No | Optional note on what changed |
 
 #### Answer
@@ -577,18 +711,25 @@ Submits a note for review so it waits for you at the top of the page and in revi
 | `file` | `key(file)` | Yes | Lasting file key (file:…) |
 | `round` | `integer (1..100000)` | Yes | — |
 | `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | Yes | — |
-| `version` | `string (<= 64)` | Yes | Digest of the whole note text |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
 
 #### Refusals
 
 | Code | Meaning |
 | --- | --- |
 | `already-approved` | This version is already approved. Only a person can reopen an unchanged note. |
+| `already-asked` | This note is under review already. Whoever asked can change the people and the day. |
 | `deleted` | This note has been deleted. |
 | `folder` | Only notes can be reviewed, not folders. |
 | `no-note` | This note cannot be found. |
 | `no-target` | Name a note path, file key or review key. |
+| `nobody-asked` | Choose who should review it. |
 | `on-its-way` | This note is still syncing. Try again in a moment. |
+| `past-due` | Choose today or a later date. |
+| `private` | A private note stays with you, so nobody else can review it. |
+| `too-loose` | Your team requires everybody’s approval. |
+| `too-many` | Ask fewer reviewers. |
+| `unknown-person` | This member can’t be found, or has left the team. |
 
 #### Example
 
@@ -601,8 +742,115 @@ Submits a note for review so it waits for you at the top of the page and in revi
 }
 ```
 
+### Change a review (`review.update`)
+
+Adds or takes off reviewers, changes the day or how many have to approve. Answers and earlier rounds stay. Only whoever asked and maintainers may do it.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent; Team space; uses `files` |
+| Feature | `review.new-reviewer` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | No | Review key (review:…) |
+| `file` | `key(file)` | No | Lasting file key (file:…) |
+| `path` | `string (<= 1000)` | No | Vault-relative note path |
+| `people` | `object` | No | — |
+| `enough` | `enum: one \| every` | No | — |
+| `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | Yes | Review key (review:…) |
+| `file` | `key(file)` | Yes | Lasting file key (file:…) |
+| `round` | `integer (1..100000)` | Yes | — |
+| `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | Yes | — |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `answered` | Somebody who has answered can’t be taken off. The answer stays until the next round. |
+| `no-note` | This note cannot be found. |
+| `no-review` | This note has no review yet. |
+| `no-target` | Name a note path, file key or review key. |
+| `nobody-asked` | Choose who should review it. |
+| `not-yours` | Only whoever asked for the review, or a maintainer, can do that. |
+| `past-due` | Choose today or a later date. |
+| `private` | A private note stays with you, so nobody else can review it. |
+| `too-loose` | Your team requires everybody’s approval. |
+| `too-many` | Ask fewer reviewers. |
+| `unknown-person` | This member can’t be found, or has left the team. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md",
+    "due": "2027-01-08"
+  }
+}
+```
+
+### Withdraw the review (`review.withdraw`)
+
+The note needs no review any more, so it waits for nobody. Answers and earlier rounds stay.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent; uses `files` |
+| Feature | `review.withdraw` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | No | Review key (review:…) |
+| `file` | `key(file)` | No | Lasting file key (file:…) |
+| `path` | `string (<= 1000)` | No | Vault-relative note path |
+| `note` | `string (<= 2000)` | No | Why (optional) |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | Yes | Review key (review:…) |
+| `file` | `key(file)` | Yes | Lasting file key (file:…) |
+| `round` | `integer (1..100000)` | Yes | — |
+| `state` | `enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn` | Yes | — |
+| `version` | `string (<= 64)` | Yes | Digest of the note, its properties and what it embeds |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-note` | This note cannot be found. |
+| `no-review` | This note has no review yet. |
+| `no-target` | Name a note path, file key or review key. |
+| `not-yours` | Only whoever asked for the review, or a maintainer, can do that. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md"
+  }
+}
+```
+
 ## Plain features
 
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
+| `review.in-order` | Serialize review transitions against seen version | `review.keep-seen` | Called by Orbit itself: notes on this device which version of a note stood on the screen. |
 | `review.list` | List active reviews for agents and inbox | `review.list` | Lists reviewed notes with their current state, round, reason and whether they wait for you, waiting ones first. |

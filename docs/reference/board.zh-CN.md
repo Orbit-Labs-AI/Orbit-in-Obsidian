@@ -9,7 +9,7 @@
 | 模块 | `board` |
 | 依赖 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) |
 | 适用范围 | 可开关 |
-| 平台 | 41 未声明 |
+| 平台 | 37 全平台，4 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 命令
 
