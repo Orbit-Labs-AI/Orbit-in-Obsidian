@@ -168,6 +168,7 @@
 
     .orbit-answers-names {
       min-block-size: var(--orbit-target);
+      min-inline-size: var(--orbit-target);
     }
   }
 }

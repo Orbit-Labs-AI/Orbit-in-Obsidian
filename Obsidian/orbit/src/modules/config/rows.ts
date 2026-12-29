@@ -168,6 +168,7 @@ export const SettingRowView = component({
     /** What starts again when a change needs it, in the words of the features. */
     feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
+    onEditing: s.optional(s.own<(open: boolean) => void>()),
   },
   words: {},
   role: "group",
@@ -279,7 +280,7 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod: givenMod, feature, onChanged }) => {
+  return ({ setting, as, stay, mod: givenMod, feature, onChanged, onEditing }) => {
     const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
     const exp = current.value;
@@ -362,7 +363,7 @@ export const SettingRowView = component({
           ...(changedBy ? { changedBy } : {}),
           onSave: next => commit(next, false, true),
           ...(resettable ? {} : { onDefault: () => {} }),
-          onOpen: open => { typing.value = open; },
+          onOpen: open => { typing.value = open; onEditing?.(open); },
         });
       }
       const { max, length } = entriesOf(setting);
@@ -591,10 +592,11 @@ export function drawSettingRow(
   feature: Name,
   mod: string = modOf(host),
   onChanged?: () => void,
+  onEditing?: (open: boolean) => void,
 ): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () =>
-      h(SettingRowView, { setting, as, stay, mod, feature, ...(onChanged ? { onChanged } : {}) }));
+      h(SettingRowView, { setting, as, stay, mod, feature, onChanged, onEditing }));
     return () => mounted.end();
   };
 }

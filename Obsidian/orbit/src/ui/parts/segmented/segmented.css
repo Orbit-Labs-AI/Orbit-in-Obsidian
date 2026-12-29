@@ -40,7 +40,6 @@
 
   .orbit-segmented[data-along="column"] {
     display: grid;
-    margin-inline: -8px;
   }
 
   .orbit-segmented-option {
@@ -208,12 +207,12 @@
   @media (hover: none) {
     .orbit-segmented[data-along="row"] {
       column-gap: 4px;
-      margin-inline-start: -8px;
+      margin-inline: 0;
     }
 
     .orbit-segmented[data-along="row"] > .orbit-segmented-option {
       justify-content: center;
-      min-inline-size: 44px;
+      min-inline-size: var(--orbit-target);
       padding-inline: 8px;
     }
 

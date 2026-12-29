@@ -156,6 +156,10 @@
     white-space: nowrap;
   }
 
+  .orbit-list-cell > .orbit-time {
+    white-space: normal;
+  }
+
   .orbit-list-cell[data-end],
   .orbit-list-head[data-end] {
     text-align: end;
@@ -267,7 +271,10 @@
 
   @media (hover: none) {
     .orbit-list-line {
-      min-block-size: 44px;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      min-block-size: var(--orbit-target);
     }
 
     .orbit-list-line:not([data-kind="group"]) {
@@ -286,9 +293,14 @@
       margin-inline-start: 0;
     }
 
+    .orbit-list-actions:has(> [data-words="unfold"]) {
+      grid-column: 1 / -1;
+      margin-block: 0;
+    }
+
     .orbit-list-actions {
-      block-size: 44px;
-      margin-block: calc((var(--orbit-lead) - 44px) / 2);
+      block-size: var(--orbit-target);
+      margin-block: calc((var(--orbit-lead) - var(--orbit-target)) / 2);
     }
   }
 }

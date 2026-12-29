@@ -31,6 +31,10 @@
     gap: 4px;
   }
 
+  .orbit-chart-grid-actions > .orbit-unfolding-action:first-child {
+    margin-inline-start: 0;
+  }
+
   .orbit-chart-grid-notice {
     color: var(--orbit-here);
     font-size: var(--orbit-small);
@@ -96,6 +100,7 @@
   .orbit-chart-grid-tile-btn,
   .orbit-chart-grid-restore {
     min-block-size: var(--orbit-target);
+    min-inline-size: var(--orbit-target);
     padding-inline: 6px;
     border-radius: var(--radius-s);
     color: var(--orbit-here);

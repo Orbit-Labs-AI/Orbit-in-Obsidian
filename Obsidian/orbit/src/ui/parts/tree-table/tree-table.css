@@ -33,6 +33,14 @@
     align-items: center;
   }
 
+  @media (hover: none) {
+    .orbit-tree-table-row {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+  }
+
   .orbit-tree-table-row:hover {
     background: var(--orbit-near);
   }

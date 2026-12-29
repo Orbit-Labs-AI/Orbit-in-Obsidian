@@ -59,7 +59,6 @@
     align-items: center;
     gap: 6px;
     min-block-size: var(--orbit-target);
-    margin-inline-start: -4px;
     padding-inline: 4px 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-here);
