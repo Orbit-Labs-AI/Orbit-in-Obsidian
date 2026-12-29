@@ -9,9 +9,9 @@ import {
   asWritten, derived, fill, find, h, list, mount, openDialog, screens, sentence, state, toast,
   type Child, type From, type Line, type Tool, type Words,
 } from "../../ui/index.ts";
-import { itemKey, newPullUrl, projectForFolder, select, urlOf } from "./display.ts";
+import { itemKey, newPullUrl, openWeb, projectForFolder, select, urlOf } from "./display.ts";
 import {
-  actions, ageOf, detail, lastProject, mark, observe, reasons, showBody, status, visible, words,
+  actions, ageOf, detail, lastProject, mark, observe, reasons, showBody, status, typingTarget, visible, words,
 } from "./item/page.ts";
 import { keyOf } from "./once.ts";
 import { createPublishedTab } from "./publish/published.ts";
@@ -73,11 +73,6 @@ function readPrefs(raw: unknown): StoredPrefs {
   if (typeof raw === "string") return { project: raw };
   if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) return raw as StoredPrefs;
   return {};
-}
-
-function typingInView(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  return !!target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .orbit-composer");
 }
 
 function openNewIssueDialog(ctx: Context, stay: Stay, session: Session, repo: string) {
@@ -279,16 +274,15 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
 
     life.on(screen.el, "keydown", event => {
       if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (typingInView(event.target)) return;
+      if (typingTarget(event.target)) return;
       if (event.key === "Escape" && search.peek()) { event.preventDefault(); search.value = ""; return; }
       if (event.shiftKey) return;
       if (event.key === "/") { event.preventDefault(); find(screen.el); return; }
       if (event.key === "r") { event.preventDefault(); void refreshAll(); return; }
-      if (event.key === "1") { event.preventDefault(); tab.value = "pull"; return; }
-      if (event.key === "2") { event.preventDefault(); tab.value = "issue"; return; }
-      if (event.key === "3") { event.preventDefault(); tab.value = "published"; return; }
+      const targetTab = event.key === "1" ? "pull" : event.key === "2" ? "issue" : event.key === "3" ? "published" : undefined;
+      if (targetTab) { event.preventDefault(); tab.value = targetTab; return; }
       if (event.key === "m" && tab.peek() !== "published") { event.preventDefault(); mine.value = !mine.peek(); return; }
-      if (event.key === "j" || event.key === "k" || event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Home" || event.key === "End") {
+      if (["j", "k", "ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         const rows = [...screen.el.querySelectorAll<HTMLElement>("[role='row'], [role='listitem'], [data-row]")];
         if (!rows.length) return;
         const doc = screen.el.ownerDocument;
@@ -338,7 +332,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       const act = name && login && activeTab === "issue"
         ? { label: extra.newIssue, icon: "plus", tone: "main" as const, onPress: () => { openNewIssueDialog(ctx, stay, session, name); } }
         : name && login && activeTab === "pull"
-          ? { label: extra.newPull, icon: "git-pull-request", onPress: () => { ctx.use(screens).here.win.peek().open(newPullUrl(name, session.host), "_blank", "noopener,noreferrer"); } }
+          ? { label: extra.newPull, icon: "git-pull-request", onPress: () => { openWeb(ctx, newPullUrl(name, session.host)); } }
           : undefined;
       const more: Line[] = [
         ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
@@ -352,7 +346,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
           label: asWritten(branchName),
           icon: "git-branch",
           onPress: () => {
-            ctx.use(screens).here.win.peek().open(urlOf(name, { kind: "pull", number: 1 }, { branch: branchName }, session.host), "_blank", "noopener,noreferrer");
+            openWeb(ctx, urlOf(name, { kind: "pull", number: 1 }, { branch: branchName }, session.host));
           },
         }) : null,
         folder ? h(Button, {

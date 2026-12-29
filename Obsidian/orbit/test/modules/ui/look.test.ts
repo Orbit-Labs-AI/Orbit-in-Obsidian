@@ -120,7 +120,7 @@ test("whichever step fails, everything is as before and the person hears why", {
       const { code, says } = await one.refused("orbit");
       assert.equal(code, "failed");
       assert.match(says.en, /nothing has changed/);
-      assert.match(says.zh, /什么都没有改变/);
+      assert.match(says.zh, /原有设置保持不变/);
       assert.deepEqual(one.obsidian.state(), before, `${name}, step ${at}`);
       await one.set("orbit");
       assert.equal(one.obsidian.shown, carried["theme.css"], "it goes on once there is room again");
