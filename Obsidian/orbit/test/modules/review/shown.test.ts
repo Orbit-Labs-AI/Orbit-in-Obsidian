@@ -4,6 +4,7 @@ import { approveReview, checkReview, freeProperties, listReviews, reviewTexts, r
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { only } from "../task/fixture.ts";
 import { desk } from "./desk.ts";
+import { Versions } from "../../../src/modules/review/versions.ts";
 
 const path = "Notes/Plan.md", logo = "Notes/plan.png";
 type Device = Awaited<ReturnType<typeof desk>>["a"];
@@ -115,4 +116,73 @@ test("a missing file and a live block without a frozen view are named but not ce
   assert.deepEqual(now.unchecked, ["missing.png", "orbit-clock"]);
   assert.equal(now.approved, false);
   assert.equal(now.currentVersion, (await check(a)).currentVersion);
+});
+
+test("an embedded note or file behind a privacy boundary stays unread, even while reviewing from the owner's window", { tags: ["review.shown", "review.check"] }, async t => {
+  const { a } = await desk();
+  t.after(() => a.device.close());
+  a.vault.seed(path, "![[Private/Fees]]\n![[Private/image.png]]\n![[Orbit/private/value]]");
+  a.vault.seed("Private/Fees.md", "Sensitive words");
+  a.vault.seed("Private/image.png", "Sensitive bytes");
+  a.vault.seed("Orbit/private/value.md", "Sensitive record");
+  const before = a.vault.counts.reads;
+  const out = await check(a);
+  assert.equal(a.vault.counts.reads - before, 1);
+  assert.equal(a.vault.counts.bytes, 0);
+  assert.deepEqual(out.unchecked, ["Private/Fees", "Private/image.png", "Orbit/private/value"]);
+  const { version } = (await a.call(submitReview, { path })).out;
+  await assert.rejects(a.call(approveReview, { path, version }), only("private"));
+  a.vault.seed(path, "![[Private/Fees]]\n![[Private/image.png]]");
+  await a.call(approveReview, { path, version: (await check(a)).currentVersion! });
+  const shared = (await a.agentCall(checkReview, { path })).out;
+  assert.equal(shared.approved, false);
+  assert.deepEqual(shared.unchecked, ["Private/Fees", "Private/image.png"]);
+  const saved = [...a.me.all(reviewTexts)];
+  assert.equal(saved.length, 1);
+  assert.ok(saved[0]!.parts.every(part => !part.version));
+});
+
+test("the byte budget applies across the whole note and the next part past 500 is named without a read", { tags: ["review.shown"] }, async t => {
+  const { a } = await desk();
+  t.after(() => a.device.close());
+  a.vault.seed(path, "![figure](first.png)\n\n![[second.pdf]]");
+  a.vault.seedMeta("Notes/first.png", 30_000_000, 1000);
+  a.vault.seedMeta("Notes/second.pdf", 21_000_000, 1000);
+  assert.deepEqual((await check(a)).unchecked, ["second.pdf"]);
+  assert.equal(a.vault.counts.bytes, 1);
+  const clips = Array.from({ length: 501 }, (_, i) => "![[clip-" + i + ".md]]");
+  a.vault.seed(path, clips.join("\n"));
+  for (const i of clips.keys()) a.vault.seed("Notes/clip-" + i + ".md", "Item " + i);
+  const before = a.vault.counts.reads;
+  assert.deepEqual((await check(a)).unchecked, ["clip-500.md"]);
+  assert.equal(a.vault.counts.reads - before, 501);
+});
+
+test("a shared logo is read once per change for 2,000 referring notes, with no wake-up for an unrelated note", { tags: ["review.shown", "review.list"] }, async t => {
+  const { a, world } = await desk();
+  t.after(() => a.device.close());
+  const paths = Array.from({ length: 2_000 }, (_, i) => "Notes/Ref-" + i + ".md"), unrelated = "Notes/Other.md";
+  const views = new Versions(() => a.vault.service);
+  for (const one of paths) a.vault.seed(one, "![[plan.png]]", 1000);
+  a.vault.seed(unrelated, "[[plan.png]]", 1000);
+  a.vault.seed(logo, "old", 1000);
+  const read = () => views.read([...paths, unrelated], a.me, a.reg());
+  await read();
+  const before = views.peek(paths[0]!, a.me, a.reg()), first = { ...a.vault.counts };
+  assert.equal(first.bytes, 1);
+  await read();
+  assert.deepEqual(a.vault.counts, first);
+  a.vault.edit(logo, "new", { is: "carrier" }, 2000);
+  await world.run();
+  const news = new Set([logo]), start = performance.now();
+  assert.equal(views.affected(unrelated, news), false);
+  assert.equal(paths.filter(p => views.affected(p, news)).length, paths.length);
+  await read();
+  const elapsed = performance.now() - start;
+  assert.equal(a.vault.counts.bytes, 2);
+  assert.equal(a.vault.counts.reads, first.reads);
+  assert.notEqual(views.peek(paths[0]!, a.me, a.reg()), before);
+  assert.equal(views.peek(paths.at(-1)!, a.me, a.reg()), views.peek(paths[0]!, a.me, a.reg()));
+  t.diagnostic("Updating 2,000 views of one logo: " + elapsed.toFixed(1) + " ms");
+  assert.ok(elapsed < 1_000);
 });

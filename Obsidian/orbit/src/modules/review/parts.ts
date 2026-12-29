@@ -45,7 +45,7 @@ export function partsOf(context: Context, reads: Reviews, names: Names): Readonl
 
   const changes: Draw = (screen, stay) => {
     mount(screen, stay, ({ life }) => {
-      const { item } = screen.input as { item: ReviewKey }, now = checked(stay, life, () => ({ review: item, withText: true }));
+      const { item } = screen.input as { item: ReviewKey }, now = checked(reads.versions, stay, life, () => ({ review: item, withText: true }));
       return () => {
         const out = now.value, from = out && comparedWith(out);
         return from ? changesOf(out, out?.tooLong === true) : null;
@@ -54,7 +54,7 @@ export function partsOf(context: Context, reads: Reviews, names: Names): Readonl
   };
   const people: Draw = (screen, stay) => {
     mount(screen, stay, ({ life }) => {
-      const { item } = screen.input as { item: ReviewKey }, now = checked(stay, life, () => ({ review: item }));
+      const { item } = screen.input as { item: ReviewKey }, now = checked(reads.versions, stay, life, () => ({ review: item }));
       const props = {
         label: words.people, place: "review.people", id: (one: Answer) => one.person, name: (one: Answer) => stay.say(names.of(one.person)), empty: words.nobody, facts: [when<Answer>()],
         title: (one: Answer) => h(PersonMark, { name: stay.say(names.of(one.person)), kind: one.person === stay.me ? "me" : "person", seal: true, left: one.is === "left" }),
@@ -78,8 +78,8 @@ export function partsOf(context: Context, reads: Reviews, names: Names): Readonl
     });
   };
   return {
-    changes: { draw: changes, says: (item, stay, show) => asked(stay, () => ({ review: item as ReviewKey }), out => { show(!out || out.fileState !== "here" || !comparedWith(out) ? null : out.answered ? { zh: "自你上次审阅", en: "since you reviewed it" } : { zh: "自通过之后", en: "since it was approved" }); }).end },
-    people: { draw: people, says: (item, stay, show) => asked(stay, () => ({ review: item as ReviewKey }), out => { show(out?.people.length ? answersOf(out) : null); }).end },
+    changes: { draw: changes, says: (item, stay, show) => asked(reads.versions, stay, () => ({ review: item as ReviewKey }), out => { show(!out || out.fileState !== "here" || !comparedWith(out) ? null : out.answered ? { zh: "自你上次审阅", en: "since you reviewed it" } : { zh: "自通过之后", en: "since it was approved" }); }).end },
+    people: { draw: people, says: (item, stay, show) => asked(reads.versions, stay, () => ({ review: item as ReviewKey }), out => { show(out?.people.length ? answersOf(out) : null); }).end },
     comments: { draw: talk, says: (item, stay, show) => remarks(item as ReviewKey, stay, all => { show(all.length ? talkOf(all) : null); }) },
   };
 }

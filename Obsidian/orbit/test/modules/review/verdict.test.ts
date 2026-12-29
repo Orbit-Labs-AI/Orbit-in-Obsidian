@@ -275,6 +275,7 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
     me: "me",
     workspace: { kind: "solo", name: "Solo" },
     signal: new AbortController().signal,
+    settings: () => () => {},
     live: () => { liveCount++; return () => { liveCount--; }; },
     rights: () => { rightsCount++; return () => { rightsCount--; }; },
     items: () => { itemsCount++; return () => { itemsCount--; }; },
@@ -325,6 +326,7 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
   assert.equal(itemsCount, 0);
 
   const followStay: any = {
+    settings: () => () => {},
     signal: new AbortController().signal,
     live: () => { liveCount++; return () => { liveCount--; }; },
     rights: () => { rightsCount++; return () => { rightsCount--; }; },

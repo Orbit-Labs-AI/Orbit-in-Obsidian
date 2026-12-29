@@ -1,8 +1,8 @@
 import { reviewLimits, reviewModule, reviews, type Enough, type Review, type ReviewRequest } from "../../contracts/review.ts";
 import type { Context, Day, Eye, Implementation, Tx } from "../../kernel/index.ts";
-import type { Reviews } from "./read.ts";
+import type { Prepared, Reviews } from "./read.ts";
 import type { Held } from "./rights.ts";
-import { createReview, entryId, filed, momentOf, prepare, refuse, type Seen, type TargetInput } from "./state.ts";
+import { createReview, entryId, filed, momentOf, prepare, refuse, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
 type Step = ReviewRequest["kind"] | "update";
@@ -30,11 +30,11 @@ function apply(tx: Tx, rows: readonly Review[], target: Review, plan: Plan, entr
 }
 
 export function asking(context: Context, reads: Reviews): Pick<Ops, "submitReview" | "reviseReview" | "reopenReview" | "giveBackReview" | "updateReview" | "withdrawReview"> {
-  const look = async (input: TargetInput, eye: Eye) => prepare(input, eye, await reads.register(), reads.vault, true);
-  const write = (tx: Tx, seen: Seen, kind: Step, note = "", changes: Changes = {}) => {
+  const look = async (input: TargetInput, eye: Eye, needed = true) => reads.prepare(await prepare(input, eye, await reads.register(), reads.vault, needed), eye);
+  const write = (tx: Tx, seen: Prepared, kind: Step, note = "", changes: Changes = {}) => {
     if (seen.private && !reads.solo) refuse("private");
     const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note;
-    const now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
+    const now = rows.length ? reads.of(tx, seen.register, rows, version, seen.holds) : null;
     if (!now && kind !== "submit") refuse("no-review");
     const running = now?.state === "waiting" || now?.state === "revised";
     if (kind === "give-back" && now?.people.some(one => one.person === tx.by.person && one.decision)) refuse("answered");
@@ -72,11 +72,11 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
       if (!target && kind === "give-back") refuse("not-asked");
       apply(tx, rows, target ?? rows[0]!, plan, entry, reads.solo ? {} : changes);
     }
-    return { review, file, round, state: reads.evaluate(held, version).evaluation.state, version };
+    return { review, file, round, state: reads.evaluate(held, version, seen.holds).evaluation.state, version };
   };
   return {
     submitReview: {
-      look: async (input, eye) => prepare(input, eye, await reads.register(), reads.vault),
+      look: (input, eye) => look(input, eye, false),
       do: (tx, { people, note, ...fields }, seen) => write(tx, seen, "submit", note, { ...fields, add: people }),
     },
     reviseReview: { look, do: (tx, { note }, seen) => write(tx, seen, "revise", note) },

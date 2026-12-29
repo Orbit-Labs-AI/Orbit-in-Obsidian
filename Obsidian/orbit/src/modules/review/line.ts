@@ -8,7 +8,7 @@ import {
   ActionRow, asWritten, Button, counted, fill, h, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
 } from "../../ui/index.ts";
-import { comparedWith } from "./diff.ts";
+import { comparedWith, shownWords } from "./diff.ts";
 import { checked, follow, type News } from "./follow.ts";
 import { lookerOf, stateMarkOf } from "./page.ts";
 import type { Names } from "./names.ts";
@@ -40,7 +40,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
   const stop = ui.noteTop((path, ground, life) => drawLine({ path, ground, life }));
 
   function drawLine({ path, ground, life }: { readonly path: Live<string>; readonly ground: Ground; readonly life: Life }): () => Child {
-    const now = checked(stay, life, () => path.peek() ? { path: path.peek() } : null, tell => {
+    const now = checked(reads.versions, stay, life, () => path.peek() ? { path: path.peek() } : null, tell => {
       const quiet = hear(tell), end = life.effect(() => { path.value; tell(null); });
       return () => { quiet(); end(); };
     });
@@ -108,7 +108,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const old = text === null ? null : oldLineIn(text);
       top?.toggleAttribute("data-orbit-old-line", old !== null && out?.state !== "withdrawn" && !/^ {0,3}>/.test(text!.slice(old.from).split("\n")[1] ?? ""));
       if (text === null || !out?.file || !out.currentVersion || !seen.peek() || ground.win.peek().document.visibilityState !== "visible") return;
-      if (versionOf(text) === out.currentVersion) await remember(context, out.file, out.currentVersion);
+      if (versionOf(text) === (out.textVersion ?? out.currentVersion)) await remember(context, out.file, out.currentVersion);
     };
     const watch = (element: HTMLElement, own: Life) => {
       const top = element.closest<HTMLElement>(".orbit-note-top"), again = () => { void look(top).catch(error => { ground.host.report(error, ground); }); };
@@ -135,6 +135,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       },
         h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
         sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words] => [name, typeof value === "string" ? asWritten(value) : [value.zh.trim(), value.en]]))),
+        shownWords(out, true),
         current && first?.note && sentence(first.note, {}, "side"),
         out.others.length > 0 && sentence(words.other, {}, "side"),
         h(Native, { key: "watch", mount: watch }));

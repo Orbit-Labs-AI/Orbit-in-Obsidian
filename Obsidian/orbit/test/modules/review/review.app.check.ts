@@ -10,9 +10,11 @@ const [shots, mode = "en"] = process.argv.slice(2), team = mode === "team", zh =
 const say = (chinese: string, english: string) => zh ? chinese : english;
 const plan = (body: string, title = "Plan") => `---\ntitle: ${title}\n---\n# Plan\n${body}\n`;
 const old = "> [!danger|orbit-review-6f1d3c0b-9a7e-4d2f-8c8b-1a0e9d7c6b5a] Agent 撰写 · 待 bob 审阅", warning = "> [!danger|orbit-review-7f1d3c0b-9a7e-4d2f-8c8b-1a0e9d7c6b5a] Do not use this page";
+const picture = (colour: string) => `<svg xmlns="http://www.w3.org/2000/svg" width="180" height="48"><rect width="180" height="48" rx="8" fill="${colour}"/></svg>`;
 const session = await openOrbitApp({
   name: "review-" + mode, deadlineMs: 170_000,
   seedFiles: {
+    "Notes/Artwork.md": "---\nStatus: Draft\n---\n# Artwork\n\n![[swatch.svg]]\n\nChosen colour.\n", "Notes/swatch.svg": picture("#156b9a"),
     "Notes/Plan.md": plan("First draft of the rollout."), "Notes/Other.md": "# Other\nAn unreviewed note.\n", "Notes/Old.md": `${old}\n\n# Old\n\nWords of the note.\n`, "Notes/Warned.md": `${warning}\n\n# Warned\n\nWords of the note.\n`,
     ...Object.fromEntries(Object.keys(cases).map(name => [`Team/${name}.md`, "# Plan\n\nThe fees are 12,400.\n"])),
   },
@@ -184,6 +186,27 @@ const alone: [string, () => Promise<void>][] = [
       assert.equal(pane.action, pane.narrow ? say("变化", "Changes") : say("有什么变化", "What changed"));
     }
     await hand.run(() => { (window as any).app.workspace.activeLeaf.detach(); });
+  }],
+  ["a free property leaves the note approved, then replacing its picture wakes this pane and opens a comparison", async () => {
+    const path = "Notes/Artwork.md";
+    await call("review.submit", { path }, true);
+    await open(path);
+    await says(say("AlphainO 请你审阅。", "AlphainO asks you to review this."));
+    await hand.press("approve the picture", say("通过", "Approve"));
+    await stands(path, "approved");
+    write(path, readFileSync(join(session.vault, path), "utf8").replace("Status: Draft", "Status: Ready"));
+    await says(say("只改了属性：Status。", "Only properties have changed: Status."));
+    await stands(path, "approved");
+    await hand.picture("shown-status");
+    write("Notes/swatch.svg", picture("#af562c"));
+    const words = say("图片 swatch.svg 已被替换。", "The picture swatch.svg was replaced.");
+    await says(words);
+    await stands(path, "changed");
+    await hand.picture("shown-picture");
+    await hand.press("compare the picture", say("有什么变化", "What changed"));
+    await hand.until("a picture has changed as well as the property", what => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(what) ?? false, words);
+    await hand.picture("shown-comparison");
+    await closed();
   }],
   ["the line that dev.23 keeps in a note is hidden where ours stands, in both modes, never taken out, and somebody's own words in it stay", async () => {
     /* A note in reading mode keeps its other view beside it, hidden, with a callout of its own. */

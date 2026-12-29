@@ -4,6 +4,7 @@ import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
+import { noteLinks } from "./lifecycle.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import {
   collection, command, contract, day, dialog, digest, each, event, files, flag, give, key, list, long, maybe, moment, one, operation, orNull, setting, shape, text, way, whole, writes,
@@ -15,7 +16,7 @@ export const reviewLimits = { path: 1_000, title: 300, reason: 4_000, note: 2_00
 const limits = reviewLimits;
 
 const review = key("review", { zh: "审阅编号（review:…）", en: "Review key (review:…)" });
-const versionDigest = text(64, { zh: "笔记全文的版本摘要", en: "Digest of the whole note text" });
+const versionDigest = text(64, { zh: "笔记正文、属性和嵌入内容的版本摘要", en: "Digest of the note, its properties and what it embeds" });
 const entryId = text(64), notePath = text(limits.path, { zh: "仓库内的笔记路径", en: "Vault-relative note path" }), person = text<string>(80);
 
 export const reviewStates = {
@@ -301,6 +302,8 @@ export const reviewCheckOutput = shape({
   currentVersion: orNull(versionDigest), approvedVersion: orNull(versionDigest), reason: text(limits.reason), note: text(limits.note),
   waiting: flag(), since: orNull(moment()), holding: orNull(decisionSummary), others: list(decisionSummary, limits.entries), ...howItStands,
   answered: orNull(versionDigest, { zh: "调用者上次答复的是哪一版；没有答复过，或不知道是哪一版，就是 null", en: "The version that the caller answered last; null when he hasn’t answered, or nobody knows for which one" }),
+  textVersion: maybe(versionDigest), changedParts: maybe(list(notePath, limits.parts)), unchecked: maybe(list(notePath, limits.parts)),
+  changedProperties: maybe(list(text(limits.path), limits.parts)), onlyProperties: maybe(flag()),
   tooLong: maybe(flag({ zh: "任一版本过长，无法比较全文", en: "One of the versions is too long for a full comparison" })),
   answeredText: maybe(orNull(text(limits.text), { zh: "调用者上次答复时的全文，没有答复过就是通过的那一版；null 表示没有保存", en: "The text that the caller answered last, else the one that was approved; null when none was kept" })), currentText: maybe(orNull(text(limits.text))),
   revision: orNull(text<Revision>(20_000)),
@@ -491,9 +494,9 @@ export const enoughApprovals = setting({
   says: { one: { zh: "请了几个人审阅时，{一人通过即可}。", en: "When several people review a note, {one approval is enough}." }, every: { zh: "请了几个人审阅时，{每个人都要通过}。", en: "When several people review a note, {everybody has to approve}." } },
 });
 export const freeProperties = setting({
-  id: "review.free-properties", feature: "review.what-counts", type: list(text(100), 50), normal: ["Status", "Reviewer", "updated", "modified"], for: "team", level: "advanced", agent: "asks",
-  name: { zh: "修改后不必重新审阅的属性", en: "Properties that may change after an approval" }, what: { zh: "只改了这些属性时，通过仍然有效；其他任何修改都会标出。", en: "An approval still counts when only these properties have changed. Any other change is shown." },
-  says: { none: { zh: "通过之后，{任何属性}有修改都要重新审阅。", en: "After an approval, a change of {any property} needs another look." }, one: { zh: "通过之后，只改了属性{…}时不必重新审阅。", en: "After an approval, a change of the property {…} needs no other look." }, some: { zh: "通过之后，只改了属性{…}时不必重新审阅。", en: "After an approval, changes of the properties {…} need no other look." } },
+  id: "review.free-properties", feature: "review.what-counts", type: list(text(100), 50), normal: ["Status", "Reviewer", "updated", "modified"], for: "team", level: "advanced", agent: "asks", at: "writing/reviews", order: 10,
+  name: { zh: "修改后不必重新审阅的属性", en: "Properties exempt from review" }, what: { zh: "只改了这些属性时，通过仍然有效；其他任何修改都会标出。", en: "An approval still counts if only these properties change." },
+  says: { none: { zh: "通过之后，{任何属性}有修改都要重新审阅。", en: "After an approval, a change of {any property} needs another look." }, one: { zh: "通过之后，只改了属性{<first>}时不必重新审阅。", en: "After approval, only {<first>} can change without another review." }, some: { zh: "通过之后，只改了{<first> 等 <n> 个属性}时不必重新审阅。", en: "After approval, {<first> and <more|other property|other properties>} can change without another review." } },
 });
 
 const of = { of: reviews } as const;
@@ -530,7 +533,6 @@ export const toBuild = {
   "review-dialog": { operations: { openAsk }, gives: [askDialog, command(openAsk, { needs: "note", icon: "user-round-check" }), way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check" })] },
   "review-panes": { operations: { openWaiting }, gives: [command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] })] },
   "review-timeline": { operations: { listSteps } },
-  "review-shown": { settings: [freeProperties] },
   "review-waiting": { operations: { handIn } },
 } as const;
 
@@ -544,9 +546,9 @@ const metrics: readonly Metric[] = [
 export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git." },
-  when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files], collections: [reviews, reviewSeen, reviewTexts], reads: [registeredFiles, threads, comments],
+  when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files, noteLinks], collections: [reviews, reviewSeen, reviewTexts], reads: [registeredFiles, threads, comments],
   operations: { approveReview, checkReview, giveBackReview, keepSeen, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview, updateReview, withdrawReview },
-  settings: [enoughApprovals],
+  settings: [enoughApprovals, freeProperties],
   events: [reviewChanged, reviewCreated],
   gives: [
     command(approveReview, { needs: "note", icon: "check-circle" }),

@@ -1,45 +1,121 @@
-import type { FileRegister } from "../../contracts/document.ts";
-import type { Files, Look } from "../../kernel/index.ts";
-import { notePrivacy, readVaultFile } from "./state.ts";
+import type { FileKey, FileRegister } from "../../contracts/document.ts";
+import type { NoteLinks } from "../../contracts/lifecycle.ts";
+import { countedText, reviewLimits, reviewTextKeyOf, reviewTexts, versionOf, type ShownPart } from "../../contracts/review.ts";
+import { Refusal, type Archive, type Files, type Look } from "../../kernel/index.ts";
+import { onlyProperties } from "./properties.ts";
+import { shownIn, stampOf, withParts, type PartCache, type Shown } from "./shown.ts";
+import { notePrivacy, readVaultFile, visibleNote, type ReadNote } from "./state.ts";
 
 const AT_ONCE = 8;
 
-/**
- * Which version the notes under review are now. A note is read once and again only when its size or time has changed, so that a list
- * of hundreds costs nothing after the first look. Whoever records a verdict reads the note itself.
- */
+export type KeptText =
+  | { readonly is: "text"; readonly text: string; readonly parts: readonly ShownPart[] }
+  | { readonly is: "too-long" }
+  | { readonly is: "missing" | "on-its-way" };
+
+/** Finds the text that a verdict was about, checking live records first and then deleted ones kept in the archive (so another reviewer's Undo never strips a shared text). */
+export async function keptTextOf(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<KeptText> {
+  const about = visibleNote(file, eye, register);
+  if (about?.is !== "here") return { is: "missing" };
+  const keys = new Set([file, ...register?.keysOf(file, eye) ?? []]);
+  const direct = eye.get(reviewTexts, reviewTextKeyOf(file, version));
+  const matches = (one: { version: string; file?: FileKey | null | undefined }) => one.version === version && !!one.file && keys.has(one.file);
+  const copies = direct && matches(direct) ? [direct] : [...eye.all(reviewTexts), ...eye.deletedOf(reviewTexts)].filter(matches);
+  let tooLong = false, onItsWay = false;
+  for (const { kept, text: { length }, parts } of copies) {
+    if (!length && !eye.wrote(reviewTexts, kept, "text")) { tooLong = true; continue; }
+    try {
+      const { text } = await eye.text(reviewTexts, kept, "text");
+      if (visibleNote(file, eye, register)?.path !== about.path) return { is: "missing" };
+      if (withParts(versionOf(text), parts) === version) return { is: "text", text, parts };
+    } catch (error) {
+      if (!(error instanceof Refusal) || error.code !== "on-its-way") throw error;
+      onItsWay = true;
+    }
+  }
+  return onItsWay ? { is: "on-its-way" } : tooLong ? { is: "too-long" } : { is: "missing" };
+}
+
+export function stillApproved(kept: KeptText, shown: Shown, free: readonly string[]): boolean {
+  if (kept.is === "too-long") return shown.raw.length > reviewLimits.text;
+  if (kept.is !== "text" || kept.parts.length !== shown.parts.length || kept.parts.some(({ at, version }, i) => {
+    const other = shown.parts[i]!;
+    return other.at !== at || other.version !== version;
+  })) return false;
+  const before = countedText(kept.text), after = countedText(shown.raw);
+  if (before === after) return true;
+  if (!free.length) return false;
+  const names = onlyProperties(before, after);
+  return !!names?.length && names.every(name => free.includes(name));
+}
+
+interface Entry {
+  readonly stamp: string;
+  readonly pending: Promise<Shown | null>;
+  now?: Shown;
+}
+
 export class Versions {
   readonly #vault: () => Files;
-  readonly #known = new Map<string, { readonly stamp: string; readonly version: Promise<string | null>; now?: string | null }>();
-  constructor(vault: () => Files) { this.#vault = vault; }
-
-  #stamp(path: string): string | null {
-    const info = this.#vault().get(path);
-    return info && !info.folder ? `${info.bytes}/${info.changed}` : null;
+  readonly #links: () => NoteLinks | undefined;
+  readonly #known = new Map<string, Entry>();
+  readonly #dependencies = new Map<string, ReadonlyMap<string, string | null>>();
+  constructor(vault: () => Files, links: () => NoteLinks | undefined = () => undefined) {
+    this.#vault = vault;
+    this.#links = links;
   }
 
-  /** At once and without reading; undefined: not read yet, changed since, or not visible to this caller. */
-  peek(path: string, look: Look, register: FileRegister | undefined): string | undefined {
-    if (notePrivacy(path, look, register) === "unknown") return undefined;
+  affected(path: string, news: ReadonlySet<string>): boolean {
+    if (news.has(path)) return true;
+    const needs = this.#dependencies.get(path);
+    if (needs) for (const one of news) if (needs.has(one)) return true;
+    return false;
+  }
+
+  async fresh(note: ReadNote, look: Look, register: FileRegister | undefined, cache?: PartCache): Promise<Shown> {
+    const shown = await shownIn(note, look, register, this.#vault(), this.#links(), cache);
+    if (shown.depends.size) this.#dependencies.set(note.path, shown.depends);
+    else this.#dependencies.delete(note.path);
+    if (!cache && this.#known.get(note.path)?.now?.version !== shown.version) this.#known.delete(note.path);
+    return shown;
+  }
+
+  #current(now: Shown, look: Look, register: FileRegister | undefined): boolean {
+    for (const [path, stamp] of now.depends) {
+      const info = notePrivacy(path, look, register) === "shared" ? this.#vault().get(path) : undefined;
+      if (stampOf(info) !== stamp) return false;
+    }
+    return true;
+  }
+
+  note(path: string, look: Look, register: FileRegister | undefined): Shown | undefined {
+    if (notePrivacy(path, look, register) === "unknown") return;
     const known = this.#known.get(path);
-    return known && known.stamp === this.#stamp(path) ? known.now ?? undefined : undefined;
+    if (known?.now && known.stamp === stampOf(this.#vault().get(path)) && this.#current(known.now, look, register)) return known.now;
   }
 
-  /** null: the note isn't here, isn't visible to this caller, or can't be read, so nobody knows how it stands. */
-  of(path: string, look: Look, register: FileRegister | undefined): Promise<string | null> {
-    if (notePrivacy(path, look, register) === "unknown") return Promise.resolve(null);
-    const stamp = this.#stamp(path), known = this.#known.get(path);
-    if (stamp === null) { this.#known.delete(path); return Promise.resolve(null); }
-    if (known?.stamp === stamp) return known.version;
-    const version = readVaultFile(path, look, register, this.#vault()).then(res => res.is === "ok" ? res.note.version : null, () => null);
-    const entry: { readonly stamp: string; readonly version: Promise<string | null>; now?: string | null } = { stamp, version };
+  peek(path: string, look: Look, register: FileRegister | undefined): string | undefined {
+    return this.note(path, look, register)?.version;
+  }
+
+  async of(path: string, look: Look, register: FileRegister | undefined, cache: PartCache = new Map()): Promise<string | null> {
+    if (notePrivacy(path, look, register) === "unknown") return null;
+    const stamp = stampOf(this.#vault().get(path)), known = this.#known.get(path);
+    if (!stamp) { this.#known.delete(path); this.#dependencies.delete(path); return null; }
+    const prior = known?.stamp === stamp ? known.now ?? await known.pending : null;
+    if (prior && this.#current(prior, look, register)) return prior.version;
+    const pending = prior ? this.fresh({ ...prior, version: prior.textVersion }, look, register, cache)
+      : readVaultFile(path, look, register, this.#vault()).then(res => res.is === "ok" ? this.fresh(res.note, look, register, cache) : null, () => null);
+    const entry: Entry = { stamp, pending };
     this.#known.set(path, entry);
-    void version.then(now => { if (now === null) { if (this.#known.get(path) === entry) this.#known.delete(path); } else entry.now = now; });
-    return version;
+    const now = await pending;
+    if (now) entry.now = now;
+    else if (this.#known.get(path) === entry) this.#known.delete(path);
+    return now?.version ?? null;
   }
 
   async read(paths: Iterable<string>, look: Look, register: FileRegister | undefined): Promise<void> {
-    const open = [...new Set(paths)].filter(path => this.peek(path, look, register) === undefined);
-    for (let at = 0; at < open.length; at += AT_ONCE) await Promise.all(open.slice(at, at + AT_ONCE).map(path => this.of(path, look, register)));
+    const open = [...new Set(paths)].filter(path => this.peek(path, look, register) === undefined), cache: PartCache = new Map();
+    for (let at = 0; at < open.length; at += AT_ONCE) await Promise.all(open.slice(at, at + AT_ONCE).map(path => this.of(path, look, register, cache)));
   }
 }

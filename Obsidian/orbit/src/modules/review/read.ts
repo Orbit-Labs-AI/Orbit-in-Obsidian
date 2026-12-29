@@ -1,13 +1,20 @@
-import { compareDecisions, evaluateReview, reviews, type Enough, type Review, type ReviewAction, type ReviewEvaluation, type ReviewFileState, type ReviewKey, type ReviewRow } from "../../contracts/review.ts";
+import { compareDecisions, evaluateReview, freeProperties, reviews, type Enough, type Review, type ReviewAction, type ReviewEvaluation, type ReviewFileState, type ReviewKey, type ReviewRow } from "../../contracts/review.ts";
 import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
 import { Reviewers, type Roster } from "./team.ts";
 import { askerOf, heldOf, mayDo, type Held } from "./rights.ts";
 import { remarksOn, type Remark } from "./threads.ts";
-import { canonicalFileKey, inOrder, notePrivacy, noteTitle, readVaultFile, reviewsOf, visibleNote } from "./state.ts";
+import { canonicalFileKey, inOrder, notePrivacy, noteTitle, readVaultFile, refuse, reviewsOf, visibleNote, type Seen } from "./state.ts";
 import { seenVersionOf } from "./seen.ts";
-import { Versions } from "./versions.ts";
+import { noteLinks } from "../../contracts/lifecycle.ts";
+import { keptTextOf, stillApproved, Versions, type KeptText } from "./versions.ts";
+import type { Shown } from "./shown.ts";
+
+export interface Prepared extends Seen {
+  readonly note: Shown;
+  readonly holds: (version: string) => boolean;
+}
 
 export interface ReviewNow extends ReviewEvaluation {
   readonly review: ReviewKey; readonly file: FileKey; readonly path: string | null; readonly title: string; readonly fileState: ReviewFileState;
@@ -30,7 +37,7 @@ export class Reviews {
     this.reviewers = new Reviewers(context, members);
     this.#context = context;
     this.register = register;
-    this.versions = new Versions(() => this.vault);
+    this.versions = new Versions(() => this.vault, () => context.has(noteLinks) ? context.use(noteLinks) : undefined);
   }
   get vault(): Files { return this.#context.use(files); }
   get solo(): boolean { return this.#context.workspace.kind === "solo"; }
@@ -43,15 +50,50 @@ export class Reviews {
     return read.is === "ok" ? this.reviewers.suggested(read.note.raw) : [];
   }
 
-  /** What holds of these records, and how they stand for this version, whatever has become of the note. */
-  standing(look: Pick<Look, "wrote">, rows: readonly Review[], version: string | null) {
-    const { me, device } = this.#context, { solo } = this;
-    return this.evaluate(heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), version);
+  async prepare(seen: Seen, eye: Eye): Promise<Prepared> {
+    const note = await this.versions.fresh(seen.note, eye, seen.register);
+    if (notePrivacy(note.path, eye, seen.register) !== (seen.private ? "private" : "shared")) refuse("no-note");
+    const rows = seen.file ? reviewsOf(eye, seen.register, seen.file) : [];
+    const holds = rows.length ? (await this.compare(eye, seen.register, rows, note)).holds : (version: string) => version === note.version;
+    return { ...seen, note, holds };
   }
 
-  evaluate(held: Held, version: string | null) {
+  async compare(eye: Eye, register: FileRegister | undefined, rows: readonly Review[], note: Shown | null) {
+    const version = note?.version ?? null, strict = this.of(eye, register, rows, version);
+    const archived = new Map<string, KeptText>(), matches = new Set<string>();
+    const kept = async (key: string) => {
+      const found = archived.get(key) ?? await keptTextOf(eye, register, strict.file, key);
+      archived.set(key, found);
+      return found;
+    };
+    const free = this.#context.setting(freeProperties);
+    if (note && free.length) {
+      const answers = this.solo ? [strict.holding] : strict.people.map(one => one.decision);
+      for (const answer of answers) if (answer?.kind === "approve" && answer.version && answer.version !== version && !archived.has(answer.version)) {
+        const old = await kept(answer.version);
+        if (old.is === "text" && stillApproved(old, note, free)) matches.add(answer.version);
+      }
+    }
+    const holds = (v: string) => v === version || matches.has(v);
+    const now = matches.size ? this.of(eye, register, rows, version, holds) : strict;
+    const publishable = async () => {
+      if (!note || note.unchecked.length || now.state !== "approved" || !now.approvedVersion) return false;
+      const required = now.enough === "every" && !this.solo ? now.people.filter(one => one.is === "approved").map(one => one.decision!.version) : [now.approvedVersion];
+      for (const key of new Set(required)) if (!key || !stillApproved(await kept(key), note, free)) return false;
+      return true;
+    };
+    return { now, holds, kept, publishable };
+  }
+
+  /** What holds of these records, and how they stand for this version, whatever has become of the note. */
+  standing(look: Pick<Look, "wrote">, rows: readonly Review[], version: string | null, holds?: (key: string) => boolean) {
+    const { me, device } = this.#context, { solo } = this;
+    return this.evaluate(heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), version, holds);
+  }
+
+  evaluate(held: Held, version: string | null, holds?: (key: string) => boolean) {
     const team = this.solo ? undefined : this.reviewers.team(held);
-    return { held, team, evaluation: evaluateReview(held, version, team && { team }) };
+    return { held, team, evaluation: evaluateReview(held, version, { ...team && { team }, ...holds && { holds } }) };
   }
   recordFor(look: Look, rows: readonly Review[], as: "reviewer" | "asker"): Review | undefined {
     if (this.solo || rows.length < 2) return rows[0];
@@ -67,9 +109,9 @@ export class Reviews {
     return began ? remarksOn(look, register, file, began) : [];
   }
   /** One review from its records and the version that the note has now. */
-  of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null): ReviewNow {
+  of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null, holds?: (key: string) => boolean): ReviewNow {
     const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!, look), about = visibleNote(file, look, register);
-    const { held, team, evaluation } = this.standing(look, rows, version), request = askerOf(held), path = about?.path ?? null;
+    const { held, team, evaluation } = this.standing(look, rows, version, holds), request = askerOf(held), path = about?.path ?? null;
     const owned = !solo && rows.length > 1 && this.recordFor(look, rows, "asker");
     const asker = owned && owned.requests.some(step => step.round === evaluation.round && step.kind !== "give-back" && step.by === look.by.person) ? look.by.person : team?.asker ?? null;
     const can = mayDo({ person: look.by.person, solo, maintains: solo || this.reviewers.maintains(look.by.person), writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, asker);
@@ -97,14 +139,16 @@ export class Reviews {
     return about?.is === "here" ? about.path : null;
   }
 
-  /** At once, with the versions that are known; `versions.read` or `all` gets the rest. */
-  known(look: Look, register: FileRegister | undefined): readonly ReviewNow[] {
-    return this.#groups(look, register).map(rows => { const path = this.#pathOf(look, register, rows); return this.of(look, register, rows, path && this.versions.peek(path, look, register) || null); });
-  }
   async all(look: Eye): Promise<readonly ReviewNow[]> {
-    const register = await this.register();
-    await this.versions.read(this.#groups(look, register).flatMap(rows => this.#pathOf(look, register, rows) ?? []), look, register);
-    return this.known(look, register);
+    const register = await this.register(), groups = this.#groups(look, register);
+    const paths = groups.map(rows => this.#pathOf(look, register, rows));
+    await this.versions.read(paths.flatMap(path => path ?? []), look, register);
+    const result: ReviewNow[] = [];
+    for (const [i, rows] of groups.entries()) {
+      const path = paths[i], note = path && this.versions.note(path, look, register);
+      result.push(note ? (await this.compare(look, register, rows, note)).now : this.of(look, register, rows, null));
+    }
+    return result;
   }
 }
 
