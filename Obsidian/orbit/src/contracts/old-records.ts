@@ -4,7 +4,24 @@ import {
 } from "../kernel/index.ts";
 
 export interface OldFile { readonly path: string; readonly text: string; readonly event?: string }
+/** What the old version left on this device: files in its plugin folders and entries in Obsidian’s local storage. Nothing here is ever written or removed. */
+export interface OldDevice {
+  readonly edition: "team" | "personal" | "mixed";
+  /** The login under which the old version knew the person here; null alone, and where it can’t be told. */
+  readonly login: string | null;
+  /** Its own IDs for this device, the main one first. */
+  readonly ids: readonly string[];
+  /** Such as `file("orbit-notify", "delivery/<id>/state.json")`. */
+  file(plugin: string, path: string): Promise<string | null>;
+  list(plugin: string, folder: string): Promise<readonly string[]>;
+  /** The entries whose key begins so, without the ID of the vault, parsed. */
+  entries(prefix: string): Readonly<Record<string, unknown>>;
+}
 export interface OldSource {
+  /** When this workspace moved. What an old Orbit has written later is late. Null during the first run. */
+  readonly movedAt?: string | null;
+  /** For the few records whose only copy lies on the device that runs the import. */
+  readonly device?: OldDevice | null;
   readonly pair?: object;
   readonly edition: "team" | "personal";
   readonly roster: readonly { login: string; label?: string; alias?: string; aliases?: readonly string[] }[];
