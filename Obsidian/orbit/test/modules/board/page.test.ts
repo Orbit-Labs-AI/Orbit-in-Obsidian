@@ -7,11 +7,12 @@ import type { Screen } from "../../ui/kit/screen.ts"
 import { serve } from "../../ui/kit/serve.ts"
 
 interface Known { status: string; due: string | null; title: string; project: string | null; parent: string | null; priority: string; estimate: number | null; archived: boolean; assignees: number }
+declare global { interface Window { ended?: number } }
 declare const board: {
   readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
   get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; show(input?: object): Promise<void>; end(): void
 }
-type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?] }
+type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly lang?: "en" | "zh"; readonly size?: readonly [number, number, boolean?] }
 
 let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]) })
@@ -330,6 +331,56 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual(await page.screen.run(() => document.querySelectorAll(".orbit-layer").length), 0)
   }))
 
+  for (const lang of ["zh", "en"] as const) test(`whoever types in the search keeps focus, words and the syllable being composed at every width from 1,440 to 320 px and back (${lang})`, { timeout: 40_000, tags: ["board.search"] }, () => stand({ data: "ugly", team: true, lang, view: { layout: "list" }, size: [1440, 900] }, async ({ screen }) => {
+    const wide = async (width: number) => { await screen.size(width, 900); await screen.rest(40) }
+    const field = () => screen.run(() => { const at = document.querySelector<HTMLInputElement>(".orbit-page-find input")!, { width } = at.getBoundingClientRect(); return { here: document.activeElement === at, seen: width > 100 && getComputedStyle(at).visibility === "visible", says: at.value, ended: window.ended } })
+    await screen.run(() => { window.ended = 0; document.querySelector(".orbit-page-find input")!.addEventListener("compositionend", () => { window.ended! += 1 }); document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() })
+    await screen.key("/")
+    await screen.type("ship")
+    await wide(360)
+    deepStrictEqual(await field(), { here: true, seen: true, says: "ship", ended: 0 })
+    await screen.type("XL")
+    await screen.compose("zhong")
+    for (const width of [900, 700, 520, 320, 1440]) await wide(width)
+    deepStrictEqual(await field(), { here: true, seen: true, says: "shipXLzhong", ended: 0 })
+    await screen.type("中")
+    deepStrictEqual(await field(), { here: true, seen: true, says: "shipXL中", ended: 1 })
+    ok(await screen.run(() => [".orbit-page-head", ".orbit-page-tools"].every(one => getComputedStyle(document.querySelector(one)!).visibility === "visible")), "with room again, the search is back in its place beside name and tools")
+    /** Each width at once, without waiting for a picture; what is measured on the way is looked at as well. */
+    const sweep = (typing: boolean) => screen.run((typing: boolean) => {
+      const place = document.querySelector<HTMLElement>("#place")!, top = place.querySelector<HTMLElement>(".orbit-page-top")!, field = top.querySelector("input")!, find = field.closest(".orbit-page-find")!, box = Element.prototype.getBoundingClientRect, lost: string[] = [], steps: string[] = []
+      let width = 0
+      const look = (when: string) => { if (typing && (!field.getClientRects().length || document.activeElement !== field)) lost.push(`${width} ${when} ${top.dataset["fold"]}`) }
+      if (!typing) (document.activeElement as HTMLElement).blur()
+      find.getBoundingClientRect = function () { look("tried"); return box.call(this) }
+      for (width = 1440; width >= 320; width -= 1) {
+        place.style.inlineSize = `${width}px`
+        document.fonts.dispatchEvent(new Event("loadingdone"))
+        look("stands")
+        steps.push(`${width} ${top.dataset["fold"]} ${"below" in top.dataset}`)
+        const at = field.getBoundingClientRect(), edge = top.getBoundingClientRect()
+        if (typing && (at.left < edge.left || at.right > edge.right || at.width < 100)) lost.push(`${width} cut ${Math.round(at.left)} ${Math.round(at.right)}`)
+      }
+      delete (find as { getBoundingClientRect?: unknown }).getBoundingClientRect
+      place.style.removeProperty("inline-size")
+      return { lost: lost.slice(0, 8), steps }
+    }, typing)
+    const typing = await sweep(true)
+    await screen.rest(40)
+    deepStrictEqual([typing.lost, await field()], [[], { here: true, seen: true, says: "shipXL中", ended: 1 }])
+    deepStrictEqual((await sweep(false)).steps, typing.steps, "leaving the search folds nothing anew")
+    await wide(360)
+    await screen.click(await screen.at(".orbit-page-seek button"))
+    const says = await screen.run(() => {
+      const at = document.activeElement as HTMLInputElement, thrown: string[] = []
+      window.addEventListener("error", event => { thrown.push(event.message) })
+      at.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }))
+      const seen = at.getClientRects().length > 0
+      board.end()
+      return { seen, thrown }
+    })
+    deepStrictEqual(says, { seen: true, thrown: [] }, "another window in front hides no field, and a board that closes while one types leaves no error")
+  }))
   test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and the menu changes the state", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
     const found = await page.screen.run(() => ({
       small: [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=radio], [role=tab], input")].filter(one => one.getClientRects().length && !one.closest("[data-unseen]")).map(one => ({ name: one.className, high: Math.round(one.getBoundingClientRect().height) })).filter(one => one.high < 44),

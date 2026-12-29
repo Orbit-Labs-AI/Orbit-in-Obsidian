@@ -55,18 +55,28 @@ export const Page = component({
     const edge = at.getBoundingClientRect().right - parseFloat(ui.ground.win.peek().getComputedStyle(at).paddingInlineEnd);
     return ["find", "tools"].some(name => { const one = part(name); return one !== null && (one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > edge + 1); });
   };
-  /** The attributes are written here and nowhere else: each step is tried on the page and the first one that fits stays, all before the next picture. */
+  const folded = () => Number(top.current!.dataset.fold) >= 2;
+  /**
+   * The attributes are written here and nowhere else: each step is tried on the page and the first one that fits stays, all before the next picture.
+   * While somebody is in the search, nothing moves at the same width; at another one the field he types in stays on the page at every step, in its place or over the whole line.
+   */
   const fold = () => {
     const at = top.current;
     if (!at || !at.clientWidth) return;
-    const finding = "finding" in at.dataset, words = ["head", "tools", "controls", "gathered"].map(name => part(name)?.textContent).join("\n"), now = `${at.clientWidth} ${ui.ground.win.peek().getComputedStyle(title.current!).font} ${words}`;
-    if (now === measured || finding || at.contains(at.ownerDocument.activeElement?.closest(".orbit-page-find") ?? null) && now.split(" ", 1)[0] === measured.split(" ", 1)[0]) return;
+    const search = part("find"), here = at.ownerDocument.activeElement, within = search !== null && here !== null && search.contains(here), typing = within && !here.closest(".orbit-page-seek");
+    const words = ["head", "tools", "controls", "gathered"].map(name => part(name)?.textContent).join("\n"), now = `${at.clientWidth} ${ui.ground.win.peek().getComputedStyle(title.current!).font} ${words}`;
+    if (now === measured || within && now.split(" ", 1)[0] === measured.split(" ", 1)[0]) return;
     measured = now;
+    at.toggleAttribute("data-typing", typing);
+    delete at.dataset.finding;
     place: for (const below of [false, true]) for (const step of FOLDS) {
       at.toggleAttribute("data-below", below);
       at.dataset.fold = String(step);
       if (!over(at) && (below || !cut())) break place;
     }
+    at.toggleAttribute("data-finding", typing && folded());
+    delete at.dataset.typing;
+    if (within && !here.getClientRects().length) search.querySelector("input")!.focus();
     const gathers = part("gathers");
     if (!gathers) return;
     delete at.dataset.gathered;
@@ -76,13 +86,10 @@ export const Page = component({
   const seek = (open: boolean) => {
     const at = top.current!, field = part("find")!;
     at.toggleAttribute("data-finding", open);
-    if (open) field.querySelector("input")!.focus();
-    else {
-      fold();
-      const back = from?.isConnected ? from : Number(at.dataset.fold) >= 2 ? field.querySelector<HTMLElement>(".orbit-page-seek > button") : null;
-      from = null;
-      back?.focus();
-    }
+    if (open) return field.querySelector("input")!.focus();
+    const back = from?.isConnected ? from : folded() ? field.querySelector<HTMLElement>(".orbit-page-seek > button") : null;
+    from = null;
+    back?.focus();
   };
   const came = (event: FocusEvent) => { const before = event.relatedTarget as HTMLElement | null; if (before && !part("find")!.contains(before)) from = before; };
   const byKey = (event: KeyboardEvent) => {
@@ -92,7 +99,13 @@ export const Page = component({
     event.stopPropagation();
     if (find.value.peek()) find.value.value = ""; else seek(false);
   };
-  const left = (event: FocusEvent) => { const field = part("find"); if (!field?.contains(event.relatedTarget as Node | null)) { delete top.current!.dataset.finding; fold(); } };
+  /** Another window in front takes the focus away too, but the field stays the one to type in when somebody comes back. */
+  const left = (event: FocusEvent) => {
+    const at = top.current, search = at && part("find");
+    if (!search || [event.relatedTarget, at.ownerDocument.activeElement].some(one => search.contains(one as Node | null))) return;
+    delete at.dataset.finding;
+    fold();
+  };
 
   ui.drawn(() => {
     fold();
