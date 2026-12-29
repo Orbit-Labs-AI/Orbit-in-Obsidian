@@ -200,7 +200,7 @@ This module handles two kinds of work. One is the guide: the pages you read insi
 
 ### The card on first entry
 
-The first time a module opens on this device, a floating card points at its main controls, one at a time, and explains each one. You move through the steps one by one and can go back to an earlier one. Skipping closes the card at once. A button on the card opens the guide page that explains the step. The cards can be turned off on this device in one step, and the setting **Guide on first entry** on the **General** page under **Advanced settings** turns them on and off at any time.
+The first time a module opens on this device, a floating card points at its main controls, one at a time, and explains each one. You move through the steps one by one and can go back to an earlier one. Skipping closes the card at once. A button on the card opens the guide page that explains the step. The cards can be turned off on this device in one step, and the setting **Module guides on first entry** on the **General** page under **Advanced settings** turns them on and off at any time.
 
 A step whose control is not on the screen is passed over, and so is a step that only applies to a team. When the card closes, the module counts as seen on this device. **Module guides** on the guide page starts any of them again, and **Reset all guides** clears the record, so that each card comes back the next time its module opens. The card does not start while the tour runs or a dialog is open.
 
