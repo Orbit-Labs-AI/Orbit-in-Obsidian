@@ -22,7 +22,6 @@ import type { Base, ComposerOptions, DraftKey, FieldOptions, Picked, Sent, TextO
 import type { Shared } from "../../../src/ui/rich-field/writer.ts";
 
 class TestEl {
-  dispatchEvent(_: Event): boolean { return true; }
   readonly tagName: string;
   readonly classes = new Set<string>();
   readonly attrs = new Map<string, string>();
@@ -208,9 +207,10 @@ class TestEl {
     const at = list.indexOf(fn);
     if (at >= 0) list.splice(at, 1);
   }
-  click(): void {
-    for (const fn of [...(this.#listeners.get("click") ?? [])]) fn({});
+  dispatchEvent(event: { readonly type: string }): void {
+    for (const fn of [...(this.#listeners.get(event.type) ?? [])]) fn(event);
   }
+  click(): void { this.dispatchEvent({ type: "click" }); }
   closest(): TestEl | null { return null; }
   querySelector(): TestEl | null { return null; }
   querySelectorAll(): TestEl[] { return []; }
