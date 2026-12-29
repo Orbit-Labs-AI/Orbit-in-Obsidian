@@ -262,13 +262,33 @@ export const countWaiting = operation({
 
 export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
 
+export const boardLink = way("link", openBoard, {
+  id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"],
+  readOld(p: Readonly<Record<string, string>>, workspace: "solo" | "team"): Readonly<Record<string, string>> | null {
+    const keys = Object.keys(p)
+    if (keys.some(key => !p[key])) return null
+    if (keys.length === 1) {
+      if (p.task) return { open: "item", item: `task:${p.task}` }
+      if (p.decision || p.choice) return { open: "item", item: `decision:${p.decision ?? p.choice}` }
+      if (p.review) return { note: p.review }
+    }
+    if (keys.some(key => !["member", "panel", "tab"].includes(key)) || p.panel && p.tab) return null
+    const panel = p.panel ?? p.tab ?? "tasks"
+    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", view: JSON.stringify({ filters: { concerns: [p.member] } }) } : { open: "board" }
+    if (panel === "decisions" || panel === "choices") return { open: "decision" }
+    if (panel === "reviews") return { open: "review" }
+    if (["mentions", "posts", "notices", "comments"].includes(panel)) return { open: "inbox" }
+    return null
+  },
+})
+
 export const boardModule = contract({
   id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表和分列。", en: "Tasks as Today, list and columns." },
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks],
   operations: { countWaiting, moveCard, openBoard, updateLook },
   gives: [
-    way("link", openBoard, { id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"] }),
+    boardLink,
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),

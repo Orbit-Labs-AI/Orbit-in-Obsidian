@@ -29,7 +29,7 @@ export const features = [
   {"id":"board.menu","zh":"条目菜单","en":"Menu of a row","what":"What can be done with a task, from a visible sign at its row or card."},
   {"id":"board.narrow","zh":"在窄处","en":"In a narrow place","what":"Below 510 px facts stand below the title, and one column at a time is shown with the others as tabs above it."},
   {"id":"board.nest","zh":"拖成子任务","en":"Drop onto a task to nest it","what":"A task dropped onto another becomes its subtask; dropped beside, it leaves its parent. While levels are off only the menu offers it."},
-  {"id":"board.open","zh":"打开看板","en":"Open the board","what":"A tab in the main area that opens as it was left, the first time with Today.","solo":"changed: his own tasks and those of his agents"},
+  {"id":"board.open","zh":"打开看板","en":"Open the board","what":"Opens the board from a command, the ribbon or a link, including links saved in earlier versions. The tab returns as it was left and starts with Today.","solo":"changed: his own tasks and those of his agents"},
   {"id":"board.order","zh":"手动排序","en":"Order by hand","what":"Dragging between two tasks, or Alt with an arrow key, sets the place of a task in manual order."},
   {"id":"board.progress","zh":"完成进度","en":"Progress","what":"The head of every project says how many of its tasks are done and overdue, also while these are not shown."},
   {"id":"board.search","zh":"在看板中搜索","en":"Search on the board","what":"Rows that carry all the words in title, tag or project, while one types."},

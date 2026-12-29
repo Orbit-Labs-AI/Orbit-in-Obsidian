@@ -1,4 +1,4 @@
-// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|states|offered|lost|team|restart|note|phone] [folder for pictures]
+// The shell in the real Obsidian, in an isolated profile and vault, with a module of the tests: node test/ui/shell/obsidian.app.check.ts [ways|links|states|offered|lost|team|restart|note|phone] [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
@@ -72,6 +72,37 @@ if (scenario === "detail") {
       return (await orbit.me.call(orbit.named("task.get"), { task })).out.fields.status === "in-progress";
     }, task);
     await hand.picture("started");
+  });
+} else if (scenario === "links") {
+  step("a link received while loading and an older address open their views; a broken one opens nothing", async () => {
+    const actions = await hand.run(async () => {
+      const { plugins, vault } = (window as any).app, plugin = plugins.plugins.orbit;
+      await plugins.disablePlugin("orbit");
+      await plugin.close();
+      const base = Object.getPrototypeOf(Object.getPrototypeOf(plugin)), register = base.registerObsidianProtocolHandler;
+      const handlers = new Map<string, (params: Record<string, string>) => Promise<void>>();
+      let first: Promise<void> | undefined;
+      base.registerObsidianProtocolHandler = function(action: string, handler: (params: Record<string, string>) => Promise<void>) {
+        register.call(this, action, handler);
+        if (this.manifest.id === "orbit") {
+          handlers.set(action, handler);
+          if (action === "orbit") first = handler({ action, vault: vault.getName(), open: "sample", filter: "Now" });
+        }
+      };
+      try {
+        await plugins.enablePlugin("orbit");
+        await plugins.plugins.orbit.ready;
+      } finally { base.registerObsidianProtocolHandler = register; }
+      await first;
+      await handlers.get("sample-old")!({ action: "sample-old", filter: "Earlier" });
+      await handlers.get("orbit")!({ action: "orbit", open: "sample", filter: "../outside" });
+      return [...handlers.keys()].sort();
+    });
+    assert.deepEqual(actions, ["orbit", "sample-old"]);
+    await hand.until("the old address opens the list", shows, "List Earlier");
+    await hand.until("one neutral refusal", shows, "This link can't be opened.");
+    assert.deepEqual(await leaves(hand), ["orbit-sample.list:Earlier", "orbit-sample.list:Now"]);
+    await hand.picture("views");
   });
 } else if (scenario === "ways") {
   step("a sign in the ribbon opens a view with its input", async () => {

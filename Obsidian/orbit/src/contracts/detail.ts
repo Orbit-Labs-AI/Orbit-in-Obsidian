@@ -1,4 +1,4 @@
-import { collection, contract, flag, json, key, list, maybe, one, operation, point, shape, signal, text, writes } from "../kernel/index.ts";
+import { collection, contract, flag, json, key, list, maybe, one, operation, point, shape, signal, text, way, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
@@ -225,6 +225,7 @@ export const detailModule = contract({
   collections: [blanks],
   operations: { dropBlank, keepBlank, openItem, openNew },
   signals: [showing],
+  gives: [way("link", openItem, { id: "item.link" })],
   needs: [editorModule],
   points: [items, parts],
   skill: {
