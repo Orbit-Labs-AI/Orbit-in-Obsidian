@@ -220,9 +220,19 @@ export class Gate {
     return { yes: true };
   }
 
+  #ownWrites(home: Home, operation: Operation): boolean {
+    const steps = new Set([operation]);
+    for (const step of steps) {
+      const found = this.#homes.get(step.id);
+      if (found?.home !== home || found.operation !== step || step.does !== "write" || !step.silent ||
+        step.uses?.length || home.living?.doing.get(step.id)?.look || step.writes.some(rule => !home.ownsDevice(rule.in))) return false;
+      for (const used of step.with ?? []) steps.add(used);
+    }
+    return true;
+  }
+
   may({ by, via, run, own, signal }: Pick<Caller, "by" | "via"> & Partial<Caller>, operation: Operation, input?: unknown, changes?: readonly Change[], past?: true): May {
-    if (own && (signal?.aborted || this.#homes.get(operation.id)?.home !== own || operation.does !== "write" || !operation.silent || operation.uses?.length || operation.with?.length ||
-      operation.writes.some(rule => !own.ownsDevice(rule.in)))) return no("not-allowed", "Only this module's silent device writes are allowed.", "仅允许本模块静默写入本机记录。");
+    if (own && (signal?.aborted || !this.#ownWrites(own, operation))) return no("not-allowed", "Every step must be this module's silent device write without a look or service.", "每一步都必须是本模块的本机静默写入，且不能预读或调用服务。");
     if (run?.signal.aborted) return no("over", "the run is over", "本次运行已结束");
     const allowed = this.#available({ by, via }, operation);
     if (!allowed.yes) return allowed;
@@ -582,7 +592,7 @@ export class Gate {
     }
     const living = home.living ?? await home.start(), doing = living.doing.get(operation.id)!;
     stopped();
-    if (caller.run && !doing.look) allow(this.may(caller, operation, input));
+    if (caller.own || caller.run && !doing.look) allow(this.may(caller, operation, input));
     const step = <T>(work: () => T): T => {
       try { return work(); } catch (error) {
         if (error instanceof Refusal) throw error;

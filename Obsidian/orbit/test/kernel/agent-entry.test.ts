@@ -89,6 +89,39 @@ test("an agent can cause a device receipt, not a shared write, a reach or anothe
   assert.equal(own.get(mail.rows, "first"), undefined);
 });
 
+test("a module can compose its silent writes, not a look or a write with a wider scope", { tags: ["ops.check-access"] }, async () => {
+  const rows = kernel.collection({ id: "receipts.local", feature: "receipts.keep", place: "device", key: { id }, fields: { note: id } });
+  const local = (verb: string, ...steps: kernel.Operation[]) => operation({ ...base(verb), id: "receipts." + verb, does: "write", silent: true, agent: "may", input: given, with: steps, writes: [kernel.writes(rows, { create: true })] });
+  const save = local("save"), pair = local("pair", save), inspect = local("inspect"), withLook = local("with-look", inspect);
+  const mixed = local("mixed", save, add), nested = local("nested", mixed);
+  const peek = operation({ ...base("peek"), id: "receipts.peek", does: "read", agent: "may", input: given });
+  const of = contract({ id: "receipts", collections: [rows], operations: { save, pair, inspect, withLook, mixed, nested, peek } });
+  let context!: kernel.Context, looked = false;
+  const module: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
+    context = ctx;
+    return { operations: {
+      save(tx, { id }) { tx.create(rows, { note: id }, { key: id }); },
+      pair(tx, input) { tx.do(save, input); tx.do(save, { id: input.id + "-second" }); },
+      inspect: kernel.looking({ async look() { looked = true; }, do() {} }),
+      withLook() {}, mixed() {}, nested() {},
+      async peek(input) { await ctx.work.run({ from: ctx.own, lane: "now" }, turn => turn.call(inspect, input)); },
+    } };
+  }) }) };
+  const { world, orbit, run, me } = await setup([module]);
+  await world.finish(orbit.part(of.id).start());
+  const { own } = context;
+  assert.equal(await settle(world, run.call(peek, { id: "look" }), 100), "not-allowed");
+  assert.equal(looked, false);
+  for (const op of [inspect, withLook, mixed, nested]) {
+    assert.equal(own.may(op).yes, false, op.id);
+    await assert.rejects(world.finish(own.call(op, { id: "denied" })), { code: "not-allowed" });
+  }
+  assert.equal(own.may(pair).yes, true);
+  const result = await world.finish(own.call(pair, { id: "one" }));
+  assert.equal(result.act, undefined);
+  assert.deepEqual([...me.all(rows)].map(row => row.note).sort(), ["one", "one-second"]);
+});
+
 test("the module's voice cannot pass a private record on through a silent transaction or a job", { tags: ["ops.check-access"] }, async () => {
   const mail = receipts(), { world, orbit, run, me } = await setup([mail.module]);
   await world.finish(orbit.part("mail").start());
