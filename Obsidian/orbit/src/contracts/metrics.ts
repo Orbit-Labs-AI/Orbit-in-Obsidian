@@ -1,6 +1,5 @@
-import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  collection, command, contract, day, flag, give, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, day, flag, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { About, By, Day, Eye, Key, Moment, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { digest } from "../kernel/index.ts";
@@ -118,12 +117,10 @@ const dayFields = {
  * The devices of a person add up. Git, and a device that saw a note arrive, tell of the same writing once more: see `writingOf` in modules/metrics/writing.ts.
  */
 export const days = collection({
-  oldRights: {},
   id: "metrics.days", feature: "metrics.incremental", name: { zh: "每日统计", en: "Counts of a day" },
   key: { count: key("count") }, fields: dayFields,
   quiet: ["day", "from", "since", "estimated", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions", "counts"],
 });
-export const oldCountWriter = oldWriter(days, "metrics.incremental");
 export type DayCount = Rec<typeof days>;
 export type CountKey = Key<"count">;
 /** The same for whoever counts the same: one record for each day, person and device. Git says the same on every computer, so its part of a day has one. `apart` is what stays private. */
@@ -349,8 +346,7 @@ export const toBuild = {
 
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
-  collections: [days], operations: { importTeam: oldCountWriter.team, importSolo: oldCountWriter.solo, listDefinitions }, points: [counted],
-  gives: [give(oldKinds, { id: "metrics.old", feature: "metrics.incremental", data: { feature: "metrics.incremental" } })],
+  operations: { listDefinitions }, points: [counted],
   skill: {
     zh: "引用统计数字之前，用 metrics.list-definitions 看清它算了什么、没有算什么。",
     en: "Before quoting a number of the statistics, read in metrics.list-definitions what it counts and what it leaves out.",
