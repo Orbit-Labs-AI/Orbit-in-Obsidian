@@ -2,7 +2,7 @@ import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
   {"id":"store.account-state","zh":"跨设备个人同步状态","en":"Replicate personal marks across devices","what":"Keep read marks, snoozes, acknowledged reminders, guide progress and open tabs in step across a person's devices using one file per device."},
-  {"id":"store.atomic-staging","zh":"整笔暂存并提交记录","en":"Stage and commit record writes atomically","what":"Validate multi-file record changes, write them to temporary staging paths and commit or roll back as a whole while refusing stale revisions.","level":"advanced"},
+  {"id":"store.atomic-staging","zh":"整笔暂存并提交记录","en":"Stage and commit record writes atomically","what":"Validate multi-file record changes, write them to temporary staging paths and commit or roll back as a whole while refusing stale revisions. Publish acts and packs only after storage confirms the write.","level":"advanced"},
   {"id":"store.busy-retry","zh":"文件繁忙时稍后重读","en":"Retry reading busy store files","what":"Never treat a temporarily locked or unreadable file as empty; retry reading after 2 seconds, 10 seconds and then every minute.","level":"advanced"},
   {"id":"store.capacity-limits","zh":"日志容量预警与限额","en":"Warn on log capacity limits","what":"Enforce per-record and active log capacity limits with early warnings while still allowing people to close decisions and resolve threads.","level":"advanced"},
   {"id":"store.catalog","zh":"存储记录集目录","en":"Store collection catalog","what":"Expose a generated catalog of every record collection, its location, owner and retention rules through an operation.","level":"advanced"},

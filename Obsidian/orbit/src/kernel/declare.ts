@@ -109,7 +109,7 @@ export interface Event<C extends AnyCollection = AnyCollection> {
 export const event = <C extends AnyCollection>(spec: Omit<Event<C>, "kind">): Event<C> => ({ ...spec, kind: "event" });
 export type Happened<C = any> = Changed<C> & Pick<Act, "by" | "at" | "device" | "n"> & {
   readonly act: Act; readonly record: KeyOf<C>; readonly operation: string; readonly via: string;
-  readonly here: boolean; readonly undoes?: ActId; readonly key: string;
+  readonly here: boolean; readonly private: boolean; readonly undoes?: ActId; readonly key: string;
   was(path: string): Promise<unknown>;
   asOf(): Promise<Rec<C> | undefined>;
   now(): Rec<C> | undefined;

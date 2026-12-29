@@ -100,7 +100,7 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-list[data-dots] .orbit-list-name:not(:last-child)::before {
+  .orbit-list[data-dots] .orbit-list-name[data-dots]:not(:last-child)::before {
     content: "";
     position: absolute;
     inset-inline: calc(var(--orbit-from) + var(--orbit-sign)) 0;
@@ -114,7 +114,7 @@
     position: relative;
   }
 
-  .orbit-list[data-dots] .orbit-list-words {
+  .orbit-list[data-dots] .orbit-list-name[data-dots] > .orbit-list-words {
     padding-inline-end: 0.5em;
     background: var(--orbit-bed);
     box-decoration-break: clone;
