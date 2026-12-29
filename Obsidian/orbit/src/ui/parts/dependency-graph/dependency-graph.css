@@ -84,12 +84,6 @@
     color: var(--orbit-crit);
   }
 
-  .orbit-dependency-graph-ended {
-    padding-block-end: 0.25em;
-    color: var(--orbit-soft);
-    font-size: 0.875em;
-  }
-
   .orbit-dependency-graph-guard {
     position: absolute;
     inline-size: 1em;
@@ -301,6 +295,10 @@
 
   .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-day {
     margin: 0.25em 0 0 0.5em;
+  }
+
+  .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-says {
+    font-size: 1em;
   }
 
   .orbit-dependency-graph-rows {

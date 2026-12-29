@@ -17,6 +17,7 @@ export default implement(notifyModule, context => {
   const system = context.has(banners) ? context.use(banners) : undefined;
   const ui = context.has(screens) ? context.use(screens) : undefined;
   const open = new Set<Key>(), track = messages(context);
+  const began = context.now(), old = (one: Matter) => !one.from || Date.parse(one.from) <= began;
   let sources: readonly Item<{}, WaitingSource>[] = [], entries: readonly Listed[] = [], missing = new Set<string>();
   let identity: IdentityReads | undefined, daily: Matter | undefined;
   let ready = false, blocked: string | undefined;
@@ -66,7 +67,7 @@ export default implement(notifyModule, context => {
     };
     for (const entry of entries) {
       const one = waitingMatter(context, entry, identity);
-      if (one) consider(one, entry.read || !known.has(entry.source), entry);
+      if (one) consider(one, entry.read || !known.has(entry.source) && old(one), entry);
     }
     if (daily) consider(daily, front);
     if (ready) for (const item of sources) if (!missing.has(item.id)) known.add(item.id);
@@ -80,7 +81,7 @@ export default implement(notifyModule, context => {
         if ((recent.get(receipt.group) ?? "") < receipt.at) recent.set(receipt.group, receipt.at);
       }
     }
-    for (const one of activity.matters) consider(one, !known.has(one.source) || !!one.item && inInbox.has(digest(one.item)));
+    for (const one of activity.matters) consider(one, !known.has(one.source) && old(one) || !!one.item && inInbox.has(digest(one.item)));
     const rest = restUntil(context.setting(quietHours), new Date(now));
     const plan = pace(fresh, key => recent.get(key), new Date(now).toISOString(), {
       minutes, rest: rest ?? (resting && Date.parse(resting) <= now ? resting : null),

@@ -74,6 +74,14 @@ jobs:
         with:
           node-version: '26'
           package-manager-cache: false
+      - name: Install CJK fonts
+        run: |
+          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+          if ! sudo DEBIAN_FRONTEND=noninteractive apt-get install \
+            -y --no-install-recommends fonts-wqy-zenhei; then
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
+          fc-cache -f
       - name: Run package test group
         env:
           CI_TEST_GROUP: ${{ matrix.group }}

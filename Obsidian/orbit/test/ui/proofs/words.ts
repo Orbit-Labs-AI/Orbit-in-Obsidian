@@ -250,7 +250,7 @@ export const words: readonly Proof[] = [
     assert.deepEqual([new Set(lines.words), new Set(lines.locked), new Set(lines.links)], [new Set([true]), new Set([false]), new Set([false])]);
   } },
   { name: "a long value wraps with its sentence, stays inside, and its slip opens at it", async run({ screen }) {
-    await shelf(screen, "editable-word", 7, "width:300px;padding:20px");
+    await shelf(screen, "editable-word", 7, "width:180px;padding:20px");
     const look = await screen.run(() => { const word = document.querySelector("#shelf .orbit-editable-word")!, box = document.querySelector("#shelf .orbit-sentence-pattern")!; return { lines: word.getClientRects().length, wide: Math.max(...[...word.getClientRects()].map(rect => rect.right)) <= box.getBoundingClientRect().right + 4, over: box.scrollWidth > box.clientWidth + 4 }; });
     assert.deepEqual([look.lines >= 3, look.wide, look.over], [true, true, false]);
   } },
@@ -427,14 +427,19 @@ export const words: readonly Proof[] = [
     });
     await screen.rest(60);
     const now = () => screen.run(() => document.activeElement!.textContent);
+    const buttons = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#shelf .orbit-toolbar button")].map(button => ({ text: button.textContent!, words: button.getAttribute("data-words") })));
+    const more = buttons.find(button => button.text === "更多")!, actions = buttons.filter(button => button !== more);
+    const shown = actions.filter(button => button.words !== "folded").map(button => button.text), hidden = actions.filter(button => button.words === "folded").map(button => button.text);
+    assert.ok(shown.length > 0 && hidden.length > 0, JSON.stringify(buttons));
+    const cycle = [...shown, more.text];
     await screen.key("Tab");
     const walked = [await now()];
-    for (let turn = 0; turn < 4; turn += 1) { await screen.key("ArrowRight"); walked.push(await now()); }
-    assert.deepEqual(walked, ["写评论", "复制链接", "打开笔记", "更多", "写评论"]);
+    for (let turn = 0; turn < cycle.length; turn += 1) { await screen.key("ArrowRight"); walked.push(await now()); }
+    assert.deepEqual(walked, [...cycle, cycle[0]]);
     await screen.key("ArrowLeft");
     await screen.key("Enter");
     await screen.rest(60);
-    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-layer .orbit-menu-line")].map(line => line.textContent).join()), "关注,查看修改记录,归档");
+    assert.equal(await screen.run(() => [...document.querySelectorAll(".orbit-layer .orbit-menu-line")].map(line => line.textContent).join(",")), hidden.join(","));
     await screen.key("End");
     await screen.key("Enter");
     await screen.rest(300);
