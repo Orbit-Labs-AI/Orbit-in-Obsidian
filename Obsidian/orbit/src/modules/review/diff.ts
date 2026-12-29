@@ -7,7 +7,7 @@ export interface ReviewDiffProps {
 }
 
 const defaultNames = {
-  before: ["通过时的版本", "Approved version"] as Words,
+  before: ["上次审阅的版本", "Version you reviewed"] as Words,
   after: ["当前版本", "Current version"] as Words,
 };
 
