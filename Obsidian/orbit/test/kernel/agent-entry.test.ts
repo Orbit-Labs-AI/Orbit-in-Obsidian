@@ -423,6 +423,44 @@ test("bounds allow a composed operation but access checks every nested input and
   assert.deepEqual([title(orbit, left), title(orbit, right)], ["blocked", "allowed"]);
 });
 
+test("a note names the entry, not its internal calls, and only that press gets the person's rights", { tags: ["ops.check-access"] }, async () => {
+  const button = operation({ ...base("press"), id: "button.press", does: "reach", agent: "may", inNotes: true, input: given, says: () => "press" });
+  const change = operation({ ...base("change"), id: "button.change", does: "write", agent: "may", input: given, writes: [], with: [rename], says: () => "change" });
+  const of = contract({ id: "button", operations: { button, change }, reads: [notes] });
+  const later: string[] = [];
+  let blocked = true, act: string | undefined;
+  const follow = (who: string, caller: kernel.Speaker) => { later.push([who, caller.via, caller.may(accept).yes].join(":")); };
+  const press = drive(of, context => ({ operations: {
+    button: { async run(input: { id: string }, turn: kernel.Speaker) {
+      assert.equal(turn.may(trash).yes, true);
+      assert.equal(turn.may(accept).yes, true);
+      await turn.call(trash, {});
+      act = (await turn.call(change, input)).act;
+      context.work.after(1, "later", timer => follow("timer", timer), turn);
+      context.live(notes, {}, (_, _d, caller) => follow("watch", caller));
+    } },
+    change(tx: kernel.Tx, { id }: { id: string }) { tx.do(rename, { id, title: "changed" }); },
+  } }));
+  const guard = drive(contract({ id: "access", guards: true }), () => ({ guard: {
+    sees: () => true,
+    may: (asked: kernel.Asked) => blocked && asked.operation === rename && asked.changes?.length
+      ? { yes: false, code: "forbidden", says: words("no change") } : allow(),
+  } }));
+  const { world, orbit, make } = await start([press, guard]);
+  const note = orbit.as({ person: "ada" }, "note"), input = { id: await make() };
+  const click = () => world.finish(note.call(button, input, { press: orbit.press() }));
+  assert.equal(note.may(change).yes, false);
+  await assert.rejects(click(), { code: "forbidden" });
+  assert.equal(title(orbit, input.id), "first");
+  blocked = false;
+  await click();
+  assert.equal(title(orbit, input.id), "changed");
+  assert.equal((await world.finish(orbit.store.log.find(act!)))?.via, "note");
+  await world.run(world.now + 100);
+  assert.deepEqual(later.sort(), ["timer:automatic:false", "watch:automatic:false"]);
+  assert.equal(note.may(change).yes, false);
+});
+
 test("a signal emitted from a read keeps the run after an await and cannot turn into a person's automatic action", { tags: ["ops.check-access"] }, async () => {
   const ping = kernel.signal<string>("relay.ping");
   const read = operation({ ...base("read"), id: "relay.read", does: "read", agent: "may", input: given });
