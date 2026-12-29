@@ -149,6 +149,14 @@ export const dependencyGraph: readonly Proof[] = [
     const narrow = () => screen.run(root => [document.querySelector(`${root}[data-narrow]`) !== null, document.querySelector("[data-map]") === null, document.querySelector(`${root}-heading`) !== null], root);
     await open(screen, 519);
     assert.deepEqual(await narrow(), [true, true, true]);
+    assert.ok(await screen.run(root => {
+      const name = document.querySelector<HTMLElement>(`${root}-goal-title`)!;
+      const day = document.querySelector<HTMLElement>(`${root}-day`)!;
+      name.style.maxInlineSize = "5em";
+      return name.title === name.textContent && name.scrollHeight > name.clientHeight
+        && name.clientHeight <= 2 * parseFloat(getComputedStyle(name).lineHeight) + 1
+        && day.getBoundingClientRect().top < name.getBoundingClientRect().top + parseFloat(getComputedStyle(name).lineHeight);
+    }, root), "a long goal retains its full name and leaves the day on the first line");
     await press(screen, leads("ended"));
     assert.ok(await screen.run(root => { const says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(); return says.height > 100 && says.height <= innerHeight * 0.401 && says.bottom <= innerHeight + 1; }, root), "the explanation stands at the lower edge there as well");
     await open(screen, 600);

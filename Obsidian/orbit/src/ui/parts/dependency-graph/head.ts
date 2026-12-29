@@ -61,7 +61,7 @@ export const Head = component({
     return now ? sentence(["{all}，{long}。现在能做{can}。", "{all}, {long}. {can} can be done now."], { all, long, can }) : sentence(["{all}，{long}。现在还没有能做的。", "{all}, {long}. Nothing can be done now."], { all, long });
   };
   return ({ goal, name, label, back, others, wrong, faults, told }) => {
-    const says = [name, goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
+    const says = [createElement("span", { ...at("goal-title"), title: name }, name), goal.due !== null && [createElement("span", { ...at("gap"), key: "gap" }, " "), createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: goal.due, as: "due" }))]];
     return createElement("header", at("head"),
       back !== undefined && createElement("div", at("back"), leads(here, "back", asWritten(back), doing.back, { before: WORDS.back })),
       createElement("h3", { ...at("heading"), id: label }, others ? createElement("span", { ...at("change"), role: "button", tabIndex: 0, ...title.popup(), onClick: title.press, onKeyDown: byKeys(title.press) }, says, createElement(Icon, { name: "chevron-down" })) : says),
