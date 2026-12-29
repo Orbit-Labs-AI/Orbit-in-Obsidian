@@ -10,6 +10,7 @@ import type {
   SettingsPartItem,
   SettingsStay,
 } from "../../contracts/config.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { SettingField, unsavedWords } from "./field.ts";
 import {
   Checkbox,
@@ -341,12 +342,13 @@ export const SettingRowView = component({
         });
       }
       if (isText) {
-        const who = foreignExplain?.wrote?.by;
+        const wrote = foreignExplain?.wrote;
+        const who = wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
         return h(SettingField, {
           setting,
           stored,
           keep,
-          ...(who ? { changedBy: [who.name ?? who.id, who.name ?? who.id] } : {}),
+          ...(who ? { changedBy: [who, who] } : {}),
           onSave: next => commit(next, false, true),
           ...(resettable ? {} : { onDefault: () => {} }),
           onOpen: open => { typing.value = open; },

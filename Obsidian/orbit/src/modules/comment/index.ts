@@ -6,6 +6,7 @@ import {
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { Place } from "../../contracts/detail.ts";
+import type { NoteMarksCode } from "../../contracts/editor.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { countedComments } from "./counted.ts";
@@ -36,6 +37,7 @@ export interface CommentOptions {
   readonly identity?: CommentIdentity;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
+  readonly marks?: NoteMarksCode;
   readonly nameOf?: NameOfTarget;
 }
 
@@ -306,6 +308,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
     gives: {
       "comment.counted": countedComments,
+      "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
       "comment.window": draw,
