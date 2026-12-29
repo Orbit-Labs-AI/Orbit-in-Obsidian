@@ -18,7 +18,7 @@ const select = (words: string) => hand.run(words => {
   const { editor } = (window as any).app.workspace.getLeavesOfType("markdown")[0].view, at = editor.getValue().indexOf(words);
   editor.setSelection(editor.offsetToPos(at), editor.offsetToPos(at + words.length));
 }, words);
-const pressed = (label: string, words: string) => hand.reach(label, (view, words) => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.getClientRects().length && [one.innerText.trim(), one.getAttribute("aria-label")].includes(words as string)), VIEW, words);
+const pressed = (label: string, words: string) => hand.reach(label, (view, words) => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].includes(words as string)), VIEW, words);
 const back = async () => { await pressed("the way back", "All threads"); await shows("the list", "Is 40 right?"); };
 /** What the comparison marks in the words of then and in those of now, as far as a person sees it. */
 const marked = (side: "before" | "after") => hand.run((view, side) => [...document.querySelectorAll<HTMLElement>(view + " .orbit-diff-line[data-side='" + side + "'] .orbit-diff-mark")].filter(one => {
