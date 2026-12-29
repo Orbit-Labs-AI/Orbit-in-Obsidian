@@ -112,6 +112,7 @@ export function *personalSteps(text: string, path = projectFiles.personal): Gene
 export const readTeamProjects = uninterrupted(teamSteps);
 export const readPersonalProjects = uninterrupted(personalSteps);
 export const settleProjects = uninterrupted(projectSteps);
+export const mentionedId = (name: string) => uuidOf("project\0" + fold(name));
 
 export function *projectSteps(files: readonly OldProjects[], texts: Iterable<string>): Generator<void, TakenProjects> {
   const remarks: Remark[] = files.flatMap(one => one.remarks), questions: Question[] = [], taken: { readonly key: ProjectKey; readonly old: OldProject; readonly names: readonly string[] }[] = [];
@@ -164,7 +165,9 @@ export function *projectSteps(files: readonly OldProjects[], texts: Iterable<str
   }
   for (const [word, spellings] of [...fresh].sort(([a], [b]) => compare(a, b))) {
     yield;
-    const id = make(`project\0${word}`), key: ProjectKey = `project:${id}`, [name, ...names] = [...new Set(spellings.map(oneLine))];
+    const preferred = mentionedId(word);
+    const id = reserved.has(preferred) || used.has(preferred) ? make(`project\0${word}`) : preferred;
+    const key: ProjectKey = `project:${id}`, [name, ...names] = [...new Set(spellings.map(oneLine))];
     used.add(id);
     add(folded, word, key);
     taken.push({ key, old: { id, name: name!, from: sources.texts, place: "", connection: none }, names });

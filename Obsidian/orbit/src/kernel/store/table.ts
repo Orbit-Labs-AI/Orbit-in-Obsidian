@@ -45,7 +45,7 @@ export class Table {
     this.of = of;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -84,8 +84,9 @@ export class Table {
       const { by, ...unknown } = stamp;
       return unknown;
     }
+    const bound = made ? row.snapshots?.findLast(s => s.origin.bound)?.origin.bound : origin.bound;
     const { from, place, edition } = origin, { by, at } = (made ? origin.made : origin) ?? {};
-    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(edition && { edition }), ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
+    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(bound && { bound }), ...(edition && { edition }), ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
       ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) };
   }
   #track(stamp: Stamp): void {
@@ -147,7 +148,7 @@ export class Table {
       const heads = (row.heads.get(path) ?? []).filter(h => !removed.includes(this.name(h.stamp.act)) && this.name(h.stamp.act) !== this.name(stamp.act));
       const about = change.for && Object.hasOwn(change.for, path) ? change.for[path] : undefined;
       const keep = type?.apart && typeof value === "string", valid = this.accepts(path, value);
-      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && path !== GONE && { unverified: true }), ...(!valid && { unreadable: true }) });
+      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && path !== GONE && !this.of.oldStates?.includes(first(path)) && { unverified: true }), ...(!valid && { unreadable: true }) });
       row.heads.set(path, heads);
       if (snapshot) {
         snapshot.values[path] = heads.at(-1)!;

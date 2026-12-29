@@ -281,6 +281,20 @@ test("an old source may know the original date and only the last author, neither
   }
 });
 
+test("only a declared ordinary state can arrive already in effect, with its actual writer and date", { tags: ["transfer.import-records"] }, async () => {
+  const d = await open(820), of = collection({ id: "thread.threads", feature: "thread.write", key: { key: key("note") },
+    fields: { words: text(80), resolved: maybe(flag()), approved: maybe(flag()) },
+    countsFor: { resolved: ["words"], approved: ["words"] }, oldRights: { approved: [] }, oldStates: ["resolved"],
+  });
+  const old = { from: "older", place: "Comments", by: { person: "maya" }, at: "2026-09-02T00:00:00Z" };
+  await decide(d, tx => tx.takeOver(of, id, { ...old, values: { words: "One", resolved: true, approved: true } }), of);
+  const row = d.store.lookUp.get(of, id)!;
+  assert.deepEqual([row.resolved, row.approved], [true, null]);
+  const stamp = d.store.lookUp.wrote(of, id, "resolved")!;
+  assert.deepEqual([stamp.by, stamp.at], [old.by, old.at]);
+  assert.throws(() => collection({ ...of, oldStates: ["approved"] }), /oldStates/);
+});
+
 test("a second old snapshot is still not a verified judgement", { tags: ["transfer.import-records"] }, async () => {
   const d = await open(821), source = { from: "older", place: "Articles" };
   const first = await decide(d, tx => tx.takeOver(article, id, { ...source, values: { title: "Print", stage: "draft" } }));

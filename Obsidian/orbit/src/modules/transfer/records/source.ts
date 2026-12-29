@@ -26,7 +26,7 @@ function *events(path: string, text: string, pack: boolean, note: Note) {
   }
 }
 
-export async function sources(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
+async function scan(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
   const paths = new Set<string>(), files: Entry[] = [], seen = new Map<string, { entry: OldFile; words: string }>();
   for await (const path of host.paths()) {
     await pause();
@@ -77,9 +77,18 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
   for (const { entry } of seen.values()) { await pause(); await add(entry, true); }
   seen.clear();
   const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
-  let project: OldSource["project"] = () => null;
-  const source = (kind?: OldKind): OldSource => ({
-    edition, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path), private: path => privatePaths.has(path) || host.private(path),
+  const checked = new Set<string>();
+  const source = (kind?: OldKind, project: OldSource["project"] = () => null): OldSource => ({
+    edition, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
+    private(path) {
+      if (host.private(path)) return true;
+      if (!checked.has(path) && /\.md$/i.test(path)) {
+        checked.add(path);
+        const moved = host.moved(path, "");
+        if (moved && host.private(moved)) privatePaths.add(path);
+      }
+      return privatePaths.has(path);
+    },
     project, person: login => host.person(login),
     file(path, at) {
       const key = JSON.stringify([path, at]);
@@ -109,17 +118,35 @@ export async function sources(host: RecordHost, edition: OldSource["edition"], k
       }
     },
   });
+  return source;
+}
+
+export async function sources(host: RecordHost, edition: OldSource["edition"] | "mixed", kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>) {
   const projects = kinds.filter(kind => kind.projects);
   if (projects.length > 1) throw new Error("More than one old project lookup");
-  const ready = new Map<OldKind, OldKind["read"]>();
-  if (projects.length) {
-    const texts = new Set<string>();
+  const texts = new Set<string>();
+  const stores: { store: OldSource["edition"]; source: Awaited<ReturnType<typeof scan>>; ready: Map<OldKind, OldKind["read"]> }[] = [];
+  const notes = edition === "mixed" ? new Map<string, string>() : undefined;
+  for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition]) {
+    const source = await scan(host, store, kinds, note, pause, notes);
+    const ready = new Map<OldKind, OldKind["read"]>();
     for (const kind of kinds) if (kind.prepare) ready.set(kind, await kind.prepare(source(kind), text => texts.add(text)));
-    project = await projects[0]!.projects!(source(), texts);
+    stores.push({ store, source, ready });
   }
-  return (kind: OldKind) => {
-    const read = ready.get(kind) ?? kind.read;
-    ready.delete(kind);
-    return { input: source(kind), read };
+  notes?.clear();
+  const combined: OldSource = {
+    ...stores[0]!.source(),
+    async *files(accepts) {
+      for (const { source } of stores) yield* source().files(accepts);
+    },
   };
+  const project = await projects[0]?.projects?.(combined, texts);
+  return stores.map(({ store, source, ready }, index) => ({
+    store, kinds: index ? kinds.filter(kind => !kind.projects) : kinds,
+    source(kind: OldKind) {
+      const read = ready.get(kind) ?? kind.read;
+      ready.delete(kind);
+      return { input: source(kind, project), read };
+    },
+  }));
 }
