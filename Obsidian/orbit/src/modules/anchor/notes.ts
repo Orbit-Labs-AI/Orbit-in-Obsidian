@@ -82,6 +82,8 @@ export interface AnchorNoteManager {
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
   versionOfRaw(rawText: string): Version;
   followedStepOf(anchor: AnchorKey): EngineStep | null;
+  isCurrent(file: FileKey, version: Version): boolean;
+  isSaved(file: FileKey): boolean;
   effectiveSeenStep(row: PassageRow, seenRow: SeenRow | undefined): EngineStep | null;
   passagesOf(file: FileKey): readonly PassageRow[];
   resolvePassage(
@@ -456,17 +458,24 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     const canon = canonical(file, eye);
     const info = register ? register.about(canon, eye ?? context) : ({ is: "unknown", key: canon } as const);
     if (info.is !== "here") { if (!eye) clearDeletedFile(canon); return { is: info.is }; }
-    const vault = vaultFiles(), live = liveSnapshots.get(canon);
-    if (!vault) return live ? { is: "here", snapshot: live.snapshot } : { is: "unknown" };
+    const vault = vaultFiles();
+    if (!vault) {
+      const snapshot = liveSnapshots.get(canon)?.snapshot;
+      return snapshot ? { is: "here", snapshot } : { is: "unknown" };
+    }
     const stillHere = () => {
       const now = register?.about(canon, eye ?? context);
       return now?.is === "here" && now.path === info.path && now.private === info.private;
     };
     let raw: string;
     try { raw = await vault.read(info.path); }
-    catch { return live && stillHere() ? { is: "here", snapshot: live.snapshot } : { is: "unknown" }; }
+    catch {
+      const snapshot = liveSnapshots.get(canon)?.snapshot;
+      return snapshot && stillHere() ? { is: "here", snapshot } : { is: "unknown" };
+    }
     if (!stillHere()) return { is: "unknown" };
 
+    const live = liveSnapshots.get(canon);
     const diskText = normalizeText(raw), prevDiskText = lastDiskText.get(canon);
     if (live) {
       if (diskText === live.snapshot.text) {
@@ -600,6 +609,8 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     see,
     versionOfRaw: rawText => versionOf(parse(normalizeText(rawText))),
     followedStepOf,
+    isCurrent: (file, version) => currentSnapshots.get(canonical(file))?.version === version,
+    isSaved: file => !liveSnapshots.has(canonical(file)),
     effectiveSeenStep,
     passagesOf,
     resolvePassage: (snapshot, row, seenRow) => {
