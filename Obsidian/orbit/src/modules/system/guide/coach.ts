@@ -1,11 +1,12 @@
 import { moduleSeenKey, type GuideSurface, type ModuleTourDef, type ModuleTourStep } from "../../../contracts/system-guide.ts";
 import type { Name } from "../../../kernel/index.ts";
-import { ActionRow, Button, fill, h, Life, mount, state, type Ground, type Mounted, type State, type Words } from "../../../ui/index.ts";
+import { ActionRow, Button, fill, h, Icon, Life, popover, sentence, toast, UnfoldingAction, type Ground, type Words } from "../../../ui/index.ts";
 import { moduleTours } from "./module-tours.ts";
 
-const NARROW_PX = 640, MARGIN_PX = 8, GAP_PX = 12, ARROW_PX = 10;
-const HELD_SELECTOR = ".orbit-layer:not([data-leaving]) .orbit-setting-sheet, .orbit-dialog:not([data-leaving]) .orbit-setting-sheet, [role='dialog']:not([data-leaving]), .modal-container, .orbit-layer:not([data-leaving]), .menu, .suggestion-container, .prompt";
 const SHEET_SELECTOR = ".orbit-layer:not([data-leaving]) .orbit-setting-sheet, .orbit-dialog:not([data-leaving]) .orbit-setting-sheet";
+const STANDING_SELECTOR = ".orbit-layer[data-kind='menu']:not([data-leaving]), .orbit-layer[data-kind='popover']:not([data-leaving]), .menu, .suggestion-container, .prompt";
+const WRITING_SELECTOR = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"], .cm-content';
+
 export interface CoachDeps {
   readonly ground: Ground;
   readonly workspace: () => "solo" | "team";
@@ -17,47 +18,33 @@ export interface CoachDeps {
   readonly suppressed?: () => boolean;
   readonly tours?: readonly ModuleTourDef[];
 }
+
 const words = {
-  step: ["步骤 {at} / {of}", "Step {at} of {of}"],
-  button: ["按钮：{name}", "Button: {name}"],
+  at: ["{at} / {of}", "{at} / {of}"],
+  pressLine: ["{sign}{press}", "{sign}{press}"],
+  skipGuide: ["跳过引导", "Skip this guide"],
+  guide: ["指南", "Guide"],
   back: ["上一步", "Back"],
   next: ["下一步", "Next"],
   done: ["完成", "Done"],
-  skip: ["跳过", "Skip"],
-  off: ["不再自动提示", "Turn off auto-guides"],
-  guide: ["查看指南", "Open guide"],
   actions: ["引导操作", "Guide actions"],
+  skipped: ["已跳过。进入其他模块时仍会提示。", "Skipped. Guides still appear when you enter other modules."],
+  dontAsk: ["不再提示", "Don't show again"],
 } satisfies Record<string, Words>;
 
-type Side = "top" | "bottom" | "left" | "right";
+const pair = ({ zh, en }: Name): Words => [zh, en];
+
 type Place = { readonly kind: GuideSurface["kind"]; readonly id: string };
-interface Parts {
-  readonly card: HTMLElement;
-  readonly badge: HTMLElement;
-  readonly counter: HTMLElement;
-  readonly dots: HTMLElement;
-  readonly title: HTMLElement;
-  readonly hint: HTMLElement;
-  readonly intro: HTMLElement;
-  readonly body: HTMLElement;
-  readonly actions: HTMLElement;
-  readonly arrow: HTMLElement;
-}
-interface ActionsView { readonly back: boolean; readonly last: boolean; readonly guide: boolean }
+type CardHandle = ReturnType<ReturnType<typeof popover>>;
 interface Active {
   readonly def: ModuleTourDef;
   readonly surface: Place | null;
   readonly steps: readonly ModuleTourStep[];
   readonly life: Life;
-  readonly card: HTMLElement;
-  readonly view: State<ActionsView>;
-  readonly mounted: Mounted;
-  readonly parts: Parts;
-  readonly win: Window;
+  card: CardHandle;
   target: HTMLElement | null;
   stepLife: Life | null;
   at: number;
-  side: Side;
 }
 
 export class ModuleCoach {
@@ -89,14 +76,14 @@ export class ModuleCoach {
     if (this.#pending?.place.kind === change.kind && this.#pending.place.id === change.id) return;
     if (this.#active) this.stop();
     const defs = this.#tours.filter(def => this.#here(def, change));
-    if (!defs.length || !this.#deps.autoOn() || this.#suppressed(change.kind)) return;
+    if (!defs.length || !this.#deps.autoOn() || this.#blocked(change.kind)) return;
     const def = defs.find(one => !this.#deps.seen().has(moduleSeenKey(one.module)));
     if (!def) return;
     const place: Place = { kind: change.kind, id: change.id };
     const turn = ++this.#turn;
     this.#pending = { def, place };
     const attempt = (left: number) => {
-      if (turn !== this.#turn || this.#active || !this.#deps.autoOn() || this.#suppressed(change.kind)) {
+      if (turn !== this.#turn || this.#active || !this.#deps.autoOn() || this.#blocked(change.kind)) {
         if (turn === this.#turn) this.#pending = null;
         return;
       }
@@ -130,39 +117,20 @@ export class ModuleCoach {
   start(module: string, surface: Place | null = null): boolean {
     const def = this.#tours.find(one => one.module === module);
     if (!def) return false;
-    const solo = this.#deps.workspace() !== "team";
-    const steps = def.steps.filter(one => !(one.teamOnly && solo));
-    const first = this.#findStep(steps, 0, 1, surface);
-    if (first < 0) return false;
+    const steps = this.#availableSteps(def, surface);
+    if (!steps.length) return false;
     this.stop();
-    const win = this.#deps.ground.win.peek();
-    const parts = this.#makeParts(win.document, def.module);
-    const view = state<ActionsView>({ back: false, last: false, guide: false });
-    const mounted = mount(this.#deps.ground.host, parts.actions, () => this.#drawActions(view.value));
     const life = this.#life.child();
-    const active: Active = { def, surface, steps, life, card: parts.card, view, mounted, parts, win, target: null, stepLife: null, at: first, side: steps[first]!.side ?? "bottom" };
-    const host = surface?.kind === "settings" ? (win.document.querySelector(".modal.mod-settings") ?? win.document.body) : win.document.body;
-    host.appendChild(parts.card);
-    const cardSizes = life.sizes(() => { this.#place(active); });
-    cardSizes.add(parts.card);
-    life.on(win, "resize", () => { this.#place(active); });
-    life.on(win, "scroll", () => { this.#place(active); }, { capture: true });
-    if (win.visualViewport) {
-      life.on(win.visualViewport as EventTarget, "resize", () => { this.#place(active); });
-      life.on(win.visualViewport as EventTarget, "scroll", () => { this.#place(active); });
-    }
-    life.on(win, "keydown", event => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || this.#held()) return;
-      event.preventDefault();
-      this.#dismiss(active);
-    }, { capture: true });
+    const active: Active = { def, surface, steps, life, card: null, target: null, stepLife: null, at: 0 };
     life.own(() => {
       this.#detachTarget(active);
-      mounted.end();
-      parts.card.remove();
+      active.stepLife?.end();
+      active.stepLife = null;
+      active.card?.close("done");
+      active.card = null;
     });
     this.#active = active;
-    this.#show(active, first);
+    this.#show(active, 0);
     return this.#active === active;
   }
 
@@ -180,45 +148,21 @@ export class ModuleCoach {
     this.#life.end();
   }
 
-  #drawActions(view: ActionsView) {
-    return h(ActionRow, { label: words.actions },
-      view.back && h(Button, { key: "back", label: words.back, onPress: () => { this.back(); } }),
-      h(Button, { key: "next", label: view.last ? words.done : words.next, tone: "main", onPress: () => { if (view.last) this.finish(); else this.next(); } }),
-      h(Button, { key: "skip", label: words.skip, onPress: () => { this.skip(); } }),
-      view.guide && h(Button, { key: "guide", label: words.guide, icon: "book-open", onPress: () => { this.openGuide(); } }),
-      h(Button, { key: "off", label: words.off, onPress: () => { this.turnOff(); } }));
-  }
-
-  #language(): "zh" | "en" { return this.#deps.ground.host.language.value; }
+  #phone(): boolean { return this.#deps.ground.host.hands.peek().form === "phone"; }
+  #language(): "zh" | "en" { return this.#deps.ground.host.language.peek(); }
   #text(name: Name): string { return this.#language() === "zh" ? name.zh : name.en; }
-  #phrase(template: Words, values: Readonly<Record<string, string | number>>): string {
-    const [zh, en] = fill(template, values);
-    return this.#language() === "zh" ? zh : en;
+
+  #availableSteps(def: ModuleTourDef, surface: Place | null): readonly ModuleTourStep[] {
+    const solo = this.#deps.workspace() !== "team", phone = this.#phone();
+    return def.steps.filter(step => {
+      if (step.teamOnly && solo) return false;
+      if (step.desktopOnly && phone) return false;
+      return this.#targetOf(step, surface) !== null;
+    });
   }
 
-  #makeParts(doc: Document, module: string): Parts {
-    const make = (tag: string, className: string) => { const el = doc.createElement(tag); el.className = className; return el; };
-    const card = make("section", "orbit orbit-root orbit-coach-card");
-    card.setAttribute("role", "region");
-    card.setAttribute("aria-live", "polite");
-    card.dataset.side = "bottom";
-    card.dataset.docked = "false";
-    const inner = make("div", "orbit-coach-inner");
-    const head = make("header", "orbit-coach-head"), badge = make("span", "orbit-coach-badge"), counter = make("span", "orbit-coach-step"), dots = make("span", "orbit-coach-dots");
-    dots.setAttribute("aria-hidden", "true");
-    head.append(badge, counter, dots);
-    const title = make("h3", "orbit-coach-title");
-    title.id = `orbit-coach-title-${module}`;
-    card.setAttribute("aria-labelledby", title.id);
-    const hint = make("span", "orbit-coach-hint"), intro = make("p", "orbit-coach-intro"), body = make("p", "orbit-coach-text"), actions = make("div", "orbit-coach-actions"), arrow = make("span", "orbit-coach-arrow");
-    arrow.setAttribute("aria-hidden", "true");
-    inner.append(head, title, hint, intro, body, actions);
-    card.append(inner, arrow);
-    return { card, badge, counter, dots, title, hint, intro, body, actions, arrow };
-  }
-
-  #findStep(steps: readonly ModuleTourStep[], from: number, step: 1 | -1, surface: Place | null): number {
-    for (let at = from; at >= 0 && at < steps.length; at += step) if (this.#targetOf(steps[at]!, surface)) return at;
+  #findStep(steps: readonly ModuleTourStep[], from: number, delta: 1 | -1, surface: Place | null): number {
+    for (let at = from; at >= 0 && at < steps.length; at += delta) if (this.#targetOf(steps[at]!, surface)) return at;
     return -1;
   }
 
@@ -235,18 +179,12 @@ export class ModuleCoach {
 
   #norm(text: string | null | undefined): string { return (text ?? "").replace(/\s+/g, " ").trim(); }
 
-  #hasLabelPart(element: HTMLElement, step: ModuleTourStep): boolean {
-    if (!step.labelSelector) return true;
-    try { return element.querySelector(step.labelSelector) !== null; } catch { return false; }
-  }
-
-  #says(element: HTMLElement, step: ModuleTourStep): boolean {
-    if (!step.label) return true;
-    const want = this.#norm(this.#text(step.label));
+  #says(element: HTMLElement, label: Name, labelSelector?: string): boolean {
+    const want = this.#norm(this.#text(label));
     const has = (node: Element) => this.#norm(node.textContent) === want || this.#norm(node.getAttribute("data-words")) === want;
-    if (!step.labelSelector) return has(element);
+    if (!labelSelector) return has(element);
     let parts: Element[];
-    try { parts = [...element.querySelectorAll(step.labelSelector)]; } catch { return false; }
+    try { parts = [...element.querySelectorAll(labelSelector)]; } catch { return false; }
     return parts.some(has);
   }
 
@@ -269,25 +207,27 @@ export class ModuleCoach {
   }
 
   #targetIn(root: ParentNode, step: ModuleTourStep): HTMLElement | null {
-    for (const selector of step.selectors) {
+    const usePhone = this.#phone() && step.phone !== undefined;
+    const selectors = usePhone ? step.phone!.selectors : step.selectors;
+    const label = usePhone ? step.phone!.label : step.label;
+    const labelSelector = usePhone ? step.phone!.labelSelector : step.labelSelector;
+    for (const selector of selectors) {
       let found: HTMLElement[];
       try { found = [...root.querySelectorAll<HTMLElement>(selector)]; } catch { continue; }
-      const shown = found.filter(one => !one.closest(".orbit-coach-card") && this.#shown(one));
+      const shown = found.filter(one => !one.closest(".orbit-layer[data-kind='popover']") && this.#shown(one));
       if (!shown.length) continue;
-      const chosen = step.label
-        ? shown.some(one => this.#hasLabelPart(one, step))
-          ? shown.find(one => this.#says(one, step))
-          : shown[0]
-        : shown[0];
-      if (chosen) return chosen;
+      if (label) {
+        const matched = shown.find(one => this.#says(one, label, labelSelector));
+        if (matched) return matched;
+        continue;
+      }
+      return shown[0]!;
     }
-    if (!step.fallbackAnchor) return null;
-    let fallback: HTMLElement[];
-    try { fallback = [...root.querySelectorAll<HTMLElement>(step.fallbackAnchor)]; } catch { return null; }
-    return fallback.find(one => !one.closest(".orbit-coach-card") && this.#shown(one)) ?? null;
+    return null;
   }
 
   #targetOf(step: ModuleTourStep, surface: Place | null): HTMLElement | null {
+    if (step.desktopOnly && this.#phone()) return null;
     const doc = this.#deps.ground.win.peek().document;
     const { root, strict } = this.#scopeOf(doc, surface);
     const inScope = this.#targetIn(root, step);
@@ -297,7 +237,7 @@ export class ModuleCoach {
 
   #shown(el: HTMLElement): boolean {
     if (!el.isConnected || el.hidden) return false;
-    if (typeof el.checkVisibility === "function") return el.checkVisibility();
+    if (typeof el.checkVisibility === "function") return el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true });
     const rects = typeof el.getClientRects === "function" ? el.getClientRects() : null;
     return rects ? rects.length > 0 : true;
   }
@@ -306,13 +246,16 @@ export class ModuleCoach {
     this.#detachTarget(active);
     active.stepLife?.end();
     active.target = target;
-    target.classList.add("orbit-coach-target");
+    target.classList.add("orbit-guide-pointed");
     active.stepLife = active.life.child();
     active.stepLife.on(target, "click", () => {
       active.stepLife?.frame(() => { if (this.#active === active && active.at === index) this.#advance(active); });
     }, { capture: true });
-    const sizes = active.stepLife.sizes(() => { this.#place(active); });
-    sizes.add(target);
+  }
+
+  #detachTarget(active: Active): void {
+    active.target?.classList.remove("orbit-guide-pointed");
+    active.target = null;
   }
 
   #show(active: Active, index: number): void {
@@ -326,109 +269,59 @@ export class ModuleCoach {
       return;
     }
     active.at = index;
-    active.side = step.side ?? "bottom";
-    this.#attachTarget(active, target, index);
-    const parts = active.parts, solo = this.#deps.workspace() !== "team", next = this.#findStep(active.steps, index + 1, 1, active.surface);
-    parts.badge.textContent = this.#text(solo && active.def.soloBadge ? active.def.soloBadge : active.def.badge);
-    parts.counter.textContent = this.#phrase(words.step, { at: index + 1, of: active.steps.length });
-    parts.dots.replaceChildren(...active.steps.map((_, dot) => {
-      const mark = parts.card.ownerDocument.createElement("i");
-      mark.className = "orbit-coach-dot";
-      if (dot === index) mark.dataset.on = "current";
-      else if (dot < index) mark.dataset.on = "past";
-      return mark;
-    }));
-    parts.title.textContent = this.#text(solo && step.soloTitle ? step.soloTitle : step.title);
-    parts.hint.textContent = this.#phrase(words.button, { name: this.#text(solo && step.soloButtonHint ? step.soloButtonHint : step.buttonHint) });
-    parts.intro.textContent = this.#text(step.featureIntro);
-    parts.body.textContent = this.#text(solo && step.soloBody ? step.soloBody : step.body);
-    parts.card.dataset.side = active.side;
-    active.view.value = { back: index > 0, last: next < 0, guide: Boolean(step.guidePage ?? active.def.guidePage) };
-    this.#place(active);
-    active.life.frame(() => { if (this.#active === active && active.at === index) this.#place(active); });
-  }
-
-  #detachTarget(active: Active): void {
-    active.target?.classList.remove("orbit-coach-target");
-    active.target = null;
-  }
-
-  #place(active: Active): void {
-    if (this.#active !== active) return;
-    const { win, card, parts } = active;
-    let target = active.target;
-    if (target && (!target.isConnected || !this.#shown(target))) {
-      const fresh = this.#targetOf(active.steps[active.at]!, active.surface);
-      if (fresh) {
-        this.#attachTarget(active, fresh, active.at);
-        target = fresh;
-      } else {
-        this.#detachTarget(active);
-        active.stepLife?.end();
-        active.stepLife = null;
-        target = null;
-      }
-    }
-    const vp = win.visualViewport;
-    const vpLeft = vp ? vp.offsetLeft : 0, vpTop = vp ? vp.offsetTop : 0;
-    const vpRight = Math.min(win.innerWidth, vp ? vp.offsetLeft + vp.width : win.innerWidth);
-    const vpBottom = Math.min(win.innerHeight, vp ? vp.offsetTop + vp.height : win.innerHeight);
-    const vw = Math.max(0, vpRight - vpLeft), vh = Math.max(0, vpBottom - vpTop);
-    const rightInset = Math.max(0, win.innerWidth - vpRight);
-    const bottomInset = Math.max(0, win.innerHeight - vpBottom);
-    if (!target || vw < NARROW_PX) {
-      card.dataset.docked = "true";
-      card.dataset.side = "bottom";
-      card.style.left = `${Math.round(vpLeft + MARGIN_PX)}px`;
-      card.style.right = `${Math.round(rightInset + MARGIN_PX)}px`;
-      card.style.bottom = `${Math.round(bottomInset + MARGIN_PX)}px`;
-      card.style.top = "auto";
-      parts.arrow.hidden = true;
-      return;
-    }
-    card.dataset.docked = "false";
-    const tr = target.getBoundingClientRect(), cr = card.getBoundingClientRect();
-    const minX = vpLeft + MARGIN_PX, maxX = Math.max(minX, vpLeft + vw - cr.width - MARGIN_PX);
-    const minY = vpTop + MARGIN_PX, maxY = Math.max(minY, vpTop + vh - cr.height - MARGIN_PX);
-    const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
-    const fits = (side: Side) => side === "bottom" ? tr.bottom + GAP_PX + cr.height <= vpTop + vh - MARGIN_PX
-      : side === "top" ? tr.top - GAP_PX - cr.height >= vpTop + MARGIN_PX
-        : side === "right" ? tr.right + GAP_PX + cr.width <= vpLeft + vw - MARGIN_PX
-          : tr.left - GAP_PX - cr.width >= vpLeft + MARGIN_PX;
-    const fallbackOrder: readonly Side[] = active.side === "top" ? ["top", "bottom", "right", "left"]
-      : active.side === "left" ? ["left", "right", "bottom", "top"]
-        : active.side === "right" ? ["right", "left", "bottom", "top"] : ["bottom", "top", "right", "left"];
-    const side = fits(active.side) ? active.side : fallbackOrder.find(fits);
-    if (!side) {
-      card.dataset.side = "bottom";
-      parts.arrow.hidden = true;
-      card.style.left = `${Math.round(maxX)}px`;
-      card.style.top = `${Math.round(maxY)}px`;
-      card.style.right = "auto";
-      card.style.bottom = "auto";
-      return;
-    }
-    card.dataset.side = side;
-    parts.arrow.hidden = false;
-    const rawX = side === "bottom" || side === "top"
-      ? tr.left + tr.width / 2 - cr.width / 2
-      : side === "right" ? tr.right + GAP_PX : tr.left - GAP_PX - cr.width;
-    const rawY = side === "left" || side === "right"
-      ? tr.top + tr.height / 2 - cr.height / 2
-      : side === "bottom" ? tr.bottom + GAP_PX : tr.top - GAP_PX - cr.height;
-    const x = clamp(rawX, minX, maxX);
-    const y = clamp(rawY, minY, maxY);
-    card.style.left = `${Math.round(x)}px`;
-    card.style.top = `${Math.round(y)}px`;
-    card.style.right = "auto";
-    card.style.bottom = "auto";
-    if (side === "bottom" || side === "top") {
-      parts.arrow.style.left = `${Math.round(clamp(tr.left + tr.width / 2 - x - ARROW_PX / 2, 12, Math.max(12, cr.width - 12 - ARROW_PX)))}px`;
-      parts.arrow.style.top = "";
-    } else {
-      parts.arrow.style.top = `${Math.round(clamp(tr.top + tr.height / 2 - y - ARROW_PX / 2, 12, Math.max(12, cr.height - 12 - ARROW_PX)))}px`;
-      parts.arrow.style.left = "";
-    }
+    const solo = this.#deps.workspace() !== "team";
+    const usePhone = this.#phone() && step.phone !== undefined;
+    const title = pair(solo && step.soloTitle ? step.soloTitle : step.title);
+    const what = pair(solo && step.soloWhat ? step.soloWhat : step.what);
+    const press = pair(usePhone
+      ? solo && step.phone!.soloPress ? step.phone!.soloPress : step.phone!.press
+      : solo && step.soloPress ? step.soloPress : step.press);
+    const icon = usePhone && step.phone!.icon ? step.phone!.icon : step.icon;
+    const hasBack = this.#findStep(active.steps, index - 1, -1, active.surface) >= 0;
+    const isLast = this.#findStep(active.steps, index + 1, 1, active.surface) < 0;
+    const hasGuide = Boolean(step.guidePage ?? active.def.guidePage);
+    const aside = fill(words.at, { at: index + 1, of: active.steps.length });
+    const turn = ++this.#turn;
+    const stands = () => this.#turn === turn && this.#active === active;
+    const before = active.card;
+    active.card = popover({
+      title,
+      aside: () => aside,
+      close: words.skipGuide,
+      stays: true,
+      quiet: true,
+      side: step.side ?? "below",
+      align: "start",
+      draw: () => [
+        sentence(what, {}),
+        sentence(words.pressLine, { sign: h(Icon, { name: icon }), press }),
+        h(ActionRow, {
+          label: words.actions,
+          end: [
+            hasBack && h(UnfoldingAction, { key: "back", icon: "arrow-left", label: words.back, toward: "start", onPress: () => { this.back(); } }),
+            h(Button, { key: "next", label: isLast ? words.done : words.next, tone: "main", onPress: () => { if (isLast) this.finish(); else this.next(); } }),
+          ],
+        },
+        hasGuide && h(UnfoldingAction, { key: "guide", icon: "book-open", label: words.guide, toward: "end", onPress: () => { this.openGuide(); } })),
+      ],
+      onClose: reason => {
+        if (!stands()) return;
+        if (reason === "anchor") {
+          active.life.frame(() => {
+            if (!stands()) return;
+            const fresh = this.#targetOf(step, active.surface);
+            if (fresh) this.#show(active, index);
+            else this.#advance(active);
+          });
+        } else if (reason === "closed" || reason === "escape" || reason === "back") {
+          this.#dismiss(active);
+        } else if (reason === "owner" || reason === "window") {
+          this.stop();
+        }
+      },
+    })({ at: target, ground: this.#deps.ground, life: active.life });
+    before?.close("replaced");
+    if (stands()) this.#attachTarget(active, target, index);
   }
 
   #advance(active: Active): void {
@@ -445,23 +338,32 @@ export class ModuleCoach {
 
   #dismiss(active: Active): void {
     if (this.#active !== active) return;
+    const notify = this.#deps.autoOn();
     this.#deps.markSeen(active.def.module);
     this.stop();
+    if (notify) {
+      toast(this.#deps.ground, {
+        key: "system.module-guide-skipped",
+        text: words.skipped,
+        action: { label: words.dontAsk, onPress: () => { this.#deps.turnOff(); } },
+      });
+    }
   }
 
-  #held(): boolean {
-    if (this.#deps.suppressed?.()) return true;
-    const doc = this.#deps.ground.win.peek().document;
-    return Boolean(doc.querySelector(HELD_SELECTOR));
-  }
-
-  #suppressed(kind: GuideSurface["kind"]): boolean {
+  #blocked(kind: GuideSurface["kind"]): boolean {
     if (this.#deps.suppressed?.()) return true;
     const doc = this.#deps.ground.win.peek().document;
     if (doc.querySelector(SHEET_SELECTOR)) return true;
+    if ([...doc.querySelectorAll<HTMLElement>(STANDING_SELECTOR)].some(one => this.#shown(one))) return true;
+    if ([...doc.querySelectorAll<HTMLElement>(".orbit-toast-card:not([data-waits]) .orbit-toast-actions .orbit-button")].some(one => this.#shown(one))) return true;
+    const focused = doc.activeElement as HTMLElement | null;
+    if (focused && focused.matches?.(WRITING_SELECTOR)) {
+      const emptySettingsFind = kind === "settings" && focused.matches(".orbit-setting-find input") && (focused as HTMLInputElement).value === "";
+      if (!emptySettingsFind) return true;
+    }
     if (kind === "dialog") return false;
-    if (kind === "settings") return Boolean(doc.querySelector("[role='dialog']:not([data-leaving])"));
-    return Boolean(doc.querySelector("[role='dialog']:not([data-leaving]), .modal-container"));
+    if (kind === "settings") return Boolean(doc.querySelector(".orbit-layer[data-kind='dialog']:not([data-leaving]), .orbit-dialog:not([data-leaving])"));
+    return Boolean(doc.querySelector("[role='dialog']:not([data-leaving]), .orbit-dialog:not([data-leaving]), .modal-container"));
   }
 
   next(): void { const active = this.#active; if (active) this.#advance(active); }

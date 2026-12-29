@@ -49,6 +49,7 @@ export { LoadingState } from "./parts/loading-state/loading-state.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { FootLine } from "./parts/foot-line/foot-line.ts";
 export { Heatmap, type HeatAxis, type HeatCell, type HeatDay, type HeatInstead, type HeatPicked, type HeatSelected } from "./parts/heatmap/heatmap.ts";
+export { Icon } from "./icon.ts";
 export { IconRow, type IconChoice } from "./parts/icon-row/icon-row.ts";
 export { InteractiveBlock, type BlockFooterAction, type BlockHeaderAction, type BlockKind, type BlockState } from "./parts/interactive-block/interactive-block.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";

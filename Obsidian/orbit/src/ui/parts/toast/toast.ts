@@ -3,7 +3,7 @@ import { createElement, createRef } from "preact";
 import { component, state, type Ground } from "../../component.ts";
 import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, isCovered, openLayer, watchRoom, type Layer } from "../../layers.ts";
+import { claimKeys, isCovered, openLayer, watchLayers, watchRoom, type Layer } from "../../layers.ts";
 import type { End, Life, Win } from "../../life.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -65,6 +65,7 @@ export const Toast = component({
   if (corner) {
     const win = ground.win.peek();
     watchRoom(win, life, soon);
+    watchLayers(ground, life, soon);
     for (const type of ["scroll", "transitionend", "animationend"]) life.on(win as EventTarget, type, soon, { capture: true, passive: true });
   }
   const within = (target: EventTarget | null) => stack.current?.contains(target as Node | null) ?? false;
