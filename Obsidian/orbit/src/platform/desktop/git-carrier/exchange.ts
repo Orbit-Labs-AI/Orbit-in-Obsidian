@@ -313,8 +313,8 @@ export class Exchange {
     if (here === there) return "settled";
     const pick = this.#picks.get(path);
     if (pick?.version === this.#version(path)) return pick.action === "send" ? "out" : "in";
-    if (this.#aside.has(path) || here === base || here === null && there !== base) return "in";
-    return there === base || there === null ? "out" : "clash";
+    if (this.#aside.has(path) || here === base) return "in";
+    return there === base ? "out" : "clash";
   }
 
   #list(way: "in" | "out" | "clash") {

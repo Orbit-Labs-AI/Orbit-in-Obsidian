@@ -98,6 +98,9 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
             if (await turn?.land(path, bytes)) return { path, bytes, records: [] };
           }
           clashes.push({ path, ...words });
+        } else if (base) {
+          const bytes = ours.bytes ?? theirs.bytes;
+          if (bytes && await turn?.land(path, bytes)) return { path, bytes, records: [] };
         }
         return { path, hold: "clash" as const };
       }))),
