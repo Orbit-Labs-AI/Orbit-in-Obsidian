@@ -11,7 +11,7 @@ const zh = tongue === "zh", phone = form === "phone", look = phone ? "dark" : "l
 const [width, height] = phone ? [390, 780] : form === "tablet" ? [820, 1180] : [1024, 800];
 const size = width + "x" + height;
 const name = [tongue, look, size].join("-"), W = (cn: string, en: string) => zh ? cn : en, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
-const session = await openOrbitApp({ name: "walk-" + name, deadlineMs: 110000, guide: true, seedFiles: { ".obsidian/appearance.json": JSON.stringify({ showRibbon: false, theme: look === "dark" ? "obsidian" : "moonstone" }), "Harbour.md": "# Harbour fees\n\nThe **fee** for small boats is 40 crowns a night.\n\n| Boat | Fee |\n| --- | --- |\n| Small | 40 |\n\n- [ ] Ask about winter\n" } });
+const session = await openOrbitApp({ name: "walk-" + name, deadlineMs: 110000, seedFiles: { ".obsidian/appearance.json": JSON.stringify({ showRibbon: false, theme: look === "dark" ? "obsidian" : "moonstone" }), "Harbour.md": "# Harbour fees\n\nThe **fee** for small boats is 40 crowns a night.\n\n| Boat | Fee |\n| --- | --- |\n| Small | 40 |\n\n- [ ] Ask about winter\n" } });
 const { hand, ok, finish } = observe(session);
 const cdp = () => session.host.cdp!;
 const until = async <A extends unknown[]>(test: (...all: A) => unknown, ...all: A) => {

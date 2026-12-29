@@ -17,7 +17,7 @@ const NOTE = TYPED.join("\n"), FIRST = "整理秋季观鸟记录并核对环志�
 const TEXT = "**重点核对** of *forty* rings", COMMENT = "这条**评论** asks @harbour-master", COMMENT_SHOWN = "这条评论 asks @harbour-master", REPLY = "收到，*二次确认*", REPLY_SHOWN = "收到，二次确认";
 const UNSENT = "未发送的回复 half a reply", MORE = " and more", CSS = "h1 { color: teal }", UNDO_TASK = "Done just before the export, with a title so long that its notice is as high as the buttons below";
 
-const session = await openOrbitApp({ name: "person", deadlineMs: 280_000, guide: true });
+const session = await openOrbitApp({ name: "person", deadlineMs: 280_000 });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && shots + "/", 20_000);
 const call = (name: string, input: unknown): Promise<any> => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out; }, name, input);
 const command = (id: string) => hand.run(id => { if (!(window as any).app.commands.executeCommandById(id)) throw new Error("no command " + id); }, id);
