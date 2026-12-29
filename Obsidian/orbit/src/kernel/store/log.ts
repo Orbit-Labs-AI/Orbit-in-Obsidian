@@ -1,4 +1,5 @@
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
+import type { PendingEraseDeviceInfo, RedactResult } from "./erase.ts";
 import { anonymous, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
@@ -67,13 +68,17 @@ export class Log {
   readonly unread = new Map<string, string>();
   get reported() { return [...this.unread].filter(([, reason]) => !reason.startsWith(HIDDEN)); }
   readonly #joined = new Set<string>();
+  readonly #rewritten = new Set<string>();
+  readonly pendingRemovals = new Set<string>();
   readonly changed = new Set<string>();
   copied = false;
   origins = new Seen();
   readonly #markers = new Set<string>();
   readonly captured = new Set<string>();
 
-  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined) {
+  readonly #view: (act: Act, mine: boolean) => Act | undefined;
+  constructor(host: Host, device: string, stop: AbortSignal, nudge: () => void, owner: string | undefined, view: (act: Act, mine: boolean) => Act | undefined) {
+    this.#view = view;
     this.#host = host;
     this.#device = device;
     this.#stop = stop;
@@ -296,7 +301,10 @@ export class Log {
     for (const name of [...this.files.keys()]) {
       const content = await this.#read(name);
       if (typeof content === "string") { this.unread.set(name, content); failed?.(); }
-      else { if (!content.warning) this.unread.delete(name); yield content.acts; }
+      else {
+        if (!content.warning) this.unread.delete(name);
+        yield content.acts.flatMap(act => this.#view(act, this.#writer(name) === this.personal) ?? []);
+      }
     }
   }
 
@@ -308,7 +316,10 @@ export class Log {
       if (found.size === ids.size) break;
       if (![...ids].some(id => !found.has(id) && file.holds.has(id))) continue;
       const content = await this.#read(name);
-      if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) found.set(act.act, act);
+      if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) {
+        const seen = this.#view(act, this.#writer(name) === this.personal);
+        if (seen) found.set(act.act, seen);
+      }
     }
     return found;
   }
@@ -354,7 +365,235 @@ export class Log {
     return here.length && this.#host.carrier ? { is: "on-its-way", says: { en: "Awaiting confirmation", zh: "等待确认" } } : { is: "only-here", says: { en: "No delivery confirmed", zh: "尚未确认送达" } };
   }
 
-  #own(writer: Writer): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`${writer.folder}/${this.#device}/`) && !this.unread.has(name) && !this.#local.has(name)); }
+  #own(writer: Writer): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`${writer.folder}/${this.#device}/`) && !this.unread.has(name) && !this.#local.has(name) && !this.pendingRemovals.has(name)); }
+  #ownAll(writer: Writer): [string, File][] { return [...this.files].filter(([name]) => name.startsWith(`${writer.folder}/${this.#device}/`) && !this.unread.has(name)); }
+
+  otherDevices(): boolean {
+    for (const name of this.files.keys()) {
+      const device = NAME.exec(name)?.[1];
+      if (device && device !== this.#device) return true;
+    }
+    return false;
+  }
+
+  #replacementName(oldName: string, hash20: string): string | undefined {
+    const match = NAME.exec(oldName);
+    if (!match) return;
+    const prefix = oldName.slice(0, oldName.length - (match[5]!.length + ".jsonl".length));
+    return `${prefix}${hash20}.jsonl`;
+  }
+
+  async #findReplacement(
+    oldName: string,
+    preferredName: string,
+    preferredText: string,
+    sourceActs: readonly Act[],
+    isLocal: boolean,
+    redactAct: (act: Act) => Act,
+  ): Promise<string | undefined> {
+    const targetDisk = isLocal ? this.#host.local : this.#host.disk;
+    const direct = await targetDisk.read(preferredName);
+    if (direct !== undefined) {
+      const decoded = await this.decode(preferredName, direct, true);
+      if (!decoded.warning && decoded.text === preferredText) {
+        if (isLocal) this.#local.add(preferredName);
+        this.#keep(preferredName, decoded);
+        return preferredName;
+      }
+    }
+    const wanted = new Set(sourceActs.map(act => act.act));
+    for (const [name, file] of this.#ownAll(this.personal)) {
+      if (name === oldName || this.#local.has(name) !== isLocal) continue;
+      if (!sourceActs.every(act => file.holds.has(act.act))) continue;
+      const content = await this.#read(name);
+      if (typeof content === "string" || content.warning || content.acts.length !== wanted.size) continue;
+      if (content.acts.every(act => wanted.has(act.act) && redactAct(act) === act)) return name;
+    }
+    return undefined;
+  }
+
+  async redactOwn(redactAct: (act: Act) => Act, signal?: AbortSignal): Promise<RedactResult> {
+    for (const pending of [...this.pendingRemovals]) if (!this.files.has(pending)) this.pendingRemovals.delete(pending);
+    if (this.copied) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: this.pendingRemovals.size };
+    let rewrittenFiles = 0, removedFiles = 0;
+    for (const [oldName] of this.#ownAll(this.personal)) {
+      if (signal?.aborted || this.#stop.aborted) break;
+      const content = await this.#read(oldName);
+      if (typeof content === "string" || content.warning) { this.#keep(oldName, content); continue; }
+      if (!content.acts.length || !content.acts.every(act => this.owns(act))) continue;
+      const lines = content.text.split("\n");
+      const parsed = lines.map(readLine);
+      const outGroups: string[] = [];
+      const newOriginSums: string[] = [];
+      let start = 0, fileChanged = false, invalid = false;
+      for (let i = 0; i < parsed.length; i++) {
+        const seal = parsed[i];
+        if (typeof seal !== "object" || !("seal" in seal)) continue;
+        const begin = i - seal.of;
+        if (begin !== start) { invalid = true; break; }
+        const rawBody = lines.slice(begin, i).join("\n") + "\n";
+        if (await this.#hash(rawBody) !== seal.sum) { invalid = true; break; }
+        const groupActs: Act[] = [];
+        for (let j = begin; j < i; j++) {
+          const entry = parsed[j];
+          if (typeof entry !== "object" || !("act" in entry)) { invalid = true; break; }
+          groupActs.push(entry);
+        }
+        if (invalid) break;
+        let groupChanged = false;
+        const nextActs = groupActs.map(act => {
+          const next = redactAct(act);
+          if (next !== act) groupChanged = true;
+          return next;
+        });
+        if (!groupChanged) {
+          outGroups.push(lines.slice(begin, i + 1).join("\n") + "\n");
+        } else {
+          fileChanged = true;
+          const rawLines: string[] = [];
+          for (const next of nextActs) {
+            const line = JSON.stringify(next) + "\n";
+            if (typeof readLine(line) === "string") { invalid = true; break; }
+            rawLines.push(line);
+          }
+          if (invalid) break;
+          const body = rawLines.join("");
+          const sum = await this.#hash(body);
+          const { keys } = this.#host;
+          const nextSeal: Seal = {
+            seal: keys?.id ?? "",
+            of: nextActs.length,
+            sum,
+            ...(keys && { sig: await keys.sign(PURPOSE + body) }),
+          };
+          outGroups.push(body + JSON.stringify(nextSeal) + "\n");
+          newOriginSums.push(sum);
+        }
+        start = i + 1;
+      }
+      if (invalid || !fileChanged || start !== lines.length - Number(content.text.endsWith("\n"))) {
+        if (!fileChanged) this.pendingRemovals.delete(oldName);
+        continue;
+      }
+      const newText = outGroups.join("");
+      const newHash = await this.#hash(newText);
+      const newName = this.#replacementName(oldName, newHash);
+      if (!newName || newName === oldName) continue;
+      const isLocal = this.#local.has(oldName);
+      const targetDisk = isLocal ? this.#host.local : this.#host.disk;
+      let replacement = await this.#findReplacement(oldName, newName, newText, content.acts, isLocal, redactAct);
+      if (!replacement) {
+        if (signal?.aborted || this.#stop.aborted) break;
+        const writtenMarkers: string[] = [];
+        const prevStaging = this.personal.staging;
+        this.personal.staging = newName;
+        try {
+          for (const sum of newOriginSums) {
+            if (!this.#markers.has(sum) && !this.captured.has(sum)) {
+              await writeWhole(this.#host.local, ORIGIN + sum, this.#device);
+              writtenMarkers.push(sum);
+            }
+          }
+          if (signal?.aborted || this.#stop.aborted) {
+            for (const sum of writtenMarkers) await this.#host.local.remove(ORIGIN + sum);
+            break;
+          }
+          await writeWhole(targetDisk, newName, newText);
+        } catch (error) {
+          await discard(targetDisk, newName);
+          for (const sum of writtenMarkers) await this.#host.local.remove(ORIGIN + sum);
+          throw error;
+        } finally {
+          this.personal.staging = prevStaging;
+        }
+        const readBack = await targetDisk.read(newName);
+        const verified = readBack !== undefined ? await this.decode(newName, readBack, true) : undefined;
+        if (!verified || verified.warning || verified.text !== newText) {
+          await discard(targetDisk, newName);
+          for (const sum of writtenMarkers) await this.#host.local.remove(ORIGIN + sum);
+          throw new Refusal("failed", "redacted log file verification failed");
+        }
+        if (isLocal) this.#local.add(newName);
+        this.#keep(newName, verified);
+        this.#rewritten.add(newName);
+        for (const sum of writtenMarkers) this.captured.add(sum);
+        rewrittenFiles++;
+        replacement = newName;
+        if (!isLocal && this.#carried(this.personal)) void Promise.resolve().then(this.#nudge);
+      }
+      const carrier = this.#host.carrier;
+      const carried = !isLocal && this.#carried(this.personal) && !!carrier && carrier.kind !== "none";
+      const replacementFile = this.files.get(replacement);
+      const canRemove = !!replacementFile && (
+        carried
+          ? this.#arrived(replacement, replacementFile)
+          : targetDisk.keeps !== "app" || !this.#rewritten.has(replacement)
+      );
+      if (canRemove) {
+        await targetDisk.remove(oldName);
+        this.files.delete(oldName);
+        this.#local.delete(oldName);
+        this.pendingRemovals.delete(oldName);
+        this.changed.add(oldName);
+        removedFiles++;
+      } else {
+        this.pendingRemovals.add(oldName);
+      }
+    }
+    return { rewrittenFiles, removedFiles, pendingRemovals: this.pendingRemovals.size };
+  }
+
+  async eraseStatus(
+    needsRedact: (act: Act) => boolean,
+    eraseAtOf: (act: Act) => string,
+  ): Promise<{ readonly pendingOwnRemovals: number; readonly pendingDevices: readonly PendingEraseDeviceInfo[]; readonly restoredBackupFiles: number }> {
+    let pendingOwnRemovals = 0;
+    let restoredBackupFiles = 0;
+    const peerClean = new Map<string, Set<ActId>>();
+    const peerDirty = new Map<string, { readonly dirtyActs: ActId[]; readonly since: string }[]>();
+    for (const name of this.files.keys()) {
+      if (!name.startsWith("private/log/")) continue;
+      const device = NAME.exec(name)?.[1];
+      if (!device) continue;
+      const content = await this.#read(name);
+      if (typeof content === "string" || content.warning) continue;
+      const dirty = content.acts.filter(needsRedact);
+      if (device === this.#device) {
+        if (dirty.length) pendingOwnRemovals++;
+        continue;
+      }
+      if (!dirty.length) {
+        const clean = peerClean.get(device) ?? new Set<ActId>();
+        for (const act of content.acts) clean.add(act.act);
+        peerClean.set(device, clean);
+      } else {
+        let since = "";
+        for (const act of dirty) {
+          const at = eraseAtOf(act);
+          if (!since || at < since) since = at;
+        }
+        const list = peerDirty.get(device) ?? [];
+        list.push({ dirtyActs: dirty.map(a => a.act), since });
+        peerDirty.set(device, list);
+      }
+    }
+    const pendingDevices: PendingEraseDeviceInfo[] = [];
+    for (const [device, entries] of peerDirty) {
+      const clean = peerClean.get(device);
+      let files = 0, since = "";
+      for (const entry of entries) {
+        if (clean && entry.dirtyActs.every(id => clean.has(id))) {
+          restoredBackupFiles++;
+        } else {
+          files++;
+          if (!since || entry.since < since) since = entry.since;
+        }
+      }
+      if (files > 0) pendingDevices.push({ device, scope: "private", files, since });
+    }
+    pendingDevices.sort((a, b) => a.device < b.device ? -1 : a.device > b.device ? 1 : 0);
+    return { pendingOwnRemovals, pendingDevices, restoredBackupFiles };
+  }
 
   async tidy(): Promise<void> {
     for (const writer of [this.shared, this.personal]) await this.#tidy(writer);
