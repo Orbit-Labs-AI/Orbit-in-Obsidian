@@ -67,8 +67,6 @@ export function commentDraftPlace(env: CommentDraftPlaceEnv): DraftPlaceCode {
         if (resolvedScope === "unknown") return null;
         return { title: noteTitle(row.path), scope: resolvedScope, writable: true };
       }
-      const raw = context.nameOf(on);
-      if (raw && raw !== on) return { title: raw, scope: scope ?? "shared", writable: true };
       return null;
     }
     if (on.startsWith("task:")) {

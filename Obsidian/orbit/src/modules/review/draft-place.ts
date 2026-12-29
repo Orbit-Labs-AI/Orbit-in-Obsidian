@@ -93,7 +93,8 @@ export function reviewDraftPlace(
       try {
         const { out } = await run.call(checkReview, { review: parsed.item });
         if (!out.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return false;
-        if (out.fileState !== "here" || !out.path || pagePrivacy(context.workspace, out.path) !== "shared") return false;
+        const reg = register();
+        if (out.fileState !== "here" || !out.path || (reg ? notePrivacy(out.path, context, reg) : pagePrivacy(context.workspace, out.path)) !== "shared") return false;
         const looker = {
           me: context.me,
           solo: context.workspace.kind === "solo",

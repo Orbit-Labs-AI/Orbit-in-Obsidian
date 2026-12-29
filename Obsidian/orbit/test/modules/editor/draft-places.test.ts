@@ -397,6 +397,18 @@ test("review draft place names and opens active review step via review.open and 
 
   const foreignKey: DraftKey = ["review", "bob", "Harbour", review, "send-back"];
   assert.equal(await h.world.finish(Promise.resolve(place.open(foreignKey))), false);
+
+  const privateReview = (await h.call(submitReview, { path: "Private/Secret.md", note: "Private check" })).out.review as ReviewKey;
+  const privateReviewKey: DraftKey = ["review", h.me.me, "Harbour", privateReview, "send-back"];
+  const privateReviewName = place.name?.(privateReviewKey);
+  assert.ok(!privateReviewName || (typeof privateReviewName === "object" && !privateReviewName.en.includes("Secret") && !privateReviewName.zh.includes("Secret")));
+  assert.equal(await h.world.finish(Promise.resolve(place.open(privateReviewKey))), false);
+
+  const detailPlace = await h.placeOf("detail");
+  const privateDetailKey: DraftKey = ["detail", h.me.me, "Harbour", privateReview, "step:send-back"];
+  const privateDetailName = detailPlace.name?.(privateDetailKey);
+  assert.ok(!privateDetailName || (typeof privateDetailName === "object" && !privateDetailName.en.includes("Secret") && !privateDetailName.zh.includes("Secret")));
+  assert.equal(await h.world.finish(Promise.resolve(detailPlace.open(privateDetailKey))), false);
 });
 
 test("commentWindow.openNew forwards selection so passage drafts open directly in draftPage", { tags: ["editor.find-drafts"] }, async () => {

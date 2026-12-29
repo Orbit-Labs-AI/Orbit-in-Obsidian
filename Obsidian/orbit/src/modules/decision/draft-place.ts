@@ -32,8 +32,9 @@ export function decisionDraftPlace(context: Context): DraftPlaceCode {
       const parsed = parse(parts);
       if (!parsed) return undefined;
       const found = find(parsed.prefix);
-      if (!found) return { zh: "决策", en: "Decision" };
-      const title = found.row.question;
+      if (!found || found.row.$.open.some(one => one.is === "unreadable" || one.is === "incomplete")) return { zh: "决策", en: "Decision" };
+      const title = found.row.question.trim();
+      if (!title) return { zh: "决策", en: "Decision" };
       if (parsed.kind === "own") return { zh: `投票 · ${title}`, en: `Vote in ${title}` };
       return { zh: `理由 · ${title}`, en: `Reason in ${title}` };
     },
