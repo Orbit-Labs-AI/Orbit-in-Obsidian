@@ -1,4 +1,5 @@
 import { diagramFitWidth, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramHost, type DiagramSettings } from "../../contracts/diagram.ts";
+import { surroundingsChanged } from "../../contracts/services.ts";
 import { files, implement, Refusal, type Context } from "../../kernel/index.ts";
 import { createDiagramChecker } from "../../shared/diagram/check.ts";
 
@@ -10,6 +11,7 @@ const readSettings = (eye: { setting<T>(of: { readonly normal: T }): T }): Diagr
 });
 
 export default implement(diagramModule, context => {
+  context.hear(surroundingsChanged, () => { optionalHost(context)?.followLanguage(); });
   const fallback = createDiagramChecker({
     readNote: async path => {
       try {

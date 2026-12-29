@@ -293,9 +293,10 @@ body.orbit-diagrams-pele.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-e
 
 @media (hover: none) {
   body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools),
-  .orbit-diagrams-frame > .orbit-diagrams-tools { opacity: .85; pointer-events: auto; }
-  body button.orbit-diagrams-icon-btn { width: 44px; height: 44px; }
-  body button.orbit-diagrams-icon-btn.mod-small { width: 36px; height: 36px; }
+  .orbit-diagrams-frame > .orbit-diagrams-tools { opacity: .92; pointer-events: auto; }
+  body button.orbit-diagrams-icon-btn,
+  body button.orbit-diagrams-icon-btn.mod-small,
+  body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) > button { width: 44px; height: 44px; }
 }
 
 @media print {

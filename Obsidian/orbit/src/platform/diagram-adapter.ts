@@ -9,7 +9,6 @@ import { isPeleEngine, peleCacheKey, probePele, watchPeleGlobal, wrapPeleGlobal,
 import { ByteLruCache, hashDiagramKey, isolateSvgIds, parseViewBox } from "../shared/diagram/svg.ts";
 import { copySvgElementAsPng } from "./services/image-copy.ts";
 
-const LAZY_MARGIN = "300px 0px";
 const BODY_CLASSES = ["orbit-diagrams", "orbit-diagrams-theme", "orbit-diagrams-fit", "orbit-diagrams-pele", "orbit-diagrams-full"] as const;
 const ZOOM_STYLES = ["width", "height", "max-width", "margin", "display", "cursor", "user-select", "touch-action", "outline", "opacity"] as const;
 const WORDS = {
@@ -18,47 +17,29 @@ const WORDS = {
 } as const;
 
 export interface DiagramDiagnostic { readonly level: "warn" | "perf"; readonly event: string; readonly ms?: number; readonly data?: Readonly<Record<string, unknown>> }
-export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly getLanguage: () => Language; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown> }
+export interface ObsidianDiagramAdapterOptions { readonly app: App; readonly getLanguage: () => Language; readonly clipboard?: Clipboard | undefined; readonly onDiagnostic?: (entry: DiagramDiagnostic) => void; readonly globalObject?: Record<string, unknown>; readonly cssText?: string }
 export interface ObsidianDiagramRuntime { readonly host: DiagramHost; readonly probe: PeleProbe; readonly settings: DiagramSettings; start(): void; dispose(): void }
 
 const winOf = (el: Node): Window & typeof globalThis => (el.ownerDocument?.defaultView ?? globalThis) as Window & typeof globalThis;
 const distFromView = (r: DOMRectReadOnly | undefined, h: number) => (!r ? 0 : r.bottom < 0 ? -r.bottom : r.top > h ? r.top - h : 0);
 const clampScale = (s: number) => (Number.isFinite(s) && s > 0 ? Math.min(8, Math.max(0.1, s)) : 1);
+const roomWidth = (el: HTMLElement): number => { const cs = winOf(el).getComputedStyle?.(el); return Math.max(0, el.clientWidth - (Number.parseFloat(cs?.paddingLeft || "0") || 0) - (Number.parseFloat(cs?.paddingRight || "0") || 0)); };
+const showDiagramError = (el: HTMLElement, err: unknown) => { const b = el.ownerDocument.createElement("div"); b.className = "pele pele-error"; b.textContent = err instanceof Error ? err.message : String(err); el.replaceChildren(b); };
+const parseSvgNode = (doc: Document, html: string): SVGSVGElement | null => {
+  if (typeof DOMParser === "undefined" || !doc.importNode) return null;
+  const n = new DOMParser().parseFromString(html, "text/html").body?.firstElementChild;
+  return n ? (doc.importNode(n, true) as unknown as SVGSVGElement) : null;
+};
 
 function readDocumentPalette(doc: Document): HeatmapPalette {
-  const probe = doc.createElement("div");
-  probe.className = "markdown-rendered orbit-diagrams-probe";
-  doc.body.appendChild(probe);
+  const p = doc.createElement("div"); p.className = "markdown-rendered orbit-diagrams-probe"; doc.body.appendChild(p);
   try {
-    const cs = doc.defaultView?.getComputedStyle(probe), dark = doc.body.classList.contains("theme-dark");
-    probe.style.fontFamily = "var(--font-text)";
-    const rd = (v: string, fb: string) => { probe.style.color = fb; probe.style.color = `var(${v},${fb})`; return parseColor(cs?.color || fb); };
-    return buildHeatmapPalette({
-      dark, font: cs?.fontFamily || "sans-serif",
-      bg: rd("--background-primary", dark ? "#1e1e1e" : "#ffffff"), text: rd("--text-normal", dark ? "#dadada" : "#222222"),
-      muted: rd("--text-muted", dark ? "#b3b3b3" : "#5c5c5c"), faint: rd("--text-faint", dark ? "#666666" : "#ababab"),
-      accent: rd("--interactive-accent", "#7852ee"),
-    });
-  } finally { probe.remove(); }
+    const cs = doc.defaultView?.getComputedStyle(p), dark = doc.body.classList.contains("theme-dark");
+    p.style.fontFamily = "var(--font-text)";
+    const rd = (v: string, fb: string) => { p.style.color = fb; p.style.color = `var(${v},${fb})`; return parseColor(cs?.color || fb); };
+    return buildHeatmapPalette({ dark, font: cs?.fontFamily || "sans-serif", bg: rd("--background-primary", dark ? "#1e1e1e" : "#ffffff"), text: rd("--text-normal", dark ? "#dadada" : "#222222"), muted: rd("--text-muted", dark ? "#b3b3b3" : "#5c5c5c"), faint: rd("--text-faint", dark ? "#666666" : "#ababab"), accent: rd("--interactive-accent", "#7852ee") });
+  } finally { p.remove(); }
 }
-
-function parseSvgNode(doc: Document, html: string): SVGSVGElement | null {
-  if (typeof DOMParser === "undefined" || !doc.importNode) return null;
-  const node = new DOMParser().parseFromString(html, "text/html").body?.firstElementChild;
-  return node ? (doc.importNode(node, true) as unknown as SVGSVGElement) : null;
-}
-
-function showDiagramError(el: HTMLElement, err: unknown): void {
-  const box = el.ownerDocument.createElement("div");
-  box.className = "pele pele-error";
-  box.textContent = err instanceof Error ? err.message : String(err);
-  el.replaceChildren(box);
-}
-
-const roomWidth = (el: HTMLElement): number => {
-  const cs = winOf(el).getComputedStyle?.(el);
-  return Math.max(0, el.clientWidth - (Number.parseFloat(cs?.paddingLeft || "0") || 0) - (Number.parseFloat(cs?.paddingRight || "0") || 0));
-};
 
 function makeCanvasMeasurer(doc: Document) {
   let ctx: CanvasRenderingContext2D | null = null;
@@ -68,15 +49,12 @@ function makeCanvasMeasurer(doc: Document) {
       if (!text) return 0;
       const key = `${font}\0${text}`, hit = cache.get(key);
       if (hit !== undefined) return hit;
-      if (!ctx) ctx = doc.createElement("canvas")?.getContext?.("2d") ?? null;
+      ctx ??= doc.createElement("canvas")?.getContext?.("2d") ?? null;
       const w = ctx ? (ctx.font = font, ctx.measureText(text).width) : text.length * 7.2;
-      if (ctx && doc.fonts?.status !== "loading") {
-        cache.set(key, w);
-        if (cache.size > 2048) { const k = cache.keys().next().value; if (k !== undefined) cache.delete(k); }
-      }
+      if (ctx && doc.fonts?.status !== "loading") { cache.set(key, w); if (cache.size > 2048) cache.delete(cache.keys().next().value!); }
       return w;
     },
-    clear() { cache.clear(); },
+    clear: () => cache.clear(),
   };
 }
 
@@ -89,93 +67,66 @@ class FullViewModal extends Modal {
   constructor(app: App, svg: SVGSVGElement, words: () => typeof WORDS.en | typeof WORDS.zh, onCopy: (s: SVGSVGElement) => Promise<boolean>, signal: AbortSignal) {
     super(app); this.#svg = svg; this.#words = words; this.#onCopy = onCopy; this.#signal = signal;
   }
-
   override onOpen(): void {
     if (this.#signal.aborted) { this.close(); return; }
-    this.#onAbort = () => this.close();
-    this.#signal.addEventListener("abort", this.#onAbort, { once: true });
-    const t = this.#words();
+    this.#signal.addEventListener("abort", this.#onAbort = () => this.close(), { once: true });
+    const t = this.#words(), stage = this.#stage = this.contentEl.createDiv({ cls: "orbit-diagrams-stage" });
     this.modalEl.addClass("orbit-diagrams-modal");
-    const stage = this.#stage = this.contentEl.createDiv({ cls: "orbit-diagrams-stage" });
-    const isolated = isolateSvgIds(this.#svg.outerHTML, `orbit-full-${Date.now().toString(36)}`);
-    const cloned = parseSvgNode(this.contentEl.ownerDocument, isolated) ?? (this.#svg.cloneNode(true) as SVGSVGElement);
+    const cloned = parseSvgNode(this.contentEl.ownerDocument, isolateSvgIds(this.#svg.outerHTML, `orbit-full-${Date.now().toString(36)}`)) ?? (this.#svg.cloneNode(true) as SVGSVGElement);
     const vb = parseViewBox(this.#svg.getAttribute("viewBox")), keep = vb !== null && (vb.x !== 0 || vb.y !== 0);
-    const w = keep ? vb.w : (Number.parseFloat(this.#svg.getAttribute("width") ?? "") || vb?.w || this.#svg.clientWidth || 400);
-    const h = keep ? vb.h : (Number.parseFloat(this.#svg.getAttribute("height") ?? "") || vb?.h || this.#svg.clientHeight || 300);
-    this.#size = { w: Math.max(1, w), h: Math.max(1, h) };
+    const dim = (attr: "width" | "height", fb: number) => Math.max(1, keep ? (attr === "width" ? vb.w : vb.h) : (Number.parseFloat(this.#svg.getAttribute(attr) ?? "") || (attr === "width" ? vb?.w || this.#svg.clientWidth : vb?.h || this.#svg.clientHeight) || fb));
+    this.#size = { w: dim("width", 400), h: dim("height", 300) };
     cloned.setAttribute("viewBox", keep ? `${vb.x} ${vb.y} ${vb.w} ${vb.h}` : `0 0 ${this.#size.w} ${this.#size.h}`);
     for (const prop of ZOOM_STYLES) cloned.style?.removeProperty?.(prop);
     cloned.removeAttribute("tabindex"); cloned.setAttribute("width", String(this.#size.w)); cloned.setAttribute("height", String(this.#size.h));
-    this.#view = cloned; stage.appendChild(cloned);
+    stage.appendChild(this.#view = cloned);
 
     const bar = this.contentEl.createDiv({ cls: "orbit-diagrams-zoombar" });
     for (const [icon, label, fn] of [
-      ["zoom-out", t.zoomOut, () => this.zoom(0.8)], ["maximize", t.fit, () => this.fitView()],
-      ["scan", t.actual, () => this.place(1)], ["zoom-in", t.zoomIn, () => this.zoom(1.25)],
-      ["copy", t.copyImage, () => { void this.#onCopy(this.#svg.isConnected ? this.#svg : cloned); }],
-    ] as const) {
-      const btn = bar.createEl("button", { cls: "orbit-diagrams-icon-btn", attr: { type: "button", "aria-label": label } });
-      setIcon(btn, icon); btn.addEventListener("click", fn);
-    }
+      ["zoom-out", t.zoomOut, () => this.zoom(0.8)], ["maximize", t.fit, () => this.fitView()], ["scan", t.actual, () => this.place(1)],
+      ["zoom-in", t.zoomIn, () => this.zoom(1.25)], ["copy", t.copyImage, () => { void this.#onCopy(this.#svg.isConnected ? this.#svg : cloned); }],
+    ] as const) { const btn = bar.createEl("button", { cls: "orbit-diagrams-icon-btn", attr: { type: "button", "aria-label": label } }); setIcon(btn, icon); btn.addEventListener("click", fn); }
 
     const pts = new Map<number, { x: number; y: number }>();
     let drag: { x: number; y: number } | null = null, pinch: { d: number; s: number } | null = null;
-    const sync = () => {
-      const vals = [...pts.values()];
-      drag = vals.length === 1 ? { x: vals[0]!.x - this.#x, y: vals[0]!.y - this.#y } : null;
-      pinch = vals.length === 2 ? { d: Math.hypot(vals[0]!.x - vals[1]!.x, vals[0]!.y - vals[1]!.y) || 1, s: this.#scale } : null;
-    };
+    const sync = () => { const v = [...pts.values()]; drag = v.length === 1 ? { x: v[0]!.x - this.#x, y: v[0]!.y - this.#y } : null; pinch = v.length === 2 ? { d: Math.hypot(v[0]!.x - v[1]!.x, v[0]!.y - v[1]!.y) || 1, s: this.#scale } : null; };
+    const end = (e: PointerEvent) => { pts.delete(e.pointerId); sync(); if (!pts.size) stage.removeClass("is-dragging"); };
     stage.addEventListener("wheel", e => { e.preventDefault(); const b = stage.getBoundingClientRect(); this.zoom(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0025)), e.clientX - b.left, e.clientY - b.top); }, { passive: false });
     stage.addEventListener("pointerdown", e => { pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { stage.setPointerCapture?.(e.pointerId); } catch {} stage.addClass("is-dragging"); sync(); });
     stage.addEventListener("pointermove", e => {
       if (!pts.has(e.pointerId)) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pinch && pts.size === 2) {
-        const [a, b] = [...pts.values()], box = stage.getBoundingClientRect();
-        this.zoom((pinch.s * (Math.hypot(a!.x - b!.x, a!.y - b!.y) / pinch.d)) / this.#scale, (a!.x + b!.x) / 2 - box.left, (a!.y + b!.y) / 2 - box.top);
-      } else if (drag) { this.#x = e.clientX - drag.x; this.#y = e.clientY - drag.y; this.#apply(); }
+      if (pinch && pts.size === 2) { const [a, b] = [...pts.values()], box = stage.getBoundingClientRect(); this.zoom((pinch.s * (Math.hypot(a!.x - b!.x, a!.y - b!.y) / pinch.d)) / this.#scale, (a!.x + b!.x) / 2 - box.left, (a!.y + b!.y) / 2 - box.top); }
+      else if (drag) { this.#x = e.clientX - drag.x; this.#y = e.clientY - drag.y; this.#apply(); }
     });
-    const end = (e: PointerEvent) => { pts.delete(e.pointerId); sync(); if (!pts.size) stage.removeClass("is-dragging"); };
     stage.addEventListener("pointerup", end); stage.addEventListener("pointercancel", end);
     stage.addEventListener("dblclick", () => (Math.abs(this.#scale - 1) < 0.01 ? this.fitView() : this.place(1)));
-    for (const [mods, key, f] of [[[], "=", 1.25], [["Shift"], "=", 1.25], [[], "+", 1.25], [[], "-", 0.8], [[], "0", 0]] as const) {
-      this.scope.register([...mods] as never, key, () => { if (f === 0) this.fitView(); else this.zoom(f); return false; });
-    }
+    for (const [mods, key, f] of [[[], "=", 1.25], [["Shift"], "=", 1.25], [[], "+", 1.25], [[], "-", 0.8], [[], "0", 0]] as const) this.scope.register([...mods] as never, key, () => { if (f === 0) this.fitView(); else this.zoom(f); return false; });
     this.#rafId = winOf(stage).requestAnimationFrame?.(() => { this.#rafId = null; this.fitView(); }) ?? null;
   }
-
-  fitView(): void { const r = this.#stage?.getBoundingClientRect() ?? { width: 0, height: 0 }; this.place(r.width > 32 && r.height > 32 ? Math.min((r.width - 32) / this.#size.w, (r.height - 32) / this.#size.h, 2) : 1); }
-  place(scale: number): void { const r = this.#stage?.getBoundingClientRect() ?? { width: 0, height: 0 }; this.#scale = clampScale(scale); this.#x = (r.width - this.#size.w * this.#scale) / 2; this.#y = (r.height - this.#size.h * this.#scale) / 2; this.#apply(); }
+  #box() { return this.#stage?.getBoundingClientRect() ?? { width: 0, height: 0 }; }
+  fitView(): void { const r = this.#box(); this.place(r.width > 32 && r.height > 32 ? Math.min((r.width - 32) / this.#size.w, (r.height - 32) / this.#size.h, 2) : 1); }
+  place(scale: number): void { const r = this.#box(); this.#scale = clampScale(scale); this.#x = (r.width - this.#size.w * this.#scale) / 2; this.#y = (r.height - this.#size.h * this.#scale) / 2; this.#apply(); }
   zoom(factor: number, cx?: number, cy?: number): void {
     if (!Number.isFinite(factor) || factor <= 0) return;
-    const r = this.#stage?.getBoundingClientRect() ?? { width: 0, height: 0 }, before = clampScale(this.#scale), next = clampScale(before * factor);
-    const ox = cx ?? r.width / 2, oy = cy ?? r.height / 2;
+    const r = this.#box(), before = clampScale(this.#scale), next = clampScale(before * factor), ox = cx ?? r.width / 2, oy = cy ?? r.height / 2;
     this.#x = ox - (ox - this.#x) * (next / before); this.#y = oy - (oy - this.#y) * (next / before); this.#scale = next; this.#apply();
   }
   #apply(): void { if (this.#view) this.#view.style.transform = `translate(${this.#x}px, ${this.#y}px) scale(${this.#scale})`; }
-  override onClose(): void {
-    if (this.#onAbort) this.#signal.removeEventListener("abort", this.#onAbort);
-    if (this.#rafId !== null && this.#stage) winOf(this.#stage).cancelAnimationFrame?.(this.#rafId);
-    this.#rafId = null; this.contentEl.empty();
-  }
+  override onClose(): void { if (this.#onAbort) this.#signal.removeEventListener("abort", this.#onAbort); if (this.#rafId !== null && this.#stage) winOf(this.#stage).cancelAnimationFrame?.(this.#rafId); this.#rafId = null; this.contentEl.empty(); }
 }
 
 export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOptions): ObsidianDiagramRuntime {
-  const { app, getLanguage, clipboard, onDiagnostic } = options;
-  const globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>);
-  const lifetime = new AbortController();
-  let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true };
-  let unloaded = false, peleOriginal: PeleEngine | null = null, restorePele: (() => void) | null = null, stopWatchPele: (() => void) | null = null;
+  const { app, getLanguage, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>), lifetime = new AbortController();
+  let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = getLanguage() === "zh" ? "zh" : "en";
+  let peleOriginal: PeleEngine | null = null, restorePele: (() => void) | null = null, stopWatchPele: (() => void) | null = null;
   let styleVersion = 0, themeEpoch = 0, fontEpoch = 0, hmSeq = 0, checkRunId = 0;
   let checkQueue: Promise<DiagramCheckReport> = Promise.resolve({ path: null, engine: "pele", blocks: 0, failed: 0, results: [] });
 
-  const svgLru = new ByteLruCache<PeleRenderResult>();
-  const palettes = new WeakMap<Document, { readonly epoch: number; readonly palette: HeatmapPalette; readonly key: string }>();
-  const measurers = new WeakMap<Document, ReturnType<typeof makeCanvasMeasurer>>();
-  const fontsWatched = new WeakSet<Document>(), handles = new WeakMap<HTMLElement, ManagedHandle>();
-  const mountedHandles = new Set<ManagedHandle>(), deferred = new Map<HTMLElement, ManagedHandle>();
-  const lazyObservers = new Map<Window, IntersectionObserver>(), heatmaps = new Set<LiveHeatmap>(), folderMaps = new Set<LiveFolderMap>();
-  const eventRefs: EventRef[] = [], vaultRefs: EventRef[] = [];
+  const svgLru = new ByteLruCache<PeleRenderResult>(), palettes = new WeakMap<Document, { readonly epoch: number; readonly palette: HeatmapPalette; readonly key: string }>();
+  const measurers = new WeakMap<Document, ReturnType<typeof makeCanvasMeasurer>>(), fontsWatched = new WeakSet<Document>(), handles = new WeakMap<HTMLElement, ManagedHandle>();
+  const mountedHandles = new Set<ManagedHandle>(), deferred = new Map<HTMLElement, ManagedHandle>(), lazyObservers = new Map<Window, IntersectionObserver>();
+  const heatmaps = new Set<LiveHeatmap>(), folderMaps = new Set<LiveFolderMap>(), eventRefs: EventRef[] = [], vaultRefs: EventRef[] = [];
 
   const words = () => WORDS[getLanguage() === "zh" ? "zh" : "en"];
   const diag = (level: "warn" | "perf", event: string, ms?: number, data?: Record<string, unknown>) => {
@@ -186,15 +137,11 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   };
   const perf = (ev: string, t0: number, data?: Record<string, unknown>) => { const ms = performance.now() - t0; if (ms >= 100) diag("perf", ev, ms, data); };
   const documents = (): Document[] => {
-    const docs = new Set<Document>();
-    if (typeof document !== "undefined") docs.add(document);
+    const docs = new Set<Document>(typeof document !== "undefined" ? [document] : []);
     app.workspace?.iterateAllLeaves?.(leaf => { const d = (leaf.view as { containerEl?: HTMLElement } | undefined)?.containerEl?.ownerDocument; if (d) docs.add(d); });
     return [...docs];
   };
-  const markBody = (doc: Document) => {
-    const flags = [true, settings.orbitTheme, settings.fitWidth, true, settings.fullSizeButton] as const;
-    BODY_CLASSES.forEach((cls, idx) => doc.body?.classList?.toggle(cls, flags[idx]!));
-  };
+  const markBody = (doc: Document) => [true, settings.orbitTheme, settings.fitWidth, true, settings.fullSizeButton].forEach((on, i) => doc.body?.classList?.toggle(BODY_CLASSES[i]!, on));
   const paletteFor = (doc: Document) => {
     const cached = palettes.get(doc);
     if (cached && cached.epoch === themeEpoch) return cached;
@@ -202,20 +149,14 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     palettes.set(doc, entry); return entry;
   };
   const watchFonts = (doc: Document) => {
-    const fonts = doc.fonts;
-    if (!fonts || fonts.status !== "loading" || fontsWatched.has(doc)) return;
+    if (!doc.fonts || doc.fonts.status !== "loading" || fontsWatched.has(doc)) return;
     fontsWatched.add(doc);
-    Promise.resolve(fonts.ready).then(() => {
+    Promise.resolve(doc.fonts.ready).then(() => {
       fontsWatched.delete(doc); if (unloaded) return; fontEpoch += 1; measurers.get(doc)?.clear();
       for (const hm of [...heatmaps]) if (hm.el.ownerDocument === doc) hm.refresh(true);
     }).catch(() => fontsWatched.delete(doc));
   };
-  const copyDiagram = (svg: SVGSVGElement): Promise<boolean> => {
-    if (unloaded) return Promise.resolve(false);
-    const t = words();
-    return copySvgElementAsPng(svg, { doc: svg.ownerDocument ?? document, win: winOf(svg), clipboard, onCopied: () => { new Notice(t.copied); }, onFailed: () => { new Notice(t.copyFailed); } });
-  };
-
+  const copyDiagram = (svg: SVGSVGElement): Promise<boolean> => unloaded ? Promise.resolve(false) : copySvgElementAsPng(svg, { doc: svg.ownerDocument ?? document, win: winOf(svg), clipboard, onCopied: () => { new Notice(words().copied); }, onFailed: () => { new Notice(words().copyFailed); } });
   const syncTools = (div: HTMLElement, hasSvg: boolean) => {
     if (!hasSvg) { div.querySelector(":scope > .orbit-diagrams-tools")?.remove(); return; }
     let tools = div.querySelector(":scope > .orbit-diagrams-tools") as HTMLElement | null;
@@ -224,21 +165,22 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       for (const ev of ["pointerdown", "dblclick"]) tools.addEventListener(ev, e => e.stopPropagation());
     }
     const stop = (e: Event) => { e.preventDefault(); e.stopPropagation(); }, t = words();
-    const ensureBtn = (action: string, icon: string, label: string, show: boolean, onClick: (svg: SVGSVGElement) => void) => {
-      let btn = tools!.querySelector(`[data-action="${action}"]`) as HTMLButtonElement | null;
-      if (!show) { btn?.remove(); return; }
+    for (const [action, icon, label, show, onClick] of [
+      ["copy", "copy", t.copyImage, true, (svg: SVGSVGElement) => { void copyDiagram(svg); }],
+      ["full", "maximize-2", t.fullView, settings.fullSizeButton, (svg: SVGSVGElement) => { new FullViewModal(app, svg, words, copyDiagram, lifetime.signal).open(); }],
+    ] as const) {
+      let btn = tools.querySelector(`[data-action="${action}"]`) as HTMLButtonElement | null;
+      if (!show) { btn?.remove(); continue; }
       if (!btn) {
         btn = div.ownerDocument.createElement("button"); btn.type = "button"; btn.className = "orbit-diagrams-icon-btn mod-small";
         btn.setAttribute("data-action", action); setIcon(btn, icon); btn.addEventListener("mousedown", stop);
         btn.addEventListener("click", e => { stop(e); const svg = div.querySelector(":scope > svg") as SVGSVGElement | null; if (svg) onClick(svg); });
-        tools!.appendChild(btn);
+        tools.appendChild(btn);
       }
       btn.setAttribute("aria-label", label);
-    };
-    ensureBtn("copy", "copy", t.copyImage, true, svg => { void copyDiagram(svg); });
-    ensureBtn("full", "maximize-2", t.fullView, settings.fullSizeButton, svg => { new FullViewModal(app, svg, words, copyDiagram, lifetime.signal).open(); });
+    }
   };
-
+  const refreshAllTools = () => { for (const doc of documents()) for (const el of doc.body?.querySelectorAll?.(".mermaid, .orbit-diagrams-frame") ?? []) syncTools(el as HTMLElement, Boolean(el.querySelector(":scope > svg"))); };
   const decorate = (div: HTMLElement) => {
     if (unloaded) return;
     const zoom = div.querySelector?.(":scope > .pele-zoom");
@@ -251,7 +193,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     return { ...opts, fontSize: opts["fontSize"] ?? 14, config: { ...cfg, sequence: { mirrorActors: false, ...seq } } };
   };
   const deferrable = (el: HTMLElement) => Boolean(el.isConnected && winOf(el).IntersectionObserver && el.closest?.(".workspace-leaf-content .markdown-preview-view,.workspace-leaf-content .cm-editor") && !el.closest?.(".hover-popover,.canvas-node,.print,.orbit-folder-map-body.is-pending,.orbit-diagrams-temp"));
-  const undefer = (h: ManagedHandle) => { if (deferred.get(h.el) !== h) return; deferred.delete(h.el); lazyObservers.get(winOf(h.el))?.unobserve(h.el); };
+  const undefer = (h: ManagedHandle) => { if (deferred.get(h.el) === h) { deferred.delete(h.el); lazyObservers.get(winOf(h.el))?.unobserve(h.el); } };
   const defer = (h: ManagedHandle) => {
     if (!h.el.isConnected) return;
     mountedHandles.add(h);
@@ -260,13 +202,9 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     if (!obs && win.IntersectionObserver) {
       obs = new win.IntersectionObserver(entries => {
         const height = win.innerHeight || 0, near: [ManagedHandle, number][] = [];
-        for (const e of entries) {
-          const item = deferred.get(e.target as HTMLElement);
-          if (!item) { obs?.unobserve(e.target); continue; }
-          if (e.isIntersecting) near.push([item, distFromView(e.boundingClientRect, height)]);
-        }
+        for (const e of entries) { const item = deferred.get(e.target as HTMLElement); if (!item) obs?.unobserve(e.target); else if (e.isIntersecting) near.push([item, distFromView(e.boundingClientRect, height)]); }
         for (const [item] of near.sort((a, b) => a[1] - b[1])) if (deferred.get(item.el) === item) item.start();
-      }, { rootMargin: LAZY_MARGIN });
+      }, { rootMargin: "300px 0px" });
       lazyObservers.set(win, obs);
     }
     deferred.set(h.el, h); obs?.observe(h.el);
@@ -285,9 +223,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (this.#dead || unloaded || !this.el.isConnected) return;
       heatmaps.add(this); watchFonts(this.el.ownerDocument);
       const win = winOf(this.el);
-      if (this.#obs || !win.ResizeObserver) return;
-      this.#obs = new win.ResizeObserver(es => this.refresh(false, es[es.length - 1]?.contentRect?.width));
-      this.#obs.observe(this.el);
+      if (!this.#obs && win.ResizeObserver) { this.#obs = new win.ResizeObserver(es => this.refresh(false, es[es.length - 1]?.contentRect?.width)); this.#obs.observe(this.el); }
     }
     draw(): void {
       if (this.#dead) return;
@@ -296,16 +232,13 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       const finish = (svg: SVGSVGElement, w: number, h: number) => {
         svg.style.maxWidth = "100%"; svg.style.height = "auto"; this.el.replaceChildren(svg); decorate(this.el);
         this.error = undefined; this.#drawn = { width, key };
-        this.result = { width: w, height: h, type: "heatmap", mermaidType: "heatmap", links: [], svg: svg.outerHTML };
-        this.#onRender?.(this.result);
+        this.#onRender?.(this.result = { width: w, height: h, type: "heatmap", mermaidType: "heatmap", links: [], svg: svg.outerHTML });
       };
-      const hit = doc.fonts?.status !== "loading" ? svgLru.get(cacheKey) : undefined;
-      const cached = hit?.svg ? parseSvgNode(doc, isolateSvgIds(hit.svg, this.#id)) : null;
+      const hit = doc.fonts?.status !== "loading" ? svgLru.get(cacheKey) : undefined, cached = hit?.svg ? parseSvgNode(doc, isolateSvgIds(hit.svg, this.#id)) : null;
       if (cached) return finish(cached, hit?.width ?? width, hit?.height ?? 120);
       try {
-        let m = measurers.get(doc); if (!m) { m = makeCanvasMeasurer(doc); measurers.set(doc, m); }
-        const model = parseHeatmap(this.source, { requireHeader: this.#reqHead });
-        const rendered = renderHeatmapSvg(model, { palette, width: Math.max(200, width), idPrefix: this.#id, measureText: m.measure });
+        let m = measurers.get(doc); if (!m) measurers.set(doc, m = makeCanvasMeasurer(doc));
+        const model = parseHeatmap(this.source, { requireHeader: this.#reqHead }), rendered = renderHeatmapSvg(model, { palette, width: Math.max(200, width), idPrefix: this.#id, measureText: m.measure });
         const node = parseSvgNode(doc, rendered.svg);
         if (!node) throw new Error("Failed to parse heatmap SVG.");
         finish(node, rendered.width, rendered.height);
@@ -320,13 +253,13 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       const moved = this.#drawn !== null && (Math.abs(width - this.#drawn.width) / this.#drawn.width > 0.06 || paletteFor(this.el.ownerDocument).key !== this.#drawn.key);
       if (force || (!this.#drawn && this.error === undefined) || moved) this.draw();
     }
-    update(next: string): void { if (next === this.source && this.#drawn) return; this.source = next; this.draw(); }
+    update(next: string): void { if (next !== this.source || !this.#drawn) { this.source = next; this.draw(); } }
     destroy(): void { this.#dead = true; this.#obs?.disconnect(); this.#obs = null; heatmaps.delete(this); }
   }
 
   class ManagedHandle implements PeleHandle {
     readonly el: HTMLElement; #given: Record<string, unknown>; #opts: Record<string, unknown>;
-    #inner: PeleHandle | LiveHeatmap | null = null; #pending: string | undefined; #failure: unknown; #hm = false; #dead = false; stale = false;
+    #inner: PeleHandle | LiveHeatmap | null = null; #pending: string | undefined; #failure: unknown; #hm = false; #dead = false;
 
     constructor(el: HTMLElement, text: string, opts: Record<string, unknown> = {}) {
       this.el = el; this.#given = opts; this.#opts = this.#wrap(opts);
@@ -344,8 +277,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       const t0 = performance.now(), hm = Boolean(detectHeatmapSource(text));
       if (hm) this.#inner = new LiveHeatmap(this.el, text, true, this.#opts["onRender"] as ((r: PeleRenderResult) => void) | undefined);
       else {
-        const opts = mountOptions(this.#opts), { onRender, ...drawing } = opts;
-        const key = opts["zoom"] === false ? peleCacheKey(settings.orbitTheme, text, drawing) : null;
+        const opts = mountOptions(this.#opts), { onRender, ...drawing } = opts, key = opts["zoom"] === false ? peleCacheKey(settings.orbitTheme, text, drawing) : null;
         const hit = key ? svgLru.get(key) : undefined, node = hit?.svg ? parseSvgNode(this.el.ownerDocument, isolateSvgIds(hit.svg)) : null;
         if (node) {
           this.el.replaceChildren(node);
@@ -362,11 +294,9 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       perf("mount", t0, { engine: "pele", heatmap: hm, lines: text.split("\n").length });
     }
     start(): void {
-      if (this.#dead || unloaded || !this.el.isConnected || handles.get(this.el) !== this) return;
-      if (this.#pending !== undefined) {
-        const src = this.#pending; undefer(this);
-        try { this.#begin(src); } catch (err) { this.#inner = null; this.#pending = undefined; this.#failure = err; diag("warn", "mount-error", undefined, { engine: "pele", name: err instanceof Error ? err.name : "Error" }); showDiagramError(this.el, err); }
-      } else if (this.stale) { undefer(this); this.restyle(); }
+      if (this.#dead || unloaded || !this.el.isConnected || handles.get(this.el) !== this || this.#pending === undefined) return;
+      const src = this.#pending; undefer(this);
+      try { this.#begin(src); } catch (err) { this.#inner = null; this.#pending = undefined; this.#failure = err; diag("warn", "mount-error", undefined, { engine: "pele", name: err instanceof Error ? err.name : "Error" }); showDiagramError(this.el, err); }
     }
     get source(): string { return this.#inner ? this.#inner.source : (this.#pending ?? ""); }
     get result(): PeleRenderResult | undefined { return this.#inner?.result; }
@@ -384,34 +314,22 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if ((this.#hm && unloaded) || (!unloaded && Boolean(detectHeatmapSource(text)) !== this.#hm)) { this.#inner.destroy(); this.#begin(text); return; }
       if (this.#inner instanceof LiveHeatmap) this.#inner.update(text); else this.#inner.update(text, unloaded ? this.#given : mountOptions(this.#opts));
     }
-    restyle(): void { if (!this.#dead && !unloaded && this.el.isConnected && this.#inner) { this.stale = false; this.update(this.source); } }
+    restyle(): void { if (!this.#dead && !unloaded && this.el.isConnected && this.#inner) this.update(this.source); }
     refresh(): void {
       if (this.#dead && !this.#inner) return;
       if (!this.#dead && !unloaded && this.el.isConnected) mountedHandles.add(this);
       if (!this.#inner) { if (this.#failure === undefined) { if (unloaded && this.#pending !== undefined) this.#begin(this.#pending); else defer(this); } return; }
-      if (this.stale && !unloaded) defer(this);
       if (this.#inner instanceof LiveHeatmap) this.#inner.refresh(false); else this.#inner.refresh();
     }
-    destroy(): void {
-      this.#dead = true; undefer(this); mountedHandles.delete(this);
-      if (handles.get(this.el) === this) handles.delete(this.el);
-      const inner = this.#inner; this.#inner = null; inner?.destroy();
-    }
+    destroy(): void { this.#dead = true; undefer(this); mountedHandles.delete(this); if (handles.get(this.el) === this) handles.delete(this.el); const inner = this.#inner; this.#inner = null; inner?.destroy(); }
   }
 
-  const vaultLookup = (): FolderVaultLike => {
-    const root = (app.vault?.getRoot?.() as unknown as FolderNode | null) ?? null;
-    return {
-      name: app.vault?.getName?.() ?? "Vault", root,
-      get(path: string) { const n = normalizePath(path); return (app.vault?.getAbstractFileByPath?.(n) as unknown as FolderNode | null) ?? findFolderByPath(root, n); },
-    };
-  };
+  const vaultLookup = (): FolderVaultLike => { const root = (app.vault?.getRoot?.() as unknown as FolderNode | null) ?? null; return { name: app.vault?.getName?.() ?? "Vault", root, get: p => { const n = normalizePath(p); return (app.vault?.getAbstractFileByPath?.(n) as unknown as FolderNode | null) ?? findFolderByPath(root, n); } }; };
   const splitApi = (): SplitViewLike | null => (app as unknown as { plugins?: { plugins?: Record<string, { api?: SplitViewLike }> } }).plugins?.plugins?.["orbit-split-explorer"]?.api ?? null;
   const mapLabels = (): FolderMapLabels => { const t = words(); return { upper: t.mapUpper, middle: t.mapMiddle, agent: t.mapAgent }; };
 
   class LiveFolderMap {
-    readonly el: HTMLElement; readonly source: string;
-    #text: string | null = null; #drawn: Component | null = null; #ver = 0; #dead = false;
+    readonly el: HTMLElement; readonly source: string; #text: string | null = null; #drawn: Component | null = null; #ver = 0; #dead = false;
     constructor(el: HTMLElement, source: string, signal: AbortSignal) {
       this.el = el; this.source = source; el.classList.add("orbit-folder-map"); folderMaps.add(this);
       signal.addEventListener("abort", () => this.destroy(), { once: true }); void this.draw();
@@ -419,26 +337,24 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     changed(): void { if (!this.#dead && !unloaded && this.el.isConnected) void this.draw(); }
     async draw(): Promise<void> {
       if (this.#dead || unloaded) return;
-      const t0 = performance.now(), opts = parseFolderMap(this.source), text = folderMapMermaid(vaultLookup(), opts, splitApi(), mapLabels());
+      const t0 = performance.now(), vault = vaultLookup(), split = splitApi(), opts = parseFolderMap(this.source), text = folderMapMermaid(vault, opts, split, mapLabels());
       if (text === this.#text) return;
-      this.#text = text; const ver = ++this.#ver;
-      const existing = this.el.querySelector(".mermaid") as HTMLElement | null, handle = existing ? handles.get(existing) : undefined;
-      if (this.#drawn && handle) { try { handle.update(text); if (!handle.error) { perf("folder-map", t0); return; } } catch {} }
+      const ver = ++this.#ver, existing = this.el.querySelector(".mermaid") as HTMLElement | null, handle = existing ? handles.get(existing) : undefined;
+      if (this.#drawn && handle) { try { handle.update(text); if (!handle.error) { this.#text = text; perf("folder-map", t0); return; } } catch {} }
       if (typeof MarkdownRenderer?.render === "function") {
-        const body = this.el.ownerDocument.createElement("div"); body.className = "orbit-folder-map-body";
-        const comp = new Component(); comp.load();
+        const body = this.el.ownerDocument.createElement("div"), comp = new Component();
+        body.className = "orbit-folder-map-body"; comp.load();
         try {
           await MarkdownRenderer.render(app, `\`\`\`mermaid\n${text}\n\`\`\``, body, "", comp);
           if (this.#dead || unloaded || ver !== this.#ver) { comp.unload(); return; }
-          this.#drawn?.unload(); this.#drawn = comp; this.el.replaceChildren(body); perf("folder-map", t0); return;
+          this.#drawn?.unload(); this.#drawn = comp; this.#text = text; this.el.replaceChildren(body); perf("folder-map", t0); return;
         } catch { comp.unload(); }
       }
-      const rendered = renderFolderMapSvg(vaultLookup(), opts, { theme: this.el.ownerDocument.body?.classList?.contains("theme-dark") ? "dark" : "light", split: splitApi() });
-      const svg = parseSvgNode(this.el.ownerDocument, rendered.svg);
-      if (svg) { const frame = this.el.ownerDocument.createElement("div"); frame.className = "orbit-diagrams-frame"; frame.appendChild(svg); this.el.replaceChildren(frame); syncTools(frame, true); }
-      else showDiagramError(this.el, words().mapError);
+      const svg = parseSvgNode(this.el.ownerDocument, renderFolderMapSvg(vault, opts, { theme: this.el.ownerDocument.body?.classList?.contains("theme-dark") ? "dark" : "light", split }).svg);
+      if (svg) { const frame = this.el.ownerDocument.createElement("div"); frame.className = "orbit-diagrams-frame"; frame.appendChild(svg); this.#text = text; this.el.replaceChildren(frame); syncTools(frame, true); }
+      else if (!this.#drawn) showDiagramError(this.el, words().mapError);
     }
-    destroy(): void { if (this.#dead) return; this.#dead = true; folderMaps.delete(this); this.#drawn?.unload(); this.#drawn = null; }
+    destroy(): void { if (!this.#dead) { this.#dead = true; folderMaps.delete(this); this.#drawn?.unload(); this.#drawn = null; } }
   }
 
   const attachPele = (candidate: unknown) => {
@@ -476,21 +392,27 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     mountOptions: () => mountOptions({}), styleVersion: () => styleVersion, themeOn: () => settings.orbitTheme, isUnloaded: () => unloaded,
   });
   const redrawFolderMaps = debounce(() => { for (const map of [...folderMaps]) map.changed(); }, 400, true);
-  const probe = probePele(globalObj);
+  const probe = probePele(globalObj, options.cssText);
 
   const host: DiagramHost = {
     applySettings(next) {
       const themeChanged = next.orbitTheme !== settings.orbitTheme, fullChanged = next.fullSizeButton !== settings.fullSizeButton;
       settings = { ...next };
-      for (const doc of documents()) {
-        markBody(doc);
-        if (fullChanged) for (const el of doc.body?.querySelectorAll?.(".mermaid, .orbit-diagrams-frame") ?? []) syncTools(el as HTMLElement, Boolean(el.querySelector(":scope > svg")));
-      }
+      for (const doc of documents()) markBody(doc);
+      if (fullChanged) refreshAllTools();
       if (themeChanged) { styleVersion += 1; this.redrawAll(false); }
+    },
+    followLanguage() {
+      const next: Language = getLanguage() === "zh" ? "zh" : "en";
+      if (next === shownLang) return false;
+      shownLang = next;
+      refreshAllTools();
+      for (const map of [...folderMaps]) map.changed();
+      return true;
     },
     redrawAll(all = false) {
       if (unloaded) return;
-      styleVersion += 1;
+      styleVersion += 1; refreshAllTools();
       for (const h of [...mountedHandles]) { if (h.el.isConnected) h.restyle(); else mountedHandles.delete(h); }
       for (const hm of [...heatmaps]) hm.refresh(true);
       for (const map of [...folderMaps]) map.changed();
@@ -499,35 +421,31 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     check(target: string): Promise<DiagramCheckReport> {
       const runId = ++checkRunId, running = { status: "running", runId, path: target };
       globalObj["orbitDiagramsCheck"] = running;
-      const run = async () => {
-        const res = await checker.check(target);
-        if (globalObj["orbitDiagramsCheck"] === running) globalObj["orbitDiagramsCheck"] = { status: unloaded ? "cancelled" : "done", runId, ...res };
-        return res;
-      };
-      checkQueue = checkQueue.then(run, run);
-      return checkQueue;
+      const run = async () => { const res = await checker.check(target); if (globalObj["orbitDiagramsCheck"] === running) globalObj["orbitDiagramsCheck"] = { status: unloaded ? "cancelled" : "done", runId, ...res }; return res; };
+      return (checkQueue = checkQueue.then(run, run));
     },
     mountHeatmap(el, source, signal) { el.classList.add("orbit-diagrams-frame"); const hm = new LiveHeatmap(el, source, false); signal.addEventListener("abort", () => hm.destroy(), { once: true }); },
     mountFolderMap(el, source, signal) { new LiveFolderMap(el, source, signal); },
   };
 
   function start(): void {
+    if (probe.stylesDegraded) diag("warn", "pele-styles-degraded", undefined, { missingClasses: probe.missingClasses.length, missingVars: probe.missingVars.length });
     for (const doc of documents()) markBody(doc);
-    if (globalObj["pele"] !== undefined) attachPele(globalObj["pele"]);
-    else stopWatchPele = watchPeleGlobal(globalObj, v => attachPele(v));
+    if (globalObj["pele"] !== undefined) attachPele(globalObj["pele"]); else stopWatchPele = watchPeleGlobal(globalObj, v => attachPele(v));
     const ws = app.workspace;
     if (ws?.on) {
-      eventRefs.push(ws.on("css-change", () => { themeEpoch += 1; for (const hm of [...heatmaps]) hm.refresh(false); }));
-      eventRefs.push(ws.on("window-open" as never, ((win: { doc?: Document }, opened?: Window) => { const d = win?.doc ?? opened?.document; if (d) markBody(d); }) as never));
-      eventRefs.push(ws.on("window-close" as never, ((win: { win?: Window }, closed?: Window) => { const w = win?.win ?? closed; if (w) { lazyObservers.get(w)?.disconnect(); lazyObservers.delete(w); } }) as never));
-      eventRefs.push(ws.on("orbit-split-view:changed" as never, (() => redrawFolderMaps()) as never));
+      eventRefs.push(
+        ws.on("css-change", () => { themeEpoch += 1; for (const hm of [...heatmaps]) hm.refresh(false); }),
+        ws.on("window-open" as never, ((win: { doc?: Document }, opened?: Window) => { const d = win?.doc ?? opened?.document; if (d) markBody(d); }) as never),
+        ws.on("window-close" as never, ((win: { win?: Window }, closed?: Window) => { const w = win?.win ?? closed; if (w) { lazyObservers.get(w)?.disconnect(); lazyObservers.delete(w); } }) as never),
+        ws.on("orbit-split-view:changed" as never, (() => redrawFolderMaps()) as never),
+        ws.on("orbit-language:changed" as never, (() => host.followLanguage()) as never),
+        ws.on("orbit-personal:loaded" as never, (() => host.followLanguage()) as never),
+      );
     }
     ws?.onLayoutReady?.(() => {
       if (unloaded) return;
-      for (const ev of ["create", "delete", "rename"] as const) {
-        const ref = app.vault?.on?.(ev as never, ((file: TAbstractFile) => { if (Array.isArray((file as TFolder)?.children)) redrawFolderMaps(); }) as never);
-        if (ref) vaultRefs.push(ref);
-      }
+      for (const ev of ["create", "delete", "rename"] as const) { const ref = app.vault?.on?.(ev as never, ((file: TAbstractFile) => { if (Array.isArray((file as TFolder)?.children)) redrawFolderMaps(); }) as never); if (ref) vaultRefs.push(ref); }
       if (folderMaps.size) redrawFolderMaps();
     });
   }
@@ -535,15 +453,12 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   function dispose(): void {
     if (unloaded) return;
     unloaded = true; lifetime.abort(); redrawFolderMaps.cancel?.();
-    for (const ref of eventRefs) app.workspace?.offref?.(ref);
-    for (const ref of vaultRefs) app.vault?.offref?.(ref);
-    eventRefs.length = 0; vaultRefs.length = 0;
+    for (const ref of eventRefs.splice(0)) app.workspace?.offref?.(ref);
+    for (const ref of vaultRefs.splice(0)) app.vault?.offref?.(ref);
     stopWatchPele?.(); stopWatchPele = null; restorePele?.(); restorePele = null;
     for (const obs of lazyObservers.values()) obs.disconnect();
     lazyObservers.clear(); deferred.clear();
-    for (const hm of [...heatmaps]) hm.destroy();
-    for (const map of [...folderMaps]) map.destroy();
-    for (const h of [...mountedHandles]) h.destroy();
+    for (const item of [...heatmaps, ...folderMaps, ...mountedHandles]) item.destroy();
     mountedHandles.clear(); svgLru.clear(); checker.clearCache();
     for (const doc of documents()) for (const cls of BODY_CLASSES) doc.body?.classList?.remove(cls);
   }
