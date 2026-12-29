@@ -44,6 +44,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Changed
 
+- [Comments](docs/guide/comment.md) now switch by status above one list. Pressing Escape and opening another thread keeps the reply box available. Inbox rows put the next step first, waiting devices keep removal under More actions, and file previews show the destination separately.
 - The [Inbox](docs/guide/waiting.md) shows one notice at a time and expands excerpts on request. [Comments](docs/guide/comment.md) keep Resolve below Reply even for multiple passages, and the phone block selector fits on one line.
 - Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
 - On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
