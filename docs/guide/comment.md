@@ -40,7 +40,7 @@ Leave a thread open while a question is still active. Press **Resolve** once it 
 
 Unsent words stay on this device so you can close the window, switch notes, or restart Obsidian without losing what you started.
 
-Drafts for the whole note and for threads return in the same input box. Passage drafts are listed under **Comments not sent yet**. Nothing appears in a thread until you press **Comment** or **Reply**, and closing an empty passage draft releases the unused selection.
+Drafts for the whole note and for threads return in the same input box. Passage drafts are listed under **Not sent yet**. Nothing appears in a thread until you press **Comment** or **Reply**, and closing an empty passage draft releases the unused selection.
 
 ## When the passage changes
 
