@@ -24,13 +24,6 @@ export const LEGACY_COMMAND_MAP: ReadonlyMap<string, LegacyCommandMapping> = new
 const COMMENT_SELECTION_DEFAULT: readonly HotkeySpec[] = [{ modifiers: ["Mod", "Shift"], key: "m" }];
 const COMMENT_STRUCTURE_DEFAULT: readonly HotkeySpec[] = [{ modifiers: ["Mod", "Shift"], key: "k" }];
 
-export const LEGACY_DEFAULT_HOTKEYS: ReadonlyMap<string, readonly HotkeySpec[]> = new Map([
-  ["orbit-comments:comment-selection", COMMENT_SELECTION_DEFAULT],
-  ["orbit-comments:comment-structure", COMMENT_STRUCTURE_DEFAULT],
-  ["orbit-personal:comment-selection", COMMENT_SELECTION_DEFAULT],
-  ["orbit-personal:comment-structure", COMMENT_STRUCTURE_DEFAULT],
-]);
-
 export const ORBIT_DEFAULT_HOTKEYS: ReadonlyMap<string, readonly HotkeySpec[]> = new Map([
   ["orbit:comment.open-new", COMMENT_SELECTION_DEFAULT],
   ["orbit:comment.create-on-block", COMMENT_STRUCTURE_DEFAULT],

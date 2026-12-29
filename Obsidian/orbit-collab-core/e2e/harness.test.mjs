@@ -110,6 +110,27 @@ describe('the GitHub stand-in, as the redrawn Orbit Projects reads it', () => {
   });
 });
 
+describe('choosing the vault window', () => {
+  it('opens and reattaches to the app when a popout with the same title comes first', async () => {
+    const host = new Host({ name: 'restart', vault: 'vault-orbit' });
+    const title = 'Sample list - vault-orbit - Obsidian';
+    const targets = [
+      { type: 'page', title, url: 'about:blank' },
+      { type: 'page', title: 'Different vault', url: 'app://obsidian.md/index.html' },
+      { type: 'page', title, url: 'app://obsidian.md/index.html' },
+    ];
+    const attached = [];
+    host.targets = async () => targets;
+    host.attach = async target => { attached.push(target.url); };
+    host.waitFor = async () => {};
+    await host.openVault();
+    await host.reattach();
+    assert.deepEqual(attached, [targets[2].url, targets[2].url]);
+    targets.pop();
+    await assert.rejects(host.reattach(), /vault window not found/);
+  });
+});
+
 describe('ending the Obsidian of a device', () => {
   it('a host whose launch was refused because the profile is in use leaves the processes of that profile alone', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'orbit-e2e-harness-')), userdata = path.join(folder, 'userdata');
