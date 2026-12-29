@@ -31,7 +31,7 @@ export const reviewWithRoster = (roster: MemberRoster = () => []) => implement(r
 
   if (context.has(screens)) {
     const ui = context.use(screens);
-    const stopLine = attachReviewLine(context, ui, ui.stay(context.signal), reads, names, opener);
+    const stopLine = attachReviewLine(context, ui, reads, names, opener);
     context.defer(stopLine);
   }
 
