@@ -415,6 +415,8 @@ export type VersionsGiven =
 
 export interface VersionsNeed {
   getVersions(wanted: readonly VersionsWanted[], signal: AbortSignal): Promise<readonly VersionsGiven[]>;
+  /** Tells when versions have come that it didn't have before, so that what was `not-here-yet` is asked again. */
+  onArrival?(tell: () => void): () => void;
 }
 
 export const versionHistory = point<Record<string, never>, VersionsNeed>({
