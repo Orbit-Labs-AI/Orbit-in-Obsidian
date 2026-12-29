@@ -16,6 +16,8 @@ export interface PageSays {
   readonly agents: readonly { readonly id: string; readonly name: string; readonly beside: Words | null; readonly turn: "on" | "off" | null }[];
   readonly elsewhere: readonly { readonly place: Place; readonly beside: Words }[];
   readonly devices: readonly Line[];
+  /** Removed here, while another device still lets it in or can't say. */
+  readonly leaving: readonly Line[];
   readonly removed: readonly Line[];
   readonly earlier: readonly (Line & { readonly linked: boolean })[];
   readonly asks: DeviceRow | null;
@@ -94,7 +96,8 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     }),
     elsewhere: places.filter(place => askers.some(row => row.source === place.key)).map(place => ({ place, beside: fill(W.elsewhereBeside, { on: deviceLabel(place.on) }) })),
     devices: devices.map(row => ({ row, beside: besideOf(row), code: row.source === leads && row.is === "waiting" && !row.removedBefore && !row.stoppedBy.length ? row.code : null, notes: notesOf(row) })),
-    removed: removed.filter(({ row, notes }) => !row.former || notes.length > 0),
+    leaving: removed.filter(({ notes }) => notes.length > 0),
+    removed: removed.filter(({ row, notes }) => !row.former && !notes.length),
     earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, code: null, notes: [], linked: row.is !== "not-mine" })),
     asks,
     leads,

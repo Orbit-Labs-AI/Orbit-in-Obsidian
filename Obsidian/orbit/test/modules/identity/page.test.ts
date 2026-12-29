@@ -32,18 +32,18 @@ async function page({ orbit: { me } }: Seat): Promise<PageSays> {
   const [info, rows, places] = await Promise.all([me.call(getIdentity, {}), me.call(listDevices, {}), me.call(listAgents, {})]);
   return pageSays(info.out, rows.out, places.out);
 }
-const line = ({ devices, removed }: PageSays, name: string) => [...devices, ...removed].find(one => one.row.name === name && one.row.is !== "this")!;
+const line = ({ devices, leaving, removed }: PageSays, name: string) => [...devices, ...leaving, ...removed].find(one => one.row.name === name && one.row.is !== "this")!;
 const says = (words: Words | null | undefined, zh: string | RegExp, en: string | RegExp) => {
   assert.ok(words, `nothing is said; expected ${en}`);
   for (const [at, wanted] of [zh, en].entries()) if (typeof wanted === "string") assert.equal(words[at], wanted); else assert.match(words[at]!, wanted);
 };
-const all = (one: PageSays) => [one.lead, ...one.bars.map(bar => bar.text), ...one.agents.map(row => row.beside), ...one.elsewhere.map(row => row.beside), ...[...one.devices, ...one.removed, ...one.earlier].flatMap(row => [row.beside, ...row.notes])].filter(words => words !== null);
+const all = (one: PageSays) => [one.lead, ...one.bars.map(bar => bar.text), ...one.agents.map(row => row.beside), ...one.elsewhere.map(row => row.beside), ...[...one.devices, ...one.leaving, ...one.removed, ...one.earlier].flatMap(row => [row.beside, ...row.notes])].filter(words => words !== null);
 
 test("somebody alone reads that he uses the vault, his agent and his device, and nothing about other devices", { tags: ["identity.overview"] }, async t => {
   const [mac] = await seats(t, "Mac") as [Seat];
   const now = await page(mac);
   says(now.lead, "只有你和你的 Agent 使用这个仓库。", "Only you and your agents use this vault.");
-  assert.deepEqual([now.bars, now.elsewhere, now.removed, now.earlier], [[], [], [], []]);
+  assert.deepEqual([now.bars, now.elsewhere, now.leaving, now.removed, now.earlier], [[], [], [], [], []]);
   assert.deepEqual(now.agents.map(({ name, beside, turn }) => [name, beside, turn]), [["AlphainO", null, null]]);
   assert.deepEqual(now.devices.map(({ row, beside, notes }) => [row.name, beside[1], notes]), [["Mac", "This device", []]]);
 });
@@ -98,7 +98,7 @@ test("agents elsewhere are named only when one of them may be asked; until then 
   now = await page(mac);
   assert.equal(await asked(), "start");
   assert.deepEqual(now.elsewhere.map(({ place }) => [place.name, place.on]), [["AlphainO", "iPad"]]);
-  says(now.elsewhere[0]!.beside, "在“iPad”上，可以从这里请它做事", "On iPad, can be asked from here");
+  says(now.elsewhere[0]!.beside, "在“iPad”上，可以从这里请它做事", "On iPad, and you can ask it from here");
   assert.deepEqual(line(now, "iPad").notes, []);
 
   await turn(pad, false);
@@ -148,7 +148,7 @@ test("a device that was removed elsewhere shows no step and no switch; once kept
   assert.match(line(await page(mac), "iPad").beside[1], /^Confirmed both ways/);
 });
 
-test("a removed device has one row; below it stand, with both names, only those that still let it in", { tags: ["identity.remove-device"] }, async t => {
+test("a removed device has one row, in the open until nobody lets it in any more; below it stand, with both names, only those that still do", { tags: ["identity.remove-device"] }, async t => {
   const [mac, pad, phone, air] = await seats(t, "Mac", "iPad", "iPhone", "Air") as [Seat, Seat, Seat, Seat];
   await pair(mac, pad, phone);
   await yes(mac, air);
@@ -156,9 +156,9 @@ test("a removed device has one row; below it stand, with both names, only those 
   await meet(mac, air);
   await mac.press(removeDevice, { key: pad.host.key! });
   let now = await page(mac);
-  assert.deepEqual(now.removed.map(({ row }) => row.name), ["iPad"]);
-  says(now.removed[0]!.beside, "已移除，不能恢复", "Removed for good");
-  const notes = Object.fromEntries(now.removed[0]!.notes.map(note => [note[1].split(" ")[0], note]));
+  assert.deepEqual([now.leaving.map(({ row }) => row.name), now.removed], [["iPad"], []], "what isn't done yet never waits behind a fold");
+  says(now.leaving[0]!.beside, "已移除，不能恢复", "Removed for good");
+  const notes = Object.fromEntries(now.leaving[0]!.notes.map(note => [note[1].split(" ")[0], note]));
   assert.deepEqual(Object.keys(notes).sort(), ["Air", "iPhone"]);
   says(notes.iPhone, "“iPhone”还接受“iPad”，下次同步后停止。着急的话，在“iPhone”上也移除它。", "iPhone still lets iPad in until its next sync. If it is urgent, remove iPad on iPhone too.");
   says(notes.Air, "“Air”还接受“iPad”，而且不会自己停止，因为它没有确认这台设备。请在“Air”上移除“iPad”。", "Air still lets iPad in and won’t stop by itself, because it hasn’t confirmed this device. Remove iPad on Air.");
@@ -169,7 +169,7 @@ test("a removed device has one row; below it stand, with both names, only those 
   await meet(mac, phone, air);
   now = await page(mac);
   assert.equal(await phone.is(pad), "stopped");
-  assert.deepEqual(now.removed.map(({ row, notes }) => [row.name, notes]), [["iPad", []]], "nothing is left to do");
+  assert.deepEqual([now.leaving, now.removed.map(({ row, notes }) => [row.name, notes])], [[], [["iPad", []]]], "nothing is left to do");
 });
 
 test("a device that is not confirmed here is no reason to say that all is well with a removal", { tags: ["identity.remove-device"] }, async t => {
@@ -321,22 +321,22 @@ test("a device of before that an earlier build had let in can be taken back, and
   assert.equal(mac.identity.owner(former), null);
 });
 
-test("started anew by hand, the device of before stands under Removed only while another device still accepts its code", { tags: ["identity.trust", "identity.remove-device"] }, async t => {
+test("started anew by hand, the device of before stands among my devices only while another device still accepts its code", { tags: ["identity.trust", "identity.remove-device"] }, async t => {
   const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
   await pair(mac, pad);
   await mac.press(renewDevice, { before: "me" });
   await mac.restart();
   let now = await page(mac);
   assert.deepEqual(now.bars, []);
-  assert.deepEqual(now.removed.map(({ row }) => row.former), [true]);
-  says(now.removed[0]!.beside, "它重新开始之前的核对码", "Its code from before it was started anew");
-  says(now.removed[0]!.notes[0], "“iPad”还接受这个核对码，直到你在“iPad”上确认这台设备。", "iPad still accepts this code until you confirm this device on iPad.");
+  assert.deepEqual([now.leaving.map(({ row }) => row.former), now.removed], [[true], []]);
+  says(now.leaving[0]!.beside, "它重新开始之前的核对码", "Its code from before it was started anew");
+  says(now.leaving[0]!.notes[0], "“iPad”还接受这个核对码，直到你在“iPad”上确认这台设备。", "iPad still accepts this code until you confirm this device on iPad.");
   await meet(mac, pad);
-  assert.equal((await page(mac)).removed.length, 1, "a sync alone changes nothing");
+  assert.equal((await page(mac)).leaving.length, 1, "a sync alone changes nothing");
   await yes(pad, mac);
   await meet(mac, pad);
   now = await page(mac);
-  assert.deepEqual(now.removed, []);
+  assert.deepEqual([now.leaving, now.removed], [[], []]);
   assert.match(line(now, "iPad").beside[1], /^Confirmed both ways/);
 });
 
