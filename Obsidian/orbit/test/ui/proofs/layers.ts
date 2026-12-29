@@ -270,6 +270,62 @@ export const layers: readonly Proof[] = [
     assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true);
     await screen.key("Escape");
   } },
+  { name: "Tab continues past a scrollable formula inside a dialog in both directions and still wraps at the ends", async run({ screen }) {
+    await screen.run(nest);
+    await screen.run(() => {
+      orbit.openDialog(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+        key: "dialog:scrollable-formula",
+        title: ["公式讨论", "Formula thread"],
+        start: {},
+        draw: () => orbit.createElement("div", { class: "orbit" },
+          orbit.createElement("button", { id: "top-btn", type: "button", "data-first": "" }, "Top"),
+          orbit.createElement("article", { id: "entry-1", tabIndex: 0 },
+            orbit.createElement("div", { id: "formula", style: { overflowX: "auto", width: "160px" } },
+              orbit.createElement("div", { style: { width: "480px", whiteSpace: "nowrap" } }, "integral from zero to one x dx = 1/2 plus long terms"))),
+          orbit.createElement("article", { id: "entry-2", tabIndex: 0 }, "Later reply"),
+          orbit.createElement("textarea", { id: "composer", rows: 2 })),
+      });
+    });
+    await screen.rest(80);
+    assert.equal(await screen.run(active), "top-btn");
+    const forward: string[] = [];
+    for (let step = 0; step < 8; step += 1) {
+      await screen.key("Tab");
+      forward.push(await screen.run(active) ?? "");
+    }
+    assert.equal(forward.includes("formula"), true, `formula should receive keyboard focus: ${JSON.stringify(forward)}`);
+    assert.equal(forward.includes("entry-2"), true, `forward Tab must reach entry-2 past formula: ${JSON.stringify(forward)}`);
+    assert.equal(forward.includes("composer"), true, `forward Tab must reach composer past formula: ${JSON.stringify(forward)}`);
+    assert.ok(forward.indexOf("formula") < forward.indexOf("composer"), `composer must follow formula: ${JSON.stringify(forward)}`);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#composer")!.focus(); });
+    const backward: string[] = [];
+    for (let step = 0; step < 5; step += 1) {
+      await screen.key("Shift+Tab");
+      backward.push(await screen.run(active) ?? "");
+    }
+    assert.equal(backward.includes("entry-2"), true, `Shift+Tab must reach entry-2: ${JSON.stringify(backward)}`);
+    assert.equal(backward.includes("top-btn"), true, `Shift+Tab must continue past formula to top-btn: ${JSON.stringify(backward)}`);
+    await screen.key("Escape");
+    await screen.rest(50);
+
+    await screen.run(() => {
+      orbit.openDialog(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+        key: "dialog:tail-formula",
+        title: ["末尾公式", "Tail formula"],
+        start: {},
+        draw: () => orbit.createElement("div", { class: "orbit" },
+          orbit.createElement("button", { id: "only-btn", type: "button", "data-first": "" }, "Only"),
+          orbit.createElement("div", { id: "tail-formula", style: { overflowX: "auto", width: "160px" } },
+            orbit.createElement("div", { style: { width: "480px", whiteSpace: "nowrap" } }, "trailing scrollable formula without composer"))),
+      });
+    });
+    await screen.rest(80);
+    await screen.run(() => { document.querySelector<HTMLElement>("#tail-formula")!.focus(); });
+    await screen.key("Tab");
+    assert.equal(await screen.run(() => document.activeElement?.closest(".orbit-dialog") !== null), true, "forward Tab from trailing scrollable formula stays inside dialog");
+    await screen.key("Escape");
+  } },
   { name: "the Escape of a Chinese input method never closes a dialog, a plain one does", async run({ screen }) {
     await screen.run(nest);
     await screen.run(() => { orbit.taskDialog(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, "task:composing", async () => {}); });
