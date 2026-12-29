@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { getBlocks, getOutline, intents, patchNote } from "../../../src/contracts/docmodel.ts"
 import { noNote } from "../../../src/modules/docmodel/words.ts"
+import { growingIn } from "../../../src/ui/note-layer/index.ts"
 import { DELTA, deskWithRuns, registered, TEXT } from "./desk.ts"
 
 const diary = "Private/Diary.md", secret = "# Appointment\n\nMedical details. ^visit\n", hidden = "Orbit/Unknown.md"
@@ -110,7 +111,7 @@ for (const way of ["outline", "blocks", "page", "preview", "changed", "patched",
   const { file, hide } = await registered(one, DELTA), reader = bounded("ao", () => true, shared).speaker
   const since = await one.finish(reader.call(getBlocks, { file, budget: 400 }))
   const begin = () => one.world.finish(answers.begin({ file, at: "", where: "end", key: "answer" }, reader))
-  const draft = way === "finish" || way === "finished" ? await begin() : undefined
+  const draft = way === "finish" || way === "finished" ? await begin() : undefined, pane = way === "begin" ? one.pages.open(DELTA) : null
   if (way === "changed") one.pages.outside(DELTA, "The private replacement.\n")
   if (way === "finish" || way === "finished" || way === "patched") {
     one.pages.meanwhile = moment => { if (moment === (way === "finish" ? "read" : "replaced")) hide() }
@@ -124,7 +125,10 @@ for (const way of ["outline", "blocks", "page", "preview", "changed", "patched",
   }
   if (way === "outline") await assert.rejects(one.finish(reader.call(getOutline, { file })), missing())
   else if (way === "blocks" || way === "page") await assert.rejects(one.finish(reader.call(getBlocks, { file, ...(way === "page" && { after: since.next! }) })), missing())
-  else if (way === "begin") await assert.rejects(begin(), missing())
+  else if (way === "begin") {
+    await assert.rejects(begin(), missing())
+    assert.equal(growingIn(pane!).length, 0, "nobody has it, so it is gone")
+  }
   else if (way === "finish" || way === "finished") {
     assert.ok(draft && "push" in draft)
     draft.push("new words")

@@ -73,6 +73,7 @@ export interface Host {
   mount(box: HTMLElement, path: string, blocks: () => readonly string[], grown: () => void): { draw(): void; end(): void }
 }
 
+/** Asked in every turn: throws if the caller may not do there any more what he is about to do, and gives the lasting key of the note at this path. */
 export type CheckNote = (path: string) => string | null
 
 export interface PatchRequest {

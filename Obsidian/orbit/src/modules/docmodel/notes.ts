@@ -241,8 +241,8 @@ export class Notes {
   }
 
   /** Shows an answer beside its block while it grows. It belongs to whoever began it: until it is over, nobody else gets its key. */
-  async begin(request: DraftRequest & { readonly check?: CheckNote }): Promise<Draft | No> {
-    const { path, at, since, where, key, by, from, check } = request, asked = JSON.stringify([at, since, where])
+  async begin(request: DraftRequest): Promise<Draft | No> {
+    const { path, at, since, where, key, by, from, check, known } = request, asked = JSON.stringify([at, since, where])
     return this.#turn<Draft | No>(path, { by, check, module: "docmodel" }, (_, live) => ({ write: null, then: () => {
       const { tree } = live, version = this.#version(live), no = (refused: Omit<Refused, "edit">): No => ({ ok: false, version, refused: [{ edit: 0, ...refused }] })
       if (from?.signal.aborted) return no({ why: "stopped" })
@@ -258,9 +258,10 @@ export class Notes {
         soon: draw => this.#host.soon(`draw:${key}`, draw),
         mount: (box, blocks, grown) => this.#host.mount(box, live.path, blocks, grown),
         left: () => { live.drafts.delete(draft) },
+        isKnown: () => { try { known?.(live.path); return true } catch { return false } },
         write: async text => {
           const answer = await this.#write(live.path, { by, key, check, module: "docmodel", ends: key, request: hash(JSON.stringify(["answer", asked, text]), 10) }, (now, prepareRaw) => draft.plan(now.tree, text, this.#host.guards(), prepareRaw))
-          check?.(live.path)
+          known?.(live.path)
           return answer.ok ? asWritten(live.path, answer) : { version: answer.version, refused: answer.refused }
         },
       })

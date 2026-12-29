@@ -4,7 +4,7 @@ import { docmodelModule, getBlocks, growingAnswers, patchNote } from "../../../s
 import type { GrowingAnswers } from "../../../src/contracts/docmodel.ts"
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts"
 import { agentEntry, contract, files, filesChanged, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts"
-import type { AgentEntry, Call, Context, FileInfo, Files, Module, Of, Operation, Setup } from "../../../src/kernel/index.ts"
+import type { AgentEntry, Call, Context, FileChange, FileInfo, Files, Module, Of, Operation, Setup } from "../../../src/kernel/index.ts"
 import { createSignalBridge } from "../../../src/platform/services/index.ts"
 import { noteLayer } from "../../../src/ui/note-layer/index.ts"
 import { MemoryPages as EnginePages } from "../../kit/pages/index.ts"
@@ -30,9 +30,17 @@ export class Desk extends Device {
     this.#bridge = bridge
   }
   /** As the host tells it after every save. */
-  async fileChanged(path: string) {
+  async fileChanged(path: string) { await this.#tell({ files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] }) }
+  /** Somebody moves a note, and the host tells it. */
+  async move(from: string, to: string) {
+    const { files } = this.pages
+    files.set(to, files.get(from)!)
+    files.delete(from)
+    await this.#tell({ files: [], moved: [{ from, to, folder: false, origin: { is: "typed" } }] })
+  }
+  async #tell(change: FileChange) {
     await this.world.finish(this.orbit.part(this.#bridge.module.of.id).start())
-    this.#bridge.emit(filesChanged, { files: [{ path, is: "changed", origin: { is: "other" } }], moved: [] })
+    this.#bridge.emit(filesChanged, change)
     await this.world.run()
   }
   override setup(): Setup {

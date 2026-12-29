@@ -69,12 +69,13 @@ export default implement(docmodelModule, context => {
     for (const { path } of changed) await notes?.saved(path)
   })
 
-  async function noteAt(file: string, eye: Look, create = false) {
-    return resolveNote(file, vault, (await registers())[0]?.code, eye, context.me, create)
-  }
-  async function managed(file: string, turn: Caller, create = false) {
+  const noteAt = async (file: string, eye: Look, isNew = false) => resolveNote(file, vault, (await registers())[0]?.code, eye, isNew)
+  /** For whoever writes. `mayWrite` is asked in every turn: between two of them a note can change its readers, and a run can read something private. */
+  async function writable(file: string, from: Caller, eye: Look = context.look(from), isNew = false) {
     await loadGuards()
-    return noteAt(file, context.look(turn), create)
+    const note = await noteAt(file, eye, isNew), { confine } = context.look(from)
+    const mayWrite = (path = note.path) => { const key = note.check(path); confine(note.readersOf(path)); return key }
+    return { ...note, mayWrite }
   }
   /** The part of a place behind the note, which has to be this one. */
   function placeIn({ path, pathOf }: ResolvedNote, at: string, index: number): Place {
@@ -105,7 +106,7 @@ export default implement(docmodelModule, context => {
     return now
   }
   const house: House = {
-    notes, noteAt: managed,
+    notes, writable: (file, turn, isNew) => writable(file, turn, undefined, isNew), noteAt: (file, turn) => noteAt(file, context.look(turn)),
     keyFor: (turn, module, key) => (key === undefined ? undefined : keyOfWork(turn, JSON.stringify([module, key]))),
     filesFor: turn => context.use(files, turn),
   }
@@ -126,15 +127,9 @@ export default implement(docmodelModule, context => {
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
-          const note = await managed(file, caller)
-          let draft: Draft | undefined
-          const check = (path?: string) => {
-            try { return note.check(path) }
-            catch (error) { draft?.drop(); throw error }
-          }
-          const begun = await notes.begin({ path: note.path, check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
-          if (begun instanceof Draft) draft = begun
-          check()
+          const note = await writable(file, caller)
+          const begun = await notes.begin({ path: note.path, check: note.mayWrite, known: note.check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
+          try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
         },
       },
@@ -166,9 +161,8 @@ export default implement(docmodelModule, context => {
       patchNote: {
         async run(input, turn) {
           const { file, since, edits, key, dryRun } = input
-          const note = await noteAt(file, turn), { path, check } = note, asked = editsIn(note, edits)
-          await loadGuards()
-          const result = await notes!.patch({ path, check, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) })
+          const note = await writable(file, turn, turn), { path, check, mayWrite } = note, asked = editsIn(note, edits)
+          const result = await notes!.patch({ path, check: mayWrite, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) })
           check()
           return answered(path, result)
         },

@@ -156,6 +156,7 @@ export const patchNote = operation({
     conflict: { en: "It cannot be told whether an earlier attempt was written.", zh: "无法确定之前那次是否已经写入。" },
     reused: { en: "The key belongs to another call.", zh: "这个 key 已用于另一次调用。" },
     busy: { en: "The note cannot be changed at this moment.", zh: "暂时无法修改这篇笔记。" },
+    private: { en: "This run has read something private, so it can only write into notes that the same person alone reads.", zh: "本次运行读取过私密内容，只能写入仅本人可见的笔记。" },
     "no-note": absentNote,
   },
   example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
@@ -246,11 +247,11 @@ export interface GrowingRequest {
 /** An answer that is shown in the note while it grows, and is no part of the note before `finish`. Once it has ended, every call does nothing. */
 export interface GrowingAnswer {
   readonly text: string;
-  /** `homeless`: its block is gone or can't be told apart any more; it stays visible, and `finish` is refused with the places that may be meant. */
+  /** `homeless`: its block is gone or can't be told apart any more; it stays visible, and `finish` is refused with the places that may be meant. `dropped` also tells that its caller may no longer know the note. */
   readonly state: "open" | "homeless" | "written" | "dropped";
   /** Takes the next piece of Markdown. It is drawn once a frame, however many pieces come. */
   push(more: string): void;
-  /** Writes the whole answer in one step of undo, also if the caller ends meanwhile. After a refusal nothing is written, and `text` still has the answer. */
+  /** Writes the whole answer in one step of undo, also if the caller ends meanwhile. After a refusal nothing is written, and `text` still has the answer. Throws `private` if its run has read something private and others read the note. */
   finish(): Promise<NoteWritten | NoteRefused>;
   /** Takes it away; the note stays as it is. */
   drop(): void;
@@ -300,6 +301,7 @@ export interface ManagedCreate {
 /**
  * Notes for one module, which works out by itself what to write. Each call is refused with a Refusal, as docmodel.patch is.
  * The caller has to be alive, may read the note, and may call the operation: this is asked before a text is handed out and again when it is written.
+ * A run that has read something private writes only into notes that the same person alone reads, and is refused with `private` otherwise.
  * Within the module's own regions that is enough. What it changes outside them is asked for as the same edits of docmodel.patch, and refused if they can't say it.
  * Regions of other modules can be neither changed nor made.
  */

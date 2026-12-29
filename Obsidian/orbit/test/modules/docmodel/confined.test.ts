@@ -1,0 +1,102 @@
+import assert from "node:assert/strict"
+import test, { type TestContext } from "node:test"
+import { docmodelModule, getBlocks, intents, managedNotes, patchNote } from "../../../src/contracts/docmodel.ts"
+import type { ManagedNotes } from "../../../src/contracts/docmodel.ts"
+import { contract, flag, give, implement, operation, Refusal, shape } from "../../../src/kernel/index.ts"
+import type { Key, Module, Speaker } from "../../../src/kernel/index.ts"
+import { growingIn } from "../../../src/ui/note-layer/index.ts"
+import { DELTA, deskWithRuns, registered, TEXT } from "./desk.ts"
+
+const DIARY = "Private/Diary.md", SECRET = "# Diary\n\nMedical details. ^visit\n", RIVER = "Shared/River.md", WORDS = "Words of the agent."
+const words = (id: string) => ({ en: id, zh: id })
+const list = operation({
+  id: "list.update", feature: "list.lines", does: "reach", agent: "may", name: words("list"), what: words("Writes a line."), says: () => "list", input: shape({}), output: shape({ done: flag(words("Done")) }), example: { input: {} },
+})
+const listed = contract({ id: "list", name: words("list"), what: words("Writes lines."), needs: [docmodelModule], operations: { list }, gives: [give(managedNotes, { id: "list.notes", feature: "list.lines", data: {} })] })
+
+async function start(t: TestContext, texts: Readonly<Record<string, string>> = { [DIARY]: SECRET, [DELTA]: TEXT, [RIVER]: TEXT }) {
+  let door!: ManagedNotes
+  const writer: Module = { of: listed, load: async () => ({ default: implement(listed, () => ({ operations: { list: { run: async () => ({ done: true }) } }, gives: { "list.notes": (notes: ManagedNotes) => { door = notes } } })) }) }
+  const desk = await deskWithRuns(texts, [writer]), { one, bounded, answers, entry } = desk
+  t.after(() => one.close())
+  const files = new Map<string, Awaited<ReturnType<typeof registered>>>()
+  for (const path of Object.keys(texts)) files.set(path, await registered(one, path))
+  const open = (at: "own-chat" | Key = "own-chat") => bounded("ao", () => true, { at })
+  const finish = <T>(work: Promise<T>) => one.world.finish(work)
+  const begin = async (turn: Speaker, file: string, key = "answer") => {
+    const answer = await finish(answers.begin({ file, at: "", where: "end", key }, turn))
+    assert.ok("push" in answer, JSON.stringify(answer))
+    answer.push(WORDS)
+    return answer
+  }
+  const work = (turn: Speaker) => ({ operation: list, input: {}, turn })
+  /** Every way in which the words of an agent get into a note. */
+  const ways: Record<string, (turn: Speaker, file: string) => Promise<unknown>> = {
+    patch: (turn, file) => one.finish(turn.call(patchNote, { file, key: "patch " + file, edits: [{ do: "insert", text: WORDS }] })),
+    preview: (turn, file) => one.finish(turn.call(patchNote, { file, dryRun: true, edits: [{ do: "insert", text: WORDS }] })),
+    write: (turn, file) => finish(door.write({ file, key: "write " + file, undo: "own step", make: ({ text }) => [{ from: text.length, to: text.length, insert: "\n" + WORDS + "\n" }] }, work(turn))),
+    create: (turn, file) => finish(door.create({ path: file.replace(/[^/]+$/, "New.md"), key: "create " + file, text: WORDS + "\n" }, work(turn))),
+    answer: async (turn, file) => finish((await begin(turn, file, "answer " + file)).finish()),
+  }
+  const read = (turn: Speaker, file = DIARY) => one.finish(turn.call(getBlocks, { file }))
+  const everything = () => JSON.stringify([...one.pages.files])
+  return { ...desk, door, files, open, finish, begin, ways, read, everything }
+}
+const refusal = (code: string) => (why: unknown) => why instanceof Refusal && why.code === code
+
+for (const place of ["own chat", "private note"] as const) for (const way of ["patch", "preview", "write", "create", "answer"]) test(`a run for the person's ${place} that has read something private writes into private notes and into no shared one: ${way}`, { tags: ["docmodel.patch", "docmodel.drafts", "docmodel.managed-regions"] }, async t => {
+  const { one, entry, files, open, ways, read, everything } = await start(t), write = ways[way]!, pane = one.pages.open(RIVER)
+  const speaker = () => open(place === "own chat" ? "own-chat" : files.get(DIARY)!.file).speaker, run = speaker()
+  await write(speaker(), DELTA)
+  await read(run)
+  assert.equal(entry.drew(run), true)
+  const before = everything(), kept = [...one.orbit.me.all(intents)].length
+  await assert.rejects(write(run, RIVER), refusal("private"))
+  assert.deepEqual([everything(), pane.text, growingIn(pane).length, [...one.orbit.me.all(intents)].length], [before, TEXT, 0, kept], "nothing of it is left anywhere")
+  const shared = () => one.disk.names("log/").map(name => one.disk.peek(name)).join("")
+  const log = shared()
+  await write(run, DIARY)
+  assert.equal(everything() !== before, way !== "preview")
+  assert.equal(shared(), log, "a colleague's device hears nothing of it")
+})
+
+test("what a run reads while its answer grows counts when the answer is finished", { tags: ["docmodel.drafts"] }, async t => {
+  const { one, open, begin, finish, read } = await start(t), { speaker } = open(), pane = one.pages.open(DELTA)
+  const answer = await begin(speaker, DELTA)
+  await read(speaker)
+  await assert.rejects(finish(answer.finish()), refusal("private"))
+  assert.deepEqual([one.pages.files.get(DELTA), pane.text, answer.state, answer.text], [TEXT, TEXT, "open", WORDS], "the words are still there for whoever wants to place them")
+  assert.equal(growingIn(pane).length, 1)
+  answer.drop()
+  assert.equal(growingIn(pane).length, 0)
+})
+
+test("a note that leaves the private folder while an answer grows in it takes the answer only once it is private again", { tags: ["docmodel.drafts"] }, async t => {
+  const { one, open, begin, finish } = await start(t), { speaker } = open()
+  const answer = await begin(speaker, DIARY)
+  await one.move(DIARY, "Shared/Diary.md")
+  await assert.rejects(finish(answer.finish()), refusal("private"))
+  assert.deepEqual([one.pages.files.get("Shared/Diary.md"), answer.state, answer.text], [SECRET, "open", WORDS])
+  await one.move("Shared/Diary.md", DIARY)
+  assert.ok("saved" in await finish(answer.finish()))
+  assert.equal(one.pages.files.get(DIARY), SECRET + "\n" + WORDS + "\n")
+})
+
+test("what a run has written into a private note is one step of undo, and what takes it back goes nowhere else", { tags: ["docmodel.patch", "docmodel.undo-own"] }, async t => {
+  const { one, open, read } = await start(t), { speaker } = open(), pane = one.pages.open(DIARY), steps = pane.steps
+  const { version, blocks } = await read(speaker)
+  const remove = () => one.finish(speaker.call(patchNote, { file: DIARY, since: version, edits: [{ do: "replace", at: blocks[1]!.at, text: "Nothing." }] }))
+  await remove()
+  assert.deepEqual([pane.steps, pane.text.includes("Medical")], [steps + 1, false])
+  pane.undo()
+  assert.equal(pane.text, SECRET)
+  one.pages.close(pane)
+  const again = await read(speaker), done = await one.finish(speaker.call(patchNote, { file: DIARY, since: again.version, edits: [{ do: "replace", at: again.blocks[1]!.at, text: "Nothing." }] }))
+  assert.ok(JSON.stringify(done.back).includes("Medical"))
+  const back = (file: string) => one.finish(speaker.call(patchNote, { file, since: done.version, edits: done.back }))
+  await one.move(DIARY, "Shared/Diary.md")
+  await assert.rejects(back("Shared/Diary.md"), refusal("private"))
+  await one.move("Shared/Diary.md", DIARY)
+  await back(DIARY)
+  assert.equal(one.pages.files.get(DIARY), SECRET)
+})

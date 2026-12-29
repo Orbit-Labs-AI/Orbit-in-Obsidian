@@ -12,49 +12,49 @@ const typed = (asked: string) => asked.trim().replace(/^\[\[|\]\]$/g, "").replac
 
 export type ResolvedNote = ReturnType<typeof resolveNote>
 
-export function resolveNote(asked: string, vault: Files | undefined, register: FileRegister | undefined, eye: Look, me: string, create = false) {
-  const owner = !eye.by.agent && eye.by.person === me
-  const visible = (path: string) => {
-    if (owner) return true
-    const scope = register?.privacy(path, eye)
-    return scope === "shared" || scope === "private" && eye.by.person === me
-  }
+/** The note that somebody asks for, as he may know it. `check` is asked again whenever something of it is told, because it can become private or go meanwhile. */
+export function resolveNote(asked: string, vault: Files | undefined, register: FileRegister | undefined, eye: Look, isNew = false) {
+  const isAgent = eye.by.agent !== undefined
+  const readersOf = (path: string) => register?.privacy(path, eye) ?? "unknown"
+  const sees = (path: string) => !isAgent || readersOf(path) !== "unknown"
+  /** The same for a note that isn't there and for one that he may not know: an agent isn't even given back the name that it asked for. */
   const missing = (file: string) => {
     const near: string[] = []
     if (!file.startsWith("file:")) {
       const name = titleOf(typed(file))
       for (const info of vault?.all() ?? []) {
-        if (info.folder || !/\.md$/i.test(info.path) || titleOf(info.path) !== name || !visible(info.path)) continue
+        if (info.folder || !/\.md$/i.test(info.path) || titleOf(info.path) !== name || !sees(info.path)) continue
         near.push(info.path)
         if (near.length === 5) break
       }
     }
-    return noNote(owner ? file : undefined, near)
+    return noNote(isAgent ? undefined : file, near)
   }
   function pathOf(file: string) {
     if (file.startsWith("file:")) {
       const state = register?.about(file as FileKey, eye)
-      if (state?.is === "here" && visible(state.path)) return state.path
+      if (state?.is === "here" && sees(state.path)) return state.path
       throw state?.is === "on-its-way" ? onItsWay() : missing(file)
     }
     const name = typed(file), info = vault?.get(/\.md$/i.test(name) ? name : name + ".md")
-    if (!info || info.folder || !visible(info.path)) throw missing(file)
+    if (!info || info.folder || !sees(info.path)) throw missing(file)
     return info.path
   }
-  const path = create ? asked : pathOf(asked)
-  const key = owner || create ? undefined : register?.keyOf(path, eye)
-  function check(current = path) {
-    if (!visible(current) || !owner && !create && !vault?.get(current)) throw missing(asked)
-    const now = register?.keyOf(current, eye)
-    if (key && key !== now) {
-      const state = register?.about(key, eye)
+  const path = isNew ? asked : pathOf(asked)
+  let last = { path, key: isAgent && !isNew ? register?.keyOf(path, eye) : undefined }
+  /** Gives the lasting key of the note at this path. Whoever has followed the note through a new name asks for that; where no name has changed, another note may have taken the place. */
+  function check(current = path): string | null {
+    if (!sees(current) || isAgent && !isNew && !vault?.get(current)) throw missing(asked)
+    const key = register?.keyOf(current, eye)
+    if (isAgent && last.key && last.path === current && last.key !== key) {
+      const state = register?.about(last.key, eye)
       if (state?.is !== "here" || state.path !== current) throw missing(asked)
     }
-    return now ?? null
+    last = { path: current, key }
+    return key ?? null
   }
-  return { path, pathOf, check }
+  return { path, pathOf, readersOf, check }
 }
-
 
 export interface OutlineEntry { readonly at: Place; readonly level: number; readonly title: string; readonly blocks: number; readonly characters: number }
 export interface ReadBlock {
