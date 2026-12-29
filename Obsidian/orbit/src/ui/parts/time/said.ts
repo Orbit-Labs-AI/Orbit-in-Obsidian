@@ -38,6 +38,16 @@ export function due(at: string, nowMs: number, closed: boolean): Said {
   return { text: [`${text[0]}，还有 ${days} 天`, `${text[1]}, in ${days} days`], tone: "ink" };
 }
 
+/** How long is left, without the day itself as long as today counts: for a row in which the day would crowd out what it is about. */
+export function left(at: string, nowMs: number): Said {
+  const date = dateOf(at);
+  if (!date) return { text: asWritten(at), tone: "ink" };
+  const days = daysTo(date, nowMs), text = day(date, new Date(nowMs), days);
+  if (days < 0) return { text: [`逾期 ${-days} 天`, `${-days} ${days === -1 ? "day" : "days"} overdue`], tone: "crit" };
+  if (days < 2) return { text: ([["今天截止", "due today"], ["明天截止", "due tomorrow"]] as const)[days]!, tone: "near" };
+  return { text: [`${text[0]}截止`, `due ${text[1]}`], tone: "ink" };
+}
+
 export function atClock(at: string, nowMs: number): Words | null {
   const date = dateOf(at);
   if (!date) return null;

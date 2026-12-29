@@ -5,13 +5,14 @@ import {
 } from "../../../contracts/comment.ts";
 import { drafts } from "../../../contracts/editor.ts";
 import { Refusal, type Draw, type Key, type Look, type Rec, type Stay } from "../../../kernel/index.ts";
-import { AlertBar, derived, fill, h, mount, state, type Child, type Surface, type Words } from "../../../ui/index.ts";
+import { AlertBar, asWritten, derived, fill, h, mount, state, type Child, type Surface, type Words } from "../../../ui/index.ts";
 import { createNoteDrawer } from "../note/index.ts";
 import { both, createCommentEnv, writeKey, type Around, type Meant } from "../thread/ground.ts";
 import type { TrashReads } from "../thread/part.ts";
 import { createPassages } from "../thread/passages.ts";
 import { createRemoval } from "../thread/remove.ts";
 import { createThreadDrawer } from "../thread/thread.ts";
+import { drawnQuote } from "./standing.ts";
 import { words } from "./words.ts";
 
 export type { Around, Meant, TrashReads };
@@ -57,11 +58,7 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
 
   const env = createCommentEnv(around, surface, on, Boolean(input.embedded));
 
-  title(derived(() =>
-    env.name.value
-      ? fill(shown.value ? words.thread : writing.value ? words.passages : words.about, { name: env.name.value })
-      : words.bare,
-  ));
+  title(derived(() => env.name.value ? asWritten(env.name.value) : words.bare));
 
   const show = (thread: ThreadKey | null) => {
     env.report(null);
@@ -99,16 +96,7 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
 
   const passageSet = createPassages(env, picked, pointed, writing);
 
-  const backLabel = (): Words | null => {
-    if (!on.value) return null;
-    if (input.embedded) return words.taskBack;
-    if (env.taskKey.value) {
-      return env.taskRow.value?.title
-        ? fill(words.taskBackNamed, { name: env.taskRow.value.title })
-        : words.taskBackGeneric;
-    }
-    return words.back;
-  };
+  const backLabel = (): Words | null => on.value && (all.value.length > 1 ? fill(words.counted, { name: words.back, n: all.value.length }) : words.back);
 
   const threadDrawer = createThreadDrawer({
     env,
@@ -131,6 +119,7 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
     selected,
     removal,
     viewOf,
+    quoteOf: row => { const quote = row.anchors[0] && passageSet.quotes.value.get(row.anchors[0]); return quote ? drawnQuote(quote) : null; },
     onOpenThread: show,
     onOpenDraft: selection => { writing.value = selection; },
   });

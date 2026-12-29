@@ -2,8 +2,8 @@ import type { Comment, SelectionKey, SelectionRow, Thread, ThreadKey } from "../
 import type { drafts } from "../../../contracts/editor.ts";
 import type { Key, Rec } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Disclosure, fill, h, ItemLink, Native, UnfoldingAction,
-  type Child, type Live, type Words,
+  ActionRow, AlertBar, asWritten, Disclosure, fill, h, ItemLink, list, Native, sentence, Time, UnfoldingAction,
+  type Child, type Fact, type Live, type Words,
 } from "../../../ui/index.ts";
 import { standingOf } from "../rules.ts";
 import { writeKey, type CommentEnv } from "../thread/ground.ts";
@@ -20,31 +20,35 @@ export interface NoteViewOptions {
   readonly selected: { value: boolean; peek(): boolean };
   readonly removal: ThreadRemoval;
   viewOf(id: ThreadKey): ThreadProjection;
+  /** The first of the words it points at; nothing where it is about the whole. */
+  quoteOf(row: Thread): string | null;
   onOpenThread(thread: ThreadKey): void;
   onOpenDraft(selection: SelectionKey): void;
 }
 
-export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => Child {
-  const { env, all, saved, picked, selected, removal, viewOf, onOpenThread, onOpenDraft } = options;
-  const { around, stay, host, barrier, canWrite, canRestore, readOnly, previewOf, say } = env;
-  const { about, same, privacy } = around;
-  const fold = (key: string, label: Words, count: number, waits: boolean, draw: () => Child) =>
-    count > 0 && h(Disclosure, {
-      key, label, place: "comment." + key,
-      folds: [{ id: key, waits, says: fill(words.counted, { name: label, n: count }), draw }],
-    });
+interface Talk { readonly row: Thread; readonly first: Comment; readonly last: Comment; readonly count: number }
 
-  const list = (
-    key: string,
-    label: Words,
-    rows: readonly { readonly row: Thread; readonly first: Comment }[],
-    open: boolean,
-  ): Child =>
-    fold(key, label, rows.length, open, () =>
-      rows.map(({ row, first }) =>
-        h(ItemLink, { key: row.thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => onOpenThread(row.thread) }),
-      ),
-    );
+export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => Child {
+  const { env, all, saved, picked, selected, removal, viewOf, quoteOf, onOpenThread, onOpenDraft } = options;
+  const { around, stay, host, barrier, canWrite, canRestore, readOnly, previewOf, say } = env;
+  const { about, same, privacy } = around, { whoOf } = env;
+  const fold = (id: string, label: Words, count: number, waits: boolean, draw: () => Child) =>
+    count > 0 ? [{ id, waits, says: fill(words.counted, { name: label, n: count }), draw }] : [];
+
+  const facts: readonly Fact<Talk>[] = [
+    { id: "count", name: words.replies, width: 72, end: true, draw: ({ count }) => count === 2 ? words.oneReply : count > 2 && fill(words.replies, { n: count - 1 }) },
+    { id: "last", name: words.lastSaid, width: 184, end: true, draw: ({ last }) => {
+      const who = whoOf(last.$.made).words, { at } = last.$.made;
+      return at ? sentence(words.lastBy, { who, when: h(Time, { at }) }) : who;
+    } },
+  ];
+  const talks = (id: string, label: Words, rows: readonly Talk[]): Child => list<Talk>({
+    label, place: "comment." + id, rows, facts, empty: words.bare,
+    id: ({ row }) => row.thread,
+    name: ({ first }) => previewOf(first.said.text),
+    belongs: ({ row }) => { const quote = quoteOf(row); return quote ? fill(words.passage, { words: quote }) : null; },
+    onOpen: ({ row }) => onOpenThread(row.thread),
+  });
 
   const trashRow = (key: string, titleText: string, onOpen: () => void, onRestore?: () => void): Child =>
     h(
@@ -57,9 +61,8 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
       h(ItemLink, { title: titleText, to: "message", hang: true, onOpen }),
     );
 
-  const trashSection = (goneThreads: readonly Child[], goneComments: readonly Comment[]): Child => {
-    const total = goneThreads.length + goneComments.length;
-    return fold("deleted", words.deletedSection, total, false, () => [
+  const trashed = (goneThreads: readonly Child[], goneComments: readonly Comment[]) =>
+    fold("deleted", words.deletedSection, goneThreads.length + goneComments.length, false, () => [
       ...goneThreads,
       ...goneComments.map(row =>
         trashRow(
@@ -70,14 +73,13 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
         ),
       ),
     ]);
-  };
 
-  const unsentList = (aboutKey: Key): Child => {
+  const unsent = (aboutKey: Key) => {
     void saved.value;
     void picked.value;
-    const unsent = unsentOn(stay, aboutKey, same);
-    return fold("unsent", words.unsent, unsent.length, true, () =>
-      unsent.map(({ selection, preview }) =>
+    const kept = unsentOn(stay, aboutKey, same);
+    return fold("unsent", words.unsent, kept.length, true, () =>
+      kept.map(({ selection, preview }) =>
         h(ItemLink, {
           key: selection,
           title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }),
@@ -92,7 +94,7 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
   return (requested: Key): Child => {
     const aboutKey = writeKey(about, requested);
     const goneThreads: Child[] = [];
-    const visibleThreads: { readonly row: Thread; readonly first: Comment }[] = [];
+    const visibleThreads: Talk[] = [];
     const goneComments: Comment[] = [];
     const keys = about(aboutKey)?.keys;
     for (const row of all.value) {
@@ -110,11 +112,12 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
         );
       } else {
         goneComments.push(...view.deleted);
-        if (first) visibleThreads.push({ row, first });
+        if (first) visibleThreads.push({ row, first, last: view.visible.at(-1)!, count: view.visible.length });
       }
     }
     const resolved = visibleThreads.filter(({ row }) => standingOf(row).is === "resolved");
-    const scope = privacy(aboutKey);
+    const open = visibleThreads.filter(one => !resolved.includes(one)), scope = privacy(aboutKey);
+    const folds = [...unsent(aboutKey), ...fold("resolved", words.resolved, resolved.length, false, () => talks("resolved", words.resolved, resolved)), ...trashed(goneThreads, goneComments)];
     return [
       env.trouble(),
       scope === "private" && h(AlertBar, { key: "private", text: stay.workspace.kind === "team" ? onDevice.privateStart : words.privateStart }),
@@ -139,10 +142,8 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
                     0,
                   )(element, own),
               }),
-      unsentList(aboutKey),
-      list("open", words.open, visibleThreads.filter(row => !resolved.includes(row)), true),
-      list("resolved", words.resolved, resolved, false),
-      trashSection(goneThreads, goneComments),
+      open.length > 0 && talks("open", words.open, open),
+      folds.length > 0 && h(Disclosure, { key: "rest", label: words.back, place: "comment.rest", folds }),
     ];
   };
 }

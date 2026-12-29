@@ -205,5 +205,9 @@
     .orbit-page {
       --orbit-page-edge: 14px;
     }
+
+    .orbit-page-title {
+      font-size: calc(var(--orbit-text) * 1.375);
+    }
   }
 }

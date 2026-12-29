@@ -144,6 +144,8 @@ export const Thread = component({
     announce: s.optional(s.words()),
     composer: s.optional(s.own<ThreadComposer>()),
     footer: s.optional(s.slot()),
+    /** The way to what stands around this discussion, at the end of the line that says what it is about. */
+    aside: s.optional(s.slot()),
   },
   words: {
     resolve: ["解决", "Resolve"],
@@ -388,11 +390,13 @@ export const Thread = component({
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined) => {
     if (!actions || actions.length === 0) return null;
     const first = actions[0]!;
-    const rest = actions.slice(1);
-    const words = ui.ground.win.value.matchMedia("(hover: none)").matches ? "icon" : "unfold";
+    const finger = ui.ground.win.value.matchMedia("(hover: none)").matches;
+    const words = finger ? "icon" : "unfold";
     const quietFirst = first.id === "copy";
+    const gathered = finger && quietFirst && actions.length > 1;
+    const rest = gathered ? actions : actions.slice(1);
     return createElement("div", ui.at("entry-actions"),
-      createElement("span", ui.at("entry-action", { quiet: quietFirst }),
+      !gathered && createElement("span", ui.at("entry-action", { quiet: quietFirst }),
         createElement(UnfoldingAction, {
           key: first.id,
           icon: first.icon,
@@ -514,7 +518,7 @@ export const Thread = component({
   const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
     createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
 
-  return ({ label, entries, firstUnread, passages, passageSummary, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
+  return ({ label, entries, firstUnread, passages, passageSummary, status, place, empty, onResolve, onReopen, onStop, composer, footer, aside }) => {
     const lang = ui.host.language.value;
     const drawStream = () => {
       const { above, below } = rows.span.value;
@@ -564,7 +568,7 @@ export const Thread = component({
       label: ui.words("passages"), place: "thread.passages",
       folds: [{ id: "passages", says: passageSummary, draw: () => drawPassages(passages) }],
     }) : drawPassages(passages);
-    const hasHeader = passages.length > 0 || status === "working" || status === "waiting" || Boolean(onResolve);
+    const hasHeader = passages.length > 0 || Boolean(aside) || status === "working" || status === "waiting" || Boolean(onResolve);
     const composerKey = composer ? (composer.key ?? place ?? "") : "";
     const hasFoot = footer || composer || showLatest.value;
 
@@ -576,12 +580,12 @@ export const Thread = component({
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),
         status === "working" && onStop && createElement(UnfoldingAction, { icon: "square", label: ui.words("stop"), words: "shown", onPress: () => { pendingFocus = "composer"; onStop(); } }),
-        onResolve && createElement(UnfoldingAction, { icon: "check", label: ui.words("resolve"), words: "unfold", toward: "start", onPress: () => { pendingFocus = "reopen"; onResolve(); } }))),
+        onResolve && createElement(UnfoldingAction, { icon: "check", label: ui.words("resolve"), words: "unfold", toward: "start", onPress: () => { pendingFocus = "reopen"; onResolve(); } }),
+        aside)),
     drawStream(),
     hasFoot && createElement("div", { ...ui.at("foot"), ref: setFoot },
       showLatest.value && createElement("div", ui.at("latest-wrap"),
         createElement(Button, { label: ui.words("jumpLatest"), tone: "main", icon: "chevron-down", onPress: scrollToBottom })),
-      footer && createElement("div", ui.at("foot-extra"), footer),
       composer && createElement("div", ui.at("composer"), createElement(Native, {
         key: composerKey,
         mount(element, life) {
@@ -589,6 +593,7 @@ export const Thread = component({
           composerFocusHandle = composer.mount(element, life) ?? null;
           life.own(() => { composerFocusHandle = null; });
         },
-      }))));
+      })),
+      footer && createElement("div", ui.at("foot-extra", { inside: composer !== undefined }), footer)));
   };
 });
