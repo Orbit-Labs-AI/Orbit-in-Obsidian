@@ -13,6 +13,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- **New team chat** shares new questions and complete answers under each member’s name. Repeated sends appear once. Existing private chats, instructions, drafts and attachments stay private.
+
 - [Citations](docs/guide/cite.md) use ordinary Markdown footnotes with offline search, optional register and local Zotero lookup, and bibliography formatting.
 
 Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:

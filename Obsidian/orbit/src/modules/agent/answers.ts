@@ -2,6 +2,7 @@ import { BUILT_IN, cannot, isActive, requests, settleRequest, type Handoff, type
 import {
   answerRefusals, answers, canRetryUndo, confirmAnswer, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type AnswerSource, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
 } from "../../contracts/answer.ts";
+import { isTeamTurn } from "../../contracts/alphaino.ts";
 import { comments, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
 import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
@@ -229,7 +230,7 @@ export class Answers implements Answering {
     this.#context.work.once(`partial:${request}`, "now", async from => {
       const row = this.#context.get(answers, request), asked = this.#context.get(requests, request);
       if (row?.state !== "kept" || row.why !== "broken" || row.whole || !asked || !["stopped", "failed"].includes(asked.state) ||
-        asked.from || row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
+        asked.from || row.to?.how === "turn" && isTeamTurn(row.to.turn) || row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
       let ready = await this.#fresh({ ...this.#plain(row), state: "writing", why: null, says: null });
       if (ready.state === "kept") return this.#keep(request, ready, row.$.revision);
       if (isNote(ready.to)) {
@@ -313,13 +314,13 @@ export class Answers implements Answering {
   #keep(request: RequestKey, as: Kept, expect?: Revision): Promise<void> { return this.#record(request, { ...as, says: as.state === "kept" ? worded(as) : null }, expect); }
   #as({ id, model, session }: Kept["agent"], way: Way, { signal, isLive, stillShared, from }: Turn): Speaker {
     return this.#context.use(agentEntry).open({
-      agent: { id, ...(model !== null && { model }), ...(session !== null && { session }) }, from, signal,
-      ...way.chat && { answer: { at: "own-chat" as const } },
+      agent: { id, ...(way.chat !== "team" && model !== null && { model }), ...(session !== null && { session }) }, from, signal,
+      ...way.chat === "private" && { answer: { at: "own-chat" as const } },
       bounds: ({ operation }) => isLive() && way.allows.includes(operation) && stillShared?.() !== false ? { yes: true } : { yes: false, code: "over", says: answerRefusals.unplaced },
     });
   }
   async #private(run: Speaker, to: Kept["to"]): Promise<boolean> {
-    if (to?.how === "turn") return true;
+    if (to?.how === "turn") return !isTeamTurn(to.turn);
     if (!isNote(to) || !this.#classifiers.length) return false;
     const file = fileOf(to.place) as Key, { out: { path } } = await run.call(getBlocks, { file, budget: 200 });
     for (const item of this.#classifiers) if (await (item.code ?? await item.load()).classify(file, path) !== "private") return false;

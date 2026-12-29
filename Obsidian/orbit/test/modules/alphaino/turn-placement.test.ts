@@ -1,5 +1,6 @@
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { updateSettings } from "../../../src/kernel/index.ts";
 import { requestsOn, type RequestSeen } from "../../../src/contracts/agent.ts";
 import { answerOf, createQuestion, getChat, type ChatKey } from "../../../src/contracts/alphaino.ts";
 import { createComment } from "../../../src/contracts/comment.ts";
@@ -67,6 +68,47 @@ test("a private note answers its own chat but never reaches the model in the nex
   doesNotMatch(body, /QUOTE_614|Review this offer/);
   deepStrictEqual(lab.said().map(one => one.text), ["Public reply."]);
   deepStrictEqual(order(lab), [own.key, shared.ask.request]);
+});
+
+test("a team sending uses only the member's local agent and the shared history, not personal instructions or attachments", {
+  tags: ["alphaino.live-answer", "context.privacy"],
+}, async t => {
+  const lab = new Lab(), setup = lab.device.setup.bind(lab.device), host = lab.device.host.bind(lab.device);
+  lab.device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Harbour" } });
+  lab.device.host = () => ({ ...host(), privacy: { tell() {} } });
+  await lab.open();
+  t.after(() => lab.device.close());
+  const { me } = lab.orbit;
+  await lab.soon(me.call(updateSettings, { for: "person", set: { "alphaino.instructions": "PRIVATE_MANNER" } }));
+  await lab.soon(me.call(createQuestion, { words: "PRIVATE_QUESTION", files: [{ name: "local", type: "text/plain", title: "PRIVATE_FILE" }] }));
+  const send = async (words: string, chat?: ChatKey) => {
+    const { out } = await lab.soon(me.call(createQuestion, { share: words, words, ...chat && { chat } }));
+    const request = lab.request({ key: out.turn, words, about: [about(out.turn)] });
+    await lab.send(request);
+    await lab.ends(request);
+    deepStrictEqual(lab.state(request), ["answered", null]);
+    return out;
+  };
+  lab.door.play = one => { one.say("Shared answer"); one.end(); };
+  const question = await send("Team question");
+  const replay = lab.request({ key: "other-press", words: "Team question", about: [about(question.turn), about("request:private", "chosen")] });
+  strictEqual("cannot" in await lab.soon(lab.port().offer(replay)), true);
+  await send("Follow-up", question.chat);
+  strictEqual(lab.door.sent.length, 2);
+  match(lab.door.sent[1]!.event.body, /Team question/);
+  match(lab.door.sent[1]!.event.body, /Shared answer/);
+  for (const one of lab.door.sent) doesNotMatch(one.event.body, /PRIVATE_/);
+  strictEqual((await replies(lab, question.chat)).length, 2);
+  lab.door.play = one => one.say("NOT_FINISHED");
+  const { out } = await lab.soon(me.call(createQuestion, { share: "stop", words: "Check", chat: question.chat }));
+  const pending = lab.request({ key: out.turn, words: "Check", about: [about(out.turn)] });
+  await lab.send(pending);
+  const later = await sent(lab, pending);
+  await lab.soon(lab.port().stop(pending.ask.request));
+  later.end();
+  await lab.pass();
+  deepStrictEqual(lab.state(pending), ["stopped", null]);
+  strictEqual((await replies(lab, question.chat)).length, 2);
 });
 
 test("three questions across two chats finish in order; replaying a waiting press or reopening cannot send twice", {

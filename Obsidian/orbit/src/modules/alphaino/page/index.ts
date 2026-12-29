@@ -1,6 +1,6 @@
 import { belowAnswer, BUILT_IN, desk, requests, requestsView, stopRequest, type AnswerShown, type RequestRow, type RequestsShown } from "../../../contracts/agent.ts";
 import {
-  chats, chatView, createQuestion, draftOf, enterSends, listChats, NEW, nextOf, nexts, restoreChat, saveNext, turnOf, turns, updateChat,
+  chats, chatView, createQuestion, draftOf, enterSends, inChat, listChats, memberChat, NEW, NEW_TEAM, nextOf, nexts, restoreChat, saveNext, teamTurnOf, turnOf, turns, updateChat,
   type alphainoModule, type Chat, type ChatKey, type Turn, type TurnKey,
 } from "../../../contracts/alphaino.ts";
 import { answers, type KeptAnswer } from "../../../contracts/answer.ts";
@@ -8,6 +8,7 @@ import { drafts, fields, type ComposerHandle, type ComposerOptions } from "../..
 import { asking, choiceOf, TRIGGER, type AskingField, type Handle, type Name as Named, type Recipient, type RequestKey, type Wish } from "../../../contracts/mention.ts";
 import { privateFiles } from "../../../contracts/services.ts";
 import { Refusal, type Context, type Draw, type Implementation, type Item, type Json, type Stay } from "../../../kernel/index.ts";
+import { holdsSecret } from "../../../shared/secret.ts";
 import { given } from "../../../ui/given.ts";
 import {
   AlertBar, asWritten, Contribution, derived, EmptyState, fill, h, LoadingState, mount, Native, Page, pair, screens as screenService, sentence, state, Thread, toast, together,
@@ -21,7 +22,8 @@ import type { Around, Parts } from "./parts.ts";
 import { renaming } from "./rename.ts";
 import { words } from "./words.ts";
 
-type Shown = ChatKey | typeof NEW;
+type Shown = ChatKey | typeof NEW | typeof NEW_TEAM;
+const starting = (now: Shown | null): now is typeof NEW | typeof NEW_TEAM => now === NEW || now === NEW_TEAM;
 /** Where the person is led: a chat, the last one where none is named, and words that wait in its field until he sends them. */
 export interface Wanted { readonly chat: Shown | null; readonly turn?: TurnKey | null; readonly words?: string }
 const NEWEST = 12;
@@ -79,10 +81,18 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   /** Obsidian writes the title of a view into the layout of the vault, so the title of a private chat never stands there. */
   surface.title(words.name);
 
-  const key = derived(() => shown.value === NEW ? null : shown.value), rows = live<Turn>(turns, () => { const chat = key.value; return { where: (row: Turn) => chat !== null && row.chat === chat }; });
-  const about = live<Chat>(chats, () => { const chat = key.value; return { where: (row: Chat) => row.chat === chat }; }), chat = derived(() => about.value[0]);
+  const team = context.workspace.kind === "team";
+  const key = derived(() => starting(shown.value) ? null : shown.value), rows = live<Turn>(turns, () => { const chat = key.value; return { where: (row: Turn) => chat !== null && row.chat === chat }; });
+  const about = live<Chat>(chats, () => { const chat = key.value; return { where: (row: Chat) => row.chat === chat && (row.$.private || team && memberChat(row)) }; });
+  const chat = derived(() => about.value.find(row => row.chat === key.value));
+  const shared = derived(() => shown.value === NEW_TEAM || !!chat.value?.member);
+  const readOnly = derived(() => !!chat.value?.member && chat.value.member !== stay.me);
   const next = live<{ readonly model: string | null; readonly thinking: string | null }>(nexts, { where: (row: { readonly next: string }) => row.next === nextOf(NEW) });
-  const ordered = derived(() => inOrder(rows.value)), exchanges = derived(() => exchangesOf(ordered.value));
+  const ordered = derived(() => {
+    const parent = chat.value;
+    return parent ? inOrder(rows.value.filter(row => inChat(row, parent))) : [];
+  });
+  const exchanges = derived(() => exchangesOf(ordered.value));
   const mine = derived(() => ordered.value.flatMap(turn => turn.after ? [] : [turn.turn]).join(" "));
   const asked = live<RequestRow>(requests, () => { const on = new Set<string>(mine.value.split(" ")); return { where: (row: RequestRow) => on.has(row.on[0] ?? "") }; });
   const kept = live<KeptAnswer>(answers, () => { const all = new Set(asked.value.map(row => row.request)); return { where: (row: KeptAnswer) => all.has(row.request) }; });
@@ -114,7 +124,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   /** What is already written stays before the new words. */
   const place = async (): Promise<void> => {
     const now = composerNow();
-    if (!now || !waiting) return;
+    if (!now || !waiting || shared.peek()) return;
     await now.settle();
     if (composerNow() !== now || !waiting) return;
     const text = waiting;
@@ -126,7 +136,10 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     together(() => { shown.value = chat; at.value = turn; view.value = "chat"; trouble.value = null; problem.value = null; });
     screen.keep?.({ chat } satisfies Json);
   };
-  const last = async (): Promise<Shown> => (await stay.call(listChats, { limit: 1 })).out.chats[0]?.chat ?? NEW;
+  const last = async (): Promise<Shown> => {
+    const row = (await stay.call(listChats, { limit: 1 })).out.chats[0];
+    return row && !row.member ? row.chat : NEW;
+  };
   const lead = ({ chat, turn = null, words: text }: Wanted): void => {
     if (chat) open(chat, turn);
     else if (shown.peek() === null) void last().then(found => { if (!life.ended && shown.peek() === null) open(found); }, error => { host.report(error); open(NEW); });
@@ -147,7 +160,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     life.size(screen.el, ({ width, height }) => { shownSize.value = width > 0 && height > 0; });
     life.effect(() => {
       const now = shown.value;
-      if (!shownSize.value || listing.value || now === null || (now !== NEW && !chat.value)) return;
+      if (!shownSize.value || listing.value || shared.value || now === null || (now !== NEW && !chat.value)) return;
       const handles = [
         ...always.value,
         ...along.now.value.about.filter(one => !always.value.some(other => isSame(one, other))),
@@ -164,27 +177,35 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   const choose = ({ model, thinking }: Wish): void => {
     const now = shown.peek();
     if (now === NEW) void attempt(() => saveNext(stay, { chat: NEW, ...along.now.peek(), model, thinking }));
-    else if (now) void attempt(() => stay.call(updateChat, { chat: now, model, thinking }));
+    else if (now && now !== NEW_TEAM) void attempt(() => stay.call(updateChat, { chat: now, model, thinking }));
   };
   const take = (handles: readonly Handle[]): Promise<void> => attempt(() => {
     const { about, files } = along.now.peek(), { model, thinking } = wish.peek();
     return saveNext(stay, { chat: NEW, about: [...about, ...handles.filter(one => !about.some(other => isSame(one, other)))], files, model, thinking });
   });
 
-  const write = (now: Shown, onEnter: "send" | "line") => (element: HTMLElement, end: Life) => {
+  const write = (now: Shown, onEnter: "send" | "line", published: boolean) => (element: HTMLElement, end: Life) => {
     const place_ = element.ownerDocument.createElement("div"), others = state(false);
     let ask: ComposerOptions["send"] | null = null, made: ComposerHandle | null = null;
+    const contextOf = (turn: TurnKey) => {
+      const { about, files } = stay.get(turns, turn) ?? along.sendable.peek();
+      return { about, files };
+    };
     const asks: AskingField = {
-      source: turnOf,
+      source: published ? sending => teamTurnOf(stay.me, sending) : turnOf,
       busy: () => made?.state === "sending" || made?.state === "asking",
-      about: () => [...always.peek(), ...along.sendable.peek().about.filter(one => !always.peek().some(other => isSame(one, other)))],
+      about: () => published ? [] : [...always.peek(), ...along.sendable.peek().about.filter(one => !always.peek().some(other => isSame(one, other)))],
       otherwise: own,
       async write({ words: text, names, source }, sending) {
-        const turn = source as TurnKey, had = stay.get(turns, turn), { about, files } = had ?? along.sendable.peek(), chosen = wish.peek();
+        const turn = source as TurnKey, chosen = wish.peek();
         const { out } = await stay.call(createQuestion, {
-          turn, words: text, names: names as readonly Named[], about, files, ...now === NEW ? { ...chosen.model && { model: chosen.model }, ...chosen.thinking && { thinking: chosen.thinking } } : { chat: now },
-        }, { key: sending });
-        if (now === NEW && shown.peek() === NEW) { open(out.chat); focus(); }
+          words: text, ...!starting(now) && { chat: now },
+          ...published ? { share: sending } : {
+            turn, names: names as readonly Named[], ...contextOf(turn),
+            ...now === NEW && { ...chosen.model && { model: chosen.model }, ...chosen.thinking && { thinking: chosen.thinking } },
+          },
+        }, { key: published ? turn : sending });
+        if (starting(now) && shown.peek() === now) { open(out.chat); focus(); }
       },
     };
     /** Whoever asks may come later than the field, which keeps its words and the keyboard meanwhile. */
@@ -194,17 +215,18 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       return () => { ask = null; own.end(); };
     });
     const currentMade = made = service(end).composer(element, {
-      draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, label: say(words.field), hint: say(now === NEW ? words.hint : words.on), sendLabel: say(words.send),
-      note: () => { const [first] = asks.about(); return first && subjects.pathOf(first) || (screens.note.peek()?.path ?? ""); },
+      draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, label: say(words.field), hint: say(starting(now) ? words.hint : words.on), sendLabel: say(published ? words.teamSend : words.send),
+      note: () => { if (published) return ""; const [first] = asks.about(); return first && subjects.pathOf(first) || (screens.note.peek()?.path ?? ""); },
       onPicks: picks => { others.value = picks.some(({ trigger, value }) => trigger === TRIGGER && asksSomebody(value)); },
       async send(text, sending) {
+        if (published && (sending.picks.length || sending.lapsed.length || holdsSecret(text))) return { failed: say(words.teamText) };
         const done = await ask?.(text, sending) ?? { failed: say(words.off) };
-        if ("done" in done) void saveNext(stay, { chat: now, about: [], files: [], model: null, thinking: null }).then(undefined, error => { host.report(error); });
+        if ("done" in done && !published && now !== NEW_TEAM) void saveNext(stay, { chat: now, about: [], files: [], model: null, thinking: null }).then(undefined, error => { host.report(error); });
         return done;
       },
     });
     mounted = { of: now, composer: currentMade };
-    along.hear(element, end);
+    if (!published) along.hear(element, end);
     element.classList.add("orbit-chat-writing");
     place_.className = "orbit orbit-chat-line";
     element.append(place_);
@@ -214,7 +236,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       if (!from || others.value) return;
       const line = place_.ownerDocument.createElement("div");
       place_.append(line);
-      const stop = from.line({ ...own(), wish: chosen }, line, choose);
+      const stop = from.line({ ...own(), wish: chosen }, line, published ? undefined : choose);
       return () => { stop(); line.remove(); };
     });
     end.effect(() => { const all = working.value; currentMade.atWork(all.length ? { label: say(words.stop), stop: () => { void attempt(async () => { for (const request of all) await stay.call(stopRequest, { request }); }); } } : null); });
@@ -234,7 +256,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       .then(says => { if (says && !life.ended) trouble.value = { on: question.turn, says: pair(says) }; }, error => { if (!life.ended) trouble.value = { on: question.turn, says: why(error) }; });
   };
   const standing = (question: Turn, asked: Asked | undefined, under: TurnKey): Child[] => asked?.shown.filter(one => one.under === under).flatMap(({ request }) => {
-    const next = asked.next?.from === request ? asked.next : null, end = next && { name: pair2(next.how === "go-on" ? words.goOn : words.again), run: again(question, request, next!.how === "go-on") };
+    const next = asked.next?.from === request && !shared.value ? asked.next : null, end = next && { name: pair2(next.how === "go-on" ? words.goOn : words.again), run: again(question, request, next!.how === "go-on") };
     return views.value.map(item => drawn(item, `${request} ${next?.how} ${under}`, { on: request, stops: true, ...under !== question.turn && { done: true }, ...end && { end } }, words.noProgress));
   }) ?? [];
   const beneath = (question: Turn): Child => {
@@ -252,14 +274,14 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   } });
   const usesOf = (turn: Turn): readonly ThreadEntryAction[] => { const text = texts.known.value.get(turn.turn); return text === undefined ? [] : parts.uses?.(around, { turn: turn.turn, request: turn.request, words: text }) ?? []; };
   const answerEntry = (turn: Turn, question: Turn | null): ThreadEntry => ({
-    id: turn.turn, at: turn.$.made.at, author: { kind: "agent", name: say(turn.whole ? words.agent : words.part) }, body: body(turn), actions: usesOf(turn),
-    block: [
+    id: turn.turn, at: turn.$.made.at, author: { kind: "agent", name: say(turn.whole ? words.agent : words.part) }, body: body(turn), actions: readOnly.value ? [] : usesOf(turn),
+    block: readOnly.value ? [] : [
       ...question ? standing(question, askedOn.value.get(question.turn), turn.turn) : [],
       ...turn.request ? belows.value.toSorted((a, b) => a.data.order - b.data.order).map(item => drawn(item, turn.request!, { request: turn.request! }, words.noBelow)) : [],
     ],
   });
   const entries = derived((): readonly ThreadEntry[] => exchanges.value.flatMap(({ question, answers }) => question.after ? [answerEntry(question, null)] : [
-    { id: question.turn, at: question.$.made.at, author: { kind: "me", name: say(words.me) }, body: body(question), streaming: !!askedOn.value.get(question.turn)?.working.length, block: beneath(question) },
+    { id: question.turn, at: question.$.made.at, author: readOnly.value ? { kind: "person", name: chat.value!.member! } : { kind: "me", name: say(words.me) }, body: body(question), streaming: !readOnly.value && !!askedOn.value.get(question.turn)?.working.length, block: readOnly.value ? [] : beneath(question) },
     ...answers.map(answer => answerEntry(answer, question)),
   ]));
 
@@ -272,18 +294,17 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   const reach = context.has(privateFiles) ? context.use(privateFiles).reach : null;
   const foot = (): Child => [
     problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
-    along.chips(always.value),
+    shared.value ? sentence(words.teamAudience, {}, "side") : along.chips(always.value),
   ];
   const thread = (now: Shown, title: Words): Child => {
     const enter = surface.setting(enterSends).value ? "send" : "line";
     return ready.value !== now ? null : h(Thread, {
       key: now, look: "exchange", place: now, label: fill(words.exchange, { title }), entries: entries.value, announce: words.answered, ...at.value ? { at: at.value } : {},
-      empty: { reason: reach === "this-device" ? words.onlyHere : words.empty, starters: starters() },
-      footer: foot(), composer: { key: `${now} ${host.language.value} ${enter}`, mount: write(now, enter) },
+      ...!shared.value && { empty: { reason: reach === "this-device" ? words.onlyHere : words.empty, starters: starters() } },
+      footer: foot(), ...!readOnly.value && { composer: { key: `${now} ${host.language.value} ${enter}`, mount: write(now, enter, shared.value) } },
     });
   };
-  /** Only the context of the module sees what was deleted; the records of a chat are private, so it is this person's own. */
-  const goneChat = (chat: ChatKey) => context.deleted(chats, chat);
+  const goneChat = (chat: ChatKey) => { const row = context.deleted(chats, chat); return row?.$.private ? row : undefined; };
   const deleted = (chat: ChatKey): Child => {
     const gone = goneChat(chat);
     return h(EmptyState, { reason: gone ? words.deleted : words.absent, ...gone && { exits: [{ label: words.restore, onPress: () => attempt(() => stay.call(restoreChat, { chat }, { expect: gone.$.revision })) }] } });
@@ -291,14 +312,18 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   const list = parts.list?.(around, chat => { open(chat ?? NEW); focus(); });
   if (list) life.effect(() => { if (!listing.value) list.find.value.value = ""; });
   return () => {
-    const now = shown.value, row = chat.value, isNew = now === NEW, title = row ? asWritten(row.title) : isNew || now === null ? words.fresh : asWritten(goneChat(now)?.title ?? say(words.name));
+    const now = shown.value, row = chat.value, isNew = starting(now);
+    const title = row?.member ? fill(words.teamTitle, { member: asWritten(row.member), title: asWritten(row.title) })
+      : row ? asWritten(row.title) : now === NEW_TEAM ? words.newTeam
+      : isNew || now === null ? words.fresh : asWritten(goneChat(now)?.title ?? say(words.name));
     if (now === null) return null;
     return h(Page, {
       title: listing.value ? words.all : title,
       ...listing.value && list && { find: list.find },
       ...list && { views: { label: words.name, value: view, options: [{ id: "chat", label: listing.value ? words.backToChat : words.name }, { id: "list", label: words.all }] } },
-      ...row && !listing.value && { turns: [{ id: "alphaino.rename", label: words.rename, icon: "pencil", onPress: renaming(stay, row.chat, row.title) }] },
-      ...(listing.value || !isNew) && { act: { icon: "square-pen", label: words.fresh, onPress: () => { open(NEW); focus(); } } },
+      ...team && (listing.value || now !== NEW_TEAM) && { tools: [{ id: "alphaino.new-team", icon: "users", label: words.newTeam, onPress: () => { open(NEW_TEAM); focus(); } }] },
+      ...row?.$.private && !listing.value && { turns: [{ id: "alphaino.rename", label: words.rename, icon: "pencil", onPress: renaming(stay, row.chat, row.title) }] },
+      ...(listing.value || now !== NEW) && { act: { icon: "square-pen", label: team ? words.newPrivate : words.fresh, onPress: () => { open(NEW); focus(); } } },
     }, listing.value && list ? list.draw() : isNew || row ? thread(now, title) : deleted(now));
   };
 }

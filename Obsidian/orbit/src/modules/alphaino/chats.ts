@@ -1,9 +1,10 @@
 import { BUILT_IN, cannot, isActive, requests } from "../../contracts/agent.ts";
 import {
-  answerOf, chatOf, chatRefusals, chats, keepReading, limits, NEW, nextOf, nexts, readingOf, readings, turns, updateChat,
+  answerOf, chatOf, chatRefusals, chats, inChat, isTeamTurn, keepReading, limits, memberChat, NEW, nextOf, nexts, readingOf, readings, teamTurnOf, turns, updateChat,
   type alphainoModule, type Chat, type ChatKey, type clearNext, type getChat, type setNext, type Turn, type TurnKey,
 } from "../../contracts/alphaino.ts";
 import { answers } from "../../contracts/answer.ts";
+import { holdsSecret } from "../../shared/secret.ts";
 import { digest, Refusal, type Act, type By, type Eye, type Implementation, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 
 type Handlers = Pick<Implementation<typeof alphainoModule>["operations"],
@@ -31,10 +32,11 @@ function titleOf(words: string): string {
   return line;
 }
 
-function current(look: Look, chat: ChatKey, writing = false): Chat {
+function current(look: Look, chat: ChatKey, writing?: { member: string | null }): Chat {
   const row = look.get(chats, chat);
-  if (row?.$.private) return row;
-  if (writing && look.deleted(chats, chat)?.$.private) throw refuse("deleted");
+  if (row?.$.private && !writing?.member) return row;
+  if (row && memberChat(row) && (!writing || row.member === writing.member)) return row;
+  if (writing && !writing.member && look.deleted(chats, chat)?.$.private) throw refuse("deleted");
   throw missing();
 }
 
@@ -66,7 +68,7 @@ async function checkUndo(act: Act, eye: Eye): Promise<void> {
 
 function visibility(restore: boolean): Handlers["deleteChat"] {
   const check = (look: Look, chat: ChatKey) => {
-    if (!restore) return current(look, chat);
+    if (!restore) return current(look, chat, { member: null });
     if (look.get(chats, chat)?.$.private) throw refuse("not-deleted");
     const row = look.deleted(chats, chat);
     if (!row?.$.private) throw missing();
@@ -105,8 +107,8 @@ export function inOrder(rows: readonly Turn[]): readonly Turn[] {
 }
 
 async function readChat({ chat, budget = 12_000, before }: Of<typeof getChat.input>, eye: Eye): Promise<Of<typeof getChat.output>> {
-  current(eye, chat);
-  const all = inOrder([...eye.all(turns)].filter(turn => turn.$.private && turn.chat === chat));
+  const start = current(eye, chat);
+  const all = inOrder([...eye.all(turns)].filter(turn => inChat(turn, start)));
   const end = before ? all.findIndex(item => item.turn === before) : all.length;
   if (end < 0) throw missing();
   let left = end, room = budget;
@@ -154,7 +156,7 @@ function nextVersion(row: Rec<typeof nexts> | undefined) {
 function changeNext(tx: Tx, me: string, input: Of<typeof setNext.input> | Of<typeof clearNext.input>) {
   const { chat, after } = input;
   if (tx.by.person !== me) throw missing();
-  if ("about" in input && chat !== NEW) current(tx.visible, chat as ChatKey);
+  if ("about" in input && chat !== NEW) current(tx.visible, chat as ChatKey, { member: null });
   const key = nextOf(chat), had = tx.get(nexts, key);
   if (had && tx.by.agent && had.$.last.by?.agent?.id !== tx.by.agent.id && !tx.readPrivate()) throw notAllowed();
   if (after !== undefined && after !== nextVersion(had)) throw changed();
@@ -169,32 +171,37 @@ function changeNext(tx: Tx, me: string, input: Of<typeof setNext.input> | Of<typ
   return { back: { chat, ...nextState(had), after: nextVersion(tx.get(nexts, key)) } };
 }
 
-export function chatHandlers(me: string): Handlers {
+export function chatHandlers(me: string, team = false): Handlers {
   return {
     createQuestion: {
       checkUndo,
       async look({ words }) { return digest(words); },
-      do(tx, { chat, turn, words, about = [], names = [], files = [], model, thinking }, wordsDigest: string) {
+      do(tx, { chat, turn: given, share, words, about = [], names = [], files = [], model, thinking }, wordsDigest: string) {
         if (tx.by.person !== me) throw missing();
         if (!words.trim()) throw refuse("empty");
-        if (chat) current(tx.visible, chat, true);
+        const shared = share !== undefined;
+        if (shared && (!team || me === "me" || !share.trim() || tx.by.agent || given || names.length || files.length || about.length || model || thinking || holdsSecret(words)) ||
+          given && isTeamTurn(given)) throw refuse("audience");
+        const scope = { member: shared ? me : null };
+        if (chat) current(tx.visible, chat, scope);
+        const turn = shared ? teamTurnOf(me, share) : given;
         const had = turn && tx.visible.get(turns, turn);
         if (had) {
-          if (!had.$.private || had.after || !had.chat || had.chat !== (chat ?? chatOf(had.turn)) ||
+          if (had.$.private === shared || had.after || !had.chat || had.chat !== (chat ?? chatOf(had.turn)) ||
             had.words.length !== words.length || had.wordsDigest !== wordsDigest ||
             JSON.stringify([had.about, had.names, had.files]) !== JSON.stringify([about, names, files])) throw refuse("taken");
-          current(tx.visible, had.chat, true);
+          if (!inChat(had, current(tx.visible, had.chat, scope))) throw refuse("taken");
           return { chat: had.chat, turn: had.turn };
         }
         if (turn && tx.fate(turns, turn) === "deleted") throw refuse("taken");
-        const made = tx.create(turns, { chat: chat ?? null, words, wordsDigest, names, about, files, whole: true }, { private: true, ...(turn && { key: turn }) });
+        const made = tx.create(turns, { chat: chat ?? null, words, wordsDigest, names, about, files, whole: true }, { private: !shared, ...(turn && { key: turn }) });
         if (chat) {
           tx.change(chats, chat, { last: made });
           return { chat, turn: made };
         }
         const key = chatOf(made);
         if (tx.fate(chats, key) !== "unknown") throw refuse("taken");
-        tx.create(chats, { title: titleOf(words), about, last: made, model: model ?? null, thinking: thinking ?? null }, { key, private: true });
+        tx.create(chats, { ...scope, title: titleOf(words), about, last: made, model: model ?? null, thinking: thinking ?? null }, { key, private: !shared });
         tx.change(turns, made, { chat: key });
         return { chat: key, turn: made };
       },
@@ -204,23 +211,24 @@ export function chatHandlers(me: string): Handlers {
       if (tx.by.person !== me || by?.id !== BUILT_IN || !row?.run || by.session !== row.run) throw refuse("not-yours");
       const on = row.on[0];
       const question = on?.startsWith("turn:") && tx.visible.get(turns, on as TurnKey);
-      if (!question || !question.$.private || !question.chat || question.after) throw missing();
-      const { chat, turn: after } = question;
-      current(tx.visible, chat, true);
+      if (!question || !question.chat || question.after) throw missing();
+      const { chat, turn: after } = question, shared = !question.$.private;
+      const parent = current(tx.visible, chat, { member: shared ? me : null });
+      if (!inChat(question, parent) || shared && (!team || row.from || holdsSecret(words))) throw refuse("not-yours");
       const turn = answerOf(request), had = tx.visible.get(turns, turn);
-      if (had?.$.private && had.request === request && had.after === after && had.chat === chat) return { turn, already: true };
+      if (had && inChat(had, parent) && had.request === request && had.after === after && had.chat === chat) return { turn, already: true };
       if (had || tx.fate(turns, turn) === "deleted") throw cannot("over");
       const kept = tx.get(answers, request);
       if ((row.state !== "publishing" && row.state !== "failed" && row.state !== "stopped") ||
         kept?.state !== "writing" || kept.agent.id !== by.id || kept.agent.session !== row.run ||
-        kept.text !== words || kept.whole !== whole) throw cannot("over");
+        kept.text !== words || kept.whole !== whole || shared && (kept.drew || !whole || row.state !== "publishing")) throw cannot("over");
       if (!words.trim()) throw refuse("empty");
-      tx.create(turns, { chat, after, words, whole, request, names: [], about: [], files: [] }, { key: turn, private: true });
+      tx.create(turns, { chat, after, words, whole, request, names: [], about: [], files: [] }, { key: turn, private: !shared });
       tx.change(chats, chat, { last: turn });
       return { turn, already: false };
     },
     updateChat(tx, { chat, title, ...choice }) {
-      current(tx.visible, chat);
+      current(tx.visible, chat, { member: null });
       if (title !== undefined && !title.trim()) throw new Refusal("empty", updateChat.refuses.empty);
       tx.change(chats, chat, { ...choice, ...(title !== undefined && { title: title.trim() }) });
     },
@@ -228,13 +236,13 @@ export function chatHandlers(me: string): Handlers {
     restoreChat: visibility(true),
     listChats({ words, limit = 50, after }, eye) {
       const filter = words?.trim().toLowerCase();
-      const found = new Map<ChatKey, { chat: ChatKey; title: string; last: string; turns: number }>();
-      for (const row of eye.all(chats)) if (row.$.private && (!filter || row.title.toLowerCase().includes(filter))) {
-        found.set(row.chat, { chat: row.chat, title: row.title, last: row.$.made.at ?? "", turns: 0 });
+      const found = new Map<ChatKey, { chat: ChatKey; member?: string; title: string; last: string; turns: number }>();
+      for (const row of eye.all(chats)) if ((row.$.private || team && memberChat(row)) && (!filter || row.title.toLowerCase().includes(filter))) {
+        found.set(row.chat, { chat: row.chat, ...row.member && { member: row.member }, title: row.title, last: row.$.made.at ?? "", turns: 0 });
       }
       for (const row of eye.all(turns)) {
-        const summary = row.chat && row.$.private && found.get(row.chat);
-        if (!summary) continue;
+        const summary = row.chat && found.get(row.chat);
+        if (!summary || !inChat(row, current(eye, summary.chat))) continue;
         summary.turns++;
         const at = row.$.made.at;
         if (at && summary.last < at) summary.last = at;
@@ -245,7 +253,10 @@ export function chatHandlers(me: string): Handlers {
       const page = rows.slice(start, start + limit);
       return { chats: page, next: start + limit < rows.length ? page.at(-1)!.chat : null };
     },
-    getChat: readChat,
+    getChat(input, eye) {
+      if (!team && !eye.get(chats, input.chat)?.$.private) throw missing();
+      return readChat(input, eye);
+    },
     keepReading: {
       async checkUndo() { throw notAllowed(); },
       async look(input, eye) {

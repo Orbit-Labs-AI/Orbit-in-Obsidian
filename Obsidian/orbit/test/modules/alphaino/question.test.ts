@@ -24,6 +24,15 @@ test("what the person asks of every answer stands before the material and outsid
   doesNotMatch(ask(plain), /Keep the answer short|Answer in detail|written down/);
 });
 
+test("model prompts redact named subscription credentials and provider keys in otherwise readable material", { tags: ["context.privacy", "alphaino.chat"] }, () => {
+  const token = "synthetic".repeat(3);
+  const prompt = questionFor({ answer: "reply" }, packet([source({ text: JSON.stringify({ refresh_token: token, state: "available" }) })]),
+    { ...plain, instructions: "Bearer " + token });
+  strictEqual(prompt.includes(token), false);
+  match(prompt, /available/);
+  match(prompt, /\[redacted\]/);
+});
+
 test("what is private is read only for an answer that stays in a private place", { tags: ["context.privacy"] }, () => {
   const secret = source({ id: "S3", address: "file:salaries", private: true, why: "chosen", text: "Ada earns 12." });
   const shared = questionFor({ answer: "reply" }, packet([source({}), secret]), plain);

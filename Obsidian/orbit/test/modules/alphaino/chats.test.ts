@@ -157,6 +157,53 @@ test("a team chat, its long words, attachments, renamed title and receipts stay 
   assert.ok(JSON.stringify([...local.data]).includes(title));
 });
 
+test("a team sending belongs to one member across devices and never republishes an older private chat", { tags: ["alphaino.chat", "alphaino.follow-devices"] }, async t => {
+  const { me, orbit, disk } = await open(t, { team: true });
+  await me.call(createQuestion, first);
+  const shared = { share: "one-press", words: "Team agenda" };
+  const { out } = await me.call(createQuestion, shared);
+  assert.equal(me.get(chats, out.chat)?.$.private, false);
+  assert.equal(me.get(turns, out.turn)?.$.private, false);
+  assert.notEqual(out.chat, chat);
+  for (const more of [{ turn }, { chat }, { about }, { files }, { model: "private-model" }, { thinking: "high" }]) {
+    await assert.rejects(async () => me.call(createQuestion, { ...shared, ...more }), { code: "chat" in more ? "missing" : "audience" });
+  }
+  await assert.rejects(async () => me.call(createQuestion, { chat: out.chat, words: "Old draft" }));
+  await assert.rejects(async () => orbit.as({ person: me.me, agent: { id: BUILT_IN } }, "agent").call(createQuestion, { ...shared, share: "from-agent" }));
+  const request = "request:ann-team", run = "run:here", answer = { request, words: "Shared answer", whole: true } as const;
+  await me.call(stage, { request, run, on: [out.turn], state: "publishing" });
+  await me.call(writing, { ...answer, run });
+  const local = orbit.as({ person: me.me, agent: { id: BUILT_IN, session: run } }, "agent");
+  await local.call(addAnswer, answer);
+  assert.equal((await local.call(addAnswer, answer)).out.already, true);
+  await orbit.still();
+  const peer = await open(t, { disk: disk.fork(), team: true, seed: 55 });
+  assert.deepEqual((await peer.me.call(createQuestion, shared)).out, out);
+  assert.equal((await peer.me.call(listChats, {})).out.chats.length, 1);
+  const { me: ben } = await open(t, { disk: disk.fork(), team: true, seed: 77, person: "ben" });
+  assert.deepEqual((await ben.call(getChat, { chat: out.chat })).out.turns.map(one => one.words), ["Team agenda", "Shared answer"]);
+  assert.deepEqual((await ben.call(listChats, {})).out.chats.map(one => one.member), ["ann"]);
+  await assert.rejects(async () => ben.call(getChat, { chat }));
+  await assert.rejects(async () => ben.call(createQuestion, { ...shared, chat: out.chat, share: "forged" }), { code: "missing" });
+  await assert.rejects(async () => ben.call(updateChat, { chat: out.chat, title: "Stolen" }));
+  await assert.rejects(async () => ben.call(deleteChat, { chat: out.chat }));
+  const other = await ben.call(createQuestion, shared);
+  assert.notEqual(other.out.chat, out.chat);
+  assert.notEqual(other.out.turn, out.turn);
+  assert.doesNotMatch(JSON.stringify([...disk.data]), /港口|Keel\.jpg|One boat|private-model|Old draft|test\/boat/);
+});
+
+test("a shared chat cannot store a provider credential or be started without a team", { tags: ["alphaino.chat"] }, async t => {
+  const { me } = await open(t, { team: true });
+  const token = "Bearer " + "synthetic".repeat(3);
+  for (const words of [token, JSON.stringify({ refresh_token: "synthetic".repeat(3) })]) {
+    await assert.rejects(async () => me.call(createQuestion, { share: "team-secret", words }), { code: "audience" });
+  }
+  assert.deepEqual((await me.call(listChats, {})).out.chats, []);
+  const solo = await open(t);
+  await assert.rejects(async () => solo.me.call(createQuestion, { share: "not-a-team", words: "My own note" }));
+});
+
 test("solo Sync takes a conversation but not the next question; delete follows it; restore and undo both return its words", { tags: ["alphaino.attach", "alphaino.chat-list", "alphaino.follow-devices"] }, async t => {
   const a = await open(t);
   await a.me.call(createQuestion, first);
