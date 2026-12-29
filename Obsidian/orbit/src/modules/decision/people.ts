@@ -8,7 +8,7 @@ import { breakerOf, known, ownerOf } from "./poll.ts";
 
 export interface People {
   /** His name in a sentence, never his ID. A sentence speaks to whoever reads it. */
-  name(person: string, stay: Stay): Name;
+  name(person: string, stay: Stay, agent?: string | null): Name;
   /** His name in a list or among choices, where whoever reads it stands beside the others. */
   listed(person: string, stay: Stay): Name;
   /** Whoever is named in a decision or a task that this person can see. */
@@ -20,9 +20,9 @@ export interface People {
 export function people(context: Context): People {
   let identity: IdentityReads | undefined;
   watchPoint(context, identityReads, code => { identity = code; });
-  const called = (me: Name): People["name"] => (person, stay) => {
-    if (person === stay.me) return me;
-    const [zh, en] = authorLabel(nameAuthor({ person }, { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity, nameOf: id => stay.nameOf(id) }));
+  const called = (me: Name): People["name"] => (person, stay, agent) => {
+    if (!agent && person === stay.me) return me;
+    const [zh, en] = authorLabel(nameAuthor({ person, agent }, { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity, nameOf: id => stay.nameOf(id) }));
     return { zh, en };
   };
   return {

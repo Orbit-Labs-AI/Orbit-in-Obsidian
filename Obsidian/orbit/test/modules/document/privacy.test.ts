@@ -1,5 +1,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { privacy, type PrivacyClassifier } from "../../../src/contracts/context.ts";
 import { comments, threads } from "../../../src/contracts/comment.ts";
 import { ensureFile, fileKey, fileRegister, getFile, pagePrivacy, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
 import { contract, files, implement, offer, operation, shape, text, writes, type Module } from "../../../src/kernel/index.ts";
@@ -300,5 +301,29 @@ test("Repeated moves, even to different private paths, reuse the same two keys",
   }
   strictEqual([...d.orbit.me.all(registeredFiles)].length, 2);
   strictEqual(d.orbit.problems.length, 0);
+  await d.close();
+});
+
+test("the packet classifier follows the live file into a private folder and never calls a missing source shared", { tags: ["context.privacy", "document.move-tracking"] }, async () => {
+  const world = new World(), d = new VaultDevice(world);
+  const start = "Plans/Launch.md", end = "Private/Launch.md";
+  d.vault.seed(start, "Under wraps", 1_000);
+  const orbit = await d.open();
+  const { out: { file } } = await world.finish(orbit.me.call(ensureFile, { path: start }));
+  let provider: PrivacyClassifier | undefined;
+  const stop = orbit.me.items(privacy, items => { provider = items.find(item => item.module === "document")?.code; });
+  await world.finish(orbit.still());
+  stop();
+  ok(provider);
+  strictEqual(await provider.classify(file, start), "shared");
+  strictEqual(await provider.classify(file), "unknown");
+  strictEqual(await provider.classify("file:missing", start), "unknown");
+  ok(d.vault.rename(start, end));
+  await world.run();
+  strictEqual(await provider.classify(file, end), "private");
+  strictEqual(await provider.classify(file, start), "private");
+  d.vault.remove(end);
+  await world.run();
+  strictEqual(await provider.classify(file, end), "unknown");
   await d.close();
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { noteNameOf } from "../../../src/modules/comment/read/match.ts";
+import { noteNameOf } from "../../../src/modules/comment/read/scope.ts";
 import {
   commentModule,
   commentPassages,

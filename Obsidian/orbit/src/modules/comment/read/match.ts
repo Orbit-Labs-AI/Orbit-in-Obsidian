@@ -1,520 +1,25 @@
-import { normalizeVaultPath as normalizePath, noteTitle as noteNameOf } from "../../../shared/path.ts";
 import {
   passages, seen,
-  type AnchorKey, type Anchors, type Choice, type Evidence, type PassageReport, type PassageRow, type PassageWas,
+  type AnchorKey, type Choice, type Evidence, type PassageReport, type PassageRow, type PassageWas,
 } from "../../../contracts/anchor.ts";
 import {
-  commentModule, comments, orderByMade, threads,
-  type Comment, type CommentKey, type CommentRead, type ItemRule, type Thread, type ThreadFilter, type ThreadKey,
+  commentModule, comments, orderByMade,
+  type Comment, type CommentKey, type Thread, type ThreadFilter, type ThreadKey,
 } from "../../../contracts/comment.ts";
-import {
-  pagePrivacy, registerChanged, registeredFiles,
-  type FileKey, type FileRegister,
-} from "../../../contracts/document.ts";
-import type { IdentityReads } from "../../../contracts/identity.ts";
-import { tasks, type TaskKey } from "../../../contracts/task.ts";
-import type { Context, Eye, Key, Look, Open, Rec, Stamp } from "../../../kernel/index.ts";
-import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorIdentity } from "../../../shared/author.ts";
-import type { PrivacyCheck } from "../privacy.ts";
-import { authorPerson, creditFor, myIdsFor, standingOf, unsettled, type CommentIdentity } from "../rules.ts";
+import type { Context, Eye, Open, Stamp } from "../../../kernel/index.ts";
+import { authorOf, writtenAt } from "../../../shared/author.ts";
+import { standingOf, unsettled } from "../rules.ts";
+import { commentStateOf, sliceSafe, writerOf, type AuthorTools, type PrivateGate, type Writer } from "./scope.ts";
+import type { ResolvedTarget } from "./targets.ts";
 
-export interface Writer {
-  readonly name: string;
-  readonly person: string | null;
-  readonly agent: string | null;
-}
+export { formerPaths, type ReadEnv } from "./targets.ts";
 
-export interface ResolvedTarget {
-  readonly on: Key;
-  readonly title: string;
-  readonly path: string | null;
-  readonly is: "here" | "deleted" | "on-its-way" | "unknown";
-  readonly canReadPassages: boolean;
-}
-
-export interface ReadEnv {
-  readonly context: Context;
-  readonly former: ReadonlyMap<string, FileKey>;
-  readonly privacy?: PrivacyCheck | undefined;
-  readonly same: (a: Key, b: Key, eye: Look) => boolean;
-  readonly identityOption?: CommentIdentity | undefined;
-  readonly identity: () => Promise<IdentityReads | undefined>;
-  readonly register: () => FileRegister | undefined | Promise<FileRegister | undefined>;
-  readonly anchors: () => Anchors | undefined | Promise<Anchors | undefined>;
-  readonly itemRule: (kind: string) => Promise<ItemRule | undefined>;
-}
-
-export interface AuthorTools {
-  readonly me: string;
-  readonly workspace: "solo" | "team";
-  readonly device: string | null;
-  readonly identity: AuthorIdentity | null;
-  readonly personOf: (stamp: Stamp) => string | null;
-  readonly say: Context["say"];
-  readonly nameOf: (id: string) => string;
-}
-
-export interface PrivateGate {
-  readonly listScope: "shared" | undefined;
-  readonly check: () => boolean;
-}
-
-export function createPrivateGate(eye: Eye, me: string, forceSharedList = false): PrivateGate {
-  let allowed: boolean | undefined;
-  return {
-    listScope: forceSharedList || eye.by.person !== me ? "shared" : undefined,
-    check: () => allowed ??= eye.by.person === me && eye.readPrivate(),
-  };
-}
-
-export function scopedLook(eye: Eye, gate: PrivateGate, includeDeleted: boolean): CommentRead {
-  return {
-    get: (of, key) => {
-      const row = eye.get(of, key);
-      if (!row) return undefined;
-      return !row.$.private || gate.check() ? row : undefined;
-    },
-    all: function* (of, requested) {
-      for (const row of eye.all(of, requested ?? gate.listScope)) {
-        if (!row.$.private || gate.check()) yield row;
-      }
-    },
-    deletedOf: function* (of) {
-      if (!includeDeleted) return;
-      for (const row of eye.deletedOf(of)) {
-        if (!row.$.private || gate.check()) yield row;
-      }
-    },
-    wrote: (of, key, field, member) => {
-      const row = eye.get(of, key);
-      if (row?.$.private && !gate.check()) return null;
-      return eye.wrote(of, key, field, member);
-    },
-  };
-}
-
-function scopedItemLook(eye: Eye, gate: PrivateGate): Parameters<ItemRule["of"]>[1] {
-  return {
-    by: eye.by,
-    get: (of, key) => {
-      const row = eye.get(of, key);
-      if (!row) return undefined;
-      return !row.$.private || gate.check() ? row : undefined;
-    },
-    all: function* (of, requested) {
-      for (const row of eye.all(of, requested ?? gate.listScope)) {
-        if (!row.$.private || gate.check()) yield row;
-      }
-    },
-    fate: (of, key) => {
-      const row = eye.get(of, key);
-      if (row?.$.private && !gate.check()) return "unknown";
-      return eye.fate(of, key);
-    },
-    wrote: (of, key, field, member) => {
-      const row = eye.get(of, key);
-      if (row?.$.private && !gate.check()) return null;
-      return eye.wrote(of, key, field, member);
-    },
-  };
-}
-
-export function sliceSafe(text: string, max: number): string {
-  if (text.length <= max) return text;
-  const end = max > 0 && /[\uD800-\uDBFF]/.test(text[max - 1] ?? "") && /[\uDC00-\uDFFF]/.test(text[max] ?? "") ? max - 1 : max;
-  return text.slice(0, end);
-}
-
-export { noteNameOf, normalizePath };
-
-export function formerPaths(context: Context): ReadonlyMap<string, FileKey> {
-  const former = new Map<string, FileKey>();
-  context.hear(registerChanged, ({ moved }) => {
-    for (const { key, from } of moved) former.set(normalizePath(from).normalize("NFC"), key);
-  });
-  return former;
-}
-
-export function samePath(a: string, b: string): boolean {
-  const left = normalizePath(a), right = normalizePath(b);
-  return left === right || left.normalize("NFC") === right.normalize("NFC");
-}
-
-export function commentStateOf(row: Comment): "here" | "unreadable" | "on-its-way" {
-  if (row.$.open.some(issue => issue.is === "unreadable" && (issue.field === "said" || issue.field.startsWith("said/")))) {
-    return "unreadable";
-  }
-  if (row.$.open.some(issue => issue.is === "incomplete") && !row.said.text) {
-    return "on-its-way";
-  }
-  return "here";
-}
-
-export function toAuthorIdentity(reads: IdentityReads | undefined, fallback: CommentIdentity | undefined): AuthorIdentity | null {
-  if (reads) return reads;
-  if (!fallback?.byline) return null;
-  return {
-    byline: wrote => {
-      const found = fallback.byline!(wrote);
-      const sure = "sure" in found && typeof found.sure === "string"
-        ? found.sure as ReturnType<IdentityReads["byline"]>["sure"]
-        : (found.you || found.person !== null ? "known" : "open");
-      return { ...found, sure };
-    },
-    ...(fallback.mine ? { mine: () => fallback.mine!() } : {}),
-  };
-}
-
-function foreignIdentity(reads: IdentityReads, caller: string): AuthorIdentity {
-  const ownerCalled = reads.here()?.called?.trim() ?? "";
-  return {
-    byline: wrote => {
-      const line = reads.byline(wrote);
-      const isCaller = line.person === caller;
-      const name = line.you && !isCaller ? ownerCalled : line.name;
-      return {
-        ...line,
-        name,
-        you: !wrote.by?.agent && isCaller,
-        ...(line.agent ? { agent: { ...line.agent, mine: isCaller } } : {}),
-      };
-    },
-    places: () => reads.places(),
-  };
-}
-
-export function authorToolsFor(eye: Eye, env: ReadEnv, reads: IdentityReads | undefined): AuthorTools {
-  const sameOwner = eye.by.person === env.context.me;
-  const device = sameOwner ? env.context.device : null;
-  const fallback = env.identityOption;
-  const identity = sameOwner ? toAuthorIdentity(reads, fallback) : (reads ? foreignIdentity(reads, eye.by.person) : null);
-  const credit = creditFor(eye.by, device, reads ?? fallback);
-  return {
-    me: eye.by.person,
-    workspace: env.context.workspace.kind,
-    device,
-    identity,
-    personOf: stamp => identity ? identity.byline(stamp).person : authorPerson(stamp, credit),
-    say: env.context.say.bind(env.context),
-    nameOf: id => eye.nameOf(id),
-  };
-}
-
-export function writerOf(stamp: Stamp | null | undefined, tools: AuthorTools): Writer | null {
-  const raw = authorOf(stamp);
-  if (!raw || !stamp) return null;
-  const named = nameAuthor(stamp, {
-    me: tools.me,
-    workspace: tools.workspace,
-    device: tools.device,
-    identity: tools.identity,
-    nameOf: tools.nameOf,
-  });
-  const words = authorLabel(named);
-  const label = sliceSafe(tools.say({ zh: words[0], en: words[1] }), 300);
-  const resolvedPerson = tools.personOf(stamp);
-  return {
-    name: label,
-    person: resolvedPerson ? sliceSafe(resolvedPerson, 80) : null,
-    agent: raw.agent?.id ? sliceSafe(raw.agent.id, 80) : null,
-  };
-}
-
-export function participantIdsFor(
-  eye: Eye,
-  env: ReadEnv,
-  reads: IdentityReads | undefined,
-): ReadonlySet<string> {
-  const sameOwner = eye.by.person === env.context.me;
-  const extra = sameOwner ? reads?.mine() ?? env.identityOption?.mine?.() : undefined;
-  return myIdsFor(eye.by, extra);
-}
-
-
-function pathScope(register: FileRegister | undefined, workspace: Context["workspace"], path: string, eye: Look): "private" | "shared" | "unknown" {
-  return register ? register.privacy(path, eye) : pagePrivacy(workspace, path);
-}
-
-function safeNameOf(eye: Eye, on: Key): string {
-  const found = eye.nameOf(on);
-  return found && found !== on ? sliceSafe(found, 1_000) : "";
-}
-
-function followSharedAlias(eye: Eye, start: Rec<typeof registeredFiles>): Rec<typeof registeredFiles> {
-  let current = start;
-  const visited = new Set<FileKey>([current.file]);
-  while (current.sameAs && !visited.has(current.sameAs)) {
-    visited.add(current.sameAs);
-    const next = eye.get(registeredFiles, current.sameAs);
-    if (!next || next.$.private) break;
-    current = next;
-  }
-  return current;
-}
-
-export async function resolveTarget(
-  on: Key,
-  threadPrivate: boolean,
-  eye: Eye,
-  env: ReadEnv,
-  register: FileRegister | undefined,
-  gate: PrivateGate,
-  ruleLookup?: (kind: string) => Promise<ItemRule | undefined>,
-): Promise<ResolvedTarget | null> {
-  if (!on) return null;
-  if (threadPrivate && !gate.check()) return null;
-
-  if (on.startsWith("file:")) {
-    const file = on as FileKey;
-    const direct = eye.get(registeredFiles, file);
-    const isPrivateFile = Boolean(direct?.$.private)
-      || (direct !== undefined && pathScope(register, env.context.workspace, direct.path, eye) === "private");
-
-    if (isPrivateFile && !gate.check()) return null;
-
-    if (direct && !isPrivateFile) {
-      const canon = followSharedAlias(eye, direct);
-      const canonPrivate = pathScope(register, env.context.workspace, canon.path, eye) === "private";
-      if (canonPrivate && !gate.check()) return null;
-      if (canon.gone) {
-        if (register && gate.listScope === undefined && gate.check()) {
-          const info = register.about(file, eye);
-          if (info.is === "here") {
-            return { on, title: sliceSafe(noteNameOf(info.path), 1_000), path: sliceSafe(info.path, 1_100), is: "here", canReadPassages: true };
-          }
-          if (info.is === "deleted" || info.is === "on-its-way") {
-            return {
-              on,
-              title: info.path ? sliceSafe(noteNameOf(info.path), 1_000) : sliceSafe(noteNameOf(canon.path), 1_000),
-              path: info.path ? sliceSafe(info.path, 1_100) : sliceSafe(canon.path, 1_100),
-              is: info.is,
-              canReadPassages: false,
-            };
-          }
-        }
-        return { on, title: sliceSafe(noteNameOf(canon.path), 1_000), path: sliceSafe(canon.path, 1_100), is: "deleted", canReadPassages: false };
-      }
-      if (register) {
-        const info = register.about(canon.file, eye);
-        if (info.is === "here") {
-          const infoPrivate = info.private
-            || pathScope(register, env.context.workspace, info.path, eye) === "private"
-            || Boolean(eye.get(registeredFiles, info.key)?.$.private);
-          if (infoPrivate && !gate.check()) return null;
-          return { on, title: sliceSafe(noteNameOf(info.path), 1_000), path: sliceSafe(info.path, 1_100), is: "here", canReadPassages: true };
-        }
-        if (info.is === "deleted" || info.is === "on-its-way") {
-          const p = info.path && (pathScope(register, env.context.workspace, info.path, eye) !== "private" || gate.check())
-            ? info.path
-            : canon.path;
-          return { on, title: sliceSafe(noteNameOf(p), 1_000), path: sliceSafe(p, 1_100), is: info.is, canReadPassages: false };
-        }
-        return { on, title: sliceSafe(noteNameOf(canon.path), 1_000), path: sliceSafe(canon.path, 1_100), is: "unknown", canReadPassages: false };
-      }
-      return { on, title: sliceSafe(noteNameOf(canon.path), 1_000), path: sliceSafe(canon.path, 1_100), is: "here", canReadPassages: true };
-    }
-
-    if (direct && isPrivateFile) {
-      if (register) {
-        const info = register.about(file, eye);
-        if (info.is === "here") {
-          return { on, title: sliceSafe(noteNameOf(info.path), 1_000), path: sliceSafe(info.path, 1_100), is: "here", canReadPassages: true };
-        }
-        if (info.is === "deleted" || info.is === "on-its-way") {
-          return {
-            on,
-            title: info.path ? sliceSafe(noteNameOf(info.path), 1_000) : "",
-            path: info.path ? sliceSafe(info.path, 1_100) : null,
-            is: info.is,
-            canReadPassages: false,
-          };
-        }
-      }
-      return {
-        on,
-        title: sliceSafe(noteNameOf(direct.path), 1_000),
-        path: sliceSafe(direct.path, 1_100),
-        is: direct.gone ? "deleted" : "here",
-        canReadPassages: !direct.gone,
-      };
-    }
-
-    if (register && gate.listScope === undefined && gate.check()) {
-      const info = register.about(file, eye);
-      if (info.is === "here") {
-        return { on, title: sliceSafe(noteNameOf(info.path), 1_000), path: sliceSafe(info.path, 1_100), is: "here", canReadPassages: true };
-      }
-      if (info.is === "deleted" || info.is === "on-its-way") {
-        return {
-          on,
-          title: info.path ? sliceSafe(noteNameOf(info.path), 1_000) : "",
-          path: info.path ? sliceSafe(info.path, 1_100) : null,
-          is: info.is,
-          canReadPassages: false,
-        };
-      }
-    }
-
-    const fate = eye.fate(registeredFiles, file);
-    if (fate === "deleted" || fate === "on-its-way") {
-      return { on, title: "", path: null, is: fate, canReadPassages: false };
-    }
-    if (!register && env.privacy && await env.privacy(on, eye) === "private" && !gate.check()) return null;
-    return { on, title: safeNameOf(eye, on), path: null, is: "unknown", canReadPassages: false };
-  }
-
-  const colon = on.indexOf(":");
-  if (colon <= 0) return null;
-  const kind = on.slice(0, colon);
-  const rule = await (ruleLookup ? ruleLookup(kind) : env.itemRule(kind));
-  if (rule) {
-    const talk = rule.of(on, scopedItemLook(eye, gate));
-    if (talk.is === "missing" || talk.is === "deleted") {
-      return talk.is === "missing" ? null : { on, title: safeNameOf(eye, on), path: null, is: "deleted", canReadPassages: false };
-    }
-    if ("private" in talk && talk.private && !gate.check()) return null;
-    let title = safeNameOf(eye, on);
-    if (!title && kind === "task") {
-      const taskRow = eye.get(tasks, on as TaskKey);
-      if (taskRow && (!taskRow.$.private || gate.check())) title = sliceSafe(taskRow.title, 1_000);
-    }
-    return { on, title, path: null, is: "here", canReadPassages: false };
-  }
-
-  if (kind === "task") {
-    const row = eye.get(tasks, on as TaskKey);
-    if (row) {
-      if (row.$.private && !gate.check()) return null;
-      return { on, title: sliceSafe(row.title, 1_000), path: null, is: "here", canReadPassages: false };
-    }
-    const fate = eye.fate(tasks, on as TaskKey);
-    if (fate === "deleted" || fate === "on-its-way") {
-      return { on, title: "", path: null, is: fate, canReadPassages: false };
-    }
-    return null;
-  }
-
-  return null;
-}
-
-export async function resolveOnKeys(
-  wanted: readonly string[],
-  eye: Eye,
-  env: ReadEnv,
-  register: FileRegister | undefined,
-  gate: PrivateGate,
-): Promise<{ readonly keys: ReadonlySet<string>; readonly allShared: boolean }> {
-  const keys = new Set<string>();
-  const unresolvedPaths: string[] = [];
-  let allShared = true;
-
-  const addFileKeys = (candidate: FileKey) => {
-    const row = eye.get(registeredFiles, candidate);
-    if (!row && register && gate.listScope === "shared") return;
-    const isPrivate = Boolean(row?.$.private)
-      || (row !== undefined && pathScope(register, env.context.workspace, row.path, eye) === "private");
-    if (isPrivate) {
-      if (!gate.check()) return;
-      allShared = false;
-    }
-    keys.add(candidate);
-  };
-
-  for (const entry of wanted) {
-    if (!entry) continue;
-    if (entry.startsWith("file:")) {
-      const file = entry as FileKey;
-      const direct = eye.get(registeredFiles, file);
-      if (!direct) {
-        if (register) {
-          if (gate.listScope === "shared" || !gate.check()) {
-            const fate = eye.fate(registeredFiles, file);
-            if (fate === "deleted" || fate === "on-its-way") keys.add(file);
-            continue;
-          }
-          allShared = false;
-        } else {
-          keys.add(file);
-          continue;
-        }
-      }
-      if (direct?.$.private) {
-        if (!gate.check()) continue;
-        allShared = false;
-      }
-      if (direct && pathScope(register, env.context.workspace, direct.path, eye) === "private") {
-        if (!gate.check()) continue;
-        allShared = false;
-      }
-      const found = register ? register.keysOf(file, eye) : [];
-      if (found.length) {
-        for (const k of found) addFileKeys(k);
-      } else {
-        addFileKeys(file);
-      }
-      continue;
-    }
-    const colon = entry.indexOf(":");
-    if (colon > 0 && !entry.includes("/") && !entry.includes("\\")) {
-      if (entry.startsWith("task:")) {
-        const row = eye.get(tasks, entry as TaskKey);
-        if (!row || row.$.private) allShared = false;
-      } else {
-        allShared = false;
-      }
-      keys.add(entry);
-      continue;
-    }
-    const clean = normalizePath(entry);
-    const scope = pathScope(register, env.context.workspace, clean, eye);
-    if (scope === "unknown") continue;
-    if (scope === "private") {
-      if (!gate.check()) continue;
-      allShared = false;
-    }
-    let found = register?.keysOf(clean, eye) ?? [];
-    if (!found.length && register) {
-      const prior = env.former.get(clean.normalize("NFC"));
-      if (prior && eye.get(registeredFiles, prior)) found = register.keysOf(prior, eye);
-    }
-    for (const file of found) addFileKeys(file);
-    if (!found.length) unresolvedPaths.push(clean);
-  }
-
-  if (unresolvedPaths.length > 0) {
-    const visibleFiles: Rec<typeof registeredFiles>[] = [];
-    for (const row of eye.all(registeredFiles, allShared ? "shared" : gate.listScope)) {
-      if (row.$.private && !gate.check()) continue;
-      visibleFiles.push(row);
-    }
-    const remaining: string[] = [];
-    for (const target of unresolvedPaths) {
-      let matched = false;
-      for (const row of visibleFiles) {
-        if (pathScope(register, env.context.workspace, row.path, eye) === "private" && !gate.check()) continue;
-        if (samePath(row.path, target) || (row.missingAt && samePath(row.missingAt, target))) {
-          matched = true;
-          const group = register ? register.keysOf(row.file, eye) : [row.file];
-          for (const k of group.length ? group : [row.file]) addFileKeys(k);
-        }
-      }
-      if (!matched) remaining.push(target);
-    }
-    if (remaining.length > 0) {
-      for (const row of visibleFiles) {
-        if (row.$.made.act === row.$.last.act) continue;
-        if (pathScope(register, env.context.workspace, row.path, eye) === "private" && !gate.check()) continue;
-        const initial = await eye.asOf(registeredFiles, row.file, row.$.made.act);
-        if (!initial) continue;
-        if (remaining.some(target => samePath(initial.path, target))) {
-          const group = register ? register.keysOf(row.file, eye) : [row.file];
-          for (const k of group.length ? group : [row.file]) addFileKeys(k);
-        }
-      }
-    }
-  }
-
-  return { keys, allShared };
+function rivalSaidText(issue: Open): string | null {
+  if (issue.is !== "other-value" || issue.field !== "said") return null;
+  const value = issue.value;
+  if (typeof value !== "object" || value === null || !("text" in value)) return null;
+  const text = (value as { readonly text?: unknown }).text;
+  return typeof text === "string" ? text : null;
 }
 
 export function threadReadable(row: Thread): boolean {
@@ -527,32 +32,30 @@ export function stateOfThread(row: Thread): "open" | "resolved" | "resolved-unse
 
 export function passagePreview(eye: Eye, anchor: AnchorKey, gate: PrivateGate): { readonly anchor: AnchorKey; readonly text: string; readonly lost: boolean | null } {
   const row = eye.get(passages, anchor);
-  const readable = row && (!row.$.private || gate.check()) ? row : undefined;
-  if (!readable) return { anchor, text: "", lost: null };
-  const rawText = readable.chosen?.words ?? readable.read?.words ?? (readable.old?.last ?? readable.old?.first)?.quote ?? "";
+  if (!gate.canRead(row)) return { anchor, text: "", lost: null };
+  const rawText = row!.chosen?.words ?? row!.read?.words ?? (row!.old?.last ?? row!.old?.first)?.quote ?? "";
   const seenRow = eye.get(seen, anchor);
   const lost = !seenRow?.is ? null : seenRow.is !== "here";
   return { anchor, text: sliceSafe(rawText, 400), lost };
 }
 
-export function passageSearchText(eye: Eye, anchor: AnchorKey, gate: PrivateGate): string {
+function passageSearchText(eye: Eye, anchor: AnchorKey, gate: PrivateGate): string {
   const row = eye.get(passages, anchor);
-  if (!row || (row.$.private && !gate.check())) return "";
+  if (!gate.canRead(row)) return "";
   const parts: string[] = [];
-  if (row.chosen) {
-    parts.push(row.chosen.words);
-    if (row.chosen.end) parts.push(row.chosen.end);
-    for (const h of row.chosen.headings) parts.push(h);
+  if (row!.chosen) {
+    parts.push(row!.chosen.words);
+    if (row!.chosen.end) parts.push(row!.chosen.end);
+    parts.push(...row!.chosen.headings);
   }
-  if (row.read) {
-    parts.push(row.read.words);
-    if (row.read.end) parts.push(row.read.end);
-    for (const h of row.read.headings) parts.push(h);
+  if (row!.read) {
+    parts.push(row!.read.words);
+    if (row!.read.end) parts.push(row!.read.end);
+    parts.push(...row!.read.headings);
   }
-  if (row.old) {
-    const old = row.old.last ?? row.old.first;
-    parts.push(old.quote);
-    for (const h of old.headings) parts.push(h);
+  if (row!.old) {
+    const old = row!.old.last ?? row!.old.first;
+    parts.push(old.quote, ...old.headings);
   }
   return parts.join(" ");
 }
@@ -613,15 +116,15 @@ export function fallbackPassageReports(
 ): PassageReport[] {
   return anchorKeys.map(anchor => {
     const row = eye.get(passages, anchor);
-    if (!row || (row.$.private && !gate.check())) {
+    if (!gate.canRead(row)) {
       const fate = row ? "unknown" : eye.fate(passages, anchor);
       return { anchor, file: null, was: null, choices: [], now: { is: fate === "here" ? "unknown" : fate } };
     }
     return {
       anchor,
-      file: row.file ?? null,
-      was: projectWas(row),
-      choices: [...choicesOf(row, eye.wrote(passages, anchor, "chosen"))],
+      file: row!.file ?? null,
+      was: projectWas(row!),
+      choices: [...choicesOf(row!, eye.wrote(passages, anchor, "chosen"))],
       now: { is: whereIs === "here" ? "unknown" : whereIs },
     };
   });
@@ -723,19 +226,17 @@ export function matchesWordsFilter(
     if (commentStateOf(row) !== "here") continue;
     if (row.said.text.toLowerCase().includes(needle)) return true;
     for (const issue of row.$.open) {
-      if (issue.is === "other-value" && issue.field === "said") {
-        const value = issue.value;
-        if (typeof value === "object" && value !== null && "text" in value && typeof (value as { readonly text?: unknown }).text === "string") {
-          if ((value as { readonly text: string }).text.toLowerCase().includes(needle)) return true;
-        }
-      }
+      const text = rivalSaidText(issue);
+      if (text !== null && text.toLowerCase().includes(needle)) return true;
     }
   }
-  for (const anchor of thread.anchors) {
-    if (passageSearchText(eye, anchor, gate).toLowerCase().includes(needle)) return true;
-  }
-  return false;
+  return thread.anchors.some(anchor => passageSearchText(eye, anchor, gate).toLowerCase().includes(needle));
 }
+
+export type OrderedCommentEntry =
+  | { readonly kind: "visible"; readonly row: Comment }
+  | { readonly kind: "deleted"; readonly row: Comment }
+  | { readonly kind: "stub"; readonly comment: CommentKey; readonly is: "deleted" | "on-its-way" };
 
 export function orderedCommentEntries(
   rawThread: Thread,
@@ -743,11 +244,11 @@ export function orderedCommentEntries(
   deleted: readonly Comment[],
   eye: Eye,
   gate: PrivateGate,
-): readonly ({ readonly kind: "visible"; readonly row: Comment } | { readonly kind: "deleted"; readonly row: Comment } | { readonly kind: "stub"; readonly comment: CommentKey; readonly is: "deleted" | "on-its-way" })[] {
+): readonly OrderedCommentEntry[] {
   const visibleMap = new Map<CommentKey, Comment>(visible.map(one => [one.comment, one]));
   const deletedMap = new Map<CommentKey, Comment>(deleted.map(one => [one.comment, one]));
   const placed = new Set<CommentKey>();
-  const out: ({ readonly kind: "visible"; readonly row: Comment } | { readonly kind: "deleted"; readonly row: Comment } | { readonly kind: "stub"; readonly comment: CommentKey; readonly is: "deleted" | "on-its-way" })[] = [];
+  const out: OrderedCommentEntry[] = [];
 
   for (const item of [...visible, ...deleted].sort(orderByMade)) {
     const isVisible = visibleMap.has(item.comment);
@@ -777,16 +278,14 @@ export function orderedCommentEntries(
 }
 
 export function rivalWordingsOf(row: Comment, tools: AuthorTools): readonly { readonly by: Writer | null; readonly at: string | null; readonly text: string }[] {
-  return row.$.open
-    .filter((issue): issue is Extract<Open, { readonly is: "other-value" }> => issue.is === "other-value" && issue.field === "said")
-    .flatMap(issue => {
-      const value = issue.value;
-      const text = typeof value === "object" && value !== null && "text" in value && typeof (value as { readonly text?: unknown }).text === "string"
-        ? (value as { readonly text: string }).text
-        : null;
-      return text === null ? [] : [{ by: writerOf(issue.wrote, tools), at: issue.wrote.at ?? null, text }];
-    })
-    .slice(0, 8);
+  const out: { readonly by: Writer | null; readonly at: string | null; readonly text: string }[] = [];
+  for (const issue of row.$.open) {
+    const text = rivalSaidText(issue);
+    if (text === null || !("wrote" in issue)) continue;
+    out.push({ by: writerOf(issue.wrote, tools), at: issue.wrote.at ?? null, text });
+    if (out.length >= 8) break;
+  }
+  return out;
 }
 
 export function reactionsOf(row: Comment, solo: boolean, myIds: ReadonlySet<string>): { readonly person: string; readonly is: "like" | "dislike" }[] {
