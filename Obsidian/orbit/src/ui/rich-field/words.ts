@@ -1,20 +1,11 @@
+import { signal, type ReadonlySignal } from "@preact/signals";
+
 export type FieldLanguage = "zh" | "en";
 
 export type FieldWords = readonly [zh: string, en: string];
 
-export function detectLanguage(win?: Window | null): FieldLanguage {
-  const fromObsidian = (() => {
-    try {
-      const stored = win?.localStorage?.getItem("language");
-      if (stored) return stored;
-    } catch {
-      return undefined;
-    }
-    return undefined;
-  })();
-  const lang = fromObsidian ?? win?.document?.documentElement?.lang ?? "zh";
-  return lang.toLowerCase().startsWith("en") ? "en" : "zh";
-}
+export type FieldLocale = ReadonlySignal<FieldLanguage>;
+export const standalone: FieldLocale = signal<FieldLanguage>("zh");
 
 export function say(words: FieldWords, language: FieldLanguage): string {
   return words[language === "zh" ? 0 : 1];

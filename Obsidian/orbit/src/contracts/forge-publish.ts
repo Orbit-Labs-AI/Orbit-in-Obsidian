@@ -54,7 +54,7 @@ export const plan = shape({
   file: fileKey, path, account: orNull(account), project: orNull(key("project")), repositories: list(repository, 50),
   as, repository: orNull(repository), base: orNull(ref), branch: orNull(ref), title: text(256), message: text(5_000), ticked,
   text: orNull(text(2_000_000), { zh: "将要公开的全文；Agent 得到 null", en: "The whole text that becomes public; an agent gets null" }),
-  taken: list(shape({ kind: text(20), what: list(text(300), 500) }), 20, { zh: "留在这里的内容，来自 src/shared/outgoing.ts", en: "What stays here, from src/shared/outgoing.ts" }),
+  taken: list(shape({ kind: text(20), what: list(text(300), 500) }), 20, { zh: "留在仓库里、不会随笔记公开的内容", en: "What stays in the vault and is not published with the note" }),
   /** Every file that goes out, the note first. `there`: what stands at that path now. */
   files: list(shape({ to: text(1_000), from: path, bytes: whole(0, 100_000_000), there: one(["nothing", "the same", "something else"]), blob: orNull(sha) }), 101),
   addresses: list(text(2_000), 1_000), notes: list(path, 100, { zh: "其内容也会公开的其他笔记", en: "Other notes whose words become public too" }),
@@ -111,7 +111,7 @@ export const recordPublication = operation({
 export const listPublished = operation({
   id: "forge.list-published", feature: "forge.published-list", does: "read", agent: "may", uses: [files],
   name: { zh: "查看已发布的笔记", en: "List published notes" },
-  what: { zh: "列出已发布的笔记、对应的议题或拉取请求，以及之后有没有修改。旧版留下的记录无法比较，标为 unknown。", en: "Published notes with their issue or pull request, and whether they changed since. Records of an earlier Orbit can’t be compared and say unknown." },
+  what: { zh: "列出已发布的笔记、对应的议题或拉取请求，以及之后有没有修改。旧版留下的记录无法比较，显示为无法比较。", en: "Published notes with their issue or pull request, and whether they changed since. Records from an earlier Orbit can’t be compared and are marked as unknown." },
   input: shape({ project: maybe(key("project")) }),
   output: shape({ published: list(shape({
     publication: key("publication"), path: orNull(path, { zh: "现在的路径；已删除则为 null", en: "Where it is now; null when it was deleted" }), title: text(300),

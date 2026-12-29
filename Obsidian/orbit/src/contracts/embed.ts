@@ -62,7 +62,7 @@ export const listItems = operation({
     since,
     items: list(shape({
       ...known, at: place, as: form,
-      words: text(1_000, { zh: "笔记里写的字", en: "The words that stand in the note" }),
+      words: text(1_000, { zh: "笔记里写的字", en: "The text shown in the note" }),
       old: flag({ zh: "笔记里写的不是现在的标题", en: "The words in the note are no longer its title" }),
     }), 500),
     left: whole(0, 1_000_000, { zh: "没有列出的条数", en: "How many aren't listed" }),
@@ -152,7 +152,7 @@ export const embedRules = [
 export const embedModule = contract({
   id: "embed",
   name: { zh: "嵌入条目", en: "Embedded items" },
-  what: { zh: "让任务、决策和讨论直接出现在正文里，标题和状态随时更新。", en: "Lets tasks, decisions and threads stand in the text of a note, with their title and state always up to date." },
+  what: { zh: "让任务、决策和讨论直接出现在正文里，标题和状态随时更新。", en: "Lets tasks, decisions, and threads appear directly in a note, with their title and state kept up to date." },
   needs: [detailModule, docmodelModule],
   operations: { getLink, listItems, listPlaces, openHere, openPicker, updateLink, updateTitles },
   points: [linkedKinds],
