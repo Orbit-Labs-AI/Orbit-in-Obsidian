@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
-import { listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
+import { listWaiting, updateEntries, waiting, type WaitingSource } from "../../../src/contracts/inbox.ts";
 import { noteCalls, sendings } from "../../../src/contracts/mention.ts";
-import type { Origin } from "../../../src/kernel/index.ts";
+import type { Key, Origin } from "../../../src/kernel/index.ts";
 import { path, vault } from "./team.ts";
 
 test("the inbox keeps a single round for moved mentions; rewrites may wake it again and removal ends it", { tags: ["mention.called", "inbox.open"] }, async t => {
@@ -47,4 +47,21 @@ test("the inbox keeps a single round for moved mentions; rewrites may wake it ag
   assert.deepEqual(moved.map(one => [one.entry, one.round, one.read]), separate.map((one, at) => [one.entry, one.round, !at]));
   assert.deepEqual([...app.orbit.me.all(sendings)], []);
   assert.deepEqual(app.orbit.problems, []);
+});
+test("a notification of a mention opens its note in the current tab, or in a new one when its row was clicked with Ctrl or ⌘", { tags: ["mention.called", "detail.open-mode"] }, async t => {
+  const app = await vault("Harbour");
+  t.after(() => app.close());
+  const { out: { file } } = await app.press(ensureFile, { path });
+  app.pages.files.set(path, "@Ada please look at this plan");
+  app.kit.files.put(path, "@Ada please look at this plan", { is: "carrier" });
+  app.kit.files.flush();
+  await app.world.run();
+  const [one] = (await app.finish(app.orbit.me.call(listWaiting, {}))).entries.filter(row => row.kind === "mention");
+  assert.ok(one);
+  let opens: NonNullable<WaitingSource["opens"]> | undefined;
+  const stop = app.orbit.me.items(waiting, items => { opens = items.find(item => item.id === one.source)?.code?.opens; });
+  await app.world.finish(app.orbit.still());
+  stop();
+  const elsewhere = { ...one, item: "file:elsewhere" as Key };
+  assert.deepEqual([opens?.(elsewhere)?.input, opens?.(elsewhere, true)?.input], [{ file: "file:elsewhere" }, { file: "file:elsewhere", beside: true }]);
 });

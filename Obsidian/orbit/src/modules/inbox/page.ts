@@ -142,8 +142,8 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       if (!shown.length) return;
       return guarded(() => leavingFlush.track(markShownRead(stay, shown)), shown[0]?.entry);
     };
-    const open = async (one: Listed) => {
-      const act = sourceOf(one)?.opens?.(one);
+    const open = async (one: Listed, beside = false) => {
+      const act = sourceOf(one)?.opens?.(one, beside);
       if (await guarded(() => act ? stay.call(act.by, act.input) : stay.call(openItem, { item: one.item }), one.entry) && readOnOpen(one)) await set([one], { read: true });
     };
     const putOff = (one: Listed, ms: number) => set([one], { until: new Date(context.now() + ms).toISOString() });
