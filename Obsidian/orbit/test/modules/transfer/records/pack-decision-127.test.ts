@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { applyDecision, archiveDecision, conclude, correctWording, decisions, deleteDecision, getDecision, objectToDecision, propose, reopenDecision, reword, startVote, updateDecision, vote, withdraw, wordingOf, type DecisionKey } from "../../../../src/contracts/decision.ts";
+import { applyDecision, archiveDecision, conclude, correctWording, decisions, deleteDecision, getDecision, objectToDecision, oldDecisionWriter, propose, reopenDecision, reword, startVote, updateDecision, vote, withdraw, wordingOf, type DecisionKey } from "../../../../src/contracts/decision.ts";
 import { privateFolder } from "../../../../src/contracts/guard.ts";
 import { surroundings } from "../../../../src/contracts/services.ts";
 import { transport, type CarrierState, type Transport } from "../../../../src/contracts/sync.ts";
@@ -353,4 +353,150 @@ test("core-127: intact past-deadline open decision without missing packs stays u
   assert.equal(dev.orbit.me.get(decisions, unresolvedKey)?.missingPack, null);
   await dev.world.finish(dev.orbit.me.call(reopenDecision, { decision: unresolvedKey, closes: "2026-09-30T12:00:00.000Z" }, { press: dev.orbit.press() }));
   assert.equal((await dev.get(unresolvedKey)).state, "open");
+});
+
+const baselineEvent = (n: string, at: string, parents: string[], patch: object) => JSON.stringify({
+  schema: 1, id: `0000038f-0000-4000-8000-0000000000${n}`, entity: "decision", entityId: baselineId, actor: "linwei", at,
+  parents: parents.map(p => `0000038f-0000-4000-8000-0000000000${p}`), patch,
+}, null, 2);
+const eventPath = (n: string) => `Collaboration/log/events/2026-09/0000038f-0000-4000-8000-0000000000${n}.json`;
+
+test("core-127: a held open decision whose full history stays open (extension after ballot and out-of-order voters) clears missingPack on Stage 2b", { tags: ["transfer.import-records", "decision.record"] }, async t => {
+  const files = new Map<string, string>();
+  for (const [path, text] of storeTexts("accident-pack-deletions-first")) if (!path.includes("/events/2026-08/")) files.set(path, text);
+  files.set(eventPath("10"), baselineEvent("10", "2026-09-04T09:00:00.000Z", ["01"], { closesAt: "2026-10-05T12:00:00.000Z" }));
+  files.set(eventPath("13"), JSON.stringify({
+    schema: 1, id: "0000038f-0000-4000-8000-000000000013", entity: "ballot", entityId: `${baselineId}--chenmo`,
+    actor: "chenmo", at: "2026-09-05T09:00:00.000Z", parents: [],
+    patch: { owner: "chenmo", decisionId: baselineId, choices: ["keep"], otherText: "", withdrawn: false },
+  }, null, 2));
+  const dev = await openFixtureDevice(t, files);
+  await dev.runTransfer();
+  assert.equal((await dev.get(baselineKey)).state, "open");
+  assert.equal(dev.orbit.me.get(decisions, baselineKey)?.closes, "2026-10-05T12:00:00.000Z");
+
+  dev.files.set(eventPath("12"), baselineEvent("12", "2026-09-06T09:00:00.000Z", ["11"], { closesAt: "2026-10-09T12:00:00.000Z" }));
+  await dev.runTransfer();
+  assert.equal((await dev.get(baselineKey)).state, "incomplete");
+  assert.equal(dev.orbit.me.get(decisions, baselineKey)?.missingPack, true);
+  await assert.rejects(dev.cast(baselineKey, "keep"), { code: "not-voting" });
+
+  dev.files.set(eventPath("11"), baselineEvent("11", "2026-09-05T10:00:00.000Z", ["10"], { rationale: "Arrived late" }));
+  await dev.runTransfer();
+  const after = await dev.get(baselineKey);
+  const row = dev.orbit.me.get(decisions, baselineKey)!;
+  assert.equal(after.state, "open");
+  assert.equal(row.missingPack, null);
+  assert.equal(row.closes, "2026-10-09T12:00:00.000Z");
+  assert.deepEqual(row.$.open, []);
+  await dev.cast(baselineKey, "change");
+  assert.equal((await dev.get(baselineKey)).poll?.ballots.some(b => b.voter === "gh-linwei" && b.options[0] === "change"), true);
+});
+
+test("core-127: a local edit made before Stage 2a hold survives Stage 2b closure with zero clashes", { tags: ["transfer.import-records", "decision.record"] }, async t => {
+  const earlyFiles = new Map<string, string>();
+  for (const [path, text] of storeTexts("accident-pack-deletions-first")) if (!path.includes("/events/2026-08/")) earlyFiles.set(path, text);
+  const ballotPath = [...earlyFiles.keys()].find(path => path.includes("/events/2026-09/0000038f-0000-4000-8000-000000000002.json"))!;
+  const openPath = [...earlyFiles.keys()].find(path => path.includes("/events/2026-09/0000038f-0000-4000-8000-000000000001.json"))!;
+  const openEvent = JSON.parse(earlyFiles.get(openPath)!);
+  const ballotEvent = JSON.parse(earlyFiles.get(ballotPath)!);
+  const closeEvent = {
+    schema: 1, id: "0000038f-0000-4000-8000-000000000099", entity: "decision", entityId: baselineId,
+    actor: "linwei", at: "2026-09-05T10:00:00.000Z", parents: [openEvent.id], patch: { status: "closed", outcome: "change" },
+  };
+  const packBase = "Collaboration/log/packs/events/0000038f-0000-4000-8000-000000000098";
+  const head = {
+    schema: 1, id: "0000038f-0000-4000-8000-000000000098", actor: "linwei", at: "2026-09-12T09:00:00.000Z",
+    topics: [{ kind: "decision", id: baselineId, last: closeEvent.at, records: [["decision", baselineId]], status: "closed" }],
+  };
+  const dev = await openFixtureDevice(t, earlyFiles);
+  await dev.runTransfer();
+  const before = dev.orbit.me.get(decisions, baselineKey)!;
+  await dev.world.finish(dev.orbit.me.call(updateDecision, {
+    decision: baselineKey, set: { background: "Mine" }, closes: "2026-10-02T12:00:00.000Z",
+  }, { press: dev.orbit.press(), expect: before.$.revision }));
+  dev.files.delete(ballotPath);
+  dev.files.set(packBase + ".index.json", JSON.stringify({ ...head, count: 3, bytes: 1500 }));
+  await dev.runTransfer();
+  assert.equal(dev.orbit.me.get(decisions, baselineKey)?.missingPack, true);
+  await dev.settleMissingPacks();
+  dev.files.set(packBase + ".json", JSON.stringify({ ...head, events: [openEvent, ballotEvent, closeEvent] }));
+  await dev.runTransfer();
+  const row = dev.orbit.me.get(decisions, baselineKey)!;
+  assert.equal(row.missingPack, null);
+  assert.equal(row.closes, "2026-10-02T12:00:00.000Z");
+  assert.deepEqual(row.outcome?.options, ["change"]);
+  assert.deepEqual(row.$.open, []);
+});
+
+test("core-127: unrelated comment orphan or indexed non-matching pack does not freeze intact past-deadline decision while unindexed failed pack still holds it", { tags: ["transfer.import-records", "decision.record"] }, async t => {
+  const stage1Files = storeTexts("accident-pack-deletions-first");
+  const scopedFiles = new Map<string, string>();
+  for (const [path, text] of stage1Files) {
+    if (path.includes("0000038f-0000-4000-8000-000000000005.json")) continue;
+    scopedFiles.set(path, text);
+  }
+  scopedFiles.set("Collaboration/log/events/2026-09/0000038f-0000-4000-8000-000000000050.json", JSON.stringify({
+    schema: 1, id: "0000038f-0000-4000-8000-000000000050", entity: "comment", entityId: "91000000-0000-4000-8000-000000000099",
+    actor: "linwei", at: "2026-09-04T09:00:00.000Z", parents: ["0000038f-0000-4000-8000-000000000049"],
+    patch: { text: "orphan comment reply" },
+  }));
+  scopedFiles.set("Collaboration/log/packs/events/0000038f-0000-4000-8000-000000000051.index.json", JSON.stringify({
+    schema: 1, id: "0000038f-0000-4000-8000-000000000051", actor: "linwei", at: "2026-09-12T09:00:00.000Z",
+    topics: [{ kind: "thread", id: "91000000-0000-4000-8000-000000000099", last: "2026-09-04T09:00:00.000Z", records: [] }],
+    count: 1, bytes: 400,
+  }));
+  const dev = await openFixtureDevice(t, scopedFiles);
+  await dev.runTransfer();
+  assert.equal((await dev.get(unresolvedKey)).state, "unanswered");
+  assert.equal(dev.orbit.me.get(decisions, unresolvedKey)?.missingPack, null);
+
+  const unindexedFiles = new Map<string, string>();
+  for (const [path, text] of stage1Files) {
+    if (path.includes("0000038f-0000-4000-8000-000000000005.json")) continue;
+    unindexedFiles.set(path, text);
+  }
+  unindexedFiles.set("Collaboration/log/packs/events/0000038f-0000-4000-8000-000000000052.json", '{"schema":1,"events":[');
+  const unindexed = await openFixtureDevice(t, unindexedFiles);
+  await unindexed.runTransfer();
+  assert.equal((await unindexed.get(unresolvedKey)).state, "incomplete");
+  assert.equal(unindexed.orbit.me.get(decisions, unresolvedKey)?.missingPack, true);
+});
+
+test("core-127: an explicit hold with private:true never overwrites a decision, and an unchanged Stage 2b pack still clears missingPack", { tags: ["transfer.import-records", "decision.record"] }, async t => {
+  const files = new Map<string, string>();
+  for (const [path, text] of storeTexts("accident-pack-deletions-first")) if (!path.includes("/events/2026-08/")) files.set(path, text);
+  const ballotPath = [...files.keys()].find(path => path.includes("/events/2026-09/0000038f-0000-4000-8000-000000000002.json"))!;
+  const openPath = [...files.keys()].find(path => path.includes("/events/2026-09/0000038f-0000-4000-8000-000000000001.json"))!;
+  const openEvent = JSON.parse(files.get(openPath)!);
+  const ballotEvent = JSON.parse(files.get(ballotPath)!);
+  const dev = await openFixtureDevice(t, files);
+  await dev.runTransfer();
+  const initialQuestion = dev.orbit.me.get(decisions, baselineKey)!.question;
+
+  const ignored = await dev.world.finish(dev.orbit.me.call(oldDecisionWriter.team, {
+    key: baselineKey, private: true, hold: true,
+    record: { from: "team:decision", place: "Private/hold.json", values: { question: "", several: false, own: false, majority: false, archived: false, background: "", reason: "", priority: "none", missingPack: true } },
+  }, { press: dev.orbit.press() }));
+  assert.equal(ignored.out, "nothing-new");
+  assert.equal(dev.orbit.me.get(decisions, baselineKey)?.question, initialQuestion);
+  assert.equal(dev.orbit.me.get(decisions, baselineKey)?.missingPack, null);
+
+  const packBase = "Collaboration/log/packs/events/0000038f-0000-4000-8000-000000000097";
+  const head = {
+    schema: 1, id: "0000038f-0000-4000-8000-000000000097", actor: "linwei", at: "2026-09-12T09:00:00.000Z",
+    topics: [{ kind: "decision", id: baselineId, last: ballotEvent.at, records: [["decision", baselineId]], status: "open" }],
+  };
+  dev.files.delete(ballotPath);
+  dev.files.set(packBase + ".index.json", JSON.stringify({ ...head, count: 2, bytes: 1100 }));
+  await dev.runTransfer();
+  assert.equal(dev.orbit.me.get(decisions, baselineKey)?.missingPack, true);
+
+  await dev.settleMissingPacks();
+  dev.files.set(packBase + ".json", JSON.stringify({ ...head, events: [openEvent, ballotEvent] }));
+  await dev.runTransfer();
+  const released = await dev.get(baselineKey);
+  assert.equal(released.state, "open");
+  assert.equal(dev.orbit.me.get(decisions, baselineKey)?.missingPack, null);
+  assert.deepEqual(dev.orbit.me.get(decisions, baselineKey)?.$.open, []);
 });

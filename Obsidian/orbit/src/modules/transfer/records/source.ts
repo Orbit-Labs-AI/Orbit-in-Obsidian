@@ -108,21 +108,26 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
     }
   }
   const pendingResults = new Map<string, string>();
+  let unindexedFailedPack = false;
   for (const body of failedPacks) {
     await pause();
     const path = body.replace(/\.json$/, ".index.json");
-    if (!paths.has(path)) continue;
+    if (!paths.has(path)) { unindexedFailedPack = true; continue; }
     const text = await load(path);
-    if (text === undefined) continue;
+    if (text === undefined) { unindexedFailedPack = true; continue; }
     const index = parse(path, text, note);
-    if (plain(index) && index.schema === 1 && Array.isArray(index.topics)) for (const topic of index.topics) {
-      if (plain(topic) && topic.kind === "decision" && topic.status === "closed" && typeof topic.id === "string") pendingResults.set(topic.id, body);
+    if (!plain(index) || index.schema !== 1 || !Array.isArray(index.topics)) { unindexedFailedPack = true; continue; }
+    for (const topic of index.topics) {
+      if (plain(topic) && topic.kind === "decision" && typeof topic.id === "string") pendingResults.set(topic.id, body);
     }
   }
-  let incompleteJournal = failedPacks.size > 0;
+  let incompleteJournal = unindexedFailedPack;
   if (!incompleteJournal) {
-    for (const { parents } of seen.values()) {
-      if (parents.some(parent => !seen.has(parent))) { incompleteJournal = true; break; }
+    for (const { entry, parents } of seen.values()) {
+      if ((entry.event === "decision" || entry.event === "ballot") && parents.some(parent => !seen.has(parent))) {
+        incompleteJournal = true;
+        break;
+      }
     }
   }
   const histories = new Map<string, OldEvent[]>();

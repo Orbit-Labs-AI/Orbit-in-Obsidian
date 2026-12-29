@@ -237,7 +237,7 @@ export const oldDecisions: OldKind<typeof decisions> = {
       if (!UUID.test(id)) continue;
       const key = `decision:${id}` as const;
       if (!source.imported?.(key)) continue;
-      yield { key, record: { from: "team:decision", place, values: holdValues } };
+      yield { key, hold: true, record: { from: "team:decision", place, values: holdValues } };
     }
     for (const receipt of [...receipts.values(), ...removed.values()]) yield problem(receipt.path, receipt.words);
     for (const [id, groups] of votes) for (const group of groups) yield problem(group[0]!.path, group.map(e => e.text).join("\n"), id);

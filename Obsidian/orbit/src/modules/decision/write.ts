@@ -262,35 +262,23 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
       tx.do(updateSettings, { for: "team", set: { [defaultTieBreaker.id]: tieBreaker ? confirmed(tieBreaker) : "" } });
     },
     importTeam(tx, item) {
-      const raw = item.record.values;
-      if (item.record.from === "team:decision" && !item.private && raw && typeof raw === "object" && !Array.isArray(raw) && "question" in raw && raw.question === "" && "missingPack" in raw && raw.missingPack === true) {
+      if (item.hold) {
+        if (item.record.from !== "team:decision" || item.private) return "nothing-new";
         const key = oldDecisionWriter.destination(tx.visible, decisions.key.key.check(item.key, "key"), item.record.from, false);
         const row = tx.visible.get(decisions, key);
         if (!row || row.$.private || !row.$.made.old || tx.visible.fate(decisions, key) === "deleted" || row.missingPack) return "nothing-new";
-        let oldBallots = 0;
-        let latestAt = row.$.made.at ?? "";
-        const bump = (stamp: Stamp | null | undefined) => {
-          if (stamp?.old && stamp.at && (!latestAt || Date.parse(stamp.at) > Date.parse(latestAt))) latestAt = stamp.at;
-        };
-        for (const field of Object.keys(decisions.fields) as FieldOf<typeof decisions>[]) {
-          if (field === "ballots") {
-            for (const voter of Object.keys(row.ballots)) {
-              const stamp = tx.wrote(decisions, key, "ballots", voter);
-              if (stamp?.old) { oldBallots++; bump(stamp); }
-            }
-          } else if (field === "objections") {
-            for (const voter of Object.keys(row.objections)) bump(tx.wrote(decisions, key, "objections", voter));
-          } else {
-            bump(tx.wrote(decisions, key, field));
-          }
-        }
-        const oldOutcome = tx.wrote(decisions, key, "outcome")?.old ? 1 : 0;
+        const origin = tx.oldOrigin(decisions, key, item.record.from, false);
+        if (!origin) return "nothing-new";
         const holdRecord: OldRecord<typeof decisions> = {
-          from: item.record.from, place: item.record.place,
-          ...(item.record.edition && { edition: item.record.edition }),
-          rev: 1 + oldBallots + oldOutcome,
-          ...(latestAt && { at: latestAt }),
-          ...(row.$.made.by && { by: row.$.made.by, made: { by: row.$.made.by, ...(row.$.made.at && { at: row.$.made.at }) } }),
+          from: origin.from, place: item.record.place,
+          ...(origin.bound && { bound: origin.bound }),
+          ...(item.record.edition ? { edition: item.record.edition } : origin.edition ? { edition: origin.edition } : {}),
+          ...(origin.rev !== undefined && { rev: origin.rev }),
+          ...(origin.at !== undefined && { at: origin.at }),
+          ...(origin.by && { by: origin.by }),
+          ...(origin.made && { made: origin.made }),
+          ...(origin.marks && { marks: origin.marks }),
+          ...(origin.unresolved && { unresolved: origin.unresolved }),
           values: {
             question: row.question, several: row.several, own: row.own, majority: row.majority,
             archived: row.archived, background: "", reason: "", priority: row.priority, missingPack: true,

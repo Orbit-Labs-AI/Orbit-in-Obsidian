@@ -72,7 +72,7 @@ export interface OldRemark {
   readonly path?: string; readonly line?: number; readonly endLine?: number; readonly field?: string;
 }
 export type Reading<C extends AnyCollection> =
-  | { readonly key: KeyOf<C>; readonly record: OldRecord<C>; readonly also?: readonly OldRecord<C>[]; readonly deletedAt?: string; readonly deletedRev?: number; readonly private?: boolean; readonly later?: unknown }
+  | { readonly key: KeyOf<C>; readonly record: OldRecord<C>; readonly hold?: boolean; readonly also?: readonly OldRecord<C>[]; readonly deletedAt?: string; readonly deletedRev?: number; readonly private?: boolean; readonly later?: unknown }
   | { readonly remark: OldRemark; readonly unread?: boolean; readonly waiting?: boolean; readonly private?: boolean };
 export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly feature: Feature;
@@ -96,7 +96,7 @@ export const oldKinds = point<{ feature: Feature }, OldKind>({
 
 const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
 const signed = { by, at: maybe(text(100)) };
-const input = shape({ key: text(200), private: maybe(flag()), sum: maybe(text(20)), record: shape({
+const input = shape({ key: text(200), private: maybe(flag()), hold: maybe(flag()), sum: maybe(text(20)), record: shape({
   from: text(200), bound: maybe(text(200)), rev: maybe(whole(1, Number.MAX_SAFE_INTEGER)), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), unresolved: maybe(list(text(100), 200)), previous: maybe(text(20)), values: json(),
 }) });
 const outcome = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "earlier", "review", "taken-review", "private-collision"]);
@@ -124,6 +124,7 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
     team: operation({ ...spec, id, name: { en: "Import from an older store: " + name.en, zh: "从旧版存储接管：" + name.zh }, when: { workspace: "team", role: "maintainer" } }),
     solo: operation({ ...spec, id: id + "-solo", name: { en: "Import into this personal vault: " + name.en, zh: "接管到此个人仓库：" + name.zh }, when: { workspace: "solo" } }),
     take(tx: Tx, item: Of<typeof input>): Of<typeof output> {
+      if (item.hold) return "nothing-new";
       const record = item.record as OldRecord<C>, mine = !!item.private, view = tx.visible;
       const key = destination(view, type.check(item.key, "key"), record.from, mine), row = find(view, key);
       if (row && (row.$.private !== mine || !row.$.made.old)) return "private-collision";

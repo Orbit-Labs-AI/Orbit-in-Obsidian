@@ -87,14 +87,14 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
           }
           const { record, deletedAt } = item;
           let key = item.key;
-          const write = async (old: OldRecord<AnyCollection>) => {
-            const { out } = await caller.call(operation, { key, ...(mine && { private: true }), record: { ...old, edition: old.edition ?? store } }, { dry: dryRun });
+          const write = async (old: OldRecord<AnyCollection>, hold = false) => {
+            const { out } = await caller.call(operation, { key, ...(mine && { private: true }), ...(hold && { hold: true }), record: { ...old, edition: old.edition ?? store } }, { dry: dryRun });
             if (typeof out === "string") return out;
             key = out.key;
             return out.outcome;
           };
           try {
-            let outcome = await write(record);
+            let outcome = await write(record, Boolean(item.hold));
             let changed = outcome === "taken" || outcome === "taken-review";
             if (outcome === "private-collision") {
               local.seen++;
