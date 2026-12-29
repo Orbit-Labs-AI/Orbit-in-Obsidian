@@ -234,6 +234,7 @@ function buildRandomDocument(seed: number): { doc: StillDocument; tokens: string
 }
 
 test("Text-preservation net: 60 randomized StillDocuments validate cleanly and lose zero text silently", async () => {
+  const started = performance.now();
   for (let seed = 1; seed <= 60; seed++) {
     const { doc, tokens } = buildRandomDocument(seed);
     const theme = mergeTheme(themeForLanguage(doc.meta.language), {
@@ -265,4 +266,6 @@ test("Text-preservation net: 60 randomized StillDocuments validate cleanly and l
       );
     }
   }
+  const elapsedMs = performance.now() - started;
+  assert.ok(elapsedMs < 30_000, "Random text-preservation suite took too long: " + elapsedMs + "ms");
 });

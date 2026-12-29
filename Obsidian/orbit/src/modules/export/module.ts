@@ -13,11 +13,9 @@ export class ExportModule {
   readonly wordAdapter: WordHostAdapter;
   readonly pdf: ExportPdfModule;
   readonly ui: Pick<Screens, "host" | "here">;
-  readonly #hold: (() => () => void) | undefined;
   readonly dialogs = new Set<{ close(): void }>();
 
-  constructor(adapter: ExportHostAdapter, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory, hold?: () => () => void) {
-    this.#hold = hold;
+  constructor(adapter: ExportHostAdapter, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
     this.adapter = adapter;
     this.wordAdapter = wordAdapter;
     this.ui = ui;
@@ -43,7 +41,6 @@ export class ExportModule {
   async quick(note: ExportNoteRef): Promise<void> {
     const pdf = this.pdf;
     if (pdf.unloaded || !this.canPrint) return;
-    const done = this.#hold?.();
     const settings = { ...this.settings };
     const job = pdf.createDocument([note], note.basename);
     pdf.activeJobs.add(job);
@@ -73,7 +70,6 @@ export class ExportModule {
     } finally {
       pdf.activeJobs.delete(job);
       job.destroy();
-      done?.();
     }
   }
 
@@ -87,15 +83,12 @@ export class ExportModule {
     return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { isLook: true });
   }
 
-  async run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
-    const done = this.#hold?.();
-    try {
-      return await runExportOperation(input, {
-        adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, language: this.ui.host.language.peek(), lastDir: this.settings.lastDir,
-        rememberDir: dir => this.pdf.rememberSettings(null, dir),
-        fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
-      });
-    } finally { done?.(); }
+  run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
+    return runExportOperation(input, {
+      adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, language: this.ui.host.language.peek(), lastDir: this.settings.lastDir,
+      rememberDir: dir => this.pdf.rememberSettings(null, dir),
+      fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
+    });
   }
 
   inLanguage([zh, en]: Words): string { return this.ui.host.language.peek() === "zh" ? zh : en; }

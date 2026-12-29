@@ -55,13 +55,13 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.press("paper", "A4");
     await hand.press("A5", "A5");
     await says("A5");
-    await hand.press("the options", "Options");
+    await hand.press("what follows the saving", "Links and saving");
     await hand.reach("open when saved", () => [...document.querySelectorAll(".orbit-dialog [role=switch]")].at(-1));
     await hand.until("nothing is opened on this computer", () => [...document.querySelectorAll(".orbit-dialog [role=switch]")].at(-1)!.getAttribute("aria-checked") === "false");
-    await hand.press("the options", "Options");
+    await hand.press("what follows the saving", "Links and saving");
     await drawn();
     await hand.reach("the number below the first page", () => document.querySelector('.orbit-dialog [data-page="1"] .orbit-export-number'));
-    await hand.until("the range begins with page 2", () => document.querySelector<HTMLInputElement>(".orbit-dialog .orbit-action-row input")?.value.startsWith("2-"));
+    await says("Pages 2-");
     await hand.picture("2-pages-en");
     await hand.press("export", "Export");
     await gone();
@@ -168,7 +168,7 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.open");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
-    await says("保存在这个仓库中");
+    await says("要在电脑上的");
     await hand.picture("5-phone-zh-dark");
     await hand.press("export", "导出");
     await gone();

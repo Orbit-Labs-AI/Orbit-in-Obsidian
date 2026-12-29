@@ -4,73 +4,19 @@
     flex-direction: column;
   }
 
+  /* The pages take what the lines around them leave of the window. */
   .orbit-dialog-text:has(> .orbit-export-look) {
     flex: 1 1 700px;
     min-block-size: min-content;
-    grid-template: "format . tools folds" auto "look look look look" minmax(300px, 1fr) / auto minmax(0, 1fr) auto auto;
+    grid-template: "format facts" auto "look look" minmax(300px, 1fr) / auto minmax(0, 1fr);
     align-content: stretch;
-    gap: 12px 16px;
-  }
-
-  .orbit-dialog-text:has(> .orbit-export-look ~ .orbit-disclosure[data-open]) {
-    grid-template: "format . tools folds" auto "look look look side" minmax(300px, 1fr) / auto minmax(0, 1fr) auto 360px;
+    gap: 6px 22px;
   }
 
   .orbit-dialog-text:has(> .orbit-export-look) > * { grid-column: 1 / -1; }
-
-  .orbit-dialog-text:has(> .orbit-export-look ~ .orbit-disclosure[data-open]) > .orbit-export-look {
-    grid-column: 1 / 4;
-    margin-inline-end: 0;
-    padding-inline-end: 0;
-  }
-
-  .orbit-dialog-text > .orbit-segmented:has(~ .orbit-export-look) { grid-area: format; align-self: center; }
+  .orbit-dialog-text > .orbit-segmented:has(~ .orbit-export-look) { grid-area: format; }
+  .orbit-dialog-text > .orbit-segmented ~ .orbit-sentence-pattern:has(~ .orbit-export-look) { grid-area: facts; align-self: center; }
   .orbit-dialog-text > .orbit-export-look ~ :is(.orbit-loading-state, .orbit-failed-state) { grid-area: look; z-index: 1; }
-
-  .orbit-dialog-text:has(> .orbit-export-look) > .orbit-action-row {
-    position: static;
-    padding: 0;
-    gap: 8px;
-  }
-
-  .orbit-dialog-text > .orbit-action-row:has(~ .orbit-export-look) { grid-area: tools; }
-  .orbit-action-row:has(~ .orbit-export-look) > * { flex: none; inline-size: auto; }
-  .orbit-action-row:has(~ .orbit-export-look) > .orbit-setting-select { gap: 12px; font-size: var(--orbit-side); }
-  .orbit-action-row:has(~ .orbit-export-look) .orbit-field-frame { inline-size: 128px; }
-
-  .orbit-dialog-text > .orbit-export-look ~ .orbit-disclosure { display: contents; }
-  .orbit-export-look ~ .orbit-disclosure > .orbit-disclosure-line { grid-area: folds; gap: 8px; }
-  .orbit-export-look ~ .orbit-disclosure > .orbit-disclosure-line > .orbit-disclosure-word { margin-inline: 0; }
-
-  .orbit-export-look ~ .orbit-disclosure > .orbit-disclosure-body {
-    --orbit-column: 160px;
-    grid-area: side;
-    block-size: 0;
-    min-block-size: 100%;
-    align-content: start;
-    gap: 24px;
-    overflow: auto;
-    overscroll-behavior: contain;
-    margin-inline-end: -24px;
-    padding: 8px 24px 16px 0;
-  }
-
-  .orbit-export-look ~ .orbit-disclosure .orbit-setting-row {
-    column-gap: 16px;
-    padding: 12px 0;
-  }
-
-  .orbit-export-look ~ .orbit-disclosure :is(.orbit-setting-section, .orbit-setting-section-rows) { margin-block-start: 0; }
-  .orbit-export-look ~ .orbit-disclosure .orbit-setting-row-control { gap: 8px; }
-
-  .orbit-dialog[data-page]:has(.orbit-export-look, .orbit-setting-section) .orbit-dialog-foot > .orbit-button:not([data-tone="main"]) {
-    display: none;
-  }
-
-  .orbit-dialog[data-page]:has(.orbit-export-look, .orbit-setting-section) .orbit-dialog-foot > .orbit-button[data-tone="main"] {
-    flex: 1 1 100%;
-    min-block-size: 44px;
-  }
 
   .orbit-export-look {
     grid-area: look;
@@ -78,7 +24,7 @@
     overflow: auto;
     overscroll-behavior: contain;
     margin-inline: -24px;
-    padding: 8px 24px 4px;
+    padding: 6px 24px 4px;
   }
 
   .orbit-dialog[data-page] .orbit-export-look {
@@ -91,10 +37,18 @@
   .orbit-export-look ~ .orbit-loading-state {
     place-self: center;
     inline-size: auto;
-    padding: 8px 16px;
+    padding: 6px 14px;
     border-radius: var(--orbit-round);
     background: var(--orbit-ground);
     box-shadow: 0 0 0 1px var(--orbit-line);
+  }
+
+  .orbit-export-page,
+  .orbit-export-sheet,
+  .orbit-export-look:empty::before {
+    background: white;
+    color: black;
+    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
   }
 
   .orbit-export-look:empty::before {
@@ -103,17 +57,15 @@
     margin-inline: auto;
     inline-size: min(100cqi, 794px);
     aspect-ratio: 210 / 297;
-    background: white;
-    color: black;
-    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
   }
 
   .orbit-export-look[data-sheets]:empty::before { inline-size: min(100cqi, (100cqb - var(--orbit-target) - 4px) * 0.707); }
 
+  /* Whole sheets beside each other; a press brings one to reading size, with the others above and below it. */
   .orbit-export-pages {
     --orbit-export-sheet: min(var(--orbit-export-wide), 100cqi, (100cqb - var(--orbit-target) - 4px) * var(--orbit-export-ratio));
     display: flex;
-    gap: 24px;
+    gap: 26px;
     inline-size: max-content;
     min-inline-size: 100%;
     justify-content: center;
@@ -132,14 +84,11 @@
     inline-size: var(--orbit-export-sheet);
     aspect-ratio: var(--orbit-export-ratio);
     margin-block-end: calc(var(--orbit-target) + 4px);
-    background: white;
-    color: black;
-    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
     cursor: zoom-in;
-    scroll-margin: 8px;
+    scroll-margin: 6px;
   }
 
-  [data-close] > .orbit-export-pages > .orbit-export-page { margin-block-end: 16px; cursor: zoom-out; }
+  [data-close] > .orbit-export-pages > .orbit-export-page { margin-block-end: 18px; cursor: zoom-out; }
   [data-tall] > .orbit-export-pages > .orbit-export-page { cursor: default; }
 
   .orbit-export-page > canvas {
@@ -153,7 +102,7 @@
 
   .orbit-export-number {
     position: absolute;
-    inset-block-start: calc(100% + 4px);
+    inset-block-start: calc(100% + 3px);
     inset-inline-start: 50%;
     translate: -50% 0;
     display: inline-flex;
@@ -171,6 +120,7 @@
   .orbit-export-number:hover { background: var(--orbit-near); color: var(--orbit-ink); }
   [data-close] .orbit-export-number { display: none; }
 
+  /* A ring that is filled while the page goes into the file: seen once one has begun to choose. */
   .orbit-export-number::before {
     content: "";
     position: absolute;
@@ -191,9 +141,6 @@
     min-block-size: calc(100cqb - 24px);
     margin-inline: auto;
     padding: 48px clamp(20px, 10%, 72px);
-    background: white;
-    color: black;
-    box-shadow: 0 0 0 1px var(--background-modifier-border), 0 2px 10px color-mix(in srgb, black 8%, transparent);
     overflow-wrap: anywhere;
     user-select: text;
   }
@@ -214,34 +161,19 @@
   .orbit-export-sheet s { text-decoration: line-through; }
   .orbit-export-sheet mark { background: yellow; }
   .orbit-export-sheet code { font-family: var(--font-monospace); }
-  .orbit-export-sheet sup { font-size: 0.75em; vertical-align: super; }
-  .orbit-export-sheet sub { font-size: 0.75em; vertical-align: sub; }
-  .orbit-export-sheet ul { padding-inline-start: 1.6em; list-style: disc; }
-  .orbit-export-sheet ol { padding-inline-start: 1.6em; list-style: decimal; }
+  .orbit-export-sheet :is(sup, sub) { font-size: 0.75em; }
+  .orbit-export-sheet sup { vertical-align: super; }
+  .orbit-export-sheet sub { vertical-align: sub; }
+  .orbit-export-sheet :is(ul, ol) { padding-inline-start: 1.6em; }
+  .orbit-export-sheet ul { list-style: disc; }
+  .orbit-export-sheet ol { list-style: decimal; }
   .orbit-export-sheet li { display: list-item; }
   .orbit-export-sheet li[data-task] { list-style: none; margin-inline-start: -1.2em; }
   .orbit-export-sheet blockquote { padding-inline-start: 1em; border-inline-start: 1px solid currentcolor; }
-  .orbit-export-sheet :is(pre, [data-box]) { padding: 12px 16px; white-space: pre-wrap; }
+  .orbit-export-sheet :is(pre, [data-box]) { padding: 10px 14px; white-space: pre-wrap; }
   .orbit-export-sheet [data-box] { white-space: normal; }
   .orbit-export-sheet table { inline-size: 100%; border-collapse: collapse; }
   .orbit-export-sheet :is(th, td) { padding: 4px 8px; border: 1px solid color-mix(in srgb, currentcolor 25%, transparent); vertical-align: top; text-align: start; }
   .orbit-export-sheet img { max-inline-size: 100%; block-size: auto; }
   .orbit-export-sheet hr { block-size: 1px; margin-block: 1.4em; background: color-mix(in srgb, currentcolor 30%, transparent); }
-
-  @container orbit (max-width: 859.98px) {
-    .orbit-dialog-text:has(> .orbit-export-look) {
-      grid-template: "tools" auto "look" minmax(300px, 1fr) / minmax(0, 1fr);
-    }
-
-    .orbit-dialog-text > .orbit-action-row:has(~ .orbit-export-look) > .orbit-action-row-end {
-      margin-inline-start: auto;
-    }
-
-    .orbit-export-pages {
-      --orbit-export-sheet: min(var(--orbit-export-wide), 100cqi);
-      flex-direction: column;
-      align-items: center;
-      inline-size: 100%;
-    }
-  }
 }

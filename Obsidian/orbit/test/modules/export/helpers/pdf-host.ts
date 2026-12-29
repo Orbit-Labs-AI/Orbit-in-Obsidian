@@ -91,7 +91,7 @@ export interface MockPdfWorld {
   onPrint: ((job: PrintDocument, options: PdfPrintOptions) => Promise<Uint8Array | void> | Uint8Array | void) | null;
   triggerCssChange(): void;
   /** One export as its window has it, with a place for the pages. Closing it is what closing the window does. */
-  open(paths: readonly string[], options?: { readonly title?: string; readonly format?: Format }): Promise<{ readonly session: ExportSession; hidePreview(): void; close(): void }>;
+  open(paths: readonly string[], options?: { readonly title?: string; readonly format?: Format }): Promise<{ readonly session: ExportSession; close(): void }>;
   note(path: string): ExportNoteRef;
   settle(ms?: number): Promise<void>;
   readJsonFile(targetPath: string): Record<string, unknown>;
@@ -427,12 +427,11 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     async open(paths, { title, format = "pdf" } = {}) {
       const life = home.child(), notes = paths.map(noteRef), session = new ExportSession(exports, life, notes, title ?? notes[0]!.basename, format), place = doc.createElement("div");
       doc.body.append(place);
-      const preview = life.child();
-      if (format === "pdf") session.show(place, preview);
+      if (format === "pdf") session.show(place, life);
       const window = { close: () => { life.end(); place.remove(); exports.dialogs.delete(window); } };
       exports.dialogs.add(window);
       await world.settle(1000);
-      return { session, hidePreview: () => { preview.end(); place.remove(); }, ...window };
+      return { session, ...window };
     },
     note: noteRef,
     async settle(ms = 0) {
