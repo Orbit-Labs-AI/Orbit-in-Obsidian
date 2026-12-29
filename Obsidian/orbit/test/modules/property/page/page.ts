@@ -23,7 +23,7 @@ export function start() {
   const asked = new URLSearchParams(location.search), team = asked.get("team") !== null, around = pageHost((asked.get("lang") ?? "zh") as "zh" | "en"), app = new Obsidian();
   wear(asked.get("theme") ?? "orbit-light");
   const ends = new AbortController(), calls: { readonly by: string; readonly input: unknown }[] = [], kinds: string[] = [], problems: string[] = [];
-  const settings = { scheme: (team ? "seven" : "four") as Scheme, refuse: null as string | null, may: true, wait: 0 }, again: (() => void)[] = [], rights: (() => void)[] = [];
+  const settings = { scheme: (team ? "seven" : "four") as Scheme, refuse: null as string | null, may: true, wait: 0, late: 0 }, again: (() => void)[] = [], rights: (() => void)[] = [];
   const members = state<readonly Member[]>([{ key: "ben", name: "Ben Lind", left: false }, { key: "ada", name: "Ada Okafor", left: false }, { key: "marta", name: "Marta Silva", left: false }, { key: "gus", name: "Gus Nan", left: true }]);
   const host: PropertyHost = createObsidianProperties({
     app: app as never, borrowed: probeBorrowed(app, { desktop: false }), headOf, signal: ends.signal,
@@ -47,7 +47,9 @@ export function start() {
     if (given["reviewers"]) apply("Reviewer", given["reviewers"]);
     if (given["agents"]) apply("Agent", given["agents"]);
     if (given["to"]) change(note, "Owner", given["to"]);
-    return { out: read(note.file.path, settings.scheme, headOf(note.data).read()!) };
+    const out = read(note.file.path, settings.scheme, headOf(note.data).read()!);
+    await new Promise(done => setTimeout(done, settings.late));
+    return { out };
   }
   const no = { yes: false, code: "right", says: { zh: "没有编辑权限", en: "you may not edit it" } } as const;
   const stay = {

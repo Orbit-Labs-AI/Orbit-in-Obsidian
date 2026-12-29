@@ -1,4 +1,4 @@
-import { identityReads } from "../../contracts/identity.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
   agentAuthor, agents, authors, handOver, owner, ownScheme, reviewers, teamScheme, updatePeople, updateProperties,
   type About, type PropertyKind, type PropertyPlace, type PropertyTakes, type PropertyValues,
@@ -20,7 +20,8 @@ interface Around {
   readonly stay: Stay;
   /** Changes when the person may do more or less than before. */
   readonly rights: State<number>;
-  readonly ownAgents: State<readonly string[]>;
+  /** The agents of this device, by the names that they have now. */
+  readonly ownAgents: () => readonly string[];
 }
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
@@ -73,8 +74,7 @@ const People = component({
     const change = add.length ? { add, ...remove.length && { remove } } : { remove };
     last = last.then(async () => {
       try {
-        const { out } = which === "agents" ? await stay.call(updateProperties, { path, agents: change }) : await stay.call(updatePeople, { path, [which]: change });
-        hear(out);
+        await (which === "agents" ? stay.call(updateProperties, { path, agents: change }) : stay.call(updatePeople, { path, [which]: change }));
       } catch (error) {
         chosen.value = said.peek();
         ui.host.report(error, ui.ground);
@@ -82,7 +82,7 @@ const People = component({
     });
   };
   const give = ({ id, label }: PickerOption, event: Event) => {
-    const [from = null] = said.peek(), hand = () => stay.call(handOver, { path, to: id, from }).then(({ out }) => { hear(out); });
+    const [from = null] = said.peek(), hand = async () => { await stay.call(handOver, { path, to: id, from }); };
     one.value = from ?? "";
     if (id === from) return;
     if (id === stay.me) { hand().catch((error: unknown) => ui.host.report(error, ui.ground)); return; }
@@ -96,7 +96,7 @@ const People = component({
 
   const options = (): readonly PickerOption[] => {
     const named = [...new Set([...said.value, ...chosen.value])];
-    if (which === "agents") return [...new Set([...named, ...ownAgents.value])].map(agentOption);
+    if (which === "agents") return [...new Set([...named, ...ownAgents()])].map(agentOption);
     const members = desk.members(), me = members.filter(({ key }) => key === stay.me), known = [...me, ...members.filter(one => !me.includes(one))];
     const strangers = without(named, [agentAuthor, ...known.map(({ key }) => key)]);
     return [
@@ -126,8 +126,8 @@ export const fields: FieldsPart = desk => {
   const ui = context.use(screens), stay = ui.stay(context.signal), inTeam = stay.workspace.kind === "team";
   const shown: readonly [Which, ...Which[]] = inTeam ? ["authors", "owner", "reviewers", "agents"] : ["agents"], [first] = shown;
   const whichOf = new Map(shown.flatMap(which => fieldsOf[which].names.map(name => [name, which] as const)));
-  const around: Around = { desk, stay, rights: state(0), ownAgents: state<readonly string[]>([]) };
-  let drawn = new AbortController();
+  let drawn = new AbortController(), reads: IdentityReads | undefined;
+  const around: Around = { desk, stay, rights: state(0), ownAgents: () => reads?.localAgents().map(({ name }) => name) ?? [] };
 
   const about = (path: string, values: PropertyValues) => rules.read({ path, scheme: desk.schemeOf(path) }, values);
   const takes: PropertyTakes = (path, values, name) => {
@@ -149,6 +149,6 @@ export const fields: FieldsPart = desk => {
     host.drawTitle(fieldsOf[first].names[0], (path, values, name) => takes(path, values, name) && fieldsOf[first].of(about(path, values)).length > 0, place => show(place, first, true), ends);
   };
   context.defer(stay.rights(() => { around.rights.value += 1; }));
-  context.defer(stay.items(identityReads, ([reads]) => { around.ownAgents.value = reads?.code?.localAgents().map(({ name }) => name) ?? []; }));
+  context.defer(stay.items(identityReads, ([given]) => { reads = given?.code; }));
   context.defer(stay.settings([inTeam ? teamScheme : ownScheme], draw));
 };

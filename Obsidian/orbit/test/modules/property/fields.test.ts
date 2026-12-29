@@ -58,6 +58,19 @@ describe("people and agents in the properties of a note", { concurrency: 3 }, ()
     deepStrictEqual((await calls(page)).map(({ input }) => input), [{ path: DELTA, reviewers: { add: ["marta"], remove: ["ben"] } }]);
   }));
 
+  test("a write that is answered late doesn't bring back what somebody has changed since", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
+    const { screen, until, press } = page;
+    await open(page, DELTA, { Author: ["ada"] });
+    await screen.run(() => { property.settings.late = 150; });
+    await screen.click(await screen.at(`${row("Author")} button`));
+    await press("Ben Lind");
+    await press("Done");
+    await until("it is in the note", () => property.app.notes[0]!.data.includes("Author: [ada, ben]"));
+    await screen.run(() => { const [note] = property.app.notes; property.change(note!, "Author", ["ada", "marta"]); });
+    await screen.rest(250);
+    deepStrictEqual(await shown(page, "Author"), ["Ada Okafor", "Marta Silva"]);
+  }));
+
   test("what is refused is said, and the row shows again what the note says", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
     const { screen, until, press } = page;
     await open(page, DELTA, { Author: ["ada"] });
