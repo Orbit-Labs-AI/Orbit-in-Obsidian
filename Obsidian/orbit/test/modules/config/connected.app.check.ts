@@ -352,7 +352,7 @@ if (scenario === "first") {
   });
   step("a switch of this device and one of mine are changed", async () => {
     await open("writing");
-    await pane.until("the page stands", said, "While a card loads, the website sees the network address of this device.");
+    await pane.until("the page stands", said, "Lets this device read the title, summary and image of a link online. While a card loads, the website sees the network address of this device.");
     await switchIs("Fetch link cards online", false);
     await pane.reach("the device's switch", switchTarget, "Fetch link cards online");
     await switchIs("Fetch link cards online", true);

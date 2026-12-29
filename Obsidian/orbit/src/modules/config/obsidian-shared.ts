@@ -99,30 +99,6 @@ export function drawSharedPart(stay: Stay): Lines {
   });
 }
 
-export function drawRevertAppearancePart(stay: Stay): Lines {
-  return (_stay, show) => {
-    const render = () => {
-      const keepOwn = stay.setting(keepOwnAppearance);
-      const hasTeam = stay.get(sharedObsidian, "appearance.json")?.content != null;
-      if (!keepOwn || !hasTeam) {
-        show([]);
-        return;
-      }
-      show([{
-        kind: "row",
-        id: "config.revert-appearance.button",
-        name: revertAppearance.name,
-        what: revertAppearance.what,
-        control: { words: { zh: "恢复", en: "Revert" }, act: { by: revertAppearance, input: {}, name: revertAppearance.name } },
-      }]);
-    };
-    const stopA = stay.settings([keepOwnAppearance], render);
-    const stopB = stay.live(sharedObsidian, {}, render);
-    render();
-    return () => { stopA(); stopB(); };
-  };
-}
-
 export interface ObsidianConfigSyncOptions {
   readonly authority: Pick<Maintainers, "maintained" | "watch">;
   readonly stay: Stay;

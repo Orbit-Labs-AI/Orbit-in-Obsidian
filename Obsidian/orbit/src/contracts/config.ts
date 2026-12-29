@@ -652,16 +652,6 @@ export const sharedPart = settingsPart({
   when: { workspace: "team" },
 });
 
-export const revertAppearancePart = settingsPart({
-  id: "config.revert-appearance",
-  feature: "config.own-appearance",
-  name: { zh: "恢复团队外观", en: "Revert to team appearance" },
-  icon: "rotate-ccw",
-  at: "general/window",
-  order: 25,
-  when: { workspace: "team" },
-});
-
 export const mayChangeSharedObsidian: MayChange<typeof sharedObsidian> = (_, by) => by.maintains && !by.solo ? { yes: true } : {
   yes: false, code: "not-allowed", says: { zh: "只有维护者可以共享 Obsidian 设置。", en: "Only maintainers can share Obsidian settings." },
 };
@@ -680,7 +670,6 @@ export const config = declare({
     command(openSettings, { icon: "settings" }),
     give(startsWithOrbit, { id: "config.pages", feature: "config.unified-settings", data: null }),
     way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
-    revertAppearancePart,
     give(settingRows, { id: "config.setting-rows", feature: "config.unified-settings", data: {} }),
     sharedPart,
   ],

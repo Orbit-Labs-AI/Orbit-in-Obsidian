@@ -377,6 +377,16 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
   return h(DialogBody, {});
 }
 
+export const historySettingsLines: Lines = (_, show) => show([
+  {
+    kind: "row",
+    id: "split-open-history",
+    name: dialogHistory.name,
+    what: { zh: "列出这台设备上对文件分区的修改和保存的快照，可以逐项撤销或恢复。", en: "Lists the changes to file sections on this device and the saved snapshots, each of which can be undone or restored." },
+    control: { words: { zh: "查看", en: "Show" }, act: { opens: dialogHistory, name: { zh: "查看分区操作历史与快照", en: "Open file section history and snapshots" } } },
+  },
+]);
+
 export const statusSettingsLines = (dots: boolean): Lines => (stay, show) =>
   stay.answer(status, {}, ({ humanCount, agentCount, logCount, agentNoteCount, hiddenCount }) => {
     const lines: Line[] = [
@@ -390,13 +400,6 @@ export const statusSettingsLines = (dots: boolean): Lines => (stay, show) =>
         },
         control: { words: { zh: "管理", en: "Manage" }, act: { opens: dialogPaneManager, name: { zh: "管理分栏名称、顺序与显示", en: "Manage pane names, order, and visibility" } } },
         ...!dots && { note: { zh: "这里不能列出隐藏项，请在支持隐藏文件的桌面版 Obsidian 中打开。", en: "To list hidden files, use a desktop version of Obsidian that supports them." } },
-      },
-      {
-        kind: "row",
-        id: "split-open-history",
-        name: dialogHistory.name,
-        what: { zh: "列出这台设备上对文件分区的修改和保存的快照，可以逐项撤销或恢复。", en: "Lists the changes to file sections on this device and the saved snapshots, each of which can be undone or restored." },
-        control: { words: { zh: "查看", en: "Show" }, act: { opens: dialogHistory, name: { zh: "查看分区操作历史与快照", en: "Open file section history and snapshots" } } },
       },
     ];
     if ([...stay.all(deviceRules)].some(row => row.patterns.length || Object.keys(row.places).length)) {

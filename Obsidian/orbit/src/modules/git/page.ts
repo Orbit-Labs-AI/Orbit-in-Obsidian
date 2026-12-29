@@ -5,6 +5,7 @@ import {
   backUpNow,
   clearGitLock,
   confirmBackup,
+  gitBackup,
   listBackupHolds,
   listSavedStates,
   listWorktrees,
@@ -131,12 +132,13 @@ export const backupSummaryLines: Lines = (stay, show) => {
           act: openAct,
         });
       } else if (phase === "not-set-up") {
+        if (stay.workspace.kind === "solo" && !stay.setting(gitBackup)) return show([]);
         lines.push({
           kind: "state",
           id: "git.summary.off",
-          tone: "off",
-          name: { zh: "Git 实时备份未启用", en: "Git live backup is off" },
-          says: { zh: "启用后会在核对目标位置后开始备份。", en: "Once it is on, the destination is checked before anything is saved." },
+          tone: "warn",
+          name: { zh: "Git 备份尚未开始", en: "Git backup hasn't begun" },
+          says: { zh: "核对备份位置后开始备份。", en: "It begins once you have checked where it saves." },
           act: openAct,
         });
       } else {
@@ -163,6 +165,7 @@ export const backupSummaryLines: Lines = (stay, show) => {
       show([{ kind: "state", id: "git.summary.unavailable", tone: "warn", name: { zh: "无法读取 Git 备份状态", en: "Git backup status is unavailable" } }]);
     });
   };
+  stay.settings([gitBackup], refresh);
   stay.on(backupChanged, refresh);
   stay.on(surroundingsChanged, refresh);
   refresh();

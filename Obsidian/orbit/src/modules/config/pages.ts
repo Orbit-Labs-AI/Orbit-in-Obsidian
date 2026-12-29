@@ -264,10 +264,9 @@ export const PAGES: readonly Page[] = [
     ],
     "advanced": [
       topic(["notify.group-minutes", "notify.quiet-hours"], "多次修改怎样合成一条通知，以及免打扰时段", "how several edits become one notification, and quiet hours"),
-      topic(["activity.open-on-start"], "启动时是否显示动态", "whether activity opens on startup"),
-      topic(["calendar.reminder-count"], "状态栏里的提醒数量", "the reminder count in the status bar")
+      topic(["activity.open-on-start"], "启动时是否显示动态", "whether activity opens on startup")
     ],
-    "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型、通知合并间隔与状态栏提醒数量。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, grouping intervals, and whether to show the reminder count. Changing these settings never deletes Inbox items.")
+    "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型与通知合并间隔。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, and how repeated notifications are grouped. Changing these settings never deletes Inbox items.")
   },
   ...collaborationPages,
   {

@@ -703,7 +703,7 @@ export const settingHiddenExtensions = setting({
   type: list(text(40), 50), normal: [], for: "person", level: "advanced",
   at: "files/file-list-more", order: 10,
   name: { zh: "隐藏的文件后缀", en: "Hidden file extensions" },
-  what: { zh: "文件还在，搜索和链接照常能打开。", en: "The files stay, and search and links still open them." },
+  what: { zh: "在文件列表中隐藏这些后缀的文件。文件本身保留，仍可通过搜索和链接打开。", en: "Hides files with these extensions from the file list. The files stay, and search and links still open them." },
   says: {
     none: { zh: "文件列表{显示所有类型的文件}。", en: "The file list {shows files of every type}." },
     one: { zh: "文件列表{不显示 <first> 文件}。", en: "The file list {leaves out <first> files}." },
@@ -728,7 +728,7 @@ export const settingHiddenSection = setting({
   when: { device: "computer" },
   at: "files/file-list-more", order: 30,
   name: { zh: "隐藏项归属分区", en: "File section for hidden items" },
-  what: { zh: "这类文件多半由程序写入，所以一开始归 Agent。", en: "Programs write most of these files, so at first they go to the agents." },
+  what: { zh: "设置以点开头的文件归入哪个分区。这类文件通常由程序写入，默认归入 Agent 分区。", en: "Sets the section for files whose name begins with a dot. Programs write most of them, so they belong to the Agent section by default." },
   says: {
     agent: { zh: "在这台设备上，以点开头的文件归入 {Agent 分区}。", en: "On this device, files that start with a dot go to the {Agent section}." },
     human: { zh: "在这台设备上，以点开头的文件归入{人工分区}。", en: "On this device, files that start with a dot go to the {Human section}." },
@@ -745,7 +745,7 @@ export const settingKeepHistory = setting({
   type: flag(), normal: true, for: "device", level: "advanced",
   at: "files/file-list-more", order: 70,
   name: { zh: "记录分区修改记录", en: "Keep file section edit history" },
-  what: { zh: "记录只留在这台设备上。", en: "The record stays on this device." },
+  what: { zh: "记录对文件分区的每次修改，以便撤销。记录只保存在这台设备上。", en: "Records each change to file sections so that it can be undone. The record stays on this device." },
   says: {
     on: { zh: "文件换分区时，这台设备{留下记录}，可以撤销。", en: "When a file changes its section, this device {keeps a record}, so it can be undone." },
     off: { zh: "文件换分区时，这台设备{不留记录}，不能撤销。", en: "When a file changes its section, this device {keeps no record}, so it can't be undone." },
@@ -801,7 +801,7 @@ export const settingShowHidden = setting({
   when: { device: "computer" },
   at: "files/file-list-more", order: 20,
   name: { zh: "显示点开头隐藏项", en: "Show dot-prefixed items" },
-  what: { zh: "例如 .claude 文件夹里的说明和记录。", en: "Such as the instructions and records in the folder .claude." },
+  what: { zh: "在文件列表中显示以点开头的文件和文件夹，例如 .claude 文件夹中的说明和记录。", en: "Shows files and folders whose name begins with a dot, such as the instructions and records in the folder .claude." },
   says: {
     on: { zh: "这台设备的文件列表{显示}以点开头的文件和文件夹。", en: "On this device, the file list {shows} files and folders that start with a dot." },
     off: { zh: "这台设备的文件列表{不显示}以点开头的文件和文件夹。", en: "On this device, the file list {hides} files and folders that start with a dot." },
@@ -1007,6 +1007,12 @@ export const splitStatusPart = settingsPart({
   at: "files/file-list", order: 20,
 });
 
+export const splitHistoryPart = settingsPart({
+  id: "split.history", feature: "split.section-history",
+  name: dialogHistory.name, icon: dialogHistory.icon,
+  at: "files/file-list-more", order: 75,
+});
+
 const legacyTab = (pane: "agent" | "middle") => view({
   id: `split.previous-${pane}`, type: `split-explorer-${pane}`, feature: "split.three-panes", keepLayout: true,
   name: pane === "agent" ? { zh: "Agent 栏", en: "Agent pane" } : { zh: "中栏", en: "Middle pane" },
@@ -1068,6 +1074,7 @@ export const splitModule = contract({
     command(openHistory, { replaces: replaces("show-history") }),
     dialogPaneManager,
     legacyTab("agent"), legacyTab("middle"),
+    splitHistoryPart,
     splitStatusPart,
     give(deviceTakers, { id: takeOver.id, feature: takeOver.feature, data: { name: takeOver.name, take: takeOver } }),
     command(togglePane, {
