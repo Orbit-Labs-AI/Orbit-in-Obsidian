@@ -21,7 +21,7 @@ Counts writing, tasks, comments, decisions and reviews, each number with its def
 
 ### Statistics by member (`metrics.by-member`)
 
-Lets everybody see and compare single members. Without it the statistics show the team as a whole, and each person his own.
+Allows viewing and comparing individual member statistics across the team. When disabled, statistics show the team total while each member can still see their own.
 
 | Property | Value |
 | --- | --- |
@@ -36,9 +36,9 @@ Lets everybody see and compare single members. Without it the statistics show th
 | `true` | The statistics show and compare single members. |
 | `false` | The statistics show only the team as a whole. |
 
-### My writing counts for the team (`metrics.share-writing`)
+### Include my writing in team stats (`metrics.share-writing`)
 
-Adds the words of each day to the sums of the team, without paths, titles, text or hours. Switching it off counts from then on.
+Adds your daily word counts to the team total without sharing note paths, titles, text, or active hours. Disabling applies from that point onward.
 
 | Property | Value |
 | --- | --- |
@@ -54,6 +54,54 @@ Adds the words of each day to the sums of the team, without paths, titles, text 
 | `false` | My words are seen by nobody else. |
 
 ## Operations
+
+### Import from an older store: Counts of a day (`metrics.import-days`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `metrics.incremental` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Counts of a day (`metrics.import-days-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `metrics.incremental` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
 
 ### Read the statistics (`metrics.list`)
 

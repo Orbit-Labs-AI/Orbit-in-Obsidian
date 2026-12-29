@@ -116,6 +116,53 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
     }
   });
 
+  test("system.guide-reader: a tab comes back with the words of its search and keeps them beside its history", { tags: ["system.guide-reader"] }, async () => {
+    const screen = await openPage();
+    try {
+      const result = await screen.run(async () => {
+        const orbit = (window as any).orbit;
+        const h = (window as BrowserWithGuide).guideHarness;
+        orbit.speak("en");
+        const waitFor = async (root: HTMLElement, check: () => boolean, label: string) => {
+          for (let i = 0; i < 80; i++) {
+            if (check()) return;
+            await new Promise(r => setTimeout(r, 25));
+          }
+          throw new Error("timed out waiting for " + label + ": " + root.innerText.slice(0, 300));
+        };
+        const workspace = { kind: "solo" as const, name: "Personal" };
+        const first = h.mountGuideSurfaceForTest(orbit.host, {
+          workspace, language: "en", initial: { page: "export" },
+          look: { entries: [{ page: "export", section: null }], index: 0, search: "Map" },
+        });
+        await waitFor(first.root, () => first.root.querySelector(".orbit-page-find input") !== null, "guide drawn");
+        const field = first.root.querySelector<HTMLInputElement>(".orbit-page-find input")!;
+        const restoredWords = field.value;
+        const keptAtStart = first.kept.at(-1);
+        field.value = "board";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        await new Promise(r => setTimeout(r, 50));
+        const keptAfterTyping = first.kept.at(-1);
+        first.root.querySelector<HTMLButtonElement>(".orbit-page-bar > button")?.click();
+        await new Promise(r => setTimeout(r, 50));
+        const keptAfterBack = first.kept.at(-1);
+        first.end();
+        const again = h.mountGuideSurfaceForTest(orbit.host, { workspace, language: "en", look: keptAfterBack });
+        await waitFor(again.root, () => again.root.querySelector(".orbit-page-find input") !== null, "restored guide");
+        const wordsAgain = again.root.querySelector<HTMLInputElement>(".orbit-page-find input")?.value ?? null;
+        again.end();
+        return { restoredWords, keptAtStart, keptAfterTyping, keptAfterBack, wordsAgain };
+      });
+      assert.equal(result.restoredWords, "Map", "the words of the tab stand in the search field");
+      assert.deepEqual(result.keptAtStart, { index: 0, entries: [{ page: "export", section: null }], search: "Map" });
+      assert.equal((result.keptAfterTyping as { search?: string }).search, "board", "typing keeps the words with the history");
+      assert.deepEqual(result.keptAfterBack, { index: 0, entries: [{ page: null, section: null }], search: "board" }, "Back keeps the words beside the new history");
+      assert.equal(result.wordsAgain, "board", "a copy of the tab shows the same words");
+    } finally {
+      await screen.close();
+    }
+  });
+
   test("system.guide-reader: EmptyState in a view appends How this works as last quiet exit only when fewer than 3 exits exist and owner is written non-plain (with planted fault)", {
     tags: ["system.guide-reader"],
   }, async () => {

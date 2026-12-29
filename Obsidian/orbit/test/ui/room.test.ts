@@ -432,6 +432,196 @@ test("roomOf accounts for all four safe areas, window-inset-top, keyboard, visua
   }
 });
 
+test("roomOf clears visible mobile-navbar and mobile-toolbar, hidden bars and keyboard changes, and falls back to --orbit-navbar", () => {
+  const { roomOf } = layersMod;
+  const env = setupDom();
+  try {
+    const win = env.win as unknown as Record<string, unknown>;
+    const doc = env.dom.document;
+    const frame = (height: number) => ({ offsetLeft: 0, offsetTop: 0, width: 390, height, addEventListener() {}, removeEventListener() {} });
+    const boxAt = (top: number, height: number) => ({ left: 0, top, right: 390, bottom: top + height, width: 390, height, x: 0, y: top, toJSON() {} });
+    Object.defineProperty(win, "innerWidth", { configurable: true, value: 390 });
+    Object.defineProperty(win, "innerHeight", { configurable: true, value: 844 });
+    Object.defineProperty(win, "visualViewport", { configurable: true, value: frame(844) });
+    const setViewport = (height: number) => Object.defineProperty(win, "visualViewport", { configurable: true, value: frame(height) });
+    const mount = (className: string, top: number, height: number) => {
+      const element = doc.createElement("div");
+      element.className = className;
+      element.getBoundingClientRect = () => boxAt(top, height);
+      doc.body.append(element);
+      return element;
+    };
+    const height = () => roomOf(env.win).height;
+
+    assert.equal(height(), 844);
+    const navbar = mount("mobile-navbar", 792, 52);
+    assert.equal(height(), 792);
+    const toolbar = mount("mobile-toolbar", 748, 44);
+    assert.equal(height(), 748);
+    toolbar.getBoundingClientRect = () => boxAt(792, 52);
+    assert.equal(height(), 792, "overlapping bars clear once");
+    toolbar.getBoundingClientRect = () => boxAt(748, 44);
+    navbar.style.display = "none";
+    assert.equal(height(), 800);
+    navbar.style.display = "";
+    navbar.style.visibility = "hidden";
+    assert.equal(height(), 800);
+    navbar.style.visibility = "";
+    navbar.style.opacity = "0";
+    assert.equal(height(), 800);
+    navbar.style.opacity = "";
+    assert.equal(height(), 748);
+
+    doc.documentElement.style.setProperty("--keyboard-height", "336px");
+    setViewport(508);
+    assert.equal(height(), 508, "bars left behind the keyboard do not subtract twice");
+    toolbar.getBoundingClientRect = () => boxAt(464, 44);
+    assert.equal(height(), 464, "a bar raised above the keyboard clears it");
+    toolbar.style.display = "none";
+    assert.equal(height(), 508);
+    toolbar.style.display = "";
+    toolbar.remove();
+    navbar.remove();
+    doc.documentElement.style.removeProperty("--keyboard-height");
+    setViewport(844);
+
+    doc.documentElement.style.setProperty("--orbit-navbar", "52px");
+    assert.equal(height(), 792, "the measured navbar variable clears when no element stands");
+    const zero = mount("mobile-navbar", 0, 0);
+    assert.equal(height(), 792, "an element standing in place of the fallback is not counted twice");
+    zero.remove();
+    const visible = mount("mobile-navbar", 792, 52);
+    assert.equal(height(), 792);
+    visible.style.display = "none";
+    assert.equal(height(), 844, "a hidden element does not fall back to the variable");
+    doc.documentElement.style.removeProperty("--orbit-navbar");
+  } finally {
+    env.dispose();
+  }
+});
+
+test("roomOf clears floating and safe-area navbars, pinch-zoomed toolbars, and ignores off-screen or keyboard-covered bars", () => {
+  const { roomOf } = layersMod;
+  const env = setupDom();
+  try {
+    const win = env.win as unknown as Record<string, unknown>;
+    const doc = env.dom.document;
+    const boxAt = (top: number, height: number) => ({ left: 0, top, right: 1000, bottom: top + height, width: 1000, height, x: 0, y: top, toJSON() {} });
+    const setSize = (width: number, height: number, vvHeight = height, scale = 1, offsetTop = 0) => {
+      Object.defineProperty(win, "innerWidth", { configurable: true, value: width });
+      Object.defineProperty(win, "innerHeight", { configurable: true, value: height });
+      Object.defineProperty(win, "visualViewport", { configurable: true, value: { offsetLeft: 0, offsetTop, width, height: vvHeight, scale, addEventListener() {}, removeEventListener() {} } });
+    };
+    const mount = (className: string, top: number, height: number) => {
+      const element = doc.createElement("div");
+      element.className = className;
+      element.getBoundingClientRect = () => boxAt(top, height);
+      doc.body.append(element);
+      return element;
+    };
+    const height = () => roomOf(env.win).height;
+
+    setSize(390, 844, 422, 2);
+    doc.documentElement.style.setProperty("--keyboard-height", "336px");
+    const toolbar = mount("mobile-toolbar", 464, 44);
+    assert.equal(height(), 378, "a pinch-zoomed toolbar above the keyboard still clears");
+    toolbar.remove();
+    doc.documentElement.style.removeProperty("--keyboard-height");
+
+    setSize(390, 844, 508);
+    const navbar = mount("mobile-navbar", 792, 52);
+    assert.equal(height(), 508, "a bar behind a visualViewport keyboard does not subtract twice");
+    setSize(390, 844);
+    navbar.getBoundingClientRect = () => boxAt(844, 52);
+    assert.equal(height(), 844, "an off-screen bar adds nothing");
+    setSize(393, 851);
+    doc.body.style.setProperty("--safe-area-inset-bottom", "48px");
+    navbar.getBoundingClientRect = () => boxAt(743, 52);
+    assert.equal(height(), 743, "a floating navbar above a safe area clears to its top");
+    navbar.getBoundingClientRect = () => boxAt(759, 44);
+    assert.equal(height(), 759, "a flush navbar on a safe area clears to its top");
+    doc.body.style.removeProperty("--safe-area-inset-bottom");
+    setSize(360, 760);
+    navbar.getBoundingClientRect = () => boxAt(630, 52);
+    assert.equal(height(), 630, "a raised floating navbar clears to its top");
+    navbar.remove();
+    setSize(390, 844, 508);
+    doc.documentElement.style.setProperty("--keyboard-height", "336px");
+    doc.documentElement.style.setProperty("--orbit-navbar", "52px");
+    assert.equal(height(), 508, "the navbar fallback never stacks onto a visualViewport keyboard");
+    doc.documentElement.style.removeProperty("--orbit-navbar");
+    doc.documentElement.style.removeProperty("--keyboard-height");
+  } finally {
+    env.dispose();
+  }
+});
+
+type WatchDom = {
+  readonly window: Window;
+  readonly document: Document;
+  css(selector: string, declarations: Record<string, string>): void;
+  place(element: Element, box: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }): void;
+  dispose?(): void;
+};
+type WatchClock = { settle(): Promise<void>; frame(count?: number): Promise<unknown> };
+
+test("watchRoom reports mobile-navbar and mobile-toolbar mounting, resizing, hiding, returning and leaving", async () => {
+  const clock = createClock() as unknown as WatchClock, dom = createDom({ clock, language: "en" }) as unknown as WatchDom;
+  const win = dom.window as unknown as Win;
+  Object.defineProperty(win, "innerWidth", { configurable: true, value: 390 });
+  Object.defineProperty(win, "innerHeight", { configurable: true, value: 844 });
+  Object.defineProperty(win, "visualViewport", { configurable: true, value: { offsetLeft: 0, offsetTop: 0, width: 390, height: 844, addEventListener() {}, removeEventListener() {} } });
+  const life = new Life({ win: signal(win), clock: fakeClock(), report: error => { throw error; } });
+  let changes = 0;
+  const stop = layersMod.watchRoom(win, life, () => { changes += 1; });
+  try {
+    dom.css(".hide-bar", { display: "none" });
+    const navbar = dom.document.createElement("div");
+    navbar.className = "mobile-navbar";
+    dom.place(navbar, { left: 0, top: 792, width: 390, height: 52 });
+    dom.document.body.append(navbar);
+    await clock.settle();
+    assert.equal(changes, 1, "mounting");
+    dom.place(navbar, { left: 0, top: 760, width: 390, height: 84 });
+    await clock.frame(2);
+    assert.equal(changes, 2, "resizing");
+    navbar.classList.add("hide-bar");
+    await clock.settle();
+    assert.equal(changes, 3, "hiding by class");
+    navbar.classList.remove("hide-bar");
+    await clock.settle();
+    assert.equal(changes, 4, "showing by class");
+    navbar.remove();
+    await clock.settle();
+    assert.equal(changes, 5, "removing");
+    const toolbar = dom.document.createElement("div");
+    toolbar.className = "mobile-toolbar";
+    dom.place(toolbar, { left: 0, top: 800, width: 390, height: 44 });
+    dom.document.body.append(toolbar);
+    await clock.settle();
+    assert.equal(changes, 6, "mounting the toolbar");
+    toolbar.style.display = "none";
+    await clock.settle();
+    assert.equal(changes, 7, "hiding the toolbar by style");
+    toolbar.style.display = "";
+    await clock.settle();
+    assert.equal(changes, 8, "showing the toolbar by style");
+    toolbar.remove();
+    await clock.settle();
+    assert.equal(changes, 9, "removing the toolbar");
+    dom.document.documentElement.style.setProperty("--orbit-navbar", "52px");
+    await clock.settle();
+    assert.equal(changes, 10, "changing the measured navbar variable");
+    dom.document.documentElement.style.removeProperty("--orbit-navbar");
+    await clock.settle();
+    assert.equal(changes, 11, "clearing the measured navbar variable");
+  } finally {
+    stop();
+    life.end();
+    dom.dispose?.();
+  }
+});
+
 test("layer keeps focused field in sight as keyboard opens and changes height, and restores prior scroll after keyboard closes", () => {
   const env = setupDom();
   try {

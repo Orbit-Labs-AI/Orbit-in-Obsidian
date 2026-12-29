@@ -128,10 +128,127 @@ test("export.markdown: a shared attachment in an existing assets folder still ha
   assert.match(out.texts[0]!.text, /assets\/map\.png/);
 });
 
-test("export.markdown: no source path, vault name or local URI is allowed in the finished Markdown", { tags: ["export.markdown"] }, async () => {
+test("export.markdown: ordinary prose and note names that contain the vault name or a source path leave unchanged", { tags: ["export.markdown"] }, async () => {
   const { source, notes } = harbour();
-  for (const text of ["file:///Users/me/Work", "obsidian://open?vault=Elsewhere", "ForbiddenVault", "Port/Guide.md"]) {
+  for (const text of [
+    "ForbiddenVault",
+    "Port/Guide.md",
+    "We use ForbiddenVault here.",
+    "Orbit Roadmap.md",
+    "Daily.md",
+    "Edit the config file: add the flag.",
+    "Open the app: click the button.",
+    "Obsidian: a note about things.",
+    "Keep \\\\n as an escape.",
+    "See //todo later.",
+  ]) {
     notes.set(root.path, text);
-    await assert.rejects(makeBundle(source, tools)([root], "Guide", choices, watch));
+    const out = await makeBundle(source, tools)([root], "Guide", choices, watch);
+    assert.equal(out.texts[0]!.text, text);
+  }
+  for (const text of [
+    "file:///Users/me/Work",
+    "obsidian://open?vault=Elsewhere",
+    "obsidian:open?vault=Elsewhere",
+    "file:Users/me/Work",
+    "fi&#x09;le:///Users/me/Work",
+    "file\\:///Users/me/Work",
+    "\\\\host\\share",
+    "//host/share",
+  ]) {
+    notes.set(root.path, text);
+    await assert.rejects(makeBundle(source, tools)([root], "Guide", choices, watch), { code: "unsafe" });
+  }
+});
+
+test("export.markdown: every unrewritten local destination, definition, attribute, encoded bypass and frontmatter address is refused", { tags: ["export.markdown"] }, async () => {
+  const { source, notes } = harbour();
+  const leaks = [
+    "[x](file:///Users/me/Work)",
+    "[x](obsidian://open?vault=ForbiddenVault&file=Port/Guide)",
+    "[x](Port/Guide.md)",
+    "[x](ForbiddenVault/Port/Guide.md)",
+    "<a href=\"obsidian://open?vault=ForbiddenVault\">x</a>",
+    "Before <img src=\"Port/Guide.md\"> after",
+    "<img srcset=\"Port%2FGuide.md 1x\">",
+    "[ref]: Port/Guide.md\n\n[ref]",
+    "[x](Port%2FGuide.md)",
+    "[x](Port%5CGuide.md)",
+    "[x](obsidian:%5C%5Copen?vault=ForbiddenVault)",
+    "[[Port/Guide.md]]",
+    "[[ForbiddenVault/Port/Guide]]",
+    "[x](obsidian\\://open?vault=ForbiddenVault)",
+    "[x](file&#58;///Users/me/Work)",
+    "[x](file&#x3a;///Users/me/Work)",
+    "[x](fi&#x09;le:///Users/me/Work)",
+    "[x](file&colon;///Users/me/Work)",
+    "[x](Port/Guide\\.md)",
+    "[x](//host/share)",
+    "[x](\\\\host\\share)",
+    "<img/src=\"Port/Guide.md\">",
+    "<a id=\"1\"href=\"Port/Guide.md\">x</a>",
+    "<img/src=\"file&#58;///Users/me/Work\">",
+    "<img src=\"file&#x3a;///Users/me/Work\">",
+    "<img src=\"fi&#x09;le:///Users/me/Work\">",
+    "<file:///Users/me/Work>",
+    "<vscode-insiders://file/Users/me/a.md>",
+    "<cursor://open>",
+    "<zotero://select>",
+    "[x](//todo)",
+  ];
+  for (const text of leaks) {
+    notes.set(root.path, text);
+    await assert.rejects(makeBundle(source, tools)([root], "Guide", choices, watch), { code: "unsafe" }, text);
+  }
+  notes.set(root.path, "---\nurl: file:///Users/me/Work\n---\nBody");
+  await assert.rejects(makeBundle(source, tools)([root], "Guide", { ...choices, properties: ["url"] }, watch), { code: "unsafe" });
+  notes.set(root.path, "---\npath: Port/Guide.md\n---\nBody");
+  await assert.rejects(makeBundle(source, tools)([root], "Guide", { ...choices, properties: ["path"] }, watch), { code: "unsafe" });
+  for (const [key, line] of [
+    ["url", "url: obsidian:open?vault=ForbiddenVault"],
+    ["url", "url: file:Users/me/Work"],
+    ["url", "url: \\\\host\\share"],
+    ["url", "url: fi&#x09;le:///Users/me/Work"],
+  ] as const) {
+    notes.set(root.path, "---\n" + line + "\n---\nBody");
+    await assert.rejects(makeBundle(source, tools)([root], "Guide", { ...choices, properties: [key] }, watch), { code: "unsafe" }, line);
+  }
+  notes.set(root.path, "---\nurl: https://example.com/Port/Guide.md\n---\nBody");
+  const web = await makeBundle(source, tools)([root], "Guide", { ...choices, properties: ["url"] }, watch);
+  assert.match(web.texts[0]!.text, /https:\/\/example\.com\/Port\/Guide\.md/);
+  notes.set(root.path, "---\napp: Orbit\nfile: README.md\npattern: \"\\\\d+\"\n---\nBody");
+  const safe = await makeBundle(source, tools)([root], "Guide", { ...choices, properties: ["app", "file", "pattern"] }, watch);
+  assert.match(safe.texts[0]!.text, /app: Orbit/);
+  assert.match(safe.texts[0]!.text, /file: README\.md/);
+  assert.match(safe.texts[0]!.text, /pattern: "\\\\d\+"/);
+  notes.set(root.path, "![](Images/Pasted%20image%202026.png)");
+  const image: MarkdownSource = { ...source, follow: (name, from) => name === "Images/Pasted image 2026.png" ? name : source.follow(name, from) };
+  const touched: MarkdownTools = { ...tools, outgo(raw, ways) {
+    ways?.along?.({ target: "Images/Pasted image 2026.png", words: "", width: null });
+    return result(raw, []);
+  } };
+  await assert.rejects(makeBundle(image, touched)([root], "Guide", choices, watch), { code: "unsafe" });
+});
+
+test("export.markdown: only properly closed HTML code and pre pairs hide their contents", { tags: ["export.markdown"] }, async () => {
+  const { source, notes } = harbour();
+  for (const text of [
+    "<code> file:///Users/me/Work",
+    "<code/> file:///Users/me/Work",
+    "<pre/> file:///Users/me/Work",
+    "<!-- <code> --> file:///Users/me/Work",
+    "<!-- <pre> --> file:///Users/me/Work",
+  ]) {
+    notes.set(root.path, text);
+    await assert.rejects(makeBundle(source, tools)([root], "Guide", choices, watch), { code: "unsafe" }, text);
+  }
+  for (const text of [
+    "<code>file:///Users/me/Work</code>",
+    "<pre><code><a href=\"file:///Users/me/Work\">x</a></code></pre>",
+    "<pre>obsidian://open?vault=Elsewhere</pre>",
+  ]) {
+    notes.set(root.path, text);
+    const out = await makeBundle(source, tools)([root], "Guide", choices, watch);
+    assert.equal(out.texts[0]!.text, text);
   }
 });

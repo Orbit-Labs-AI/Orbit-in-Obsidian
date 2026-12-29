@@ -119,6 +119,7 @@ export interface Watch extends Look, Archive {
   readonly signal: AbortSignal;
   now(): number;
   readonly workspace: { readonly kind: "solo" | "team"; readonly name: string };
+  readonly deviceKind: "computer" | "phone";
   role(): When["role"];
   say(words: Words, values?: Readonly<Record<string, string | number>>): string;
   modules(show: (parts: readonly ModuleState[], caller: Speaker) => void): Stop;
@@ -410,7 +411,10 @@ export class Orbit {
       for (const group of account.groups ?? []) orbit.store.log.groups.add(group);
       try { await orbit.#open(await orbit.store.verified(head)); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
     });
-    const orbit = await opening.catch(error => { Orbit.#homes.delete(host.local); throw error; });
+    const orbit = await opening.catch(error => {
+      if (Orbit.#homes.get(host.local) === opening) Orbit.#homes.delete(host.local);
+      throw error;
+    });
     if (orbit.#closing) { await orbit.#closing; return Orbit.open(host, modules, setup); }
     if (orbit.person !== (setup.person ?? "me")) throw new Refusal("forbidden", "another person owns this local image");
     orbit.#owners++;
@@ -891,7 +895,7 @@ export class Orbit {
     };
     return {
       ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true), part?.of.guards === true ? part : undefined),
-      me: by.person, workspace: this.#workspace, signal,
+      me: by.person, workspace: this.#workspace, deviceKind: this.#environment.device === "phone" ? "phone" : "computer", signal,
       now: () => this.host.clock.now(),
       role: () => by.person === this.person ? this.#environment.role : undefined,
       say: (words, values = {}) => words[this.#language()].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),

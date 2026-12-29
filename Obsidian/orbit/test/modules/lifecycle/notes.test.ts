@@ -257,3 +257,41 @@ for (const action of ["archive", "delete"] as const) for (const cut of ["killed"
     }
     assert.fail("the action never finished");
   });
+
+test("lifecycle dialog disposes its stay.answer subscription once a ticket settles", { tags: ["lifecycle.archive"] }, async t => {
+  const { world, device, vault } = await start(), dom = domHost(), end = new AbortController();
+  t.after(async () => { end.abort(); dom.dispose(); await device.close(); });
+  vault.service.move = async () => { throw new Error("locked"); };
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const baseStay = device.orbit.stay(device.orbit.me, end.signal);
+  let activeAnswers = 0;
+  let totalAnswers = 0;
+  const trackedStay: typeof baseStay = {
+    ...baseStay,
+    answer(op, input, showFn, failed) {
+      totalAnswers++;
+      activeAnswers++;
+      let stopped = false;
+      const stop = baseStay.answer(op, input, showFn, failed);
+      return () => {
+        if (!stopped) {
+          stopped = true;
+          activeAnswers--;
+        }
+        stop();
+      };
+    },
+  };
+  const screen = { el, input: { path }, signal: end.signal, host: dom.host, title() {}, close: () => end.abort(), pressed: () => device.orbit.press() };
+  await world.finish(show("archive", screen, trackedStay));
+  dom.flushFrames();
+  const buttons = [...el.querySelectorAll("button")];
+  const archiveBtn = buttons.find(b => b.textContent?.trim() === "Archive");
+  assert.ok(archiveBtn);
+  archiveBtn.click();
+  await world.run();
+  dom.flushFrames();
+  assert.ok(totalAnswers >= 1);
+  assert.equal(activeAnswers, 0);
+});

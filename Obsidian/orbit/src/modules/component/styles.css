@@ -16,8 +16,38 @@
   .orbit-root[data-orbit-form] {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    gap: 16px;
     padding-block-end: var(--orbit-kb);
+  }
+
+  /* In the text of a note a form is as tight as the text; the room for a problem comes with the problem. */
+  [data-orbit-form] .orbit-field-frame:not([data-wrong]) > .orbit-field-frame-trouble {
+    display: none;
+  }
+
+  /* One quiet sign at the upper corner, beside the sign of the program there; it takes no line of the text. */
+  .orbit-block > .orbit-root {
+    position: relative;
+  }
+
+  .orbit-block > .orbit-root > .orbit-unfolding-action:first-child {
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: 0;
+    z-index: 1;
+    min-block-size: 28px;
+    block-size: 28px;
+    transition: opacity var(--orbit-quick);
+  }
+
+  .cm-embed-block .orbit-block > .orbit-root > .orbit-unfolding-action:first-child {
+    inset-inline-end: 32px;
+  }
+
+  @media (hover: hover) {
+    .orbit-block:not(:hover, :focus-within) > .orbit-root > .orbit-unfolding-action:first-child:not([aria-expanded="true"]) {
+      opacity: 0;
+    }
   }
 
   .orbit-block-says-slot,
@@ -26,7 +56,7 @@
     overflow-wrap: anywhere;
   }
 
-  [data-orbit-form] :is(.orbit-root > *, .orbit-plain-field-input, .orbit-block-long-control),
+  [data-orbit-form] :is(.orbit-root > *, .orbit-plain-field-input, .orbit-writing-field),
   .orbit-root[data-orbit-form] > * {
     scroll-margin-block-end: calc(var(--orbit-kb, 0px) + 7rem);
   }
@@ -56,41 +86,6 @@
   .orbit-block .orbit-action-row:has(> .orbit-metric) {
     align-items: flex-start;
     gap: 12px 24px;
-  }
-
-  .orbit-block-long-control {
-    --orbit-long: var(--orbit-here);
-    min-block-size: var(--orbit-target);
-    border-block-end: 1px solid var(--orbit-edge);
-    font-size: var(--orbit-text);
-  }
-
-  .orbit-block-long-control > :is(.orbit-field, textarea) {
-    inline-size: 100%;
-    min-block-size: var(--orbit-target);
-    border: 0;
-    border-radius: 0;
-    background: none;
-  }
-
-  .orbit-block-long-control .cm-content {
-    padding: 6px 0 !important;
-  }
-
-  .orbit-block-long-control:focus-within {
-    border-block-end-color: var(--orbit-long);
-    background: linear-gradient(var(--orbit-long) 0 0) 0 100% / 100% 1px no-repeat;
-  }
-
-  .orbit-block-long-control[data-wrong] {
-    --orbit-long: var(--orbit-crit);
-    border-block-end-color: var(--orbit-crit);
-  }
-
-  .orbit-block-long-control[data-locked] {
-    border-block-end-style: dashed;
-    border-block-end-color: var(--orbit-line);
-    background: none;
   }
 
   .orbit-block-title,

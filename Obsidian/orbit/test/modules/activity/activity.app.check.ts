@@ -67,7 +67,7 @@ await walk(session, hand, "activity", ready, [
     await hand.until("the task is closed", () => !document.querySelector(".orbit-dialog"));
   }],
   ["who did it narrows the list, and Back brings the choice again", async () => {
-    await hand.reach("more of the page", selector => document.querySelector(selector), view + " .orbit-page-more button");
+    await hand.reach("the filter of the page", selector => document.querySelector(selector), view + " .orbit-page-tool[data-tool='activity.filter'] button");
     await hand.reach("who did it", () => document.querySelector("[data-line='activity.who']"));
     await hand.reach("the agent", () => [...document.querySelectorAll<HTMLElement>("[data-line^='activity.who.']")].find(one => one.innerText.includes("AlphainO")));
     await hand.until("only what the agent did", (selector, mine) => { const all = [...document.querySelectorAll<HTMLElement>(selector)].map(el => el.innerText); return all.length > 0 && !all.some(text => text.includes(mine)); }, row, words.print);

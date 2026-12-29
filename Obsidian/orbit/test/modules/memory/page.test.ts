@@ -3,7 +3,12 @@ import test from "node:test";
 import { checkForget } from "../../../src/contracts/memory.ts";
 import { reviewForget } from "../../../src/modules/memory/page/actions.ts";
 import { batches, fromSelection, inItem, recentlyRemembered, sumUp, timeline } from "../../../src/modules/memory/page/presentation.ts";
+import { belowComment } from "../../../src/modules/memory/ways/beside.ts";
 import { desk } from "./fixture.ts";
+import type { Actions } from "../../../src/modules/memory/page/actions.ts";
+import { memoryView } from "../../../src/modules/memory/page/index.ts";
+import { state } from "../../../src/ui/component.ts";
+import { domHost } from "../../ui/dom-host.ts";
 
 test("Remember this keeps the exact quote and a long selection without splitting the last character", () => {
   const words = "京".repeat(299) + "🌊" + "岸".repeat(101);
@@ -12,6 +17,15 @@ test("Remember this keeps the exact quote and a long selection without splitting
   assert.equal(selected.details, words);
   assert.equal(selected.sources?.[0]?.words, words.slice(0, 400));
   assert.equal(fromSelection("comment:one", "Question", "Short").details, undefined);
+});
+
+test("a comment can be remembered from its own quiet acts, and nothing is drawn below it for that", async () => {
+  const called: unknown[] = [], shown: ReadonlyMap<string, readonly { readonly id: string; readonly quiet?: true; run(press: undefined): Promise<void> }[]>[] = [];
+  belowComment.acts!({ call: async (_: unknown, input: unknown) => { called.push(input); } } as never, ["comment:one", "comment:two"] as never, acts => { shown.push(acts); })();
+  assert.equal(belowComment.draw, undefined);
+  assert.deepEqual([...shown[0]!].map(([on, acts]) => [on, acts.map(one => [one.id, one.quiet])]), [["comment:one", [["remember", true]]], ["comment:two", [["remember", true]]]]);
+  await shown[0]!.get("comment:two")![0]!.run(undefined);
+  assert.deepEqual(called, [{ item: "comment:two" }]);
 });
 
 test("Task sources and project subjects lead back to the same entry; a summary draft names its basis", async t => {
@@ -89,4 +103,32 @@ test("An explicitly chosen private sentence without dependencies still has one-p
   assert.equal(undo.length, 1);
   await here.undo(undo[0]!);
   assert.equal(here.row(entry)?.text, "Single entry");
+});
+
+test("the memory page comes back with the words and the view of its tab and keeps what is typed in it", async t => {
+  const here = await desk();
+  t.after(() => here.close());
+  await here.write("Map the coast before the tide turns.");
+  await here.write("The hills are mapped in June.");
+  const dom = domHost();
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const end = new AbortController(), stay = here.orbit.stay(here.me, end.signal), kept: unknown[] = [];
+  const ui = { host: dom.host, here: dom.ground, note: state(null), stay: (signal: AbortSignal) => here.orbit.stay(here.me, signal), pressed: () => undefined, open: async () => {}, lines: () => [], notes: { text: async () => null, show: async () => {} } };
+  const actions = { open() {}, tools: () => [], forget() {}, still() {}, replace() {}, merge() {}, rename() {}, reverse() {}, done() {} } as unknown as Actions;
+  const screen = { el, host: dom.host, signal: end.signal, input: undefined, look: { search: "Map", view: "time" }, keep: (look: unknown) => { kept.push(look); }, title() {}, close() {}, pressed: () => undefined };
+  memoryView({ use: () => ui } as never, () => actions)(screen as never, stay);
+  const settle = async () => { for (let i = 0; i < 8; i += 1) { await here.world.run(); dom.flushFrames(); await new Promise(done => setImmediate(done)); } };
+  await settle();
+  assert.deepEqual(dom.errors, []);
+  const field = el.querySelector<HTMLInputElement>(".orbit-page-find input");
+  assert.equal(field?.value, "Map", "the words of the tab stand in the search field");
+  assert.equal(el.querySelector("[role=radio][aria-checked=true]")?.textContent?.trim(), "Timeline", "the kept view is the one drawn");
+  assert.deepEqual(kept.at(-1), { search: "Map", view: "time", about: "", scope: null, ended: false, look: false, agents: false });
+  field!.value = "hills";
+  field!.dispatchEvent(new dom.win.Event("input", { bubbles: true }));
+  await settle();
+  assert.deepEqual(kept.at(-1), { search: "hills", view: "time", about: "", scope: null, ended: false, look: false, agents: false });
+  end.abort();
+  dom.dispose();
 });

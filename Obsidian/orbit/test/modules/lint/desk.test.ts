@@ -266,6 +266,40 @@ test("in-text marks underline only wrong findings and remove listeners on stop",
   assert.equal(dev.linkWatchers.size, 0);
 });
 
+test("the note-checks page comes back in the scope of its tab and keeps the scope it is given", { tags: ["lint.list"] }, async () => {
+  const ui = domHost();
+  const dev = new LintDevice(new World());
+  dev.pages.files.set("Harbour.md", "# Harbour\n\n### Jump\n\n![[Missing.png]]\n");
+  dev.pages.files.set("Lights.md", "# Lights\n\n![[Gone.png]]\n");
+  dev.screensService = {
+    host: ui.host, here: ui.ground, note: { value: null, peek: () => null },
+    notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
+    open: async () => {}, lines: () => [], again() {}, pressed: () => undefined,
+    stay: (signal: AbortSignal) => dev.orbit.stay(dev.orbit.me, signal),
+  } as unknown as Screens;
+  await dev.open();
+  await dev.world.finish(dev.orbit.part("lint").start());
+  const pages = new Pages(dev.orbit, ui.host);
+  const el = ui.win.document.createElement("div");
+  const kept: unknown[] = [];
+  const end = pages.open(el, lintModule, findingsView, { look: { mode: "vault" }, keep: look => { kept.push(look); } });
+  const settle = async () => { for (let i = 0; i < 8; i++) { await dev.world.run(); ui.flushFrames(); } };
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  const scope = () => el.querySelector("[role=radio][aria-checked=true]")?.textContent?.trim();
+  assert.equal(scope(), "Vault", "the kept scope is the one drawn");
+  assert.deepEqual(kept.at(-1), { mode: "vault", path: null });
+  assert.deepEqual([...el.querySelectorAll("[role=row][data-id], [role=listitem][data-id]")].map(one => one.getAttribute("data-id")).sort(), ["Harbour.md", "Lights.md"]);
+  el.querySelectorAll<HTMLElement>("[role=radio]")[0]!.click();
+  await settle();
+  assert.equal(scope(), "This note");
+  assert.deepEqual(kept.at(-1), { mode: "note", path: null });
+  end();
+  pages.end();
+  ui.dispose();
+  await dev.close();
+});
+
 test("the note-checks page names both finding groups clearly in both languages", { tags: ["lint.list", "lint.rules"] }, async () => {
   const ui = domHost();
   const dev = new LintDevice(new World());
