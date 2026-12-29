@@ -30,7 +30,7 @@ export const Answers = component({
     /** Without it the answers are only shown. */
     onPick: s.optional(s.act<[id: string, event: Event]>()),
   },
-  words: { nobody: ["还没有人选", "Nobody yet"], more: ["另有 {n} 人", "and {n} more"], people: ["{n} 人", "{n} people"], won: ["（结果）", "(the outcome)"] },
+  words: { more: ["另有 {n} 人", "and {n} more"], people: ["{n} 人", "{n} people"], won: ["（结果）", "(the outcome)"] },
   role: "radiogroup",
   keys: [
     { press: "ArrowDown", does: ["只能选一个时：到下一个，不改变选择", "Where one can be chosen: goes to the next, without choosing it"] }, { press: "ArrowUp", does: ["到上一个", "Goes to the one before"] },
@@ -85,7 +85,7 @@ export const Answers = component({
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       answers.map(({ id, words, note, tally, out, won }, index) => {
         const mine = chosen.includes(id), of = (part: string) => ui.id(`${part}-${index}`), all = (tally?.names ?? []).map(one => ui.say(one)), comma = ui.say(["、", ", "]);
-        const unfolded = open.value.has(id), fit = fits.value.get(id) ?? all.length, rest = all.length - fit, says = tally && (all.length > 0 || live), unfolds = unfolded || rest > 0;
+        const unfolded = open.value.has(id), fit = fits.value.get(id) ?? all.length, rest = all.length - fit, says = all.length > 0, unfolds = unfolded || rest > 0;
         const told = (word: "more" | "people", n: number) => ui.say(fill(ui.words(word), { n }));
         const inside = [
           signs && createElement("i", { ...ui.at("sign"), key: "sign", "aria-hidden": "true" }, (won || several && mine) && createElement(Icon, { name: "check" })),
@@ -99,12 +99,13 @@ export const Answers = component({
             ...ui.at("press"), type: "button", role: several ? "checkbox" : "radio", "aria-checked": mine, "aria-disabled": out ? true : undefined, tabIndex: several || index === stop ? 0 : -1,
             "aria-labelledby": of("words"), "aria-describedby": [tally && of("count"), note && of("note"), says && of("names")].filter(Boolean).join(" ") || undefined, onClick: (event: Event) => { pick(id, event); },
           }, inside),
-          says && (!all.length ? createElement("span", { ...ui.at("names"), id: of("names") }, ui.say(ui.words("nobody"))) : createElement(unfolds ? "button" : "span", {
+          tally && live && !says && createElement("span", { ...ui.at("names"), "aria-hidden": "true" }),
+          says && createElement(unfolds ? "button" : "span", {
             ...ui.at("names", { open: unfolded }), "data-of": id, ...unfolds && { type: "button", "aria-expanded": unfolded, onClick: () => { unfold(id); } },
           },
           createElement("span", { ...ui.at("all"), id: of("names"), "data-unseen": "" }, all.map((one, at) => createElement("span", { class: "orbit", key: at }, one, at < all.length - 1 && comma))),
           createElement("span", { ...ui.at("probe"), "data-unseen": "", "aria-hidden": "true" }, createElement("span", { class: "orbit" }, "\u00a0", told("more", all.length))),
-          createElement("span", { ...ui.at("line"), "aria-hidden": "true" }, (unfolded ? all : all.slice(0, fit)).join(comma), rest > 0 && !unfolded && (fit ? " " + told("more", rest) : told("people", rest))))));
+          createElement("span", { ...ui.at("line"), "aria-hidden": "true" }, (unfolded ? all : all.slice(0, fit)).join(comma), rest > 0 && !unfolded && (fit ? " " + told("more", rest) : told("people", rest)))));
       }));
   };
 });

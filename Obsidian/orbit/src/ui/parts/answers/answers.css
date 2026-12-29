@@ -152,7 +152,8 @@
   }
 
   button.orbit-answers-names {
-    display: block;
+    display: flex;
+    align-items: start;
     cursor: pointer;
   }
 

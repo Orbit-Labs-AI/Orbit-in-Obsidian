@@ -6,7 +6,7 @@ import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, list, menu, Native, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, list, menu, Native, PickerList, PlainField, popover, pressIn, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Opened as Unfolded, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { RepeatEditor } from "./repeat.ts";
@@ -19,6 +19,8 @@ type Empty = Record<string, never>;
 export type DetailForm = Form<Empty>;
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
+/** "Today" stands alone in a list, but as today in a sentence; the short name of a weekday keeps its capital. */
+const dayInside = ([zh, en]: Words): Words => [zh, /^(Today|Tomorrow|Yesterday)$/.test(en) ? en.toLowerCase() : en];
 /** A word of a list of choices, as it stands in the middle of a sentence. */
 const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^[A-Z][a-z]/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
 const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
@@ -172,7 +174,7 @@ abstract class View {
   }
 
   word(name: string): Child | Words {
-    const field = this.source.data.fields[name]!, said = field.says ? inside(this.said(name, this.source.values()[name])) : this.said(name, this.source.values()[name]), missing = pair(field.empty ?? nameOfField(field, this.workspace));
+    const field = this.source.data.fields[name]!, value = this.said(name, this.source.values()[name]), said = field.says ? inside(value) : value && controlOf(field.type) === "day" ? dayInside(value) : value, missing = pair(field.empty ?? nameOfField(field, this.workspace));
     if (!field.write || !this.source.may(name)) return said ?? missing;
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
@@ -402,10 +404,10 @@ export class PageView extends View {
   reason(step: Step): Child {
     const { page, screen } = this, { words: asked } = step;
     return h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-      const label = screen.say(pair(asked!.name));
+      const label = screen.say(pair(asked!.name)), pressed = pressIn(element, life);
       const composer = screen.writing(life).composer(element, {
         shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
-        send: async typed => await page.confirm(typed, null) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
+        send: async typed => await page.confirm(typed, pressed()) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
       });
       life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
       composer.field.focus();

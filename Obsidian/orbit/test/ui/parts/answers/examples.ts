@@ -6,7 +6,7 @@ import { counted, type Words } from "../../../../src/ui/words.ts";
 const votes = (n: number): Words => counted(n, "票", "vote", "votes");
 const name = (words: string): Words => [words, words];
 const tally = (names: readonly Words[], of: number) => ({ count: votes(names.length), share: names.length / of, names });
-const lin = name("林澈"), shen = name("沈以宁"), marta = name("Marta Okafor"), jonas = name("Jonas Weber"), me: Words = ["我", "Me"];
+const lin = name("林澈"), shen = name("沈以宁"), marta = name("Marta Okafor"), jonas = name("Jonas Weber"), me: Words = ["我", "You"];
 const paper: Words = ["用哪种纸", "Which paper"], light: Words = ["120 g 轻型纸", "120 g lightweight paper"], matte: Words = ["140 g 哑粉纸", "140 g matte coated paper"], plates: Words = ["只有 24 页彩插用 128 g 铜版纸，其余用轻型纸", "128 g coated paper for the 24 plates only, lightweight paper for the rest"];
 
 const one = state<readonly string[]>(["matte"]), some = state<readonly string[]>(["cover", "plates"]), blind = state<readonly string[]>([]), broken = state<readonly string[]>([]), far = state<readonly string[]>(["b"]);

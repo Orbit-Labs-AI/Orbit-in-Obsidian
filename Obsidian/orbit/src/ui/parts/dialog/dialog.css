@@ -156,6 +156,14 @@
     gap: 14px;
   }
 
+  /* What a module draws itself keeps the rhythm of the page around it. */
+  .orbit-dialog-text .orbit-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 14px;
+  }
+
   .orbit-dialog-text > .orbit-text {
     margin-block: 6px;
   }

@@ -340,6 +340,7 @@ export const decisionShown = shape({
 export const decisionRow = shape({
   key: decision, revision: review, question: text(limits.question), state: one(decisionStates), outcome: list(text(limits.option), limits.options), closes: orNull(moment()), again: orNull(day()), due: flag(),
   priority: one(priorities), archived: flag(), waiting: whole(0, 100_000, { zh: "有几个任务在等", en: "How many tasks wait for it" }),
+  reminder: maybe(pollShown.fields.reminder, { zh: "在等询问的人做什么", en: "What it waits for from whoever asks" }),
 });
 export const getDecision = operation({
   id: "decision.get", feature: "decision.query", does: "read", agent: "may",
@@ -383,6 +384,11 @@ export const decisionItem = on.item({
   fields: {
     question: on.field(f.question, { name: decisionFields.question, in: "title", write: ({ key, revision }, question) => act(updateDecision, { decision: key, set: { question: question ?? "" } }, [revision]) }),
     closes: on.field(maybe(day()), { name: decisionFields.closes, in: "sentence", empty: { zh: "没有截止时间", en: "no deadline" }, write: ({ key, revision }, closes) => act(updateDecision, { decision: key, closes: closes ?? null }, [revision]) }),
+    owner: on.field(maybe(person), { name: { zh: "发起人", en: "Owner" }, in: "sentence", for: "team" }),
+    decider: on.field(maybe(person), { name: { zh: "作决定的人", en: "Who decides" }, in: "sentence", for: "team" }),
+    hour: on.field(maybe(text(5)), { name: { zh: "截止时刻", en: "Hour of the deadline" }, in: "sentence", for: "team" }),
+    voted: on.field(maybe(whole(0, 1_000)), { name: { zh: "投票人数", en: "How many voted" }, in: "sentence", for: "team", unit: { one: { zh: "人", en: "person" }, many: { zh: "人", en: "people" } } }),
+    closed: on.field(maybe(day()), { name: { zh: "哪天结束", en: "The day it ended" }, in: "sentence" }),
     again: on.field(f.again, { name: decisionFields.again, in: "facts", write: ({ key, revision }, again) => act(updateDecision, { decision: key, set: { again: again ?? null } }, [revision]) }),
     priority: on.field(f.priority, { name: decisionFields.priority, in: "facts", says: { zh: "{value}优先级", en: "{value} priority" }, write: ({ key, revision }, priority) => act(updateDecision, { decision: key, set: { priority: priority ?? "none" } }, [revision]) }),
     options: on.field(f.options, { name: decisionFields.options, in: "rows" }),
@@ -390,6 +396,19 @@ export const decisionItem = on.item({
     background: on.field(f.background, { name: decisionFields.background, in: "text", write: ({ key, revision }, background) => act(updateDecision, { decision: key, set: { background: String(background ?? "") } }, [revision]) }),
   },
   sentences: [
+    { for: "team", has: ["choosing", "tie", "anyway"], words: { zh: "{state}，请你在票数相同的选项中选定一个，不必过半数。", en: "{state}: you choose among the answers that are tied, also without more than half." } },
+    { for: "team", has: ["choosing", "tie"], words: { zh: "{state}，请你在票数相同的选项中选定一个。", en: "{state}: you choose among the answers that are tied." } },
+    { for: "team", has: ["choosing"], words: { zh: "{state}，请你来决定。", en: "{state}: you decide." } },
+    { for: "team", has: ["decider", "anyway"], words: { zh: "{state}，由{decider}决定，不必过半数。", en: "{state}: {decider} decides, also without more than half." } },
+    { for: "team", has: ["decider", "closed"], words: { zh: "{state}，{decider}在{closed}作出决定。", en: "{state} by {decider} on {closed}." } },
+    { for: "team", has: ["decider"], words: { zh: "{state}，由{decider}决定。", en: "{state}: {decider} decides." } },
+    { for: "team", has: ["voted", "closed"], words: { zh: "{state}，{voted}投票，{closed}截止。", en: "{state}, {voted} voted until {closed}." } },
+    { for: "team", has: ["owner", "closes", "hour"], words: { zh: "{state}，{owner}发起，{closes} {hour} 截止。", en: "{state}, asked by {owner}, open until {closes}, {hour}." } },
+    { for: "team", has: ["owner", "closes"], words: { zh: "{state}，{owner}发起，{closes}截止。", en: "{state}, asked by {owner}, open until {closes}." } },
+    { for: "team", has: ["owner"], words: { zh: "{state}，{owner}发起，{closes}。", en: "{state}, asked by {owner}, {closes}." } },
+    { for: "team", has: ["counting"], words: { zh: "{state}，约两分钟后有结果。", en: "{state}, with the result in about two minutes." } },
+    { has: ["closed"], words: { zh: "{state}，{closed}。", en: "{state} on {closed}." } },
+    { has: ["over"], words: { zh: "{state}。", en: "{state}." } },
     { has: ["closes"], words: { zh: "{state}，{closes}截止。", en: "{state}, by {closes}." } },
     { words: { zh: "{state}，{closes}。", en: "{state}, {closes}." } },
   ],
@@ -397,6 +416,8 @@ export const decisionItem = on.item({
     options: on.part({ name: decisionFields.options, place: "centre", order: 100, as: "own", empty: { zh: "写下可以选的办法，每行一个", en: "Write down what can be chosen, one in each line" } }),
     reason: on.part({ name: decisionFields.reason, place: "centre", order: 150, as: "text", empty: { zh: "为什么这样决定，以后回头看时用得着", en: "Why it was decided so, for the day you look at it again" } }),
     background: on.part({ name: decisionFields.background, place: "folded", order: 90, as: "text", empty: { zh: "为什么现在要决定，有哪些限制", en: "Why it has to be decided now, and what limits there are" } }),
+    votes: on.part({ name: { zh: "投票情况", en: "The vote" }, place: "folded", order: 50, as: "own", for: "team" }),
+    objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 60, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
     waiting: on.part<"task">({
       name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, as: "rows", says: { one: { zh: "1 项任务在等它", en: "1 task waits for it" }, many: { zh: "{n} 项任务在等它", en: "{n} tasks wait for it" } },
       add: {

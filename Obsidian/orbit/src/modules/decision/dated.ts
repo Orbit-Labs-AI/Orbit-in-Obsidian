@@ -8,7 +8,7 @@ import { links } from "./read.ts";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** A deadline that is a day ends with it and has no hour of its own. */
-const hourOf = (at: string, day: Day) => { const time = new Date(at); return time.toISOString() === endOfDay(day) ? null : pad(time.getHours()) + ":" + pad(time.getMinutes()); };
+export const hourOf = (at: string, day: Day) => { const time = new Date(at); return time.toISOString() === endOfDay(day) ? null : pad(time.getHours()) + ":" + pad(time.getMinutes()); };
 
 export const datedDecisions = (context: Context): DatedSource => ({
   read(look, { from, to, today, late }) {

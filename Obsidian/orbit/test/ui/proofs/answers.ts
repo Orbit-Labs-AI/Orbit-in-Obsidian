@@ -32,7 +32,7 @@ export const answers: readonly Proof[] = [
     await screen.click(await screen.at("#vote .orbit-answers-press", 2));
     assert.deepEqual(await picked(screen), ["a", "c"]);
     assert.deepEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>("#vote [role=radio]")].map(one => [one.ariaChecked, one.getAttribute("aria-describedby")!.split(" ").map(id => document.getElementById(id)!.textContent).join("; ")])), [
-      ["false", "2 votes; Lin, Me"], ["true", "1 votes; Marta"], ["false", "0 votes; Nobody yet"],
+      ["false", "2 votes; Lin, Me"], ["true", "1 votes; Marta"], ["false", "0 votes"],
     ]);
   } },
   { name: "of several that can be chosen each is a stop of its own; one that is out takes no press; the chosen one alone has the accent", async run({ screen }) {

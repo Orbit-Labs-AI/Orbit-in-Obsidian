@@ -7,7 +7,8 @@ import { addDays, localDay } from "../../shared/day.ts";
 import { blocked, poll, showPoll } from "./poll.ts";
 import { links } from "./read.ts";
 
-const lines = {
+/** What a decision waits for from somebody, in the same words in the Inbox and in the list. */
+export const reminders = {
   start: { zh: "开始投票", en: "Start the vote" },
   vote: { zh: "请投票", en: "Cast your vote" },
   revote: { zh: "问题变了，请重新投票", en: "The question changed. Vote again" },
@@ -34,7 +35,7 @@ export const waitingDecisions = (context: Context): WaitingSource => ({
       const closes = current?.closes ?? row.closes, due = reason === "again" ? row.again : closes && localDay(closes);
       entries.push({
         entry: `decide/${row.key}`, round: digest(JSON.stringify([reason, wordingOf(row), row.asked, due])),
-        kind: "decide", item: row.key, title: row.question, line: context.say(lines[reason]), where: null,
+        kind: "decide", item: row.key, title: row.question, line: context.say(reminders[reason]), where: null,
         since: row.asked ?? writtenAt(row.$.made), due, revision: row.$.revision.length <= 1_600 ? row.$.revision : null,
         from: author && (!solo || author.agent) ? { person: author.person, agent: author.agent?.id ?? null } : null,
         private: row.$.private,

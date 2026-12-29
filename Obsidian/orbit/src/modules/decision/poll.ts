@@ -79,7 +79,7 @@ export function showPoll(row: Decision, current: Poll, me: string, active: boole
   const id = outcome && answerId(row, outcome);
   return {
     owner, tieBreaker, quorum, voters: row.voters, several: row.several, own: row.own, majority: row.majority,
-    ballots: tally.ballots.map(show), excluded: tally.void.map(show), missing: row.voters.length && state !== "incomplete" ? row.voters.filter(v => !voted.has(v)) : null,
+    ballots: tally.ballots.map(show).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0), excluded: tally.void.map(show), missing: row.voters.length && state !== "incomplete" ? row.voters.filter(v => !voted.has(v)) : null,
     revote: needsRevote, extensions, tied: result.tied ?? [], other: result.otherText ?? "", canVote, reminder,
     objections: Object.entries(row.objections).flatMap(([person, o]) => o.answer === id ? [{ person, words: o.words }] : []),
   };

@@ -110,13 +110,13 @@ export function reads(context: Context): Pick<Implementation<typeof decisionModu
       const [background, reason] = query ? await Promise.all([eye.texts(decisions, keys, "background"), eye.texts(decisions, keys, "reason")]) : [];
       const found = rows.flatMap(row => {
         const { key, question, priority, again, archived } = row, current = team ? poll(row, eye, context.now()) : null;
-        const state = next.has(key) ? "replaced" : current?.state ?? stateOf(row, false), soon = !trash && (state === "decided" || state === "applied") && due(row);
+        const state = next.has(key) ? "replaced" : current?.state ?? stateOf(row, false), reminder = current && !trash ? showPoll(row, current, eye.by.person, !archived && state !== "replaced").reminder : null, soon = !trash && (state === "decided" || state === "applied") && due(row);
         const closes = current?.closes ?? row.closes, outcome = answer(row, current ? current.outcome : standing(row));
         if (states && !states.includes(state) || onlyDue && !soon || query && ![question, ...row.options.map(o => o.words), ...outcome, background?.get(key), reason?.get(key)].some(s => s && fold(s).includes(query))) return [];
         const group = state === "replaced" ? 3 : soon ? 1 : state === "decided" || state === "applied" ? 2 : 0;
         const date = group === 0 ? closes : group === 1 ? again : writtenAt(eye.wrote(decisions, key, "outcome") ?? row.$.last);
         const at = date ? Date.parse(date) * (group < 2 ? 1 : -1) : Infinity;
-        return [{ group, at, row: { key, revision: row.$.revision, state, question, outcome, priority, closes, again, archived, due: soon, waiting: counts.get(key) ?? 0 } }];
+        return [{ group, at, row: { key, revision: row.$.revision, state, question, outcome, priority, closes, again, archived, due: soon, waiting: counts.get(key) ?? 0, ...reminder && { reminder } } }];
       }).sort((a, b) => a.group - b.group || a.at - b.at || rank[a.row.priority] - rank[b.row.priority] || a.row.key.localeCompare(b.row.key));
       const start = after ? found.findIndex(one => one.row.key === after) + 1 : 0;
       const page = found.slice(start, start + limit).map(one => one.row);

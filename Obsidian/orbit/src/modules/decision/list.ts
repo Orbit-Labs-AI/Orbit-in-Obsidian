@@ -2,7 +2,8 @@ import { createDecision, decisionStates, listDecisions, turned } from "../../con
 import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
 import { Refusal, type Draw, type Name, type Of } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
-import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, Segmented, state, TextField, type From, type Words } from "../../ui/index.ts";
+import { reminders } from "./waiting.ts";
+import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, Segmented, state, type From, type Words } from "../../ui/index.ts";
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
@@ -39,13 +40,13 @@ export const listView: Draw = (screen, stay) => {
       const page = result.value.value, rows = page?.decisions ?? [];
       const error = result.error.value ? why(result.error.value) : failure.value;
       return h(Page, {
-        title, tools: h(Button, { label: ["新建决策", "New decision"], icon: "plus", onPress: create }),
-        controls: [h(Segmented, { label: title, options: tabs, value: tab }), h(TextField, { label: ["查找决策", "Find decisions"], value: search })],
+        title, find: { label: ["查找决策", "Find decisions"], value: search },
+        tools: h(Button, { label: ["新建决策", "New decision"], icon: "plus", tone: "main", onPress: create }), controls: [h(Segmented, { label: title, options: tabs, value: tab })],
       }, error && h(AlertBar, { tone: "crit", text: error }), page && list({
         label: title, place: "decision.list", rows, id: row => row.key, name: row => row.question,
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
-        more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : null,
+        more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,
         facts: [{ id: "when", name: ["日期", "Date"], width: 120, draw: row => {
           const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;
           return day ? asWritten(formatDay(day, language.value)) : null;

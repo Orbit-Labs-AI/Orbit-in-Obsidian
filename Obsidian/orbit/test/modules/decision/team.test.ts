@@ -6,7 +6,7 @@ import {
 } from "../../../src/contracts/decision.ts";
 import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
-import { ballotWriter } from "../../../src/modules/decision/team.ts";
+import { ballotWriter } from "../../../src/modules/decision/ballots.ts";
 import { only } from "../task/fixture.ts";
 import { asks, desk } from "./fixture.ts";
 
@@ -285,7 +285,7 @@ test("quick choices during a save keep the last change, and do not replay it ove
     return a.call(step.by, step.input, { ...step.expect && { expect: step.expect }, press: event as ReturnType<typeof a.orbit.press> });
   });
   const row = () => a.me.get(decisions, decision)!;
-  const pick = (n: number) => cast(row(), [row().options[n]!.id], "", a.orbit.press());
+  const pick = (n: number) => cast(row(), { options: [row().options[n]!.id], words: "" }, a.orbit.press());
   const first = pick(1);
   await pick(0);
   await pick(1);
@@ -337,7 +337,7 @@ test("the team dialog names the phase, shows automatic outcomes and reserves man
   assert.equal(owner().state.words.en, "Counting");
   await world.run(world.now + 120_000);
   assert.equal(owner().state.words.en, "Decided");
-  assert.equal(owner().lines[0]!.with?.["words"], "A");
+  assert.deepEqual([owner().values["voted"], owner().values["closed"], owner().lines], [1, "2026-12-30", []]);
   const { by, input, expect } = owner().steps.find(step => step.id === "reopen")!.act({ words: "", along: [] });
   await a.call(by, input, { expect });
   await world.run();

@@ -21,6 +21,14 @@ export const opensOf = (onPress: unknown): Opens["opens"] | undefined => (onPres
 /** An open menu shows what its button or its line offers at this moment; if that is no menu any more, it closes. */
 export function follow(menu: Layer, onPress: unknown) { if (opensOf(onPress) === "menu") menu.offer.value = onPress; else menu.close("closed"); }
 
+/** The press with which somebody sends what stands in a field that draws itself, for an operation that only a person may start. It counts once. */
+export function pressIn(element: HTMLElement, life: Life): () => Event | undefined {
+  let event: Event | undefined;
+  life.on(element, "click", press => { event = (press.target as Element).closest("button") ? press : undefined; }, { capture: true });
+  life.on(element, "keydown", key => { event = key.key === "Enter" && !key.isComposing ? key : undefined; }, { capture: true });
+  return () => { const press = event; event = undefined; return press; };
+}
+
 type Pressed = { readonly onPress: (from: From) => unknown; readonly blocked: Words | undefined };
 export type Pressing = {
   readonly busy: Live<boolean>;
