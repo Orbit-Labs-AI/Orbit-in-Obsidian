@@ -266,6 +266,7 @@ export const Timeline = component({
 
     return createElement("section", {
       ...ui.at(undefined, { lanes: useLanes }),
+      style: { containerType: "inline-size", gap: "8px" },
       role: "region",
       "aria-labelledby": ui.id("label"),
     },

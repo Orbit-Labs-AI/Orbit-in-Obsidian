@@ -176,7 +176,7 @@ export const Disclosure = component({
           name && createElement("span", { class: "orbit", id: ui.id(`says-${id}`), hidden: true }, ui.say(says)),
           createElement("span", { ...ui.at("name"), ...(name && { "aria-hidden": "true" }) }, ui.say(name ?? says)),
           count !== undefined && count !== "" && createElement("span", { ...ui.at("count"), ...(name && { "aria-hidden": "true" }) }, String(count)))),
-        overflow.length > 0 && createElement("span", ui.at("more", { alone: !endNode }), createElement(UnfoldingAction, {
+        overflow.length > 0 && createElement("span", { ...ui.at("more", { alone: !endNode }), ...(endNode ? { style: { marginInlineStart: "-8px" } } : {}) }, createElement(UnfoldingAction, {
           key: "more", icon: "ellipsis", label: ui.words("more"), words: "icon", toward: "start",
           onPress: menu(() => overflow.map(fold => ({
             id: `fold:${fold.id}`,
