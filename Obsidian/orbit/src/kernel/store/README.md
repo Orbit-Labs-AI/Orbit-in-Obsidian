@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This format reference was written by an agent and awaits human review.
-
 To reconstruct shared records, copy `Orbit-Ob/log/` from every device. Keep each person’s private files separate. Keep the originals, including renamed files, damaged files and conflict copies. Records come from the lines that survive, not from file names, modification times or delivery order. Drafts and keys live outside the vault; see [the host](../../platform/host/README.md).
 
 ## What a module does with private records

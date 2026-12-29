@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> Written with an agent. Awaiting review by a person.
-
 Run “Open GitHub”, choose a project, then choose a repository or use “Add repository”. Enter its name as `owner/name`, for example `Orchard/Guide`. This gives the project a reading list, not permission to publish. A project can list up to 50 repositories. Capitalization does not change which repository a name refers to.
 
 Settings → GitHub shows the connected account and sign-in method. When you open the GitHub view, Auto tries a saved token, then GitHub CLI and Git on a computer. A phone or tablet uses a token. For GitHub Enterprise, set the HTTPS API address in Advanced and check it in the window before connecting. A different server requires its own token. Orbit asks before using a different team login or adopting a sign-in from the previous version. It leaves the previous key untouched.

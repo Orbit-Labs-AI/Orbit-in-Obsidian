@@ -28,6 +28,7 @@ import {
   type FileInfo,
   type Files,
   type Module,
+  type Of,
   type Speaker,
 } from "../../../src/kernel/index.ts";
 import { judge } from "../../../src/modules/config/finder.ts";
@@ -227,7 +228,7 @@ test("card.check checks network offline, excluded folders, protected blocks, and
   void isOnline;
 });
 
-test("team archived-note fix follows real maintainer rights, while a solo workspace keeps the personal fix", { tags: ["card.refused-reason", "card.skip-archive"] }, async t => {
+test("team archived-note fix follows real maintainer rights, and solo executes the offered fix", { tags: ["card.refused-reason", "card.skip-archive"] }, async t => {
   const notes = { "Archive/Old.md": "https://x.com/sample/status/1001\n" };
   const { world, orbit } = await openCheckWorld(t, notes, {
     workspace: { kind: "team", name: "Studio" },
@@ -255,15 +256,15 @@ test("team archived-note fix follows real maintainer rights, while a solo worksp
   );
 
   orbit.setRole("maintainer");
-  const expectedFix = (layer: "team" | "person") => ({
+  const expectedFix = {
     operation: updateSettings.id,
-    input: { set: { [showInArchive.id]: true }, for: layer },
+    input: { set: { [showInArchive.id]: true }, for: "team" },
     name: { zh: "归档笔记中也显示卡片", en: "Show cards in archived notes" },
-  });
+  };
   const maintainer = await findingFor();
-  assert.deepEqual(maintainer.fix, expectedFix("team"));
+  assert.deepEqual(maintainer.fix, expectedFix);
   const maintainerAgent = await findingFor(agent);
-  assert.deepEqual(maintainerAgent.fix, expectedFix("team"));
+  assert.deepEqual(maintainerAgent.fix, expectedFix);
   const otherPerson = orbit.as({ person: "bob" } as never, "window");
   assert.equal((await findingFor(otherPerson)).fix, undefined);
 
@@ -271,6 +272,10 @@ test("team archived-note fix follows real maintainer rights, while a solo worksp
   assert.equal((await findingFor()).fix, undefined);
 
   const solo = await openCheckWorld(t, notes);
-  const soloResult = await solo.world.finish(solo.orbit.me.call(checkCards, { note: "Archive/Old.md" }));
-  assert.deepEqual(soloResult.out.findings.find(f => f.id === "archived-note")!.fix, expectedFix("person"));
+  const soloArchived = (await solo.world.finish(solo.orbit.me.call(checkCards, { note: "Archive/Old.md" }))).out.findings.find(f => f.id === "archived-note")!;
+  const soloFix = soloArchived.fix!;
+  await solo.world.finish(solo.orbit.me.call(updateSettings, soloFix.input as Of<typeof updateSettings.input>));
+  assert.equal(solo.orbit.me.setting(showInArchive), true);
+  const soloAfter = await solo.world.finish(solo.orbit.me.call(checkCards, { note: "Archive/Old.md" }));
+  assert.equal(soloAfter.out.findings.some(f => f.id === "archived-note"), false);
 });

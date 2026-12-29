@@ -5,7 +5,7 @@ import { sleep, type LabHost, type Reporter } from "./harness.ts";
 export const setup = {} as const;
 
 export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
-  const { box, open, close, focus, get, state, strip, log, texts, button, edit, change, stored, answer, told } = boxes(lab);
+  const { box, open, close, focus, get, state, strip, log, texts, button, edit, change, stored, answer, told } = boxes(lab, "en");
 
   await open({ draft: ["comment", "picks"] });
   await told();
