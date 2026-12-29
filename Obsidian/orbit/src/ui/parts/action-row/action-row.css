@@ -36,7 +36,7 @@
   }
 
   /* The sign itself, not its empty ground, ends at the edge where the buttons end. */
-  .orbit-action-row > .orbit-sentence-pattern:first-child + .orbit-action-row-end > .orbit-unfolding-action:last-child {
+  .orbit-action-row > :is(.orbit-sentence-pattern, .orbit-state-mark):first-child ~ .orbit-action-row-end > .orbit-unfolding-action:last-child {
     margin-inline-end: calc(-1 * var(--orbit-inset));
   }
 

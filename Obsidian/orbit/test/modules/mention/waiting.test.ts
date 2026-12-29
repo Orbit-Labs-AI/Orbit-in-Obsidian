@@ -851,7 +851,9 @@ for (const [code, zh, en, leads] of [["unavailable", "还没有选择模型。",
       const stop = note.panels[0]!.render(el as never, {} as never) as () => void;
       await note.pass();
       assert.ok(el.textContent?.includes(leads ? "No model account is connected yet" : en), el.textContent ?? "");
-      assert.equal([...el.querySelectorAll("button")].some(one => one.textContent?.trim() === "Connect an account"), leads);
+      const buttons = [...el.querySelectorAll("button")];
+      assert.equal(buttons.some(one => one.textContent?.trim() === "Connect an account"), leads);
+      assert.equal(buttons.some(one => one.textContent?.startsWith("Ask") && one.getAttribute("aria-disabled") === "true"), !leads, "Ask stands in its place and is off");
       stop();
     } finally { end.abort(); dispose(); }
   });
