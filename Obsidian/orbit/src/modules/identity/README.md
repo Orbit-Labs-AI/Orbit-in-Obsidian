@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
-The page shows a person alone his agents and this device, each with its name. The pencil in the row changes a name: Enter or a press outside stores it, Escape gives it up. A name that could not be stored stays in the field, and the next Enter tries again. A name has 1 to 40 characters. Settings show the same names. On their page General, the row **Workspace** says whether the vault is a personal or a team workspace, and the list of pages repeats it.
+The page shows a person alone his own name, his agents and this device, each with its name. The “My name” row edits the display name through `identity.update({ called })` using the same slip as Rename and surfaces refusals inline. A generated default device name follows the window language until its owner explicitly renames the device. Waiting devices appear in Inbox (“Waiting for you”) with one-press “It’s mine” and “Not mine” actions instead of duplicating into the status bar or Settings. The pencil in the row changes a name: Enter or a press outside stores it, Escape gives it up. A name that could not be stored stays in the field, and the next Enter tries again. A name has 1 to 40 characters. Settings show the same names. On their page General, the row **Workspace** says whether the vault is a personal or a team workspace, and the list of pages repeats it.
 
 [page.ts](page.ts) decides from the list of devices what the page says, and [view.ts](view.ts) draws it. The page offers only what works on this device:
 

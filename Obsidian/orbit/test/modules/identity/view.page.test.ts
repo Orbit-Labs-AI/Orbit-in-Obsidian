@@ -82,6 +82,23 @@ describe("the page Identity and devices in a window, on real kernels with real s
     await page.clean();
   });
 
+  test("My name row sets my display name via identity.update({ called }) and keeps the slip open on refusal", { timeout: 40_000, tags: ["identity.alias"] }, async t => {
+    const page = await Page.open(t, "zh"), { screen } = page, { rename, failed } = W.zh, slip = ".orbit-popover input";
+    await page.press("我的名字", rename);
+    await page.until("the slip", (s: string) => document.querySelector(s) !== null, slip);
+    await screen.run((s: string) => { document.querySelector<HTMLInputElement>(s)!.select(); }, slip);
+    await screen.type("林青");
+    await screen.run(() => { identity.mac.onWrite = async () => { throw new Error("该名字已被使用"); }; });
+    await screen.key("Enter");
+    await page.until("it refuses inline", (f: string) => document.querySelector(".orbit-popover")!.textContent!.includes(f), failed);
+    await screen.run(() => { identity.mac.onWrite = undefined; });
+    await screen.key("Enter");
+    await page.until("my name is shown", () => document.querySelector(".orbit-popover") === null && document.querySelector("#view")!.textContent!.includes("林青"));
+    await screen.run(() => identity.again());
+    await page.until("my name persists", () => document.querySelector("#view")?.textContent?.includes("林青"));
+    await screen.run(() => { identity.errors.length = 0; });
+  });
+
   test("a name that could not be stored is stored by the next Enter; what is typed during a slow save is stored too, without a notice", { timeout: 40_000, tags: ["identity.alias", "identity.agents"] }, async t => {
     const page = await Page.open(t, "zh"), { screen } = page, { rename, failed } = W.zh, slip = ".orbit-popover input";
     const open = async (row: string, name: string) => { await page.press(row, rename); await page.until("the slip", (slip: string) => document.querySelector(slip) !== null, slip); await screen.run((slip: string) => { document.querySelector<HTMLInputElement>(slip)!.select(); }, slip); await screen.type(name); };

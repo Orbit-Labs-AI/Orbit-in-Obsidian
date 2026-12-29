@@ -1450,7 +1450,9 @@
           "en": "Group, sort and order by hand",
           "zh": "分组、排序和手动排列",
           "for": "everybody",
-          "from": [],
+          "from": [
+            "project"
+          ],
           "owns": [
             "board.group-by",
             "board.fold-groups",
@@ -1997,7 +1999,8 @@
           "from": [
             "alphaino",
             "mention",
-            "agent"
+            "agent",
+            "comment"
           ],
           "owns": [
             "mention.ask-here",
@@ -2104,7 +2107,8 @@
           "for": "everybody",
           "from": [
             "agent",
-            "mention"
+            "mention",
+            "comment"
           ],
           "owns": [
             "agent.go-on",
@@ -2172,7 +2176,8 @@
           "zh": "中途纠正，保留没写完的回答",
           "for": "everybody",
           "from": [
-            "alphaino"
+            "alphaino",
+            "agent"
           ],
           "owns": [
             "alphaino.correct",
@@ -4696,6 +4701,7 @@
         "access.lock",
         "access.note-policy",
         "access.protect",
+        "access.rules",
         "agent.notification-attribution",
         "board.faults",
         "board.menu",

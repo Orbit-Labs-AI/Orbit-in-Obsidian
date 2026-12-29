@@ -2,7 +2,6 @@ import { Compartment, EditorState, Prec, Transaction, type Extension } from "@co
 import { EditorView } from "@codemirror/view";
 import type { App, MarkdownView } from "obsidian";
 import type { LockPane, NoteLock } from "../../contracts/access.ts";
-import { onNoteEditor } from "../../ui/note-layer/index.ts";
 
 type Page = MarkdownView & {
   readonly inlineTitleEl?: HTMLElement;
@@ -84,7 +83,7 @@ function follow(page: Page, path: string, cm: EditorView | undefined, slot: Comp
   } };
 }
 
-export function createNoteLock(app: App, install: (extension: Extension) => void): NoteLock {
+export function createNoteLock(app: App, install: (extension: Extension) => void, watchEditors?: (refresh: () => void) => () => void): NoteLock {
   const slot = new Compartment();
   install(slot.of(open));
   return { watch(shown) {
@@ -116,7 +115,7 @@ export function createNoteLock(app: App, install: (extension: Extension) => void
       queued = true;
       void Promise.resolve().then(refresh);
     };
-    const stopEditors = onNoteEditor(schedule, schedule);
+    const stopEditors = watchEditors?.(schedule);
     const refs = [
       app.workspace.on("file-open", schedule), app.workspace.on("layout-change", schedule),
       app.workspace.on("active-leaf-change", schedule), app.workspace.on("window-open", schedule),
@@ -127,7 +126,7 @@ export function createNoteLock(app: App, install: (extension: Extension) => void
     refresh();
     return () => {
       active = false;
-      stopEditors();
+      stopEditors?.();
       for (const ref of refs) app.workspace.offref(ref);
       app.vault.offref(renamed);
       for (const page of pages.values()) page.end();

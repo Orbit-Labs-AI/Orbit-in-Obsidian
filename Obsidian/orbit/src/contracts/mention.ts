@@ -868,8 +868,8 @@ export const mentionModule = contract({
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
     give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
-    give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", when: { workspace: "team" }, data: {} }),
     convertDialog,
+    give(inboxWaiting, { id: "mention.inbox", feature: "mention.called", when: { workspace: "team" }, data: {} }),
     mentionLink,
     give(parts, { id: "mention.on-task", feature: "mention.convert", when: { workspace: "team" }, data: {
       name: { zh: "原文提及", en: "Mentions" }, place: "folded", order: 145, as: "rows", on: ["task"], for: "team",

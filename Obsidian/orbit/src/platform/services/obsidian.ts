@@ -55,8 +55,10 @@ import { createObsidianSurroundings, type SurroundingsController } from "./surro
 import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 import { noteLinks, type NoteLinks } from "../../contracts/lifecycle.ts";
+import { noteVersions, type NoteVersions } from "../../contracts/history.ts";
 import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
+import { createNoteVersions, type NoteVersionsController } from "../history/index.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 export interface HostServicesRuntime {
@@ -78,6 +80,7 @@ export interface HostServicesRuntime {
   readonly printing: PrintingController | undefined;
   readonly leaving: LeavingController;
   readonly obsidianSync: ObsidianSyncRuntime;
+  readonly noteVersions: NoteVersionsController;
   readonly links: ObsidianLinksController;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
@@ -155,6 +158,7 @@ interface HostServicesOptions {
   readonly pages?: () => Pages | undefined;
   readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
+  readonly watchEditors: (refresh: () => void) => () => void;
   readonly app: App;
   readonly person?: string;
 }
@@ -235,6 +239,14 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     isOnline: () => surroundingsCtrl.service.online,
   });
   refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };
+  const noteVersionsCtrl = createNoteVersions({
+    app,
+    desktop,
+    ...(defaultCwd !== undefined ? { root: defaultCwd } : {}),
+    versions: options.versions,
+    now: () => time.now(),
+    watchSync: listener => obsidianSyncCtrl.watch(report => { if (report.phase === "settled") listener(); }),
+  });
 
   const netCtrl = await createObsidianNet({
     desktop,
@@ -294,7 +306,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const ignoresSvc = createObsidianIgnores(app, signal);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
-    offer(noteLock, createNoteLock(app, options.registerEditorExtension)),
+    offer(noteLock, createNoteLock(app, options.registerEditorExtension, options.watchEditors)),
     offer<NoteLinks>(noteLinks, linksCtrl.service),
     offer(keptVersions, protectedFiles),
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
@@ -302,6 +314,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
     offer<Net>(net, netCtrl.service),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
+    offer<NoteVersions>(noteVersions, noteVersionsCtrl.provider),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
@@ -333,6 +346,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     leavingCtrl.dispose();
     obsidianSyncCtrl.dispose();
     await Promise.all([
+      noteVersionsCtrl.dispose(),
       processesCtrl?.dispose() ?? Promise.resolve(),
       printingCtrl?.dispose() ?? Promise.resolve(),
     ]);
@@ -365,6 +379,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     printing: printingCtrl,
     leaving: leavingCtrl,
     obsidianSync: obsidianSyncCtrl,
+    noteVersions: noteVersionsCtrl,
     links: linksCtrl,
     attach,
     dispose,

@@ -6,13 +6,10 @@ import { deviceLabel, W } from "./words.ts";
 
 export type Unanswered = () => readonly Pick<Card, "name" | "person">[];
 
-export function pending(info: Here, unanswered: Unanswered): Words | null {
+export function pending(info: Here, _unanswered?: Unanswered): Words | null {
   if (info.stoppedBy.length > 0) return W.statusStopped;
   if (info.restoredConflict) return W.statusRestored;
-  if (info.waiting === 0) return null;
-  const cards = unanswered(), [only] = cards;
-  if (cards.some(card => card.person === info.person)) return W.statusNew;
-  return info.waiting === 1 && only ? fill(W.statusWaitingOne, { device: deviceLabel(only.name) }) : fill(W.statusWaitingMany, { n: info.waiting });
+  return null;
 }
 
 export function drawStatus(
