@@ -21,6 +21,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Testing AlphainO with live provider APIs, clarifying billing and API key errors, and checking that prompts for shared notes exclude private note text before the next preview ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.
 - Each member can select separate Pi subscription profiles on a computer. Pi keeps the login outside the vault. Orbit also separates API accounts and local model servers by member and device.
+- On a computer, each member can choose and approve separate Google or personal server models for semantic search and result ranking. Switching the paying account stops a pending search. Turning either model off withdraws its permission without affecting the other model or chat.
 
 ### Fixed
 

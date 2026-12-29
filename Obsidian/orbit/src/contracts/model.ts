@@ -164,14 +164,14 @@ const selection = shape({ work: maybe(work), model: orNull(modelName), level: ma
 export const choose = operation({
   id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings],
   name: { zh: "选择模型", en: "Choose a model" },
-  what: { zh: "选定这台设备回答、按意思查找或排列搜索结果时用的模型。内容要等你同意后才会发送。", en: "Sets the model that answers, finds by meaning or orders what was found on this device. Text is sent only after you agree." },
+  what: { zh: "选择这台设备回答时用的模型。在电脑上还可选择语义检索或结果排序模型。更换或停用搜索模型会撤销该用途的授权。", en: "Choose the model for answers on this device. On a computer, choose models for semantic search and ranking too. Changing or turning off a search model withdraws consent for that use." },
   input: selection, output: shape({ back: selection }),
   says: ({ work = "answers", model }, language) => {
     const what = works[work ?? "answers"][language];
     if (work && work !== "answers") return model === null ? (language === "zh" ? `不再用模型${what}` : `Use no model for this: ${what}`) : language === "zh" ? `用 ${model} ${what}` : `Choose ${model} for this: ${what}`;
     return model === null ? (language === "zh" ? "取消模型选择" : "Clear the model choice") : language === "zh" ? `选择模型 ${model}` : `Choose ${model}`;
   },
-  writes: [writes(choices, { create: true, fields: ["model", "name", "level"] })],
+  writes: [writes(choices, { create: true, fields: ["model", "name", "level"] }), writes(consents, { fields: ["notice"] })],
   refuses: {
     unready, gone: { zh: "这个模型不在目录里。", en: "This model isn't in the list." },
     level: { zh: "请选择这个模型提供的思考档位。", en: "Choose a thinking level that this model offers." },

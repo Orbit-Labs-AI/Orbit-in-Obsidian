@@ -50,6 +50,7 @@ test("changing members on a shared device hides the previous member's server, pa
   ok(!(await it.press(listModels, {})).out.models.some(m => m.provider === server));
   strictEqual((await it.ask()).choice, null);
   strictEqual((await it.ask({ work: "vectors" })).choice, null);
+  deepStrictEqual((await it.press(listModels, { work: "vectors" })).out.models, []);
   deepStrictEqual((await it.world.finish(it.here.orbit.me.call(listUsage, {}))).out.lines, []);
   await it.press(deleteConsent, { account: terms.account });
   await it.press(choose, { model: null });
@@ -58,6 +59,12 @@ test("changing members on a shared device hides the previous member's server, pa
   const bobModel = `${bobServer.server}/${LLAMA}`;
   await it.use(bobModel);
   strictEqual((await it.ask()).choice?.model, bobModel);
+  const bobVectors = `${bobServer.server}/embeddinggemma-2:270m`;
+  await it.use(bobVectors, "vectors");
+  strictEqual((await it.ask({ work: "vectors" })).blocked, null);
+  await it.press(choose, { work: "vectors", model: null });
+  await it.press(choose, { work: "vectors", model: bobVectors });
+  strictEqual((await it.ask({ work: "vectors" })).blocked?.why, "consent");
   await it.here.close();
   it.here.setup = setup;
   it.here.host = host;

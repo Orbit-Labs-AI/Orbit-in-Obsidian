@@ -75,12 +75,45 @@ test("Google search needs its own consent and payer, never sends a stale passage
   await it.press(deleteConsent, { account, work: "ranking" });
   strictEqual((await it.ask({ work: "ranking" })).blocked?.why, "consent");
   strictEqual((await it.ask({ work: "vectors" })).blocked, null);
+  await it.agree("ranking");
   await it.press(choose, { work: "vectors", model: null });
+  strictEqual((await it.ask({ work: "ranking" })).blocked, null);
   await it.press(choose, { work: "vectors", model: vectors.model });
-  strictEqual((await it.ask({ work: "vectors" })).blocked?.why, "consent", "turning off a cloud search must revoke its permission");
+  const again = await it.ask({ work: "vectors" });
+  strictEqual(again.blocked?.why, "consent", "turning off a cloud search must revoke its permission");
+  ok(again.blocked?.says.en.includes("agree first") && again.blocked.says.zh.includes("需要你先同意"));
   strictEqual(asks.length, 2, "choosing the same model again did not send another request");
   await it.settle();
   deepStrictEqual(it.rows().filter(row => row.read > 0).map(row => [row.read, row.cost, row.counted]).sort((a, b) => Number(a[0]) - Number(b[0])), [[44, 9, true], [120, 12, true]]);
+});
+
+test("switching Google payers stops an open search and never reuses the old account's agreement", { tags: ["model.search-models", "model.account-in-use", "model.disclosure"] }, async t => {
+  const it = await openOwn(t), { me } = it.here.orbit, end = new AbortController();
+  let maker: VectorMaker | undefined, active: AbortSignal | undefined;
+  me.items(vectorMakers, ([one]) => { if (one) void one.load().then(value => { maker = value; }); });
+  it.web.setHandler(async ({ url }, signal) => {
+    if (new URL(url).pathname === "/v1beta/models") return { status: 200, headers: { "content-type": "application/json" }, body: new TextEncoder().encode('{"models":[]}') };
+    active = signal;
+    return new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  });
+  const connect = (label: string) => it.world.finish(it.got.entry!.connect({ provider: "google", label, key: "synthetic-" + label }, { caller: me, press: it.here.orbit.press() }));
+  const first = await connect("Work"), next = await connect("Home");
+  await it.press(chooseAccount, { account: first.account });
+  const { seal } = await it.use("google/gemini-embedding-2", "vectors");
+  await it.until(() => !!maker, "search service");
+  const asking = { seal, leaves: () => true, signal: end.signal };
+  const pending = rejects(maker!.make(["one"], "passages", asking));
+  await it.until(() => !!active, "Google search started");
+  await it.press(chooseAccount, { account: next.account });
+  await it.settle();
+  const stopped = active!.aborted;
+  end.abort();
+  await it.world.finish(pending);
+  ok(stopped, "the previous payer's request must stop immediately");
+  const now = await it.ask({ work: "vectors" });
+  strictEqual(now.terms?.account, next.account);
+  strictEqual(now.blocked?.why, "consent");
+  await rejects(it.world.finish(maker!.make(["two"], "passages", { ...asking, signal: new AbortController().signal })), code("changed"));
 });
 
 test("each text gets its own vector whatever the order of the answer, and the request counts with its tokens and no price", { tags: ["model.search-models", "model.own-server", "model.usage"] }, async t => {

@@ -63,6 +63,16 @@ for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a
   ok(first && "opens" in first && first.opens === connecting);
   strictEqual(it.lines().length, 1);
   await it.connect("Work");
+  if (form !== "computer") {
+    for (const [work, model] of [["vectors", "google/gemini-embedding-2"], ["ranking", "google/gemini-decision-1"]] as const) {
+      ok(!it.lines().some(line => line.id === "model." + work));
+      deepStrictEqual((await it.world.finish(it.orbit.me.call(listModels, { work }))).out.models, []);
+      const { out } = await it.world.finish(it.orbit.me.call(status, { work, model }));
+      strictEqual(out.blocked?.why, "not-on-phone");
+      strictEqual(out.terms, null);
+      await rejects(it.press(choose, { work, model }), { code: "gone" });
+    }
+  }
   deepStrictEqual([it.says(), it.names(), it.rows()], ["No model has been chosen yet.", ["Choose a model"], [["Work", "Google, ready"]]]);
   await it.press(choose, { model: neon.model, level: neon.level });
   deepStrictEqual([it.names(), it.sentences()], [["Pay with “Work”", "Choose a model"], ["model.answers"]]);

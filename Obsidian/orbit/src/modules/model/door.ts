@@ -1,6 +1,6 @@
 import { checkAccount, type Keys } from "../../contracts/auth.ts";
 import type { HostRefusalReason, LastBody, ModelAnswer, ModelApi, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
-import { choices, consents, exchanges, reserveRequest, servers, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
+import { choices, consents, exchanges, payers, reserveRequest, servers, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
 import { net, type NetAnswer } from "../../contracts/services.ts";
 import { digest, leaving, Refusal, same, type Context, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -217,6 +217,9 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands, cho
                 if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
               }));
               if (terms.work !== "answers") {
+                if (payer.method !== "none") cuts.push(context.live(payers, { where: one => mine(one) && one.provider === terms.provider }, rows => {
+                  if (!rows.some(one => one.account === terms.account)) flow.stop.abort(ended("changed"));
+                }));
                 const key = choiceRow(context, terms.work)?.key;
                 cuts.push(context.live(choices, { where: one => mine(one) && one.key === key }, rows => {
                   if (!rows.some(one => one.model === terms.model)) flow.stop.abort(ended("changed"));

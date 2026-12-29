@@ -2,9 +2,8 @@ import type { ChatModel, SearchModelApi } from "../../contracts/door.ts";
 import type { Blocked, Work } from "../../contracts/model.ts";
 import { searchRoutes } from "../../shared/model/own-routes.ts";
 import { google, isPart, only, type Part, type ProviderRoute } from "../../shared/model/routes.ts";
-import { isOwn } from "../../shared/model/server.ts";
 import { searchModel } from "./own.ts";
-import { blockedBy, dearestOf, idOf, onlyOnComputer, payerAtProvider, type Facts, type Plan, type Wanted } from "./selection.ts";
+import { blockedBy, dearestOf, idOf, payerAtProvider, type Facts, type Plan, type Wanted } from "./selection.ts";
 
 export type SearchWork = Exclude<Work, "answers">;
 const none: Readonly<Record<SearchWork, Blocked>> = {
@@ -67,6 +66,10 @@ export function searchTerms(work: SearchWork, model: string) {
 
 export function searchModels(facts: Facts, work: SearchWork) {
   const { accounts, choice, form, servers } = facts;
+  if (form !== "computer") return {
+    plan: () => blockedBy("not-on-phone", "语义检索和结果排序模型只能在电脑上使用。", "Models for semantic search and ranking are only available on a computer."),
+    models: () => [],
+  };
   const all: Option[] = servers.flatMap(server => server.models.filter(one => one.work === work).map(listed => {
     const api = ownApi(work, listed.id);
     return { providerName: server.name, model: searchModel(server, listed, api), route: searchRoutes[api](server.address) };
@@ -76,7 +79,6 @@ export function searchModels(facts: Facts, work: SearchWork) {
     all.push(googleOption(work));
   }
   const planFor = ({ model, route, providerName }: Option): Plan | Blocked => {
-    if (form !== "computer" && isOwn(model.provider)) return onlyOnComputer;
     const payer = payerAtProvider(facts, model.provider, providerName);
     if ("why" in payer) return payer;
     if (!route.methods.includes(payer.method)) return blockedBy("no-key", "请先选择 API 密钥。", "Select an API key first.");

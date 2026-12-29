@@ -26,6 +26,8 @@ If the model offers more than one **Thinking level**, pick one in that window or
 
 To cap how long one reply gets (including thinking), open **Runs** under **Agents** and set **Most tokens in one answer** (16,000 tokens by default; `0` lets the model decide). If the chosen model cannot enforce that cap, nothing is sent until you choose `0` or a supported cap.
 
+**Search models require a computer.** Connect a Google API account or a server of your own to choose a model for **Semantic search** and another for **Result ranking**. Review each use separately. Google receives eligible passages and queries for semantic search, or your query and up to 20 excerpts for ranking. On its free tier Google may use this content to improve its products. Switching the paying account stops a pending search. **Turn off** withdraws permission for that use alone. Choosing the model again requires your approval.
+
 ## Know what leaves this device
 
 Review what leaves your notes before any question is sent.

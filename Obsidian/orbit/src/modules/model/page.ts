@@ -124,7 +124,7 @@ function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof s
   if (!choice) return { kind: "act", id, act: select };
   const model = { words: called(choice.name), act: select };
   const off = { words: { zh: "停用", en: "Turn off" }, act: { by: choose, input: { work, model: null } } };
-  if (!terms) return say(id, `${zh}：{model}。{reason} {off}`, `${en}: {model}. {reason} {off}`, {
+  if (!terms || blocked && blocked.why !== "consent") return say(id, `${zh}：{model}。{reason} {off}`, `${en}: {model}. {reason} {off}`, {
     model, reason: { words: blocked!.says }, off,
   });
   const review = blocked?.why === "consent" ? { zh: "待授权", en: "Review before sending" }
@@ -145,7 +145,7 @@ export const drawAccounts = (ownServers: (look: Look) => readonly Server[]): Lin
     const controls = (["vectors", "ranking"] as const).flatMap(work => {
       const now = search.get(work);
       const own = ownServers(stay).some(server => server.models.some(model => model.work === work));
-      return now && (google || own || now.choice) ? [searchAction(work, now)] : [];
+      return now && now.blocked?.why !== "not-on-phone" && (google || own || now.choice) ? [searchAction(work, now)] : [];
     });
     show([...lines, ...controls]);
   };
