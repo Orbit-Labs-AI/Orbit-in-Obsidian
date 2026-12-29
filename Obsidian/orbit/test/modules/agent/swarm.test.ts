@@ -1,0 +1,83 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { listParts, startPart, stopPart, type CostRecord, type PartWorker, type PartWork } from "../../../src/contracts/crew.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
+import { Bench, reply } from "./bench.ts";
+
+const assignment = (title: string, agent = "local") => ({ title, prompt: title, agent });
+const usage = (amount: number, scope: CostRecord["scope"] = "turn"): CostRecord => ({
+  amount, inputTokens: amount, outputTokens: amount, cacheReadTokens: 0, currency: "USD", cumulative: true, source: "reported", scope,
+});
+const refused = (code: string) => (e: unknown) => e instanceof Refusal && e.code === code;
+const local = (bench: Bench, work: PartWorker["work"]) => {
+  Object.assign(bench.program, { participants: () => new Map([["local", { owner: "ada", permits: () => true, work }]]) });
+};
+
+test("only explicitly admitted local parts run; retries, refusal and nested cost yield one answer", { tags: ["agent.swarm", "agent.progress"] }, async t => {
+  const bench = await new Bench().open();
+  t.after(() => bench.device.close());
+  const seen: string[] = [];
+  let failure: unknown;
+  local(bench, async part => {
+    seen.push(part.prompt);
+    if (part.depth === 1 && part.prompt === "one") {
+      await part.start(assignment("nested"), "nested");
+      return { text: "One", cost: usage(4, "subtree") };
+    }
+    if (part.depth === 2) {
+      await assert.rejects(part.start(assignment("third"), "third"), refused("depth-limit"));
+      return { text: "Two", cost: usage(2) };
+    }
+    throw new Refusal("not-allowed", "refused");
+  });
+  bench.program.work = async handoff => {
+    try {
+      const crew = handoff.crew!;
+      await assert.rejects(crew.start(assignment("outside", "missing"), "missing"), refused("program-missing"));
+      const first = await crew.start(assignment("one"), "one");
+      assert.equal((await crew.start(assignment("one"), "one")).part, first.part);
+      await crew.start(assignment("refused"), "refused");
+      const text = await crew.join("Answer");
+      await handoff.publish(signal => bench.program.context.work.run({ lane: "now", signal }, async caller =>
+        (await caller.call(reply, { of: handoff.request, text }, { key: handoff.request + "/reply", signal })).out.reply));
+    } catch (e) { failure = e; }
+    return null;
+  };
+  const root = (await bench.send()).ask.request;
+  await bench.pass();
+  if (failure) throw failure;
+  assert.deepEqual(seen.sort(), ["nested", "one", "refused"]);
+  assert.deepEqual(bench.replies().map(r => r.text), ["Answer\n\nOne\n\nTwo"]);
+  const { out } = await bench.soon(bench.orbit.me.call(listParts, { root }));
+  assert.equal(out.totalCost?.amount, 4);
+  assert.equal(out.parts.filter(p => p.state === "failed").length, 1);
+  assert.equal(out.active, 0);
+});
+
+test("one owner stops a branch including waiting work, then stops the request; depth and fanout are bounded", { tags: ["agent.swarm", "agent.stop"] }, async t => {
+  const bench = await new Bench().open();
+  t.after(() => bench.device.close());
+  const started: PartWork[] = [];
+  local(bench, part => {
+    started.push(part);
+    return new Promise(resolve => part.signal.addEventListener("abort", () => resolve({ text: "late" }), { once: true }));
+  });
+  bench.program.work = () => new Promise(() => {});
+  const root = (await bench.send()).ask.request;
+  const crew = bench.program.runs[0]!.crew!;
+  const first = await bench.soon(crew.start(assignment("one"), "one"));
+  await bench.soon(crew.start(assignment("two"), "two"));
+  await bench.soon(started[0]!.start(assignment("child"), "child"));
+  for (let i = 3; i < 12; i++) await bench.soon(crew.start(assignment("next"), "slot-" + i));
+  await assert.rejects(bench.soon(crew.start(assignment("overflow"), "overflow")), refused("parts-limit"));
+  assert.equal(started.length, 2);
+  const other = bench.orbit.as({ person: "lin" }, "automatic");
+  await assert.rejects(bench.soon(other.call(startPart, { root, parent: root, ...assignment("denied") })), Refusal);
+  await bench.soon(bench.orbit.me.call(stopPart, { part: first.part }, { press: bench.orbit.press() }));
+  assert.equal(started[0]!.signal.aborted, true);
+  assert.equal(started.some(p => p.prompt === "child"), false);
+  await bench.soon(bench.port().stop(root));
+  assert.ok(started.every(p => p.signal.aborted));
+  assert.equal((await bench.soon(bench.orbit.me.call(listParts, { root }))).out.active, 0);
+  assert.equal(bench.replies().length, 0);
+});

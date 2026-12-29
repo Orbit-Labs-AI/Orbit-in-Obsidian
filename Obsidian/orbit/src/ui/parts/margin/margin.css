@@ -10,10 +10,6 @@
 
   .orbit-margin[data-as="marks"] { inline-size: var(--orbit-target); max-inline-size: 28px; }
 
-  .orbit-margin-card,
-  .orbit-margin-seat,
-  .orbit-margin-foot { position: absolute; inset-inline: 0; }
-
   .orbit-margin-head {
     position: sticky;
     inset-block-start: 0;
@@ -28,7 +24,7 @@
     z-index: 2;
     padding: 12px;
     background: var(--orbit-ground);
-    box-shadow: 0 0 0 1px var(--orbit-line), var(--shadow-s);
+    box-shadow: inset 1px 0 var(--orbit-here);
     user-select: text;
     outline: none;
   }
@@ -52,11 +48,6 @@
     white-space: normal;
     cursor: pointer;
   }
-
-  .orbit-margin-brief:hover { background: var(--orbit-near); color: var(--orbit-ink); }
-  .orbit-margin-brief:focus-visible,
-  .orbit-margin-mark:focus-visible,
-  .orbit-margin-grip:focus-visible { outline: 2px solid var(--orbit-focus); outline-offset: -2px; }
 
   .orbit-margin-by { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
   .orbit-margin-name { overflow: hidden; color: var(--orbit-ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
@@ -98,8 +89,6 @@
   }
 
   .orbit-margin-mark:hover .orbit-margin-pill { background: var(--orbit-line); color: var(--orbit-ink); }
-  .orbit-margin-mark[data-tone="warn"] .orbit-margin-pill { color: var(--orbit-warn); }
-
   .orbit-margin-grip {
     position: absolute;
     inset-block: 0;

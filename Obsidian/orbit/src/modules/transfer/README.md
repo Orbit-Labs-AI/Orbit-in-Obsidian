@@ -2,22 +2,19 @@
 
 English | [简体中文](README.zh-CN.md)
 
-If the old plugins are enabled, Orbit stays asleep. Use the status line to see what will change. This build offers a preview only: it cannot yet verify the record importer and sync carrier. Keep using the old plugins. The old switches are in “Settings → Community plugins”. If you turned Orbit off, turn it on there and choose “Switch back to legacy plugins”. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
+If an installed legacy Orbit plugin is enabled or live, Orbit stays asleep. On a computer, use the status line to see what will change; where Obsidian hides the status bar (phones), a lasting toast offers “Review” to open the switch dialog. This build offers a preview only: it cannot yet verify the record importer and sync carrier, so keep using the old plugins. Old plugins stay installed and off in Settings → Community plugins after a switch; turning one back on pauses Orbit automatically, and uninstalling the old plugin folders ends the legacy line. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
 
 ## On this device
 
-- At startup, `src/main.ts` checks the vault’s `community-plugins.json` and the live plugins before it starts a kernel, a view, a command or a writer. A returning old plugin or incoming legacy list stops the running package. Reload to apply the list. Orbit never enables or disables another plugin in a running window.
-- Once the checks in [the switch](engine.ts) pass, one press saves the current selection in this profile’s local database, replaces the whole list and reloads Obsidian. Desktop only. The first awake start reads old settings and drafts, without claiming modules use them. It adds translated shortcuts without changing old entries. An unconfirmed sync service leaves a warning and a way back.
-- “Switch back” restores the old selection, preserving changes to unrelated plugins. Without a saved selection it uses installed legacy plugins in Obsidian’s order. It removes only unchanged shortcut additions and reloads. No old plugin settings or Git timers are changed. Keep the old plugins installed.
-- Keep active plugin lists local. Check both active and installed community plugins in Obsidian Sync, team settings and Git.
-
-## Older builds
-
-If a dev.23 list arrives without Orbit, only the old plugins will start next time. New records stay on disk but older builds cannot show them.
+- At startup, `src/main.ts` checks `community-plugins.json` and live plugins for installed legacy Orbit IDs before starting a kernel, view, command or writer. Obsidian Git and deleted legacy folders whose names remain in the list never put Orbit to sleep. An old Orbit Sync switched off counts as at rest.
+- A returning installed old plugin waits for the runtime and its registrations to close before loading. If an old plugin list arrives while Orbit is awake (ignoring transient unreadable-file windows such as `git checkout`), Orbit stops at once; because the old plugins are not loaded yet, neither version runs until reload, and a lasting toast offers “Reload Obsidian”.
+- Opening the dialog loads the `TransferSupport` checks from [ready.ts](ready.ts). The dialog shows which plugins and sync services are active, which plugins will be disabled (including Obsidian Git if enabled), and how to turn them back on. Notes, settings and hotkeys stay in place. The dialog refreshes every second while open.
+- Once the checks in [the switch](engine.ts) pass, one press keeps a local safety copy of `community-plugins.json` in device version history, atomically replaces the list on desktop and reloads Obsidian. The first awake start reads old sources once, translates shortcuts only for commands registered in this build, names unavailable commands in Details and defers them until a later build registers them. An unconfirmed sync service shows a status line and a toast with “Review” that opens the dialog.
+- Keep active plugin lists local. Check both active and installed community plugins in Obsidian Sync, team settings and Git. Enabling Orbit on a maintainer’s device while old Orbit Sync runs publishes Orbit asleep to the team within seconds; plan the rollout accordingly. If a legacy list arrives without Orbit, only the old plugins start next time. New records stay on disk but older builds cannot show them.
 
 ## Operations and tests
 
-When awake, `transfer.inspect` lists installed old plugins and reports whether sync is confirmed running. `transfer.open` opens the dialog. Only a person can invoke `transfer.handback`. There is no automatic recovery operation or shared transition record.
+When awake, `transfer.inspect` lists installed old plugins and reports whether sync is confirmed running, and `transfer.open` opens the dialog. There is no switch-back operation, automatic recovery operation or shared transition record.
 
 The transfer contract lets an agent stop an import without removing records already imported (`transfer.stop`) and mark a remark as settled on this device (`transfer.update-remark`). Neither operation changes the old files.
 

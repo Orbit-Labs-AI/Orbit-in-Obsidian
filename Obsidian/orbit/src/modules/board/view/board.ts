@@ -11,8 +11,9 @@ import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
 import { localDay } from "../../../shared/day.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
-import { BoardCache, sameDeleted } from "../cache.ts"
-import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
+import { BoardCache, sameDeleted, sameRefs } from "../cache.ts"
+import { ACCOUNT_CHANGED, assertAuthorStays } from "../many.ts"
+import { boardRows, lazyTally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { builtins } from "../views.ts"
 import { Opened, type Back } from "./opened.ts"
@@ -192,7 +193,13 @@ export class Board {
       life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code }).dispose)
     }
     if (typeof stay.on === "function") {
-      stay.on(identityChanged, () => { this.#identityTick.value += 1 })
+      stay.on(identityChanged, () => {
+        this.#identityTick.value += 1
+        if (this.chosen.peek().size > 0) this.chosen.value = new Set()
+      })
+    }
+    if (shared) {
+      life.own(shared.onRefresh(() => { this.refreshNow() }))
     }
 
     const day = () => { this.today.value = localDay(clock.now()) }
@@ -202,22 +209,29 @@ export class Board {
 
     const ties = shared ? shared.ties : new TieSources(stay), changed = state(0)
     life.own(shared ? shared.onTies(() => show(changed, changed.peek() + 1)) : ties.watch(stay, () => show(changed, changed.peek() + 1)))
-    let before: Tasks | undefined
+    let before: Tasks | undefined, beforeKey = "", beforeProjects: readonly Project[] | null = null, beforeDeleted: ReadonlyMap<string, DeletedPlace> | undefined
     this.tasks = derived(() => {
-      this.#rights.value
-      changed.value
+      const rights = this.#rights.value
+      const tiesTick = changed.value
       const rawProjects = this.#projects.value
       const rows = this.rows.value
       if (!rows) return null
-      const asking = { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted: this.deleted.value.places }
+      const deleted = this.deleted.value.places
+      const asking = { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted }
       if (shared && rawProjects) return before = shared.tasks(rows, rawProjects, asking, before)
-      return before = new Tasks(rows, asking, before)
+      const key = `${asking.workspace}|${asking.me}|${asking.device}|${asking.today}|${rights}|${tiesTick}`
+      const reuse = before && beforeKey === key && sameRefs(beforeProjects, rawProjects) && sameDeleted(beforeDeleted, deleted)
+      beforeKey = key
+      beforeProjects = rawProjects
+      beforeDeleted = deleted
+      return before = reuse ? before!.next(rows, asking) : new Tasks(rows, asking, before)
     })
     let named: readonly Project[] = []
     this.projects = derived(() => {
       const currentTasks = this.tasks.value, raw = this.#projects.value
       if (shared && currentTasks && raw) return named = shared.projects(currentTasks, raw, host.language.value)
-      const used = new Set(currentTasks?.items.map(item => item.project)), now = (raw ?? []).filter(one => !one.archived || used.has(one.key)).sort((a, b) => a.name.localeCompare(b.name, host.language.value))
+      const used = (raw ?? []).some(one => one.archived) ? new Set(currentTasks?.items.map(item => item.project)) : undefined
+      const now = (raw ?? []).filter(one => !one.archived || used?.has(one.key)).sort((a, b) => a.name.localeCompare(b.name, host.language.value))
       return now.length === named.length && now.every((one, at) => one === named[at]) ? named : named = now
     })
     this.known = derived(() => {
@@ -225,14 +239,31 @@ export class Board {
       if (!currentTasks) return []
       return shared ? shared.known(currentTasks, stay.me, stay.workspace.kind) : knownIn(currentTasks.items, stay.me, stay.workspace.kind)
     })
-    this.#sharedNames = derived(() => [...sharedNames(this.known.value)].sort().join("\n"))
+    this.#sharedNames = derived(() => {
+      const currentTasks = this.tasks.value
+      if (!currentTasks) return ""
+      const agents: Assignee[] = []
+      for (const item of currentTasks.items) {
+        if (!item.row.assignees.some(one => one.to === "agent")) continue
+        for (const one of item.assignees) if (one.to === "agent") agents.push(one)
+      }
+      return [...sharedNames(agents)].sort().join("\n")
+    })
     this.source = derived(() => {
-      const language = host.language.value, currentTasks = this.tasks.value, projects = this.projects.value, known = this.known.value, code = this.code.value
+      const language = host.language.value, currentTasks = this.tasks.value, projects = this.projects.value, code = this.code.value
       void this.#identity.value
       void this.#identityTick.value
-      const naming = { say: (name: Name) => name[language], person: (one: Assignee) => this.person(one), personOf: (id: string) => this.personOf(id), fileOf: (key: string) => this.fileName(key), items: currentTasks?.items ?? [], projects, known }
+      const naming = {
+        say: (name: Name) => name[language],
+        person: (one: Assignee) => this.person(one),
+        personOf: (id: string) => this.personOf(id),
+        fileOf: (key: string) => this.fileName(key),
+        items: currentTasks?.items ?? [],
+        projects,
+        known: () => this.known.value,
+      }
       const ask = { me: stay.me, today: this.today.value, workspace: stay.workspace.kind }
-      return shared && currentTasks ? shared.source(currentTasks, projects, known, language, ask, code, naming) : sourceOf(naming, ask)
+      return shared && currentTasks ? shared.source(currentTasks, projects, language, ask, code, naming) : sourceOf(naming, ask)
     })
     this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value))
     let fields: readonly BoardField[] = []
@@ -245,14 +276,11 @@ export class Board {
     })
     this.counts = derived(() => {
       const currentTasks = this.tasks.value, base = ["status", "when", "project", "priority", "assignees", "tags"], group = this.asked.value.group
-      const chipSpecs = Object.fromEntries([
-        ...this.chips().map(([id, chip]) => [id, chip.filters] as const),
-        ...this.alone ? [] : [["related", { concerns: [{ ref: "me" as const }] }] as const],
-      ])
+      const chipSpecs = Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters] as const))
       const view = askedOf(this.view.value, guests.value)
       const ask = { chips: chipSpecs, fields: group && !base.includes(group) ? [...base, group] : base }
-      if (!currentTasks) return tally([], this.source.value, view, ask)
-      return shared ? shared.counts(currentTasks, this.source.value, view, ask) : tally(currentTasks.items, this.source.value, view, ask)
+      if (!currentTasks) return lazyTally([], this.source.value, view, ask)
+      return shared ? shared.counts(currentTasks, this.source.value, view, ask) : lazyTally(currentTasks.items, this.source.value, view, ask)
     })
 
     stay.on(showing, ({ item, open }) => {
@@ -263,6 +291,14 @@ export class Board {
   }
 
   place(_layout?: string) { return `${this.opened.visit ? "visit:" : ""}board/${this.stay.me}/${this.opened.start.value}` }
+  actor(): string {
+    return this.stay.by?.person ?? this.stay.me
+  }
+  refreshNow() {
+    this.#now = new WeakMap()
+    this.loadFailed.value = null
+    this.#watch()
+  }
   retry() {
     this.loadFailed.value = null
     this.#watch()
@@ -278,7 +314,12 @@ export class Board {
     return this.stay.call(openInboxOp, {})
   }
   get alone() { return this.stay.workspace.kind === "solo" }
-  get people() { return !this.alone || this.known.value.length > 0 }
+  get people() {
+    if (!this.alone) return true
+    const current = this.tasks.value
+    if (!current) return false
+    return current.items.some(item => item.row.assignees.some(one => one.to === "agent") && item.assignees.some(one => one.to === "agent"))
+  }
   chips() { return Object.entries(CHIPS).filter(([, chip]) => !(this.alone && chip.for)) }
   author(input: AuthorInput) {
     void this.#identityTick.value
@@ -352,7 +393,7 @@ export class Board {
   }
   clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined }) }
   clearFilters() { this.set({ filters: undefined }) }
-  resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  resetDisplay() { this.set({ density: undefined, group: undefined, swimlane: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
   now(item: Item): ItemNow | null {
@@ -386,9 +427,9 @@ export class Board {
     return { at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(key)}"]`) ?? el, ground, life, event }
   }
 
-  open(item: Pick<Item, "key">, at?: string) {
+  open(item: Pick<Item, "key">, besideOrAt?: boolean | string) {
     const keys = this.trash.peek() ? this.inTrash.peek()?.tasks.map(one => one.key) ?? [] : this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
-    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key), ...(at && { at }) })
+    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key), ...(typeof besideOrAt === "boolean" ? { beside: besideOrAt } : besideOrAt ? { at: besideOrAt } : {}) })
   }
   /** Why the board cannot write right now, or null when writes are allowed. */
   readOnlyReason(): Words | null {
@@ -422,18 +463,20 @@ export class Board {
   }
 
   restore({ key, title, revision, along, stays }: InTrash, event: Event): Promise<Came> {
+    const startedAs = this.actor()
     const back = act(restoreTask, { tasks: [key, ...along.map(one => one.key)] }, [revision, ...along.map(one => one.revision)]), n = along.length, keys = [key, ...along.map(one => one.key)]
     if (keys.some(one => this.#moving.has(one)) || this.stay.fate(taskRecords, key) !== "deleted") return Promise.resolve("refused")
     const left = stays.length ? pair(stayedInTrash(stays).names) : null
     const said = left ? () => n ? fill(words.restoredWithLeft, { title, n, left }) : fill(words.restoredLeft, { title, left }) : () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title })
-    return this.#during(keys, this.#send({ key, title }, back, event, said).then(came => {
+    return this.#during(keys, this.#send({ key, title }, back, event, said, undefined, undefined, startedAs).then(came => {
       if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
       return came
     }))
   }
   /** A change that a layout of another module asks for. */
   async does({ key, title }: { readonly key: string; readonly title: string }, what: Act, says: Name, event: unknown): Promise<boolean> {
-    const came = await this.#during([key], this.#send({ key: key as TaskKey, title }, what, event as Event | undefined, () => pair(says)))
+    const startedAs = this.actor()
+    const came = await this.#during([key], this.#send({ key: key as TaskKey, title }, what, event as Event | undefined, () => pair(says), undefined, undefined, startedAs))
     if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
     return came === "done"
   }
@@ -442,14 +485,18 @@ export class Board {
     try { return await run } finally { for (const key of keys) if (this.#moving.get(key) === run) this.#moving.delete(key) }
   }
   async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds, after, detail }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean; readonly after?: () => void; readonly detail?: Words | undefined } = {}): Promise<Came> {
-    const tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
+    const startedAs = this.actor(), tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
     const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
     return this.#during([item.key], (async (): Promise<Came> => {
       await before
+      if (!this.alone && this.actor() !== startedAs) {
+        toast(ground, { ...about, text: pair(ACCOUNT_CHANGED) })
+        return "refused"
+      }
       for (;;) {
         const row = this.stay.get(taskRecords, item.key)
         if (!row) { toast(ground, { ...about, text: this.stay.fate(taskRecords, item.key) === "deleted" ? fill(words.gone, { title: item.title }) : words.hidden }); return "refused" }
-        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after, detail)
+        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after, detail, startedAs)
         if (came !== "changed") return came
         const next = this.stay.get(taskRecords, item.key)
         if (next && holds?.(next) && next.$.revision !== row.$.revision) continue
@@ -465,9 +512,10 @@ export class Board {
     const detail: Words | undefined = names.length ? [names.join("、"), names.join(", ")] : undefined
     return this.act({ ...item, title }, () => step.act({ words: said, along }), event, () => fill(words.came, { title, says: pair(cameOf(step)) }), { asks, detail })
   }
-  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words): Promise<Came> {
+  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, after?: () => void, detail?: Words, startedAs?: string): Promise<Came> {
     const { ground } = this.surface, { key } = item
     try {
+      if (startedAs !== undefined) assertAuthorStays(startedAs, this.actor(), this.stay.workspace.kind)
       const { act } = await this.#call(what, event)
       if (!act) return "done"
       this.did(key, said(this.stay.get(taskRecords, item.key)), { act, ...after && { after } }, detail)

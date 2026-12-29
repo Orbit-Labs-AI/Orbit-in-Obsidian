@@ -1,11 +1,12 @@
 import type { App } from "obsidian";
-import { keptVersions, type KeptVersions } from "../../contracts/guard.ts";
+import type { ErasableKeptVersions } from "../../contracts/erase.ts";
+import { keptVersions } from "../../contracts/guard.ts";
 import { Refusal, type Origin } from "../../kernel/index.ts";
 import { assertVaultPath, isProtectedVaultPath, physicalVaultCheck } from "./names.ts";
 import type { Local } from "./local.ts";
-import { keepVersion, listVersions, readVersion } from "./versions.ts";
+import { keepVersion, listVersions, purgeVersions, readVersion } from "./versions.ts";
 
-export interface Protection extends KeptVersions {
+export interface Protection extends ErasableKeptVersions {
   excluded(path: string, origin?: Origin): boolean;
   check(path: string, origin?: Origin): void;
   verify?(path: string): Promise<void>;
@@ -14,7 +15,7 @@ export interface Protection extends KeptVersions {
 const note = /\.(?:md|markdown)[. ]*$/i;
 const changed = () => new Refusal("changed", { en: "The file changed. Check it and try again.", zh: "文件已变化，请检查后重试。" });
 
-export function protection(app: App, storage: () => Local | undefined, now: () => number, outside: (path: string) => boolean): Protection {
+export function protection(app: App, storage: () => Local | undefined, now: () => number, outside: (path: string) => boolean, desktop?: boolean): Protection {
   const { vault } = app;
   const local = () => {
     const open = storage();
@@ -22,7 +23,7 @@ export function protection(app: App, storage: () => Local | undefined, now: () =
     return open;
   };
   const configDir = vault.configDir || ".obsidian";
-  const physical = physicalVaultCheck(vault.adapter, configDir);
+  const physical = physicalVaultCheck(vault.adapter, configDir, desktop);
   const excluded = (path: string, origin?: Origin) => {
     if (isProtectedVaultPath(path, configDir)) return true;
     if (origin?.is === "typed") return false;
@@ -41,6 +42,7 @@ export function protection(app: App, storage: () => Local | undefined, now: () =
     verify: path => physical(assertVaultPath(path, { configDir })),
     keep: (path, bytes, reason) => keepVersion(local(), path, bytes, reason, now()),
     list: offset => listVersions(local(), now(), offset),
+    purge: ({ paths }) => purgeVersions(local(), paths),
     async show(id, offset) {
       const { info, bytes: part } = await readVersion(local(), id, now(), offset);
       let raw = "";

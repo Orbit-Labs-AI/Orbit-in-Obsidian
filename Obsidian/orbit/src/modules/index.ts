@@ -5,6 +5,7 @@ import { alphainoModule } from "../contracts/alphaino.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
+import { citeModule } from "../contracts/cite.ts";
 import { commentModule, comments, threads } from "../contracts/comment.ts";
 import { componentModule } from "../contracts/component.ts";
 import { config } from "../contracts/config.ts";
@@ -16,8 +17,10 @@ import { diagramModule } from "../contracts/diagram.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
+import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
 import { forgeModule } from "../contracts/forge.ts";
+import { gitModule } from "../contracts/git.ts";
 import { genuiModule } from "../contracts/genui.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
@@ -27,21 +30,27 @@ import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
 import { lifecycleModule } from "../contracts/lifecycle.ts";
+import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
+import { entries, memoryModule } from "../contracts/memory.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
+import { searchModule } from "../contracts/search.ts";
 import { storeModule } from "../contracts/store.ts";
 import { syncModule } from "../contracts/sync.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
+import { toolModule } from "../contracts/tool.ts";
+import { templateModule } from "../contracts/template.ts";
 import { transferModule } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeEntry } from "./memory/team.ts";
 import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
@@ -56,6 +65,7 @@ export const modules: readonly Module[] = [
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },
+  { of: citeModule, load: () => import("./cite/index.ts") },
   { of: guarded(commentModule, recordRule(comments, "owner", [threads]), recordRule(threads, "owner", [comments])), load: () => import("./comment/wire.ts") },
   { of: componentModule, load: () => import("./component/index.ts") },
   { of: config, load: () => import("./config/main.ts") },
@@ -67,8 +77,10 @@ export const modules: readonly Module[] = [
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
+  { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
   { of: forgeModule, load: () => import("./forge/index.ts") },
+  { of: gitModule, load: () => import("./git/index.ts") },
   { of: genuiModule, load: () => import("./genui/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
@@ -79,19 +91,34 @@ export const modules: readonly Module[] = [
   { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
+  { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
+  { of: guarded(memoryModule, recordRule(entries, mayChangeEntry)), load: () => import("./memory/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
+  { of: searchModule, load: () => import("./search/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
+  { of: toolModule, load: () => import("./tool/index.ts") },
+  { of: templateModule, load: () => import("./template/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
   { of: uiModule, load: () => import("./ui/index.ts") },
 ];
 
 export type { ExportModule } from "./export/module.ts";
+export function declaredCommands(): readonly string[] {
+  const ids = new Set<string>();
+  for (const { of } of modules) {
+    for (const gift of of.gives ?? []) {
+      if ("kind" in gift && gift.kind === "command") ids.add("orbit:" + gift.id);
+    }
+  }
+  return [...ids];
+}
 export const loadTransfer = () => import("./transfer/dialog.ts");
+export const loadTransferReady = () => import("./transfer/ready.ts");
 export { inspectOrbitStore } from "./store/status.ts";

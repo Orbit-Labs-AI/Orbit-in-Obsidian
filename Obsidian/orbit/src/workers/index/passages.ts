@@ -44,6 +44,8 @@ export type PassagePage =
     readonly state: "partial" | "complete";
     readonly checked: number;
     readonly matched: number;
+    /** The average score of all that matched: only against it one can say what is near. */
+    readonly mean: number;
     readonly hits: readonly PassageHit[];
   };
 
@@ -128,20 +130,22 @@ function* scan({ candidates, current, include, direction, limit, batchSize }: Sc
   const top: Match[] = [];
   const iterator = candidates.values();
   let checked = 0;
-  let matched = 0;
+  let matched = 0, sum = 0;
   while (current()) {
     const end = Math.min(checked + batchSize, candidates.size);
     for (; checked < end; checked++) {
       const row = iterator.next().value!;
       if (include && !include(row.source.sourceId, row.passageId)) continue;
+      const score = direction.cosine(row.direction!);
       matched++;
-      offer(top, { row, score: direction.cosine(row.direction!) }, limit);
+      sum += score;
+      offer(top, { row, score }, limit);
     }
     const hits = top.map(({ row, score }) => ({
       ...row.source, passageId: row.passageId, address: row.address, score,
     }));
     const done = checked === candidates.size;
-    yield { state: done ? "complete" : "partial", checked, matched, hits };
+    yield { state: done ? "complete" : "partial", checked, matched, mean: matched && sum / matched, hits };
     if (done) return;
   }
   yield { state: "stale" };

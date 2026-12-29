@@ -9,7 +9,7 @@ import { World } from "../../../kit/world/world.ts";
 import { VaultDevice } from "../../document/harness.ts";
 import { conflictRule, receiptKey, records } from "../../../../src/modules/sync/conflict/records.ts";
 import {
-  conflictCollections, conflictReceipts, conflicts, keepConflictReceipt, listConflicts, oldConflictWriter, recordConflict,
+  conflictAuthority, conflictCollections, conflictReceipts, conflicts, keepConflictReceipt, listConflicts, oldConflictWriter, recordConflict,
   type ConflictChoice, type ConflictIssue, type ConflictLedger,
 } from "../../../../src/contracts/conflict.ts";
 
@@ -37,7 +37,7 @@ const choice = { take: "first", selected: "A" } as const;
 const intent = (selected: ConflictChoice) => ({ review: "exact", before: "A", after: selected.selected, choice: selected });
 const of = contract({
   id: "sync", name: { en: "Sync", zh: "同步" }, needs: [accessModule, guardModule],
-  collections: conflictCollections, gives: [conflictRule],
+  collections: conflictCollections, gives: [conflictAuthority],
   operations: { listConflicts, recordConflict, keepConflictReceipt, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo },
 });
 const revocation = contract({ id: "visibility", name: { en: "Visibility", zh: "可见性" }, guards: true });
@@ -54,7 +54,7 @@ async function open(t: TestContext, world = new World(), person = "ada", team = 
     { of, load: async () => ({ default: implement(of, context => {
       const part = records(context, { async local() { reads++; return local; } });
       ledger = part.ledger;
-      return { operations: part.operations };
+      return { operations: part.operations, gives: { "sync.conflicts": conflictRule } };
     }) }) },
   ];
   const device = new VaultDevice(world, modules, person);

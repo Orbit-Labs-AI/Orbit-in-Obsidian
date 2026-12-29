@@ -14,7 +14,6 @@ export const UNPACKED_BYTES = 200_000_000;
 
 const STOP = { en: "Reading stopped.", zh: "读取已停止。" };
 const TEXT_ENDINGS = ["txt", "csv", "tsv", "json", "yaml", "yml", "log", "xml", "html", "htm"] as const;
-const PICTURES = /^(png|jpe?g|gif|webp|bmp|svg|avif|tiff?|ico|heic)$/i;
 
 type ReaderKind = "pdf" | "word" | "canvas" | "text" | "picture";
 export type ListInput = Of<typeof listExcerpts.input>;
@@ -331,60 +330,59 @@ export class SearchFiles {
     return next;
   }
 
-  async #extract(path: string, bytes: Uint8Array, signal: AbortSignal) {
+  #check(path: string, signal: AbortSignal) {
+    if (this.#home.signal.aborted || signal.aborted) throw new Refusal("stopped", STOP);
+    if (this.#home.closed(path)) throw new Refusal("closed", listExcerpts.refuses.closed);
+  }
+
+  async #read(path: string, signal: AbortSignal, expected?: NamedFile): Promise<KeptWords> {
+    this.#check(path, signal);
+    const info = this.#home.vaultFiles.get(path);
+    if (!info || info.folder || (expected && (info.changed !== expected.changed || info.bytes !== expected.bytes))) {
+      throw new Refusal("no-file", listExcerpts.refuses["no-file"]);
+    }
+    if (info.bytes > this.#limit) throw new Refusal("too-large", listExcerpts.refuses["too-large"]);
     const reader = await this.#readerFor(path);
     if (!reader) throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]);
-    return this.#serial(async () => {
-      const pieces: FilePart[] = [];
+    this.#check(path, signal);
+    let bytes: Uint8Array;
+    try { bytes = await this.#home.vaultFiles.bytes(path); }
+    catch { throw new Refusal("no-file", listExcerpts.refuses["no-file"]); }
+    this.#check(path, signal);
+    if (bytes.byteLength > this.#limit) throw new Refusal("too-large", listExcerpts.refuses["too-large"]);
+    const key = digestOf(bytes);
+    const cached = this.#memory.get(key) ?? await this.#home.store?.get(key);
+    this.#check(path, signal);
+    if (cached) {
+      this.#memory.set(key, cached);
+      return cached;
+    }
+    const pieces: FilePart[] = [];
+    try {
       for await (const piece of reader.read({ path, bytes }, signal)) {
-        if (signal.aborted) throw new Refusal("stopped", STOP);
+        this.#check(path, signal);
         pieces.push({ at: piece.at, page: piece.page, text: piece.text });
       }
-      return pieces;
-    }, signal);
-  }
-
-  async #kept(key: string, path: string) {
-    if (this.#home.closed(path)) return undefined;
-    const memory = this.#memory.get(key);
-    if (memory) return memory;
-    const stored = await this.#home.store?.get(key);
-    if (stored) this.#memory.set(key, stored);
-    return stored;
-  }
-
-  async #keep(key: string, words: KeptWords, path: string) {
-    if (this.#home.closed(path)) return;
-    this.#memory.set(key, words);
-    await this.#home.store?.put(key, words);
+    } catch (error) { throw asRefusal(error); }
+    this.#check(path, signal);
+    const joined = joinWords(pieces);
+    if (!joined.text.trim()) throw new Refusal("no-text", listExcerpts.refuses["no-text"]);
+    const kept = { text: joined.text, parts: pieces };
+    this.#memory.set(key, kept);
+    await this.#home.store?.put(key, kept);
+    return kept;
   }
 
   async words(file: NamedFile, signal: AbortSignal): Promise<WordsRead> {
-    if (this.#home.closed(file.path)) return { text: null, why: "closed" };
-    if (file.bytes > this.#limit) return { text: null, why: "too-large" };
-    if (!(await this.#readerFor(file.path))) return { text: null, why: "names-only" };
-    const info = this.#home.vaultFiles.get(file.path);
-    if (!info || info.folder || info.changed !== file.changed || info.bytes !== file.bytes) return { text: null, why: "unread" };
-    let bytes: Uint8Array;
-    try { bytes = await this.#home.vaultFiles.bytes(file.path); }
-    catch { return { text: null, why: "unread" }; }
-    if (this.#home.closed(file.path)) return { text: null, why: "closed" };
-    const key = digestOf(bytes);
-    let kept = await this.#kept(key, file.path);
-    if (!kept) {
-      let pieces: readonly FilePart[];
-      try { pieces = await this.#extract(file.path, bytes, signal); }
-      catch (error) {
-        if (error instanceof Refusal && error.code === "stopped") throw error;
-        return { text: null, why: leftWhy(error) };
-      }
-      const joined = joinWords(pieces);
-      if (!joined.text.trim()) return { text: null, why: "no-text" };
-      kept = { text: joined.text, parts: pieces };
-      await this.#keep(key, kept, file.path);
+    try {
+      const kept = await this.#serial(() => this.#read(file.path, signal, file), signal);
+      this.#check(file.path, signal);
+      const joined = joinWords(kept.parts);
+      return { text: joined.text, parts: joined.marks };
+    } catch (error) {
+      if (error instanceof Refusal && error.code === "stopped") throw error;
+      return { text: null, why: leftWhy(error) };
     }
-    const joined = joinWords(kept.parts);
-    return { text: joined.text, parts: joined.marks };
   }
 
   async listExcerpts(input: ListInput, signal: AbortSignal, resolve?: (key: string) => string | undefined): Promise<ListOutput> {
@@ -394,26 +392,8 @@ export class SearchFiles {
       if (!found) throw new Refusal("no-file", listExcerpts.refuses["no-file"]);
       path = found;
     }
-    if (this.#home.closed(path)) throw new Refusal("closed", listExcerpts.refuses.closed);
-    const info = this.#home.vaultFiles.get(path);
-    if (!info || info.folder) throw new Refusal("no-file", listExcerpts.refuses["no-file"]);
-    if (info.bytes > this.#limit) throw new Refusal("too-large", listExcerpts.refuses["too-large"]);
-    if (!(await this.#readerFor(path))) throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]);
-    let bytes: Uint8Array;
-    try { bytes = await this.#home.vaultFiles.bytes(path); }
-    catch { throw new Refusal("no-file", listExcerpts.refuses["no-file"]); }
-    if (this.#home.closed(path)) throw new Refusal("closed", listExcerpts.refuses.closed);
-    const key = digestOf(bytes);
-    let kept = await this.#kept(key, path);
-    if (!kept) {
-      let pieces: readonly FilePart[];
-      try { pieces = await this.#extract(path, bytes, signal); }
-      catch (error) { throw asRefusal(error); }
-      const joined = joinWords(pieces);
-      if (!joined.text.trim()) throw new Refusal("no-text", listExcerpts.refuses["no-text"]);
-      kept = { text: joined.text, parts: pieces };
-      await this.#keep(key, kept, path);
-    }
+    const kept = await this.#serial(() => this.#read(path, signal), signal);
+    this.#check(path, signal);
     return this.#pagesOf(path, kept, input);
   }
 

@@ -14,6 +14,7 @@ import type { ToIndex } from "../../../src/shared/search/types.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { noVectors } from "../../kit/vectors.ts";
 
 function setup(mobile = false, scope = true) {
   const world = new World(), clock = new Device(world, []).clock, life = new AbortController();
@@ -34,7 +35,7 @@ function setup(mobile = false, scope = true) {
   let crash!: () => void;
   pool.register("index", worker => {
     crash = () => worker.fail("crash");
-    const post = createIndex({
+    const post = createIndex({ store: noVectors(),
       readQuestion, now: clock.now, send: worker.post, later: (ms, run) => world.later(ms, run),
       nameFit: () => null, scoreOf: () => 0,
       sheetOf: (path, text) => ({ path, text, title: path.split("/").pop()!, aliases: [], links: [], tags: [], properties: {},
@@ -46,7 +47,7 @@ function setup(mobile = false, scope = true) {
   const excluded = new Set<string>();
   let tell: (() => void) | undefined;
   const progress: string[] = [];
-  const keep = new SearchKeep({ vaultFiles: vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now,
+  const keep = new SearchKeep({ vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now,
     moved(notes) { if (notes.read < notes.all) progress.push(keep.status().state); } });
   keep.guard({ privacy: path => path === "Unknown.md" ? "unknown" : pathPrivacy(path, { folder: "Personal", ignored: false }) });
   if (scope) keep.scope({
@@ -92,7 +93,7 @@ test("on a computer the first thirty seconds read nothing; only allowed notes go
   assert.equal(v.peak(), 1);
   assert.doesNotMatch(JSON.stringify(v.sent), /Fotos|fotos|\\.trash|\.d\.md|Ignored/);
   const status = v.keep.status();
-  searchStatus.output.check(status, "status");
+  searchStatus.output.check({ ...status, meaning: null }, "status");
   assert.deepEqual(status.notes, { read: 2, all: 2 });
   assert.equal(status.characters, 6);
   assert.equal(status.room, 40_000_000);

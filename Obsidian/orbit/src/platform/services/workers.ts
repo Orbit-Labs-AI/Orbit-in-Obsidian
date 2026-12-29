@@ -18,10 +18,11 @@ export interface WorkersController {
 export function createWorkersController(options: {
   readonly create?: (id: string) => RawWorker;
   readonly maxActive?: number;
+  readonly desktop?: boolean;
   readonly signal: AbortSignal;
 }): WorkersController {
   const create = options.create ?? startWorker;
-  const maxActive = Math.max(1, options.maxActive ?? 4);
+  const maxActive = Math.max(1, options.maxActive ?? (options.desktop === false ? 2 : 4));
   const active = new Set<() => void>();
 
   const service: Workers = {
@@ -119,7 +120,7 @@ export function createWorkersController(options: {
             throw new Refusal("stopped", { en: "The worker is no longer running.", zh: "后台工作线程已停止。" });
           }
           try { worker.postMessage(message, move ? [...move] as Transferable[] : []); }
-          catch { throw new Refusal("invalid", { en: "This message cannot be sent to a background worker.", zh: "此消息无法发送给后台工作线程。" }); }
+          catch { throw new Refusal("invalid", { en: "This message cannot be sent to a background worker.", zh: "这条消息无法发送给后台工作线程。" }); }
         },
         messages,
       };
@@ -143,7 +144,7 @@ export function createObsidianWorkers(options: { readonly desktop: boolean; read
     return undefined;
   }
   return createWorkersController({
-    maxActive: options.desktop ? 4 : 2,
+    desktop: options.desktop,
     signal: options.signal,
   });
 }

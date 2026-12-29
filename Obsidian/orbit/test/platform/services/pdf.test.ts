@@ -36,6 +36,11 @@ async function read(pdf: ReturnType<typeof createPdf>, spec: unknown) {
   return out;
 }
 
+test("a host without a PDF reader does not report the file as damaged", { tags: ["search.files"] }, async () => {
+  const pdf = createPdf(async () => undefined);
+  await assert.rejects(read(pdf, { pages: ["quay"] }), (error: unknown) => error instanceof Refusal && error.code === "no-reader");
+});
+
 test("a locked, a damaged, a scanned and a 300-page PDF each say what they are", { tags: ["search.files"] }, async () => {
   const pdf = createPdf(async () => library());
   await assert.rejects(read(pdf, { locked: true }), (error: unknown) => error instanceof Refusal && error.code === "locked");

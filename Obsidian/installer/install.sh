@@ -2,9 +2,15 @@
 set -euo pipefail
 umask 022
 
-EDITIONS="team personal orbit"
-EDITION_DEFAULT="team"
+EDITIONS="orbit team personal"
+EDITION_DEFAULT="orbit"
 PINNED_RELEASE=""
+edition_repo_orbit="Orbit-Labs-AI/Orbit-in-Obsidian"
+edition_name_orbit="Orbit in Obsidian"
+edition_tag_orbit="orbit-v"
+edition_plugins_orbit="orbit"
+edition_refuses_orbit="orbit-identity orbit-board orbit-decisions orbit-comments orbit-notify orbit-sync orbit-projects orbit-tweet-card orbit-split-explorer orbit-diagrams orbit-personal orbit-pdf"
+edition_other_orbit=""
 edition_repo_team="Orbit-Labs-AI/Orbit-in-Obsidian"
 edition_name_team="Orbit in Obsidian Team"
 edition_tag_team="orbit-collab-v"
@@ -20,12 +26,6 @@ edition_default_plugins_personal="orbit-personal orbit-board orbit-notify orbit-
 edition_refuses_personal="orbit-identity orbit-sync orbit-decisions orbit-comments"
 edition_refuses_enabled_personal="orbit"
 edition_other_personal="team"
-edition_repo_orbit="Orbit-Labs-AI/Orbit-in-Obsidian"
-edition_name_orbit="Orbit in Obsidian"
-edition_tag_orbit="orbit-v"
-edition_plugins_orbit="orbit"
-edition_refuses_orbit="orbit-identity orbit-board orbit-decisions orbit-comments orbit-notify orbit-sync orbit-projects orbit-tweet-card orbit-split-explorer orbit-diagrams orbit-personal orbit-pdf"
-edition_other_orbit=""
 
 build_files=(main.js manifest.json styles.css)
 CHECKSUMS="SHA256SUMS"
@@ -56,7 +56,15 @@ say() { printf '%s\n' "$*"; }
 warn() { printf 'Orbit installer: %s\n' "$*" >&2; }
 die() { warn "$1"; exit "${2:-1}"; }
 die_u() { die "$1 Nothing was changed." "${2:-1}"; }
-usage() { say "Usage: install.sh [--vault <folder>] [--version <ver>|latest] [--pre] [--edition team|personal|orbit] [--with-network] [--offline <folder>] [--dry-run] [--uninstall] [--yes] [--downgrade] [--team-vault]"; }
+orbit_info() {
+  say "Orbit in Obsidian is one plugin with PDF export. Team spaces require Git."
+  say "Use a new, empty test vault for development builds. The installer leaves Orbit/ and Orbit-Ob/ untouched."
+}
+usage() {
+  say "Usage: install.sh [--vault <folder>] [--version <ver>|latest] [--pre] [--edition orbit|team|personal] [--with-network] [--offline <folder>] [--dry-run] [--uninstall] [--yes] [--downgrade] [--team-vault]"
+  say "Default: $EDITION_DEFAULT. Use team or personal only for legacy releases."
+  if [[ "$EDITION_DEFAULT" == "orbit" ]]; then orbit_info; fi
+}
 
 on_exit() {
   trap '' INT TERM HUP
@@ -117,14 +125,14 @@ EXCLUSIVE="$(v_get edition_refuses "$OTHER_EDITION")"
 default_list="$(v_get edition_default_plugins "$edition")"
 personal_hint=""
 if [[ "$edition" == "personal" ]]; then personal_hint=" For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead."
-elif [[ "$edition" == "orbit" ]]; then personal_hint=" For a legacy single-archive release without per-plugin SHA256SUMS, unpack it manually or use a verified release with SHA256SUMS."
+elif [[ "$edition" == "orbit" ]]; then personal_hint=" Use the Orbit package with SHA256SUMS, not a legacy single-archive release."
 fi
 if [[ $with_network -eq 0 && -n "$default_list" ]]; then read -r -a plugin_ids <<< "$default_list"
 else read -r -a plugin_ids <<< "$(v_get edition_plugins "$edition")"
 fi
 
 if [[ "$pinned" == "$TAG_PREFIX"* ]]; then version="${pinned#"$TAG_PREFIX"}"; fi
-[[ "$version" == "latest" || "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "the version must look like 0.1.0 or 0.1.0-dev.18, or be latest."
+[[ "$version" == "latest" || "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "the version must look like 0.1.0 or 0.1.0-dev.24, or be latest."
 [[ "$API_BASE" == https://* && "$WEB_BASE" == https://* ]] || die "only HTTPS addresses are allowed."
 if [[ "$API_BASE" != "$API_DEFAULT" || "$WEB_BASE" != "$WEB_DEFAULT" ]]; then
   warn "using the release addresses $API_BASE and $WEB_BASE (ORBIT_INSTALL_API, ORBIT_INSTALL_WEB)."
@@ -456,7 +464,7 @@ team_vault_reason() {
 refuse_edition() {
   local id="$1" hint=""
   if [[ "$edition" == "orbit" ]]; then
-    die "this vault has legacy Orbit plugin $id enabled: this version is for a new vault and the old plugins keep working. Nothing was changed."
+    die "this vault has legacy Orbit plugin $id enabled: use a new vault or disable all legacy Orbit plugins in your test vault, quit Obsidian and retry. Nothing was changed."
   fi
   if [[ "$id" == "orbit" ]]; then
     die "this vault has $ORBIT_PRODUCT ($id) enabled. $PRODUCT is never installed alongside it. Nothing was changed. "\
@@ -698,6 +706,7 @@ apply_changes() {
 need curl
 need awk
 [[ "$json_engine" == "python3" ]] || need unzip
+if [[ "$edition" == "orbit" && $uninstall -eq 0 ]]; then orbit_info; fi
 choose_vault
 config_dir="$vault/.obsidian"
 plugins_dir="$config_dir/plugins"
@@ -709,14 +718,13 @@ fi
 check_paths
 if [[ -n "$team_reason" ]]; then
   if [[ $uninstall -ne 0 ]]; then
-    die_u "this is a team vault ($team_reason): Orbit Sync shares its plugins with the whole team, "\
-"so the installer removes nothing here; a maintainer changes the team's plugins for everyone."
+    die_u "this is a team vault ($team_reason): the installer removes nothing here. Ask a maintainer to manage the team's plugins."
   fi
   if [[ $team_vault -ne 1 ]]; then
-    die "this is a team vault ($team_reason): Orbit Sync brings the team's plugins and keeps every device on the team's build. "\
-"Nothing was changed. A maintainer who means to replace the team's builds here passes --team-vault."
+    die "this is a team vault ($team_reason): changing plugins here may affect other members. "\
+"Nothing was changed. A maintainer can pass --team-vault to proceed."
   fi
-  warn "team vault ($team_reason): installing because of --team-vault; Orbit Sync will share these builds and the plugin list with the team."
+  warn "team vault ($team_reason): installing because of --team-vault. Check the plugin versions on every device."
 fi
 
 if [[ $uninstall -eq 1 ]]; then
@@ -848,5 +856,5 @@ say "Every archive matches $CHECKSUMS. The checksums come from the same release 
 if [[ $dry_run -eq 1 ]]; then say "Dry run: every archive was verified; nothing was changed."; exit 0; fi
 
 apply_changes
-say "Installed ${#plan[@]} plugins of $PRODUCT; $enabled newly enabled. Settings already in the vault were kept."
-say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins. The $PRODUCT guide then opens and takes you through the first steps."
+say "Installed $PRODUCT. Plugins: ${#plan[@]} total, $enabled newly enabled. Existing settings were kept."
+say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins."

@@ -10,6 +10,9 @@ export const jobFailed = 0x70000001;
 const source = String.raw`using System;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.IO;
+using System.Diagnostics;
+using System.Security.Principal;
 
 class OrbitJob {
   [StructLayout(LayoutKind.Sequential)]
@@ -31,7 +34,41 @@ class OrbitJob {
   [DllImport("kernel32")] static extern int WaitForSingleObject(IntPtr handle, int timeout);
   [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr handle, out int code);
 
+  [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int kind, byte[] buffer, int size, out int needed);
+  static int Inspect(string operation) {
+    string value = Console.ReadLine();
+    if (operation == "--owner") {
+      byte[] boot = new byte[64]; int needed;
+      if (NtQuerySystemInformation(90, boot, boot.Length, out needed) != 0) return 1;
+      using (Process p = Process.GetProcessById(Int32.Parse(value))) {
+        Console.WriteLine(BitConverter.ToString(boot, 0, 16) + " " + p.StartTime.ToUniversalTime().Ticks);
+      }
+    } else if (operation == "--index") {
+      string path = Encoding.Unicode.GetString(Convert.FromBase64String(value));
+      var owner = File.GetAccessControl(path).GetOwner(typeof(SecurityIdentifier));
+      if (!owner.Equals(WindowsIdentity.GetCurrent().User)) return 0;
+      foreach (var p in Process.GetProcesses()) using (p) {
+        string name = p.ProcessName.ToLowerInvariant();
+        if (name == "git" || name.StartsWith("git-")) return 0;
+      }
+      Console.WriteLine("free");
+    } else {
+      int i = 0;
+      while (value != null) {
+        string path = Encoding.Unicode.GetString(Convert.FromBase64String(value));
+        try { using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) { } }
+        catch (IOException) { Console.WriteLine(i); }
+        catch (UnauthorizedAccessException) { Console.WriteLine(i); }
+        i++; value = Console.ReadLine();
+      }
+    }
+    return 0;
+  }
+
   static int Main(string[] args) {
+    if (args.Length == 1 && (args[0] == "--owner" || args[0] == "--index" || args[0] == "--files")) {
+      try { return Inspect(args[0]); } catch { return 1; }
+    }
     const int failure = ${jobFailed};
     IntPtr job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
     byte[] extendedLimits = new byte[IntPtr.Size == 8 ? 144 : 112];
@@ -65,7 +102,7 @@ async function compile() {
     const file = join(folder, "job.cs");
     await writeFile(file, source, { flag: "wx" });
     const compiler = join(root, "Microsoft.NET", process.arch === "ia32" ? "Framework" : "Framework64", "v4.0.30319", "csc.exe");
-    await promisify(execFile)(compiler, ["/noconfig", "/nologo", "/target:exe", "/out:job.exe", "job.cs"], {
+    await promisify(execFile)(compiler, ["/noconfig", "/nologo", "/reference:System.dll", "/target:exe", "/out:job.exe", "job.cs"], {
       cwd: folder, timeout: 10000, windowsHide: true, maxBuffer: 65536,
       env: { SystemRoot: root, TEMP: folder, TMP: folder },
     });
@@ -81,7 +118,7 @@ class JobImage {
       this.#compiling = undefined;
       throw new Refusal("off", {
         en: "Windows could not prepare a private job for this program. Check that the .NET Framework compiler (csc.exe) is available.",
-        zh: "Windows 无法为此程序准备专用作业。请检查 .NET Framework 编译器（csc.exe）是否可用。",
+        zh: "Windows 无法为这个程序准备专用作业，请检查 .NET Framework 编译器（csc.exe）是否可用。",
       });
     });
   }
@@ -100,4 +137,17 @@ export async function windowsJob() {
     await remove(folder);
     throw error;
   }
+}
+
+export async function inspectWindows(mode: "--owner" | "--index" | "--files", values: readonly string[], signal?: AbortSignal) {
+  const job = await windowsJob();
+  try {
+    const task = promisify(execFile)(job.file, [mode], {
+      timeout: 5000, windowsHide: true, encoding: "utf8", env: { SystemRoot: process.env.SystemRoot },
+      ...signal && { signal },
+    });
+    const lines = mode === "--owner" ? values : values.map(value => Buffer.from(value, "utf16le").toString("base64"));
+    task.child.stdin!.end(lines.join("\n") + "\n");
+    return (await task).stdout.trim();
+  } finally { await job.close(); }
 }

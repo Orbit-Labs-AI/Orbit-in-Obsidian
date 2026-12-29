@@ -1,4 +1,4 @@
-import { identitySeed, personChangeUnavailable, thisDevice, type FirstCard, type ThisDevice as DeviceService } from "../../contracts/identity.ts";
+import { identitySeed, thisDevice, type FirstCard, type RenewWhy, type ThisDevice as DeviceService } from "../../contracts/identity.ts";
 import { offer, Refusal, type Clock, type Disk as Files, type Host as KernelHost, type Name } from "../../kernel/index.ts";
 import { logKeys, type ThisDevice } from "./device.ts";
 import type { Local } from "./local.ts";
@@ -20,8 +20,13 @@ export interface Host {
   hash(text: string): Promise<string>;
 }
 
+function validRenewWhy(why: unknown): why is RenewWhy {
+  if (why === "removed" || why === "person") return true;
+  return typeof why === "object" && why !== null && "person" in why && typeof (why as { person?: unknown }).person === "string" && (why as { person: string }).person.length > 0;
+}
+
 export function deviceServices(device: ThisDevice, first: FirstCard) {
-  const { id, key, previous } = device;
+  const { id, key, previous, former, others } = device;
   const provider = offer<DeviceService>(thisDevice, {
     for({ module, signal }) {
       const check = () => {
@@ -41,14 +46,16 @@ export function deviceServices(device: ThisDevice, first: FirstCard) {
         },
         async renew(why) {
           check();
-          if (module !== "identity") throw new Refusal("forbidden", thisDevice.missing);
-          if (why !== "removed") throw new Refusal("forbidden", why === "person" ? personChangeUnavailable : thisDevice.missing);
-          await device.renew(why).catch(() => {
-            throw new Refusal("failed", { en: "Orbit could not restart this device.", zh: "Orbit 无法让这台设备重新开始。" });
+          if (module !== "identity" || !validRenewWhy(why)) throw new Refusal("forbidden", thisDevice.missing);
+          await device.renew(why).catch(error => {
+            if (error instanceof Refusal) throw error;
+            throw new Refusal("failed", { en: "Orbit could not start this device anew.", zh: "Orbit 无法重新开始这台设备。" });
           });
         },
       };
       if (module === "identity" && previous) Object.defineProperty(handle, "previous", { get: () => id === device.id ? previous : undefined });
+      if (module === "identity" && former?.length) Object.defineProperty(handle, "former", { get: () => id === device.id ? former : undefined });
+      if (module === "identity" && others?.length) Object.defineProperty(handle, "others", { get: () => id === device.id ? others : undefined });
       return Object.freeze(handle);
     },
   });
@@ -113,7 +120,7 @@ export function kernel(host: Host): KernelHost {
       ...whole({ ...rest,
         ...(writeBytes && { writeBytes: (path, bytes) => writeBytes(path, bytes) }),
         async list(folder) { return (await disk.list(folder)).map(file => file.path); },
-        async logs() { return (await disk.list("log", undefined, "private/log")).map(file => file.path); },
+        async logs(skipped) { return (await disk.list("log", undefined, "private/log", skipped && { retry: path => skipped(path ?? "") })).map(file => file.path); },
       }),
       get keeps() { return disk.keeps; },
     },

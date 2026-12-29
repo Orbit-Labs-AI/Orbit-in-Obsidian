@@ -5,8 +5,12 @@ import type { Fields, Json, Solid, Type } from "./schema.ts";
 import { created, Order, stampOf } from "./seen.ts";
 
 export { created };
-export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true; readonly unverified?: true }
+export interface Recovery { readonly schema: unknown; accepts(path: string, value: unknown): boolean }
+export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly prior?: Pick<Head, "stamp" | "value">; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true; readonly unverified?: true }
 interface Snapshot { origin: Origin; stamp: Stamp; values: Record<string, Head>; replaced?: true; joined?: Record<string, Stamp[]> }
+type PackedHead = [number, Omit<Head, "stamp">];
+type PackedSnapshot = [Omit<Snapshot, "stamp" | "values">, number, [string, number | PackedHead][]];
+type PackedRow = [string, number | null, number, number[], [string, PackedHead[]][], [string, number][] | null, string[] | null, (Snapshot | PackedSnapshot)[] | null];
 export interface Row {
   snapshots?: Snapshot[];
   id: string; made?: Stamp; last: Stamp; tips: Stamp[]; heads: Map<string, Head[]>;
@@ -36,17 +40,20 @@ export class Table {
   readonly answers = new Map<string, DeviceAnswer>();
   readonly dirty = new Set<string>();
   readonly #order: Order;
+  #captured: Map<string, Row> | undefined;
   readonly #fields: Map<string, Type<any>>;
   #ordered: string[] | undefined;
   #last: (Stamp & { read: number }) | undefined;
   #shared: Stamp | undefined | null;
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
-  constructor(of: AnyCollection, order = new Order()) {
+  readonly recovery: Recovery | undefined;
+  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery) {
     this.of = of;
+    this.recovery = recovery;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify(["packed-snapshots", ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -116,11 +123,51 @@ export class Table {
     return !!key && key.length <= 200 && (!type.names || type.names.check(key).ok) && (value === null || (type.plain && value === true) || type.of!.check(value).ok);
   }
 
+  erase(id: string): void {
+    if (this.rows.delete(id)) {
+      this.dirty.add(id);
+      this.#ordered = undefined;
+    }
+  }
+
+  #prior(id: string, path: string, value: unknown, removed: readonly string[]): Head["prior"] {
+    if (!this.recovery || !removed.length || value === null || this.recovery.accepts(path, value)) return;
+    for (const head of this.heads(id, path)) {
+      if (!removed.includes(this.name(head.stamp.act))) continue;
+      if (head.value === null) return;
+      if (!head.unreadable && this.recovery.accepts(path, head.value)) return { value: head.value, stamp: head.stamp };
+      if (head.prior && this.recovery.accepts(path, head.prior.value)) return head.prior;
+    }
+  }
+
+  #rivals(a: Stamp, b: Stamp): boolean {
+    if (!this.#order.reused.size) return false;
+    const key = this.#order.reused.get(this.name(a.act));
+    return !!key && key === this.#order.reused.get(this.name(b.act));
+  }
+
+  #wholeCreations(row: Row): void {
+    const first = row.made;
+    if (!first || !this.#order.reused.size || !this.#order.reused.has(this.name(first.act))) return;
+    const choices = new Map([[this.name(first.act), first]]);
+    for (const stamp of row.tips) if (this.#rivals(first, stamp)) choices.set(this.name(stamp.act), stamp);
+    for (const heads of row.heads.values()) for (const { stamp } of heads) {
+      if (this.#rivals(first, stamp)) choices.set(this.name(stamp.act), stamp);
+    }
+    if (choices.size < 2) return;
+    for (const heads of row.heads.values()) {
+      const present = new Set(heads.map(head => this.name(head.stamp.act)));
+      if (!heads.some(head => choices.has(this.name(head.stamp.act)))) continue;
+      for (const [name, stamp] of choices) if (!present.has(name)) heads.push({ stamp, value: null });
+    }
+  }
   fold(stamp: Stamp, change: Change, twin = false): void {
+    if (this.#order.erased.has(this.of.id + "/" + change.id)) return this.erase(change.id);
     const { id, made, set, old } = change;
     const chosen = this.#order.stamp(stamp);
     let row = this.rows.get(id);
     if (!row) this.rows.set(id, row = { id, heads: new Map(), tips: [], last: chosen });
+    else if (this.#captured?.get(id) === row) this.#captured.set(id, structuredClone({ ...row, shown: undefined }));
     if (made) row.made = row.made ? this.#earlier(row.made, chosen) : chosen;
     if (made || twin || !row.made) this.#ordered = undefined;
     this.dirty.add(id);
@@ -149,7 +196,8 @@ export class Table {
       const heads = (row.heads.get(path) ?? []).filter(h => !removed.includes(this.name(h.stamp.act)) && this.name(h.stamp.act) !== this.name(stamp.act));
       const about = change.for && Object.hasOwn(change.for, path) ? change.for[path] : undefined;
       const keep = type?.apart && typeof value === "string", valid = this.accepts(path, value);
-      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && path !== GONE && !this.of.oldStates?.includes(first(path)) && { unverified: true }), ...(!valid && { unreadable: true }) });
+      const prior = this.#prior(id, path, value, removed);
+      heads.push({ stamp: chosen, ...(prior && { prior }), value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && path !== GONE && !this.of.oldStates?.includes(first(path)) && { unverified: true }), ...(!valid && { unreadable: true }) });
       row.heads.set(path, heads);
       if (snapshot) {
         snapshot.values[path] = heads.at(-1)!;
@@ -167,6 +215,7 @@ export class Table {
       if (this.#shared && this.name(this.#shared.act) === this.name(chosen.act)) this.#shared = null;
       row.last = [...row.tips, ...row.heads.get(GONE)?.map(h => h.stamp) ?? []].map(this.#order.stamp).reduce(this.#later, chosen);
     } else row.last = this.#later(row.last, chosen);
+    if (made) this.#wholeCreations(row);
     this.#track(this.#shown(row, chosen));
   }
 
@@ -205,6 +254,7 @@ export class Table {
       new Set(then.map(one => this.name(one === "this" ? head.stamp.act : one))))).map(([key]) => key).sort();
   }
   compare(path: string, a: Head, b: Head): number {
+    if (this.#rivals(a.stamp, b.stamp)) return this.#order.compare(b.stamp, a.stamp);
     const field = first(path), far = this.of.furthest?.[field];
     const person = this.#fields.get(field)?.merges === "persons", member = field !== path && !person;
     if (a.stamp.old || b.stamp.old) {
@@ -223,8 +273,12 @@ export class Table {
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
+    if (list.length === 1) {
+      const head = list[0]!, stamp = this.#shown(row!, this.#order.stamp(head.stamp));
+      return stamp === head.stamp ? list : [{ ...head, stamp }];
+    }
     let all = list.map(head => ({ ...head, stamp: this.#shown(row!, this.#order.stamp(head.stamp)) }));
-    if (all.length > 1 && all.some(h => !h.stamp.old)) for (const snapshot of row!.snapshots ?? []) {
+    if (all.some(h => !h.stamp.old)) for (const snapshot of row!.snapshots ?? []) {
       const peers = snapshot.joined?.[path];
       if (!peers || snapshot.replaced) continue;
       const known = peers.map(s => this.name(s.act));
@@ -233,26 +287,40 @@ export class Table {
     all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
     return all;
   }
+  #revisionOf(id: string): () => Revision {
+    const row = this.rows.get(id), of = this.of.id, schema = this.#fields, last = this.lastChanges(id);
+    const versions: string[][] = [];
+    for (const [path, heads] of row?.heads ?? []) versions.push(heads.length === 1
+      ? [path, this.#order.stamp(heads[0]!.stamp).act]
+      : [path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]);
+    const pending = this.missing(id), holes = row?.holes;
+    const incomplete = pending.length || holes?.size ? digest(JSON.stringify([pending.map(p => p.device).sort(), [...holes ?? []].sort()])) : undefined;
+    let value: Revision | undefined;
+    return () => {
+      if (value) return value;
+      const fields = new Map<string, string[]>();
+      for (const version of versions) {
+        const path = version[0]!, key = path.startsWith(ORDER) ? path.slice(ORDER.length) : first(path);
+        if (!fields.has(key)) fields.set(key, []);
+        const mark = JSON.stringify(version);
+        fields.get(key)!.push(mark);
+        if (path !== key && schema.get(key)?.merges === "persons") fields.set(path, [mark]);
+      }
+      const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
+      if (incomplete) marks.$incomplete = incomplete;
+      return value = JSON.stringify([of, id, marks, digest(last.sort().join())]) as Revision;
+    };
+  }
   revision(id: string): Revision {
-    const fields = new Map<string, string[]>();
-    for (const [path, heads] of this.rows.get(id)?.heads ?? []) {
-      const key = path.startsWith(ORDER) ? path.slice(ORDER.length) : first(path);
-      if (!fields.has(key)) fields.set(key, []);
-      const mark = JSON.stringify([path, ...heads.map(h => this.#order.stamp(h.stamp).act).sort()]);
-      fields.get(key)!.push(mark);
-      if (path !== key && this.#fields.get(key)?.merges === "persons") fields.set(path, [mark]);
-    }
-    const marks = Object.fromEntries([...fields.keys()].sort().map(k => [k, digest(fields.get(k)!.sort().join())]));
-    const pending = this.missing(id), holes = this.rows.get(id)?.holes;
-    if (pending.length || holes?.size) marks.$incomplete = digest(JSON.stringify([pending.map(p => p.device).sort(), [...holes ?? []].sort()]));
-    return JSON.stringify([this.of.id, id, marks, digest(this.lastChanges(id).sort().join())]) as Revision;
+    return this.rows.get(id)?.shown?.$.revision ?? this.#revisionOf(id)();
   }
   #hidden(row: Row): boolean {
     if (row.deleted !== undefined) return row.deleted;
     const gone = row.heads.get(GONE);
     return row.deleted = !!gone?.length && gone.every(h => h.value) && gone.some(h => !this.#since(row.id, h).length);
   }
-  fate(id: string): "here" | "deleted" | "travelling" {
+  fate(id: string): "here" | "deleted" | "travelling" | "erased" {
+    if (this.#order.erased.has(this.of.id + "/" + id)) return "erased";
     const row = this.rows.get(id);
     return !row || this.missing(id).length ? "travelling" : this.#hidden(row) ? "deleted" : "here";
   }
@@ -281,7 +349,8 @@ export class Table {
       if (!good.some(h => h.value !== null)) for (const h of all) if (h.value !== null && h.about && !h.unreadable)
         open.push({ is: "in-question", field: path, value: h.value as Json, wrote: h.stamp, since: this.#since(id, h) });
       if (!type || !top) continue;
-      if (type.merges !== "persons" && !type.plain && !this.of.quiet?.includes(field)) for (const h of good.slice(1)) {
+      for (const h of good.slice(1)) {
+        if ((type.merges === "persons" || type.plain || this.of.quiet?.includes(field)) && !this.#rivals(top.stamp, h.stamp)) continue;
         if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h, this.of.place === "device") : h.value) as Json, wrote: h.stamp });
       }
       if (top.value === null) continue;
@@ -308,7 +377,9 @@ export class Table {
         found[field] = held.map(([, value]) => value);
       } else found[field] = Object.fromEntries(held);
     }
-    const about = { of: this.of.id, revision: this.revision(id), made: this.#shown(row, row.made ?? row.last, true), last: this.#shown(row, row.last), private: this.#order.privateIds.has(id), open };
+    const revision = this.#revisionOf(id);
+    const about = Object.freeze({ of: this.of.id, get revision() { return revision(); }, made: freeze(this.#shown(row, row.made ?? row.last, true)),
+      last: freeze(this.#shown(row, row.last)), private: this.#order.privateIds.has(id), open: freeze(open) });
     return row.shown = freeze({ [Object.keys(this.of.key)[0]!]: id, ...found, $: about }) as Rec<any>;
   }
   #ids(): string[] {
@@ -328,34 +399,77 @@ export class Table {
     return this.get(id)?.$.open.flatMap(o => o.is === "other-value" ? [{ field: o.field, value: o.value, stamp: o.wrote }] : []) ?? [];
   }
 
-  toText(ids?: ReadonlySet<string>): string {
+  *#pieces(rows: Iterable<Row>, batch: number): Generator<string> {
     const stamps: Stamp[] = [], at = new Map<string, number>();
     const index = (s: Stamp) => { if (!at.has(s.act)) at.set(s.act, stamps.push(s) - 1); return at.get(s.act)!; };
-    const rows = [...ids ?? this.rows.keys()].flatMap(id => {
-      const r = this.rows.get(id);
-      return r ? [[id, r.made ? index(r.made) : null, index(r.last), r.tips.map(index), [...r.heads].map(([p, hs]) => [p, hs.map(({ stamp, ...h }) => [index(stamp), h])]),
-        r.first && [...r.first].map(([p, s]) => [p, index(s)]), r.holes && [...r.holes], r.snapshots]] : [];
-    });
-    return JSON.stringify({ rows, stamps, ...(this.answers.size && { answers: [...this.answers] }) });
+    const pack = ({ stamp, ...head }: Head): PackedHead => [index(stamp), head];
+    let prefix = '{"rows":[', chunk: unknown[] = [];
+    for (const r of rows) {
+      const snapshots = r.snapshots?.map(({ stamp, values, ...source }): PackedSnapshot => [source, index(stamp), Object.entries(values).map(([path, head]) => {
+        const position = r.heads.get(path)?.indexOf(head) ?? -1;
+        return [path, position < 0 ? pack(head) : position];
+      })]);
+      chunk.push([r.id, r.made ? index(r.made) : null, index(r.last), r.tips.map(index), [...r.heads].map(([p, hs]) => [p, hs.map(pack)]),
+        r.first && [...r.first].map(([p, s]) => [p, index(s)]), r.holes && [...r.holes], snapshots]);
+      if (chunk.length === batch) {
+        yield prefix + JSON.stringify(chunk).slice(1, -1);
+        prefix = ",";
+        chunk = [];
+      }
+    }
+    if (prefix !== "," || chunk.length) yield prefix + JSON.stringify(chunk).slice(1, -1);
+    yield '],"stamps":[';
+    for (let i = 0; i < stamps.length; i += batch * 8) yield (i ? "," : "") + JSON.stringify(stamps.slice(i, i + batch * 8)).slice(1, -1);
+    yield this.answers.size ? '],"answers":' + JSON.stringify([...this.answers]) + "}" : "]}";
   }
+
+  toText(ids?: ReadonlySet<string>): string {
+    const rows = ids ? [...ids].flatMap(id => this.rows.get(id) ?? []) : this.rows.values();
+    return [...this.#pieces(rows, Infinity)].join("");
+  }
+
+  capture() {
+    const rows = this.#captured = new Map(this.rows);
+    return {
+      text: async (breathe: () => Promise<void>) => {
+        const pieces = [];
+        for (const piece of this.#pieces(rows.values(), 128)) {
+          pieces.push(piece);
+          await breathe();
+        }
+        return pieces.join("");
+      },
+      release: () => { this.#captured = undefined; },
+    };
+  }
+
   overlay(text: string, delta = false): void {
-    const { stamps, rows, answers } = JSON.parse(text) as { answers?: [string, DeviceAnswer][]; stamps: Stamp[]; rows: [string, number | null, number, number[], [string, [number, Omit<Head, "stamp">][]][], [string, number][] | null, string[] | null, Snapshot[] | null][] };
-    for (const [id, made, last, tips, heads, first, holes, snapshots] of rows) this.rows.set(id, {
-      ...(snapshots && { snapshots }),
-      id, ...(made !== null && { made: stamps[made]! }), last: stamps[last]!, tips: tips.map(i => stamps[i]!),
-      heads: new Map(heads.map(([p, hs]) => [p, hs.map(([i, h]) => ({ ...h, stamp: stamps[i]! }))])),
-      ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
-    });
+    const { stamps, rows, answers } = JSON.parse(text) as { answers?: [string, DeviceAnswer][]; stamps: Stamp[]; rows: PackedRow[] };
+    const unpack = ([i, head]: PackedHead): Head => ({ ...head, stamp: stamps[i]! });
+    for (const [id, made, last, tips, heads, first, holes, snapshots] of rows) {
+      const fields = new Map(heads.map(([p, hs]) => [p, hs.map(unpack)]));
+      const restore = (snapshot: Snapshot | PackedSnapshot): Snapshot => {
+        if (!Array.isArray(snapshot)) return snapshot;
+        const [source, i, values] = snapshot;
+        return { ...source, stamp: stamps[i]!, values: Object.fromEntries(values.map(([p, h]) => [p, typeof h === "number" ? fields.get(p)![h]! : unpack(h)])) };
+      };
+      this.rows.set(id, {
+        ...(snapshots && { snapshots: snapshots.map(restore) }),
+        id, ...(made !== null && { made: stamps[made]! }), last: stamps[last]!, tips: tips.map(i => stamps[i]!), heads: fields,
+        ...(first && { first: new Map(first.map(([p, i]) => [p, stamps[i]!])) }), ...(holes && { holes: new Set(holes) }),
+      });
+    }
     if (answers) for (const [key, answer] of answers) this.answers.set(key, answer);
     if (delta) for (const [id] of rows) this.dirty.add(id);
     for (const [id] of rows) {
       const row = this.rows.get(id)!;
+      this.#wholeCreations(row);
       this.#track(this.#shown(row, row.last));
     }
     this.#ordered = undefined;
   }
-  static from(of: AnyCollection, text: string, order?: Order): Table {
-    const table = new Table(of, order);
+  static from(of: AnyCollection, text: string, order?: Order, recovery?: Recovery): Table {
+    const table = new Table(of, order, recovery);
     table.overlay(text);
     return table;
   }

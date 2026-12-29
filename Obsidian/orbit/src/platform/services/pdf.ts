@@ -45,7 +45,7 @@ function refusalOf(error: unknown): Refusal {
   return new Refusal("damaged", listExcerpts.refuses.damaged);
 }
 
-export function createPdf(load: () => Promise<PdfJs>): Pdf {
+export function createPdf(load: () => Promise<PdfJs | undefined>): Pdf {
   return {
     async *read(bytes, signal) {
       if (signal.aborted) throw new Refusal("stopped", { en: "Reading stopped.", zh: "读取已停止。" });
@@ -53,6 +53,7 @@ export function createPdf(load: () => Promise<PdfJs>): Pdf {
       try {
         if (!bytes.byteLength) throw new Refusal("damaged", listExcerpts.refuses.damaged);
         const lib = await load();
+        if (!lib) throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]);
         pdf = await lib.getDocument({ data: bytes }).promise;
       } catch (error) {
         if (error instanceof Refusal) throw error;
@@ -80,6 +81,6 @@ export function createPdf(load: () => Promise<PdfJs>): Pdf {
 export function createObsidianPdf(): Pdf {
   return createPdf(async () => {
     const { loadPdfJs } = await import("obsidian");
-    return (await loadPdfJs()) as PdfJs;
+    return typeof loadPdfJs === "function" ? (await loadPdfJs()) as PdfJs : undefined;
   });
 }

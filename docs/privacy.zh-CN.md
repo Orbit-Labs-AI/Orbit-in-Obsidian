@@ -2,14 +2,15 @@
 
 [English](privacy.md) | 简体中文
 
-Orbit 把你的笔记保持为仓库里的普通 Markdown 文件，并默认关闭网络请求和外部进程（`host.offline-default`）。在你主动启用需要联网的功能（例如 AlphainO、链接卡片、Obsidian Sync、Git 同步或备份、GitHub）之前，不会有数据离开这台设备。
+Orbit 把你的笔记保持为仓库里的普通 Markdown 文件，并默认关闭网络请求和外部进程（`host.offline-default`）。在你主动启用需要联网的功能（例如 AlphainO、链接卡片、Obsidian Sync、Git 同步或备份、GitHub）之前，不会有数据离开这台设备。默认社区构建不含任何使用数据代码；可选的 `--usage` 直发构建会先在首页说明可关闭开关（且目前尚未开放公共接收服务器）。
 
 ## 数据存放在哪里
 
 | 数据 | 位置 | 是否随仓库同步 |
 | --- | --- | --- |
 | 笔记与附件 | 仓库里的普通 Markdown 和资源文件 | 仅在开启同步服务时同步 |
-| Orbit 记录（任务、评论、决策、审阅、设置） | 仓库内的 `Orbit/` 文件夹（`Orbit/README.md` 说明其用途） | 开启“同步其他所有类型”（`Sync all other types`）或 Git 同步时同步 |
+| 共享 Orbit 记录（任务、评论、决策、审阅、设置） | 仓库内的 `Orbit/log/`（`Orbit/README.md` 说明其用途） | 通过 Git（团队空间必选）同步，或在个人仓库开启“同步其他所有类型”（`Sync all other types`）的 Obsidian Sync 时同步 |
+| 私密 Orbit 记录 | 仓库内的 `Orbit/private/log/`（分目录存放不等于加密） | 排除在团队 Git 同步之外；在个人仓库使用 Obsidian Sync 时会同步到你自己的其他设备 |
 | 插件文件 | `<vault>/.obsidian/plugins/orbit/`（`main.js`、`manifest.json`、`styles.css`） | 仅在开启插件同步时同步 |
 | 这台设备的本地状态（设备编号、同步选择、恢复记录） | Obsidian WebView 的 `localStorage` 与 `IndexedDB`（包括改写笔记前写入的 `private/pages-recovery/<id>.json`） | 否 |
 | 模型 API 密钥 | Obsidian `secretStorage` / 操作系统钥匙串 | 否 |
@@ -25,7 +26,7 @@ Orbit 将社区构建与可选的直发使用数据构建严格分开：
 
 ### 使用数据包含哪些字段
 
-在接收服务器开放且使用 `--usage` 构建时，每天发往 `/v1/days` 的汇总消息严格遵循 `Obsidian/orbit/src/shared/usage.ts`（格式 `v: 1`，最大 65,536 字节；未发出的汇总最多重试保留 14 天，服务端接收 15 天内的日期）：
+接收服务器开放后，`--usage` 构建会按 `Obsidian/orbit/src/shared/usage.ts` 中的 `v: 1` 格式向 `/v1/days` 发送每日汇总。设备会在 14 天内重试发送未送达的汇总。服务器只接收距今不超过 15 天的汇总。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -48,7 +49,7 @@ Orbit 将社区构建与可选的直发使用数据构建严格分开：
 
 ## AlphainO 与模型服务商
 
-AlphainO 只会使用你自己的 API 密钥向你连接的服务商发送请求。目前不支持订阅账号登录（Claude、ChatGPT、Google AI Ultra）。
+AlphainO 按个人本地运行，只会使用你自己的 API 密钥向你连接的服务商发送请求（当前版本暂未开放订阅登录；后续通过 Pi Durable 及受支持的 Pi 登录集成支持多账号配置时，凭据同样严格保存在仓库之外）。密钥与登录凭据绝不进入仓库、提示词、日志或同步，已有私密对话、上下文和私密附件也绝不会追溯公开给团队。
 
 | 服务商 | 接口域名 | 密钥保存位置 | 计费方 |
 | --- | --- | --- | --- |
@@ -67,13 +68,13 @@ AlphainO 只会使用你自己的 API 密钥向你连接的服务商发送请求
 - 每月费用限额（估算）：默认每台设备 20 美元（`model.month-limit`，范围 `0` 至 `10,000`，填 `0` 表示不限制）。Orbit 按公开价格估算，发出后停止的请求或缺少完整用量的回答会按最高估算计入，实际账单可能与估算不同；若 Orbit 不知道某模型的价格，该限额不会生效。
 - 移除账号：打开设置 → Orbit in Obsidian → Agent 移除账号。Orbit 会立即从这台设备的钥匙串删除密钥；服务商侧的密钥仍有效，需在服务商后台手动吊销。
 
-> 测试版提示（测试包 `b845c33c1`，版本见 `Obsidian/orbit/manifest.json`）：随包记录显示 AlphainO 尚未用真实服务商接口实测，请先用不重要的内容测试。
+> 随包说明中没有 AlphainO 调用真实服务商接口的测试记录。首次试用时，请使用不含敏感信息的文字。
 
 ## 其他可选联网功能
 
-- 公开网页链接卡片（`web` 服务）：只接受 443 端口的 HTTPS 请求，不附带调用方标头、Cookie 或登录凭据。读取上限为 HTML 头部 512 KiB、页面 2 MiB、图片 8 MiB；最多同时 6 个请求（每台主机 2 个），总时限 15 秒（连接 8 秒，最多 5 次跳转）。手机端每次读取都需要明确点按，并使用 Obsidian 的 `requestUrl`，无法核实 DNS 结果和自动跳转过程。
-- Obsidian Sync：数据传输由 Obsidian 官方同步服务按你的账号直接处理。
-- Git 同步/备份与 GitHub（仅桌面端）：未配置时不启用；手机和平板不支持运行 Git。
+- 公开网页链接卡片：`web` 服务只接受 443 端口的 HTTPS 请求，不附带调用方的请求头、Cookie 或登录凭据。在移动设备上，每次请求都需要手动点按，并通过 Obsidian 的 `requestUrl` 发出。该接口不提供 DNS 查询结果或自动跳转记录。
+- Obsidian Sync（仅限个人仓库）：数据传输由 Obsidian 官方同步服务按你的账号直接处理。团队空间要求使用 Git，不使用 Obsidian Sync。
+- Git 同步/备份与 GitHub（仅桌面端）：团队空间必选、个人仓库可选，未配置时不启用；手机和平板不支持运行 Git。
 
 ## 相关页面
 

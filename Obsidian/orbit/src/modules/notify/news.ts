@@ -45,11 +45,11 @@ export function followNews(context: Context, changed: () => void) {
       changed();
     });
   };
-  context.items(happened, items => {
+  context.defer(context.items(happened, items => {
     settings.clear();
     for (const item of items) settings.set(item.id, item.data.tells);
-  });
-  context.modules(() => { if (context.isOn(activityModule) !== !!stop) read(); });
+  }));
+  context.defer(context.modules(() => { if (context.isOn(activityModule) !== !!stop) read(); }));
   context.hear(turned, read);
   context.hear(reminded, read);
   return () => ({

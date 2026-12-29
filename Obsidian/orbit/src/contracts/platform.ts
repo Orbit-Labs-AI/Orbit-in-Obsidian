@@ -1,5 +1,6 @@
-import type { Feature, Json, Name, Options, Service } from "../kernel/index.ts";
+import type { Feature, Name, Service } from "../kernel/index.ts";
 import type * as services from "./services.ts";
+import type { OutsideReply, OutsideRequest } from "./tool.ts";
 
 export type HostPlatform = "mac" | "windows" | "linux" | "tablet" | "phone";
 
@@ -46,6 +47,7 @@ const desktopCommand = {
 } as const;
 
 export const platformSupport = {
+  privateFiles: { feature: "store.atomic-staging", name: { en: "Private attachments", zh: "私密附件" }, platforms: "all" },
   files: { feature: "host.safe-path", name: { en: "Vault files", zh: "仓库文件" }, platforms: "all" },
   noteLinks: { feature: "lint.links", name: { en: "Links between notes", zh: "笔记之间的链接" }, platforms: "all" },
   pages: { feature: "docmodel.patch", name: { en: "Edit a note", zh: "编辑笔记" }, platforms: "all" },
@@ -53,7 +55,6 @@ export const platformSupport = {
     feature: "host.atomic-write", name: { en: "Save records", zh: "保存记录" },
     platforms: { windows: appSave, mobile: appSave },
   },
-  privateFiles: { feature: "guard.private-folder", name: { en: "Private files", zh: "私密文件" }, platforms: "all" },
   local: { feature: "store.drafts", name: { en: "Drafts on this device", zh: "这台设备的草稿" }, platforms: "all" },
   wake: { feature: "sync.wake", name: { en: "Catch up after sleep", zh: "唤醒后检查修改" }, platforms: "all" },
   surroundings: { feature: "ui.language", name: { en: "Window settings", zh: "窗口设置" }, platforms: "all" },
@@ -66,7 +67,7 @@ export const platformSupport = {
   },
   themes: { feature: "ui.look", name: { en: "Obsidian themes", zh: "Obsidian 主题" }, platforms: "all" },
   secrets: { feature: "config.no-secrets", name: { en: "Secure key storage", zh: "安全密钥存储" }, platforms: "all" },
-  workers: { feature: "agent.limits", name: { en: "Background work", zh: "后台任务" }, platforms: "all" },
+  workers: { feature: "agent.limits", name: { en: "Background work", zh: "后台工作" }, platforms: "all" },
   clipboard: {
     feature: "comment.copy", name: { en: "Copy to the clipboard", zh: "复制到剪贴板" },
     platforms: { mobile: { kind: "another way", says: {
@@ -141,18 +142,39 @@ export const mobileBackupUnknown: Name = {
   zh: "尚未收到这个仓库的 Git 备份回执。",
 };
 
-export type CommandRequest = Pick<Options, "key" | "expect" | "dry"> & {
-  readonly operation: string;
-  readonly input: Json;
-};
+export interface CommandRequest {
+  readonly vault: string;
+  readonly digest: string;
+  readonly deadline: number;
+  readonly request: OutsideRequest;
+}
 
-export type CommandReply =
-  | { readonly ok: true; readonly result: Json }
-  | { readonly ok: false; readonly code: string; readonly error: string };
+export type CommandReply = OutsideReply;
+export type CommandQuery = { readonly request: string } | { readonly became: string };
+
+export function outsideRequest(value: unknown): OutsideRequest | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)
+    || Object.keys(value).some(key => !["operation", "input", "key", "expect", "dry"].includes(key))) return null;
+  const { operation, input = {}, key, expect, dry } = value as Partial<OutsideRequest>;
+  if (typeof operation !== "string" || !/^[a-z][a-z0-9.-]{0,199}$/.test(operation)
+    || key !== undefined && (typeof key !== "string" || !key || key.length > 300)
+    || dry !== undefined && typeof dry !== "boolean"
+    || expect !== undefined && (!Array.isArray(expect) || expect.some(item => typeof item !== "string"))) return null;
+  return { operation, input, ...(key !== undefined && { key }), ...(expect !== undefined && { expect }), ...(dry !== undefined && { dry }) };
+}
 
 export const commandLine = {
   id: "orbit:request",
   maxBytes: 1_048_576,
+  waitMs: 120_000,
+  lateMs: 60_000,
+  ready: "orbit:complete",
+  declined: "orbit:rejected",
+  pending: "orbit:pending",
+  disabled: {
+    en: "Orbit tools are off. Enable Tools in this vault before sending a request.",
+    zh: "Orbit 工具已关闭。请在这个仓库中启用工具后再发送请求。",
+  },
   unknown: {
     en: "Orbit has not replied. Check the result in Obsidian before repeating a change.",
     zh: "Orbit 尚未回复。请先在 Obsidian 中核对结果，再决定是否重复操作。",

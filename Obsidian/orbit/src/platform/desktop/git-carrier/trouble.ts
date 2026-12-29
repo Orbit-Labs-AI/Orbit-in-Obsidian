@@ -35,7 +35,7 @@ export type TroubleKind = keyof typeof troubles;
 
 const git: Partial<Record<FailureKind, readonly [Phase, Name]>> = {
   "checked-out": ["stopped", { zh: "另一个工作树也检出了这个分支，当前分支和暂存区保持原样", en: "Another worktree has this branch checked out. The branch and index have not moved" }],
-  "no-git": ["not-set-up", { zh: "这台电脑没有安装 Git", en: "Git isn't installed on this computer" }],
+  "no-git": ["not-set-up", { zh: "找不到可用的 Git。请核对程序路径，或清空路径让 Orbit 自动查找", en: "No usable Git program was found. Check the path or clear it to search automatically" }],
   "too-old": ["not-set-up", { zh: "Git 版本太旧，需要 2.46 或更高版本", en: "Git is too old; version 2.46 or newer is needed" }],
   subfolder: ["not-set-up", { zh: "这个仓库位于更大的 Git 仓库内。请打开根目录，不要在里面另建 Git 仓库", en: "This vault is inside a larger Git repository. Open its root instead of creating another repository inside it" }],
   "not-repository": ["not-set-up", { zh: "这个仓库文件夹不是 Git 仓库", en: "The folder of this vault isn't a Git repository" }],
@@ -48,7 +48,7 @@ const git: Partial<Record<FailureKind, readonly [Phase, Name]>> = {
   rejected: ["working", { zh: "别人正在频繁推送，Orbit 会稍后重试", en: "Others are pushing right now; Orbit tries again shortly" }],
   locked: troubles.locked,
   "no-space": ["failed", { zh: "磁盘空间不足", en: "The disk is full" }],
-  ownership: ["stopped", { zh: "这个文件夹属于另一个系统账户，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" }],
+  ownership: ["stopped", { zh: "这个文件夹属于另一个系统账号，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" }],
   damaged: ["failed", { zh: "这个 Git 仓库有损坏或缺少的对象", en: "This Git repository has damaged or missing objects" }],
 };
 

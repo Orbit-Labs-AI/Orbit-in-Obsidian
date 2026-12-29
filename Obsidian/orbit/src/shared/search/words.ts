@@ -190,11 +190,12 @@ function compile(expr: Expression, matchCase: boolean, sources: Set<string>): Ma
 
 export const readQuestion: ReadQuestion = (words, matchCase) => {
   try {
-    const { expression, conditions: terms, names } = conditions(words);
+    const { expression, bound, free, conditions: terms, names } = conditions(words);
     const sources = new Set<string>();
-    const test = expression ? compile(expression, matchCase, sources) : () => yes;
+    const test = expression ? compile(expression, matchCase, sources) : () => yes, binds = bound ? compile(bound, matchCase, sources) : () => yes;
     return {
-      conditions: terms, names, wrong: null, linkedFrom: [...sources],
+      conditions: terms, names, free, wrong: null, linkedFrom: [...sources],
+      binds: (sheet, linkedFrom) => !!binds({ sheet, linkedFrom }),
       test(sheet, linkedFrom) {
         const hit = test({ sheet, linkedFrom });
         return hit && { title: ordered(hit.title), text: ordered(hit.text) };
@@ -202,6 +203,6 @@ export const readQuestion: ReadQuestion = (words, matchCase) => {
     };
   } catch (error) {
     if (!(error instanceof Problem)) throw error;
-    return { conditions: [], names: "", wrong: error.wrong, test: () => null };
+    return { conditions: [], names: "", free: "", wrong: error.wrong, binds: () => false, test: () => null };
   }
 };

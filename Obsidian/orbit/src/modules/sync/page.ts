@@ -1,3 +1,4 @@
+import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
 import { followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
@@ -12,7 +13,7 @@ import { steps, type Step } from "./ways-out.ts";
 type Held = Of<typeof syncHeld.output>;
 type Waiting = Of<typeof guardStatus.output>["waiting"][number];
 type Rows = readonly HeldBack[];
-const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["操作没有完成，请重试。", "That didn't work. Try again."];
+const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["操作没有完成，请重试。", "Could not complete that action. Try again."];
 const title: Words = ["同步", "Sync"];
 const settings: Words = ["同步设置", "Sync settings"];
 const carriers = {
@@ -49,7 +50,7 @@ export const page: Draw = (screen, stay) => {
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
       if (!accepted) told.value = ["文件刚刚有变化，请重新查看后再选择。", "The file has just changed. Look at it again, then choose."];
-      else if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在本机保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
+      else if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在这台设备上保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
       again();
     });
     const decide = ({ batch }: Waiting, action: "confirm" | "restore") => attempt(({ event }) => {
@@ -116,8 +117,8 @@ export const page: Draw = (screen, stay) => {
     const none = (computer: boolean) => h(EmptyState, {
       kind: "off", icon: "refresh-cw", reason: ["这台设备上的修改不会同步到其他设备。", "Changes stay on this device."],
       detail: computer
-        ? ["如需在多台设备上使用，可以通过 Git 同步，或在 Obsidian 设置的“核心插件”中开启“同步”。", "To use several devices, sync through Git, or switch on Sync under Core plugins in Obsidian's settings."]
-        : ["手机和平板不支持 Git。如需与其他设备同步，请在 Obsidian 设置的“核心插件”中开启“同步”。", "Phones and tablets have no Git. To sync with other devices, switch on Sync under Core plugins in Obsidian's settings."],
+        ? ["如需在多台设备上使用，可以通过 Git 同步，或在 Obsidian 设置的“核心插件”中启用“同步”。", "To use several devices, sync through Git, or enable Sync under Core plugins in Obsidian's settings."]
+        : ["手机和平板不支持 Git。如需与其他设备同步，请在 Obsidian 设置的“核心插件”中启用“同步”。", "Phones and tablets have no Git. To sync with other devices, enable Sync under Core plugins in Obsidian's settings."],
       ...computer && { primary: button("on") }, exits: [{ label: settings, onPress: openSetting }],
     });
     const stands = ({ mark, long, asks }: Said) => asks ? h(AlertBar, { key: "state", tone: "warn", text: long }) : mark ? h(StateMark, { key: "state", state: mark, label: long }) : sentence(long, {});
@@ -140,7 +141,17 @@ export const page: Draw = (screen, stay) => {
       return h(Page, {
         title,
         ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        ...sync ? {
+        ...status.conflicts ? {
+          act: {
+            icon: "git-compare",
+            label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
+            onPress: attempt(() => stay.call(showConflicts, {})),
+          },
+          more: [
+            ...sync ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
+            ...status.by.length ? [{ id: "sync.settings", ...configure }] : [],
+          ],
+        } : sync ? {
           act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
           more: [{ id: "sync.settings", ...configure }],
         } : status.by.length ? { act: configure } : {},

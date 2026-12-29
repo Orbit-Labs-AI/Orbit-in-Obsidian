@@ -5,6 +5,7 @@ import type { FromIndex, NamedFile, Sheet, ToIndex } from "../../../src/shared/s
 import { createIndex, type Engine } from "../../../src/workers/index/held.ts";
 import { assertLocalBudget } from "../../kit/timing.ts";
 import { World } from "../../kit/world/world.ts";
+import { noVectors } from "../../kit/vectors.ts";
 
 const note = (n: number, path = n + ".md"): NamedFile => ({ path, changed: n, bytes: 5, created: null });
 const notes = (n: number) => Array.from({ length: n }, (_, i) => note(i));
@@ -17,7 +18,7 @@ const sheetOf = (path: string, text: string): Sheet => ({
 const engine: Engine = {
   sheetOf,
   readQuestion: words => ({
-    names: words, wrong: null, conditions: [],
+    names: words, free: words, wrong: null, conditions: [], binds: () => true,
     test({ text }) {
       const from = text.indexOf(words);
       return from < 0 ? null : { title: [], text: [{ from, to: from + words.length }] };
@@ -25,14 +26,14 @@ const engine: Engine = {
   }),
   nameFit: () => null,
   scoreOf: () => 0,
-  placesOf: (sheet, fit) => ({ version: "revision", places: [{ in: "text", at: "/paragraph", under: [], excerpt: sheet.text, marks: fit.text }] }),
+  placesOf: (sheet, fit) => ({ version: "revision", places: [{ in: "text", at: "/paragraph", under: [], excerpt: sheet.text.slice(0, limits.excerpt), marks: fit.text }] }),
 };
 
 function vault(room = 40_000, ahead = false, step = 0) {
   const world = new World();
   const events: FromIndex[] = [];
   const times: number[] = [];
-  const post = createIndex({
+  const post = createIndex({ store: noVectors(),
     ...engine, now: () => (world.now += step), later: (ms, fn) => world.later(ms, fn),
     send(event) {
       if (event.is === "found") {
@@ -133,6 +134,33 @@ test("a file removed during a search and its delayed reply cannot appear in the 
   await v.world.run();
   assert.deepEqual(v.answer().found.map(r => r.file), ["2.md"]);
   assert.deepEqual(v.answer().looked, { notes: 1, of: 1 });
+});
+
+test("a common literal stops considering retired sources and accepts later arrivals", { tags: ["store.parsed-index"] }, async () => {
+  const v = vault(100_000);
+  const kept = note(1, "kept.md"), late = note(2, "late.md");
+  const many = Array.from({ length: 41 }, (_, i) => note(i, `many-${i}.md`));
+  const other = Array.from({ length: 20 }, (_, i) => note(i, `other-${i}.md`));
+  v.add([kept, ...many, ...other]);
+  v.text(kept, "alpha 蓝车");
+  for (const file of many) v.text(file, "alpha 蓝车\n".repeat(100));
+  for (const file of other) v.text(file, "beta\n".repeat(100));
+  v.post(ask("alpha"));
+  await v.world.run();
+  assert.equal(v.answer().all.found, 42);
+  v.add([], many.map(file => file.path));
+  for (const literal of ["alpha", "蓝车"]) {
+    v.post(ask(literal));
+    await v.world.run();
+    assert.deepEqual(v.answer().found.map(hit => hit.file), ["kept.md"]);
+    assert.deepEqual(v.answer().looked, { notes: 21, of: 21 });
+  }
+  v.add([late]);
+  v.text(late, "alpha 蓝车");
+  v.post(ask("alpha"));
+  await v.world.run();
+  assert.deepEqual(v.answer().found.map(hit => hit.file).sort(), ["kept.md", "late.md"]);
+  assert.deepEqual(v.answer().looked, { notes: 22, of: 22 });
 });
 
 test("reading ahead stops at capacity and asks for an attachment's words only when a question looks for files", async () => {

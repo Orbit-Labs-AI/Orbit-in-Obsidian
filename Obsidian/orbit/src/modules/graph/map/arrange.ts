@@ -96,9 +96,11 @@ export function goalsOf(read: GraphRead, ask: GoalsAsk): readonly MapGoal[] {
 
     const goalDue = dues[goalIdx]!;
     let now = 0;
+    let asks = 0;
     let late = false;
     for (const u of way) {
       if (isNow[u]) now += 1;
+      if (isExternal(tasks[u]!.id, tasks[u])) asks += 1;
       if (!late) {
         if (ownLate[u]) late = true;
         else if (u !== goalIdx && goalDue !== null && dues[u] !== null && dues[u]! > goalDue) late = true;
@@ -112,6 +114,7 @@ export function goalsOf(read: GraphRead, ask: GoalsAsk): readonly MapGoal[] {
       due: goalDue,
       steps: steps[goalIdx]!.to,
       now,
+      ...asks > 0 && { asks },
       parts: { done: partsDone[goalIdx]!, all: partsAll[goalIdx]! },
       days: daysKnown[goalIdx] ? daysValue[goalIdx]! : null,
       late,
@@ -266,9 +269,11 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
 
   const goalDue = dueOf(goalIdx);
   let now = 0;
+  let asks = 0;
   let goalLate = false;
   for (const u of way) {
     if (isNow[u]) now += 1;
+    if (isExternal(tasks[u]!.id, tasks[u])) asks += 1;
     if (!goalLate && (isTaskLate(u) || (u !== goalIdx && goalDue !== null && dueOf(u) !== null && dueOf(u)! > goalDue))) {
       goalLate = true;
     }
@@ -281,6 +286,7 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
     due: goalDue,
     steps: steps[goalIdx]!.to,
     now,
+    ...asks > 0 && { asks },
     parts: { done: partsDone[goalIdx]!, all: partsAll[goalIdx]! },
     days,
     late: goalLate,

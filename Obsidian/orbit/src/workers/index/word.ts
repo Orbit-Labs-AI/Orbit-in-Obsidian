@@ -112,4 +112,3 @@ export const wordsPlaces: PlacesOf = (sheet, fit, most) => {
   }
   return { version, places };
 };
-

@@ -1,8 +1,8 @@
 import {
-  confirmDevice, identityModule, identityReads, identitySeed, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent, type ThisDevice,
+  confirmDevice, identityModule, identityReads, identitySeed, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent,
 } from "../../../../src/contracts/identity.ts";
 import { offer, Orbit, views, type Disk, type Draw, type Operation } from "../../../../src/kernel/index.ts";
-import { device, person } from "../../../../src/platform/host/device.ts";
+import { device, person, type ThisDevice } from "../../../../src/platform/host/device.ts";
 import { projection } from "../../../../src/platform/host/storage.ts";
 import { screens, state, type Host } from "../../../../src/ui/index.ts";
 import { retry } from "../../../../src/ui/shell/absence.ts";
@@ -71,7 +71,7 @@ export async function start() {
   };
   wear(asked.get("theme") ?? "orbit-light");
   const pressed = (event: unknown) => (event as Event | undefined)?.isTrusted ? mac.orbit.press() : undefined;
-  const mac = new Dev("Mac", language, [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => mac.orbit.stay(mac.orbit.me, signal), again: module => retry(mac.orbit, module), pressed })]);
+  const mac = new Dev("Mac", language, [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => "shown" as const }, open: async () => {}, lines: () => [], stay: signal => mac.orbit.stay(mac.orbit.me, signal), again: module => retry(mac.orbit, module), pressed })]);
   await mac.open();
   const others = new Map<string, Dev>(), all = () => [mac, ...others.values()];
   const the = (name: string) => name === "Mac" ? mac : others.get(name)!;

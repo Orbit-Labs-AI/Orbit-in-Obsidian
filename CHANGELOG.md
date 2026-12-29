@@ -13,13 +13,25 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- [Citations](docs/guide/cite.md) use ordinary Markdown footnotes with offline search, optional register and local Zotero lookup, and bibliography formatting.
+
 Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
-- Migrating the remaining earlier functions into `Obsidian/orbit/` (as of 2026-12-29 at commit `aba504d3e`, 645 of 1,270 earlier functions are declared in the package, 577 are named by tests, 261 were tried in real Obsidian, 35 are proposed for removal, and 590 remain open).
+- Bringing the remaining features of the Team and Personal plugins into the unified plugin (`Obsidian/orbit/`).
 - Finishing automatic import of earlier tasks, comments, and records into the unified store.
-- Completing settings and history pages for Git sync and real-time Git backup, team collaboration features, Markdown export, link cards, note history, and the split-pane file explorer.
-- Testing AlphainO against real provider APIs, improving billing and key error messages, and fixing a high-severity privacy defect before any new preview package ships.
+- Orbit now stores records in `Orbit-Ob/`. On upgrade, it copies verified records from `Orbit/` once, leaves the originals and unrelated notes in place, and reports conflicts without overwriting files. Team Git excludes both private folders.
+- Completing settings and history pages for Git sync (required for team spaces) and real-time Git backup, remaining team collaboration features, Markdown export dialog wiring, link cards, note properties, lint rules, and the split-pane file explorer (note history, interactive note blocks, and remote agent delivery have landed on `next` awaiting walkthroughs).
+- Testing AlphainO with live provider APIs, clarifying billing and API key errors, and checking that prompts for shared notes exclude private note text before the next preview ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.
+
+### Changed
+
+- Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
+- On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
+
+### Fixed
+
+- A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
 
 ## [0.1.0-dev.24] — in preparation
 
@@ -40,7 +52,7 @@ Development preview line. No final release tag has been published yet. Changes l
 
 - **Minimum Obsidian version**: Requires Obsidian `1.15.0` or later (`minAppVersion: "1.15.0"`), removing the Obsidian `1.14` fallback.
 - **Single language setting**: All modules share Orbit's global language setting (English or Simplified Chinese).
-- **Safe legacy switchover**: On desktop, Orbit stays asleep while earlier Orbit plugins are active, keeps legacy folders, settings, and drafts untouched, translates `hotkeys.json` entries without overwriting existing or unrelated shortcuts, reads `replaceBuiltin` and `customCss` from `orbit-pdf/data.json`, and supports returning via **Switch back to legacy Orbit** ([details](docs/guide/earlier.md)).
+- **Safe legacy switchover**: On desktop, Orbit stays asleep while earlier Orbit plugins are active, keeps legacy folders, settings, and drafts untouched, translates `hotkeys.json` entries without overwriting existing or unrelated shortcuts, reads `replaceBuiltin` and `customCss` from `orbit-pdf/data.json`, and supports returning via **Switch back to legacy plugins** ([details](docs/guide/earlier.md)). Automatic import of legacy tasks and comments is still in progress.
 - **Consistent terminology**: Standardizes English and Simplified Chinese labels (such as `Vault`, `Note`, `Board`, `Thread`, `Message`, `Owner`, `Assignee`, `Maintainer`, `this device`, and American English spelling).
 - **Release documentation**: Moves active release tracking to this root changelog and updates [docs/releases.md](docs/releases.md) for the single `orbit-v<version>` release line.
 

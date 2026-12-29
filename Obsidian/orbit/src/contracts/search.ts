@@ -1,7 +1,7 @@
 import {
-  collection, command, contract, day, either, files, flag, key, list, maybe, moment, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, day, either, files, flag, key, list, maybe, moment, one, operation, orNull, point, setting, settingsPart, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Eye, Key, Moment, Name, Of, Stop } from "../kernel/index.ts";
+import type { About, AnyCollection, Context, Eye, Key, Moment, Name, Of, Stop } from "../kernel/index.ts";
 import { clipboard, pdf, workers } from "./services.ts";
 
 export const limits = {
@@ -28,6 +28,10 @@ export const leftOut = {
   closed: { zh: "在不搜索的文件夹里", en: "They are in folders that search leaves out" },
   private: { zh: "没有查找私密内容", en: "Private things were not looked through" },
   "too-large": { zh: "太大，没有查找", en: "They are too large to search" },
+  "meaning-off": { zh: "只按文字查找，没有按意思查找", en: "Searched by words only, not by meaning" },
+  "meaning-partly": { zh: "还没有准备好按意思查找，只按文字查找了", en: "Not ready to be found by meaning yet, so only their words were searched" },
+  "meaning-silent": { zh: "负责按意思查找的模型没有回应，这次只按文字查找", en: "The model that finds by meaning didn't answer, so only words were searched this time" },
+  "order-silent": { zh: "负责排序的模型没有及时回应，保留原来的顺序", en: "The model that orders the finds didn't answer in time, so they keep their usual order" },
   unread: { zh: "暂时读不到", en: "They can't be read at the moment" },
   off: { zh: "所属模块没有启用，或者没有回应", en: "The module they belong to is off or didn't answer" },
 } as const satisfies Record<string, Name>;
@@ -38,14 +42,14 @@ const count = (says: Name) => whole(0, 1_000_000_000, says);
 
 const asked = {
   words: text(limits.words, {
-    zh: "要找的内容。写法与 Obsidian 的搜索相同：空格表示都要有，`OR`、-、括号、“原文”、/正则/，以及 `path`:、`file`:、`tag`:、`content`:、`line`:、`block`:、`section`:、`task`:、`task-todo`:、`task-done`:、`match-case`:、`ignore-case`:[属性:值]；另有 `heading`:、`links`:、`linked-from`:。只用筛选条件时可以为空",
-    en: "What to look for, written as in Obsidian's search: a space means both, `OR`, -, brackets, \"exact words\", /regular expression/, `path`:, `file`:, `tag`:, `content`:, `line`:, `block`:, `section`:, `task`:, `task-todo`:, `task-done`:, `match-case`:, `ignore-case`:, [property:value]; also `heading`:, `links`:, `linked-from`:. May be empty when a filter says enough",
+    zh: "要找的内容。写法与 Obsidian 的搜索相同：空格表示都要有，OR、-、括号、\"原文\"、/正则/，path:、file:、tag:、content:、line:、block:、section:、task:、task-todo:、task-done:、match-case:、ignore-case:、[属性:值]；另有 heading:、links:、linked-from:。只用筛选条件时可以为空",
+    en: "What to look for, written as in Obsidian's search: a space means both, `OR`, -, brackets, \"exact words\", /regular expression/, path:, file:, `tag`:, `content`:, `line`:, `block`:, `section`:, `task`:, `task-todo`:, `task-done`:, `match-case`:, `ignore-case`:, [property:value]; also heading:, links:, `linked-from`:. May be empty when a filter says enough",
   }),
   kinds: maybe(list(text(60), limits.kinds, {
-    zh: "只要这些类型：`note`（名称）、`heading`、`text`、`table`、`file`，以及其他模块的 `task`、`comment`、`project`、`decision` 等；不写就是全部",
-    en: "Only these kinds: `note` (by name), `heading`, `text`, `table`, `file`, and those of other modules such as `task`, `comment`, `project`, `decision`; without it all",
+    zh: "只要这些类型：note（名称）、heading、text、table、file，以及其他模块的 task、comment、project、decision 等；不写就是全部",
+    en: "Only these kinds: note (by name), heading, text, table, file, and those of other modules such as `task`, `comment`, `project`, `decision`; without it all",
   })),
-  path: maybe(path({ zh: "只在这个文件夹或文件里找，从仓库顶层写起，如“项目”或“项目/计划.md”", en: "Only in this folder or file, from the top of the vault, such as Projects or Projects/Delta.md" })),
+  path: maybe(path({ zh: "只在这个文件夹或文件里找，从仓库顶层写起，如 项目 或 项目/三角洲.md", en: "Only in this folder or file, from the top of the vault, such as Projects or Projects/Delta.md" })),
   changed: maybe(either(
     shape({ from: day(), to: maybe(day()) }), shape({ from: maybe(day()), to: day() }),
     shape({ ref: one(["today", "yesterday", "this-week", "this-month", "this-year"]) }), shape({ ref: one(["last-days"]), days: whole(1, 1_000) }),
@@ -81,7 +85,7 @@ const found = shape({
   state: orNull(shape({ zh: text(60), en: text(60) }), { zh: "它现在怎样，如“已完成”“已解决”“已过期”；没有什么要说明时为 null", en: "How it stands now, such as Done, Resolved or No longer valid; null if there is nothing to say" }),
   version: orNull(text(80, { zh: "找到时笔记的版本，作为 docmodel.get 的 `since` 传入", en: "The version of the note in which it was found; pass it to docmodel.get as `since`" })),
   changed: orNull(moment({ zh: "最后修改时间", en: "When it was last changed" })),
-  matches: count({ zh: "一共匹配几处", en: "How many places match in all" }),
+  matches: count({ zh: "文字一共匹配几处；0 表示是按意思找到的", en: "How many places match by their words; 0: it was found by its meaning" }),
   places: list(place, limits.places, { zh: "其中的几处", en: "Some of these places" }),
 });
 export type Found = Of<typeof found>;
@@ -116,6 +120,7 @@ export const find = operation({
     limit: maybe(whole(1, limits.found, { zh: "最多几篇和几条，不写就是 20", en: "How many notes and items at most, 20 without it" })),
     places: maybe(whole(1, limits.places, { zh: "每篇最多给出几处，不写就是 3", en: "How many places of each at most, 3 without it" })),
     after: maybe(text(200, { zh: "上一次回答中的 next", en: "next of the answer before" })),
+    meaning: maybe(flag({ zh: "也按意思查找，措辞不同也能找到。不写时，已经为此选好模型就会用；false 表示只按文字", en: "Also find what means the same in other words. Without it, this is done where a model has been chosen for it; false: only by words" })),
     private: maybe(flag({ zh: "也查找私密条目。读到之后，本次运行不能再向他人写入或发送内容；不写则完全不碰私密条目", en: "Also look through private items. A run that has read one can no longer write or send anything to others; without it private items are not touched at all" })),
   }),
   progress: answer,
@@ -181,7 +186,7 @@ export const openSearch = operation({
 });
 
 export const openPlace = operation({
-  id: "search.open-place", feature: "search.open-place", does: "read", agent: "may",
+  id: "search.open-place", feature: "search.open-place", does: "read", agent: "may", uses: [files],
   name: { zh: "在原处打开", en: "Open at its place" },
   what: { zh: "打开笔记或附件，停在指定的位置，并标出要找的文字。", en: "Opens a note or an attachment at a place in it and marks the words that were looked for." },
   input: shape({
@@ -199,11 +204,15 @@ export const openPlace = operation({
 });
 
 export const copyFound = operation({
-  id: "search.copy", feature: "search.copy", does: "reach", agent: "never", uses: [files, workers, clipboard],
+  id: "search.copy", feature: "search.copy", does: "reach", agent: "may", uses: [files, workers, clipboard],
   name: { zh: "复制搜索结果", en: "Copy what was found" },
-  what: { zh: "把找到的笔记和条目作为一列链接放进剪贴板。", en: "Puts the notes and items that were found into the clipboard as a list of links." },
-  input: question,
-  output: shape({ copied: count({ zh: "复制了几条", en: "How many were copied" }) }),
+  what: { zh: "在本人窗口中，把找到的笔记和条目复制为链接。Agent 只能拿到有权查看的链接，不会改动剪贴板。", en: "Copies links in the person's window. Agents receive only links they may see, without changing the clipboard." },
+  input: shape({ ...asked, after: find.input.fields.after }),
+  output: shape({
+    copied: count({ zh: "复制了几条", en: "How many were copied" }),
+    links: maybe(list(text(20_000), limits.found, { zh: "未使用剪贴板时返回的链接", en: "Links returned without using the clipboard" })),
+    next: find.input.fields.after,
+  }),
   refuses: { "bad-words": badWords },
   says: ({ words }, language) => language === "zh" ? `复制“${words}”的搜索结果` : `Copy what was found for "${words}"`,
   example: { input: { words: "sediment core" } },
@@ -227,7 +236,7 @@ export const saveSearch = operation({
   }),
   output: shape({ search: key("search") }),
   writes: [writes(savedSearches, { create: true, fields: ["name", "question"] })],
-  refuses: { off: { zh: "团队中暂时不能保存搜索，尚未写入", en: "Searches can't be saved in a team yet. Nothing was written" } },
+  refuses: { "no-name": { zh: "请填写搜索名称。", en: "Give this search a name." } },
   says: ({ name }, language) => language === "zh" ? `保存搜索“${name}”` : `Save the search "${name}"`,
   example: { input: { name: "Cores of this month", question: { words: "sediment core", changed: { ref: "this-month" } } } },
 });
@@ -278,6 +287,12 @@ export const searchStatus = operation({
       failed: { zh: "没能准备好", en: "It could not be prepared" },
     }),
     ...reading,
+    meaning: orNull(shape({
+      model: text(200, { zh: "用哪个模型", en: "The model that is used" }),
+      here: flag({ zh: "是否由这台电脑上的程序处理", en: "Whether a program on this computer does it" }),
+      ready: count({ zh: "几篇笔记已经能按意思找到", en: "Notes that can be found by meaning" }), all: count({ zh: "一共几篇", en: "Of how many" }),
+      waits: orNull(shape({ zh: text(400), en: text(400) }), { zh: "为什么停下了；正常时为 null", en: "Why it has stopped; null while all is well" }),
+    }), { zh: "按意思查找准备得怎样；没有启用时为 null", en: "How far finding by meaning has come; null while it is off" }),
     characters: count({ zh: "内存中有多少字", en: "Characters that are held in memory" }),
     room: count({ zh: "这台设备最多放多少字，其余的在搜索时再读", en: "Characters for which this device has room; the rest is read during a search" }),
     left,
@@ -286,7 +301,7 @@ export const searchStatus = operation({
 });
 
 export const rebuildIndex = operation({
-  id: "search.rebuild", feature: "search.status", does: "reach", agent: "asks", uses: [files, workers],
+  id: "search.rebuild", feature: "search.status", does: "reach", agent: "may", uses: [files, workers],
   name: { zh: "重建索引", en: "Build the index again" },
   what: { zh: "丢掉这台设备上的索引，重新读入。笔记和条目不受影响，期间仍可搜索。", en: "Throws away the index on this device and reads everything again. Notes and items stay as they are, and searching goes on meanwhile." },
   input: shape({}),
@@ -298,9 +313,9 @@ export const rebuildIndex = operation({
 export const searchMoved = signal<Of<(typeof reading)["notes"]>>({ id: "search.moved", feature: "search.keep-up", name: { zh: "可搜索的内容已更新", en: "What can be searched has changed" } });
 
 export const replaceMagnifier = setting({
-  id: "search.replace-magnifier", feature: "search.magnifier", type: flag(), normal: true, for: "device", level: "main", at: "files/search", order: 10, agent: "may",
-  name: { zh: "放大镜打开 Orbit 的搜索", en: "The magnifier opens Orbit's search" },
-  what: { zh: "左侧边栏的放大镜打开 Orbit 的搜索，同时查找任务、评论和项目。Obsidian 自带的搜索仍然可以打开。", en: "The magnifier in the left sidebar opens Orbit's search, which also finds tasks, comments and projects. Obsidian's own search can still be opened." },
+  id: "search.replace-magnifier", feature: "search.magnifier", type: flag(), normal: true, for: "device", level: "main", agent: "may", at: "files/search", order: 10,
+  name: { zh: "放大镜打开 Orbit 搜索", en: "Use Orbit for the magnifier" },
+  what: { zh: "放大镜也能找到任务和评论；要更换快捷键，请在 Obsidian 的快捷键设置中搜索“打开搜索”。", en: "The magnifier also finds tasks and comments; to change the shortcut, find “Open search” in Obsidian’s Hotkeys settings." },
   words: [{ zh: "放大镜 搜索 替换 自带 恢复 原来的搜索", en: "magnifier search replace builtin native restore obsidian search" }],
   says: {
     on: { zh: "在这台设备上，放大镜打开 {Orbit 的搜索}。", en: "On this device, the magnifier opens {Orbit's search}." },
@@ -309,19 +324,19 @@ export const replaceMagnifier = setting({
 });
 
 export const closedFolders = setting({
-  id: "search.closed-folders", feature: "search.closed-folders", type: list(text(limits.path), limits.folders), normal: [], for: "person", level: "main", at: "files/search", order: 20, agent: "may",
+  id: "search.closed-folders", feature: "search.closed-folders", type: list(text(limits.path), limits.folders), normal: [], for: "person", level: "main", agent: "asks", at: "files/search", order: 20,
   name: { zh: "不搜索的文件夹", en: "Folders left out of search" },
-  what: { zh: "这些文件夹里的内容，你和 Agent 都不会搜到。Obsidian 中排除的文件同样不会搜到。", en: "Neither you nor agents find what is in these folders. Files that Obsidian excludes are left out too." },
+  what: { zh: "你和 Agent 都不能搜索这些文件夹及 Obsidian 排除的文件。", en: "Neither you nor your agents can search these folders or the files Obsidian excludes." },
   words: [{ zh: "排除 忽略 隐藏 文件夹 搜不到 隐私", en: "exclude ignore hide folder private not found" }],
   says: {
     none: { zh: "搜索 {所有文件夹}。", en: "Search looks through {all folders}." },
-    one: { zh: "搜索不包括 {1 个文件夹}。", en: "Search leaves out {1 folder}." },
-    some: { zh: "搜索不包括 {# 个文件夹}。", en: "Search leaves out {# folders}." },
+    one: { zh: "搜索不包括{一个文件夹}。", en: "Search leaves out {1 folder}." },
+    some: { zh: "搜索不包括{这些文件夹}。", en: "Search leaves out {these folders}." },
   },
 });
 
 export const keepRecent = setting({
-  id: "search.keep-recent", feature: "search.recent", type: flag(), normal: true, for: "device", level: "advanced", at: "files/search", order: 30, agent: "may",
+  id: "search.keep-recent", feature: "search.recent", type: flag(), normal: true, for: "device", level: "advanced", agent: "may", at: "files/search-more", order: 30,
   name: { zh: "记住最近的搜索", en: "Remember recent searches" },
   what: { zh: "只保存在这台设备上，可以随时清除。", en: "They stay on this device and can be cleared at any time." },
   words: [{ zh: "搜索 历史 记录 清除", en: "search history recent clear" }],
@@ -349,9 +364,35 @@ export interface ItemSource {
    * Everything that `eye` may see. With `shared`, private records must not even be read, as in `eye.all(tasks, "shared")`:
    * a run of an agent that has read one can't write or send anything to others afterwards.
    */
-  entries(eye: Eye, scope: "all" | "shared"): Iterable<Findable> | AsyncIterable<Findable>;
+  entries(eye: Eye, scope: "all" | "shared", closed?: (path: string) => boolean): Iterable<Findable> | AsyncIterable<Findable>;
   watch(changed: () => void): Stop;
 }
+export function itemSource(context: Pick<Context, "live" | "newest">, tables: readonly AnyCollection[], entries: ItemSource["entries"]): ItemSource {
+  return {
+    entries,
+    watch(changed) {
+      const stop = tables.map(table => {
+        const before = context.newest(table);
+        let first = true;
+        return context.live(table, {}, () => {
+          if (!first) return changed();
+          first = false;
+          const now = context.newest(table);
+          if (before?.act !== now?.act || before?.read !== now?.read) changed();
+        });
+      });
+      return () => { for (const end of stop) end(); };
+    },
+  };
+}
+
+export function itemTimes(about: About) {
+  return {
+    ...(about.made.at && { created: about.made.at }),
+    ...(about.last.at && { changed: about.last.at }),
+  };
+}
+
 export const itemSources = point<{ readonly kind: string; readonly name: Name; readonly icon: string }, ItemSource>({ id: "search.items", feature: "search.items", name: { zh: "可以搜到的条目", en: "Items that can be found" } });
 
 export interface FilePart { readonly at: string; readonly page: number | null; readonly text: string }
@@ -362,22 +403,30 @@ export interface FileReader {
 /** Who draws words out of a kind of attachment. A picture is such a kind too. */
 export const fileReaders = point<{ readonly what: "pdf" | "word" | "canvas" | "text" | "picture"; readonly endings: readonly string[] }, FileReader>({ id: "search.files", feature: "search.files", name: { zh: "读取附件文字的方式", en: "Ways to read the words of attachments" } });
 
-export interface VectorMaker {
-  /** Vectors may be compared only if their fingerprints are equal: it names provider, model, version, prompt and form. */
-  readonly space: { readonly fingerprint: string; readonly format: "int8" | "float32"; readonly dimensions: number };
-  make(texts: readonly string[], of: "excerpts" | "question", signal: AbortSignal): Promise<readonly (Int8Array | Float32Array)[]>;
+/** Under which terms words go to a model: those of `model.status` with this seal, and no others. */
+export interface Asking {
+  readonly seal: string;
+  readonly signal: AbortSignal;
+  /** Asked when nothing is left to wait for, right before the words leave. False: they stay here. */
+  leaves(): boolean;
 }
-/** Who turns words into vectors, on this device or at a service. */
-export const vectorMakers = point<{ readonly where: "device" | "service" }, VectorMaker>({ id: "search.vectors", feature: "search.meaning", name: { zh: "生成向量的方式", en: "Ways to make vectors" } });
+export interface VectorMaker {
+  /** Vectors may be compared only if their fingerprints are equal: it names address, model, prompt and form. */
+  fingerprint(terms: { readonly model: string; readonly destination: string }): string;
+  /** One for each text and in the same order. Refused with the reason of the model door, such as unreachable. */
+  make(texts: readonly string[], of: "passages" | "question", asking: Asking): Promise<readonly Int8Array[]>;
+}
+/** Who turns words into vectors. */
+export const vectorMakers = point<Record<never, never>, VectorMaker>({ id: "search.vectors", feature: "search.meaning", name: { zh: "生成向量的方式", en: "Ways to make vectors" } });
 
 export interface Ranker {
-  /** How well each excerpt answers the question, from 0 to 1 and in the same order. It may only reorder what was found, never add or hide. */
-  rank(question: string, excerpts: readonly string[], signal: AbortSignal): Promise<readonly number[]>;
+  /** How well each find answers the question, the higher the better and in the same order. It may only reorder what was found, never add or hide. */
+  rank(question: string, finds: readonly string[], asking: Asking): Promise<readonly number[]>;
 }
-/** Who can put the best finds in order, such as a decision model at a service. */
-export const rankers = point<{ readonly where: "device" | "service" }, Ranker>({ id: "search.rankers", feature: "search.rerank", name: { zh: "重新排列结果的方式", en: "Ways to put finds in a better order" } });
+/** Who can put the best finds in order, such as a decision model. */
+export const rankers = point<Record<never, never>, Ranker>({ id: "search.rankers", feature: "search.rerank", name: { zh: "重新排列结果的方式", en: "Ways to put finds in a better order" } });
 
-export const searchView = view({ id: "search.main", feature: "search.find", name: { zh: "搜索", en: "Search" }, icon: "search", place: "side", type: "orbit-search", input: openSearch.input });
+export const searchView = view({ id: "search.main", feature: "search.find", name: { zh: "搜索", en: "Search" }, icon: "search", place: "left", type: "orbit-search", input: openSearch.input, localInput: true, instead: { type: "search", when: replaceMagnifier } });
 
 export const searchModule = contract({
   id: "search", name: { zh: "搜索", en: "Search" },
@@ -388,11 +437,13 @@ export const searchModule = contract({
   settings: [closedFolders, keepRecent, replaceMagnifier],
   points: [fileReaders, itemSources, rankers, vectorMakers],
   gives: [
-    way("menu", openSearch, { id: "search.in-folder", at: "file", group: "open", icon: "search", name: { zh: "在这里搜索", en: "Search in here" } }),
+    way("menu", openSearch, { id: "search.folder", at: "file", only: ["folder"], group: "open", icon: "search", name: { zh: "在文件夹中搜索", en: "Search in this folder" } }),
+    settingsPart({ id: "search.index", feature: "search.status", name: { zh: "搜索索引", en: "Search index" }, icon: "search", at: "files/search-more", order: 40 }),
     way("link", openSearch, { id: "search.link" }),
     searchView,
+    command(openSearch, { id: "search.obsidian", name: { zh: "用 Obsidian 搜索", en: "Search in Obsidian" }, icon: "search", input: { with: "obsidian" } }),
     command(openSearch, { icon: "search" }),
-    command(openSearch, { id: "search.open-obsidian", input: { with: "obsidian" }, name: { zh: "用 Obsidian 自带的搜索查找", en: "Search with Obsidian's own search" }, icon: "search" }),
+    way("menu", openSearch, { id: "search.selection", at: "editor", group: "open", icon: "search", name: { zh: "搜索选中的文字", en: "Search selected text" } }),
   ],
   skill: {
     zh: "找资料先用 search.find：`words` 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 `file`、`at` 和 `since`（即 `version`）读原文，附件用 search.list-excerpts。被拒绝为 `unsure` 说明笔记已经改动，重新搜索即可。`complete` 为 false 或 `left` 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",

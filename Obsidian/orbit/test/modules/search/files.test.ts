@@ -12,6 +12,7 @@ import { createPdf } from "../../../src/platform/services/pdf.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
 import type { ToIndex } from "../../../src/shared/search/types.ts";
 import { createIndex } from "../../../src/workers/index/held.ts";
+import { noVectors } from "../../kit/vectors.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -109,6 +110,7 @@ function searching(options: { readonly mobile?: boolean; readonly pdfCalls?: { c
   });
   pool.register("index", worker => {
     const post = createIndex({
+      store: noVectors(),
       readQuestion, now: clock.now, send: worker.post, later: (ms, run) => world.later(ms, run),
       nameFit: (sheet, names) => {
         const at = sheet.title.toLowerCase().indexOf(names.toLowerCase());
@@ -124,7 +126,7 @@ function searching(options: { readonly mobile?: boolean; readonly pdfCalls?: { c
     worker.onMessage(message => { sent.push(message as ToIndex); post(message as ToIndex); });
   });
   const keep = new SearchKeep({
-    vaultFiles: disk.service, workers: pool.service, mobile: options.mobile ?? false, signal: life.signal, work, now: clock.now,
+    vault: disk.service, workers: pool.service, mobile: options.mobile ?? false, signal: life.signal, work, now: clock.now,
     readWords: (file, signal) => files.words(file, signal), moved() {},
   });
   state.keep = keep;
@@ -186,6 +188,25 @@ test("a locked, a damaged, a scanned and a 300-page PDF say what they are throug
   assert.match(canvas.excerpts[0]!.text, /to quay/);
   assert.match((await run({ file: "file:note", }, key => key === "file:note" ? "Files/notes.txt" : undefined)).excerpts[0]!.text, /quay/);
   assert.equal((await run({ file: "Files/notes.txt", budget: 5 })).next !== null, true);
+  v.life.abort();
+});
+
+test("a folder closed during a cache lookup blocks both the answer and indexing", { tags: ["search.files", "search.closed-folders"] }, async () => {
+  const path = "Files/plan.pdf", closed = new Set<string>();
+  const store: WordKeep = {
+    async get() {
+      closed.add(path);
+      return { text: "private", parts: [{ at: "page=1", page: 1, text: "private" }] };
+    },
+    async put() { assert.fail("a closed file must not be cached"); },
+  };
+  const v = plain({ count: 0 }, { closed, store });
+  v.disk.seed(path, pdfBytes({ pages: ["private"] }));
+  await assert.rejects(v.files.listExcerpts({ file: path }, v.life.signal), (error: unknown) => error instanceof Refusal && error.code === "closed");
+  closed.clear();
+  const info = v.disk.service.get(path)!;
+  assert.deepEqual(await v.files.words({ path, changed: info.changed, bytes: info.bytes, created: info.created ?? null }, v.life.signal), { text: null, why: "closed" });
+  assert.equal(v.calls.count, 0);
   v.life.abort();
 });
 

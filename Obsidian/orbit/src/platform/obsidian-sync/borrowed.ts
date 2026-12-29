@@ -1,7 +1,10 @@
+import { logFolder as log } from "../../shared/orbit-root.ts";
 import type { CarrierState, Piece } from "../../contracts/sync.ts";
 
 interface Native {
   initialized: boolean;
+  conflictAction?: string;
+  syncLog?: readonly { type?: string; info?: string; file?: string; ts?: number; error?: boolean }[];
   vaultId: unknown;
   getRemoteVaultId(): unknown;
   getStatus(): unknown;
@@ -32,7 +35,6 @@ interface Native {
 type Plugin = { enabled: boolean; instance: Native };
 const validNumber = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const dictionary = (o: object) => !!o && typeof o === "object" && [null, Object.prototype].includes(Object.getPrototypeOf(o));
-const log = "Orbit/log/";
 const sample = log + "record.jsonl";
 const encryptedOverhead = 12 + 16;
 type Reason = CarrierState["phase"] | "unknown" | "other-types-off" | "excluded";
@@ -110,6 +112,36 @@ function observe(plugin: Plugin, online: boolean, original: string | null | unde
 }
 
 const pluginOf = (app: unknown) => (app as { internalPlugins: { plugins: { sync: Plugin } } }).internalPlugins.plugins.sync;
+
+export function watchCopies(app: unknown, now: () => number) {
+  const native = read(() => pluginOf(app).instance);
+  const copies = new Map<string, number>();
+  const enabled = () => !!native && read(() => {
+    const plugin = pluginOf(app);
+    return plugin.enabled && plugin.instance === native && native.conflictAction === "conflict";
+  }) === true;
+  let last = read(() => native?.syncLog?.at(-1));
+  const heard = () => {
+    const item = read(() => native?.syncLog?.at(-1));
+    if (!enabled() || !item || item === last) return;
+    last = item;
+    if (item.info === "Fully synced") copies.clear();
+    if (item.type !== "merge" || item.error || item.info !== "Conflicted copy stored" || !item.file || !item.ts) return;
+    const elapsed = now() - item.ts;
+    if (elapsed < 0 || elapsed > 10_000) return;
+    copies.set(item.file, item.ts);
+  };
+  const ref = read(() => native?.on("new-log", heard));
+  return {
+    has(path: string) {
+      const at = copies.get(path);
+      if (!ref || at === undefined || !enabled() || now() < at || now() - at > 10_000) return false;
+      copies.delete(path);
+      return true;
+    },
+    stop() { copies.clear(); if (ref && native) native.offref(ref); },
+  };
+}
 
 export function syncVault(app: unknown): string | null {
   return read(() => {

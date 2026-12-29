@@ -1,4 +1,4 @@
-import { placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
+import { clausesOf, placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
 import { repeat } from "../../contracts/repeat.ts";
 import type { Key, Name, Type } from "../../kernel/index.ts";
 import { samePerson, type Stamped } from "../../shared/author.ts";
@@ -50,6 +50,24 @@ export function controlOf(type: Type<any>): Control {
   throw new TypeError("no control changes a value of this type");
 }
 
+export interface RowClause { readonly field: string; readonly text: string }
+export interface FactRow { readonly controls: readonly RowClause[]; readonly quiet: string | null }
+
+const capEn = (text: string): string => text ? text[0]!.toUpperCase() + text.slice(1) : text;
+
+export function rowOf(words: Name, language: "zh" | "en", changes: ReadonlySet<string>): FactRow {
+  const { state: hasState, rest } = clausesOf(words[language], language);
+  const controls: RowClause[] = hasState ? [{ field: "state", text: "{state}" }] : [];
+  const quietParts: string[] = [];
+  for (const clause of rest) {
+    const editable = placesOf(clause).filter(place => changes.has(place));
+    if (editable.length === 1) controls.push({ field: editable[0]!, text: language === "en" ? capEn(clause) : clause });
+    else quietParts.push(clause);
+  }
+  const sep = language === "zh" ? "，" : ", ";
+  return { controls, quiet: quietParts.length ? (language === "en" ? capEn(quietParts.join(sep)) : quietParts.join(sep)) : null };
+}
+
 /** The one sentence of facts: what the kind says, and each further fact as one more clause before the stop. */
 export function withClauses(words: Name, clauses: readonly Name[]): Name {
   const one = (language: "zh" | "en", comma: string, stop: string) => [words[language].replace(/[。.]$/, ""), ...clauses.map(clause => clause[language])].join(comma) + stop;
@@ -99,7 +117,7 @@ export function along({ among, anchor }: Trail, step: 1 | -1): Key | null {
   return at < 0 ? null : among[at + step] ?? null;
 }
 
-export type Command = "next" | "previous" | "up" | "down" | "back" | "step" | "actions" | "undo";
+export type Command = "next" | "previous" | "up" | "down" | "back" | "forward" | "step" | "actions" | "undo";
 export interface Press { readonly key: string; readonly alt?: boolean; readonly mod?: boolean; readonly shift?: boolean; readonly composing?: boolean; readonly prevented?: boolean }
 export function commandOf({ key, alt, mod, shift, composing, prevented }: Press, inside: "page" | "row" | "text" | "blank"): Command | null {
   if (prevented || composing || shift || inside === "text") return null;
@@ -107,6 +125,7 @@ export function commandOf({ key, alt, mod, shift, composing, prevented }: Press,
   if (mod && !alt) return key === "Enter" ? "step" : key.toLowerCase() === "k" ? "actions" : key.toLowerCase() === "z" ? "undo" : null;
   if (!alt || mod) return null;
   if (key === "ArrowLeft") return "back";
+  if (key === "ArrowRight") return "forward";
   return key === "ArrowDown" ? inside === "row" ? "down" : "next" : key === "ArrowUp" ? inside === "row" ? "up" : "previous" : null;
 }
 

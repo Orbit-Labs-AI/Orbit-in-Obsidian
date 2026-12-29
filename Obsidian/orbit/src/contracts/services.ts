@@ -1,6 +1,16 @@
 import type { HostDevice } from "./platform.ts";
 import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
+export const deviceAccess = {
+  auth: { net: "key" },
+  model: { net: "key" },
+  forge: { net: "connection", processes: "forge.auth-source" },
+  card: { web: "card.fetch-online" },
+  cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
+  export: { net: "never" },
+  agent: { processes: "agent.programs" },
+} as const;
+
 export interface NetRequest {
   readonly url: string;
   readonly method?: string;
@@ -39,11 +49,8 @@ export const net: Service<Net> = service<Net>("net", {
   zh: "这台设备当前无法访问网络。",
 }, "named");
 
-type OperationCheckedPress = Gesture;
-
 export interface WebRequest {
   readonly url: string;
-  readonly press?: OperationCheckedPress | undefined;
   readonly kind: "head" | "page" | "picture";
   readonly most: number;
 }
@@ -84,28 +91,34 @@ export interface ProcessCommand {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+/** `program`: where it was found, by the name that stays through its updates. */
 export interface ProcessResult {
+  readonly program?: string;
   readonly code: number;
   readonly out: Uint8Array;
   readonly err: string;
 }
 
+/** Without `cwd` a program starts in an empty folder of its own outside the vault, which goes when it has ended. `files` lie in that folder, for nobody else to read. */
 export interface ProcessOpenCommand {
   readonly program: string;
   readonly args: readonly string[];
   readonly cwd?: string;
+  readonly files?: Readonly<Record<string, string>>;
   readonly env?: Readonly<Record<string, string>>;
 }
 
 export interface ProcessHandle {
   write(data: string | Uint8Array): Promise<void>;
   closeInput?(): Promise<void>;
+  readonly folder?: Promise<string>;
   readonly out: AsyncIterable<Uint8Array>;
   readonly err?: Promise<string>;
   readonly ended: Promise<number>;
 }
 
 export interface Processes {
+  readonly windows?: boolean;
   run(command: ProcessCommand, signal: AbortSignal): Promise<ProcessResult>;
   open(command: ProcessOpenCommand, signal: AbortSignal): ProcessHandle;
 }
@@ -233,7 +246,7 @@ export const banners: Service<Banners> = service<Banners>("banners", {
 }, ["notify"]);
 
 export interface SaveAs {
-  save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;
+  save(name: string, data: Uint8Array): Promise<string | null>;
 }
 
 export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {
@@ -278,7 +291,7 @@ export interface VaultCommit {
   readonly id: string;
   /** When its author wrote it, in milliseconds. */
   readonly at: number;
-  readonly author: { readonly name: string; readonly email: string };
+  readonly author: { readonly name: string; readonly email: string; readonly local?: boolean; readonly person?: string };
   readonly message: string;
   /** What it changed. Empty for a merge, which only repeats what its parents say. */
   readonly changes: readonly {
@@ -304,7 +317,7 @@ export interface VaultHistory {
 export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
   en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
   zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
-}, "named");
+}, "named", ["commits", "contents"]);
 
 /** Files that belong to private records, such as a picture in a chat. They lie where private records lie, by the same decision in the same place. */
 export interface PrivateFiles {

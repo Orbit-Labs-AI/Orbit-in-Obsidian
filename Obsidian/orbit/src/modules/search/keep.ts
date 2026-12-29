@@ -5,14 +5,14 @@ import { closedFolders, limits, searchMoved, type Answer, type FindInput, type L
 import { workers, type Workers } from "../../contracts/services.ts";
 import { files, filesChanged, Refusal, type Context, type FileChange, type Files, type Point, type Stop } from "../../kernel/index.ts";
 import { closedBy, folderNames } from "../../shared/search/closed.ts";
-import { atOnce, isNote, type NamedFile, type ToIndex, type WordPart } from "../../shared/search/types.ts";
+import { atOnce, isNote, type FromIndex, type NamedFile, type ToIndex, type WordPart } from "../../shared/search/types.ts";
 import { onStop, SearchLine } from "./line.ts";
 import { IndexStatus, unavailable } from "./status.ts";
 
 export type WordsRead = { readonly text: string; readonly parts: readonly WordPart[] } | { readonly text: null; readonly why: LeftOut };
 
 interface Home {
-  readonly vaultFiles: Pick<Files, "all" | "get" | "read">;
+  readonly vault: Pick<Files, "all" | "get" | "read">;
   readonly workers: Workers | undefined;
   readonly mobile: boolean;
   readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead>;
@@ -28,7 +28,13 @@ interface Home {
 }
 
 type Pages = AsyncGenerator<Answer, Answer>;
-type WithItems = (run: (set: string | null) => Pages) => Pages;
+type WithItems = (run: (set: string | null, sense?: Int8Array) => Pages) => Pages;
+type Meant = Extract<ToIndex, { do: "meaning" }>;
+interface Senses {
+  hear(message: Extract<FromIndex, { is: "passages" | "unkept" }>): void;
+  /** The worker has begun, with nothing asked of it yet. */
+  awake(): void;
+}
 const release = "search:release", ahead = "search:ahead";
 const same = (old: NamedFile, next: NamedFile) =>
   old.changed === next.changed && old.bytes === next.bytes && old.created === next.created;
@@ -40,6 +46,8 @@ export class SearchKeep {
   #folders = new Set<string>();
   #failed = false;
   #onReset: (() => void) | undefined;
+  #senses: Senses | undefined;
+  #meant: Meant | undefined;
   readonly #status: IndexStatus;
   readonly #files = new Map<string, NamedFile>();
   readonly #wanted = new Set<string>();
@@ -47,9 +55,12 @@ export class SearchKeep {
   #unwatch: Stop | undefined;
   #hidden = closedBy([]);
   #version = 0;
+  #revision = 0;
   #awake = false;
+  #listed = false;
   #reading: NamedFile | undefined;
   #ahead = false;
+  #forgets: Meant | undefined;
   #views = 0;
   #requests = 0;
   #listing: Promise<void> | undefined;
@@ -66,10 +77,12 @@ export class SearchKeep {
         this.#wanted.clear();
         this.#status.clear();
         this.#awake = false;
+        this.#listed = false;
       },
       receive: message => {
         if (!this.#awake) return;
-        if (message.is === "holds") {
+        if (message.is === "passages" || message.is === "unkept") this.#senses?.hear(message);
+        else if (message.is === "holds") {
           if (this.#status.update(message)) this.#home.moved(message.notes);
         } else {
           if (!this.#requests && !this.#ahead) { this.#drop(); return; }
@@ -92,6 +105,26 @@ export class SearchKeep {
   }
 
   onReset(run: () => void) { this.#onReset = run; }
+  onSenses(senses: Senses) { this.#senses = senses; }
+
+  /** Whether notes are found by meaning too, and with which vectors. It holds for every worker from now on. */
+  meaning(message: Meant) {
+    this.#meant = message.by ? message : undefined;
+    if (this.#awake) this.#line!.send(message);
+    else if (message.forget && this.#available && this.#line) this.#forgets = message;
+  }
+  tell(message: Exclude<ToIndex, { do: "ask" | "stop" }>) { if (this.#awake) this.#line!.send(message); }
+  get meant() { return this.#status.meant; }
+
+  /** The index has read this note as it stands now, and it may still be found. */
+  isCurrent(path: string) {
+    const sent = this.#files.get(path), live = this.#file(path);
+    return !!sent && !!live && same(sent, live);
+  }
+  holds(path: string, revision: number | undefined) {
+    return revision !== undefined && this.#files.get(path)?.revision === revision && this.isCurrent(path);
+  }
+  isFresh({ found }: Answer) { return found.every(({ file }) => !file || this.isCurrent(file)); }
 
   guard(value: Pick<Guard, "privacy"> | undefined) {
     if (this.#home.signal.aborted || this.#privacy === value) return;
@@ -133,6 +166,7 @@ export class SearchKeep {
   #clear() {
     this.#version++;
     this.#awake = false;
+    this.#listed = false;
     this.#listing = undefined;
     this.#reading = undefined;
     this.#onReset?.();
@@ -175,7 +209,7 @@ export class SearchKeep {
 
   #file(path: string): NamedFile | undefined {
     if (path.length > limits.path || this.closed(path)) return;
-    const file = this.#home.vaultFiles.get(path);
+    const file = this.#home.vault.get(path);
     if (file && !file.folder && file.path === path) {
       return { path, bytes: file.bytes, changed: file.changed, created: file.created ?? null };
     }
@@ -200,8 +234,9 @@ export class SearchKeep {
         if (!file || force) gone.push(path);
       }
       if (file) {
-        files.push(file);
-        this.#files.set(path, file);
+        const next = { ...file, revision: ++this.#revision };
+        files.push(next);
+        this.#files.set(path, next);
       }
     }
     flush();
@@ -211,9 +246,13 @@ export class SearchKeep {
     this.#line!.send({ do: "hold", room: this.#status.room, ahead: this.#ahead, inside: !this.#home.mobile });
     this.#failed = false;
     this.#awake = true;
+    const meant = this.#meant ?? this.#forgets;
+    this.#forgets = undefined;
+    if (meant) this.#line!.send(meant);
+    this.#senses?.awake();
     const seen = new Set<string>();
     let batch: string[] = [], checked = 0;
-    for (const { path, folder } of this.#home.vaultFiles.all()) {
+    for (const { path, folder } of this.#home.vault.all()) {
       if (!folder) { seen.add(path); batch.push(path); }
       if (++checked % atOnce === 0) {
         this.#send(batch);
@@ -234,6 +273,7 @@ export class SearchKeep {
       }
     }
     this.#send(batch);
+    if (!this.#listed) { this.#listed = true; this.#line!.send({ do: "files", files: [], gone: [], whole: true }); }
   }
 
   #refresh() {
@@ -277,14 +317,14 @@ export class SearchKeep {
       this.#wanted.delete(path);
       if (file) {
         this.#reading = file;
-        try { await this.#read(file); }
+        try { await this.#readSharedNote(file); }
         finally { if (this.#reading === file) this.#reading = undefined; }
       }
       this.#scheduleRead();
     });
   }
 
-  async #read(file: NamedFile) {
+  async #readSharedNote(file: NamedFile) {
     const { path, changed, bytes } = file;
     const current = () => {
       if (!this.#awake || this.#files.get(path) !== file) return false;
@@ -297,7 +337,7 @@ export class SearchKeep {
     const note = isNote(path);
     let text: string | null = null, parts: readonly WordPart[] | undefined, why: LeftOut | undefined;
     if (note) {
-      try { text = await this.#home.vaultFiles.read(path); }
+      try { text = await this.#home.vault.read(path); }
       catch { text = null; }
     } else if (this.#home.readWords) {
       try {
@@ -333,18 +373,13 @@ export class SearchKeep {
         if (!this.#available) return unavailable();
         if (!this.#views || !this.#awake || this.#listing) await this.#refresh();
         if (version !== this.#version) continue;
-        const run = (set: string | null) => this.#line!.find(input, signal, set);
+        const run = (set: string | null, sense?: Int8Array) => this.#line!.find(input, signal, set, sense);
         const pages = withItems ? withItems(run) : run(null);
         try {
           for (;;) {
             const step = await pages.next();
             if (version !== this.#version) break;
-            const stale = step.value.found.some(({ file }) => {
-              if (!file) return false;
-              const sent = this.#files.get(file), live = this.#file(file);
-              return !sent || !live || !same(sent, live);
-            });
-            if (stale) { this.policyChanged(); break; }
+            if (!this.isFresh(step.value)) { this.policyChanged(); break; }
             if (step.done) return step.value;
             yield step.value;
           }
@@ -362,11 +397,13 @@ export class SearchKeep {
   }
 }
 
-export async function keepSearch(context: Context, options: { readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead> } = {}) {
+export const isMobile = (context: Context) => !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer";
+
+export async function keepSearch(context: Context, options: Pick<Home, "readWords"> = {}) {
   const keep = new SearchKeep({
-    vaultFiles: context.use(files), workers: context.has(workers) ? context.use(workers) : undefined,
-    mobile: !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer",
-    signal: context.signal, now: context.now, work: context.work, ...(options.readWords ? { readWords: options.readWords } : {}),
+    vault: context.use(files), workers: context.has(workers) ? context.use(workers) : undefined,
+    mobile: isMobile(context),
+    signal: context.signal, now: context.now, work: context.work, ...options,
     moved: notes => context.emit(searchMoved, notes),
   });
   keep.folders(context.setting(closedFolders));

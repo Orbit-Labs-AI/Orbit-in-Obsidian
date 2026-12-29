@@ -34,7 +34,7 @@ export const waitingThreads = (context: Pick<Watch, "me" | "workspace">, nameOf:
       found.push({
         entry: `answer/${thread.thread}`, round: row.comment, kind: !agent && row.said.names.some(name => means(name.target, me)) ? "mention" : "answer",
         item: thread.thread, title: said, line: null, where: where ?? (look.nameOf(thread.on) === thread.on ? null : look.nameOf(thread.on)),
-        since: writtenAt(row.$.made), due: null, from: { person: author.person, agent }, revision: thread.$.revision,
+        since: writtenAt(row.$.made), due: null, from: { person: author.person, agent, ...author.agent?.model ? { model: author.agent.model } : {} }, revision: thread.$.revision,
         private: !privacy || Boolean(thread.$.private) || Boolean(row.$.private) || scope !== "shared",
       });
     }

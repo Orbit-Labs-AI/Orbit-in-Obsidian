@@ -63,7 +63,7 @@ async function verifyAdapterAndLeakFree(
       if (!svc) throw new Error("obsidianSync service was not attached");
       svc.watch(() => {});
       const report = svc.inspect();
-      const arrived = svc.arrived({ path: "Orbit/log/dev/a.jsonl", bytes: 64, sum: "0".repeat(20) });
+      const arrived = svc.arrived({ path: "Orbit-Ob/log/dev/a.jsonl", bytes: 64, sum: "0".repeat(20) });
       const firstWait = await svc.waitForFirstDownload({ timeoutMs: 2000 });
       last = {
         mobile: Boolean((window as any).app.isMobile),
@@ -372,14 +372,14 @@ async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
           const next = plugin.running.orbit;
           const { drafts } = (await next.me.call(next.named("editor.list-drafts"), { module: "comment" })).out;
           const kept = drafts.some((row: any) => row.key === draft && row.preview === text && row.length === text.length);
-          for (const folder of (await vault.adapter.list("Orbit/log")).folders) {
+          for (const folder of (await vault.adapter.list("Orbit-Ob/log")).folders) {
             for (const file of (await vault.adapter.list(folder)).files) {
               const raw = await vault.adapter.read(file);
               if (raw.includes(path) || raw.includes(text)) throw new Error("Private words in shared log");
             }
           }
           await vault.delete(marker);
-          return { refused, kept, sent: await vault.adapter.exists("Orbit/private/log"), workspace: next.me.workspace.kind };
+          return { refused, kept, sent: await vault.adapter.exists("Orbit-Ob/private/log"), workspace: next.me.workspace.kind };
         });
         console.log(lang, "private before team arrival", JSON.stringify(privateWrite));
         assert.ok(!privateWrite.refused || privateWrite.kept);

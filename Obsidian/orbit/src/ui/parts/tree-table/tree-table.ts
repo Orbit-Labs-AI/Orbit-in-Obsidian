@@ -114,7 +114,7 @@ export const TreeTable = component({
   role: "treegrid",
   keys: [
     { press: "ArrowDown", does: ["下一行", "Next row"] }, { press: "ArrowUp", does: ["上一行；从第一行到列名", "Row before; from the first one to the names of the columns"] },
-    { press: "ArrowRight", does: ["展开，再按到下一级", "Opens it, then goes one level down"] }, { press: "ArrowLeft", does: ["收起，再按到上一级", "Folds it, then goes one level up"] },
+    { press: "ArrowRight", does: ["展开，再按到下一级", "Opens it, then goes one level down"] }, { press: "ArrowLeft", does: ["收起，再按到上一级", "Collapses it, then goes one level up"] },
     { press: "Home", does: ["第一行", "First row"] }, { press: "End", does: ["最后一行", "Last row"] },
     { press: "Enter", does: ["打开这一行", "Opens the row"] },
     { press: "Shift+ArrowRight", does: ["在列名上：加宽这一列", "On the name of a column: makes it wider"] },
