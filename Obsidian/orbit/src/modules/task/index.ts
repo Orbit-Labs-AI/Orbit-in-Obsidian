@@ -7,7 +7,7 @@ import { datedTasks } from "./dated.ts";
 import { taskReferences } from "./reference.ts";
 import { page } from "./page.ts";
 import { reads } from "./read.ts";
-import { waitingTasks } from "./waiting.ts";
+import { progressTasks, waitingTasks } from "./waiting.ts";
 import { Work, type WorkHooks } from "./work.ts";
 import { writes } from "./write.ts";
 
@@ -35,6 +35,7 @@ export function createTaskModule(options: TaskOptions = {}) {
         },
         "task.passages-dialog": options.drawPassages ?? (() => {}),
         "task.old": oldTasks(context),
+        "task.progress": progressTasks(work),
         "task.reference": taskReferences(context),
         "task.waiting": waitingTasks(work, item),
       },

@@ -5,6 +5,32 @@ import { words } from "./words.ts";
 
 export { drawnQuote };
 
+export const FOLDED_QUOTE_CHARS = 180;
+export const FOLDED_QUOTE_LINES = 3;
+export const FOLDED_BODY_CHARS = 420;
+export const FOLDED_BODY_LINES = 8;
+
+export function foldQuote(quote: string, maxChars = FOLDED_QUOTE_CHARS, maxLines = FOLDED_QUOTE_LINES): { readonly text: string; readonly full?: string } {
+  const full = drawnQuote(quote);
+  const lines = full.split("\n");
+  const chars = Array.from(full);
+  if (lines.length <= maxLines && chars.length <= maxChars) return { text: full };
+  let cut = lines.slice(0, maxLines).join("\n");
+  const cutChars = Array.from(cut);
+  if (cutChars.length > maxChars) cut = cutChars.slice(0, Math.max(1, maxChars - 1)).join("").trimEnd();
+  return { text: cut.trimEnd() + "…", full };
+}
+
+export function foldCommentText(raw: string, maxChars = FOLDED_BODY_CHARS, maxLines = FOLDED_BODY_LINES): string | null {
+  const text = raw.replace(/\r\n?/g, "\n").trim();
+  const lines = text.split("\n");
+  const chars = Array.from(text);
+  if (lines.length <= maxLines && chars.length <= maxChars) return null;
+  let cut = lines.slice(0, maxLines).join("\n");
+  const cutChars = Array.from(cut);
+  if (cutChars.length > maxChars) cut = cutChars.slice(0, Math.max(1, maxChars - 1)).join("").trimEnd();
+  return cut.trimEnd() + "…";
+}
 export function saysOf({ standing, now }: Pick<Shown, "standing" | "now">): { readonly says?: Words; readonly lost?: true } {
   if (standing.is === "looking") return { says: words.looking };
   const said = saidOf(now);
@@ -12,5 +38,6 @@ export function saysOf({ standing, now }: Pick<Shown, "standing" | "now">): { re
 }
 
 export const passageView = (key: string, quote: string, shown: Shown | undefined, acts: Pick<ThreadPassage, "onJump" | "onChoose" | "onRemove">): ThreadPassage => {
-  return { key, text: drawnQuote(quote), ...shown ? saysOf(shown) : {}, ...acts };
+  const folded = foldQuote(quote);
+  return { key, text: folded.text, ...folded.full ? { full: folded.full } : {}, ...shown ? saysOf(shown) : {}, ...acts };
 };

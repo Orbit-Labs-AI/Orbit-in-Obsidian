@@ -1,5 +1,6 @@
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
+import type { LastPictures } from "../../contracts/ui.ts";
 import { receiptScope } from "../../contracts/git-backup.ts";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
@@ -15,6 +16,7 @@ import { deviceServices, kernel, localDisk, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, rebuilt, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
+import { createLastPictures } from "./pictures.ts";
 import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { guarded, offline, recover } from "./storage.ts";
@@ -52,6 +54,7 @@ interface Options {
   readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves">;
   readonly sync: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
+  readonly onPictures?: (pictures: LastPictures) => void;
   restart(newAuthor?: boolean): void;
 }
 
@@ -94,7 +97,7 @@ async function askSharing(language: Options["language"], signal: AbortSignal, te
   if (signal.aborted) return;
   const zh = language === "zh", fragment = document.createDocumentFragment();
   fragment.createDiv({ text: zh
-    ? "本机的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用此仓库。关闭提示可下次再选。"
+    ? "这台设备的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用这个仓库。关闭提示可下次再选。"
     : "Obsidian Sync has not finished on this device. Orbit cannot tell if others use this vault. Close to decide next time." });
   const actions = fragment.createDiv({ cls: "modal-button-container" });
   const notice = new Notice(fragment, 0);
@@ -143,6 +146,7 @@ async function askMove(offer: { question: { en: string; zh: string }; samePath: 
 export interface Running {
   readonly host: Host & { readonly person: Awaited<ReturnType<typeof person>> };
   readonly orbit: Orbit;
+  readonly pictures: LastPictures;
   close(): Promise<void>;
 }
 
@@ -175,7 +179,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
       tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
-        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
+        zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在这台设备上。共享仓库前请检查 Orbit/private/ 及其历史。" });
       options.restart();
     });
     const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
@@ -194,6 +198,8 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     if (id !== who.id && (!anonymous(who.id) || anonymous(id))) throw new Refusal("forbidden", personChangeUnavailable);
     const account = await profile(localDisk(memory.local), id, space.kind === "solo", true, saved.has("device"));
     const local = account.prefix ? memory.area(account.prefix.slice(0, -1)) : memory.local;
+    const pictures = createLastPictures(local);
+    if (!signal.aborted) options.onPictures?.(pictures);
     if (memory.checkDevice && !account.other && !(await local.read(["device"])).size) tell(rebuilt);
     const files = await recover(storage, local, () => tell(changed), space.kind, tell);
     const identity = await device(local, async (id, why) => {
@@ -202,10 +208,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         if (why !== "team" && !signal.aborted) {
           options.restart(why === "person");
           tell(why === "copied"
-            ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
+            ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用这台设备的密钥。Orbit 已在这台设备上创建新的设备身份和密钥。" }
             : why === "person"
               ? { en: "Orbit is restarting with a new author and comparison code; earlier drafts stay with their author.", zh: "Orbit 正以新作者和新核对码重新启动，原有草稿仍由原作者保留。" }
-              : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
+              : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在这台设备上。" });
         }
       }
     }, { root: memory.local, account });
@@ -281,7 +287,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         }
       });
     }
-    return { host, orbit, close };
+    return { host, orbit, pictures, close };
   } catch (error) {
     await close();
     throw error;

@@ -13,7 +13,6 @@ const {
   createFields,
   createShow,
   createText,
-  declarations,
   picked,
   textCommands,
   Triggers,
@@ -175,7 +174,6 @@ test("index.ts exports the one caller door and hides internal implementation mod
     "createFields",
     "createShow",
     "createText",
-    "declarations",
     "picked",
     "textCommands",
   ]);
@@ -202,7 +200,6 @@ test("index.ts exports the one caller door and hides internal implementation mod
   ]) {
     assert.equal(hidden in richField, false, `${hidden} should not be exported from index.ts`);
   }
-  assert.equal(declarations.length, 7);
   assert.equal(typeof createField, "function");
   assert.equal(typeof createShow, "function");
   assert.equal(typeof createText, "function");

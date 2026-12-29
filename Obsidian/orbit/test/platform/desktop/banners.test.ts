@@ -31,7 +31,7 @@ function desk(os = "win32") {
   return { service, windows, events, live, Note, life, show };
 }
 
-test("a pop-out counts as in front; a Windows press focuses this vault once, before opening", async () => {
+test("a pop-out counts as in front; a Windows press focuses this vault once, before opening", { tags: ["notify.native-open-focus"] }, async () => {
   const { service, windows, events, live, show } = desk();
   assert.equal(service.inFront, false);
   windows[1] = true;
@@ -47,7 +47,7 @@ test("a pop-out counts as in front; a Windows press focuses this vault once, bef
   assert.ok(live[0]!.closed);
 });
 
-test("same tag replaces, at most 32 stay open, stale callbacks and an aborted vault do nothing", async () => {
+test("same tag replaces, at most 32 stay open, stale callbacks and an aborted vault do nothing", { tags: ["notify.native-open-focus"] }, async () => {
   const { life, events, live, show } = desk();
   await show();
   const click = live[0]!.onclick!;
@@ -63,7 +63,7 @@ test("same tag replaces, at most 32 stay open, stale callbacks and an aborted va
   assert.deepEqual(events, []);
 });
 
-test("no permission request without a gesture; a native error before acceptance refuses the banner", async () => {
+test("no permission request without a gesture; a native error before acceptance refuses the banner", { tags: ["notify.enable-native", "notify.retry-native"] }, async () => {
   const { service, events, Note, live, show } = desk();
   Note.permission = "denied";
   assert.equal(service.state, "blocked");

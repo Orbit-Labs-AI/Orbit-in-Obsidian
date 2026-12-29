@@ -7,7 +7,7 @@ import { inspectNotesForWord, mergeOmissions, renderStillToWordBytes } from "./p
 import type { WordExportWarning } from "./word/index.ts";
 import { defaultPaperForLanguage } from "./word/themes.ts";
 
-export { describeWarnings, inspectNotesForWord, type WordInspectionResult } from "./prepare-word.ts";
+export { describeWarnings, inspectNotesForWord, type Drawings, type WordInspectionResult } from "./prepare-word.ts";
 
 export type ExportFormat = "pdf" | "docx" | "markdown";
 export type ExportRefusalCode = "no-printing" | "no-note" | "bad-range" | "unsupported-format" | "word-in-use" | "cancelled";
@@ -85,7 +85,7 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
   },
   cancelled: {
     zh: "导出已取消。",
-    en: "Export was cancelled.",
+    en: "Export was canceled.",
   },
 };
 

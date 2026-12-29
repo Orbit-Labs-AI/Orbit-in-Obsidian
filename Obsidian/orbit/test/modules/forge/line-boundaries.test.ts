@@ -1,3 +1,4 @@
+import { documentModule } from "../../../src/contracts/document.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { connection, forgeModule, readGitHub } from "../../../src/contracts/forge.ts";
@@ -19,7 +20,7 @@ const reason = (reply: Reply) => reply.is === "refused" ? reply.why : reply.is;
 
 async function desk(t: TestContext, fake = new FakeGitHub(), person: keyof typeof keys = "alice", service: Net = fake.controller.service) {
   const world = new World();
-  const device = new Device(world, [...taskModules, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }], person);
+  const device = new Device(world, [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }], person);
   const values = new Map<string, string>();
   const vault: Secrets = {
     get: async name => values.get(name),

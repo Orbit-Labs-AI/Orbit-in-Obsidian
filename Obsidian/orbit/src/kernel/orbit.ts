@@ -25,6 +25,7 @@ export interface Speaker {
 export interface AgentEntry {
   get<C extends AnyCollection>(run: Speaker, of: C, key: KeyOf<C>): Rec<C> | undefined;
   drew(run: Speaker): boolean;
+  lent(run: Speaker): readonly { readonly in: string; readonly id: string }[];
   open(run: {
     readonly agent: NonNullable<By["agent"]>;
     readonly from: Speaker;
@@ -195,6 +196,7 @@ export class Orbit {
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
     const rights = new Set(modules.filter(m => m.of.guards === true).flatMap(m => [...m.of.collections ?? [], ...m.of.reads ?? []].map(c => c.id)));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past, local) => {
+      this.#gate?.onChange();
       if (!local) this.#follows.news(act, past);
       if (act.do.some(c => c.in === settings.id || c.in === deviceSettings.id)) {
         if (!this.#closing) { this.#apply(); this.rightsChanged(act, local); }
@@ -217,7 +219,7 @@ export class Orbit {
       const turn = Object.freeze({ ...this.#speaker(caller), ...eye, key });
       this.#callers.set(turn, caller);
       return turn;
-    }, (owner, caller, reach) => this.#enter(owner, caller, reach));
+    }, (owner, caller, reach) => this.#enter(owner, caller, reach), () => this.#environment.workspace === "team");
     this.me = this.stay(this.as({ person }, "window"), this.#stop.signal);
     const check = (module: string, name: string, value: Json): Json => {
       const setting = options(this.part(module).of).find(([id, option]) => id === name || !("for" in option) && module + "." + id === name)?.[1];
@@ -225,7 +227,7 @@ export class Orbit {
       return value === null ? null : setting.type.check(value, name);
     };
     const kernel: Module = { of: own, load: async () => ({ default: () => {
-      const handlers = doings(this.store, find, check, workspace.kind === "solo");
+      const handlers = doings(this.store, find, check, workspace.kind === "solo", this.work);
       const baseSwitch = handlers.get(own.operations.switchModule.id)!;
       handlers.set(own.operations.switchModule.id, { do: (tx, input) => { baseSwitch.do(tx, input, undefined); return this.#switched(tx, input.module, input.on); } });
       return { operations: Object.fromEntries(Object.entries(own.operations).map(([key, one]) => [key, handlers.get(one.id)!])) };
@@ -233,7 +235,14 @@ export class Orbit {
     let depth = 1;
     const around: Around = {
       get cleanup() { return PATIENCE / depth; },
-      missing: (id, op) => this.#when(op.when) ? op.uses?.find(service => !this.#has(id, service))?.missing : { en: "Unavailable here", zh: "此处不可用" },
+      missing: (id, op) => {
+        const unmet = this.unmet(op.when);
+        if (!unmet) return op.uses?.find(service => !this.#has(id, service))?.missing;
+        if (unmet === "device" && op.when?.device) return op.when.device === "computer"
+          ? { zh: `“${op.name.zh}”要在电脑上使用。`, en: `${op.name.en} works on a computer.` }
+          : { zh: `“${op.name.zh}”要在手机或平板上使用。`, en: `${op.name.en} works on a phone or a tablet.` };
+        return { en: "Unavailable here", zh: "此处不可用" };
+      },
       changed: () => { this.#notify(); this.#tellRunning(); },
       part: id => this.part(id), begin: id => this.#begin(id), began: id => this.#began(id), report: (where, error) => this.report(where, error),
       open: (of, end) => { this.#hold(of, end); return this.#gate.openForSight(of); },
@@ -828,7 +837,16 @@ export class Orbit {
           },
           drew: speaker => {
             const caller = this.#callers.get(speaker);
+            if (caller?.run) this.#gate.checkLent(caller.run);
             return !caller?.run || caller.signal.aborted || caller.run.signal.aborted || caller.run.reads.signal.aborted;
+          },
+          lent: speaker => {
+            const caller = this.#callers.get(speaker);
+            if (!caller?.run) return [];
+            return [...caller.run.lent].map(entry => {
+              const cut = entry.indexOf("\0");
+              return { in: entry.slice(0, cut), id: entry.slice(cut + 1) };
+            });
           },
           open: ({ agent, from, signal: until, bounds, answer }) => {
             if (!from || signal.aborted || until.aborted) throw new Refusal("over", "the run is over");
