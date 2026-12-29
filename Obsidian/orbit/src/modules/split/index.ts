@@ -1,6 +1,7 @@
 import {
   restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, markKind, panes, places,
   snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, togglePane,
+  settingShowHidden, settingHiddenExceptions, settingLayout,
   type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
@@ -10,7 +11,7 @@ import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces, replaceMap, savePanes, savePlaces } from "./records.ts";
-import { revealKey } from "./hidden.ts";
+import { hiddenVisibility, revealKey } from "./hidden.ts";
 import { mountSidebar } from "./sidebar.ts";
 import { mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
 
@@ -24,6 +25,20 @@ export default implement(splitModule, async context => {
   const engine = new SplitEngine(context, vaultFiles, host);
 
   const paneKey = key("pane"), choiceKey = key("choice");
+  const dots = host?.dots;
+  let hidden: ReturnType<NonNullable<typeof dots>> | undefined;
+  const syncDots = () => {
+    if (!dots) return;
+    context.work.once("dots", "idle", async () => {
+      await hidden?.stop();
+      hidden = undefined;
+      if (context.signal.aborted || !context.setting(settingShowHidden) || context.setting(settingLayout) === "single") return;
+      const rules = engine.hiddenRules(context);
+      hidden = dots(path => hiddenVisibility(path, rules, engine.configDir(), true).shown, error => context.use(screens).host.report(error));
+    });
+  };
+  context.defer(() => hidden?.stop());
+  context.defer(context.settings([settingShowHidden, settingHiddenExceptions, settingLayout], syncDots));
 
   const watchChanged = <C extends Parameters<Context["live"]>[0]>(
     col: C,
@@ -33,6 +48,7 @@ export default implement(splitModule, async context => {
     const stop = context.live(col, {}, (_rows, change) => {
       if (!primed) { primed = true; return; }
       if (reason === "rules" || reason === "place") engine.markDirty();
+      if (reason === "rules") syncDots();
       const changedKeys = "all" in change ? [] : [...change.came, ...change.changed, ...change.went].map(String);
       engine.notify(reason, changedKeys.length ? changedKeys : "all");
     });
@@ -616,7 +632,7 @@ export default implement(splitModule, async context => {
     gives: {
       "split.pane-manager": (screen, stay) => mountPaneManager(screen, stay, engine),
       "split.history-dialog": (screen, stay) => mountHistoryDialog(screen, stay, engine),
-      "split.status-summary": statusSettingsLines,
+      "split.status-summary": statusSettingsLines(Boolean(dots)),
     },
   };
 });

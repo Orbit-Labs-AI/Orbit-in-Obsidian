@@ -153,7 +153,7 @@ export class SplitEngine {
   visibility(look: Look, resolved: ResolvedPanes) {
     return {
       hiddenExtensions: this.hiddenExtensions(), desktop: this.desktop(),
-      showHidden: this.context.setting(settingShowHidden) ?? true, hiddenRules: this.hiddenRules(look),
+      showHidden: this.context.setting(settingShowHidden) ?? false, hiddenRules: this.hiddenRules(look),
       configDir: this.configDir(), reveals: new Set(this.readDeviceState(look).reveals), hasAgentPane: resolved.hasAgentPane,
     };
   }

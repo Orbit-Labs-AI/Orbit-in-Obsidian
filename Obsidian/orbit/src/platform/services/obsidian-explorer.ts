@@ -1,5 +1,63 @@
-import type { App, TAbstractFile, TFolder, View, WorkspaceLeaf } from "obsidian";
+import type { App, Events, TAbstractFile, TFolder, View, WorkspaceLeaf } from "obsidian";
 import type { NativeLists, PaneId, SplitHostAdapter } from "../../contracts/split.ts";
+
+type Reconcile = (real: string, path: string, recursive?: boolean) => Promise<void>;
+interface DesktopAdapter {
+  reconcileDeletion: Reconcile;
+  reconcileFileInternal: Reconcile;
+  reconcileInternalFile(path: string): Promise<void>;
+  queue(run: () => Promise<void>): Promise<void>;
+  getFullPath(path: string): string;
+  getRealPath(path: string): string;
+  fsPromises: { readdir(path: string): Promise<string[]> };
+}
+
+export function desktopFolders(app: App): SplitHostAdapter["dots"] {
+  const a = app.vault.adapter as unknown as DesktopAdapter;
+  if (![a.reconcileDeletion, a.reconcileFileInternal, a.reconcileInternalFile, a.queue, a.getFullPath,
+    a.getRealPath, a.fsPromises?.readdir].every(fn => typeof fn === "function")) return;
+  return (show, report) => {
+    const original = a.reconcileDeletion, added = new Set<string>();
+    let active = true;
+    const wanted = (path: string) => active && typeof path === "string" && /(?:^|\/)\./.test(path) && show(path);
+    const reconcile: Reconcile = async (real, path, deep) => {
+      if (wanted(path)) {
+        try {
+          await a.reconcileFileInternal(real, path);
+          if (wanted(path)) { added.add(path); return; }
+        } catch (error) {
+          if ((error as { code?: string })?.code !== "ENOENT") report(error);
+        }
+      }
+      await original.call(a, real, path, deep);
+    };
+    a.reconcileDeletion = reconcile;
+    async function visit(folder: TFolder) {
+      if (!active) return;
+      const prefix = folder.path === "/" ? "" : folder.path + "/";
+      const names = await a.fsPromises.readdir(a.getFullPath(folder.path));
+      for (const name of names) {
+        const path = prefix + name;
+        if (!wanted(path) || app.vault.getAbstractFileByPath(path)) continue;
+        await a.queue(async () => {
+          if (!active) return;
+          await a.reconcileInternalFile(path);
+          if (app.vault.getAbstractFileByPath(path)) added.add(path);
+        });
+      }
+      for (const file of folder.children) if ("children" in file && active) await visit(file as TFolder);
+    }
+    const ready = visit(app.vault.getRoot()).catch(report);
+    return { ready, async stop() {
+      active = false;
+      if (a.reconcileDeletion === reconcile) a.reconcileDeletion = original;
+      await ready;
+      for (const path of added) if (app.vault.getAbstractFileByPath(path)) {
+        await a.queue(() => original.call(a, a.getRealPath(path), path, true));
+      }
+    } };
+  };
+}
 
 interface Row { file: TAbstractFile; sort?(): void }
 interface Explorer extends View {
@@ -110,7 +168,22 @@ function listsOf(app: App, main: Explorer, create: Factory): NativeLists {
   } };
 }
 
-export function explorer(app: App): NonNullable<SplitHostAdapter["explorer"]> {
+export function explorerHooks(app: App, desktop: boolean): Pick<SplitHostAdapter, "dots" | "explorer" | "moveActiveFile" | "watchLegacyRules"> {
+  return {
+    explorer: explorer(app),
+    dots: desktop ? desktopFolders(app) : undefined,
+    moveActiveFile(path) {
+      const commands = (app as App & { commands: { executeCommandById(id: string): boolean } }).commands;
+      return app.workspace.getActiveFile()?.path === path && !!commands?.executeCommandById?.("file-explorer:move-file");
+    },
+    watchLegacyRules(changed) {
+      const ref = (app.vault as Events).on("raw", path => { if (path === ".split-explorer") changed(); });
+      return () => app.vault.offref(ref);
+    },
+  };
+}
+
+function explorer(app: App): NonNullable<SplitHostAdapter["explorer"]> {
   return (mount, unavailable) => {
     const { workspace } = app;
     let watching: View | undefined, end: (() => void) | undefined, closed = false;

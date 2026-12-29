@@ -160,7 +160,7 @@ export function drawHistoryDialog(surface: Surface<Screen, Stay>, engine: SplitE
   return h(DialogBody, {});
 }
 
-export const statusSettingsLines: Lines = (stay, show) =>
+export const statusSettingsLines = (dots: boolean): Lines => (stay, show) =>
   stay.answer(status, {}, ({ humanCount, agentCount, logCount, agentNoteCount, hiddenCount }) => {
     const lines: Line[] = [
       {
@@ -183,6 +183,10 @@ export const statusSettingsLines: Lines = (stay, show) =>
         act: { opens: dialogHistory, name: { zh: "查看分区操作历史与快照", en: "Open file section history and snapshots" }, icon: "history" },
       },
     ];
+    if (!dots) lines.push({
+      kind: "says", id: "split-dots-unavailable", places: {},
+      says: { zh: "这里不能列出隐藏项，请在支持隐藏文件的桌面版 Obsidian 中打开。", en: "To list hidden files, use a desktop version of Obsidian that supports them." },
+    });
     if ([...stay.all(deviceRules)].some(row => row.patterns.length || Object.keys(row.places).length)) {
       lines.push({ kind: "act", id: "split-promote", act: { by: moveDeviceRulesToVault, input: {}, icon: "upload" } });
     }

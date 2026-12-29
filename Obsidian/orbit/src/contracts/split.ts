@@ -102,6 +102,7 @@ export interface NativeLists {
   };
 }
 export interface SplitHostAdapter {
+  readonly dots?: ((show: (path: string) => boolean, report: (error: unknown) => void) => { ready: Promise<void>; stop(): Promise<void> }) | undefined;
   explorer?(mount: (lists: NativeLists) => () => void, unavailable: () => void): () => void;
   readonly configDir: string;
   readonly storeRoot: string;
@@ -720,7 +721,7 @@ export const settingSectionProperty = setting({
 
 export const settingShowHidden = setting({
   id: "split.show-hidden", feature: "split.hidden-items",
-  type: flag(), normal: true, for: "device", level: "advanced",
+  type: flag(), normal: false, for: "device", level: "advanced",
   when: { device: "computer" },
   at: "files/file-list-more", order: 20,
   name: { zh: "显示点开头隐藏项", en: "Show dot-prefixed items" },

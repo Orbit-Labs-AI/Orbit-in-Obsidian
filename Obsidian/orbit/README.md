@@ -7,6 +7,14 @@ English | [简体中文](README.zh-CN.md)
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
+## Files in panes
+
+Open **Files** in the sidebar. Each pane uses Obsidian's own file list. A folder can appear in two panes when its notes belong to different file sections. Each note appears only once. Changing its file section does not move it on disk.
+
+Choose **Pane options**, then **Manage panes**. Select a name to rename the pane or choose its top-level folders. When a pane is hidden, its files stay in the catch-all pane. Drag a divider or focus it and use the arrow keys. **Use one list** returns to the original file tree. Run **Switch between panes and one list** to bring the panes back.
+
+On supported desktop versions, turn on **Show dot-prefixed items** to let Obsidian index hidden files. Configuration, Git, trash and split-rule files stay out. Turning this option off removes the extra entries from the index without deleting the files.
+
 ## Decisions in a solo workspace
 
 Use “New decision” to record the question. The dialog stays open. Add options and the points for and against each, then choose one or “Something else”. Write a reason and set a day to look again if you wish. If the options change, read them and choose again. Your draft stays with the question. Only “Decide” saves the answer.
