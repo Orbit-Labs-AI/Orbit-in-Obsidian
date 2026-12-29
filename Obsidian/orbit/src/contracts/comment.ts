@@ -881,6 +881,11 @@ export const commentModule = contract({
   follows: { sameAuthor: { event: updated, runs: "everywhere", feature: "comment.edit" } },
   settings: [collapseMargin, marginWidth, showInMargin, showResolved],
   gives: [
+    sightRule(comments, ({ before, other }, by) => {
+      if (!before.message) return true;
+      const parent = other(messages, before.message)?.before;
+      return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
+    }, [messages, replyWaits], { solo: true }),
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     give(draftPlaces, { id: "comment.draft-place", feature: "editor.find-drafts", data: { module: "comment" } }),
     give(followers, { id: "comment.follow-move", feature: "comment.write", data: { kind: "comments" } }),
@@ -913,20 +918,15 @@ export const commentModule = contract({
     give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
     commentSideView,
     give(beside, { id: "comment.task-copy", feature: "comment.task-copy", data: { readable: true } }),
-    command(toggleMargin, { needs: "note", icon: "panel-right", replaces: ["team/orbit-comments/command/toggle-margin", "personal/orbit-personal/command/toggle-margin"] }),
-    give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
-    give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
-    commentWindowDialog,
     sightRule(threads, ({ before, other }, by) => {
       if (!before.on.startsWith("message:")) return true;
       const parent = other(messages, before.on as MessageKey)?.before;
       return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
     }, [messages, replyWaits], { solo: true }),
-    sightRule(comments, ({ before, other }, by) => {
-      if (!before.message) return true;
-      const parent = other(messages, before.message)?.before;
-      return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
-    }, [messages, replyWaits], { solo: true }),
+    command(toggleMargin, { needs: "note", icon: "panel-right", replaces: ["team/orbit-comments/command/toggle-margin", "personal/orbit-personal/command/toggle-margin"] }),
+    give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
+    give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
+    commentWindowDialog,
     give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review", "message"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 160, as: "own" } }),
   ],
   labels: {

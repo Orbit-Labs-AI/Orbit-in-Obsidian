@@ -221,6 +221,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       const titleOpen = state(Boolean(savedDraft?.title));
       const daysText = state(savedDraft?.days != null ? String(savedDraft.days) : String(limits.usualDays));
       const textPicks = state<readonly PickedItem[]>([]);
+      const bodyTick = state(0);
       const excludedWake = state<ReadonlySet<string>>(new Set());
       const recipientWishes = state<ReadonlyMap<string, Wish>>(new Map());
 
@@ -273,10 +274,12 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
       let lastQueued = savedDraft ? baseline : "";
       const enqueueDraft = (values?: ReturnType<typeof choicesNow>) => {
         draftQueue = draftQueue.then(async () => {
+          if (context.signal.aborted) return false;
           try {
             await context.own.call(setDraft, values ? { draft: draftKey, values } : { draft: draftKey });
             return true;
           } catch (error) {
+            if (context.signal.aborted) return false;
             lastQueued = "";
             const why = error instanceof Refusal ? pair(error.says) : String(error);
             toast(context.use(screens).here, { key: "message.draft", tone: "warn", text: fill(words.draftFailed, { why }) });
@@ -394,6 +397,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         void ground.host.language.value;
         void selectedIds.value;
         void textPicks.value;
+        void bodyTick.value;
         void excludedWake.value;
         void recipientWishes.value;
         void identityNow.value;
@@ -534,6 +538,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
           askSlotEl = askSlot;
           composerRoot.insertBefore(p, foot);
           composerRoot.insertBefore(askSlot, foot);
+          own.on(composerRoot, "input", () => { bodyTick.value += 1; });
           updatePreSend();
         }
 
@@ -554,7 +559,7 @@ export const composeDialog = ({ context, identity: fallbackIdentity }: ComposeDe
         event.preventDefault();
         event.stopPropagation();
         void composer?.send();
-      }, { capture: true });
+      });
 
       const resetDays = () => {
         daysText.value = String(limits.usualDays);

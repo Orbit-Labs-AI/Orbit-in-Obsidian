@@ -401,7 +401,7 @@ test("messageItemCode watches live and withdrawn messages, hides redundant text,
     text: "Please check the changelog next time you work.",
   });
 
-  const code = messageItemCode({ context: Object.assign(Object.create(device.orbit.me), { now: () => world.now }) as any, register: () => undefined, identity: () => undefined });
+  const code = messageItemCode({ context: Object.create(device.orbit.me, { now: { value: () => world.now } }) as any, register: () => undefined, identity: () => undefined });
   const snapshots: any[] = [];
   const stop = code.watch(key, device.orbit.me as any, now => { snapshots.push(now); });
   await world.run();

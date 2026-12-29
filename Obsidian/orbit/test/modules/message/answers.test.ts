@@ -116,13 +116,13 @@ for (const author of ["person", "agent"]) test(`message.withdraw by the ${author
     );
   }
   const about = author === "person"
-    ? [{ on: { to: "item" as const, item: message }, seen: revision, words: text, why: "here" as const }]
+    ? ([{ on: { to: "item" as const, item: message }, seen: revision, words: text, why: "here" as const }] as const)
     : await (async () => {
         const { out: { comment } } = await bench.soon(bench.orbit.me.call(createComment, { on: { item: message }, text: "Follow up" }));
         return [
           { on: { to: "item" as const, item: comment }, seen: null, words: null, why: "here" as const },
           { on: { to: "item" as const, item: message }, seen: null, words: null, why: "here" as const },
-        ];
+        ] as const;
       })();
   const { ask: { request } } = await bench.send(bench.request({ about }));
   const bob = bench.orbit.as({ person: "bob" }, "window");

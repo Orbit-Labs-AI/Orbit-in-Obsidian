@@ -4,6 +4,7 @@ import { agentModule, BUILT_IN, drivers, type Handoff, type Why } from "../../..
 import { answering, type Answering } from "../../../src/contracts/answer.ts";
 import { commentModule, commentOf, comments, createComment } from "../../../src/contracts/comment.ts";
 import { allow, send, status } from "../../../src/contracts/delivery.ts";
+import { fields, type FieldsService } from "../../../src/contracts/editor.ts";
 import { getIdentity, identityModule, identityReads, identitySeed, thisDevice, trustDevice, updateAgent, type IdentityReads, type ThisDevice } from "../../../src/contracts/identity.ts";
 import { asks, mentionModule, type RequestKey } from "../../../src/contracts/mention.ts";
 import { net, secrets, workers, type Net, type Secrets } from "../../../src/contracts/services.ts";
@@ -41,6 +42,7 @@ export class Mac {
   answers!: Answering;
   identity!: IdentityReads;
   ui?: ReturnType<typeof domHost>;
+  fields?: FieldsService;
   worker?: Lab;
   provider?: { net: Net; secrets: Secrets; signal: AbortSignal };
   tasks = false;
@@ -80,7 +82,7 @@ export class Mac {
       ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && of.id !== "access" && (!this.tasks || !taskParts.includes(of.id)) && (!this.provider || of.id !== "standindoor")) : [sample],
       ...this.provider ? modules.filter(({ of }) => of.id === "auth" || of.id === "model") : [],
     ], { environment: { device: "computer" }, workspace: { kind: this.kind, name: "Tables" }, language: "en", person: this.person,
-      services: [...this.provider ? [offer(net, this.provider.net), offer(secrets, this.provider.secrets), modelHost(this.provider.signal, "computer")] : [], ...front ? [offer(screens, front)] : [], ...this.worker ? [offer(workers, this.worker.workers.service)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.name ?? this.person + " Mac", called: this.called ?? this.person, form: "computer" })] });
+      services: [...this.provider ? [offer(net, this.provider.net), offer(secrets, this.provider.secrets), modelHost(this.provider.signal, "computer")] : [], ...front ? [offer(screens, front)] : [], ...this.fields ? [offer(fields, this.fields)] : [], ...this.worker ? [offer(workers, this.worker.workers.service)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.name ?? this.person + " Mac", called: this.called ?? this.person, form: "computer" })] });
     await this.orbit.caughtUp();
     await this.orbit.me.call(getIdentity, {});
     this.orbit.me.items(answering, ([item]) => { if (item?.code) this.answers = item.code; });
