@@ -10,7 +10,7 @@ import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
 import { EmbeddingPrograms, entry } from "./program.ts";
-import { jobFailed, windowsJob } from "./windows-job.ts";
+import { jobFailureReason, jobsAvailable, windowsJob } from "./windows-job.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
 const GRACE_MS = 300;
@@ -23,6 +23,7 @@ interface Group {
   failed: boolean;
   finishing?: Promise<boolean>;
   readonly descendants: Set<number>;
+  reason?: string;
 }
 
 function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
@@ -55,14 +56,32 @@ function descendantsOf(roots: Iterable<number>): number[] {
 
 class ProcessGroups {
   readonly #groups = new Map<number, Group>();
-  readonly #windowsCleanup = new WeakMap<ChildProcessWithoutNullStreams, Promise<boolean>>();
+  readonly #windowsCleanup = new WeakMap<ChildProcessWithoutNullStreams, Promise<{ code: number | null; reason?: string }>>();
+  readonly #taskkill = new WeakMap<ChildProcessWithoutNullStreams, Promise<boolean>>();
+
+  #killTree(child: ChildProcessWithoutNullStreams, pid: number): Promise<boolean> {
+    const existing = this.#taskkill.get(child);
+    if (existing) return existing;
+    const task = new Promise<boolean>(resolve => {
+      try {
+        const killer = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        killer.once("error", () => resolve(false));
+        killer.once("close", code => resolve(code === 0));
+      } catch { resolve(false); }
+    });
+    this.#taskkill.set(child, task);
+    return task;
+  }
 
   readonly spawnProgram = async (program: string, args: readonly string[], options: {
     cwd?: string;
     env: NodeJS.ProcessEnv;
     signal?: AbortSignal;
   }): Promise<ChildProcessWithoutNullStreams> => {
-    const job = process.platform === "win32" ? await windowsJob() : undefined;
+    let job: Awaited<ReturnType<typeof windowsJob>> | undefined;
+    if (process.platform === "win32" && await jobsAvailable()) {
+      try { job = await windowsJob(); } catch { job = undefined; }
+    }
     try {
       if (options.signal?.aborted) throw stoppedProcess();
       const child = spawn(job?.file ?? program, job ? [program, ...args] : args, {
@@ -70,9 +89,13 @@ class ProcessGroups {
         env: options.env, shell: false, detached: !job, windowsHide: true, stdio: "pipe",
       });
       if (job) {
-        const clean = new Promise<boolean>(resolve => {
+        const clean = new Promise<{ code: number | null; reason?: string }>(resolve => {
           child.once("close", code => {
-            void job.close().then(() => resolve(code !== jobFailed), () => resolve(false));
+            const reason = code === null ? undefined : jobFailureReason(code) ?? undefined;
+            void job.close().then(
+              () => resolve({ code, ...(reason ? { reason } : {}) }),
+              error => resolve({ code, reason: reason ?? "Windows job folder could not be removed (" + ((error as NodeJS.ErrnoException).code ?? "error") + ")" }),
+            );
           });
         });
         this.#windowsCleanup.set(child, clean);
@@ -89,8 +112,13 @@ class ProcessGroups {
     if (!group || group.finishing || group.force) return;
     if (process.platform === "win32") {
       if (group.child.exitCode !== null || group.child.signalCode !== null) return;
-      if (!group.child.kill("SIGKILL")) group.failed = true;
-      else group.force = true;
+      if (this.#windowsCleanup.has(group.child)) {
+        if (!group.child.kill("SIGKILL")) group.failed = true;
+        else group.force = true;
+      } else {
+        void this.#killTree(group.child, pid);
+        group.force = true;
+      }
     } else {
       for (const child of descendantsOf([pid])) group.descendants.add(child);
       for (const child of group.descendants) signalPid(child, force ? "SIGKILL" : "SIGTERM");
@@ -100,7 +128,18 @@ class ProcessGroups {
   };
 
   async #reap(pid: number, group: Group) {
-    if (process.platform === "win32") return await this.#windowsCleanup.get(group.child) === true && !group.failed;
+    if (process.platform === "win32") {
+      const clean = this.#windowsCleanup.get(group.child);
+      if (clean) {
+        const { code, reason } = await clean;
+        if (reason) { group.reason ??= reason; return false; }
+        if (code === null && (group.force || group.child.signalCode !== null)) return !group.failed;
+        return code !== null && !group.failed;
+      }
+      const killer = this.#taskkill.get(group.child);
+      if (killer) return await killer && !group.failed;
+      return !group.failed && (group.child.exitCode !== null || group.child.signalCode !== null);
+    }
     this.stopPid(pid, true);
     const left = () => [...group.descendants].some(child => signalPid(child, 0));
     for (const ms of [4, 8, 16, 32, 64, 128, 256]) {
@@ -110,6 +149,8 @@ class ProcessGroups {
     }
     return signalGroup(pid, 0) === "gone" && !left();
   }
+
+  readonly failure = (pid: number): string | undefined => this.#groups.get(pid)?.reason;
 
   readonly finishGroup = (pid: number, _interrupted: boolean): Promise<boolean> => {
     const group = this.#groups.get(pid);
@@ -136,7 +177,7 @@ class ProcessGroups {
   };
 }
 
-export const { spawnProgram, stopPid, finishGroup, trackGroup, untrackGroup } = new ProcessGroups();
+export const { spawnProgram, stopPid, finishGroup, trackGroup, untrackGroup, failure: groupFailure } = new ProcessGroups();
 
 function startFailure(command: ProcessOpenCommand, error: unknown): Refusal {
   if (error instanceof Refusal) return error;
@@ -235,8 +276,12 @@ export function createDesktopProcesses(options: {
         clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
         if (pid) {
-          if (!await (reaping ?? finishGroup(pid, Boolean(failure)))) {
-            failure = new Refusal("failed", { en: "A helper process did not stop.", zh: "子进程未能停止。" });
+          if (!await (reaping ?? finishGroup(pid, Boolean(failure))) && !failure) {
+            const why = groupFailure(pid);
+            const winError = why?.match(/error (\d+)\)/)?.[1];
+            failure = winError === "2" || winError === "3"
+              ? new Refusal("missing", { en: "Program not found: " + command.program, zh: "找不到程序：" + command.program })
+              : new Refusal("failed", { en: "Could not start the external process.", zh: "无法启动外部进程。" }, why ?? null);
           }
           untrackGroup(pid);
         }

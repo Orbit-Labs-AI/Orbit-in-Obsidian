@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
-
 `Pages` (`host.pages`, only for `docmodel`) is the one door through which Orbit writes into a person's notes. All work on one note runs one after the other, also when the note gets another name meanwhile. The queue belongs to the file: when the file is deleted, it ends at once, and nothing of it is written into a new file at the same path.
 
 ## What it promises

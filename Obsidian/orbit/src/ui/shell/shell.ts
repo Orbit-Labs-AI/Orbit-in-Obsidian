@@ -2,8 +2,8 @@ import { computed, signal, untracked } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, TFolder, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import type { GuideSurface } from "../../contracts/system-guide.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
-import { createGuideHelp } from "../guide-help.ts";
+import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { createGuideHelp, guideEnvFor } from "../guide-help.ts";
 import type { LayoutHost } from "../../contracts/layout.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Child, type Ground } from "../component.ts";
@@ -113,8 +113,7 @@ export class Shell extends Component {
         const orbit = (this.#orbit.value, this.#running);
         if (!orbit || !orbit.operations().some(op => op.id === "system.open-guide")) return null;
         return {
-          workspace: orbit.me.workspace.kind,
-          role: orbit.me.workspace.kind === "team" && orbit.me.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" : undefined,
+          ...guideEnvFor(orbit.me),
           allows: when => orbit.unmet(when) === undefined,
         };
       },

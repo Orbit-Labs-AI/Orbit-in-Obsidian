@@ -8,6 +8,8 @@ import type { OrbitAppSession } from "./app.ts";
 
 const dir = resolve(import.meta.dirname, "../..");
 
+export const modulesIndex = /modules[\\/]index\.ts$/;
+
 /** Orbit as it is built, with the modules of a test in place of its own, or `beside` them, where one with the same name takes the place of the real one. Whatever else the list of modules gives stays. */
 export async function installWith(folder: string, modules: string, name = "modules", beside = false, workers: Readonly<Record<string, string>> = {}) {
   await writeFile(join(folder, "main.js"), await sampleBundle(modules, name, beside, { workers }));
@@ -18,16 +20,26 @@ export async function sampleBundle(modules: string, name: string, beside: boolea
   readonly minify?: boolean;
   readonly workers?: Readonly<Record<string, string>>;
 } = {}) {
-  const registry = join(dir, "src/modules/index.ts");
+  const registry = resolve(dir, "src/modules/index.ts");
+  const samePath = (a: string, b: string) => {
+    const left = resolve(a).replaceAll("\\", "/"), right = resolve(b).replaceAll("\\", "/");
+    return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+  };
+  let stood = false;
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
     minify: options.minify ?? false,
     supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: JSON.stringify(options.workers ?? {}), ORBIT_GUIDE: JSON.stringify(options.guide ?? packGuide(resolve(dir, "../.."))) },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
-      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `export * from "./index.ts?own"; import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own.filter(one => !given.some(other => other.of.id === one.of.id)), " : ""}...given];`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
+      it.onLoad({ filter: modulesIndex }, ({ path, suffix }) => {
+        if (suffix || !samePath(path, registry)) return undefined;
+        stood = true;
+        return { contents: `export * from "./index.ts?own"; import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own.filter(one => !given.some(other => other.of.id === one.of.id)), " : ""}...given];`, resolveDir: join(dir, "src/modules"), loader: "ts" };
+      });
     } }],
   });
+  if (!stood) throw new Error("sampleBundle did not replace " + registry);
   return outputFiles[0]!.contents;
 }
 
@@ -75,6 +87,11 @@ export class Hand {
     const { x, y, waited } = await this.#point(label, find, all);
     await this.click(x, y);
     return waited;
+  }
+  /** The button at the right of a row of the settings, which the name of the row tells from the others. */
+  pressRow(name: string) {
+    return this.reach("the button of " + name, name => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row, .orbit-setting-state")]
+      .find(row => row.getClientRects().length && row.querySelector<HTMLElement>(".orbit-setting-row-name, .orbit-setting-state-name")?.innerText.trim() === name)?.querySelector("button"), name);
   }
   async reachBeside<A extends unknown[], B extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, all: A, beside: (...args: B) => unknown, ...args: B) {
     const { x, y, waited, seen } = await this.#point(label, find, all, { test: beside, args });

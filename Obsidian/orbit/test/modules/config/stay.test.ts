@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifiedGit } from "../guard/team-fixtures.ts";
 import { allSettings } from "../../../scripts/settings/all.ts";
 import { test } from "node:test";
 import { contract, dialog, flag, implement, offer, one, operation, Orbit, orNull, setting, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
@@ -24,14 +25,14 @@ const extra = [...cards(register), holds(register, "ui", "UI"), holds(register, 
 const drop = new Set(extra.map(({ of }) => of.id));
 const modules = [...own.filter(({ of }) => !drop.has(of.id)), ...extra];
 
-async function open(person?: string, kind: "team" | "solo" = "solo", files?: ObsidianFilesPort) {
+async function open(person?: string, kind: "team" | "solo" = "solo", files?: ObsidianFilesPort, maintained = false) {
   const all = [...modules, ...teamModules];
   const world = new World(5), mac = new Device(world, all, person, { privacy: { tell() {} } }), opened: unknown[] = [];
   let groups: readonly TabGroup[] = [], fills = 0;
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
   const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
-  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(files && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
+  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(files && { environment: { role: "maintainer" as const } }), services: [...maintained && person ? [verifiedGit(person)] : [], offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
   return { world, orbit, disk: mac.disk, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
@@ -91,7 +92,7 @@ test("the real config module applies delivered app settings through the host por
 });
 
 test("the team has one member root for Identity and Split View and one template for weekly folders", { tags: ["config.member-folders", "identity.member-folders"] }, async t => {
-  const { world, orbit, opened, pages } = await open("ada", "team");
+  const { world, orbit, opened, pages } = await open("ada", "team", undefined, true);
   orbit.setRole("maintainer");
   t.after(() => world.finish(orbit.close()));
   const solo = await open();
@@ -139,7 +140,7 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
 });
 
 for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`the nearest layer decides for ${person} (${kind}): this device, then me, then the team, then the default`, { tags: ["config.explain", "config.unified-settings"] }, async () => {
-  const { world, orbit } = await open(person, kind), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
+  const { world, orbit } = await open(person, kind, undefined, kind === "team"), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
   if (kind === "team") orbit.setRole("maintainer");
   const from = () => { const { value, from, team } = explained(orbit.me, width as never); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
@@ -153,6 +154,16 @@ for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`t
   await set(null, "device");
   await set(null, "person");
   assert.deepEqual(from(), [false, "team", undefined]);
+});
+
+test("the settings page shows a maintainer-only row once the person becomes a verified maintainer", { tags: ["config.unified-settings", "guard.private-folder"] }, async () => {
+  const { world, orbit, fills, rows } = await open("lin", "team");
+  assert.equal(rows("sync").includes("guard.private-folder"), false);
+  const before = fills();
+  orbit.setRole("maintainer");
+  await world.finish(orbit.still());
+  assert.ok(fills() > before);
+  assert.equal(rows("sync").includes("guard.private-folder"), true);
 });
 
 test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", { tags: ["runtime.switch-modules", "config.unified-settings"] }, async () => {
@@ -220,13 +231,14 @@ test("agents may call beginStart and finishStart without asking even when there 
   assert.equal((await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }))).out.show, false);
 });
 
-test("the first page says where Orbit is found on a computer, a tablet and a phone, and speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
+test("the first page says where Orbit is found on a computer, a tablet and a phone, and speaks of settings to change only where there are some, also after an update that brings a choice in pictures", async () => {
   const setting = { first: 10, id: "telemetry.send", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
   const said = (again: boolean, form: "computer" | "tablet" | "phone", ...lines: Parameters<typeof introWords>[1]) => [0, 1].map(at => introWords(again, lines, form).map(words => words[at]).join(" "));
-  const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => said(again, "computer", ...lines).map(words => /带下划线的词|underlined word/.test(words));
+  const changeable = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => said(again, "computer", ...lines).map(words => /可以直接修改|can be changed right here/.test(words));
   for (const again of [false, true]) {
-    assert.deepEqual([underlined(again, setting), underlined(again, setting, choice)], [[true, true], [true, true]]);
-    assert.deepEqual([underlined(again, choice), underlined(again)], [[false, false], [false, false]]);
+    assert.deepEqual([changeable(again, setting), changeable(again, setting, choice)], [[true, true], [true, true]]);
+    assert.deepEqual([changeable(again, choice), changeable(again)], [[false, false], [false, false]], "what is only marked in a picture isn't set yet");
+    assert.doesNotMatch(said(again, "computer", setting, choice).join(" "), /下划线|underlined/);
   }
   const place = (again: boolean, form: "computer" | "tablet" | "phone") => said(again, form, choice).map(words => [/右下角的 Orbit|^Orbit at the bottom right/, /左侧边栏|left sidebar/, /右下角的菜单|menu at the bottom right/].findIndex(one => one.test(words)));
   assert.deepEqual([place(false, "computer"), place(false, "tablet"), place(false, "phone"), place(true, "phone")], [[0, 0], [1, 1], [2, 2], [-1, -1]]);

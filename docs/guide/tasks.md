@@ -10,7 +10,7 @@ Open the command palette with Cmd+P (Ctrl+P on Windows and Linux) and choose **O
 
 Later you press **New task** and get a page with more room:
 
-1. Type the title; on a phone or tablet press its line first. The sentence below it says the state and the day. Every underlined word in it can be changed: press **no due date** and choose **Tomorrow**.
+1. Type the title; on a phone or tablet press its line first. The sentence below it says the state and the day. A new task is due seven days ahead by default: press that day to choose another, such as **Tomorrow**, or clear it. In General settings the default can be set from 0 to 365 days; 0 sets no due date, and a subtask never takes the default.
 2. Say in the large box what exactly has to be done and how you will know that it is. It takes the same Markdown as a note, so `- [ ] fold them` becomes a box to tick.
 3. Press **Create**. Only now is there a task.
 

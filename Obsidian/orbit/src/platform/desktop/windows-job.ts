@@ -6,6 +6,23 @@ import { promisify } from "node:util";
 import { Refusal } from "../../kernel/index.ts";
 
 export const jobFailed = 0x70000001;
+const jobBadArgs = 0x70000002;
+const jobWaitFailed = 0x70000004;
+const jobCreateProcessFailed = 0x70010000;
+
+export function jobFailureReason(code: number): string | null {
+  if (code === jobFailed) return "Windows could not create or join its private job";
+  if (code === jobBadArgs) return "Windows job helper could not read its arguments";
+  if ((code & 0xffff0000) === jobCreateProcessFailed) return "Windows could not start the program (error " + (code & 0xffff) + ")";
+  if (code === jobWaitFailed) return "Windows job helper could not read the exit code";
+  return null;
+}
+
+function brief(error: unknown): string {
+  const code = (error as { code?: unknown; killed?: unknown }).code;
+  if ((error as { killed?: unknown }).killed) return "csc timed out";
+  return typeof code === "number" ? "csc exit " + code : typeof code === "string" ? "csc " + code : "csc did not run";
+}
 
 const source = String.raw`using System;
 using System.Runtime.InteropServices;
@@ -29,7 +46,7 @@ class OrbitJob {
   [DllImport("kernel32")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
   [DllImport("kernel32")] static extern IntPtr GetCurrentProcess();
   [DllImport("kernel32")] static extern IntPtr GetStdHandle(int kind);
-  [DllImport("kernel32", CharSet=CharSet.Unicode)] static extern bool CreateProcessW(string file, StringBuilder argv,
+  [DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool CreateProcessW(IntPtr file, StringBuilder argv,
     IntPtr a, IntPtr b, bool inherit, int flags, IntPtr env, IntPtr cwd, ref Startup startup, out Child child);
   [DllImport("kernel32")] static extern int WaitForSingleObject(IntPtr handle, int timeout);
   [DllImport("kernel32")] static extern bool GetExitCodeProcess(IntPtr handle, out int code);
@@ -66,6 +83,13 @@ class OrbitJob {
   }
 
   static int Main(string[] args) {
+    if (args.Length == 1 && args[0] == "--probe") {
+      IntPtr probe = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero);
+      byte[] limits = new byte[IntPtr.Size == 8 ? 144 : 112];
+      BitConverter.GetBytes(0x2000).CopyTo(limits, 16);
+      return probe != IntPtr.Zero && SetInformationJobObject(probe, 9, limits, limits.Length)
+        && AssignProcessToJobObject(probe, GetCurrentProcess()) ? 0 : 1;
+    }
     if (args.Length == 1 && (args[0] == "--owner" || args[0] == "--index" || args[0] == "--files")) {
       try { return Inspect(args[0]); } catch { return 1; }
     }
@@ -85,10 +109,12 @@ class OrbitJob {
     string line = Environment.CommandLine.TrimStart();
     int end = line[0] == '"' ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');
     Child child;
-    if (args.Length == 0 || end <= 0 || !CreateProcessW(args[0], new StringBuilder(line.Substring(end).TrimStart()),
-      IntPtr.Zero, IntPtr.Zero, true, 0x08000000, IntPtr.Zero, IntPtr.Zero, ref streams, out child)) return failure;
+    if (args.Length == 0 || end <= 0) return ${jobBadArgs};
+    if (!CreateProcessW(IntPtr.Zero, new StringBuilder(line.Substring(end).TrimStart()),
+      IntPtr.Zero, IntPtr.Zero, true, 0x08000000, IntPtr.Zero, IntPtr.Zero, ref streams, out child))
+      return unchecked((int)(0x70010000u | ((uint)Marshal.GetLastWin32Error() & 0xFFFFu)));
     int code;
-    return WaitForSingleObject(child.process, -1) == 0 && GetExitCodeProcess(child.process, out code) ? code : failure;
+    return WaitForSingleObject(child.process, -1) == 0 && GetExitCodeProcess(child.process, out code) ? code : ${jobWaitFailed};
   }
 }`;
 
@@ -103,7 +129,7 @@ async function compile() {
     await writeFile(file, source, { flag: "wx" });
     const compiler = join(root, "Microsoft.NET", process.arch === "ia32" ? "Framework" : "Framework64", "v4.0.30319", "csc.exe");
     await promisify(execFile)(compiler, ["/noconfig", "/nologo", "/reference:System.dll", "/target:exe", "/out:job.exe", "job.cs"], {
-      cwd: folder, timeout: 10000, windowsHide: true, maxBuffer: 65536,
+      cwd: folder, timeout: 60_000, windowsHide: true, maxBuffer: 65536,
       env: { SystemRoot: root, TEMP: folder, TMP: folder },
     });
     return await readFile(join(folder, "job.exe"));
@@ -112,19 +138,39 @@ async function compile() {
 
 class JobImage {
   #compiling: Promise<Buffer> | undefined;
+  #why = "csc.exe did not run";
 
   get(): Promise<Buffer> {
-    return this.#compiling ??= compile().catch(() => {
+    return this.#compiling ??= compile().catch(error => {
       this.#compiling = undefined;
+      this.#why = brief(error);
       throw new Refusal("off", {
         en: "Windows could not prepare a private job for this program. Check that the .NET Framework compiler (csc.exe) is available.",
         zh: "Windows 无法为这个程序准备专用作业，请检查 .NET Framework 编译器（csc.exe）是否可用。",
-      });
+      }, this.#why);
     });
   }
+
+  get why() { return this.#why; }
 }
 
 const executable = new JobImage();
+let probe: Promise<boolean> | undefined;
+
+export function jobsAvailable(): Promise<boolean> {
+  return probe ??= (async () => {
+    try {
+      const image = await executable.get();
+      const folder = await mkdtemp(join(tmpdir(), "orbit-job-"));
+      try {
+        const file = join(folder, "job.exe");
+        await writeFile(file, image, { flag: "wx" });
+        await promisify(execFile)(file, ["--probe"], { timeout: 5000, windowsHide: true, env: { SystemRoot: process.env.SystemRoot } });
+        return true;
+      } finally { await remove(folder); }
+    } catch { return false; }
+  })();
+}
 
 export async function windowsJob() {
   const image = await executable.get();

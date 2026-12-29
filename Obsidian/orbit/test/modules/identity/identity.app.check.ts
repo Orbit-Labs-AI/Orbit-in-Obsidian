@@ -345,7 +345,6 @@ const steps: [string, () => Promise<void>][] = [
     async () => {
       await hand.run(async () => {
         const { app } = window as any;
-        app.vault.setConfig("settingsPopoutWindow", false);
         const { orbit } = app.plugins.plugins.orbit.running;
         await orbit.me.call(orbit.named("config.open"), { page: "identity" });
       });

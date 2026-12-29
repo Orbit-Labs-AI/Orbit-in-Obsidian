@@ -26,6 +26,8 @@ Team members can [archive, delete and restore files](files.md) where the rules a
 
 Git sync pauses deletions in either direction when the number of missing files exceeds the limit within ten minutes, or when a shared record disappears unexpectedly. Set **Mass-deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. In the settings interface today, **Mass-deletion limit** saves only to your own account (**On all your devices**), not to the team layer. A person must [review the files](two-versions.md#when-many-files-are-gone-or-a-note-is-empty) and confirm the deletion or restore them. Agents cannot approve a batch.
 
+If a synced change to team permissions, approved plugin builds or shared settings does not take effect, open **Team**, then **Advanced**. Orbit shows the name on the record and the item it could not verify. The previous verified value still applies. Check the device and its owner before making the change again. A verified Git roster takes precedence over a synced list.
+
 ## Show the rules in a note
 
 Use an `orbit` code block with `access:` on the first line. Add `under: Finance` to limit the list to that folder. Choose a path to open its permissions. Private rules are omitted. An older `orbit-access` block still accepts the folder on its first line.

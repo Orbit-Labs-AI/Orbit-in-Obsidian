@@ -1,8 +1,8 @@
 import { guideView, openGuide, readerContract, readerPart, type GuideOpenInput } from "../../../contracts/system-reader.ts";
 import type { Context, Implementation, Speaker } from "../../../kernel/index.ts";
-import { guideAccess, type GuideTarget } from "../../../shared/guide/index.ts";
+import { guideAccess, type GuideTarget, type GuideWhenEnv } from "../../../shared/guide/index.ts";
 import { loadGuideMeta, screens } from "../../../ui/index.ts";
-import { drawGuideView, envFromStay, type GuideController } from "./view.ts";
+import { drawGuideView, type GuideController } from "./view.ts";
 
 export function readerHandlers(context: Context, _caller: Speaker): Implementation<{ id: "system" } & typeof readerContract> {
   let active: GuideController | null = null;
@@ -12,7 +12,10 @@ export function readerHandlers(context: Context, _caller: Speaker): Implementati
     operations: {
       openGuide: async (input, eye) => {
         const meta = await loadGuideMeta();
-        const env = envFromStay({ workspace: context.workspace, may: (op, value) => context.own.may(op, value) });
+        const env: GuideWhenEnv = {
+          workspace: context.workspace.kind,
+          role: context.workspace.kind === "team" && eye.by.person === context.me && context.role() === "maintainer" ? "maintainer" : undefined,
+        };
         const lang = context.has(screens) ? context.use(screens).host.language.peek() : "en";
         const resolved = guideAccess(meta, env).resolveTarget(input, lang);
         const target: GuideTarget = resolved.kind === "home"
@@ -49,11 +52,11 @@ export function readerHandlers(context: Context, _caller: Speaker): Implementati
         });
       },
       "system.guide": (_, show) => show([{
-        kind: "item",
+        kind: "row",
         id: "system.guide-open",
-        icon: readerPart.icon,
         name: readerPart.name,
-        acts: [{ by: openGuide, input: {}, icon: "book-open", name: openGuide.name }],
+        what: { zh: "说明 Orbit 各项功能的用法，可以离线阅读和搜索。", en: "Explains how to use each feature of Orbit. It can be read and searched offline." },
+        control: { words: { zh: "打开", en: "Open" }, act: { by: openGuide, input: {}, name: openGuide.name } },
       }]),
     },
   };

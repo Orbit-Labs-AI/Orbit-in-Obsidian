@@ -126,9 +126,9 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
     stay.top = rows.under.peek() ? (lines.peek()[rows.first.peek()]?.id ?? null) : null;
     stay.focused = steps.inside();
   });
-  const choices = (line: Line<Row>, { onAdd, actions }: Given): readonly ToolbarAction[] => {
+  const choices = (line: Line<Row>, { onAdd, actions, menu }: Given): readonly ToolbarAction[] => {
     const { group, row } = line;
-    if (!group) return row === null ? [] : actions?.(row) ?? [];
+    if (!group) return row === null ? [] : (menu ?? actions)?.(row) ?? [];
     const add: ToolbarAction[] = onAdd && group.adds !== false ? [{
       id: "add", icon: "plus", label: fill(["在“{name}”中新建", "Add to {name}"], { name: group.name }), onPress: () => onAdd(group.id),
     }] : [];
