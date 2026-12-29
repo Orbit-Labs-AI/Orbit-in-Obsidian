@@ -99,23 +99,25 @@ export function phone(
     }
     const tmp = dir + "/" + partial(), old = tmp.slice(0, -4) + "old." + name;
     const replace = (await adapter.stat(target))?.type === "file";
+    let phase: "writing" | "installing" | "installed" = "writing";
     try {
       confirm?.();
       await put(tmp);
       if (replace) { confirm?.(); await adapter.rename(target, old); }
-      let installed = false;
-      try {
-        confirm?.();
-        await adapter.rename(tmp, target);
-        installed = true;
-        if (!await verified(target)) throw new Error("Orbit could not verify the saved file");
-      } catch (error) {
-        if (installed && await adapter.stat(target)) await adapter.remove(target);
-        if (replace && !await adapter.stat(target)) await adapter.rename(old, target);
-        throw error;
-      }
+      confirm?.();
+      phase = "installing";
+      await adapter.rename(tmp, target);
+      phase = "installed";
+      if (!await verified(target)) throw new Error("Orbit could not verify the saved file");
     } catch (error) {
-      if (await adapter.stat(tmp)) await adapter.remove(tmp);
+      const staged = await adapter.stat(tmp);
+      try {
+        const moved = phase === "installed" || phase === "installing" && !staged;
+        if (moved && await adapter.stat(target)) await adapter.remove(target);
+        if (replace && !await adapter.stat(target) && await adapter.stat(old)) await adapter.rename(old, target);
+      } finally {
+        if (staged) await adapter.remove(tmp);
+      }
       throw error;
     }
     if (replace) await adapter.remove(old);

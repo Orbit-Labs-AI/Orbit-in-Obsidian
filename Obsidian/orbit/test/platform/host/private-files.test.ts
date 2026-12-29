@@ -280,6 +280,24 @@ test("phone() reads and writes binary private files atomically over Obsidian Dat
     } finally { adapter.rename = rename; }
   });
 
+  for (const after of ["displacement", "installation"]) {
+    await t.test("A phone restores the original if rename reports failure after " + after, async () => {
+      const original = new TextEncoder().encode(after);
+      const saved = await svc.put(original);
+      const path = "private/files/" + saved + ".bin", target = "Orbit/" + path;
+      const rename = adapter.rename;
+      adapter.rename = async (from, to) => {
+        await rename(from, to);
+        if (after === "displacement" ? from === target : from.endsWith(".part")) throw new Error("rename interrupted");
+      };
+      try {
+        await assert.rejects(rawStorage.writeBytes!(path, new Uint8Array([1, 2, 3])), /rename interrupted/);
+        assert.deepEqual(await svc.get(saved), original);
+        assert.ok(![...binFiles.keys()].some(key => key.includes(".old.") || key.endsWith(".part")));
+      } finally { adapter.rename = rename; }
+    });
+  }
+
   const teamHost: KernelHost = kernel({ ...host, local: memoryLocal() });
   let teamSvc!: PrivateFiles;
   let teamOrbit!: Orbit;
