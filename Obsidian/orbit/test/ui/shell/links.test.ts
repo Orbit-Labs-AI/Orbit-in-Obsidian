@@ -335,7 +335,7 @@ test("one handler waits for startup, checks the live module, accepts its old add
 
 test("an external operation arrives only at the tool in the named vault, without an author or press supplied by the link", { tags: ["host.uri-open"] }, async () => {
   const seen: unknown[] = [], told: string[] = [];
-  const door: Outside = { async take(who, request) {
+  const door: Outside = { async open() { return assert.fail("A link cannot open the local agent socket"); }, async take(who, request) {
     seen.push([who.way, who.agent, request]);
     return { ok: true, result: null };
   } };

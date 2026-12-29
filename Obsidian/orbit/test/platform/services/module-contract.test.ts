@@ -214,6 +214,7 @@ test("only the pressed operation can use one page or file, even across repeated 
   const choose = operation({
     id: "choose.one", does: "reach", feature: "host.safe-fetch", agent: "may", uses: [saveAs],
     name: { en: "Choose a file", zh: "选择文件" }, what: { en: "Save once.", zh: "保存一次。" },
+    says: (_, language) => language === "zh" ? "保存文件" : "Save a file",
     input: shape({}), output: shape({ first: flag(), again: flag(), ambient: flag() }),
   });
   const of = contract({ id: "choose", name: choose.name, operations: { choose } });
