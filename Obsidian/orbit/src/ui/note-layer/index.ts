@@ -5,6 +5,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view
 import type { DecorationSet } from "@codemirror/view";
 import type { Pane } from "../../kernel/index.ts";
 import { outlast } from "../../shared/markdown/edits.ts";
+import { caretLayer } from "./caret.ts";
 
 const KEPT = 10_000;
 const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror"];
@@ -149,4 +150,4 @@ export const asMirror = (changes: TransactionSpec["changes"], ends?: string): Tr
   ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.mirror", annotations: Transaction.addToHistory.of(false) });
 
 /** For every editor of a note. */
-export const noteLayer: Extension = [edited, answers, deletions, arrivals];
+export const noteLayer: Extension = [edited, answers, deletions, arrivals, caretLayer];
