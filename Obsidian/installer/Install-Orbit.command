@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-here="$(cd -- "$(dirname -- "$0")" && pwd)" || exit 1
+here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)" || exit 1
 bash "$here/install.sh" "$@"
 status=$?
 if [[ $# -eq 0 && -t 0 ]]; then

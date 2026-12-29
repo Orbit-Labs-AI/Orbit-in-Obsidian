@@ -248,6 +248,13 @@ describe("unified Orbit in Obsidian packaging and release descriptor", () => {
     assert.equal(relative.code, 0, relative.out);
     assert.ok(readFileSync(path.join(relativeTarget, ".obsidian", "plugins", "orbit", "main.js")).equals(readFileSync(path.join(realBuild, "main.js"))));
     assert.deepEqual(tree(path.join(downloaded, "relative-vault")), decoyVault);
+    const parent = path.dirname(downloaded);
+    const cdpathVault = vault("CDPATH Vault");
+    const withCdpath = await run("bash", [path.relative(parent, launcher), "--vault", cdpathVault, "--yes"], {
+      cwd: parent, env: { ...env, CDPATH: "/tmp:" + parent }, encoding: "utf8", timeout: 40000,
+    }).then(({ stdout, stderr }) => ({ code: 0, out: stdout + stderr }), error => ({ code: error.code, out: (error.stdout || "") + (error.stderr || "") }));
+    assert.equal(withCdpath.code, 0, withCdpath.out);
+    assert.ok(readFileSync(path.join(cdpathVault, ".obsidian", "plugins", "orbit", "main.js")).equals(readFileSync(path.join(realBuild, "main.js"))));
     const broken = vault("Launcher Broken", { files: { "plugins/orbit/data.json": '{"keep":1}\n' } });
     const before = tree(broken);
     rmSync(path.join(downloaded, "release.json"));
