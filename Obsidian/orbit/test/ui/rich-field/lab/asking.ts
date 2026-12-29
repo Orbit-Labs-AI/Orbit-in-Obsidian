@@ -4,7 +4,7 @@ import { sleep, type LabHost, type Reporter } from "./harness.ts";
 export const setup = {} as const;
 
 export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
-  const { box, open, close, focus, begin, get, state, strip, log, texts, button, stored, answer, trigger, told } = boxes(lab);
+  const { box, open, close, focus, begin, get, state, strip, log, texts, button, stored, answer, trigger, told } = boxes(lab, "en");
 
   await open();
   const ask = async (words: string, options: Record<string, unknown> = {}): Promise<void> => {
@@ -109,7 +109,9 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
   }
   check(
     "the question fails: it says so and the words can still go",
-    now.state === "asking" && now.bar.includes("the agent is away") && now.bar.includes("Send without asking"),
+    now.state === "asking" && now.locked === true
+      && now.bar.includes("the agent is away") && now.bar.includes("Send without asking")
+      && (await get()) === "@AlphainO two" && !(await texts()).length,
     now,
   );
   await button("Send without asking");
@@ -164,7 +166,7 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
     "the other way, on a bad line: both tries carry one key, skipped question, and no pick",
     tries.length === 2
       && tries[0]?.key === tries[1]?.key
-      && tries.every(({ picks, question }) => !picks.length && question === "skipped")
+      && tries.every(({ text, picks, question }) => text === "@AlphainO three!" && !picks.length && question === "skipped")
       && !(await told()).some(([what]) => what === "sent"),
     tries,
   );
