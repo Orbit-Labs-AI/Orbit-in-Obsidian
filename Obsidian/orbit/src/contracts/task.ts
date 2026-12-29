@@ -4,6 +4,7 @@ import {
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+import { waiting as waitingPoint } from "./inbox.ts";
 
 export type TaskKey = Key<"task">;
 export type FileKey = Key<"file">;
@@ -628,7 +629,7 @@ export const taskModule = contract({
 
     beside, ties,
   ],
-  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
+  gives: [give(items, { id: "task.item", feature: "detail.item", data: taskItem }), give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }), command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] })],
   labels: {
     ...taskFields, ...other,
     askedBy: { ...taskFields.askedBy, feature: "task.permission" }, acceptor: { ...taskFields.acceptor, feature: "task.permission" },
