@@ -317,7 +317,6 @@ export async function createObsidianNet(options: {
   }
   return createNetController({
     transport,
-    streams: options.desktop,
     signal: options.signal,
     ...(options.isOnline ? { isOnline: options.isOnline } : {}),
     ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),

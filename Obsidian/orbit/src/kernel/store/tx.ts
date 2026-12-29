@@ -52,9 +52,11 @@ export class Tx {
   #private: boolean | undefined;
   get private(): boolean { return this.#private ?? false; }
   readonly #shared: boolean;
+  readonly #saved: (() => void)[];
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = []) {
     this.#shared = shared;
+    this.#saved = saved;
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -66,6 +68,7 @@ export class Tx {
     this.#read = read;
   }
 
+  onSaved(fn: () => void): void { this.#check(); this.#saved.push(fn); }
   readPrivate(): boolean { this.#check(); return this.#read.readPrivate(); }
   get visible(): Look {
     this.#check();
@@ -182,7 +185,7 @@ export class Tx {
       } else {
         if (given === null && !type.maybe && !type.apart) throw new Refusal("invalid", "this field cannot be empty", { path: name });
         if (input !== undefined) put(name, given === null ? null : type.check(given, name));
-        after[name] = type.apart ? { long: true, length: String(given ?? "").length } : given;
+        after[name] = type.apart ? { long: true, length: String(given ?? "").length, digest: digest(String(given ?? "")) } : given;
       }
     }
     edit.shown = freeze(after) as Rec<any>;

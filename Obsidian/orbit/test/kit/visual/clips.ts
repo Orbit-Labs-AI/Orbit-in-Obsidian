@@ -205,7 +205,44 @@ export function clipOf(el: Element | null, ctx: InspectContext): Clip | null {
   return clip;
 }
 
-export function paintedNow(box: Bounds, start: Clip | null, ctx: InspectContext): Bounds | null {
+function resolveInsetLength(token: string, span: number): number | null {
+  const calc = /^calc\(\s*([0-9.]+)%\s*([+-])\s*([0-9.]+)px\s*\)$/.exec(token);
+  if (calc) {
+    const base = (Number.parseFloat(calc[1]!) / 100) * span;
+    const delta = Number.parseFloat(calc[3]!);
+    return calc[2] === "-" ? base - delta : base + delta;
+  }
+  const pct = /^(-?[0-9.]+)%$/.exec(token);
+  if (pct) return (Number.parseFloat(pct[1]!) / 100) * span;
+  const px = /^(-?[0-9.]+)(?:px)?$/.exec(token);
+  if (px) return Number.parseFloat(px[1]!);
+  return null;
+}
+
+function clipPathInsetBox(el: Element, cs: CSSStyleDeclaration, ctx: InspectContext): Bounds | null {
+  const cp = cs.clipPath;
+  if (!cp || cp === "none") return null;
+  const match = /^inset\((.+)\)$/.exec(cp.trim());
+  if (!match) return null;
+  const body = match[1]!.split(/\bround\b/i)[0]!.trim();
+  if (!body) return null;
+  const tokens = body.match(/calc\([^)]+\)|\S+/g);
+  if (!tokens || tokens.length === 0 || tokens.length > 4) return null;
+  const r = rectOf(el, ctx);
+  const vals = tokens.map((tok, i) => resolveInsetLength(tok, i % 2 === 0 ? r.height : r.width));
+  if (vals.some(v => v === null)) return null;
+  const topIn = vals[0]!;
+  const rightIn = vals[1] ?? topIn;
+  const bottomIn = vals[2] ?? topIn;
+  const leftIn = vals[3] ?? rightIn;
+  const left = r.left + leftIn;
+  const top = r.top + topIn;
+  const right = r.right - rightIn;
+  const bottom = r.bottom - bottomIn;
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+export function paintedNow(box: Bounds, start: Clip | null, ctx: InspectContext, fromEl?: Element): Bounds | null {
   let { left, top, right, bottom } = box;
   for (let c = start; c && c.by; c = c.outer) {
     if (c.by !== ctx.rootEl && !ctx.rootEl.contains(c.by)) break;
@@ -218,6 +255,19 @@ export function paintedNow(box: Bounds, start: Clip | null, ctx: InspectContext)
       bottom = Math.min(bottom, c.y.to);
     }
     if (right <= left || bottom <= top) return null;
+  }
+  if (fromEl) {
+    for (let cur: Element | null = fromEl; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      const inset = clipPathInsetBox(cur, styleOf(cur, ctx), ctx);
+      if (inset) {
+        left = Math.max(left, inset.left);
+        top = Math.max(top, inset.top);
+        right = Math.min(right, inset.right);
+        bottom = Math.min(bottom, inset.bottom);
+        if (right <= left || bottom <= top) return null;
+      }
+      if (cur === ctx.rootEl) break;
+    }
   }
   return { left, top, right, bottom, width: right - left, height: bottom - top };
 }
@@ -237,7 +287,10 @@ export function showsCut(from: Element, clip: Clip, axis: Axis, ctx: InspectCont
   while (cur && cur !== by) {
     const curCs = styleOf(cur, ctx);
     if (curCs.position === "absolute" || curCs.position === "fixed") return false;
-    if (curCs.display !== "inline" && curCs.display !== "contents") return false;
+    if (curCs.display !== "contents" && !/^inline(?:-|$)/.test(curCs.display)) {
+      const parent: Element | null = cur.parentElement;
+      if (!parent || parent === by || !/^inline-(?:flex|grid)$/.test(styleOf(parent, ctx).display)) return false;
+    }
     cur = cur.parentElement;
   }
   return cur === by;

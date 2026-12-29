@@ -4,7 +4,7 @@ import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
 import type { Caller, Item, Look, Pane, Point } from "../../kernel/index.ts"
-import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
+import { limitOf, placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
@@ -12,7 +12,7 @@ import { Draft } from "./draft.ts"
 import { answered, doorFor, mustBeAllowed } from "./door.ts"
 import type { House } from "./door.ts"
 import { Notes } from "./notes.ts"
-import { HERE, proveInSource } from "./prove.ts"
+import { HERE, WHOLE_NOTE, proveInSource } from "./prove.ts"
 import { outlineOf, readPage, resolveNote, type ResolvedNote } from "./reading.ts"
 import type { Edit, Guard } from "./types.ts"
 import { elsewhere, mistake, refuse, stale } from "./words.ts"
@@ -46,9 +46,9 @@ export default implement(docmodelModule, context => {
     soon(name, run) { if (!due.has(name)) { due.add(name); context.work.after(SOON, name, () => { due.delete(name); run() }, context.own) } },
     lost: context.say({ en: "It is no longer certain which paragraph this answers. It is not in the note yet.", zh: "已无法确定所回答的是哪一段，这段回答还没有写入笔记。" }),
     mount(box, path, blocks, grown) {
-      const ends: (() => void)[] = [], shown = context.use(fields)({ own: end => { ends.push(end); return () => { ends.splice(ends.indexOf(end), 1) } } })
+      const ends = new Set<() => void>(), shown = context.use(fields)({ own: end => { ends.add(end); return () => { ends.delete(end) } } })
       const drawn = new GrowingText(box, (parent, text) => shown.show(parent, { text, shape: "long", note: path }), grown)
-      return { draw: () => drawn.draw(blocks()), end: () => { drawn.end(); for (const end of ends.splice(0)) end() } }
+      return { draw: () => drawn.draw(blocks()), end: () => { drawn.end(); for (const end of [...ends]) { ends.delete(end); end() } } }
     },
     intents: {
       get(key) {
@@ -64,7 +64,10 @@ export default implement(docmodelModule, context => {
     },
   }) : undefined
   if (notes) context.defer(() => notes.end())
-  if (notes) context.defer(onNoteEditor(pane => { arrived.add(pane); context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own) }))
+  if (notes) context.defer(onNoteEditor(pane => {
+    arrived.add(pane)
+    context.work.after(SOON, "arrived", () => { for (const one of [...arrived]) { arrived.delete(one); notes.opened(one) } }, context.own)
+  }, () => notes.released()))
   context.hear(filesChanged, async ({ files: changed, moved }) => {
     for (const { from, to } of moved) notes?.renamed(from, to)
     for (const { path } of changed) await notes?.saved(path)
@@ -101,13 +104,13 @@ export default implement(docmodelModule, context => {
     return edits.map((edit, i) => {
       const wrong = mistake(edit, i)
       if (wrong) throw wrong
-      const { text = "", find = "", where = "after" } = edit, at = isWhole(edit.at) ? HERE as string as Place : placeIn(note, edit.at!, i)
+      const { text = "", find = "", where = "after" } = edit, at = isWhole(edit.at) ? WHOLE_NOTE : placeIn(note, edit.at!, i)
       switch (edit.do) {
         case "replace": return { do: edit.do, at, text }
         case "remove": return { do: edit.do, at }
         case "words": return { do: edit.do, at, find, text }
         case "insert": return { do: edit.do, at, where: isWhole(edit.at) && where === "after" ? "end" : where, text }
-        case "move": return { do: edit.do, at, to: isWhole(edit.to) ? HERE as string as Place : placeIn(note, edit.to!, i), where: isWhole(edit.to) && where === "after" ? "end" : where }
+        case "move": return { do: edit.do, at, to: isWhole(edit.to) ? WHOLE_NOTE : placeIn(note, edit.to!, i), where: isWhole(edit.to) && where === "after" ? "end" : where }
       }
     })
   }
@@ -152,7 +155,8 @@ export default implement(docmodelModule, context => {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
           const note = await writable(file, caller, lasting(caller))
-          const begun = await notes.begin({ path: note.path, check: note.mayWrite, known: note.check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
+          if (where === "instead" && limitOf(at as Place)) return { version: since ?? null, refused: [{ edit: 0, why: "cut" }] }
+          const begun = await notes.begin({ path: note.path, check: note.mayWrite, known: note.check, at: isWhole(at) ? WHOLE_NOTE : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
         },
@@ -170,17 +174,19 @@ export default implement(docmodelModule, context => {
         const tree = from === undefined ? now.tree : notes!.told(path, from as Version)
         if (!tree || (after !== undefined && from === undefined)) throw stale()
         const version = from ?? now.version, asked = from === undefined ? isWhole(at) ? "" : placeIn(note, at!, 0) : rest!
-        let part: Parameters<typeof readPage>[1] = {}, place = ""
+        let part: Parameters<typeof readPage>[1] = {}, place = "", section = false
         if (asked) {
           const found = from === undefined ? notes!.where(path, asked as Place, (since ?? version) as Version) : proveInSource(tree, asked as Place)
           if ("refused" in found) throw refuse([found.refused], version, "read")
           if ("candidates" in found || "near" in found) throw stale()
           const spot = "at" in found ? found.at : found
           place = placeOf(tree, HERE, spot)
+          section = spot.section
           part = spot.section || spot.blocks.length > 1 ? { within: spanOf(tree, spot) } : { only: spot.blocks[0] }
         }
         const { blocks, left, next } = readPage(tree, { ...part, words, budget, after: offset === undefined ? null : parseInt(offset, 36) })
-        return { path, version, blocks: blocks.map(({ at, kind, text, cut }) => ({ at, kind, text, ...(cut && { cut }) })), left, next: next === null ? null : [version, next.toString(36), place].join(".") }
+        const whole = section && after === undefined && words === undefined && next === null && !blocks.some(block => block.cut)
+        return { path, version, ...(whole && { section: place }), blocks: blocks.map(({ at, kind, text, cut }) => ({ at, kind, text, ...(cut && { cut }) })), left, next: next === null ? null : [version, next.toString(36), place].join(".") }
       },
       patchNote: {
         async run(input, turn) {

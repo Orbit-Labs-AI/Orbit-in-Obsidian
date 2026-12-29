@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
-import { dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
+import { answers, dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
 import { requestsOn } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, restoreComment, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
@@ -243,6 +243,7 @@ test("views follow the growing words, and one that fails disturbs neither the ru
     desk.answering.follow(handoff.request, () => { throw new Error("a broken view"); });
     const stop = desk.answering.follow(handoff.request, whole => shown.push(whole));
     draft.say("Twelve");
+    await desk.world.pause(100);
     draft.say(TEXT);
     const end = await desk.end(draft);
     draft.say("too late");
@@ -261,6 +262,37 @@ test("an empty answer is no answer", { tags: ["agent.progress"] }, async () => {
   desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say(" \n"); return desk.end(draft); };
   const sent = await desk.ask(question);
   assert.deepEqual([desk.state(sent), desk.all().length, desk.kept(sent)], [["failed", "no-answer"], 1, undefined]);
+});
+
+for (const how of ["killed", "power"] as const) test(`when the device is cut off (${how}), a growing private reply is kept once without publishing or asking again`, { tags: ["agent.answer-in-note", "agent.once", "alphaino.live-answer"] }, async () => {
+  const desk = await new Desk({ hasSecret: true }).open(), question = await desk.question(), read = await desk.secret();
+  const shown: (string | null)[] = [], saved: (string | undefined)[] = [], never = Promise.withResolvers<Why | null>();
+  desk.program.work = async handoff => {
+    const draft = desk.begin(handoff);
+    desk.answering.follow(handoff.request, text => {
+      shown.push(text);
+      if (text) saved.push(desk.orbit.me.get(answers, handoff.request)?.text);
+    });
+    draft.say(await read(handoff));
+    return never.promise;
+  };
+  const sent = await desk.ask(question);
+  assert.equal(shown.at(-1), SECRET);
+  const words = SECRET + " and more";
+  desk.drafts[0]!.say(SECRET + " and");
+  desk.drafts[0]!.say(words);
+  await desk.pass();
+  assert.deepEqual(shown, ["", SECRET, words]);
+  assert.deepEqual(saved, [SECRET, words]);
+  await assert.rejects(desk.look(sent), refused("being-written"));
+  desk.device.cut(how);
+  await desk.open();
+  const view = await desk.look(sent);
+  assert.deepEqual([desk.state(sent), view.whole, view.why, view.text], [["failed", "interrupted"], false, "broken", words]);
+  assert.match(view.says!.en, /private/);
+  assert.deepEqual([desk.by(words).length, desk.program.runs.length], [0, 1]);
+  await desk.again();
+  assert.deepEqual([(await desk.look(sent)).text, desk.program.runs.length], [words, 1]);
 });
 
 test("closing Orbit in the middle keeps what had been said, and nothing is written at the next start", { tags: ["agent.answer-in-note"] }, async () => {

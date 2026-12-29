@@ -400,6 +400,7 @@ export interface NoteMarksData {
 }
 
 export interface NoteMarksCode {
+  rendered?(root: HTMLElement, reading: boolean): void;
   watch(host: NoteMarkHost): () => void;
   onClick?(innermostListeningMark: NoteMarkClick): void;
   onHover?(click: NoteMarkClick | null): void;
@@ -427,6 +428,7 @@ export interface NotePanelHost {
   readonly note: string;
   readonly pane: NotePaneId;
   readonly mode: NoteViewMode;
+  readonly text?: () => string;
   set(panels: readonly NotePanelSpec[]): void;
 }
 

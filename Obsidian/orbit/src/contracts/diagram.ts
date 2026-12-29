@@ -1,4 +1,4 @@
-import { contract, fence, flag, list, maybe, operation, orNull, service, setting, shape, text, whole, type Json, type Of, type Service } from "../kernel/index.ts";
+import { contract, fence, flag, list, maybe, operation, orNull, point, service, setting, shape, text, whole, type Json, type Language, type Of, type Service } from "../kernel/index.ts";
 
 export interface DiagramSettings { readonly orbitTheme: boolean; readonly fitWidth: boolean; readonly fullSizeButton: boolean }
 
@@ -33,11 +33,36 @@ export function sanitizeLegacyDiagramSettings(raw: unknown): DiagramSettings {
   };
 }
 
+export type DiagramNoteRead = { readonly path: string; readonly text: string } | "folder" | "not-found" | null;
+
+export interface DiagramFolderSections {
+  paneFolders?(): { readonly upper?: readonly string[]; readonly middle?: readonly string[]; readonly agent?: readonly string[] } | null;
+  sectionOf?(path: string): "human" | "agent" | null;
+  kindOf?(path: string): string | null;
+  watch?(listener: () => void): () => void;
+}
+
+export const diagramFolderSections = point<Record<string, never>, DiagramFolderSections>({
+  id: "diagram.folder-sections",
+  feature: "diagram.folders",
+  name: { zh: "文件夹示意图分区来源", en: "Folder map section provider" },
+});
+
 export interface DiagramHost {
   applySettings(settings: DiagramSettings): void;
-  followLanguage(): boolean;
+  followLanguage(language?: Language): boolean;
+  setFolderSections?(sections: DiagramFolderSections | null): void;
+  setFullViewHandler?(handler: ((svg: SVGSVGElement) => void) | null): void;
+  setCopyFeedback?(handler: ((ok: boolean) => void) | null): void;
+  copySvg?(svg: SVGSVGElement): Promise<boolean>;
+  exportSvgPng?(svg: SVGSVGElement): Promise<Uint8Array | null>;
+  refreshFolderMaps?(): void;
   redrawAll(all?: boolean): void;
-  check(target: string): Promise<DiagramCheckReport>;
+  check(
+    target: string,
+    readNote: (path: string) => Promise<DiagramNoteRead>,
+    canSeeFolder?: { readonly list: (path: string) => boolean; readonly get: (path: string) => boolean },
+  ): Promise<DiagramCheckReport>;
   mountHeatmap(el: HTMLElement, source: string, signal: AbortSignal): void;
   mountFolderMap(el: HTMLElement, source: string, signal: AbortSignal): void;
 }
@@ -50,7 +75,7 @@ export const diagramHost: Service<DiagramHost> = service<DiagramHost>("diagram.h
 const readBool = (old: Json) => (typeof old === "boolean" ? old : undefined);
 
 export const diagramOrbitTheme = setting({
-  id: "diagram.orbit-theme", feature: "diagram.theme", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/diagrams", order: 10,
+  id: "diagram.orbit-theme", feature: "diagram.theme", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 10,
   name: { zh: "示意图使用 Orbit 主题", en: "Use Orbit theme for diagrams" },
   what: { zh: "适用于笔记里的 Mermaid 和 Orbit 示意图。", en: "This goes for Mermaid and Orbit diagrams in notes." },
   words: [
@@ -65,7 +90,7 @@ export const diagramOrbitTheme = setting({
 });
 
 export const diagramFitWidth = setting({
-  id: "diagram.fit-width", feature: "diagram.fit", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/diagrams", order: 20,
+  id: "diagram.fit-width", feature: "diagram.fit", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 20,
   name: { zh: "示意图自动适应宽度", en: "Scale diagrams to fit width" },
   what: { zh: "缩小后可以用全尺寸按钮看细节。", en: "The full-size button shows the details of a diagram that was shrunk." },
   words: [
@@ -80,7 +105,7 @@ export const diagramFitWidth = setting({
 });
 
 export const diagramFullSizeButton = setting({
-  id: "diagram.full-size-button", feature: "diagram.full-view", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/diagrams", order: 30,
+  id: "diagram.full-size-button", feature: "diagram.full-view", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 30,
   name: { zh: "示意图全尺寸查看按钮", en: "Diagram full-size button" },
   what: { zh: "在全尺寸视图里可以缩放和拖动。", en: "In full size you can zoom and move the diagram." },
   words: [
@@ -142,6 +167,7 @@ export const diagramModule = contract({
   what: { zh: "用工作空间的配色绘制 Mermaid 图、热力图与文件夹示意图，并检查写法。", en: "Draws Mermaid diagrams in the workspace's colors, heatmaps and folder maps, and checks syntax." },
   settings: [diagramFitWidth, diagramFullSizeButton, diagramOrbitTheme],
   operations: { checkDiagrams, redrawDiagrams },
+  points: [diagramFolderSections],
   gives: [foldersFence, heatmapFence],
   skill: {
     zh: "写热力图、文件夹示意图或检查笔记中的 Mermaid 示意图语法时，使用 diagram.check。",

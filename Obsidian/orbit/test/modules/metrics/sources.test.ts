@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commentModule, createComment, deleteThread, replyTo, resolveThread, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import { conclude, createDecision, decisionModule, getDecision } from "../../../src/contracts/decision.ts";
-import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, type Counted } from "../../../src/contracts/metrics.ts";
+import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, updateDays, type Counted } from "../../../src/contracts/metrics.ts";
 import { archiveTask, createTask, deleteTask, reopenTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { contract, give, implement, type Context, type Eye, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { countedComments } from "../../../src/modules/comment/counted.ts";
@@ -72,12 +72,13 @@ test("an answer of one's agent counts as the agent's and as a request to oneself
 });
 
 test("a decision counts when it is written down and when it is made", { tags: ["metrics.decisions"] }, async () => {
-  const { orbit, me } = await desk();
+  const { world, orbit, me } = await desk();
+  const source = countedDecisions({ workspace: { kind: "solo", name: "Desk" }, now: () => world.now });
   const { decisions: [key] } = await me(createDecision, { question: "Which paper?", options: [{ words: "Matte" }, { words: "Gloss" }] });
-  assert.deepEqual([(await countedDecisions.read(eye(orbit))).map(one => one.metric), countedDecisions.now!(eye(orbit), "2030-01-01")], [["decision.started"], [{ metric: "decision.open", n: 1 }]]);
+  assert.deepEqual([(await source.read(eye(orbit))).map(one => one.metric), source.now!(eye(orbit), "2030-01-01")], [["decision.started"], [{ metric: "decision.open", n: 1 }]]);
   const { wording, options } = await me(getDecision, { decision: key! });
   await me(conclude, { decision: key!, wording, outcome: [options[0]!.id], reason: "It lasts" });
-  assert.deepEqual([(await countedDecisions.read(eye(orbit))).map(one => one.metric), countedDecisions.now!(eye(orbit), "2030-01-01")[0]!.n], [["decision.started", "decision.decided"], 0]);
+  assert.deepEqual([(await source.read(eye(orbit))).map(one => one.metric), source.now!(eye(orbit), "2030-01-01")[0]!.n], [["decision.started", "decision.decided"], 0]);
 });
 
 test("every number says how it is counted, alone without a word about others, and what a score counts is counted by somebody", { tags: ["metrics.agent-read"] }, async () => {
@@ -110,4 +111,5 @@ test("the count of a day has one key wherever it is made, and tells no path", { 
   assert.notEqual(countKey("2026-12-29", "old", "me", "a1"), countKey("2026-12-29", "old", "me", "b2"));
   assert.equal(noteKey("Notes/Cafe\u0301.md"), noteKey("Notes/Caf\u00e9.md"));
   assert.match(noteKey("Notes/Plan.md"), /^[0-9a-z]{12}$/);
+  assert.equal(updateDays.agent, "may");
 });

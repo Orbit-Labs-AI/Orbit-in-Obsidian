@@ -27,6 +27,8 @@ export const words = {
   askAbout: ["就这一段请求 {agent}", "Ask {agent} about this paragraph"],
   asked: ["会请求谁", "Who is asked"],
   hide: ["收起", "Hide"],
+  hidden: ["已收起请求，回答仍保留在本机。", "Request hidden. Any saved answer stays on this device."],
+  undo: ["撤销", "Undo"],
   passage: ["提问的原文：“{passage}”", "What was asked: “{passage}”"],
   model: ["模型", "Model"],
   level: ["思考档位", "Thinking level"],

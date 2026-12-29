@@ -1,7 +1,7 @@
 import { collection, contract, dialog, flag, give, key, list, maybe, number, one, operation, orNull, setting, settingsPart, shape, text, whole, writes, type Of } from "../kernel/index.ts";
 import { keyUsers } from "./auth.ts";
 import { accountStates, modelDoor, supplies } from "./door.ts";
-import { net, workers } from "./services.ts";
+import { net, surroundings, workers } from "./services.ts";
 
 export { accountFacts, accountStates, supplies, type AccountFacts, type Supply, type SupplyRole } from "./door.ts";
 
@@ -15,7 +15,7 @@ const price = shape({ read: number(0, most), written: number(0, most) }, { zh: "
 
 export const choices = collection({
   id: "model.choices", feature: "model.choose", name: { zh: "选定的模型", en: "Chosen model" }, key: { key: key("choice") }, place: "device", shownAs: "name",
-  fields: { model: modelName, name: text(120), level: maybe(level) },
+  fields: { model: maybe(modelName), name: text(120), level: maybe(level) },
 });
 export const theChoice = "choice:answers";
 
@@ -43,7 +43,7 @@ export const exchanges = collection({
 });
 
 export const longestAnswer = setting({
-  id: "model.longest-answer", feature: "model.longest-answer", type: whole(0, 1_000_000), normal: 16_000, for: "person", level: "advanced", when: { device: "computer" },
+  id: "model.longest-answer", feature: "model.longest-answer", type: whole(0, 1_000_000), normal: 16_000, for: "person", level: "advanced", agent: "asks",
   at: "agents/runs", order: 5,
   name: { zh: "一次回答的 Token 上限", en: "Most tokens in one answer" }, short: { zh: "一次回答最长", en: "Longest answer" },
   what: {
@@ -61,7 +61,7 @@ export const longestAnswer = setting({
 });
 
 export const monthLimit = setting({
-  id: "model.month-limit", feature: "model.cost-limit", type: whole(0, 10_000), normal: 20, for: "device", level: "main", when: { device: "computer" },
+  id: "model.month-limit", feature: "model.cost-limit", type: whole(0, 10_000), normal: 20, for: "device", level: "main", agent: "asks",
   at: "agents/answers", order: 30,
   name: { zh: "每月费用上限（估算）", en: "Most per month, by estimate" }, short: { zh: "每月费用上限", en: "Most per month" },
   what: { zh: "由 Orbit 按公开价格估算，不是服务商的账单；发出后停下的提问，或没有完整用量的回答，会按最高估算计入，0 表示不限制。", en: "Orbit estimates it from published prices, so the provider's bill can differ; a question stopped after sending, or answered without a complete count, stays at its highest estimate, and 0 means no limit." },
@@ -109,11 +109,10 @@ const spent = shape({
 });
 export type Spent = Of<typeof spent>;
 
-const computer = { device: "computer" } as const;
 const unready = { zh: "模型目录现在读不到。", en: "The list of models can't be read now." };
 
 export const status = operation({
-  id: "model.status", feature: "model.why-not", does: "read", agent: "may", when: computer, uses: [workers],
+  id: "model.status", feature: "model.why-not", does: "read", agent: "may", uses: [workers, surroundings],
   name: { zh: "查看模型是否可用", en: "See whether a model is ready" },
   what: { zh: "说明现在会用哪个模型和账号，内容发到哪里、多少钱；用不了时说明原因。不联网。", en: "Which model and account would be used now, where text would go and at which price, or why not. Doesn't use the network." },
   input: shape({ ...wanted, seal: maybe(text(80, { zh: "之前看过的条件，任何一项变了就不能用", en: "The terms seen before; if any of them changed, they no longer hold" })) }),
@@ -123,7 +122,7 @@ export const status = operation({
   example: { input: {} },
 });
 export const listModels = operation({
-  id: "model.list", feature: "model.choose", does: "read", agent: "may", when: computer, uses: [workers],
+  id: "model.list", feature: "model.choose", does: "read", agent: "may", uses: [workers, surroundings],
   name: { zh: "列出模型", en: "List models" },
   what: { zh: "列出能回答问题的模型、各自的思考档位和价格，以及用不了的原因。", en: "The models that can answer, their thinking levels and prices, and why one can't be used." },
   input: shape({ find: maybe(text(80, { zh: "名字里的字", en: "Words of its name" })) }),
@@ -131,18 +130,20 @@ export const listModels = operation({
   example: { input: { find: "opus" } },
 });
 export const listAccounts = operation({
-  id: "model.list-accounts", feature: "model.account-in-use", does: "read", agent: "may", when: computer,
+  id: "model.list-accounts", feature: "model.account-in-use", does: "read", agent: "may",
   name: { zh: "列出可付费的账号", en: "List accounts that can pay" },
   what: { zh: "列出这台设备上的模型账号，每家正在用哪一个，以及用不了的原因。", en: "The model accounts on this device, which one is in use at each provider, and why one can't be used." },
   input: shape({ provider: maybe(provider) }),
   output: shape({ accounts: list(payer, 100), blocked }),
   example: { input: { provider: "anthropic" } },
 });
+const selection = shape({ model: orNull(modelName), level: maybe(level) });
 export const choose = operation({
-  id: "model.choose", feature: "model.choose", does: "write", silent: true, agent: "never", when: computer, uses: [workers],
+  id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings],
   name: { zh: "选择模型", en: "Choose a model" },
   what: { zh: "选定这台设备回答时用的模型和思考档位。内容要等你同意后才会发送。", en: "Sets the model and thinking level that answer on this device. Text is sent only after you agree." },
-  input: shape({ model: modelName, level: maybe(level) }),
+  input: selection, output: shape({ back: selection }),
+  says: ({ model }, language) => model === null ? (language === "zh" ? "取消模型选择" : "Clear the model choice") : language === "zh" ? `选择模型 ${model}` : `Choose ${model}`,
   writes: [writes(choices, { create: true, fields: ["model", "name", "level"] })],
   refuses: {
     unready, gone: { zh: "这个模型不在目录里。", en: "This model isn't in the list." },
@@ -150,7 +151,7 @@ export const choose = operation({
   },
 });
 export const chooseAccount = operation({
-  id: "model.choose-account", feature: "model.account-in-use", does: "write", silent: true, agent: "never", when: computer,
+  id: "model.choose-account", feature: "model.account-in-use", does: "write", silent: true, agent: "never",
   name: { zh: "选择付费的账号", en: "Choose the account that pays" },
   what: { zh: "选定这台设备在一家服务商用哪个账号。别的账号不会自动顶替。", en: "Sets which account this device uses at a provider. Another one never steps in by itself." },
   input: shape({ account }),
@@ -158,7 +159,7 @@ export const chooseAccount = operation({
   refuses: { gone: { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." } },
 });
 export const createConsent = operation({
-  id: "model.create-consent", feature: "model.disclosure", does: "write", silent: true, shown: true, agent: "never", when: computer, uses: [workers],
+  id: "model.create-consent", feature: "model.disclosure", does: "write", silent: true, shown: true, agent: "never", uses: [workers, surroundings],
   name: { zh: "同意把内容发给服务商", en: "Agree to send text to a provider" },
   what: { zh: "在这台设备上同意：经这个账号把内容发给这个模型，去向和价格如所读。", en: "Agrees, on this device, that text goes to this model through this account, to the place and at the price that were read." },
   input: shape({ account, model: modelName, notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
@@ -166,7 +167,7 @@ export const createConsent = operation({
   refuses: { unready, changed: { zh: "去向、账号、密钥或价格刚刚变了，请再看一遍。", en: "The recipient, account, key or price has just changed. Please read it again." } },
 });
 export const listUsage = operation({
-  id: "model.list-usage", feature: "model.usage", does: "read", agent: "may", when: computer, uses: [workers],
+  id: "model.list-usage", feature: "model.usage", does: "read", agent: "may", uses: [workers, surroundings],
   name: { zh: "查看本月的模型用量", en: "See what models used this month" },
   what: { zh: "按模型和账号列出这台设备本月的用量，费用由 Orbit 按公开价格估算。", en: "What this device used this month, by model and account, at a cost that Orbit estimates from published prices." },
   input: shape({}),
@@ -174,7 +175,8 @@ export const listUsage = operation({
   example: { input: {} },
 });
 export const deleteConsent = operation({
-  id: "model.delete-consent", feature: "model.disclosure", does: "write", silent: true, agent: "never", when: computer,
+  id: "model.delete-consent", feature: "model.disclosure", does: "write", agent: "may",
+  says: ({ account }, language, nameOf) => language === "zh" ? `不再用“${nameOf(account)}”发送` : `Stop sending with “${nameOf(account)}”`,
   name: { zh: "不再把内容发给服务商", en: "Stop sending text to a provider" },
   what: { zh: "收回这台设备对这个账号的所有同意。", en: "Takes back everything this device has agreed to for this account." },
   input: shape({ account }),
@@ -184,7 +186,7 @@ export const deleteConsent = operation({
 const onlyOrbit = { zh: "只有 Orbit 自己在发送请求时记录用量。", en: "Only Orbit itself records use, when it sends a request." };
 const exchange = text(200, { zh: "哪一次发送", en: "Which sending" });
 export const reserveRequest = operation({
-  id: "model.reserve-request", feature: "model.cost-limit", does: "write", silent: true, agent: "may", when: computer, uses: [net, workers],
+  id: "model.reserve-request", feature: "model.cost-limit", does: "write", silent: true, agent: "may", uses: [net, workers, surroundings],
   name: { zh: "为一次请求预留额度", en: "Reserve what a request can cost" },
   what: { zh: "发送之前再核对一遍条件，并按最高可能的长度和费用记下这次请求。", en: "Checks the terms once more before a request is sent, and records it at the most it can write and cost." },
   input: shape({
@@ -202,7 +204,7 @@ export const reserveRequest = operation({
   },
 });
 export const settleRequest = operation({
-  id: "model.settle-request", feature: "model.usage", does: "write", silent: true, agent: "may", when: computer,
+  id: "model.settle-request", feature: "model.usage", does: "write", silent: true, agent: "may",
   name: { zh: "记下一次请求的实际用量", en: "Record what a request really used" },
   what: { zh: "把预留的最高用量换成服务商报告的用量；没有发出的请求记为零。", en: "Replaces the most that was reserved by what the provider counted, or by nothing if the request never left." },
   input: shape({
@@ -217,13 +219,13 @@ export const settleRequest = operation({
 
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
 export const choosing = dialog({
-  id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", when: computer, input: shape({}),
+  id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: shape({}),
 });
 export const reading = dialog({
-  id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", when: computer, input: shape({}),
+  id: "model.terms", feature: "model.disclosure", name: { zh: "内容发给谁", en: "Who receives what you ask" }, icon: "send", size: "medium", input: shape({}),
 });
 export const spending = dialog({
-  id: "model.month", feature: "model.usage", name: { zh: "本月的模型用量", en: "What models used this month" }, icon: "wallet", size: "medium", when: computer, input: shape({}),
+  id: "model.month", feature: "model.usage", name: { zh: "本月的模型用量", en: "What models used this month" }, icon: "wallet", size: "medium", input: shape({}),
 });
 
 export const modelModule = contract({

@@ -12,7 +12,7 @@ import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES } from "../../../src/share
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
-import { listsModels, passOn } from "../../kit/models.ts";
+import { modelHost, listsModels, passOn } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -25,19 +25,19 @@ const bodyOf = (asked: number, more: object = {}) => JSON.stringify({
 });
 const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;
 
-async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0 } = {}) {
+async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet", worker = listsModels } = {}) {
   const world = new World(7), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
   const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal });
   t.after(() => { end.abort(); });
   const web = createFakeNet({ signal: end.signal, handler: (request, signal) => providers.answer(request, signal) });
-  fake.register("alphaino", listsModels);
+  fake.register("alphaino", worker);
   const vault = { waits: Promise.resolve() };
   const keychain: Secrets = {
     async get(name) { await world.pause(1); const found = raw.get(name); await vault.waits; return found; },
     async set(name, value) { await world.pause(1); if (value === null) raw.delete(name); else raw.set(name, value); },
   };
-  const begin = async () => {
-    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device: "computer" }, services: [offer(net, web.service), offer(secrets, keychain), offer(workers, fake.service)] }));
+  const begin = async (withKeys = true) => {
+    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device: device === "tablet" ? "phone" : device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, device)] }));
     await world.finish(here.orbit.caughtUp());
     delete got.door;
     const stops = [here.orbit.me.items(modelDoor, ([item]) => { if (item) void item.load().then(door => { got.door = door; }); }),
@@ -99,8 +99,8 @@ async function answered(it: Opened, { answer, send }: { readonly answer: ModelAn
   return asking;
 }
 
-test("the program's own request goes to the address that was agreed, with the key, and its words come back while they are written", { tags: ["model.disclosure", "model.usage", "alphaino.live-answer"] }, async t => {
-  const it = await open(t), events: WorkerEvent[] = [], request = "request:whales" as const;
+for (const device of ["computer", "phone"] as const) test(`on a ${device} the request goes to the agreed address with the key, and words come back while they are written`, { tags: ["model.disclosure", "model.usage", "alphaino.live-answer"] }, async t => {
+  const it = await open(t, { device }), events: WorkerEvent[] = [], request = "request:whales" as const;
   let post: (command: Command) => void;
   const answer = await it.world.finish(it.got.door!.open({ request, model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: message => post(message) }));
   post = createWorker({
@@ -130,6 +130,31 @@ test("the program's own request goes to the address that was agreed, with the ke
   ok(!JSON.stringify(events).includes(sampleKeys.google));
 });
 
+test("without secure storage after restart even a previously agreed phone account cannot pay or send", { tags: ["auth.ways", "model.why-not"] }, async t => {
+  const it = await open(t, { device: "phone" });
+  await it.world.finish(it.here.orbit.close());
+  await it.begin(false);
+  const state = await it.ask();
+  deepStrictEqual([state.blocked?.why, state.terms], ["no-keychain", null]);
+  await rejects(it.begun(), code("no-keychain"));
+  deepStrictEqual([it.providers.answers.length, it.rows()], [0, []]);
+});
+
+test("a model with no output capacity is unavailable in the list and at the door without a charge", { tags: ["model.why-not", "model.cost-limit"] }, async t => {
+  const model = "google/gemini-2.5-pro";
+  const it = await open(t, { worker: api => listsModels({ ...api, post(message) {
+    const copy = structuredClone(message) as { snapshot: { providers: { id: string; models: { id: string; maxTokens: number }[] }[] } };
+    for (const one of copy.snapshot.providers) for (const row of one.models) if (`${one.id}/${row.id}` === model) row.maxTokens = 0;
+    api.post(copy);
+  } }) });
+  const { out } = await it.world.finish(it.here.orbit.me.call(listModels, {}));
+  strictEqual(out.models.find(row => row.model === model)?.blocked?.why, "unsupported-provider");
+  const signal = new AbortController().signal;
+  await rejects(it.world.finish(it.got.door!.terms({ model, level: "high" }, signal)), code("unsupported-provider"));
+  await rejects(it.world.finish(it.got.door!.open({ model, level: "high", signal, request: "request:unsupported", seal: it.terms.seal, reply: () => {} })), code("unsupported-provider"));
+  deepStrictEqual([it.providers.answers.length, it.rows()], [0, []]);
+});
+
 test("nothing is opened on terms that no longer hold, and a provider that the program can't speak to is refused before anything is agreed", { tags: ["model.disclosure", "model.why-not"] }, async t => {
   const silent = await open(t, { consent: false });
   await rejects(silent.begun(), code("consent"));
@@ -143,9 +168,9 @@ test("nothing is opened on terms that no longer hold, and a provider that the pr
   deepStrictEqual([silent, it].map(one => one.providers.answers.length), [0, 0]);
 });
 
-test("status, the list and the door agree on what this build can send, and a yes leads to an open door at every provider", { tags: ["model.why-not", "model.disclosure"] }, async t => {
+for (const device of ["computer", "phone"] as const) test(`on a ${device} status, list and door agree and only a yes opens the door at each provider`, { tags: ["model.why-not", "model.disclosure"] }, async t => {
   for (const [provider, model] of [["anthropic", "anthropic/claude-opus-5-6"], ["google", NEON.model], ["openai", "openai/gpt-6.3-astra"]] as const) {
-    const it = await open(t, { provider, model, consent: false });
+    const it = await open(t, { device, provider, model, consent: false });
     const { out } = await it.world.finish(it.here.orbit.me.call(listModels, {})), state = await it.ask(), door = () => it.world.finish(it.got.door!.terms({}, new AbortController().signal));
     const listed = out.models.find(one => one.model === model)!;
     deepStrictEqual([listed.blocked, state.blocked?.why], [null, "consent"], model);
@@ -168,6 +193,25 @@ test("an account that is removed and added again with the same provider, name an
   strictEqual((await it.ask()).blocked?.why, "consent");
   strictEqual((await it.ask(terms.seal)).blocked?.why, "changed");
   await rejects(it.begun(), code("changed"));
+});
+
+test("a small thinking budget stays small and fits exactly beside the room set aside for the answer", { tags: ["model.longest-answer", "model.thinking"] }, async t => {
+  const it = await open(t, { model: "google/gemini-2.5-pro", longest: 2_000 }), run = await it.begun();
+  const send = () => run.send({ body: bodyOf(2_000, { generationConfig: { maxOutputTokens: 2_000, thinkingConfig: { thinkingBudget: 128 } } }) });
+  for (const [written, limit] of [[848, 2_000], [1, 1_152]] as const) {
+    const asked = await answered(it, { ...run, send }, id => known(id, { written, cost: 10 }));
+    deepStrictEqual(asked.parsed.generationConfig, { maxOutputTokens: limit, thinkingConfig: { thinkingBudget: 128 } });
+  }
+  send();
+  await it.settle();
+  deepStrictEqual([run.no(), it.providers.answers.length], [["answer-full"], 2]);
+});
+
+test("a malformed thinking option is refused without a reservation", { tags: ["model.thinking", "model.cost-limit"] }, async t => {
+  const it = await open(t), run = await it.begun();
+  run.send({ body: bodyOf(2_000, { generationConfig: { maxOutputTokens: 2_000, thinkingConfig: [] } }) });
+  await it.settle();
+  deepStrictEqual([run.no(), it.providers.answers.length, it.rows()], [["not-allowed"], 0, []]);
 });
 
 test("thinking fits into what is left of an answer on every turn, with room for words, and stops when there is none", { tags: ["model.longest-answer", "model.thinking"] }, async t => {
@@ -231,7 +275,8 @@ test("whatever ends the agreement ends the stream, says why, and keeps the most 
     ["another key", it => it.press(updateAccount, { account: it.account, newKey: true }), ["changed"]],
     ["the request was stopped", (_it, stop) => { stop.abort(); }, ["stopped"]],
     ["the program stopped it", (_it, _stop, { answer, id }) => { answer.take({ kind: "abort", exchangeId: id }); }, []],
-    ["the connection broke", it => { it.providers.answers[0]!.cut(); }, ["broken"]],
+    ["Orbit closed the door while the answer was coming", it => it.world.finish(it.here.orbit.leaving()), ["stopped"]],
+    ["the connection broke", it => { it.providers.answers[0]!.cut(); }, ["stream-cut"]],
   ];
   for (const [name, happens, reasons] of ways) {
     const it = await open(t), stop = new AbortController(), { answer, send, no, said } = await it.begun("request:one", stop.signal), id = send();
@@ -513,9 +558,17 @@ test("what never left or was turned away costs nothing, and no reply repeats the
     ["switched off", (it: Opened) => { it.web.setEnabled(false); }, "net-off", 0],
     ["without a connection", (it: Opened) => { it.web.setHandler(async () => { throw Object.assign(new Error("no route"), { sent: false }); }); }, "unreachable", 0],
     ["cut off on its way", (it: Opened) => { it.web.setHandler(async () => { throw new Error("reset"); }); }, "broken", 1],
-    ["busy", (it: Opened) => { it.providers.refuse(429); }, "used-up", 0],
+    ["busy", (it: Opened) => { it.providers.refuse(429); }, "rate-limit", 0],
     ["refused", (it: Opened) => { it.providers.refuse(400); }, "refused", 0],
-    ...[408, 409, 425, 499, 500, 503].map(status => [`left open with ${status}`, (it: Opened) => { it.providers.refuse(status); }, "broken", 1] as const),
+    ["a message is not a key error code", (it: Opened) => {
+      it.web.setHandler(async () => ({ status: 400, headers: {}, body: new TextEncoder().encode(JSON.stringify({ error: { message: "API_KEY_INVALID" } })) }));
+    }, "refused", 0],
+    ["key not accepted", (it: Opened) => { it.providers.refuse(401); }, "key-refused", 0],
+    ["not permitted", (it: Opened) => { it.providers.refuse(403); }, "denied", 0],
+    ["missing model", (it: Opened) => { it.providers.refuse(404); }, "gone", 0],
+    ["too large", (it: Opened) => { it.providers.refuse(413); }, "too-large", 0],
+    ...[500, 503, 529].map(status => [`service error ${status}`, (it: Opened) => { it.providers.refuse(status); }, "service", 1] as const),
+    ...[408, 409, 425, 499].map(status => [`left open with ${status}`, (it: Opened) => { it.providers.refuse(status); }, "broken", 1] as const),
     ["elsewhere", (it: Opened) => { it.providers.mood = "elsewhere"; it.providers.accepted.clear(); }, "broken", 1],
   ] as const) {
     const it = await open(t), { send, no, said, answer } = await it.begun();
@@ -547,6 +600,7 @@ test("a key that the provider no longer takes is checked at once and stays close
   send();
   await it.until(() => no().length === 1, "the refusal");
   await it.settle();
+  strictEqual(no()[0], "key-refused");
   strictEqual((await it.ask()).blocked?.why, "account-refused");
   send();
   await it.until(() => no().length === 2, "the second refusal");
@@ -610,8 +664,8 @@ test("Google, Anthropic and OpenAI settle real amounts through the real worker a
   const sseEv = (name: string, payload: object) => encoder.encode(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
 
   for (const spec of cases) {
-    for (const mode of ["stale", "complete"] as const) {
-      const it = await open(t, { provider: spec.provider, model: spec.model, longest: spec.longest, month: 1 }), events: WorkerEvent[] = [];
+    for (const [device, mode] of [["computer", "stale"], ["computer", "complete"], ["phone", "complete"], ["tablet", "complete"]] as const) {
+      const it = await open(t, { device, provider: spec.provider, model: spec.model, longest: spec.longest, month: 1 }), events: WorkerEvent[] = [];
       let post!: (command: Command) => void;
       const answer = await it.world.finish(it.got.door!.open({
         request: `request:${spec.provider}-${mode}`,
@@ -636,6 +690,8 @@ test("Google, Anthropic and OpenAI settle real amounts through the real worker a
       await it.until(() => it.providers.answers.length === 1, `request for ${spec.provider} ${mode}`);
       const [asking] = it.providers.answers, before = it.rows();
       strictEqual(asking!.path, spec.path);
+      const webHeader = spec.provider === "anthropic" && device !== "computer" ? "true" : undefined;
+      deepStrictEqual(it.web.requests.map(one => one.headers?.["anthropic-dangerous-direct-browser-access"]), [webHeader, webHeader], `${device} ${spec.provider}: key check and message`);
       strictEqual(before.length, 1);
       strictEqual(before[0]!.written, spec.longest);
       ok(before[0]!.cost <= 1_000_000 && before[0]!.cost * 2 > 1_000_000, `${spec.provider} single reservation fits $1 but two exceed it`);
@@ -875,7 +931,7 @@ test("a question that was turned away for want of credit marks its account until
   one.send();
   await it.until(() => one.no().length === 1, "the refusal");
   await it.settle();
-  deepStrictEqual([one.no(), await usedUp(), (await usage()).lines], [["used-up"], [true], []]);
+  deepStrictEqual([one.no(), await usedUp(), (await usage()).lines], [["payment"], [true], []]);
   await answered(it, one, id => known(id, { written: 100, cost: 1_500 }));
   await answered(it, one, unknown);
   const { cost, lines: [line, ...more] } = await usage();

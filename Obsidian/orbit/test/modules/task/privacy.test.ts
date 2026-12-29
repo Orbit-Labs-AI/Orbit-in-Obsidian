@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ItemCode, ItemNow } from "../../../src/contracts/detail.ts";
 import { archiveProject, createProject, updateProject } from "../../../src/contracts/project.ts";
-import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getDescription, getTask, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, editDescription, finishTask, getDescription, getTask, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { agentEntry, contract, implement, type AgentEntry, type Key, type Speaker } from "../../../src/kernel/index.ts";
 import { commentModule, comments, createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
@@ -17,7 +17,7 @@ async function guarded() {
     sees: (by, _, key) => by.person !== "bob" || !hidden.has(key),
     may: ({ operation }) => denyRestore && operation === restoreTask ? { yes: false, code: "forbidden", says: { en: "Read only", zh: "只读" } } : { yes: true },
   } })) }) };
-  const device = new Device(world, [...taskModules, guard], "ada");
+  const device = new Device(world, [...taskModules.filter(m => m.of.id !== "access"), guard], "ada");
   const orbit = await device.open();
   const agent = orbit.as({ person: "bob", agent: { id: "alpha" } }, "agent");
   return { orbit, device, world, hidden, agent, setDenyRestore: (on: boolean) => { denyRestore = on; orbit.rightsChanged(); } };
@@ -306,6 +306,7 @@ test("every task write and description read answers identically for a hidden tas
     ["setAcceptor X", (_, x) => [setAcceptor, { tasks: [x], acceptor: "bob" }]],
     ["getTask X", (_, x) => [getTask, { task: x }]],
     ["getDescription X", (_, x) => [getDescription, { task: x }]],
+    ["editDescription X", (_, x) => [editDescription, { task: x, edits: [{ do: "add-step", text: "nope" }] }]],
   ];
 
   const states = ["open", "done", "archived", "deleted"] as const;

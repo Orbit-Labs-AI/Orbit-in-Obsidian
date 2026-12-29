@@ -59,6 +59,8 @@ test("phone form blocks OAuth sign-in, Bedrock and ambient auth while keeping ve
   const openaiSub = openai.authMethods.find(m => m.method === "oauth-subscription");
   assert.equal(openaiSub?.availability, "unavailable");
   assert.equal(openaiSub?.reason?.code, "oauth-node-only-on-phone");
+  assert.match(openaiSub!.reason!.text.en, /computer/);
+  assert.match(openaiSub!.reason!.text.zh, /电脑/);
 
   const bedrock = adapter.inspectProvider("amazon-bedrock");
   assert.ok(bedrock);

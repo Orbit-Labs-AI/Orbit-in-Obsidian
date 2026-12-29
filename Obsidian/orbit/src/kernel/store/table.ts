@@ -26,7 +26,8 @@ export const freeze = <T>(value: T): T => {
 };
 const equal = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id));
 const members = (type?: Type<any>) => type?.merges && type.merges !== "words";
-const long = (head?: Head) => ({ long: true, length: head?.length ?? 0 });
+const EMPTY_DIGEST = digest("");
+const long = (head?: Head, device = false) => ({ long: true, length: head?.length ?? 0, digest: typeof head?.value === "string" ? (device ? digest(head.value) : head.value) : EMPTY_DIGEST });
 
 export class Table {
   readonly of: AnyCollection;
@@ -204,16 +205,20 @@ export class Table {
       new Set(then.map(one => this.name(one === "this" ? head.stamp.act : one))))).map(([key]) => key).sort();
   }
   compare(path: string, a: Head, b: Head): number {
-    const field = first(path), far = this.of.furthest?.[field], member = field !== path && this.#fields.get(field)?.merges !== "persons";
+    const field = first(path), far = this.of.furthest?.[field];
+    const person = this.#fields.get(field)?.merges === "persons", member = field !== path && !person;
     if (a.stamp.old || b.stamp.old) {
       if (!a.stamp.old || !b.stamp.old) return a.stamp.old ? 1 : -1;
       const order = this.of.oldRights?.[field];
       if (Array.isArray(order)) return order.indexOf(b.value) - order.indexOf(a.value) || this.#order.compare(a.stamp, b.stamp);
       if (order === "remove" && member) return Number(b.value === null) - Number(a.value === null);
     }
+    const left = a.stamp.at ?? "", right = b.stamp.at ?? "";
     return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
       || (member ? Number(a.value === null) - Number(b.value === null) : 0)
-      || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent) || this.#order.compare(b.stamp, a.stamp);
+      || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent)
+      || (person && left !== right ? left > right ? -1 : 1 : 0)
+      || this.#order.compare(b.stamp, a.stamp);
   }
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
@@ -277,14 +282,14 @@ export class Table {
         open.push({ is: "in-question", field: path, value: h.value as Json, wrote: h.stamp, since: this.#since(id, h) });
       if (!type || !top) continue;
       if (type.merges !== "persons" && !type.plain && !this.of.quiet?.includes(field)) for (const h of good.slice(1)) {
-        if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h) : h.value) as Json, wrote: h.stamp });
+        if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h, this.of.place === "device") : h.value) as Json, wrote: h.stamp });
       }
       if (top.value === null) continue;
       if (top.stamp.old && this.of.oldRights?.[field] === "remove" && row.snapshots?.some(s => !s.replaced && !s.values[path]?.value)) {
         open.push({ is: "other-value", field: path, value: top.value as Json, wrote: top.stamp });
         continue;
       }
-      if (path === field) found[field] = type.apart ? long(top) : top.value;
+      if (path === field) found[field] = type.apart ? long(top, this.of.place === "device") : top.value;
       else {
         if (!lists.has(field)) lists.set(field, []);
         const key = path.slice(field.length + 1);

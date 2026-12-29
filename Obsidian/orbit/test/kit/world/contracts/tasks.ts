@@ -38,7 +38,7 @@ export const findTasks = operation({
 
 export const takeOverTasks = operation({
   name: "tasks.takeOver", does: "write", feature: "task.take-over", words: { en: "Take over an old task page", zh: "接管旧任务页" },
-  input: shape({ id: ref, title, status, due: maybe(date), people, parent: maybe(ref), by: maybe(ref), at: maybe(ref), previous: maybe(text(20)) }),
+  input: shape({ id: ref, title, status, due: maybe(date), people, parent: maybe(ref), by: maybe(ref), at: maybe(ref), previous: maybe(text(20)), private: maybe(flag()) }),
   output: shape({ taken: whole(0, 1) }),
 });
 

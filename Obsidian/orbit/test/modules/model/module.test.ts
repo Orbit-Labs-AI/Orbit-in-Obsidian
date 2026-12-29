@@ -1,9 +1,9 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, longestAnswer, modelModule, monthLimit, status, supplies, type Blocked, type Supply, type SupplyRole } from "../../../src/contracts/model.ts";
+import { choices, choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, longestAnswer, modelModule, monthLimit, status, supplies, theChoice, type Blocked, type Supply, type SupplyRole } from "../../../src/contracts/model.ts";
 import { workers } from "../../../src/contracts/services.ts";
-import { contract, give, implement, offer, Orbit, updateSettings, type AnyOperation, type Module, type Of } from "../../../src/kernel/index.ts";
-import { listsModels, putAccount, removeAccount, sampleAccounts, spend } from "../../kit/models.ts";
+import { contract, give, implement, offer, Orbit, undo, updateSettings, type AnyOperation, type Module, type Of } from "../../../src/kernel/index.ts";
+import { modelHost, listsModels, putAccount, removeAccount, sampleAccounts, spend } from "../../kit/models.ts";
 import { createFakeWorkers, type FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { googleOwn as own, googleWork as work, neon } from "./pi.ts";
@@ -15,7 +15,7 @@ async function open({ modules = [model, sampleAccounts], worker = listsModels, d
   const here = on ?? new Device(new World(7), modules), { world } = here, end = new AbortController();
   const fake = createFakeWorkers({ signal: end.signal });
   fake.register("alphaino", worker);
-  const orbit = await world.finish(Orbit.open(here.host(), modules, { ...here.setup(), environment: { device }, services: [offer(workers, fake.service)] }));
+  const orbit = await world.finish(Orbit.open(here.host(), modules, { ...here.setup(), environment: { device }, services: [offer(workers, fake.service), modelHost(end.signal, device)] }));
   here.orbit = orbit;
   const press = <I, O>(operation: AnyOperation & { readonly input: { check(value: unknown, path?: string): I }; readonly output?: { check(value: unknown, path?: string): O } }, input: NoInfer<I>) =>
     world.finish(orbit.me.call(operation, input, { press: orbit.press() }));
@@ -92,22 +92,58 @@ test("another key in the same account ends the yes and every seal made with it",
   strictEqual(why(await ask()), null);
 });
 
-test("agents read, and only a person's press chooses or agrees", { tags: ["model.disclosure"] }, async () => {
+test("agents read, but only a person’s press chooses who pays or permits sending", { tags: ["model.disclosure"] }, async () => {
   const { world, orbit, terms } = await agreed(), agent = orbit.as({ person: "me", agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
   strictEqual((await world.finish(agent.call(status, {}))).out.terms?.name, "Gemini 4 Neon");
   const consentInput = { account: work.account, model: neon.model, notice: terms.notice };
   const preview = await world.finish(orbit.me.call(createConsent, consentInput, { dry: true }));
   ok(preview.plan?.seal);
   const calls = [
-    [choose, { model: "google/gemini-2.5-flash", level: "high" }, {}],
     [chooseAccount, { account: own.account }, {}],
-    [deleteConsent, { account: work.account }, {}],
     [createConsent, consentInput, { plan: preview.plan.seal }],
   ] as const;
   for (const [operation, input, options] of calls) {
     await rejects(world.finish(agent.call(operation as AnyOperation, input, options)), code("person-only"));
     await rejects(world.finish(orbit.me.call(operation as AnyOperation, input, options)), code("person-only"));
   }
+});
+
+test("Undo restores no choice after the agent’s first selection and leaves the model selectable", { tags: ["model.choose"] }, async () => {
+  const { world, orbit, ask } = await open();
+  const agent = orbit.as({ person: orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
+  const input = { model: neon.model, level: neon.level };
+  const chosen = await world.finish(agent.call(choose, input));
+  await world.finish(orbit.me.call(choose, chosen.out.back));
+  strictEqual(why(await ask()), "no-choice");
+  await world.finish(orbit.me.call(choose, input));
+  deepStrictEqual((await ask()).choice, neon);
+});
+
+test("an agent can choose a model and withdraw consent but the next question needs a fresh yes", { tags: ["model.choose", "model.disclosure"] }, async () => {
+  const { world, orbit, ask, terms } = await agreed({ device: "phone" });
+  const agent = orbit.as({ person: orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
+  const before = orbit.me.get(choices, theChoice)!;
+  const change = await world.finish(agent.call(choose, { model: "google/gemini-2.5-flash", level: "high" }, { expect: before.$.revision }));
+  strictEqual((await ask()).choice?.model, "google/gemini-2.5-flash");
+  await world.finish(orbit.me.call(choose, change.out.back, { expect: orbit.me.get(choices, theChoice)!.$.revision }));
+  strictEqual(why(await ask()), null);
+  const row = [...orbit.me.all(consents)][0]!;
+  await world.finish(agent.call(deleteConsent, { account: work.account }, { expect: row.$.revision }));
+  strictEqual(why(await ask({ seal: terms.seal })), "consent");
+  await rejects(world.finish(agent.call(undo, { act: orbit.me.get(consents, row.key)!.$.last.act })), code("missing"));
+  strictEqual(why(await ask()), "consent");
+});
+
+test("an agent cannot restore a person's withdrawn consent through the grant or through Undo", { tags: ["model.disclosure"] }, async () => {
+  const { world, orbit, press, ask, terms } = await agreed();
+  const agent = orbit.as({ person: orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
+  await press(deleteConsent, { account: terms.account });
+  const row = [...orbit.me.all(consents)][0]!;
+  await rejects(world.finish(agent.call(undo, { act: row.$.last.act })), code("missing"));
+  const input = { account: terms.account, model: terms.model, notice: terms.notice };
+  const preview = await world.finish(orbit.me.call(createConsent, input, { dry: true }));
+  await rejects(world.finish(agent.call(createConsent, input, { press: orbit.press(), plan: preview.plan!.seal })), code("person-only"));
+  strictEqual(why(await ask()), "consent");
 });
 
 test("a model or level that is not offered cannot be chosen, and the old choice stays", { tags: ["model.choose"] }, async () => {
@@ -166,9 +202,16 @@ test("choice, payer and yes stay on this device over a restart, and a taken back
   strictEqual(first.here.disk.names("").some(path => first.here.disk.peek(path)?.includes(work.account)), false);
 });
 
-test("on a phone no operation answers as if a model could be used", { tags: ["model.why-not"] }, async () => {
-  const { ask } = await open({ device: "phone" });
-  await rejects(ask(), code("off"));
+test("on a phone the payer, consent and both limits govern the next request", { tags: ["model.why-not", "model.disclosure", "model.cost-limit", "model.longest-answer"] }, async () => {
+  const { orbit, world, press, ask, terms } = await agreed({ device: "phone" });
+  const { out } = await world.finish(orbit.me.call(listAccounts, { provider: "google" }));
+  deepStrictEqual(out.accounts.filter(one => one.inUse).map(one => one.account), [terms.account]);
+  await press(updateSettings, { for: "device", set: { "model.month-limit": 3 } });
+  await press(updateSettings, { for: "person", set: { "model.longest-answer": 2_000 } });
+  const now = await ask();
+  deepStrictEqual([now.terms?.month.limit, now.terms?.answer, why(now)], [3, 2_000, null]);
+  await press(deleteConsent, { account: terms.account });
+  strictEqual(why(await ask()), "consent");
 });
 
 const supplyModule = (id: string, load: () => Promise<Supply>, role: SupplyRole = {}): Module => {

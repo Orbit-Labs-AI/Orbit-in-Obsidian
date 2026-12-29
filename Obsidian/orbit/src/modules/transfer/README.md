@@ -19,4 +19,6 @@ If a dev.23 list arrives without Orbit, only the old plugins will start next tim
 
 When awake, `transfer.inspect` lists installed old plugins and reports whether sync is confirmed running. `transfer.open` opens the dialog. Only a person can invoke `transfer.handback`. There is no automatic recovery operation or shared transition record.
 
+The transfer contract lets an agent stop an import without removing records already imported (`transfer.stop`) and mark a remark as settled on this device (`transfer.update-remark`). Neither operation changes the old files.
+
 Run `node --test --test-timeout=20000 Obsidian/orbit/test/modules/transfer/*.test.ts` from the repository root. The [isolated Obsidian check](../../../test/modules/transfer/takeover.app.check.ts) uses a synthetic vault and injects readiness for switch tests, never for the preview. For Personal, set `PERSONAL_PLUGINS` to the Personal checkout’s `Obsidian` directory.

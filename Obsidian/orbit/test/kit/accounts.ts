@@ -257,6 +257,11 @@ export class StandInProviders {
     const server = createServer(async (request, response) => {
       const gone = new AbortController(), headers = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name, String(value)]));
       response.on("close", () => gone.abort());
+      response.setHeader("Access-Control-Allow-Origin", "app://obsidian.md");
+      if (request.method === "OPTIONS") {
+        response.writeHead(204, { "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "content-type, x-stand-in-host, x-goog-api-key, x-api-key, anthropic-version, anthropic-dangerous-direct-browser-access, anthropic-beta, authorization" });
+        return void response.end();
+      }
       try {
         const sent: Uint8Array[] = [];
         for await (const piece of request) sent.push(piece as Uint8Array);
@@ -273,7 +278,17 @@ export class StandInProviders {
   }
 }
 
-/** Runs in the window of an isolated Obsidian: requests of its own HTTPS to the three hosts go to `serve()` on this machine, all others are refused. */
+export function routeWebToStandIn(port: number, known: readonly string[]) {
+  const send = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const { protocol, host, pathname, search } = new URL(input instanceof Request ? input.url : input);
+    if (protocol !== "https:" || !known.includes(host)) throw new Error(`no route to ${host} in a test`);
+    const headers = new Headers(init?.headers);
+    headers.set("x-stand-in-host", host);
+    return send(new URL(pathname + search, `http://127.0.0.1:${port}`), { ...init, headers });
+  };
+}
+
 export function routeToStandIn(port: number, known: readonly string[]) {
   const { require } = window as unknown as { require(name: string): { request(...all: unknown[]): unknown } };
   const http = require("http"), https = require("https");

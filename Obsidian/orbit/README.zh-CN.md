@@ -9,8 +9,6 @@
 
 `orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
 
-[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
-
 [Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示本机状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
@@ -45,13 +43,23 @@
 
 Agent 可以用 `decision.create` 和 `decision.update` 准备问题，用 `decision.get` 和 `decision.list` 查看决策。对于已经作出的决定，Agent 得请本人重新打开后才能修改。只有本人点按才能调用 `decision.conclude`，并且需要带上[决策契约](src/contracts/decision.ts)返回的措辞标识。调用 `decision.conclude` 时省略理由，就不会记录理由。任务可以把决策列为前置条件。[任务契约](src/contracts/task.ts)通过 `task.ties` 给任务和看板提供同一结果。
 
+## 团队投票
+
+在团队中，`decision.create` 会保存草稿。发起人可以指定投票人和拍板成员，设置截止时间和最低投票人数，允许自填答案，并选择单选或多选。未指定投票人时，所有成员都能投票。未指定拍板成员时，由发起人拍板。单选时可要求得票过半才算胜出。用 `decision.start` 开始投票。
+
+`decision.get` 返回措辞、版本和计票结果。投票或撤回时应传入看到的措辞，并将看到的版本作为 `expect`。其他人同时投票不影响你提交选票。更正措辞会保留已有选票。换个问题重新投时，原来的答案仍可查看，原投票人会收到重新投票的提醒。同一人在两台离线设备上投票后，两端按内核记录的顺序确定一张有效选票，不比较设备时钟。两次投票都保留在历史里。
+
+单选可以直接在收件箱里投票。投票、平票拍板和作出决定均须由本人确认，Agent 不能代劳。调用 `decision.conclude` 时，将看到的版本作为 `review`。达到最低投票人数后才能提前结束。投票进行中，发起人可以用 `decision.update` 设定或改动截止时间，投票人数不足的投票也能结束。截止后，计票会等其他设备两分钟。投票人数不足时，每次延长三天，最多延长三次。截止前投出、之后才送达的选票仍然有效，可能改变结果。成员可以用 `decision.object` 提出异议。发起人可以用 `decision.apply` 预览关联任务的改动，再确认这份方案。
+
+无论结果由本人决定还是由选票得出，发起人重新打开之前，问题、选项和规则都不能改。原截止时间已过时，`decision.reopen` 需要新的 `closes`，写 `null` 表示不设截止时间。没有投过票的决策会回到草稿。`decision.conclude` 可以带上 `apply`，写明要开始、取消、交办或新建哪些任务，与决定一次写入。作出决定的人撤销一次就能全部收回，除非此后又另行落实过改动。选票和别人作出的决定不能撤销，发起人可以重新决定。无权查看某项决策的人，执行任何写入操作时只会得知找不到它。
+
 ## 重复任务
 
 打开任务，依次选择“添加”和“重复”，应用前先看接下来的三个日期。“周一至周五”始终按星期计算。“每个工作日”按中国的法定节假日和调休上班日计算。某年的安排缺失时，Orbit 会提醒你，并暂按周一至周五计算那一年。选择“自定义”，可以按天、按周（指定星期）、按月（指定日期或最后一天）或按年重复。可以从截止日或完成日算起。没有截止日期时，第一次从完成日算起。
 
 “完成”或“跳过本次”都最多生成一个后续任务，即使两台设备离线操作也是如此。后续任务沿用原任务的文字、人员、权限、项目和父任务，清单从未勾选状态开始。结果、讨论和原来的日期留在原任务上。撤销时两处一起撤销。重新打开后再完成，后续任务上的修改会保留，已经删除的后续任务不会恢复。取消任务会结束重复。笔记里带 🔁 的复选框仍由 Tasks 插件处理。
 
-Agent 创建任务时不设置重复，设置或结束重复前先征求同意。调用 `task.set-repeat` 时传入 `tasks` 和 `repeat`，后者是[结构化规则](src/contracts/repeat.ts)或 `null`。例如，`{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` 表示每月最后一个工作日，含本次共六次。只跳过一次时，调用 `task.cancel` 并传入 `skip: true`。后台定时器不会创建任务。
+Agent 创建任务时不设置重复，设置或结束重复前先征求同意。调用 `task.set-repeat` 时传入 `tasks` 和 `repeat`，后者是[结构化规则](src/contracts/repeat.ts)或 `null`。例如，`{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` 表示每月最后一个工作日，含本次共六次。只跳过一次时，调用 `task.skip`。后台定时器不会创建任务。
 
 ## 个人工作区的审阅
 
@@ -95,6 +103,10 @@ npm run test:apps
 `node Obsidian/orbit/test/modules/ui/look.app.check.ts` 在 Obsidian 中走一遍 Orbit 的外观与自己的主题之间的选择；加上 `appParts` 中的一个名称，只运行那一部分。`npm run check:look` 说明安装包里的外观是否就是映射生成的那一个；修改方法见[模块说明](src/modules/ui/README.zh-CN.md)。
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<folder>` 后，会在浅色和深色下按 1100 和 360 像素截图。
+
+## 同步与备份
+
+[Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用。收到的文件全部落盘后，工作分支和索引在没有本地提交或暂存修改时跟进共享提交。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
 
 ## 任务评论
 
