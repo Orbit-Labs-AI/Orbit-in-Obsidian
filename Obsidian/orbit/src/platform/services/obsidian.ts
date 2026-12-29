@@ -3,6 +3,9 @@ import type { Extension, StateField, Text } from "@codemirror/state";
 import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
+import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
+import { protection, type Protection } from "../host/protection.ts";
+import type { Local } from "../host/local.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
@@ -47,6 +50,7 @@ export interface HostServicesRuntime {
   readonly modules: readonly Module[];
   readonly entries: readonly (readonly [Service, unknown])[];
   readonly files: ObsidianFilesController;
+  readonly protection: Protection;
   readonly surroundings: SurroundingsController;
   readonly net: NetController;
   readonly secrets: Secrets | undefined;
@@ -129,6 +133,7 @@ function pageInput(files: ObsidianFilesController): Extension {
 }
 
 interface HostServicesOptions {
+  readonly versions: () => Local | undefined;
   readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
@@ -167,7 +172,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const bridge = createSignalBridge();
   const time = createClock(window, document, signal, !desktop);
 
+  let guard: Guard | undefined;
+  const protectedFiles = protection(app, options.versions, () => time.now(), path => guard?.excluded(path) ?? true);
   const filesCtrl = createObsidianFiles({
+    protection: protectedFiles,
     app,
     clock: time,
     emit: (sig, change) => { bridge.emit(sig, change); },
@@ -239,6 +247,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
 
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
+    offer(keptVersions, protectedFiles),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
@@ -274,6 +283,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   async function attach(orbit: Orbit): Promise<void> {
     if (disposed || signal.aborted) return;
     attachedOrbit = orbit;
+    orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
     await orbit.part(bridge.module.of.id).start();
   }
 
@@ -285,6 +295,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     modules: [bridge.module],
     entries,
     files: filesCtrl,
+    protection: protectedFiles,
     surroundings: surroundingsCtrl,
     net: netCtrl,
     secrets: secretsSvc,

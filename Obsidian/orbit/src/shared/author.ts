@@ -38,7 +38,6 @@ export interface AuthorContext {
   readonly device?: string | null | undefined;
   readonly identity?: AuthorIdentity | null | undefined;
   readonly nameOf?: ((id: string) => string) | undefined;
-  readonly agentName?: ((stamp: Stamped) => string | null) | undefined;
 }
 
 export interface NamedAuthor {
@@ -147,10 +146,6 @@ const resolveAgentWords = (
       if (remote && !isOpaqueId(remote, [...rawIds, agentId])) return [remote, remote];
     }
   }
-  const triggered = context.agentName?.(stamp)?.trim() ?? "";
-  if (triggered && triggered !== agentId && !isOpaqueId(triggered, [...rawIds, agentId])) {
-    return [triggered, triggered];
-  }
   if (agentId.toLowerCase() === "alphaino") return ["AlphainO", "AlphainO"];
   return AGENT_WORDS;
 };
@@ -235,7 +230,7 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
         personName = meWords(line.name || here?.called, rawIds);
       } else {
         const clean = line.name.trim();
-        if (!isOpaqueId(clean, [by.person, device, context.me])) {
+        if (!isOpaqueId(clean, [device, context.me])) {
           personName = [clean, clean];
         } else {
           const hosted = hostDisplayName(context.nameOf, by.person, rawIds);

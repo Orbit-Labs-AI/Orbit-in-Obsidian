@@ -101,7 +101,7 @@ function splitOne(raw: string, value: Json, mod: string): { readonly template: `
 export function splitSentence(setting: Setting, value: Json, mod = "⌘"): SplitSentence {
   const says = (setting.says ?? {}) as Readonly<Record<string, Name | undefined>>;
   const key = saysKeyOf(setting, value);
-  const text = isSayable(setting, value) ? says[key] : undefined;
+  const text = value === null ? says.undecided : isSayable(setting, value) ? says[key] : undefined;
   if (!text) {
     const raw = (typeof value === "string" ? value : value === null || value === undefined ? "" : JSON.stringify(value)).trim(), word: Words = raw ? [raw, raw] : ["（空）", "(empty)"];
     return {
@@ -337,5 +337,5 @@ export function lineOf(topics: readonly Topic[], here: readonly string[]): Name 
   if (!said.length) return { zh: "", en: "" };
   const joined = (words: readonly string[], comma: string, and: string) => words.length > 1 ? words.slice(0, -1).join(comma) + and + words.at(-1) : words[0]!;
   const en = joined(said.map(one => one.en), ", ", " and ");
-  return { zh: joined(said.map(one => one.zh), "、", "和") + "。", en: en[0]!.toUpperCase() + en.slice(1) + "." };
+  return { zh: joined(said.map(one => one.zh), "、", "和").replace(/和(?=\w)/, "和 ") + "。", en: en[0]!.toUpperCase() + en.slice(1) + "." };
 }
