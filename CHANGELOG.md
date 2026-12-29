@@ -13,6 +13,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- PDF export keeps the Personal edition’s extra CSS and choice of export window until you change or reset each setting. Changing the paper size keeps your place in the preview.
+
 Work not yet merged onto `next` or still open before public release:
 
 - Split-pane file explorer (`split`), link cards (`card`), note properties (`property`), Markdown export in the export dialog, activity feed (`activity`), full calendar view and reminders, full statistics pages (`metrics`), automated flows (`flow`), built-in Guide reader, clean-up and diagnostics (`system`), and opt-out usage reporting (`telemetry`).
