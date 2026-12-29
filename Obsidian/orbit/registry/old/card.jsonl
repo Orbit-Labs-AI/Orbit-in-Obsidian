@@ -3,7 +3,7 @@
 {"old":"content/card.diagnostics","to":"card.diagnostics","why":"Duplicate of kernel/system.card-errors (CRD-021), already owned by system.card-diagnostics in features.ts; kept here so coverage stays clean until system absorbs this key."}
 {"old":"content/card.github","to":"card.github"}
 {"old":"content/card.github-private","to":"card.github-private"}
-{"old":"content/card.language","why":"All modules share Orbit's single language setting."}
+{"old":"content/card.language","to":"card.language","why":"Cards follow Orbit's single language setting immediately; legacy per-plugin language keys are ignored without harm."}
 {"old":"content/card.link-rule","to":"card.link-rule"}
 {"old":"content/card.load-policy","to":"card.load-policy"}
 {"old":"content/card.look","to":"card.look","why":"Brings the full Link Cards settings page to solo workspaces too, groups the eight X-only toggles under Advanced and drops the duplicate plugin language setting."}
