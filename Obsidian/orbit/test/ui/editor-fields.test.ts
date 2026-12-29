@@ -4,6 +4,7 @@ import type { App } from "obsidian";
 import { installObsidianStub } from "./rich-field/obsidian-stub.ts";
 
 installObsidianStub();
+const { Scope } = await import("obsidian");
 
 const {
   drafts,
@@ -132,7 +133,9 @@ function fakeElement(tagName = "div", lang = "zh"): HTMLElement {
 
 function fakeApp() {
   const registered: unknown[] = [];
+  const scope = new Scope();
   const app = {
+    scope,
     vault: {
       getFileByPath: () => null,
       getAbstractFileByPath: () => null,
@@ -153,12 +156,14 @@ function fakeApp() {
       executeCommandById: () => false,
     },
   } as unknown as App;
-  return { app, registered };
+  return { app, registered, scope };
 }
 
 test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to kernel drafts and cleans up on life.end and close", async () => {
   const world = new World(17);
-  const { app, registered } = fakeApp();
+  const { app, registered, scope } = fakeApp();
+  let opened = false;
+  scope.register(["Mod"], "Enter", () => { opened = true; });
   const editor = {
     of: editorModule,
     load: () => import("../../src/modules/editor/index.ts"),
@@ -220,6 +225,13 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
   await world.finish(orbit.me.call(openProbe, {}));
   assert.ok(gotFields, "consumer module gets editor.fields from real offerEditorServices");
   assert.equal(registered.length, 1, "Triggers EditorSuggest is registered on Obsidian workspace");
+
+  const keys = (scope as unknown as { keys: { key: string | null; modifiers: string[] | null; func(event: KeyboardEvent): unknown }[] }).keys;
+  for (const binding of keys) {
+    const result = binding.func({ key: "Enter", ctrlKey: true } as KeyboardEvent);
+    if (result !== undefined || binding.key !== null || binding.modifiers !== null) break;
+  }
+  assert.ok(opened, "without a waiting name Obsidian still handles Mod+Enter");
 
   const status0 = await world.finish(orbit.me.call(editorStatus, {}));
   assert.equal(status0.out.mode, "plain", "stubbed Obsidian without internal embed reports plain fallback mode");
