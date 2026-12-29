@@ -23,7 +23,7 @@ export function passagesOf(rows: readonly Thread[], shown: ReadonlyMap<AnchorKey
 }
 
 export function watchPassages(
-  context: Pick<Watch, "live" | "wrote">, anchors: Anchors, same: Same, file: FileKey, show: (all: readonly NotePassage[]) => void,
+  context: Pick<Watch, "live" | "wrote">, anchors: Pick<Anchors, "watch">, same: Same, file: FileKey, show: (all: readonly NotePassage[]) => void,
 ): Stop {
   let rows: readonly Thread[] = [], shown: ReadonlyMap<AnchorKey, Shown> | null = null, stopAnchors: Stop | undefined, ended = false;
   const tell = () => { if (shown && !ended) show(passagesOf(rows, shown)); };

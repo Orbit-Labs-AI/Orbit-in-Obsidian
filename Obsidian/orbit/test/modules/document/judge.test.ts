@@ -24,8 +24,8 @@ test("closed: a note renamed away and a new note under its old name", async () =
   d.vault.seed("Plan.md", "a quite different new plan", 9000);
   await d.open();
   const reg = await d.register();
-  strictEqual(where(reg.about(k)), "here Plan 2025.md");
-  notStrictEqual(reg.keyOf("Plan.md"), k);
+  strictEqual(where(reg.about(k, d.orbit.me)), "here Plan 2025.md");
+  notStrictEqual(reg.keyOf("Plan.md", d.orbit.me), k);
 });
 
 test("closed: two notes swap their names", async () => {
@@ -40,8 +40,8 @@ test("closed: two notes swap their names", async () => {
   d.vault.renameSilent("T.md", "B.md");
   await d.open();
   const reg = await d.register();
-  strictEqual(where(reg.about(a)), "here B.md");
-  strictEqual(where(reg.about(b)), "here A.md");
+  strictEqual(where(reg.about(a, d.orbit.me)), "here B.md");
+  strictEqual(where(reg.about(b, d.orbit.me)), "here A.md");
 });
 
 test("closed: a note is deleted and another renamed to its name", async () => {
@@ -55,8 +55,8 @@ test("closed: a note is deleted and another renamed to its name", async () => {
   d.vault.renameSilent("B.md", "A.md");
   await d.open();
   const reg = await d.register();
-  strictEqual(where(reg.about(b)), "here A.md");
-  strictEqual(reg.about(a).is, "deleted");
+  strictEqual(where(reg.about(b, d.orbit.me)), "here A.md");
+  strictEqual(reg.about(a, d.orbit.me).is, "deleted");
 });
 
 test("live: a swap as core/host-services reports it (net moves)", async () => {
@@ -74,8 +74,8 @@ test("live: a swap as core/host-services reports it (net moves)", async () => {
   ] });
   await world.finish(d.orbit.still());
   const reg = await d.register();
-  strictEqual(where(reg.about(a)), "here B.md");
-  strictEqual(where(reg.about(b)), "here A.md");
+  strictEqual(where(reg.about(a, d.orbit.me)), "here B.md");
+  strictEqual(where(reg.about(b, d.orbit.me)), "here A.md");
 });
 
 test("live: X takes the place of A, A goes to B, as net moves", async () => {
@@ -92,8 +92,8 @@ test("live: X takes the place of A, A goes to B, as net moves", async () => {
   ] });
   await world.finish(d.orbit.still());
   const reg = await d.register();
-  strictEqual(where(reg.about(a)), "here B.md");
-  strictEqual(where(reg.about(x)), "here A.md");
+  strictEqual(where(reg.about(a, d.orbit.me)), "here B.md");
+  strictEqual(where(reg.about(x, d.orbit.me)), "here A.md");
 });
 
 test("live: a second rename before the first is written", async () => {
@@ -105,7 +105,7 @@ test("live: a second rename before the first is written", async () => {
   d.vault.rename("B.md", "C.md");
   await world.finish(d.orbit.still());
   const reg = await d.register();
-  strictEqual(where(reg.about(a)), "here C.md");
+  strictEqual(where(reg.about(a, d.orbit.me)), "here C.md");
 });
 
 const notes = collection({
@@ -149,7 +149,7 @@ test("undoing the first comment keeps the key that another person's comment hang
   deepStrictEqual(result.out, { undone: 1, kept: [`document.files/${first.out.file}/$gone`] });
   deepStrictEqual([...ada.orbit.me.all(notes)].map(note => note.body), ["bob's words"]);
   await sync();
-  for (const d of [ada, bob]) strictEqual(where((await d.register()).about(second.out.file)), "here Plan.md");
+  for (const d of [ada, bob]) strictEqual(where((await d.register()).about(second.out.file, d.orbit.me)), "here Plan.md");
 });
 
 test("the first comment on a note can be undone", async () => {
@@ -161,7 +161,7 @@ test("the first comment on a note can be undone", async () => {
   const undone = await world.finish(d.orbit.me.call(undo, { act: first.act! })).then(() => "undone", (error: Error) => error.message);
   strictEqual(undone, "undone");
   strictEqual([...d.orbit.me.all(notes)].length, 0);
-  strictEqual((await d.register()).keyOf("Plan.md"), first.out.file);
+  strictEqual((await d.register()).keyOf("Plan.md", d.orbit.me), first.out.file);
 });
 
 test("an agent cannot declare a move that did not happen", async () => {
@@ -174,8 +174,8 @@ test("an agent cannot declare a move that did not happen", async () => {
   await world.finish(agent.call(updateRegister, { moved: [{ from: "A.md", to: "B.md" }] })).catch(() => undefined);
   await world.finish(d.orbit.still());
   const reg = await d.register();
-  strictEqual(where(reg.about(a)), "here A.md");
-  strictEqual(where(reg.about(b)), "here B.md");
+  strictEqual(where(reg.about(a, d.orbit.me)), "here A.md");
+  strictEqual(where(reg.about(b, d.orbit.me)), "here B.md");
 });
 
 for (const second of ["closed", "running"] as const) test(`files arrive before the log, the other device ${second}`, async () => {
@@ -199,8 +199,8 @@ for (const second of ["closed", "running"] as const) test(`files arrive before t
     await world.finish(bob.orbit.still());
   }
   await sync(); await sync();
-  strictEqual(where((await ada.register()).about(k)), "here Plan 2025.md", "ada, who renamed it");
-  strictEqual(where((await bob.register()).about(k)), "here Plan 2025.md", "bob");
+  strictEqual(where((await ada.register()).about(k, ada.orbit.me)), "here Plan 2025.md", "ada, who renamed it");
+  strictEqual(where((await bob.register()).about(k, bob.orbit.me)), "here Plan 2025.md", "bob");
 });
 
 test("one file, two keys, given apart under the two Unicode forms of its name", async () => {
@@ -213,8 +213,8 @@ test("one file, two keys, given apart under the two Unicode forms of its name", 
   for (const d of [ada, bob, ada, bob]) { await world.finish(hub.meet(d, "sync")); await world.finish(d.orbit.still()); }
   for (const d of [ada, bob]) {
     const reg = await d.register();
-    ok(reg.same(a, b));
-    strictEqual(reg.keysOf("Caf\u00e9.md").length, 2);
+    ok(reg.same(a, b, d.orbit.me));
+    strictEqual(reg.keysOf("Caf\u00e9.md", d.orbit.me).length, 2);
   }
 });
 
@@ -228,7 +228,7 @@ test("carrier brings a rename and a new note under the old name before the log",
   bob.vault.create("Plan.md", "a new plan", { is: "carrier" }, 5000);
   await world.finish(bob.orbit.still());
   const reg = await bob.register();
-  notStrictEqual(where(reg.about(k)), "here Plan.md");
+  notStrictEqual(where(reg.about(k, bob.orbit.me)), "here Plan.md");
   notStrictEqual(await give(bob, "Plan.md"), k);
 });
 
@@ -245,8 +245,8 @@ test("two devices give a key and one renames before they meet", async () => {
   for (const d of [ada, bob]) { await d.close(); await d.open(); }
   for (const d of [ada, bob]) { await world.finish(hub.meet(d, "sync")); await world.finish(d.orbit.still()); }
   const reg = await ada.register();
-  strictEqual(where(reg.about(b)), "here Plan 2025.md");
-  strictEqual(where(reg.about(a)), "here Plan 2025.md");
+  strictEqual(where(reg.about(b, ada.orbit.me)), "here Plan 2025.md");
+  strictEqual(where(reg.about(a, ada.orbit.me)), "here Plan 2025.md");
 });
 
 test("a case-only rename, running and closed", async () => {
@@ -256,11 +256,11 @@ test("a case-only rename, running and closed", async () => {
   const k = await give(d, "plan.md");
   d.vault.rename("plan.md", "Plan.md");
   await world.finish(d.orbit.still());
-  strictEqual(where((await d.register()).about(k)), "here Plan.md");
+  strictEqual(where((await d.register()).about(k, d.orbit.me)), "here Plan.md");
   await d.close();
   d.vault.renameSilent("Plan.md", "PLAN.md");
   await d.open();
-  strictEqual(where((await d.register()).about(k)), "here PLAN.md");
+  strictEqual(where((await d.register()).about(k, d.orbit.me)), "here PLAN.md");
 });
 
 test("two different notes moved apart to one path are not one file for ever", async () => {
@@ -274,7 +274,7 @@ test("two different notes moved apart to one path are not one file for ever", as
   bob.vault.rename("B.md", "Inbox/Plan.md");
   await world.finish(ada.orbit.still());
   await sync();
-  ok(!(await ada.register()).same(a, b));
+  ok(!(await ada.register()).same(a, b, ada.orbit.me));
 });
 
 test("a key for a path where no file is", async () => {

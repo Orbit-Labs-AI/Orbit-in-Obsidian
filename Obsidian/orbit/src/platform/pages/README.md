@@ -34,7 +34,7 @@ English | [简体中文](README.zh-CN.md)
 | `rest.ts` | `pageChanged` with an honest origin |
 | `adapter.ts` | Facts from Obsidian and its guarded methods |
 
-Records of clashes lie in the storage of the device under `private/conflicts/<id>.json`, never in the vault, because the passage may come from a page that isn't shared. The interface in `clash.ts` lets the kernel's private storage take over later.
+Records of clashes lie in the storage of the device under `private/conflicts/<id>.json`, never in the vault, because the passage may come from a page that isn't shared. The [guard](../../modules/guard/README.md) keeps whole files in the same device database before replacement and handles the space limit independently of passage resolution.
 
 The adapter guards `save`, `writeData` and `loadFileInternal` of `MarkdownView`, `writeData` and `loadFileInternal` of an embedded note, and the maker of embedded notes in `app.embedRegistry`. `close()` finishes the saves under way and puts everything back.
 
