@@ -906,6 +906,40 @@ test("ops.undo cannot give a member the right to edit another person's shared ru
   assert.equal((await inspect("Other/z.md")).section, "agent");
 });
 
+test("first imports with different legacy files retain both sets of lines", { tags: ["split.section-rules"] }, async () => {
+  const { meet, inspect } = await pairedSplit(904, { bFile: "/Drafts/y.md" });
+  await meet();
+  assert.equal((await inspect("Drafts/y.md")).section, "agent");
+  assert.equal((await inspect("Notes/x.md")).section, "agent");
+});
+
+test("a rival pin or mark cannot strand the folder, and the next explicit choice settles it", { tags: ["split.manage-panes"] }, async () => {
+  const { ann, ben, world, meet, rename, inspect } = await pairedSplit(905);
+  await meet();
+  for (const d of [ann, ben]) {
+    const call = d.orbit.me.call;
+    const path = d === ann ? "Notes" : "Drafts";
+    await world.finish(call(updatePane, { action: "update", pane: "upper", folders: [{ path, icon: "folder" }] }));
+    await world.finish(call(markKind, { paths: ["Notes/x.md"], kind: d === ann ? "record" : "audit" }));
+  }
+  await meet();
+  await rename();
+  assert.equal((await inspect("Papers/x.md")).section, "agent");
+  assert.ok((await inspect("Papers/x.md")).kind);
+  const place = ann.orbit.me.get(places, "Papers/x.md")!;
+  assert.deepEqual([place.kind, ...place.alternatives!.map(other => other.kind)].sort(), ["audit", "record"]);
+  const layout = ann.orbit.me.get(panes, "default")!;
+  assert.deepEqual([...layout.panes, ...layout.alternatives!].flatMap(p => p.folders.map(f => f.path)).sort(), ["Drafts", "Papers"]);
+  await world.finish(ann.orbit.me.call(updatePane, { action: "update", pane: "upper", folders: [{ path: "Papers", icon: "folder" }] }));
+  await world.finish(ann.orbit.me.call(markKind, { paths: ["Papers/x.md"], kind: "ordinary" }));
+  await meet();
+  assert.equal((await inspect("Papers/x.md")).kind, null);
+  assert.equal(ben.orbit.me.get(panes, "default")!.$.open.length, 0);
+  assert.equal(ben.orbit.me.get(places, "Papers/x.md")!.$.open.length, 0);
+  assert.ok(!ben.orbit.me.get(places, "Papers/x.md")!.alternatives?.length);
+  assert.ok(!ben.orbit.me.get(panes, "default")!.alternatives?.length);
+});
+
 test("team changes check the caller's right to change team settings, not who opened the window", { tags: ["split.manage-panes", "split.section-rules"] }, async () => {
   const { world, orbit } = await openSplit({ workspace: { kind: "team", name: "T" }, teamSettings: person => person === "alice" });
   const bob = orbit.as({ person: "bob" }, "window");

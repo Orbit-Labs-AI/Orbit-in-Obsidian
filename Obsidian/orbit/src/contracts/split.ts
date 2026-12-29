@@ -156,6 +156,7 @@ export const deviceState = collection({
   fields: {
     ...layoutFields,
     legacySource: maybe(text(100)),
+    legacyLines: maybe(list(globRuleShape, 10_000)),
     pending: maybe(shape({ snapshot: key("split-snapshot"), token: key("restore") })),
   },
 });
@@ -164,7 +165,7 @@ export const panes = collection({
   id: "split.panes", feature: "split.manage-panes",
   name: { zh: "分栏配置", en: "Split view panes" },
   key: { key: one(["default"]) },
-  fields: { panes: each(paneConfigShape, 8, p => p.id) },
+  fields: { panes: each(paneConfigShape, 8, p => p.id), alternatives: maybe(list(paneConfigShape, 256)) },
 });
 
 export const places = collection({
@@ -173,6 +174,7 @@ export const places = collection({
   key: { path: pathText },
   fields: {
     ...placeEntryShape.fields,
+    alternatives: maybe(list(placeEntryShape, 256)),
     prior: maybe(shape({ choice: key("choice"), before: placeEntryShape, origin: maybe(pathText) })),
   },
 });
@@ -196,13 +198,16 @@ export const snapshots = collection({
   },
 });
 
+export const legacyShape = shape({ source: text(100), patterns: list(shape({ ...globRuleShape.fields, original: maybe(pathText) }), 10_000) });
+
 export const vaultRules = collection({
   id: "split.vault-rules", feature: "split.section-rules",
   name: { zh: "仓库分区规则", en: "Vault file section rules" },
   key: { key: one(["default"]) },
   fields: {
     patterns: list(globRuleShape, 500), hiddenExceptions: each(pathText, 500),
-    legacy: maybe(shape({ source: text(100), patterns: list(shape({ ...globRuleShape.fields, original: maybe(pathText) }), 10_000) })),
+    alternatives: maybe(list(list(globRuleShape, 500), 256)),
+    legacy: maybe(legacyShape),
   },
   replaces: ["team/orbit-split-explorer/record/.split-explorer", "personal/orbit-split-explorer/record/.split-explorer"],
 });
@@ -254,9 +259,9 @@ export const restoreStep = operation({
   input: shape({ snapshot: key("split-snapshot"), stage: one(["begin", "vault", "rules", "finish"]) }),
   output: shape({ token: key("restore") }),
   writes: [
-    writes(panes, { create: true, fields: ["panes"] }),
-    writes(places, { create: true, fields: ["section", "kind"] }),
-    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions"] }),
+    writes(panes, { create: true, fields: ["panes", "alternatives"] }),
+    writes(places, { create: true, fields: ["section", "kind", "alternatives"] }),
+    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "alternatives"] }),
     writes(deviceRules, { create: true, fields: ["patterns", "places", "hiddenExceptions"] }),
     writes(deviceState, { create: true, fields: ["pending", ...Object.keys(layoutFields) as (keyof typeof layoutFields)[]] }),
   ],
@@ -344,7 +349,7 @@ export const markKind = operation({
   },
   input: shape({ paths: list(pathText, 10_000), kind: one(["record", "audit", "ordinary", "inherit"]), marked: maybe(flag()), scope: maybe(ruleScopeType) }),
   output: shape({ updated: list(pathText, 10_000) }),
-  writes: [writes(places, { create: true, fields: ["kind", "prior"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
+  writes: [writes(places, { create: true, fields: ["kind", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
   refuses: {
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，无法标记为 Agent 日志或笔记。", en: "No Agent pane is visible; cannot mark items as Agent logs or Agent notes." },
     "private-in-vault": { zh: "私有路径只能保存在这台设备的规则中。", en: "Private paths may only be saved in this-device rules." },
@@ -379,7 +384,7 @@ export const undoLastChange = operation({
   name: { zh: "撤销上次分区修改", en: "Undo the last file section change" },
   what: { zh: "撤销这台设备上最近一次分区修改。", en: "Undo the latest section change on this device." },
   input: emptyInput, output: shape({ undone: flag() }),
-  writes: [writes(places, { fields: ["section", "kind", "prior"] }), writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] })],
+  writes: [writes(places, { fields: ["section", "kind", "prior", "alternatives"] }), writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] })],
   says: (_, lang) => lang === "zh" ? "撤销上次分区修改" : "Undo the last file section change",
 });
 
@@ -457,7 +462,7 @@ export const switchSection = operation({
   },
   input: shape({ paths: list(pathText, 10_000), section: sectionType, scope: maybe(ruleScopeType) }),
   output: shape({ updated: list(pathText, 10_000) }),
-  writes: [writes(places, { create: true, fields: ["section", "prior"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
+  writes: [writes(places, { create: true, fields: ["section", "prior", "alternatives"] }), writes(deviceRules, { create: true, fields: ["places", "history"] })],
   refuses: {
     "no-agent-pane": { zh: "当前没有可见的 Agent 栏，不能将文件切入不可见分区。", en: "No Agent pane is visible; cannot switch items out of view." },
     "private-in-vault": { zh: "私有路径只能保存在这台设备的规则中。", en: "Private paths may only be saved in this-device rules." },
@@ -518,7 +523,7 @@ export const updatePane = operation({
     scope: maybe(one(["vault", "device"])),
   }),
   output: shape({ panes: list(paneConfigShape, 8) }),
-  writes: [writes(panes, { create: true, fields: ["panes"] }), writes(deviceState, { create: true, fields: ["localHidden"] })],
+  writes: [writes(panes, { create: true, fields: ["panes", "alternatives"] }), writes(deviceState, { create: true, fields: ["localHidden"] })],
   refuses: { "last-catch-all": { zh: "至少保留一个可见人工栏接收未分配的文件夹与文件。", en: "One visible Human pane must remain the catch-all pane." } },
   says: ({ action, pane }, lang) => lang === "zh" ? `更新分栏配置（${action}${pane ? `：${pane}` : ""}）` : `Update split panes (${action}${pane ? `: ${pane}` : ""})`,
 });
@@ -530,8 +535,8 @@ export const followPaths = operation({
   input: shape({ scope: one(["vault", "device", "state", "snapshots"]), moves: list(shape({ from: pathText, to: pathText }), 10_000) }),
   output: shape({}),
   writes: [
-    writes(panes, { fields: ["panes"] }), writes(places, { create: true, fields: ["section", "kind", "prior"] }),
-    writes(vaultRules, { fields: ["patterns", "hiddenExceptions", "legacy"] }),
+    writes(panes, { fields: ["panes", "alternatives"] }), writes(places, { create: true, fields: ["section", "kind", "prior", "alternatives"] }),
+    writes(vaultRules, { fields: ["patterns", "hiddenExceptions", "legacy", "alternatives"] }),
     writes(deviceRules, { fields: ["places", "patterns", "hiddenExceptions", "history"] }),
     writes(deviceState, { fields: ["scope", "reveals"] }),
     writes(snapshots, { fields: ["layout", "panes", "vaultPlaces", "devicePlaces", "vaultPatterns", "devicePatterns", "vaultHidden", "deviceHidden"] }),
@@ -545,7 +550,7 @@ export const importRules = operation({
   what: { zh: "只更新旧版文件中的规则。", en: "Replace only the rules read from .split-explorer." },
   input: shape({ scope: ruleScopeType, patterns: list(globRuleShape, 10_000) }), output: shape({}),
   writes: [writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "legacy"] }),
-    writes(deviceState, { create: true, fields: ["legacySource"] })],
+    writes(deviceState, { create: true, fields: ["legacySource", "legacyLines"] })],
   says: (_, lang) => lang === "zh" ? "读取 .split-explorer" : "Read .split-explorer",
 });
 
@@ -562,9 +567,9 @@ export const updateRules = operation({
   }),
   output: shape({ count: whole(0, 500) }),
   writes: [
-    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions"] }),
+    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions", "alternatives"] }),
     writes(deviceRules, { create: true, fields: ["places", "patterns", "hiddenExceptions", "history"] }),
-    writes(places, { create: true, fields: ["section", "kind"] }),
+    writes(places, { create: true, fields: ["section", "kind", "alternatives"] }),
   ],
   refuses: {
     "private-in-vault": { zh: "仓库规则不能包含私有或被忽略路径。", en: "Vault rules may not reference private or ignored paths." },
