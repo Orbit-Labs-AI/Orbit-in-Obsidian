@@ -527,10 +527,14 @@ test("a second person on this device neither lists nor opens the first person's 
   const { app } = await plugin(t, obsidian());
   const { start } = await import("../../../src/platform/host/start.ts");
   const { keepVersion, listVersions, readVersion } = await import("../../../src/platform/host/versions.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const sync = createObsidianSyncAdapter({ app, clock: createFakeClock() });
+  t.after(() => sync.dispose());
   const now = new World(3).now;
   let first = "";
   for (const person of ["ada", "ben", "ada"]) {
-    const session = start(app, [], { person }, () => {}, { language: "en", restart: () => assert.fail("unexpected restart") });
+    const session = start(app, [], { person }, () => {}, { language: "en", sync, restart: () => assert.fail("unexpected restart") });
     try {
       const { versions } = (await session.ready).host;
       assert.ok(versions);
