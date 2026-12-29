@@ -16,7 +16,8 @@ import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
 import { pair, type Language, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";
-import { noteTops, openNote } from "./note.ts";
+import { Margins } from "./margin.ts";
+import { noteTop, openNote } from "./note.ts";
 import { renderedMarks } from "../rich-field/rendered.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
@@ -61,7 +62,7 @@ export class Shell extends Component {
   readonly #note: ReturnType<typeof openNote>["now"];
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
-  readonly #noteTop: ReturnType<typeof noteTops>;
+  readonly #margins: Margins;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -80,7 +81,7 @@ export class Shell extends Component {
       },
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
-    this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
+    this.#margins = new Margins(plugin.app, this.host, this.#sections);
     this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
 
@@ -112,7 +113,8 @@ export class Shell extends Component {
       again: module => { if (shell.#running) retry(shell.#running, module); },
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
-      noteTop: setup => this.#noteTop(setup),
+      noteTop: setup => noteTop(this.#plugin.app, this.host, this.host.life, setup),
+      noteMargin: setup => this.#margins.keep(setup),
     });
   }
   /** What a person's own act did not do, and nobody has taken the answer. */
@@ -134,7 +136,7 @@ export class Shell extends Component {
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
-    this.#plugin.registerEditorExtension(caretSource(editorInfoField));
+    this.#plugin.registerEditorExtension([caretSource(editorInfoField), this.#margins.extension]);
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
     this.#plugin.registerMarkdownPostProcessor((root, context) => {
       if (context.getSectionInfo(root)) renderedMarks(app, root, true);
