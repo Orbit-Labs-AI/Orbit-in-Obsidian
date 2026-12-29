@@ -303,7 +303,7 @@ export const id = (): ValueType<string> => ({
   name: "id", says: words("the ID of an item", "条目的编号"), schema: { type: "string", pattern: ID.source },
   read(raw) {
     const value = unquote(bare(raw));
-    return ID.test(value) ? { value } : wrong("This is no ID. Copy the item's link and take it from there.", "这不是编号，可以从条目的链接里复制。");
+    return ID.test(value) ? { value } : wrong("This is not a valid ID. Copy the item’s link to get its ID.", "这不是有效的编号，可以从条目的链接里复制。");
   },
   write: value => value,
 });
