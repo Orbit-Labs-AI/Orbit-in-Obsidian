@@ -6,7 +6,7 @@ This page covers what a team workspace adds to [Start with Orbit](start.md) and 
 
 ## Enter the vault
 
-When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically. The opening window then names the vault in its title and closes when you press **Start**. For installing Orbit and what the opening window shows, see [The first window](start.md#the-first-window).
+When Orbit opens a vault that already contains team records, it treats the vault as a team workspace automatically. The opening window then names the vault in its title; **Start** closes it and opens the board. For installing Orbit and what the opening window shows, see [The first window](start.md#the-first-window).
 
 ## Have your device confirmed
 

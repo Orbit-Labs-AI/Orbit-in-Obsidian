@@ -804,12 +804,7 @@ export class OrbitAdapter implements PeerAdapter {
       }
       const sheet = document.querySelector(".orbit-setting-sheet");
       if (!sheet) return;
-      const buttons = [...sheet.querySelectorAll<HTMLElement>("button, [role=button]")];
-      const startBtn = buttons.find(btn => {
-        const label = (btn.innerText || btn.getAttribute("aria-label") || "").trim();
-        return label === "Start" || label === "开始使用";
-      });
-      startBtn?.click();
+      sheet.closest(".orbit-dialog")?.querySelector<HTMLElement>(".orbit-dialog-controls > button")?.click();
       for (let i = 0; i < 40; i++) {
         if (!document.querySelector(".orbit-setting-sheet, .orbit-dialog")) break;
         await new Promise(resolve => setTimeout(resolve, 50));

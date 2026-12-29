@@ -7,14 +7,14 @@ import { samples, version } from "./theme.ts";
 
 /** As scripts/settings/parts.jsonl has them: whole sentences, with the word that can be changed in braces. */
 const says = {
-  plain: { zh: "窗口使用 {Obsidian 自带的外观}。", en: "The window wears {Obsidian's own look}." },
+  plain: { zh: "窗口使用 {Obsidian 的外观}。", en: "The window wears {Obsidian's look}." },
   theme: { zh: "窗口使用{主题“<text>”}。", en: "The window wears {the theme “<text>”}." },
-  orbit: { zh: "窗口使用 {Orbit 的外观}。", en: "The window wears {Orbit's own look}." },
+  orbit: { zh: "窗口使用 {Orbit 的外观}。", en: "The window wears {Orbit's look}." },
 } satisfies Record<string, Words>;
 const captions = {
-  plain: { zh: "Obsidian 自带的外观", en: "Obsidian's own look" },
+  plain: { zh: "Obsidian 的外观", en: "Obsidian's look" },
   theme: { zh: "我的主题“<text>”", en: "My theme “<text>”" },
-  orbit: { zh: "Orbit 的外观，有浅色和深色", en: "Orbit's own look, light and dark" },
+  orbit: { zh: "Orbit 的外观", en: "Orbit's look" },
 } satisfies Record<keyof typeof says, Words>;
 const keptSays: Words = {
   zh: "主题文件夹 Orbit 里的 <text> 是你改过的，更新不会替换它。想用回原来的，请删除这个文件夹，再选一次 Orbit 的外观。",

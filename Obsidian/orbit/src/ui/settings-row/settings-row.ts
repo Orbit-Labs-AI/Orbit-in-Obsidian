@@ -174,13 +174,14 @@ export const SettingListEditor = component({
 export const SettingSheet = component({
   id: "setting-sheet",
   name: ["设置句子页", "Settings sheet"],
-  purpose: ["在弹窗里排几句设置，末尾一个按钮。", "A few sentences of settings in a dialog, with one button at the end."],
-  props: { act: s.own<Child>(), children: s.optional(s.slot()) },
+  purpose: ["在弹窗里排几句设置，末尾一个按钮，左边可以有安静的退路。", "A few sentences of settings in a dialog, with one button at the end and room for a quiet way beside it."],
+  props: { act: s.own<Child>(), beside: s.optional(s.slot()), children: s.optional(s.slot()) },
   words: {},
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, ui => ({ act, children }) => createElement("div", ui.at(), children, createElement("div", ui.at("act"), act)));
+}, ui => ({ act, beside, children }) => createElement("div", ui.at(), children,
+  createElement("div", ui.at("act"), beside, createElement("div", ui.at("main"), act))));
 
 const RESULTS = ".orbit-setting-find-results :is(button, [role=button], a, input):not([disabled])";
 export const SettingFind = component({
@@ -239,14 +240,3 @@ export const SettingCause = component({
   createElement("p", ui.at("says"), ui.say(says)),
   act && createElement("div", ui.at("act"), act),
   fine.length > 0 && createElement("ul", ui.at("fine"), fine.map((one, index) => createElement("li", { ...ui.at("looked"), key: index }, createElement(Icon, { name: "check" }), createElement("span", null, ui.say(one)))))));
-
-export const SettingWays = component({
-  id: "setting-ways",
-  name: ["可以打开的地方", "Ways in"],
-  purpose: ["首页上现在能打开的视图，带图标和文字。", "What can be opened now, with sign and words, on the first page."],
-  props: { children: s.optional(s.slot()) },
-  words: {},
-  role: "group",
-  keys: [],
-  states: { rest: ["平时", "At rest"] },
-}, ui => ({ children }) => createElement("div", ui.at(), [children].flat().map((way, index) => createElement("div", { ...ui.at("way"), key: index }, way as Child))));

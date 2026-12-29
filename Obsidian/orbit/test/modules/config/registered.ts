@@ -43,7 +43,7 @@ export function signs(count: number): Module {
     const name = { zh: `打开第 ${at + 1} 个样例视图`, en: `Open sample view ${at + 1}` }, place = view({ id: `signs.view-${at}`, feature: "signs.view", name, icon: "list", place: "main" });
     return { place, open: operation({ id: `signs.open-${at}`, feature: "signs.view", name, what: name, does: "read", agent: "may", input: shape({}) }) };
   });
-  const of = contract({ id: "signs", name: { zh: "样例", en: "Samples" }, fixed: true, operations: Object.fromEntries(all.map(({ open }, at) => [`open${at}`, open])), gives: all.flatMap(({ place, open }) => [place, way("ribbon", open, { icon: "list" })]) });
+  const of = contract({ id: "signs", name: { zh: "样例", en: "Samples" }, fixed: true, operations: Object.fromEntries(all.map(({ open }, at) => [`open${at}`, open])), gives: [...all.flatMap(({ place, open }) => [place, way("ribbon", open, { icon: "list" })]), way("menu", all.at(-1)!.open, { id: "signs.first-steps", at: "config.start", name: { zh: "第一步怎么走", en: "First steps" }, icon: "footprints" })] });
   return { of, load: async () => ({ default: async context => ({
     operations: Object.fromEntries(all.map(({ place }, at) => [`open${at}`, () => context.use(screens).open(place)])) as never,
     gives: Object.fromEntries(all.map(({ place }, at) => [place.id, (screen: { readonly el: HTMLElement }) => { screen.el.createDiv({ text: `sample view ${at + 1} stands` }); }])),

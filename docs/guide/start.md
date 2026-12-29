@@ -23,9 +23,9 @@ When you close the settings, a small opening window appears.
 
 ## The first window
 
-The opening window shows what Orbit found and set on this device, written as sentences whose underlined words you can change right there. Whatever you skip can be changed later in Obsidian's settings under Orbit in Obsidian.
+The opening window says where you find Orbit from now on, and shows the look of the window in two pictures: Obsidian's own and Orbit's. Press a picture and the window wears it at once. What Orbit has set for this device stands there in sentences whose underlined words you can change. Everything can be changed later in Obsidian's settings under Orbit in Obsidian.
 
-Press **Start** to close it. It appears once; if Obsidian closes before you dismiss it, it appears once more on the next start. When a later update adds new settings, **Orbit was updated** opens in the same way to show only what is new.
+Press **Start**: the window wears the picture that is marked, and the board opens. To change nothing, close the window with the cross or Escape. It appears once; if Obsidian closes before you dismiss it, it appears once more on the next start. When a later update adds new settings, **Orbit was updated** opens in the same way to show only what is new.
 
 ## Five things to try
 

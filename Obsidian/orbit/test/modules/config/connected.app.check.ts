@@ -1,14 +1,14 @@
-// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|current|phone|phone-zh|ways-one|ways-six|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
+// The settings on the real kernel in the real Obsidian, with a module of the tests: node test/modules/config/connected.app.check.ts [kept|off|first|again|looks-en|looks-zh|find|current|phone|phone-zh|ways-bar|ways-ribbon], with -own in Obsidian's settings window of its own [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Hand, installWith, otherWindow } from "../../e2e/hand.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 
-export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-one", "ways-six", "ways-ribbon", "kept-own", "off-own", "find-own"] as const;
+export const appParts = ["kept", "off", "first", "again", "find", "looks-en", "looks-zh", "ways-bar", "ways-ribbon", "kept-own", "off-own", "find-own"] as const;
 const [asked = appParts[0], shots] = process.argv.slice(2), own = asked.endsWith("-own"), scenario = asked.replace("-own", "");
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "settings-" + asked, deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n", ...scenario.startsWith("ways-") ? { ".obsidian/appearance.json": JSON.stringify({ showRibbon: scenario === "ways-ribbon" }) } : {} } });
-await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "current" ? "current" : scenario === "ways-one" ? "oneWay" : scenario.startsWith("ways-") ? "sixWays" : "modules");
+await installWith(session.pluginDir, "../../test/modules/config/card.ts", scenario === "current" ? "current" : scenario.startsWith("ways-") ? "withWays" : "modules");
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, asked + "-"));
 /** Where the settings are: the first window, or the one of their own. */
 let pane = hand;
@@ -101,18 +101,17 @@ if (scenario === "first") {
     await everywhere("find", ".setting-item:has(.orbit-setting-find)", 340);
   });
 } else if (scenario.startsWith("ways-")) {
-  const count = scenario === "ways-one" ? 1 : 6;
-  step("the first page shows the ways in, whether the ribbon is there or not", async () => {
-    await hand.until("the ways stand", stands, "Open sample view " + count);
-    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-setting-ways button, .orbit-setting-ways [role=button]").length), count);
-    assert.ok(await hand.run(stands, count === 1 ? "Later you find it in the command palette, under Orbit." : "Later you find them in the command palette, under Orbit."));
+  const all = () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet button, .orbit-setting-sheet [role=button]")].map(one => one.innerText.trim());
+  step("the page has Start and what a module offers a newcomer beside it; the ways in are no buttons of it, whether the ribbon is there or not", async () => {
+    await hand.until("the page stands", stands, "Start");
+    assert.deepEqual(await hand.run(all), ["First steps", "Start"]);
     const signs = await hand.run(() => [...document.querySelectorAll(".side-dock-ribbon-action")].filter(one => one.getClientRects().length && one.getAttribute("aria-label")?.startsWith("Open sample view")).length);
     assert.equal(signs, scenario === "ways-ribbon" ? 6 : 0);
     await hand.picture("window");
     await everywhere("page", ".orbit-dialog");
   });
-  step("one of them closes the page and opens its view, and the page is over", async () => {
-    await hand.press("the way", "Open sample view 1");
+  step("Start closes the page and opens the first of the ways in, and the page is over", async () => {
+    await hand.press("start", "Start");
     await hand.until("the view stands", shows, "sample view 1 stands");
     assert.ok(await hand.run(gone));
     await session.relaunch();

@@ -27,8 +27,8 @@ const seedFiles: Record<string, string> = {
 const session = await openOrbitApp({ name: "look-" + scenario, deadlineMs: 150_000, seedFiles });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
 const words = zh
-  ? { go: "开始使用", orbit: "Orbit 的外观，有浅色和深色", own: "Obsidian 自带的外观", wears: { orbit: "窗口使用 Orbit 的外观。", own: "窗口使用 Obsidian 自带的外观。" }, kept: "是你改过的，更新不会替换它" }
-  : { go: "Start", orbit: "Orbit's own look, light and dark", own: "Obsidian's own look", wears: { orbit: "The window wears Orbit's own look.", own: "The window wears Obsidian's own look." }, kept: "so updates leave it alone" };
+  ? { go: "开始使用", orbit: "Orbit 的外观", own: "Obsidian 的外观", wears: { orbit: "窗口使用 Orbit 的外观。", own: "窗口使用 Obsidian 的外观。" }, kept: "是你改过的，更新不会替换它" }
+  : { go: "Start", orbit: "Orbit's look", own: "Obsidian's look", wears: { orbit: "The window wears Orbit's look.", own: "The window wears Obsidian's look." }, kept: "so updates leave it alone" };
 
 const ready = () => hand.until("the kernel runs", () => (window as any).app?.plugins?.plugins?.orbit?.running && (window as any).app.commands.commands["orbit:ui.use-orbit-look"]);
 /** Long enough for something that should not come. */

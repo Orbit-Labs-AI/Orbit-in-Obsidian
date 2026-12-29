@@ -105,7 +105,7 @@ export const Dialog = component({
   const frame = createRef<HTMLElement>(), head = createRef<HTMLElement>(), heading = createRef<HTMLElement>();
   const answer = createRef<HTMLElement>(), inside = createRef<HTMLElement>(), matters = createRef<HTMLElement>(), foot = createRef<HTMLElement>();
   const key = `place:${place}`, found = host.keep.read(key), kept = isKept(found) ? found : null;
-  const room = state(roomOf(win.peek())), letter = state(16), page = computed(() => room.value.width < PAGE_BELOW_PX);
+  const room = state(roomOf(win.peek())), floor = state(win.peek().innerHeight), letter = state(16), page = computed(() => room.value.width < PAGE_BELOW_PX);
   const middle = (at: Box) => at.left + at.width / 2;
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
   /** `still` holds the height while the matters change in a window that was as high as its first one. */
@@ -147,6 +147,7 @@ export const Dialog = component({
   const measure = () => {
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
+    rise();
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
@@ -180,13 +181,21 @@ export const Dialog = component({
   };
 
   let begun = false, stood = false, focused = false, answered: string | undefined, shown = ui.props.peek().pages.at(-1)!.key;
+  const topFor = (own: number) => { const { top, height: high } = room.peek(); return top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)); };
+  /** What fills only after it has opened gets its room above; nothing goes down while somebody reads. */
+  const rise = () => {
+    if (!begun || moved || page.peek() || lent.peek() || layer.paired) return;
+    const top = topFor(ownHeight.peek()), at = box.peek();
+    if (top < at.top) box.value = { ...at, top };
+  };
   /** In the middle of the window, where it was before, or beside its partner. */
   const stand = () => {
-    const { left, top, width: wide, height: high } = room.peek(), own = frame.current!.offsetHeight, across = page.peek() ? wide : Math.min(box.peek().width, wide - 2 * EDGE_PX);
-    box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: top + (kept?.top ?? Math.max(EDGE_PX, (high - own) * 0.4)), width: box.peek().width, height: own };
+    const { left, width: wide } = room.peek(), own = frame.current!.offsetHeight, across = page.peek() ? wide : Math.min(box.peek().width, wide - 2 * EDGE_PX);
+    box.value = { left: left + (wide - across) / 2 + (kept?.dx ?? 0), top: topFor(own), width: box.peek().width, height: own };
   };
   const look = () => {
     room.value = roomOf(win.peek());
+    floor.value = win.peek().innerHeight;
     letter.value = parseFloat(win.peek().getComputedStyle(layer.element).fontSize);
     if (begun && !moved && !page.peek() && !lent.peek() && !layer.paired && frame.current) stand();
   };
@@ -250,10 +259,12 @@ export const Dialog = component({
       short = scarce;
     }
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
-    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
+    /** On a phone it goes on behind what Obsidian or the keyboard keeps for itself below. */
+    const under = page.value ? Math.max(0, floor.value - room.value.top - room.value.height) : 0;
+    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high + under), maxHeight: px(most + under), ...under > 0 && { paddingBottom: px(under) }, visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
-      createElement("section", { ...ui.at(undefined, { page: page.value, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
+      createElement("section", { ...ui.at(undefined, { page: page.value, sheet: page.value && room.value.top > 0, short }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
         createElement("div", { ...ui.at("inside"), ref: inside },
           createElement("header", { ...ui.at("head", { leads }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
             back && createElement("div", ui.at("path"), h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress })),
@@ -261,7 +272,7 @@ export const Dialog = component({
             tools.length > 0 && createElement("div", ui.at("tools"), createElement(Toolbar, { label: ui.words("tools"), actions: tools, edge: page.value ? "start" : "end" })),
             createElement("div", ui.at("controls"),
               !page.value && createElement("div", { ...ui.at("move"), onKeyDown: byKey }, h(UnfoldingAction, { icon: "move", label: ui.words("move"), toward: "start", onPress: explain })),
-              h(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") }))),
+              h(UnfoldingAction, { icon: "x", label: ui.words("close"), words: "icon", onPress: () => layer.close("closed") }))),
           news.map(one => {
             const said = ui.id(`said-${one.key.replace(/\s/g, "-")}`), { quotes = [] } = one;
             return createElement("div", { ...ui.at("news", { tone: one.tone }), key: one.key, ref: one === first ? answer : undefined, role: one.tone ? "alert" : "status" },
