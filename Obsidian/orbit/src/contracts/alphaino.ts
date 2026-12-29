@@ -313,6 +313,7 @@ export const alphainoModule = contract({
   settings: [answerLength, enterSends, instructions],
   gives: [
     way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
+    give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } }),
     chatView, driverGift, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }),
   ],
 });
@@ -323,5 +324,4 @@ export const alphainoModule = contract({
  */
 export const toBuild = {
   below: { operations: { getSources }, gives: [give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } })] },
-  passage: { gives: [give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } })] },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;

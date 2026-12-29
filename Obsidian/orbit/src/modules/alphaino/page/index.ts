@@ -141,6 +141,25 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
 
   const wish = derived((): Wish => { const { model = null, thinking = null } = (shown.value === NEW ? next.value[0] : chat.value) ?? {}; return { model: model ?? null, thinking: thinking ?? null }; });
   const along = (parts.along ?? drawAlong)(around, key, derived(() => wish.value.model)), always = derived<readonly Handle[]>(() => chat.value?.about ?? []);
+  if (parts.passages) {
+    const rect = screen.el.getBoundingClientRect();
+    const shownSize = state(rect.width > 0 && rect.height > 0);
+    life.size(screen.el, ({ width, height }) => { shownSize.value = width > 0 && height > 0; });
+    life.effect(() => {
+      const now = shown.value;
+      if (!shownSize.value || listing.value || now === null || (now !== NEW && !chat.value)) return;
+      const handles = [
+        ...always.value,
+        ...along.now.value.about.filter(one => !always.value.some(other => isSame(one, other))),
+      ];
+      const list = handles.flatMap(handle => {
+        const passage = subjects.passage(handle);
+        return passage ? [passage] : [];
+      });
+      if (!list.length) return;
+      return parts.passages!.mark(list);
+    });
+  }
   const own = (): Recipient => ({ agent: { person: stay.me, agent: BUILT_IN }, wish: wish.peek() });
   const choose = ({ model, thinking }: Wish): void => {
     const now = shown.peek();
