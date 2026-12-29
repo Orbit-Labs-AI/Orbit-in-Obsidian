@@ -19,7 +19,7 @@ const BUILTINS = {
 export const builtins = (workspace: "solo" | "team") => Object.entries(BUILTINS).filter(([, one]) => workspace === "team" || !("for" in one)).map(([start, { name, view }]) => ({ start, name, view: view as BoardView }))
 
 /** The record says "" where a view has no groups, since null there means that nobody has chosen. */
-const recordOf = (view: BoardView) => ({ ...Object.fromEntries(viewFields.map(field => [field, view[field] ?? null])), group: view.group === null ? "" : view.group ?? null, filters: view.filters ?? {} })
+export const recordOf = (view: BoardView) => ({ ...Object.fromEntries(viewFields.map(field => [field, view[field] ?? null])), group: view.group === null ? "" : view.group ?? null, filters: view.filters ?? {} })
 export const viewOf = (row: Saved): BoardView => ({
   ...LIST,
   ...Object.fromEntries(viewFields.flatMap(field => { const value = row[field]; return value === null || field === "layout" && value === "today" || field === "filters" && !Object.keys(row.filters).length ? [] : [[field, field === "group" && value === "" ? null : value]] })),

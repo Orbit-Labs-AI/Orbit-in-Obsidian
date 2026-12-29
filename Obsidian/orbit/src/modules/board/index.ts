@@ -1,5 +1,6 @@
 import { watchPoint } from "../../shared/points.ts"
-import { boardLink, boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
+import { oldViews } from "./old.ts"
+import { boardLink, boardMain, boardModule, looks, oldViewWriter, ownViews, refusals, views } from "../../contracts/board.ts"
 import { clipboard } from "../../contracts/services.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
@@ -66,6 +67,7 @@ export default implement(boardModule, context => {
         if (tx.get(looks, place)) tx.change(looks, place, patch)
         else tx.create(looks, { opened: null, changed: null, base: null, ...patch }, { key: place })
       },
+      importTeamViews: oldViewWriter.take, importSoloViews: oldViewWriter.take,
       createView(tx, input) {
         return createSavedView(tx, info(), input)
       },
@@ -88,6 +90,7 @@ export default implement(boardModule, context => {
       },
     },
     gives: {
+      "board.old-views": oldViews,
       "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
     },
   }

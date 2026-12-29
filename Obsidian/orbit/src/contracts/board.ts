@@ -1,6 +1,7 @@
 import { collection, command, contract, either, flag, give, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
 import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
+import { oldKinds, oldWriter } from "./old-records.ts"
 import { GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
@@ -343,6 +344,7 @@ const viewRecordFields = {
   ...parts, filters: named(filter, boardLimits.filters, field),
 }
 export const views = collection({
+  oldRights: {},
   id: "board.views", feature: "board.shared-views", name: { zh: "视图", en: "Views" },
   key: { view: key("view") }, shownAs: "name",
   fields: {
@@ -350,6 +352,7 @@ export const views = collection({
     shared: flag({ zh: "团队都能看到；否则只在自己的列表里", en: "Everybody sees it; otherwise it stands only in the list of whoever made it" }),
   },
 })
+export const oldViewWriter = oldWriter(views, "board.shared-views")
 export const ownViews = collection({
   id: "board.own-views", feature: "board.shared-views", name: { zh: "个人视图", en: "Personal views" }, place: "device", most: 500,
   key: { view: key("view") }, shownAs: "name",
@@ -513,10 +516,11 @@ export const boardModule = contract({
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [boardLayouts],
-  operations: { copyViewLink, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
+  operations: { copyViewLink, createView, deleteOwnView, deleteView, importTeamViews: oldViewWriter.team, importSoloViews: oldViewWriter.solo, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
     boardLink,
     boardMain,
+    give(oldKinds, { id: "board.old-views", feature: "board.shared-views", data: { feature: "board.shared-views" } }),
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),
   ],
