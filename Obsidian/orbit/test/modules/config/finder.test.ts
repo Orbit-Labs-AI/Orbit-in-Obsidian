@@ -108,6 +108,14 @@ test("Obsidian can look up an alias by full pinyin or initials", () => {
   assert.ok(aliases("card.show-in").includes("ljkp"));
 });
 
+test("a Chinese phrase with spaces in the register stays whole and finds its setting", () => {
+  const entries = entriesOf(scope({ workspace: { kind: "team", name: "Coastal", role: "maintainer" } }));
+  const sync = entries.find(one => one.id === "setting:sync.method")!;
+  assert.ok(sync.oldNames?.includes("笔记没有同步到手机 怎么关掉 Git 同步"), `unsplit words in oldNames: ${JSON.stringify(sync.oldNames)}`);
+  const ask = finder(scope({ workspace: { kind: "team", name: "Coastal", role: "maintainer" } }));
+  assert.ok(ask("频率 拉取 间隔 轮询 延迟 耗电").hits.some(hit => idOf(hit) === "setting:git.check-interval"), JSON.stringify(ask("频率 拉取 间隔 轮询 延迟 耗电").hits.map(idOf)));
+});
+
 test("a repair starts the first missing prerequisite, not a feature which cannot start yet", async () => {
   const off = modules.map(one => one.id === "card" ? { ...one, state: "off" as const, needs: ["network"] } : one);
   const network: ModuleState = { id: "network", name: word("Network"), what: word("Network access"), state: "off", takes: ["card"] };

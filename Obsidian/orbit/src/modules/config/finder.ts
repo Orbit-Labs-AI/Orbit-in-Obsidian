@@ -1,4 +1,4 @@
-import { createMatchIndex, foldText, type MatchEntry } from "../../shared/match/index.ts";
+import { createMatchIndex, foldText, type MatchEntry, type MatchHit } from "../../shared/match/index.ts";
 import type { Finding, ModuleState, Name, Page, Setting, SettingsStay } from "../../contracts/config.ts";
 import type { Line } from "../../ui/index.ts";
 import { FINDS, type Former, type Reason, type Trouble } from "./finds.ts";
@@ -27,7 +27,7 @@ export const levelOf = ({ at }: Setting): { readonly page: Page; readonly advanc
   return { page: of, advanced: of.groups.find(({ id }) => id === group)?.level === "advanced" };
 };
 export const featureOf = (all: readonly ModuleState[], { id }: Setting): Name => all.find(one => one.id === id.split(".")[0])?.name ?? { zh: "Orbit", en: "Orbit" };
-const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...zh.split(" "), ...en.split("; ")]).filter(Boolean);
+const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...new Set([zh.trim(), ...zh.split(" ").map(part => part.trim()), ...en.split("; ").map(part => part.trim())])].filter(Boolean));
 const entry = (id: string, { zh, en }: Name, data: Hit, more: { readonly words?: readonly Name[]; readonly symptoms?: readonly string[] } = {}): MatchEntry<Hit> =>
   ({ id: `${data.kind}:${id}`, name: zh, altName: en, data, ...more.words ? { oldNames: spoken(more.words) } : {}, ...more.symptoms ? { symptoms: more.symptoms } : {} });
 const homeOf = ({ opens, id }: Former) => (opens?.split(".") ?? id.split("-"))[0]!;
@@ -53,9 +53,20 @@ export function finder(scope: Scope): (words: string) => Answer {
   const search = (words: string) => {
     const hits = index.search(words);
     if (hits.length) return hits;
-    const sentence = " " + foldText(words).replace(/[?!.,:;]/g, " ") + " ";
+    const folded = foldText(words);
+    const sentence = " " + folded.replace(/[?!.,:;]/g, " ") + " ";
     const phrase = phrases.find(text => sentence.includes(/\p{Script=Han}/u.test(text) ? text : " " + text + " "));
-    return phrase ? index.search(phrase) : hits;
+    if (phrase) {
+      const byPhrase = index.search(phrase);
+      if (byPhrase.length) return byPhrase;
+    }
+    const parts = [...new Set(folded.split(/\s+/).map(part => part.replace(/[?!.,:;]/g, "")).filter(part => part.length >= 2 || /\p{Script=Han}/u.test(part)))];
+    const scored = new Map<string, { hit: MatchHit<Hit>; parts: number; score: number }>();
+    for (const part of parts) for (const hit of index.search(part)) {
+      const prev = scored.get(hit.entry.id);
+      scored.set(hit.entry.id, { hit: prev && prev.score >= hit.score ? prev.hit : hit, parts: (prev?.parts ?? 0) + 1, score: Math.max(prev?.score ?? 0, hit.score) });
+    }
+    return [...scored.values()].sort((a, b) => b.parts - a.parts || b.score - a.score).map(one => one.hit);
   };
   return words => {
     const found = search(words), trouble = found.find(({ entry }) => entry.data!.kind === "complaint"), others = found.filter(({ entry }) => entry.data!.kind !== "complaint");
