@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type { App, TFile } from "obsidian";
 import { coalesceFileEvents, createObsidianFiles } from "../../../src/platform/services/files.ts";
 import type { FileChange } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { createFakeObsidianSyncApp } from "../obsidian-sync/fake-app.ts";
 
 test("a batch that holds an arrived revision and a typed one isn't typed", () => {
   const change = coalesceFileEvents([
@@ -83,6 +84,93 @@ test("creation time is separate from edits and remains unknown when a phone supp
     assert.equal(controller.service.get("phone.md")?.created, undefined);
     assert.equal(controller.service.get("phone.md")?.changed, 8);
   } finally { life.abort(); }
+});
+
+function syncEvents(t: TestContext) {
+  const sync = createFakeObsidianSyncApp(), events = new Map<string, (file: TFile) => void>();
+  const reads: string[] = [], changes: FileChange[] = [];
+  let saved = "";
+  const app = {
+    ...sync.app,
+    workspace: { onLayoutReady(start: () => void) { start(); } },
+    vault: {
+      getAllLoadedFiles: () => [],
+      on(name: string, handle: (file: TFile) => void) { events.set(name, handle); return name; },
+      offref(name: string) { events.delete(name); },
+      read: async (file: TFile) => { reads.push(file.path); return saved; },
+    },
+  } as unknown as App;
+  const controller = createObsidianFiles({
+    app, signal: t.signal, clock: new Device(new World(79), []).clock, emit: (_, change) => changes.push(change),
+    protection: { check() {}, async keep() { assert.fail("file events must not write"); } },
+  });
+  const deliver = async (kind: "create" | "modify", path: string, text: string, edit?: string) => {
+    const file = { path, stat: { size: Buffer.byteLength(text), mtime: changes.length + 1 } } as TFile;
+    if (edit !== undefined) controller.edited(file, edit);
+    saved = text;
+    events.get(kind)!(file);
+    await Promise.resolve();
+    controller.flush();
+    return changes.at(-1)!.files[0]!.origin.is;
+  };
+  return { sync, deliver, reads };
+}
+
+test("a matching Sync download is a carrier event on create or modify, even over an unsaved local edit", async t => {
+  const { sync, deliver } = syncEvents(t);
+  const path = "notes/one.md", text = "来自手机\n";
+  sync.pushServerFile(path, text);
+  sync.putLocalFile(path, text);
+  assert.equal(await deliver("create", path, text), "carrier");
+  assert.equal(await deliver("modify", path, text, "unsaved"), "carrier");
+  assert.equal(await deliver("modify", path, text, text), "typed");
+  assert.equal(await deliver("modify", path, "来自电脑\n"), "other");
+});
+
+for (const kind of ["create", "modify"] as const) {
+  test(`a pending Sync ${kind} is verified before the local and server hashes settle`, async t => {
+    const { sync, deliver, reads } = syncEvents(t);
+    const path = kind === "create" ? "Incoming.md" : "Updated.markdown";
+    const previous = sync.pushServerFile(path, "past");
+    const pending = sync.pushServerFile(path, "next");
+    sync.instance.version = previous.uid!;
+    if (kind === "create") delete sync.instance.serverFiles[path];
+    else sync.instance.serverFiles[path] = previous;
+    sync.putLocalFile(path, "next", { hash: "" });
+    sync.instance.newServerFiles.push({ path });
+    assert.equal(await deliver(kind, path, "next"), "other");
+    assert.deepEqual(reads, []);
+    sync.instance.newServerFiles[0] = pending;
+    assert.equal(await deliver(kind, path, "edit"), "other");
+    assert.equal(await deliver(kind, path, "next", kind === "modify" ? "local" : undefined), "carrier");
+    assert.equal(await deliver(kind, path, "next", "next"), "typed");
+  });
+}
+
+test("an overwritten local edit checks for a pending Sync download after reading the saved revision", async t => {
+  const { sync, deliver } = syncEvents(t);
+  const path = "Queue.md", pending = sync.pushServerFile(path, "next");
+  delete sync.instance.serverFiles[path];
+  const writing = deliver("modify", path, "next", "local");
+  sync.instance.newServerFiles.push(pending);
+  sync.putLocalFile(path, "next", { hash: "" });
+  assert.equal(await writing, "carrier");
+});
+
+test("Sync attribution does not read attachments, unknown notes, wrong sizes or inactive vaults", async t => {
+  const { sync, deliver, reads } = syncEvents(t);
+  const path = "one.md";
+  sync.pushServerFile("large.png", "data");
+  sync.pushServerFile(path, "text");
+  assert.equal(await deliver("create", "large.png", "data"), "other");
+  assert.equal(await deliver("modify", "unknown.md", "data"), "other");
+  assert.equal(await deliver("modify", path, "longer"), "other");
+  sync.putLocalFile(path, "else");
+  assert.equal(await deliver("modify", path, "text"), "other");
+  sync.putLocalFile(path, "text");
+  sync.syncPluginWrapper.enabled = false;
+  assert.equal(await deliver("modify", path, "text"), "other");
+  assert.deepEqual(reads, []);
 });
 
 test("a foreign edit taints the whole revision but not a later clean save", async () => {

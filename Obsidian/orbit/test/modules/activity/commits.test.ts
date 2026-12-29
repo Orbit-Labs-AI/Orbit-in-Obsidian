@@ -16,13 +16,15 @@ class History {
   readonly texts = new Map<string, string>();
   readonly count = { head: 0, commits: 0, read: 0, contents: 0, ended: 0 };
   broken = false;
+  /** As the engine fails, in its own words. */
+  kind: string | null = null;
   add(id: string, at: number, name: string, ...changes: readonly Was[]): void { this.from(id, at, { name, email: `${name.toLowerCase()}@example.org` }, ...changes); }
   from(id: string, at: number, author: VaultCommit["author"], ...changes: readonly Was[]): void {
     const keep = (text: string | undefined) => { if (text === undefined) return null; const key = `blob:${text}`; this.texts.set(key, text); return key; };
     this.all.unshift({ id, at, author, message: id, changes: changes.map(({ path, was, before, after }) => ({ path, was: was ?? null, before: keep(before), after: keep(after) })) });
   }
   readonly service: VaultHistory = {
-    head: async () => { this.count.head++; if (this.broken) throw new Refusal("failed", { zh: "Git 没有回答。", en: "Git did not answer." }); return this.all[0]?.id ?? null; },
+    head: async () => { this.count.head++; if (this.kind) throw Object.assign(new Error(`Git: ${this.kind} (rev-parse, exit 128)`), { name: "GitError", kind: this.kind }); if (this.broken) throw new Refusal("failed", { zh: "Git 没有回答。", en: "Git did not answer." }); return this.all[0]?.id ?? null; },
     self: async () => ({ name: "Ada", email: "ada@example.org" }),
     commits: (_head, _after, signal) => this.#commits(signal),
     contents: ids => this.#contents(ids),
@@ -165,4 +167,23 @@ test("alone Git only tells of the time before this device kept its own record, i
   assert.deepEqual(told(rest_.lines.slice(-3)), [["ada", "Created", rest_.lines.at(-3)!.path, "here"], ["ada", "Edited", "A.md", "outside"], [null, "Created", "A.md", "outside"]]);
   assert.deepEqual([rest_.lines.length, JSON.stringify([first, rest_]).includes("Somebody")], [23, false]);
   assert.deepEqual(told([...first.lines, ...rest_.lines]).filter(one => one[2] === "From the laptop.md"), [["ada", "Created", "From the laptop.md", "mine"]], "what has come in since then is told once");
+});
+
+test("alone a Git that isn't set up is nobody's failure, and what really fails is named in words rather than in the engine's", { ...quick, tags: ["activity.delivery-retry"] }, async () => {
+  /** Further back than any record of this device, where alone Git is asked. */
+  const far = `${new Date(0).toISOString()} x`;
+  for (const kind of ["not-repository", "subfolder", "no-git", "too-old"]) {
+    const { git, list } = await repository(false, () => {});
+    git.kind = kind;
+    const { missing } = await list({ before: far });
+    assert.deepEqual([git.count.head, missing], [1, []], `alone ${kind} is ordinary`);
+  }
+  const alone = await repository(false, () => {});
+  alone.git.kind = "damaged";
+  const hurt = (await alone.list({ before: far })).missing;
+  assert.deepEqual([alone.git.count.head, hurt.map(({ source, why }) => [source, /损坏|damaged/.test(why), /GitError|exit 128/.test(why)])], [1, [["activity.commits", true, false]]]);
+  const team = await repository(true, () => {});
+  team.git.kind = "not-repository";
+  const wanted = (await team.list()).missing;
+  assert.deepEqual([team.git.count.head, wanted.map(({ source, why }) => [source, /不是 Git 仓库|isn't a Git repository/.test(why), /GitError|exit 128/.test(why)])], [1, [["activity.commits", true, false]]]);
 });

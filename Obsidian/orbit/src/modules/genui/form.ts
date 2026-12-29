@@ -33,7 +33,11 @@ export const formCode: KindCode = {
     : [],
   wants: values => values["does"] === undefined ? { table: (values["into"] as TableSource | undefined) ?? { table: "above" } } : {},
   shows(_values, { bound }, here, title): Shown {
-    const { act, asked, name, says } = bound!;
+    if (!bound) {
+      const waiting = say(here, "Waiting for the form’s destination.", "正在等待表单的写入位置。");
+      return { title, says: waiting, parts: [], empty: waiting };
+    }
+    const { act, asked, name, says } = bound;
     const fields = asked.map(one => one.label);
     return {
       title,

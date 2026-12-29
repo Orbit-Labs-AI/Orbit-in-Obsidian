@@ -524,7 +524,8 @@ export const Thread = component({
   const drawPassage = ({ key, text, full, says, lost = false, onJump, onChoose, onRemove, unfold }: ThreadPassage) => {
     const expandable = Boolean(full && full !== text);
     const expanded = Boolean(openPassages.value[key]);
-    const shown = expandable && expanded ? full! : text;
+    const shortLines = full && full.length <= 80 && text.endsWith("…") && full.startsWith(text.slice(0, -1) + "\n");
+    const shown = expandable && (expanded || shortLines) ? full! : text;
     const note = says ?? (lost ? words("lost") : null), quote = createElement("span", part("passage-text", { expanded, expandable }), shown);
     return createElement("li", { ...part("passage", { lost }), key },
       createElement("div", part("passage-line"),

@@ -99,15 +99,9 @@ export async function start() {
     pressCount += 1
     return orbit.press()
   }
-  const show = async (input: unknown = {}) => {
-    shown?.abort()
-    const { signal } = shown = new AbortController()
-    place.replaceChildren()
-    const code = await new Promise<Draw>((done, fail) => {
-      const stop = orbit.me.items(views, all => { const found = all.find(one => one.id === "board.main"); if (found) { void (found.load() as Promise<Draw>).then(done, fail); queueMicrotask(() => stop()) } })
-    })
+  const stayFor = (signal: AbortSignal) => {
     const realStay = orbit.stay(orbit.me, signal)
-    const stay = Object.create(realStay, {
+    return Object.create(realStay, {
       live: {
         value(of: unknown, query: unknown, cb: (rows: readonly unknown[], diff: unknown, caller: unknown) => void) {
           if (of === tasks && stalled) return () => {}
@@ -125,7 +119,15 @@ export async function start() {
         },
       },
     })
-    await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, stay)
+  }
+  const show = async (input: unknown = {}) => {
+    shown?.abort()
+    const { signal } = shown = new AbortController()
+    place.replaceChildren()
+    const code = await new Promise<Draw>((done, fail) => {
+      const stop = orbit.me.items(views, all => { const found = all.find(one => one.id === "board.main"); if (found) { void (found.load() as Promise<Draw>).then(done, fail); queueMicrotask(() => stop()) } })
+    })
+    await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, stayFor(signal))
   }
   const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : kind === "order" ? order : (kind === "solo" ? solo : ugly) as unknown as Data
   const names = new Map([...data?.people ?? [], ...data?.agents ?? []].map(one => [one.id, one.name]))
@@ -135,7 +137,7 @@ export async function start() {
     services: [
       ...notes.length ? [vault(notes)] : [],
       offer(screens, {
-        host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal),
+        host, here: host.home, stay: stayFor,
         again: (module: string) => { retry(orbit, module) },
         pressed,
         lines: (at: string, about?: Json) => [...(asked.has("guests") ? lines(about => { opened.push(about) })(at, about) : []), ...extraLines(at, about)],
