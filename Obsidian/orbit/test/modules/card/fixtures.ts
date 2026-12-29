@@ -1,3 +1,5 @@
+import type { Web, WebRequest, WebResponse } from "../../../src/contracts/services.ts";
+
 const codePoints = (text: string) => Array.from(text).length;
 
 export function span(text: string, needle: string): [number, number] {
@@ -302,6 +304,217 @@ export const noteWith = (text: string, from: number, to: number) => ({
     subtitle: { text, entities: [{ fromIndex: from, toIndex: to, ref: { url: { url: "https://t.co/notelink02" } } }] },
   },
 });
+
+export const legacyTeamCache = {
+  v: 3,
+  entries: {
+    "github:issue:book/test#7": {
+      data: {
+        v: 1,
+        kind: "issue",
+        repo: "Book/Test",
+        number: 7,
+        title: "Late",
+        state: "open",
+        author: "Author",
+        updated: "2024-02-13",
+      },
+      public: true,
+      fetched: 1707800000000,
+      used: 1707800005000,
+      etag: "tag1",
+    },
+    "github:repo:book/test": {
+      data: {
+        v: 1,
+        kind: "repo",
+        repo: "Book/Test",
+        title: "Book/Test",
+        text: "A project",
+        stars: 21,
+        language: "Java",
+      },
+      public: true,
+      fetched: 1707800000000,
+      used: 1707800004000,
+      etag: "tag1",
+    },
+    "github:issue:secret/private#9": {
+      data: {
+        v: 1,
+        kind: "issue",
+        repo: "Secret/Private",
+        number: 9,
+        title: "Unverified",
+        state: "open",
+        author: "Ops",
+        updated: "2024-02-14",
+      },
+      fetched: 1707800000000,
+      used: 1707800006000,
+    },
+    "x:12345": {
+      data: {
+        v: 2,
+        id: "12345",
+        url: "https://x.com/Ada/status/12345",
+        lang: "en",
+        created: "2024-02-12",
+        user: {
+          name: "Ada A",
+          handle: "Ada",
+          avatar: "https://pbs.twimg.com/a.jpg",
+          square: false,
+          badge: "",
+        },
+        replyTo: [],
+        segments: [{ text: "post text" }],
+        note: false,
+        sensitive: false,
+        media: [{
+          kind: "photo",
+          src: "https://pbs.twimg.com/1.jpg",
+          href: null,
+          alt: "",
+          w: 600,
+          h: 400,
+        }],
+        card: null,
+        article: null,
+        quote: null,
+        communityNote: null,
+        edited: false,
+        latest: null,
+        replies: 7,
+        likes: 14,
+      },
+      fetched: 1707800000000,
+      used: 1707800003000,
+    },
+    "web:https://example.com/doc": {
+      data: {
+        v: 1,
+        site: "example.com",
+        title: "旧资料",
+        text: "Keep me",
+      },
+      fetched: 1707800000000,
+      used: 1707800001000,
+    },
+  },
+  heights: {
+    "x:12345:480": 244,
+    "web:https://example.com/doc:480": 180,
+  },
+};
+
+export const legacyPersonalCache = {
+  schema: 1,
+  entries: [
+    [
+      "https://example.com/doc",
+      {
+        card: {
+          kind: "web",
+          url: "https://example.com/doc",
+          site: "example.com",
+          title: "旧资料",
+          description: "Keep me",
+          image: "https://example.com/p.png",
+        },
+        fetched: 1707800000000,
+      },
+    ],
+    [
+      "https://x.com/Ada/status/12345",
+      {
+        card: {
+          kind: "x",
+          id: "12345",
+          url: "https://x.com/Ada/status/12345",
+          poster: {
+            name: "Ada A",
+            handle: "Ada",
+            avatar: "https://pbs.twimg.com/a.jpg",
+          },
+          text: "post text",
+          created: "2024-02-12",
+          media: ["https://pbs.twimg.com/1.jpg"],
+          replies: 7,
+          likes: 14,
+        },
+        fetched: 1707800002000,
+      },
+    ],
+    [
+      "https://github.com/Book/Test",
+      {
+        card: {
+          kind: "github",
+          repo: "Book/Test",
+          itemKind: "repo",
+          number: null,
+          url: "https://github.com/Book/Test",
+          title: "Book/Test",
+          description: "A project",
+          state: "repo",
+          handle: "Book",
+          stars: 21,
+          updatedAt: "2024-02-11",
+        },
+        fetched: 1707800003000,
+      },
+    ],
+    [
+      "https://github.com/Book/Test/issues/7",
+      {
+        card: {
+          kind: "github",
+          repo: "Book/Test",
+          itemKind: "issue",
+          number: 7,
+          url: "https://github.com/Book/Test/issues/7",
+          title: "Late",
+          description: "deadline",
+          state: "open",
+          handle: "Author",
+          stars: null,
+          updatedAt: "2024-02-13",
+        },
+        fetched: 1707800003000,
+      },
+    ],
+  ],
+};
+
+export type FakeWebHandler = (req: WebRequest, signal: AbortSignal) => Promise<Omit<WebResponse, "route"> & { readonly route?: WebResponse["route"] }>;
+
+export function createFakeWeb(opts: {
+  readonly online?: boolean;
+  readonly needsPress?: boolean;
+  readonly handler?: FakeWebHandler;
+} = {}) {
+  let online = opts.online ?? true;
+  let needsPress = opts.needsPress ?? false;
+  let handler: FakeWebHandler = opts.handler ?? (async () => ({ status: 404, headers: {}, body: new Uint8Array() }));
+  const requests: WebRequest[] = [];
+  const service: Web & { readonly needsPress?: boolean } = {
+    get online() { return online; },
+    get needsPress() { return needsPress; },
+    async fetch(req: WebRequest, signal: AbortSignal): Promise<WebResponse> {
+      requests.push(req);
+      const res = await handler(req, signal);
+      return { ...res, route: res.route ?? ["direct"] };
+    },
+  };
+  return {
+    service,
+    requests,
+    setOnline(v: boolean) { online = v; },
+    setNeedsPress(v: boolean) { needsPress = v; },
+    setHandler(fn: FakeWebHandler) { handler = fn; },
+  };
+}
 
 export function makeFakeClock(start = Date.UTC(2026, 11, 29)) {
   let now = start;

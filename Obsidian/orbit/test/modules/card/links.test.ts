@@ -6,7 +6,6 @@ import {
   findCardLinks,
   formatPastedUrl,
   insideBlock,
-  isPublicIP,
   isSafeExternalUrl,
   matchLinkLine,
   parseLinkLine,
@@ -16,6 +15,7 @@ import {
   shortText,
   shouldSkipPath,
   splitWidth,
+  strictHttpsHost,
   switchLink,
 } from "../../../src/modules/card/links.ts";
 
@@ -77,7 +77,7 @@ test("a line becomes a card only when the link stands alone and respects card, n
     "see https://x.com/a/status/1",
     "https://x.com/a/status/1 nice",
     "[text](https://x.com/a/status/1)",
-    "[text](https://x.com/a/status/1 \"nocard\")",
+    '[text](https://x.com/a/status/1 "nocard")',
     "<https://x.com/a/status/1",
     "https://x.com/a/status/1>",
     "![](https://x.com/a/status/1)",
@@ -141,7 +141,7 @@ test("width syntax, escaping, balanced brackets/parens, resizeLink and switchLin
   }
 });
 
-test("literal regions come from the shared Markdown parser: frontmatter, nested fences, blockquote fences, math and comments", { tags: ["card.link-rule"] }, () => {
+test("literal regions come from the shared Markdown parser including BOM, CR-only and CRLF lines", { tags: ["card.link-rule"] }, () => {
   const nestedDoc = [
     "````markdown",
     "```js",
@@ -193,6 +193,13 @@ test("literal regions come from the shared Markdown parser: frontmatter, nested 
   const found = findCardLinks(fullDoc);
   assert.deepEqual(found.map(f => f.link.url), ["https://example.com/guide", "https://x.com/a/status/14"]);
   assert.deepEqual(found.map(f => f.line), [20, 21]);
+
+  for (const eol of ["\n", "\r\n", "\r"]) {
+    const bomDoc = "\uFEFF" + ["~~~", '[Skip](https://example.com/skip "card")', "~~~", "", '[Keep](https://example.com/keep "card")'].join(eol);
+    const hits = findCardLinks(bomDoc);
+    assert.deepEqual(hits.map(h => h.link.url), ["https://example.com/keep"], JSON.stringify(eol));
+    assert.deepEqual(hits.map(h => h.line), [4], JSON.stringify(eol));
+  }
 });
 
 test("pasted URLs format as a card on an empty line or a short link inline with zero network calls", { tags: ["card.paste"] }, () => {
@@ -208,49 +215,41 @@ test("pasted URLs format as a card on an empty line or a short link inline with 
   assert.equal(formatPastedUrl("javascript:alert(1)", { emptyLine: true }), null);
 });
 
-test("archived and excluded note paths are skipped when skipArchive is enabled", { tags: ["card.skip-archive"] }, () => {
+test("archived paths at any depth and vault exclusions are skipped consistently", { tags: ["card.skip-archive"] }, () => {
   assert.equal(shouldSkipPath("Archive/2025/old.md", { skipArchive: true }), true);
-  assert.equal(shouldSkipPath("归档/旧笔记.md", { skipArchive: true }), true);
+  assert.equal(shouldSkipPath("Projects/Archive/report.md", { skipArchive: true }), true);
+  assert.equal(shouldSkipPath("团队/归档/2026/旧笔记.md", { skipArchive: true }), true);
   assert.equal(shouldSkipPath("Notes/active.md", { skipArchive: true }), false);
-  assert.equal(shouldSkipPath("Archive/2025/old.md", { skipArchive: false }), false);
-  assert.equal(shouldSkipPath("Private/secret.md", { skipArchive: true, excludedFolders: ["Private"] }), true);
+  assert.equal(shouldSkipPath("Projects/Archive/report.md", { skipArchive: false }), false);
+  assert.equal(shouldSkipPath("Private/secret.md", { skipArchive: false, excludedFolders: ["Private"] }), true);
+  assert.equal(shouldSkipPath("Daily/2025-secret.md", { skipArchive: false, excludedFolders: ["/secret\.md$/"] }), true);
+  assert.equal(shouldSkipPath("Ignored/note.md", { skipArchive: false, isIgnored: p => p.startsWith("Ignored/") }), true);
 
   const md = "https://x.com/a/status/1";
-  assert.deepEqual(findCardLinks(md, { path: "Archive/old.md", skipArchive: true }), []);
-  assert.equal(findCardLinks(md, { path: "Archive/old.md", skipArchive: false }).length, 1);
+  assert.deepEqual(findCardLinks(md, { path: "Projects/Archive/old.md", skipArchive: true }), []);
+  assert.equal(findCardLinks(md, { path: "Projects/Archive/old.md", skipArchive: false }).length, 1);
+  assert.deepEqual(findCardLinks(md, { path: "Ignored/old.md", skipArchive: false, isIgnored: p => p.startsWith("Ignored/") }), []);
 });
 
-test("only public HTTPS addresses and allowlisted hosts pass URL and IP checks", { tags: ["card.safe-fetch"] }, () => {
+test("URL syntax rules require clean HTTPS without credentials or custom ports while leaving IP policy to web service", { tags: ["card.safe-fetch"] }, () => {
   assert.equal(safeUrl("javascript:alert(1)"), null);
   assert.equal(safeUrl("https://example.com/a"), "https://example.com/a");
   assert.equal(safeUrl("https://evil.example/a.jpg", ["pbs.twimg.com"]), null);
   assert.equal(safeUrl("http://pbs.twimg.com/a.jpg", ["pbs.twimg.com"]), null);
   assert.equal(safeUrl("https://pbs.twimg.com/a.jpg", ["pbs.twimg.com"]), "https://pbs.twimg.com/a.jpg");
 
-  for (const ok of ["93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946"]) {
-    assert.equal(isPublicIP(ok), true, ok);
-  }
-  for (const bad of [
-    "127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254",
-    "100.64.0.1", "198.18.0.5", "198.19.255.1", "0.0.0.0", "224.0.0.1",
-    "::1", "::", "fe80::1", "fc00::1", "fd12::1", "::ffff:127.0.0.1", "2001:db8::1", "2002:0a00:0001::1",
-  ]) {
-    assert.equal(isPublicIP(bad), false, bad);
-  }
+  assert.equal(strictHttpsHost("https://Example.COM./guide"), "example.com");
+  assert.equal(strictHttpsHost("http://example.com/guide"), "");
+  assert.equal(strictHttpsHost("https://user:pass@example.com/"), "");
+  assert.equal(strictHttpsHost("https://example.com:8443/"), "");
 
   assert.equal(fetchable("https://example.com/guide"), true);
   for (const bad of [
     "http://example.com/guide",
     "https://user:pass@example.com/",
     "https://example.com:8443/",
-    "https://localhost/a",
-    "https://app.local/a",
-    "https://metadata.google.internal/computeMetadata",
-    "https://127.0.0.1/a",
-    "https://198.18.0.5/a",
-    "https://[::1]/a",
-    "https://intranet/a",
     "javascript:alert(1)",
+    "not-a-url",
   ]) {
     assert.equal(fetchable(bad), false, bad);
   }
@@ -258,6 +257,5 @@ test("only public HTTPS addresses and allowlisted hosts pass URL and IP checks",
   assert.equal(isSafeExternalUrl("/img/og.png", "https://example.com/post"), "https://example.com/img/og.png");
   assert.equal(isSafeExternalUrl("javascript:alert(1)", "https://example.com/post"), "");
   assert.equal(isSafeExternalUrl("data:text/html,<script>", "https://example.com/post"), "");
-  assert.equal(isSafeExternalUrl("https://127.0.0.1/secret.png", "https://example.com/post"), "");
-  assert.equal(isSafeExternalUrl("https://198.18.0.5/fake.png", "https://example.com/post"), "");
+  assert.equal(isSafeExternalUrl("https://user:pass@example.com/x.png", "https://example.com/post"), "");
 });
