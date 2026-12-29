@@ -1,4 +1,4 @@
-import { operation, shape, text } from "../kernel/index.ts";
+import { day, flag, key, list, maybe, one, operation, orNull, shape, text, whole } from "../kernel/index.ts";
 
 export const writePage = operation({
   id: "task.write-page", feature: "task.readable-copy", does: "reach", agent: "may", resumes: true,
@@ -16,4 +16,25 @@ export const replacePage = operation({
   says: (_, language) => language === "zh" ? "舍弃 Orbit/Tasks.md 标记内的手写内容" : "Discard manual edits between the marks in Orbit/Tasks.md",
 });
 
-export const noteOperations = { writePage, replacePage };
+const file = key("file", { zh: "笔记编号", en: "The lasting key of the note" });
+const at = text(40, { zh: "读取时这一行的指纹", en: "Fingerprint of the line as read" });
+const box = shape({
+  at, title: text(2_000), ticked: flag(), repeats: flag(), priority: one(["none", "low", "medium", "high", "urgent"]),
+  due: orNull(day()), names: list(text(80), 100), parent: orNull(key("task")),
+});
+export const checkboxes = operation({
+  id: "task.checkboxes", feature: "task.checkbox-signs", does: "reach", agent: "may",
+  name: { zh: "读取笔记中的复选框", en: "Read checkboxes in a note" },
+  what: { zh: "按原文顺序列出普通复选框，不包含任务行。", en: "List plain checkboxes in note order, excluding task lines." },
+  input: shape({ file, marked: maybe(flag()), after: maybe(whole(0, 1_000_000)) }),
+  output: shape({ rows: list(box, 100), more: orNull(whole(1, 1_000_000)) }),
+  says: ({ file }, language, name) => language === "zh" ? "查看复选框：" + name(file) : "Read checkboxes in " + name(file),
+});
+export const updateCheckbox = operation({
+  id: "task.update-checkbox", feature: "task.checkbox", does: "reach", agent: "may", resumes: true,
+  name: { zh: "更改复选框", en: "Change a checkbox" },
+  what: { zh: "只改一个普通复选框的勾选或文字。重复项交给 Tasks 插件。", en: "Tick or reword one plain checkbox. The Tasks plugin alone handles repetition." },
+  input: shape({ file, at, ticked: maybe(flag()), words: maybe(text(2_000)) }),
+  says: ({ file, words }, language, name) => (language === "zh" ? "更改复选框：" : "Change a checkbox in ") + name(file) + (words ? ": " + words : ""),
+});
+export const noteOperations = { writePage, replacePage, checkboxes, updateCheckbox };

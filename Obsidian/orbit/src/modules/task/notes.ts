@@ -2,7 +2,8 @@ import { managedNotes, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { projects } from "../../contracts/project.ts";
 import { tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
 import { writePage, type noteOperations } from "../../contracts/task-notes.ts";
-import { Refusal, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
+import { Refusal, type Item, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
+import { boxes, change, hasSigns, plain } from "./checkbox.ts";
 import { firstPage, pageChange, path, readable } from "./readable.ts";
 import type { Work } from "./work.ts";
 
@@ -12,12 +13,12 @@ const unavailable = { en: "Notes are not available yet.", zh: "暂时无法读�
 
 export function notes(work: Work): Actions {
   const { context } = work;
-  let provider: ManagedNotes | undefined;
+  let provider: Item<Record<never, never>, ManagedNotes> | undefined;
   const listed = Promise.withResolvers<void>();
   const open = async () => {
     await listed.promise;
     if (!provider) throw new Refusal("off", unavailable);
-    return provider;
+    return provider.code ?? provider.load();
   };
   let hasTasks = false, generation = 0;
   const changed = () => {
@@ -28,7 +29,7 @@ export function notes(work: Work): Actions {
     });
   };
   context.items(managedNotes, items => {
-    provider = items[0]?.code;
+    provider = items[0];
     listed.resolve();
     if (hasTasks) changed();
   });
@@ -80,6 +81,21 @@ export function notes(work: Work): Actions {
     }
   }
   return {
+    checkboxes: { async run({ file, marked, after = 0 }, turn) {
+      const page = await (await open()).read({ file }, turn);
+      const list = boxes(page.text).filter(box => !box.task && (!marked || hasSigns(box)));
+      const rows = list.slice(after, after + 100).map(({ at, title, ticked, repeats, names, priority, due, parent }) => ({
+        at, title, ticked, repeats, names: context.workspace.kind === "solo" ? [] : names, priority, due,
+        parent: parent && turn.get(tasks, parent) ? parent : null,
+      }));
+      return { rows, more: after + rows.length < list.length ? after + rows.length : null };
+    } },
+    updateCheckbox: { async run({ file, at, words, ticked }, turn) {
+      await (await open()).write({
+        file, module: "task", key: turn.key || undefined, undo: "own step",
+        make: ({ text }) => change(plain(text, at), ticked, words),
+      }, turn);
+    } },
     writePage: { run: (_, turn) => publish(turn) },
     replacePage: { run: ({ review }, turn) => publish(turn, review) },
   };

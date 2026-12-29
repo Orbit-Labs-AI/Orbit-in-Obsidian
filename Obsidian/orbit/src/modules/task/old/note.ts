@@ -1,4 +1,5 @@
 import { statuses, type Status } from "../../../contracts/task.ts";
+import { DECISION, DUE, ID_END, NOTE_ID, signs, STATE, urgency, V4, visible } from "../../../shared/task-signs.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../../shared/markdown/tree.ts";
@@ -125,10 +126,6 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/
 const former = (seed: string) => sha256(seed).slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
 const given = (value: unknown) => value === null ? undefined : typeof value === "number" ? String(value) : value;
 
-const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, ID_END = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/, NOTE_ID = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/, STATE = /<!--\s*orbit-status:([a-z-]+)\s*-->/;
-const signs = /<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, DUE = /📅\s*(\d{4}-\d\d-\d\d)/, DECISION = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
-const urgency = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]] as const;
-const literal = new Set(["code", "formula", "comment", "wikilink", "link", "address"]);
 const clean = (text: string) => oneLine(text.replace(/^\[[^\]]\]\s+/, "").replace(signs, "").replace(ID_END, ""));
 
 class Ids {
@@ -147,17 +144,6 @@ class Ids {
     if (all.length === 1 && least === most) this.used.add(all[0]!);
     return all;
   }
-}
-
-function visible(tree: MarkdownTree): string {
-  const { text } = tree;
-  if (!/[@#📅🔺⏫🔼🔽⏬]/u.test(text)) return text;
-  let seen = "", last = 0;
-  for (const block of tree.blocks()) for (const { kind, from, to } of tree.inline(block)) if (literal.has(kind) && from >= last) {
-    seen += text.slice(last, from) + text.slice(from, to).replace(/[^\r\n]/g, " ");
-    last = to;
-  }
-  return seen + text.slice(last);
 }
 
 function endOf(text: string, from: number, to: number, isQuote: boolean): number {

@@ -30,7 +30,7 @@ function named(name: string, { names, everyone }: Roster): People | null {
   if (known) return known.size === 1 ? { logins: [...known], unclear: [] } : { logins: [], unclear: [name] };
   return LOGIN.test(keyOf(name)) ? { logins: [keyOf(name)], unclear: [] } : null;
 }
-export function mentioned(text: string, roster: Roster): Mentioned {
+export function mentioned(text: string, roster: Roster, mark?: (from: number, to: number) => void): Mentioned {
   const logins: string[] = [], unclear: string[] = [];
   let rest = "", last = 0;
   if (text.includes("@")) for (const { 0: whole, 1: braced, 2: bare, index } of text.matchAll(NAME)) {
@@ -41,6 +41,7 @@ export function mentioned(text: string, roster: Roster): Mentioned {
     unclear.push(...found.people!.unclear);
     rest += text.slice(last, index).trimEnd() + " ";
     last = index + (found.name === token ? whole.length : 1 + found.name.length);
+    mark?.(index, last);
   }
   return { logins: once(logins), unclear: once(unclear), rest: rest + text.slice(last) };
 }
