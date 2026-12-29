@@ -68,7 +68,7 @@ test("the interface draws with two packages, and only its adapter, its shell and
   try {
     const users = new Map<string, string[]>(), editorOutside: string[] = [];
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) {
-      if (/^@(codemirror|lezer)\//.test(name) && !/^src\/ui\/(?:rich-field|note-layer)\//.test(file)) editorOutside.push(`${file}: ${name}`);
+      if (/^@(codemirror|lezer)\//.test(name) && !/^src\/ui\/(?:rich-field|note-layer|shell\/(?:note|reveal)\.ts)/.test(file)) editorOutside.push(`${file}: ${name}`);
       if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
     }
     assert.deepEqual(editorOutside, []);
@@ -150,7 +150,7 @@ export function styleOffences(file: string, css: string): string[] {
 }
 
 test("styles stay in our layers, on their own component, with the colours of the theme, for the oldest phone we name", () => {
-  assert.deepEqual(list("src/ui/**/*.css").flatMap(file => styleOffences(file, read(file))), []);
+  assert.deepEqual(list("src/**/*.css").flatMap(file => styleOffences(file, read(file)).map(issue => `${file}: ${issue}`)), []);
   assert.deepEqual(styleOffences("src/ui/parts/dialog/x.css", "@layer orbit.parts { .orbit-dialog { color: #333; .orbit-dialog-x { top: 0 } } .orbit-icon { top: 0 } @media (max-width: 600px) { .orbit-dialog { anchor-name: --x } } } .orbit-dialog { top: 0 }").map(line => line.split(": ").at(-1)),
     ["nested", "a colour that no theme can change", "styles another component", "asks for the width of the window", "newer than the oldest phone", "outside of our layers"]);
   assert.deepEqual(styleOffences("src/ui/parts/thread/x.css", "@layer orbit.parts { .orbit-thread-a { border-inline-start: 2px solid var(--orbit-ai); } .orbit-thread-b::before { position: absolute; inset-inline-start: 0; inline-size: 3px; background: var(--orbit-here); } .orbit-thread-c { box-shadow: inset 3px 0 0 0 var(--orbit-warn); } }").map(line => line.split(": ").at(-1)),
@@ -160,6 +160,14 @@ test("styles stay in our layers, on their own component, with the colours of the
   const said = (file: string, css: string) => styleOffences(file, css).map(line => line.split(": ").at(-1));
   assert.deepEqual([said(columns, strip(".orbit-columns-edge:hover::after", "inline-size: 2px;")), said(columns, strip('.orbit-columns-tab[aria-selected="true"]::after', "block-size: 2px;")), said(days, strip(".orbit-date-field-slip-day[data-cued]::after", "inline-size: 14px; block-size: 2px;"))], [[], [], []], "a handle, the line of a tab and a small sign are no bars");
   assert.deepEqual([said(columns, strip(".orbit-columns-card::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px; block-size: 40px;"))], [bar, bar, bar]);
+});
+
+test("the title field’s focus underline outranks its borderless resting style", () => {
+  const rules = rulesOf(read("src/ui/parts/text-field/text-field.css"));
+  const title = '.orbit-text-field[data-size="title"] > .orbit-text-field-input';
+  const focused = rules.find(rule => rule.selector.split(",").some(part => part.trim() === title + ":focus-visible"));
+  assert.match(focused?.body ?? "", /background:\s*linear-gradient\(var\(--orbit-here\).*1px no-repeat/);
+  assert.ok(rules.some(rule => rule.selector === title && rule.body.includes("background: none")));
 });
 
 test("only a touch corner toast clears the navbar and home bar; a foot toast stays in the page flow", () => {

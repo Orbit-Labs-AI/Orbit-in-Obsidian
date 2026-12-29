@@ -1,15 +1,16 @@
 import { isEntryPoint } from "./entry.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { builtinModules, isBuiltin } from "node:module";
+import { builtinModules, isBuiltin, SourceMap } from "node:module";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { gzipSync } from "node:zlib";
 import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { partCaps } from "./bundle-caps.ts";
-import { packText } from "./pack-text.ts";
+import { packBytes, packText } from "./pack-text.ts";
+import { PINYIN_TABLE } from "../src/shared/match/pinyin-data.ts";
+import { T2S_SIMP, T2S_TRAD } from "../src/shared/match/t2s-data.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
@@ -348,6 +349,49 @@ export function createWorkerBundlePlugin(dir = root) {
 
 export const receiver = "http://127.0.0.1:8411";
 
+function packWorker(source: string) {
+  const tables = [PINYIN_TABLE, T2S_SIMP, T2S_TRAD].map(value => ({ value, at: source.indexOf(value) }))
+    .filter(table => table.at >= 0).sort((a, b) => a.at - b.at);
+  if (!tables.length) return packBytes(source);
+  const parts: string[] = [];
+  let offset = 0;
+  for (const { value, at } of tables) {
+    parts.push(packBytes(source.slice(offset, at)), value);
+    offset = at + value.length;
+  }
+  parts.push(packBytes(source.slice(offset)));
+  return parts;
+}
+
+type InputSizes = Metafile["outputs"][string]["inputs"];
+
+function packMain(source: string, mappings: string, inputs: InputSizes) {
+  const map = new SourceMap(JSON.parse(mappings));
+  const weights = new Map<string, number>();
+  let line = 0, start = 0, next = source.indexOf("\n"), total = 0;
+  const file = Buffer.from(packText(source, (offset, bytes) => {
+    while (next >= 0 && next < offset) {
+      line++;
+      start = next + 1;
+      next = source.indexOf("\n", start);
+    }
+    const entry = map.findEntry(line, offset - start);
+    if (!("originalSource" in entry) || !entry.originalSource) return;
+    const input = posix.join("dist", entry.originalSource);
+    if (!inputs[input]) return;
+    weights.set(input, (weights.get(input) ?? 0) + bytes);
+    total += bytes;
+  }));
+  const saved = Buffer.byteLength(source) - file.length;
+  if (saved > 0) {
+    for (const [input, weight] of weights) {
+      const size = inputs[input]!;
+      size.bytesInOutput -= Math.min(size.bytesInOutput, Math.floor(saved * weight / total));
+    }
+  }
+  return file;
+}
+
 export async function compileBundle(dir = root, usage = false) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
@@ -359,10 +403,10 @@ export async function compileBundle(dir = root, usage = false) {
   if (usage && (typeof version !== "string" || !version)) throw new Error("A usage build needs a manifest version");
   const workers = await buildWorkers(dir);
   const packed = Object.fromEntries(Object.entries(workers.sources).map(([id, source]) =>
-    [id, gzipSync(source, { level: 9 }).toString("base64")]));
+    [id, packWorker(source)]));
   const table = join(dir, "src/platform/text-table.ts"), pack = existsSync(table);
   const result = await build({
-    inject: pack ? [table] : [],
+    inject: pack ? [table] : [], sourcemap: pack ? "external" : false, sourcesContent: false,
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
@@ -374,8 +418,16 @@ export async function compileBundle(dir = root, usage = false) {
   const files = new Map([[manifest, description]]);
   for (const output of result.outputFiles) {
     const name = basename(output.path);
-    const file = pack && name === "main.js" ? Buffer.from(packText(output.text)) : Buffer.from(output.contents);
-    result.metafile.outputs[relative(dir, output.path).split(sep).join("/")]!.bytes = file.length;
+    const key = relative(dir, output.path).split(sep).join("/");
+    if (name.endsWith(".map")) {
+      delete result.metafile.outputs[key];
+      continue;
+    }
+    const meta = result.metafile.outputs[key]!;
+    const file = pack && name === "main.js"
+      ? packMain(output.text, result.outputFiles.find(item => item.path === output.path + ".map")!.text, meta.inputs)
+      : Buffer.from(output.contents);
+    meta.bytes = file.length;
     files.set(name, file);
   }
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];

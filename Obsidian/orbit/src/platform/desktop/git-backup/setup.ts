@@ -22,7 +22,7 @@ type Repository = GitRepository & {
 
 const needsTeam: Name = {
   en: "Ask a maintainer to approve the team repository, then connect this device to that same repository.",
-  zh: "请维护者先批准团队仓库，再把这台设备连接到同一仓库。",
+  zh: "请维护者先批准团队 Git 仓库，再把这台设备连接到同一个 Git 仓库。",
 };
 
 function label(address: string) {
@@ -56,7 +56,7 @@ function describe(where: Awaited<ReturnType<typeof destination>>, pause: boolean
   return {
     en: target + ". Anyone with access to this repository can read earlier backups. If the branch changes, this device saves to a separate branch."
       + (pause ? " This pauses automatic commits, pulls and pushes in Obsidian Git." : ""),
-    zh: target + "。有权读取该仓库的人也能查看过去的备份。分支有变时，这台设备将另开分支保存。"
+    zh: target + "。有权读取该 Git 仓库的人也能查看过去的备份。分支有变时，这台设备将另开分支保存。"
       + (pause ? " 同时暂停 Obsidian Git 的自动提交、拉取和推送。" : ""),
   };
 }

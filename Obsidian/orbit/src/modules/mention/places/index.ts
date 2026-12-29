@@ -57,8 +57,7 @@ export class Places {
     if (text === null || !current()) return false;
     const tree = parse(text), found = find(tree, place);
     if (!("at" in found)) return false;
-    await notes.show(page.path, spanOf(tree, found.at), now => current() && now === text);
-    return true;
+    return await notes.show(page.path, { span: spanOf(tree, found.at) }, { current: now => current() && now === text }) === "shown";
   }
 
   change({ files, moved }: FileChange): void {

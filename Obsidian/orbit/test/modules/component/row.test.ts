@@ -24,7 +24,7 @@ test("empty cells stay empty, and a row without any word, with an unknown or a d
   const before = one.file, table = await seen(one);
   assert.deepEqual([(await add(one, table, { Species: " ", Count: "" }))?.code, (await add(one, table, { Bird: "Knot" }))?.says.en], ["empty", "The table has no column “Bird”."]);
   one.pages.outside(PAGE, before.replace("| Species | Count |", "| Count | Count |"));
-  assert.equal((await add(one, await seen(one), { Count: "2" }))?.says.zh, "表格里不止一列叫“Count”，分不清该写进哪一列。");
+  assert.equal((await add(one, await seen(one), { Count: "2" }))?.says.zh, "表格里不止一列名为“Count”，无法确定应写入哪一列。");
   assert.equal(one.file, before.replace("| Species | Count |", "| Count | Count |"));
   await one.close();
 });

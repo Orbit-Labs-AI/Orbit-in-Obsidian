@@ -137,7 +137,7 @@ export function describeMissing(
     waiting,
     since: entry.since,
     summary: {
-      zh: `有 ${waiting} 条变更正在等待前序记录到达（自 ${entry.since} 起）。`,
+      zh: `有 ${waiting} 条修改正在等待前序记录到达（自 ${entry.since} 起）。`,
       en: `${waiting} ${waiting === 1 ? "change is" : "changes are"} waiting for an earlier record to arrive (since ${entry.since}).`,
     },
     action: {

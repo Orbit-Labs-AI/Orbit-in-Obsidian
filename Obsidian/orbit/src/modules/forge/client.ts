@@ -3,7 +3,8 @@ import type { Net } from "../../contracts/services.ts";
 import { copyLimit, type Item, type Message, type Mode, type Problem, type Reading, type Snapshots } from "../../contracts/forge.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 import type { Account, Facts } from "../../contracts/forge-act.ts";
-import { api, Failure, Wire } from "./line.ts";
+import { Failure, Wire } from "./line.ts";
+import { defaultBase } from "./connection/host.ts";
 import { lifetime } from "./limits.ts";
 import { basic, checks, more, object, query, string } from "./facts.ts";
 
@@ -27,9 +28,9 @@ function when(date: unknown) {
   return time;
 }
 const who = (raw: RecordOf) => raw.user === null ? "" : string(object(raw.user).login, 100);
-function row(raw: RecordOf, repo: string, number: number, viewer: string): Row {
+function row(raw: RecordOf, repo: string, number: number, viewer: string, api: string): Row {
   const id = idOf(raw.number), pull = raw.pull_request !== undefined;
-  if ((number && number !== id) || string(raw.repository_url, 256).toLowerCase() !== api + "/repos/" + repo) throw new Failure("moved");
+  if ((number && number !== id) || string(raw.repository_url, 500).toLowerCase() !== api.toLowerCase() + "/repos/" + repo) throw new Failure("moved");
   if ((raw.state !== "open" && raw.state !== "closed") || !Array.isArray(raw.labels)) throw new Failure();
   const merged = pull ? object(raw.pull_request).merged_at : null;
   if (merged != null && (raw.state !== "closed" || !when(merged))) throw new Failure();
@@ -62,7 +63,7 @@ function following(link: string, start: string, page: number): string {
   }
   const next = new URL(match[1]!), base = new URL(start);
   const alias = /^\/repositories\/\d+(\/.*)$/.exec(next.pathname)?.[1];
-  if (next.origin !== api || next.username || next.password || next.hash || next.href.length > 1024 ||
+  if (next.origin !== base.origin || next.username || next.password || next.hash || next.href.length > 1024 ||
     (next.pathname !== base.pathname && alias !== base.pathname.replace(/^\/repos\/[^/]+\/[^/]+\//, "/")) ||
     ![...base.searchParams].every(([key, value]) => next.searchParams.get(key) === value) ||
     !(next.searchParams.get("page") === String(page + 1) || (!next.searchParams.has("page") && next.searchParams.has("after")))) throw new Failure();
@@ -95,11 +96,11 @@ export class GitHub {
   #viewer: string;
   #closed = false;
 
-  constructor(ctx: Timing, net: Net, token: string, rejected: () => void | Promise<void>, viewer = "") {
+  constructor(ctx: Timing, net: Net, token: string, rejected: () => void | Promise<void>, viewer = "", api = defaultBase, current = () => true) {
     this.#viewer = viewer;
     this.#ctx = ctx;
     this.#net = net;
-    this.#wire = new Wire(ctx, net, token);
+    this.#wire = new Wire(ctx, net, token, api, current);
     this.#rejected = rejected;
   }
 
@@ -146,14 +147,14 @@ export class GitHub {
     old.abort();
   }
 
-  async verify(): Promise<{ login: string } | { problem: Problem }> {
+  async verify(): Promise<{ login: string; id: number } | { problem: Problem }> {
     if (this.#closed || this.#ctx.signal.aborted) return { problem: "signed-out" };
     try {
-      const { data } = await this.#ctx.work.run({ signal: AbortSignal.any([this.#ctx.signal, this.#life.signal]) }, caller => this.#ask(api + "/user", caller.signal));
+      const { data } = await this.#ctx.work.run({ signal: AbortSignal.any([this.#ctx.signal, this.#life.signal]) }, caller => this.#ask(this.#wire.base + "/user", caller.signal));
       const login = string(object(data).login, 100);
       if (!login || this.#closed) throw new Failure();
       this.#viewer = login;
-      return { login };
+      return { login, id: idOf(object(data).id) };
     } catch (error) { return { problem: error instanceof Failure ? error.problem : "failed" }; }
   }
 
@@ -283,9 +284,9 @@ export class GitHub {
 
   async #load(repo: string, number: number, signal: AbortSignal, order: number, saved?: Copy): Promise<Copy> {
     const checked = Math.floor(this.#ctx.now());
-    const base = api + "/repos/" + repo, path = base + "/issues";
+    const base = this.#wire.base + "/repos/" + repo, path = base + "/issues";
     const items = await this.#pages(number ? path + "/" + number : path + "?state=all&sort=updated&direction=desc&per_page=100",
-      raw => row(raw, repo, number, this.#viewer), signal, saved?.items, 5, !!number);
+      raw => row(raw, repo, number, this.#viewer, this.#wire.base), signal, saved?.items, 5, !!number);
     const rows = items.flatMap(page => page.rows);
     const values = rows.map(row => ({ ...row.value, ...(!row.node && row.basic && { facts: row.basic }) }));
     let comments: Page<Comment>[] = [], reviews: Page<Comment>[] = [];
@@ -301,7 +302,7 @@ export class GitHub {
       for (let offset = 0; offset < pulls.length; offset += 100) {
         const batch = pulls.slice(offset, offset + 100);
         const body = JSON.stringify({ query, variables: { ids: batch.map(row => row.id) } });
-        const { data } = await this.#ask(api + "/graphql", signal, "", body);
+        const { data } = await this.#ask(this.#wire.graph, signal, "", body);
         const answer = object(data);
         if (Array.isArray(answer.errors) && answer.errors.length) {
           const failures = answer.errors.map(error => object(error).type);
