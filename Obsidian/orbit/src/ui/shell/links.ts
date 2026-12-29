@@ -44,6 +44,15 @@ export function registerLinks(plugin: Receiver, contracts: Iterable<Contract>, l
       if (!orbit) { say(unavailable); return false; }
       if (vault !== undefined && (!vault || !safe(vault) || vault.toLowerCase() !== orbit.me.workspace.name.toLowerCase()) || !bounded(params)) { say(unavailable); return true; }
       let target: Params | null = params;
+      if (action === "orbit" && !target.open) {
+        for (const kind of ["task", "decision", "review", "project", "thread", "message"]) {
+          const val = target[kind];
+          if (val) {
+            target = { open: "item", item: val.includes(":") ? val : `${kind}:${val}`, ...(target.at && { at: target.at }) };
+            break;
+          }
+        }
+      }
       if (action !== "orbit") {
         const owner = old.get(action);
         if (!owner || absence(orbit, owner.module, owner.data.when) || !safe(params) || Object.hasOwn(params, "open")) { say(unavailable); return true; }

@@ -62,6 +62,7 @@ class LintDevice extends Device {
         return { path, found: hash < 0 };
       },
       write: (path: string) => path.replace(/\.md$/, ""),
+      markdown: (path: string) => path,
       watch: (fn: () => void) => {
         this.linkWatchers.add(fn);
         return () => { this.linkWatchers.delete(fn); };

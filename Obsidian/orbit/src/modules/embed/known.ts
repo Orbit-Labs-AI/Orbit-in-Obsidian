@@ -1,0 +1,220 @@
+import { items as detailItems, openItem, type ItemCode, type ItemData, type ItemNow, type Line, type Said } from "../../contracts/detail.ts";
+import { linkedKinds, type LinkedCode, type LinkedKind, type LinkedNow } from "../../contracts/embed.ts";
+import type { Context, Eye, Item, Key, Name, Stay, Stop } from "../../kernel/index.ts";
+import { kindOfItem } from "../../shared/item-link.ts";
+
+export interface KnownEntry {
+  readonly item: Key;
+  readonly now: LinkedNow;
+  readonly title: string;
+  readonly state: string | null;
+  readonly says: string | null;
+  readonly is: "here" | "deleted" | "on-its-way" | "unknown";
+}
+
+function formatSaid(value: Said, language: "zh" | "en"): string {
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if ("zh" in value && "en" in value) return value[language];
+  if ("title" in value) return value.title;
+  if ("person" in value) return value.person;
+  if ("day" in value) return value.day;
+  return "";
+}
+
+export function formatLine(line: Line | undefined, language: "zh" | "en"): string | null {
+  if (!line) return null;
+  const tpl = line.words[language];
+  const filled = tpl.replace(/\{([a-zA-Z0-9_-]+)\}/g, (whole, key: string) => {
+    const val = line.with?.[key];
+    return val === undefined ? whole : formatSaid(val, language);
+  });
+  return filled.trim() || null;
+}
+
+function itemNowToLinked(now: ItemNow): LinkedNow {
+  if (now.fate === "deleted") return { is: "deleted", title: now.item.title };
+  if (now.fate === "damaged") return { is: "here", title: now.item.title, state: now.state, ...(now.lines[0] && { says: now.lines[0] }), steps: [] };
+  if (now.fate !== "here") return { is: now.fate };
+  return {
+    is: "here",
+    title: now.item.title,
+    state: now.state,
+    ...(now.lines[0] && { says: now.lines[0] }),
+    steps: now.steps,
+    ...(now.next && { next: now.next }),
+  };
+}
+
+interface Sub {
+  readonly listeners: Set<(now: LinkedNow) => void>;
+  latest?: LinkedNow;
+  stop: Stop;
+}
+
+export class KnownItems {
+  readonly #context: Context;
+  readonly #subs = new Map<Key, Sub>();
+  #detailItems: readonly Item<ItemData, ItemCode>[] = [];
+  #linkedKinds: readonly Item<LinkedKind, LinkedCode>[] = [];
+  #disposed = false;
+
+  constructor(context: Context) {
+    this.#context = context;
+    context.defer(context.items(detailItems, all => { this.#detailItems = all; }));
+    context.defer(context.items(linkedKinds, all => { this.#linkedKinds = all; }));
+    context.defer(() => this.dispose());
+  }
+
+  #say(name: Name): string {
+    return this.#context.say(name);
+  }
+
+  #language(): "zh" | "en" {
+    return this.#say({ zh: "zh", en: "en" }) === "zh" ? "zh" : "en";
+  }
+
+  describe(item: Key, now: LinkedNow): KnownEntry {
+    if (now.is === "deleted") {
+      return { item, now, title: now.title, state: null, says: null, is: "deleted" };
+    }
+    if (now.is !== "here") {
+      return { item, now, title: "", state: null, says: null, is: now.is };
+    }
+    return {
+      item,
+      now,
+      title: now.title,
+      state: now.state ? this.#say(now.state.words) : null,
+      says: formatLine(now.says, this.#language()),
+      is: "here",
+    };
+  }
+
+  async #findProvider(kind: string): Promise<{ readonly type: "detail"; readonly code: ItemCode } | { readonly type: "linked"; readonly code: LinkedCode } | null> {
+    const linked = this.#linkedKinds.find(one => one.data.kind === kind);
+    if (linked) return { type: "linked", code: linked.code ?? await linked.load() };
+    const detail = this.#detailItems.find(one => one.data.kind === kind);
+    if (detail) return { type: "detail", code: detail.code ?? await detail.load() };
+    return null;
+  }
+
+  async snapshot(item: Key, eye: Eye): Promise<KnownEntry> {
+    const kind = kindOfItem(item);
+    const provider = await this.#findProvider(kind);
+    if (!provider) return this.describe(item, { is: "unknown" });
+
+    const stay = Object.create(eye, {
+      on: { value: () => {} },
+      leaving: { value: () => {} },
+      me: { value: this.#context.me },
+      workspace: { value: this.#context.workspace },
+      role: { value: () => this.#context.role() },
+      say: { value: (w: Name, v?: Readonly<Record<string, string | number>>) => this.#context.say(w, v) },
+      setting: { value: (s: Parameters<Context["setting"]>[0]) => this.#context.setting(s) },
+      isOn: { value: (m: Parameters<Context["isOn"]>[0]) => this.#context.isOn(m) },
+      live: { value: (...args: Parameters<Context["live"]>) => this.#context.live(...args) },
+      items: { value: (...args: Parameters<Context["items"]>) => (this.#context.items as (...a: unknown[]) => Stop)(...args) },
+      settings: { value: (...args: Parameters<Context["settings"]>) => this.#context.settings(...args) },
+      rights: { value: (...args: Parameters<Context["rights"]>) => this.#context.rights(...args) },
+      modules: { value: (...args: Parameters<Context["modules"]>) => this.#context.modules(...args) },
+      answer: { value: (...args: Parameters<Context["answer"]>) => this.#context.answer(...args) },
+      call: { value: (...args: Parameters<Stay["call"]>) => (this.#context.own as unknown as Stay).call(...args) },
+    }) as Stay;
+
+    if (provider.type === "detail" && provider.code.now) {
+      try {
+        return this.describe(item, itemNowToLinked(provider.code.now(item, stay)));
+      } catch {
+        return this.describe(item, { is: "unknown" });
+      }
+    }
+
+    const now = await new Promise<LinkedNow>(resolve => {
+      let settled = false;
+      let stop: Stop | undefined;
+      const done = (val: LinkedNow) => {
+        if (settled) return;
+        settled = true;
+        void Promise.resolve().then(() => stop?.());
+        resolve(val);
+      };
+      try {
+        if (provider.type === "detail") {
+          stop = provider.code.watch(item, stay, v => done(itemNowToLinked(v)));
+        } else {
+          stop = provider.code.watch(item, stay, v => done(v));
+        }
+      } catch {
+        done({ is: "unknown" });
+      }
+      if (!settled) void Promise.resolve().then(() => done({ is: "unknown" }));
+    });
+    return this.describe(item, now);
+  }
+
+  watch(item: Key, stay: Stay, show: (now: LinkedNow) => void): Stop {
+    if (this.#disposed) return () => {};
+    let sub = this.#subs.get(item);
+    if (!sub) {
+      let stopInner: Stop = () => {};
+      let stopped = false;
+      const listeners = new Set<(now: LinkedNow) => void>();
+      sub = {
+        listeners,
+        stop: () => {
+          stopped = true;
+          stopInner();
+        },
+      };
+      this.#subs.set(item, sub);
+      const notify = (now: LinkedNow) => {
+        if (stopped || this.#disposed) return;
+        sub!.latest = now;
+        for (const fn of [...listeners]) fn(now);
+      };
+      void this.#findProvider(kindOfItem(item)).then(provider => {
+        if (stopped || this.#disposed) return;
+        if (!provider) {
+          notify({ is: "unknown" });
+          return;
+        }
+        try {
+          stopInner = provider.type === "detail"
+            ? provider.code.watch(item, stay, v => notify(itemNowToLinked(v)))
+            : provider.code.watch(item, stay, notify);
+        } catch {
+          notify({ is: "unknown" });
+        }
+      });
+    }
+    sub.listeners.add(show);
+    if (sub.latest) show(sub.latest);
+    return () => {
+      const current = this.#subs.get(item);
+      if (!current) return;
+      current.listeners.delete(show);
+      if (!current.listeners.size) {
+        this.#subs.delete(item);
+        current.stop();
+      }
+    };
+  }
+
+  openAction(item: Key) {
+    const kind = kindOfItem(item);
+    const linked = this.#linkedKinds.find(one => one.data.kind === kind);
+    if (linked) return linked.data.opens(item);
+    return { by: openItem, input: { item } };
+  }
+
+  subscriptionCount(): number {
+    return this.#subs.size;
+  }
+
+  dispose(): void {
+    if (this.#disposed) return;
+    this.#disposed = true;
+    for (const sub of this.#subs.values()) sub.stop();
+    this.#subs.clear();
+  }
+}
