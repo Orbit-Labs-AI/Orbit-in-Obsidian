@@ -34,7 +34,7 @@ const ASKING_SETTINGS: Readonly<Record<string, { readonly category: Category; re
   "agent.minutes": { category: "money-or-limit", reason: "Raises the maximum duration of an agent run." },
   "search.closed-folders": { category: "protection", reason: "Opening a closed folder exposes its notes to search and any model selected for indexing." },
   "agent.daily-remote": { category: "money-or-limit", reason: "Raises how many teammate requests may use this account each day." },
-  "agent.at-once": { category: "money-or-limit", reason: "Raises the number of concurrent agent requests." },
+  "agent.at-once": { category: "money-or-limit", reason: "Raises the number of concurrent Swarm subtasks." },
   "model.longest-answer": { category: "money-or-limit", reason: "Raises or removes the per-answer token spending limit." },
   "model.month-limit": { category: "money-or-limit", reason: "Raises or removes the monthly model spending cap." },
   "telemetry.send": { category: "sends-data", reason: "Sends usage telemetry off the device." },
