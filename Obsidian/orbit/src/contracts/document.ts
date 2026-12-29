@@ -325,6 +325,7 @@ export const vaultIgnores = service<VaultIgnores>("vault.ignores", {
 
 export interface Birth {
   readonly text: string;
+  readonly creditMe?: boolean;
   valid(): boolean;
 }
 export type NoteBirth = (path: string, turn: Pick<Speaker, "by">) => Birth | undefined;
@@ -376,7 +377,8 @@ export const createNote = operation({
   input: shape({
     title, path: maybe(where),
     text: maybe(text(1_000_000, { zh: "正文 Markdown；不写就是空笔记", en: "Its Markdown; left out, the note is empty" })),
-    authors: maybe(list(text(80), 50, { zh: "合著者，仅用于团队；本人和 Agent 由 Orbit 记下", en: "Co-authors, in a team only; Orbit records the person and the agent by itself" })),
+    authors: maybe(list(text(80), 50, { zh: "团队笔记的合著者，不含本人", en: "Co-authors of a team note, excluding yourself" })),
+    creditMe: maybe(flag({ zh: "仅限本人在新建窗口中为这一篇共享笔记署名，不改变团队设置", en: "Credit yourself on this shared note only, from the New note window. Does not change team settings." })),
     key: maybe(text(200, { zh: "这次新建的名称；重复请求时只建一次", en: "A name for this piece of work: asked twice, the note is made once" })),
   }),
   output: shape({

@@ -1,5 +1,5 @@
 import { accessModule, recordRule } from "../../../src/contracts/access.ts";
-import { panes, places, splitHost, splitModule, vaultRules, type SplitHostAdapter } from "../../../src/contracts/split.ts";
+import { listHost, panes, places, splitHost, splitModule, vaultRules, type ListHost, type SplitHostAdapter } from "../../../src/contracts/split.ts";
 import { pagePrivacy } from "../../../src/contracts/document.ts";
 import { guardModule, policyChanged, privateFolder } from "../../../src/contracts/guard.ts";
 import { contract, files, filesChanged, implement, offer, Orbit, updateSettings, type Context, type FileChange, type FileInfo, type Files, type Module } from "../../../src/kernel/index.ts";
@@ -70,6 +70,8 @@ export function makeHost(extra: Partial<SplitHostAdapter> = {}): SplitHostAdapte
 export async function openSplit(options: {
   files?: Record<string, string>;
   host?: Partial<SplitHostAdapter>;
+  lists?: ListHost;
+  more?: readonly Module[];
   workspace?: { kind: "solo" } | { kind: "team"; name: string };
   world?: World;
   device?: Device;
@@ -104,7 +106,7 @@ export async function openSplit(options: {
       return typeof privacy === "string" ? mod : { default: mod.splitWithPrivacy((_space, path) => privacy(path)) };
     },
   };
-  const mods = [accessMod, configured, emitterMod];
+  const mods = [accessMod, configured, emitterMod, ...options.more ?? []];
   if (privacy === "guarded" || options.withGuard) mods.push({ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") });
   const person = options.person ?? "alice";
   const isTeam = options.workspace?.kind === "team";
@@ -112,7 +114,7 @@ export async function openSplit(options: {
   const orbit = await world.finish(Orbit.open(dev.host(), mods, {
     ...dev.setup(),
     workspace: options.workspace ? { kind: options.workspace.kind, name: options.workspace.kind === "team" ? options.workspace.name : "Solo" } : { kind: "solo", name: "Solo" },
-    services: [offer(files, mem.service), offer(splitHost, host)],
+    services: [offer(files, mem.service), offer(splitHost, host), ...options.lists ? [offer(listHost, options.lists)] : []],
   }));
   if (isTeam && (options.maintainer !== false || options.confirmedFolder !== undefined)) orbit.setRole("maintainer");
   if (isTeam && options.confirmedFolder !== undefined) {

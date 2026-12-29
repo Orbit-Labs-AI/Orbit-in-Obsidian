@@ -197,6 +197,8 @@ export interface NoteMargin {
   roomNow(width: number): "free" | "moves" | "none";
   /** Brings the words of this card (or "foot:" for the unlocated list) into the window. */
   scrollTo(card: string): void;
+  /** Gives the keyboard back to the note beside which this stands. */
+  focus(): void;
 }
 export interface MarginOwner {
   readonly content: Live<MarginContent | null>;

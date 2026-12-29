@@ -48,12 +48,17 @@ export function shareBar(main: Explorer, others: readonly Explorer[], sorted: { 
 
 export function openPanes(app?: App, extraParts: readonly ListPart[] = []) {
   const open = new Map<PaneId, OpenPane>(), routes = new Set<(path: string) => Promise<boolean>>();
+  const mounted = new Set<() => void>();
   const parts: readonly ListPart[] = [
     ...listParts,
     ...(app ? [oneActiveMark(app), iconicPart(app), dragPart(app, open)] : []),
     ...extraParts,
   ];
   const host: ListHost = {
+    watchMount(ready) {
+      mounted.add(ready);
+      return () => { mounted.delete(ready); };
+    },
     watchReveal(route) {
       routes.add(route);
       return () => { routes.delete(route); };
@@ -76,6 +81,7 @@ export function openPanes(app?: App, extraParts: readonly ListPart[] = []) {
     join(pane: OpenPane) {
       open.set(pane.id, pane);
       const ends = parts.map(part => part(pane));
+      for (const ready of mounted) ready();
       return () => {
         open.delete(pane.id);
         for (const end of ends.reverse()) end();

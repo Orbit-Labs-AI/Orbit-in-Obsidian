@@ -46,7 +46,7 @@ async function outsideSlip(screen: Screen) {
     const { left, top, bottom } = document.querySelector(".orbit-dialog")!.getBoundingClientRect();
     const x = left + 10;
     const y = bottom - 10;
-    return { x, y: document.elementFromPoint(x, y)?.closest(".orbit-popover") ? top + 10 : y };
+    return { x, y: document.elementFromPoint(x, y)?.closest(".orbit-popover, [data-kind='popover']") ? top + 10 : y };
   });
   await screen.click(spot);
 }

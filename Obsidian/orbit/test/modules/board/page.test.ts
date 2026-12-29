@@ -279,21 +279,30 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.is("cover", "parent", page.key("proof"))
   }))
 
-  test("A finger scrolls immediately, drags after holding, and reads progress on 360px compact rows", { timeout: 40_000, tags: ["board.order", "task.progress"] }, () => stand({ data: "order", size: [360, 740, true], view: { layout: "list", group: null, density: "compact", order: [{ field: "rank" }] } }, async page => {
-    const { screen } = page
-    const point = (id: string) => screen.at(`[data-id$="${page.key(id)}"] .orbit-list-words`)
-    const start = await point("print"), end = await point("wrap")
-    ok(await screen.run(() => [...document.querySelectorAll(".orbit-list-line")].every(one => one.getBoundingClientRect().height >= 44) && document.body.scrollWidth <= 360))
-    await screen.touch("touchStart", start)
-    await screen.touch("touchMove", end)
-    await screen.touch("touchEnd")
-    strictEqual((await page.get("print")).parent, null)
-    await screen.touch("touchStart", await point("print"))
-    await screen.rest(400)
-    await screen.touch("touchMove", await screen.at(`[data-id$="${page.key("wrap")}"]`))
-    await screen.touch("touchEnd")
-    await page.is("print", "parent", page.key("wrap"))
-  }))
+  test("A finger scrolls immediately, drags after holding, and reads progress on 360px compact rows", { timeout: 40_000, tags: ["board.order", "task.progress"] }, async () => {
+    const options = { data: "order", size: [360, 740, true], view: { layout: "list", group: null, density: "compact", order: [{ field: "rank" }] } } as const
+    await stand(options, async page => {
+      const { screen } = page
+      const point = (id: string) => screen.at(`[data-id$="${page.key(id)}"] .orbit-list-words`)
+      const start = await point("print"), end = await point("wrap")
+      ok(await screen.run(() => [...document.querySelectorAll(".orbit-list-line")].every(one => one.getBoundingClientRect().height >= 44) && document.body.scrollWidth <= 360))
+      await screen.touch("touchStart", start)
+      await screen.touch("touchMove", end)
+      await screen.touch("touchEnd")
+      strictEqual((await page.get("print")).parent, null)
+    })
+    await stand(options, async page => {
+      const { screen } = page
+      const held = await screen.at(`[data-id$="${page.key("print")}"] .orbit-list-words`)
+      await screen.touch("touchStart", held)
+      await screen.rest(400)
+      await screen.touch("touchMove", { x: held.x + 6, y: held.y })
+      await page.until("the held row is being dragged", () => Boolean(document.querySelector(".orbit-list-body[data-carrying]")))
+      await screen.touch("touchMove", await screen.at(`[data-id$="${page.key("wrap")}"]`))
+      await screen.touch("touchEnd")
+      await page.is("print", "parent", page.key("wrap"))
+    })
+  })
 
   test("dragging over a changed row cancels rather than writing against a fresh revision", { timeout: 40_000, tags: ["board.order"] }, () => stand({ data: "order", lang: "en", view: { layout: "list", group: null } }, async page => {
     const { screen } = page
@@ -665,8 +674,16 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     }
     await page.until("only the new ones", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 8)
     await screen.click(await screen.at(".orbit-page-find button"))
-    const name = lang === "zh" ? "尚未识别的人" : "Somebody not known yet", choose = async () => { await page.tool("board.filter"); await screen.click(await screen.run((name: string) => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-popover button")].find(one => one.innerText.includes(name))!, { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } }, name)); await screen.rest(120); await screen.key("Escape") }
-    await choose()
+    const name = lang === "zh" ? "尚未识别的人" : "Somebody not known yet"
+    await page.tool("board.filter")
+    await screen.click(await screen.run((name: string) => {
+      const one = [...document.querySelectorAll<HTMLElement>(".orbit-popover button")].find(one => one.innerText.includes(name))!
+      one.scrollIntoView({ block: "center" })
+      const { left, top, width, height } = one.getBoundingClientRect()
+      return { x: left + width / 2, y: top + height / 2 }
+    }, name))
+    await screen.rest(120)
+    await screen.key("Escape")
     await page.until("one task", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 1)
     ok(await screen.run((name: string) => document.querySelector(".orbit-page-counts [data-removable]")?.textContent?.includes(name), name))
     await page.search()

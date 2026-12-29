@@ -38,7 +38,8 @@ export const WaitingMoves = component({
   name: W.name,
   purpose: W.name,
   props: {
-    stay: s.own<Stay>(),
+    watch: s.own<Pick<Stay, "live">>(),
+    actor: s.own<() => Stay>(),
     screens: s.own<Screens>(),
   },
   words: W,
@@ -46,11 +47,11 @@ export const WaitingMoves = component({
   keys: [],
   states: { rest: ["等待选择", "Waiting for a choice"] },
 }, ui => {
-  const { stay, screens } = ui.props.peek();
+  const { watch, actor, screens } = ui.props.peek();
   const stopped = state<MoveRow | null>(null);
   const busy = state(false);
 
-  ui.life.own(stay.live(moves, {}, rows => {
+  ui.life.own(watch.live(moves, {}, rows => {
     const waiting = [...rows]
       .filter(row => row.state === "stopped")
       .sort((a, b) => b.$.made.n - a.$.made.n);
@@ -66,7 +67,7 @@ export const WaitingMoves = component({
       if (busy.peek()) return;
       busy.value = true;
       try {
-        await stay.call(continueMove, { move: info.move, how });
+        await actor().call(continueMove, { move: info.move, how });
       } catch (error) {
         if (error instanceof Refusal) {
           toast(screens.here, { key: "split-move", tone: "warn", text: [error.says.zh, error.says.en] });
