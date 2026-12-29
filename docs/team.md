@@ -13,12 +13,14 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | --- | --- |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 | [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
+| [Talk with the others](guide/talk.md) | How do I reach somebody, and where do I read the answer? |
 
 ## In a team space
 
 | Page | Question |
 | --- | --- |
 | [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
+| [Talk with the others](guide/talk.md) | How do I reach somebody, and where do I read the answer? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
 | [Have a note approved](guide/review.md) | How does a note get its approval, and what ends it? |
@@ -66,6 +68,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [Ask an agent from a note](guide/ask-agent.md) | How do I let an agent do something where I am writing? |
 | [Talk with AlphainO](guide/chat.md) | How do I talk something through with my agent, with my notes at hand? |
 | [Review what an agent wrote](guide/agent-notes.md) | An agent has finished a note: how do I approve it or send it back? |
+| [Exchange messages with your agents](guide/messages.md) | How do I leave my agents a message, and where do I read their reports? |
 | [Choose models and limit the cost](guide/models.md) | Which model works for me, what does it cost, and what is sent to it? |
 | [Decide what agents may do](guide/agents.md) | Which agents work here, with which tools, and what may they do without asking me? |
 

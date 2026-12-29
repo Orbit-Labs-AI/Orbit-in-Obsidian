@@ -401,9 +401,55 @@
 }
 ```
 
+### 从旧版存储接管：决策 (`decision.import-decisions`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；团队空间；维护者 |
+| 所属功能 | `decision.record` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
+
+### 接管到此个人仓库：决策 (`decision.import-decisions-solo`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；个人空间 |
+| 所属功能 | `decision.record` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
+
 ### 导入旧版决策草稿 (`decision.import-drafts`)
 
-把旧版团队空间与个人空间留在这台设备上的未保存决策草稿一次性迁入，不重复导入。
+把 dev.23 团队空间（`orbit-decisions-drafts`）与个人空间（`orbit-ui-draft:choice`）留在这台设备上的未保存决策草稿一次性迁入，不重复导入。
 
 | 属性 | 值 |
 | --- | --- |
@@ -499,7 +545,7 @@
 
 ### 列出未保存的决策草稿 (`decision.list-drafts`)
 
-列出当前账号与工作空间在这台设备上保留的未保存决策草稿（含从旧版导入的草稿）。
+列出当前账号与工作空间在这台设备上保留的未保存决策草稿（含从 dev.23 或 Personal 导入的草稿）。
 
 | 属性 | 值 |
 | --- | --- |
@@ -921,3 +967,4 @@
 | --- | --- | --- | --- |
 | `decision.discussion` | 讨论决策 | `decision.object` | 为看到的结果写下自己的异议。留空撤回。 |
 | `decision.history` | 决策的历史 | `decision.history` | 按时间顺序列出这项决策的修改、投票、异议、讨论评论以及按规则产生的节点（开始投票、自动延长、投票结束、平票、结果与落实），每条带作者与 Agent 标注。 |
+| `decision.record` | 决策记录 | `decision.import-decisions`、`decision.import-decisions-solo` | 保留旧记录的来源、作者和日期，不修改原文。 保留旧记录的来源、作者和日期，不修改原文。 |
