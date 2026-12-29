@@ -2,6 +2,7 @@ import { deepStrictEqual, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { Worker } from "node:worker_threads";
 import { build } from "esbuild";
+import { isActive } from "../../../src/contracts/agent.ts";
 import type { FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Lab } from "./lab.ts";
 
@@ -30,7 +31,7 @@ test("the worker as it is built answers one question without a network, and what
     onTerminate(() => ended.push(worker.terminate()));
   };
   const lab = await new Lab({ worker: thread }).open(), request = await lab.ask();
-  for (const end = Date.now() + 20_000; ["working", "publishing"].includes(lab.row(request.ask.request)!.state) || lab.workers.activeCount; ) {
+  for (const end = Date.now() + 20_000; isActive(lab.row(request.ask.request)!.state) || lab.workers.activeCount; ) {
     if (Date.now() > end) throw new Error(`the request is still ${lab.state(request)}`);
     await new Promise(done => setTimeout(done, 5));
     await lab.pass(5);

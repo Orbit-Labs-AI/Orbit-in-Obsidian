@@ -1,3 +1,4 @@
+import { orbitFolder } from "../../../shared/orbit-root.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
@@ -205,7 +206,7 @@ export class Folder {
     } finally { await handle.close(); }
     const after = await stat(file);
     if (!after || stamp(after) !== id || BigInt(bytes.length) !== after.size) throw busy();
-    const sum = path.startsWith("Orbit/") ? createHash("sha256").update(bytes).digest("hex").slice(0, 20) : "";
+    const sum = path.startsWith(orbitFolder) ? createHash("sha256").update(bytes).digest("hex").slice(0, 20) : "";
     return { bytes, seen: { oid: blobId(this.#format, bytes), bytes: bytes.length, sum, stamp: id } };
   }
 
