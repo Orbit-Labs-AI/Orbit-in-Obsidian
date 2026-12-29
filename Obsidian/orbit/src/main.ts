@@ -12,6 +12,7 @@ import { layoutHost } from "./contracts/layout.ts";
 import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
+import { release } from "./contracts/services.ts";
 import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
@@ -417,7 +418,7 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {

@@ -2,6 +2,7 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
+import { beside, tasks } from "./task.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
@@ -12,7 +13,6 @@ import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { decisions } from "./decision.ts";
-import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -126,8 +126,10 @@ export function readThreads(look: CommentRead): (id: ThreadKey) => ReturnType<ty
 /** For one thread. In a loop it would go through all comments again each time. */
 export const readThread = (look: CommentRead, id: ThreadKey) => readThreads(look)(id);
 
-function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
-  const covered = new Set(Object.values(row.covered).flat());
+export function hiddenBy(row: Thread, live: Iterable<Comment>): boolean {
+  const lists = Object.values(row.covered);
+  if (!lists.length) return false;
+  const covered = new Set(lists.flat());
   if (!covered.size) return false;
   for (const one of live) if (one.thread === row.thread && !covered.has(one.comment)) return false;
   return true;
@@ -928,6 +930,7 @@ export const commentModule = contract({
     }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
+    give(beside, { id: "comment.task-copy", feature: "comment.task-copy", data: { readable: true } }),
     give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,

@@ -18,6 +18,7 @@ import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
+import { flowModule } from "../contracts/flow.ts";
 import { forgeModule } from "../contracts/forge.ts";
 import { gitModule } from "../contracts/git.ts";
 import { genuiModule } from "../contracts/genui.ts";
@@ -35,8 +36,8 @@ import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
-import { projectModule } from "../contracts/project.ts";
-import { reviewModule } from "../contracts/review.ts";
+import { projectModule, projects } from "../contracts/project.ts";
+import { reviewModule, reviews, reviewTexts } from "../contracts/review.ts";
 import { storeModule } from "../contracts/store.ts";
 import { syncModule } from "../contracts/sync.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
@@ -46,6 +47,8 @@ import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeProject } from "./project/rights.ts";
+import { mayChangeReview, mayChangeReviewText } from "./review/rule.ts";
 import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
@@ -73,6 +76,7 @@ export const modules: readonly Module[] = [
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
+  { of: flowModule, load: () => import("./flow/index.ts") },
   { of: forgeModule, load: () => import("./forge/index.ts") },
   { of: gitModule, load: () => import("./git/index.ts") },
   { of: genuiModule, load: () => import("./genui/index.ts") },
@@ -90,11 +94,11 @@ export const modules: readonly Module[] = [
   { of: mentionModule, load: () => import("./mention/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
-  { of: projectModule, load: () => import("./project/index.ts") },
-  { of: reviewModule, load: () => import("./review/index.ts") },
+  { of: guarded(projectModule, recordRule(projects, mayChangeProject)), load: () => import("./project/index.ts") },
+  { of: guarded(reviewModule, recordRule(reviews, mayChangeReview), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
-  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
+  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/wire.ts") },
   { of: templateModule, load: () => import("./template/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
   { of: uiModule, load: () => import("./ui/index.ts") },

@@ -97,7 +97,7 @@ test("a list of any length hands over the neighbours of its item, and that is al
 });
 
 test("a key belongs to the input method first, then to the text, then to the row that is moved with it, then to the page", () => {
-  const keys = [[{ key: "Enter", mod: true }, "step"], [{ key: "k", mod: true }, "actions"], [{ key: "ArrowDown", alt: true }, "next"], [{ key: "ArrowUp", alt: true }, "previous"], [{ key: "ArrowLeft", alt: true }, "back"], [{ key: "z", mod: true }, "undo"]] as const;
+  const keys = [[{ key: "Enter", mod: true }, "step"], [{ key: "k", mod: true }, "actions"], [{ key: "ArrowDown", alt: true }, "next"], [{ key: "ArrowUp", alt: true }, "previous"], [{ key: "ArrowLeft", alt: true }, "back"], [{ key: "ArrowRight", alt: true }, "forward"], [{ key: "z", mod: true }, "undo"]] as const;
   for (const [press, command] of keys) {
     strictEqual(commandOf(press, "page"), command);
     strictEqual(commandOf(press, "row"), command === "next" ? "down" : command === "previous" ? "up" : command);
@@ -114,7 +114,9 @@ test("a key belongs to the input method first, then to the text, then to the row
 
 test("the contract: its examples pass its own checks, and a change can't be made without saying what was seen", () => {
   ok(openItem.input.check(openItem.example.input).ok && openNew.input.check(openNew.example.input).ok);
-  deepStrictEqual(Object.values(detailModule.operations).map(one => one.does), ["reach", "write", "write", "read", "read"]);
+  const { copyLink, dropBlank, keepBlank, listChanges, openNote } = detailModule.operations;
+  deepStrictEqual([copyLink.does, dropBlank.does, keepBlank.does, listChanges.does, openItem.does, openNew.does, openNote.does], ["reach", "write", "write", "read", "read", "read", "read"]);
+  ok(listChanges.input.check(listChanges.example.input).ok && !listChanges.input.check({ ...listChanges.example.input, limit: 101 }).ok);
   // @ts-expect-error an input of another operation
   act(set, { decision: "decision:wrong" }, []);
   // @ts-expect-error the revision is missing

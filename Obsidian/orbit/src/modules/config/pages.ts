@@ -63,6 +63,14 @@ export const PAGES: readonly Page[] = [
           "zh": "窗口",
           "en": "Window"
         }
+      },
+      {
+        "id": "work",
+        "level": "advanced",
+        "name": {
+          "zh": "任务和决策",
+          "en": "Tasks and decisions"
+        }
       }
     ],
     "advanced": [
@@ -86,6 +94,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "日历标不标节假日",
         "en": "whether the calendar marks holidays"
+      },
+      {
+        "of": [
+          "detail.open-notes"
+        ],
+        "zh": "从条目打开的笔记用哪个标签页",
+        "en": "which tab a note opens in"
       }
     ]
   },
@@ -326,6 +341,15 @@ export const PAGES: readonly Page[] = [
         }
       },
       {
+        "id": "reviews",
+        "level": "advanced",
+        "module": "review",
+        "name": {
+          "zh": "审阅",
+          "en": "Reviews"
+        }
+      },
+      {
         "id": "card-look",
         "level": "advanced",
         "as": "lines",
@@ -370,6 +394,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "评论",
         "en": "comments"
+      },
+      {
+        "of": [
+          "review.free-properties"
+        ],
+        "zh": "哪些属性不影响审阅",
+        "en": "properties that can change after approval"
       },
       {
         "of": [
@@ -446,10 +477,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "calendar.reminders-in"
+          "calendar.reminder-count"
         ],
-        "zh": "我的提醒放在哪里",
-        "en": "where my reminders stand"
+        "zh": "状态栏里的提醒数量",
+        "en": "the reminder count in the status bar"
       }
     ]
   },

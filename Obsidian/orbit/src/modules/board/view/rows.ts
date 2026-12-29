@@ -1,6 +1,7 @@
 import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
 import { repeatWords } from "../../../shared/days/repeat.ts"
+import { privateBadge } from "../../../shared/private.ts"
 import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
 import type { Item } from "../tasks.ts"
@@ -60,21 +61,24 @@ export class Rows {
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
   after = ({ item }: Row) => {
-    const { repeat, due } = item.row
+    const { repeat, due } = item.row, priv = !this.board.alone && Boolean(item.row.$.private)
     const progress = item.subtasks.all ? fill(item.subtasks.all === 1 ? words.child : words.children, item.subtasks) : null
     const layout = this.board.layout.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
     const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
-    if (!repeat && !waits && !comments) return progress
-    const label: Words | null = repeat ? [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)] : null
-    return [
-      progress && sentence(progress, {}),
-      comments > 0 && h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }),
-      label && h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })),
-      waits,
-    ]
+    if (!repeat && !waits && !comments && !priv) return progress
+    const parts: Child[] = []
+    if (priv) parts.push(h(Tooltip, { key: "private", says: privateBadge }, h(Chip, { icon: "lock", label: privateBadge, words: "hidden" })))
+    if (progress) parts.push(sentence(progress, {}))
+    if (comments > 0) parts.push(h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }))
+    if (repeat) {
+      const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+      parts.push(h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })))
+    }
+    if (waits) parts.push(waits)
+    return parts.length === 1 ? parts[0] : parts
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
-  open = (row: Row) => this.board.open(row.item)
+  open = (row: Row, beside = false) => this.board.open(row.item, beside)
   actions = (row: Row) => {
     const actions = actionsOf(this.board, row)
     if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions

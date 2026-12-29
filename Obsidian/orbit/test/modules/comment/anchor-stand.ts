@@ -34,6 +34,7 @@ export const anchorStand: Module = {
     operations: {
       importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
       createAnchor: (tx, { file, read: evidence }) => ({ anchor: tx.create(passages, { file, read: evidence }) }),
+      removeAnchor: (tx, { anchor }) => { tx.delete(passages, anchor); return { anchor }; },
       getPassage: () => ({ passages: [] }),
       moveAnchor: (tx, { anchor }) => { tx.change(passages, anchor, { chosen: read("chosen anew", 90) }); },
       setSeen: () => {},

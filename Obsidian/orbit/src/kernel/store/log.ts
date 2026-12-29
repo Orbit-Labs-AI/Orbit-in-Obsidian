@@ -4,6 +4,7 @@ import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
+import { Directory } from "./directory.ts";
 
 const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]\d*)-([1-9]\d*)|joined)\.([0-9a-f]{20})\.jsonl$/;
 async function publish(disk: Host["disk"], name: string, text: string): Promise<void> {
@@ -31,7 +32,7 @@ const LIMIT = 5_000_000;
 const bytes = (text: string): number => new TextEncoder().encode(text).byteLength;
 const size = (length: number): number => length < 8192 ? 0 : length < 65536 ? 1 : length < FULL ? 2 : 3;
 
-interface File { readonly holds: Seen; readonly length: number; readonly joined?: number }
+interface File { readonly directory?: Directory; readonly holds: Seen; readonly length: number; readonly joined?: number }
 type Pending = Omit<Act, "act" | "after">;
 const PURPOSE = "orbit/log/1\n";
 interface Content { readonly acts: Act[]; readonly warning: string; readonly text: string }
@@ -184,7 +185,7 @@ export class Log {
         this.origins.add(writer.name, from, to);
         this.captured.add(sum);
         if (disk === local) this.#local.add(name);
-        this.files.set(name, { holds, length });
+        this.files.set(name, { holds, length, directory: Directory.of(batch) });
         this.changed.add(name);
         writer.stored = to;
         writer.mine = batch.at(-1)!.act;
@@ -253,8 +254,9 @@ export class Log {
     const holds = new Seen();
     for (const act of content.acts) holds.add(...splitId(act.act));
     const previous = this.files.get(name), length = bytes(content.text);
-    if (!previous || previous.length !== length || holds.toString() !== previous.holds.toString()) this.changed.add(name);
-    this.files.set(name, { holds, length, ...(name.includes("/joined.") && { joined: previous?.joined ?? this.#host.clock.now() }) });
+    if (previous?.directory && previous.length === length && holds.toString() === previous.holds.toString() && !content.warning) return;
+    this.changed.add(name);
+    this.files.set(name, { holds, length, directory: Directory.of(content.acts), ...(name.includes("/joined.") && { joined: previous?.joined ?? this.#host.clock.now() }) });
   }
 
   async #list(skipped?: (path: string) => void): Promise<string[]> {
@@ -291,7 +293,7 @@ export class Log {
     for (const name of names) {
       if (name === this.#writer(name).staging || !/\.jsonl$/i.test(name)) continue;
       if (!name.startsWith(this.#writer(name).folder + "/") || name.split("/").some(part => !part || part === "." || part === ".." || /[\\\0]/.test(part))) { this.unread.set(name, "unrecognised log name"); continue; }
-      if (changed || audit || !this.files.has(name) || this.unread.has(name)) fresh.push(name);
+      if (changed || audit || !this.files.get(name)?.directory || this.unread.has(name)) fresh.push(name);
     }
     for (let i = 0; i < fresh.length; i += MANY) {
       const some = fresh.slice(i, i + MANY);
@@ -319,6 +321,17 @@ export class Log {
         zh: "Orbit 无法确认 Orbit/private/ 中的部分内容归你所有，已将其隐藏。文件未作更改。",
       });
     }
+  }
+
+  async reindex(name: string): Promise<Directory | undefined> {
+    const file = this.files.get(name);
+    if (!file) return;
+    const content = await this.#read(name);
+    if (typeof content === "string" || this.files.get(name) !== file) return;
+    const directory = Directory.of(content.acts);
+    this.files.set(name, { ...file, directory });
+    this.changed.add(name);
+    return directory;
   }
 
   async *all(failed?: () => void): AsyncIterable<readonly Act[]> {

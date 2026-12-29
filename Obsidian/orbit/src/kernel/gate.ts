@@ -1,5 +1,5 @@
 import { namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
-import { options, pages, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
+import { options, pages, type Collection, type Contract, type Event, type Gesture, type Operation, type Writes } from "./declare.ts";
 import type { AgentEntry, Context, Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
@@ -8,6 +8,8 @@ import type { Store } from "./store/store.ts";
 import { agree, deviceSettings, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, UNDO_CHUNK, updateSettings, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
 import { personal, separate } from "./store/private.ts";
+import { matches } from "./follow.ts";
+import { position } from "./store/directory.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
 
@@ -197,6 +199,7 @@ export class Gate {
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #owners = new Map<string, Home>();
   readonly #guards: Home[] = [];
+  readonly #events = new Map<string, { event: Event<any>; home: Home }[]>();
   readonly #sharedGuards = new Map<string, Home>();
   readonly #running = new Map<string, { readonly operation: Operation; readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
@@ -302,6 +305,11 @@ export class Gate {
         if (this.#aliases.has(id) && this.#aliases.get(id) !== operation) throw new Error(`two operations replace ${id}`);
         this.#aliases.set(id, operation);
       }
+    }
+    for (const event of contract.events ?? []) {
+      const events = this.#events.get(event.of.id) ?? [];
+      events.push({ event, home });
+      this.#events.set(event.of.id, events);
     }
     if (contract.guards === true) this.#guards.push(home);
     if (contract.guards === "shared") for (const of of contract.collections ?? []) this.#sharedGuards.set(of.id, home);
@@ -477,9 +485,56 @@ export class Gate {
       if (observe?.(of.id, id) === false) return false;
       return source === "internal" ? this.#visible(by, of, id) : this.sees(by, of, id);
     };
+    const readPrivate = () => !signal.aborted && by.person === this.#store.person && (observe ? observe(privateContent) !== false : !by.agent);
+    const sees = (name: string, id: string, personal: boolean) => {
+      if (!personal && this.#store.privateRecord(id)) return false;
+      const of = this.#find(name);
+      return !!of && allowed(of, id) && (source !== "internal" || this.sees(by, of, id));
+    };
     return {
       by,
-      readPrivate: () => !signal.aborted && by.person === this.#store.person && (observe ? observe(privateContent) !== false : !by.agent),
+      readPrivate,
+      past: async ask => {
+        observe?.("*");
+        const personal = !by.agent && readPrivate();
+        const opened = new Set<string>(), records = ask.records && new Set(ask.records);
+        const wanted = (id: string) => !records || records.has(id);
+        const page = await this.#store.past(ask, personal, async targets => {
+          const cold = [];
+          for (const [name] of targets) if (!opened.has(name)) {
+            cold.push({ in: name });
+            opened.add(name);
+          }
+          if (cold.length) await this.#openRules(cold);
+          return targets.some(([name, id]) => wanted(id) && sees(name, id, personal));
+        });
+        await this.#openRules(page.acts.flatMap(one => one.act.do));
+        const acts = page.acts.flatMap(({ act, fresh }) => {
+          if (!personal && this.#store.privateEvent(act)) return [];
+          const changes = act.do.filter(change => sees(change.in, change.id, personal));
+          if (!changes.some(change => wanted(change.id))) return [];
+          const { v, n, at, by, device, via, op } = act;
+          const shown = changes.length === act.do.length && !act.undoes ? act
+            : { v, act: act.act, n, at, by, device, via, op, do: changes, ...act.undoes && { undoes: act.undoes } };
+          return [{
+            act: shown, fresh, happened: changes.flatMap(change => (this.#events.get(change.in) ?? [])
+              .filter(({ home, event }) => home.on && matches(event, change)).map(({ event }) => ({ event, change }))),
+          }];
+        });
+        return { acts, arrived: page.arrived, since: page.since, next: page.more && acts.length ? position(acts.at(-1)!.act) : null };
+      },
+      said: async (of, id, field) => {
+        const personal = !by.agent && readPrivate();
+        if (!personal && this.#store.privateRecord(id) || !allowed(of, id)) return null;
+        const found = await this.#store.said(of, id, field);
+        if (!found) return null;
+        const chain = [...found.chain.values()];
+        await this.#openRules(chain.flatMap(one => one.do));
+        if (chain.some(one => !personal && this.#store.privateEvent(one) || !one.do.every(c => sees(c.in, c.id, personal)))) return null;
+        if (this.#store.table(of).standing(id, field)?.stamp.act !== found.stamp.act) return null;
+        const { act, words } = found;
+        return { act: act.act, did: act.op, by: act.by, at: act.at, device: act.device, words };
+      },
       travel: act => {
         if (this.#store.privateAct(act) && (by.person !== this.#store.person || observe?.("ops", act) === false)) return archive.travel("");
         return archive.travel(act);
@@ -673,10 +728,11 @@ export class Gate {
       };
       if (change.made) allowed(direct.some(([, rule]) => rule.create), "create");
       const requireOne = (options: typeof rules) => {
-        const all = options.map(([op]) => op);
-        const available = all.length > 1 ? all.filter(op => this.#available(caller, op).yes) : all;
-        const choices = available.length ? available : all;
-        const best = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0];
+        const choices = options.map(([op]) => op);
+        const open = choices.length < 2 ? choices : choices.filter(op => this.#available(op === outer ? caller : stepCaller(caller), op).yes);
+        const eligible = open.length ? open : choices;
+        const first = eligible.find(op => op.agent === "may") ?? eligible.find(op => op.agent === "asks") ?? eligible[0];
+        const best = eligible.find(op => op.agent === first?.agent && invoked.has(op)) ?? first;
         if (best && (!invoked.has(best) || invoked.has(undo))) need(best);
       };
       for (const [path, value] of Object.entries(change.set)) {
@@ -1060,7 +1116,8 @@ export class Gate {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
       }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
-      () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined, via);
+      () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined,
+      via, (operation, input) => allow(this.may(caller, operation, input)));
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };

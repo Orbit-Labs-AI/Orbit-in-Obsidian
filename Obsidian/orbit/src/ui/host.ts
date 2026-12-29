@@ -72,6 +72,8 @@ export interface Picked {
   /** More than one with several cursors. Empty: words are selected, but nobody can say for certain where they stand in the note. */
   readonly spans: readonly { readonly from: number; readonly to: number }[];
 }
+/** A place in a note, by as much as is known of it. Offsets count as in `Picked`, lines from 0; a block goes by its ID without ^. By its words it is found where they have moved to. */
+export interface NotePlace { readonly span?: { readonly from: number; readonly to: number }; readonly line?: number; readonly block?: string; readonly words?: string }
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
@@ -82,8 +84,11 @@ export interface Notes {
   caret?(path: string): number | null;
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
-  /** Opens the note, or brings it forward, and shows this place selected. */
-  show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean): Promise<void>;
+  /**
+   * Opens the note in the tab that the person has chosen for this, or in a new one, unfolds what hides the place and marks it. `gone`: the note is open, but the place isn't there any more; `none`: there is no such note.
+   * `current` says whether a span still belongs to the text as it stands.
+   */
+  show(path: string, place?: NotePlace, how?: { readonly fresh?: boolean; readonly current?: (text: string) => boolean }): Promise<"shown" | "gone" | "none">;
 }
 
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
@@ -120,6 +125,7 @@ export interface Screens {
   /** The note that the person came from; null where none is open. It stays while he is in a dialog, the sidebar or another window. */
   readonly note: Live<OpenNote | null>;
   readonly notes: Notes;
+  openFolder?(path: string): Promise<boolean>;
   /** Lets a module that could not start try it again, together with what it stands on: the act behind "Try again" beside such a failure. */
   again(module: string): void;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */

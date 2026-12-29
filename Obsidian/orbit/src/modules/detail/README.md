@@ -11,10 +11,20 @@ Opens any item in one dialog, the same from everywhere. A new item is the same p
 - Two versions of a field, written on devices that did not know of each other, stand on the page with who and when. The choice goes through `ops.resolve-conflict`, with the revision that was shown. For a structured field, `ItemCode.version` can give the words for each version. A value that cannot be displayed cannot be chosen.
 - A slip that stays open keeps the value and version with which it opened. A change in between is said, and the choice is asked for anew.
 - What an item is about stands open in the middle (`place: "centre"`); every other part, and every fact without a clause of its own (`says`), is a word of the one folded line, which says what is inside and keeps for the person what he has opened.
-- A step happens at once, with everything in `along`; `cameOf` says in one line what came of it, what went along and what stayed, and Undo takes all of it back. Only words that are the act itself (`words.needed`, such as what is missing when work goes back) are asked for; others can be given from All actions. One that `destroys` stands last among all actions.
+- What can be added to the centre (a part there with `add`) is the one filled act while no step is `next`. It is typed in place, one after the other, until Escape.
+- A part says in its own words what it holds (`says`): folded, that is its word in the line; in the centre, one more clause of the sentence. With its rows it can name the way to all of them (`whole`), which leaves the dialog for the place where they are at home.
+- A line can open the field that puts it right (`mends`). A field marked `chosen` takes only what its list offers; a choice that has no key yet gets one through `make`.
+- `creates.anyway` names the refusal that a person may overrule on an empty page, and what goes along then.
+- A step happens at once, with everything in `along`; `cameOf` says in one line what came of it, what went along and what stayed, and Undo takes all of it back. Only words that are the act itself (`words.needed`, such as what is missing when work goes back) are asked for; others can be given from All actions. One that `destroys` stands last among all actions, and each part can say in the same line what stays of it (`stays`).
 - Over words that the device can't keep, the dialog asks before it closes.
 - `detail.copy-link` (offered as **Copy link** on items, task rows and item comments whenever the clipboard service is present) returns `{ link }` with an `obsidian://orbit?open=item&…` address through `ui-links` (`link.ts`), optionally pointing to a part or comment (`at`). Only person calls write to the clipboard and show a toast; agents receive the link without touching the local clipboard. Opening a missing, deleted or forbidden item or comment shows one neutral sentence that reveals nothing.
 - `detail.showing` tells the list behind which item is shown, and with `open: false` which row gets the focus back.
+
+## Reading changes
+
+Open History to see the latest edits first. Scrolling brings in earlier entries. Take this value sends the field’s normal change with the revision on the page. It does not undo the rest of the edit. An import is marked as such; a missing author or date stays unknown.
+
+`detail.list-changes` takes an `item` and an optional `limit` of 1 to 100. Pass `more` back as `after`, or supply `act` to open just that entry. A field with `known: false` has no verifiable previous value. A partial page says so. If a batch also changed something the reader cannot see, only the permitted changes appear, without the batch’s report or output.
 
 ## How a module adds a kind of item
 
@@ -24,7 +34,7 @@ Opens any item in one dialog, the same from everywhere. A new item is the same p
 4. Make every change with `act(operation, input, expect)`. `expect` holds the revisions of what the page showed. Rights and states stay with the owner of the record.
 5. Set and clear every field in a test, and read the record afterwards.
 
-A module can also add a part to the items of others through `detail.parts`.
+A module can also add a part to the items of others through `detail.parts`. The page of a project gets its tasks and its decisions in this way: [`task/of-project.ts`](../task/of-project.ts), [`decision/of-project.ts`](../decision/of-project.ts).
 
 ## Tests
 

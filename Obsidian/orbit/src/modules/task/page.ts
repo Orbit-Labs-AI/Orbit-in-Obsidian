@@ -7,7 +7,7 @@ import { archiveFolder, inArchive } from "../../contracts/lifecycle.ts";
 import { projects } from "../../contracts/project.ts";
 import { clipboard } from "../../contracts/services.ts";
 import {
-  archiveTask, assignTask, cancelTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Face } from "../../contracts/ui.ts";
@@ -22,6 +22,7 @@ import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
+import { report } from "./read.ts";
 import { goingWith, inTaskOrder, type Work } from "./work.ts";
 
 type Index = TaskIndex<Task, Task>;
@@ -29,7 +30,7 @@ type Held = ReturnType<typeof rights>;
 type Doing = keyof typeof steps;
 
 const seen = ({ key, title, $ }: Task): Seen<TaskKey> => ({ key, title, revision: $.revision });
-const inOrder = inTaskOrder;
+export const inOrder = inTaskOrder;
 const ends = <T extends string>(...keys: readonly (T | undefined | null)[]) => keys.filter(key => key !== undefined && key !== null);
 const damaged = (row: Task) => row.$.open.some(one => one.is === "unreadable");
 
@@ -102,9 +103,9 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), expect = [revision];
   const status = (next: "todo" | "backlog" | "in-progress") => (): ReturnType<typeof act> => act(updateTask, { ...only, status: next }, expect);
   const finishing = (): Partial<Step> & Pick<Step, "act"> => {
-    const left = new Set(index.omitted([key]));
+    const left = new Set(index.omitted([key])), mine = Boolean(row.$.private);
     return {
-      ...goingAlong(under(index, key, one => left.has(one.key))),
+      ...goingAlong(under(index, key, one => left.has(one.key) && Boolean(one.$.private) === mine)),
       act: ({ along }) => act(finishTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     };
   };
@@ -155,7 +156,7 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
   });
   if (may("archive")) {
     all.push({
-      id: "archive", name: says.archive, after: { zh: "已归档", en: "Archived" }, icon: "archive", item, rare: true, ...goingAlong(under(index, key, one => !one.archived)),
+      id: "archive", name: says.archive, after: { zh: "已归档", en: "Archived" }, icon: "archive", item, rare: true, ...goingAlong(under(index, key, one => !one.archived && Boolean(one.$.private) === Boolean(row.$.private))),
       act: ({ along }) => act(archiveTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     });
   }
@@ -215,7 +216,7 @@ function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, ov
   return lines;
 }
 
-class Source {
+export class Source {
   readonly stay: Stay;
   readonly work: Work;
   readonly #shows = new Set<() => void>();
@@ -311,13 +312,30 @@ class Source {
     const overdue = !closed(row) && !!row.due && row.due < work.today, again = accepted(row, index.openBelow(key)) === "again", waits = index.waiting(key).length > 0;
     const { title, status, due, priority, tags, start, estimate, prerequisites, related, editing } = row;
     const closedAt = closed(row) ? writtenAt(stay.wrote(tasks, key, "status")) : null, closedDay = closedAt ? localDay(closedAt) as Day : null;
+    const copyProject = row.project && stay.get(projects, row.project);
     const shown = {
+      ...(row.$.private && { private: true as const }),
+      ...(!solo && !row.$.private && index.rows.has(key) && stay.may(createTask).yes && {
+        privateCopy: {
+          act: () => act(createTask, {
+            title: row.title, private: true,
+            ...(text?.text && { description: text.text }),
+            status: row.status === "backlog" || row.status === "in-progress" ? row.status : "todo",
+            priority: row.priority, ...(row.tags.length && { tags: [...row.tags] }),
+            ...(copyProject && !copyProject.archived && { project: copyProject.key }),
+            ...(row.start !== null && { start: row.start }), due: row.due,
+            ...(row.estimate !== null && { estimate: row.estimate }),
+            ...(row.repeat && { repeat: { rule: row.repeat.rule, from: row.repeat.from } }),
+          }, []),
+          made: (out: unknown) => (out as { readonly tasks: readonly TaskKey[] }).tasks[0]!,
+        },
+      }),
       item: seen(row), texts: text ? { description: text } : {},
       values: {
         title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
         prerequisites, related, askedBy: held.held.askedBy, acceptor: acceptorOf(held.held), editing, editors: held.held.editors, description: (row.description as LongText).length > 0,
       },
-      path: [...projectName ? [{ title: projectName }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],
+      path: [...project && projectName ? [{ title: projectName, item: project }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],
       state: { words: statuses[status], mark: overdue ? "overdue" as Mark : waits && !closed(row) && status !== "in-review" ? "waiting" as Mark : status },
     };
     if (!index.rows.has(key)) {
@@ -346,7 +364,7 @@ class Source {
       }
     }
     const tools: ItemTool[] = [];
-    if (row.home && work.context.has(clipboard)) {
+    if (row.home && !row.$.private && work.context.has(clipboard)) {
       const info = this.fileInfo(row.home.file);
       if (info.state === "here" && info.path) {
         const at = row.home.at, path = info.path;
@@ -399,13 +417,14 @@ class Source {
   }
 }
 
-export function page(work: Work): ItemCode {
+/** One reading of the tasks for each window, however many pages and parts look at it. */
+export function sourcesOf(work: Work) {
   let identityNow: IdentityReads | undefined;
   let registerNow: FileRegister | undefined;
   const sources = new WeakMap<Stay, Source>();
   watchPoint(work.context, identityReads, identity => { identityNow = identity; });
   watchPoint(work.context, fileRegister, reg => { registerNow = reg; });
-  const of = (stay: Stay) => {
+  const of = (stay: Stay): Source => {
     let source = sources.get(stay);
     if (!source) {
       const made = source = new Source(work, stay);
@@ -419,6 +438,10 @@ export function page(work: Work): ItemCode {
     }
     return source;
   };
+  return { of, identity: () => identityNow };
+}
+
+export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>): ItemCode {
   const rows = (draw: (row: Task, source: Source, readOnly: boolean) => readonly Row[]) => ({
     rows: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => {
       const source = of(stay);
@@ -471,7 +494,7 @@ export function page(work: Work): ItemCode {
       me: stay.me,
       workspace: stay.workspace.kind,
       device: work.context.device,
-      identity: identityNow,
+      identity: identity(),
       nameOf: id => stay.nameOf(id),
     }));
     return stay.say({ zh, en });
@@ -493,6 +516,7 @@ export function page(work: Work): ItemCode {
 
   return {
     now(item, stay) { const source = of(stay); return source.once(() => source.now(item as TaskKey, undefined)); },
+    report: (item, stay) => report(work, item, stay),
     watch(item, stay, show) {
       const key = item as TaskKey, source = of(stay);
       let text: { readonly text: string; readonly revision: Task["$"]["revision"] } | undefined, last = "", asked = "", over = false;
@@ -519,7 +543,7 @@ export function page(work: Work): ItemCode {
         source.row(child.key, !readOnly && !damaged(child) && source.held(child).may("move") ? { remove: { name: says.out, act: act(moveTask, { tasks: [child.key], parent: null }, [child.$.revision]) } } : {}, row.key, readOnly))),
       prerequisites: rows((row, source, readOnly) => row.prerequisites.map(key => source.other(key, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { prerequisites: { remove: [key] } } }, []) } } : {}, readOnly))),
       dependents: rows((row, source, readOnly) => (source.index.dependents.get(row.key) ?? []).map(key => source.row(key, {}, undefined, readOnly))),
-      related: rows((row, source, readOnly) => ends(...source.index.related.get(row.key) ?? []).map(key => source.other(key as Related, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key as Related] } } }, []) } } : {}, readOnly))),
+      related: rows((row, source, readOnly) => source.work.sources.related(row.key, source.stay, source.index.related.get(row.key)).map(key => source.other(key, !readOnly && row.related.includes(key) && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key] } } }, []) } } : {}, readOnly))),
       files: {
         ...rows((row, source, readOnly) => row.files.map(key => source.fileRow(key, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { files: { remove: [key] } } }, [row.$.revision]) } } : {}))),
         notes(item, stay) {
@@ -533,19 +557,23 @@ export function page(work: Work): ItemCode {
         },
       },
     },
-    choices(name, item, stay) {
+    hasPrivate: stay => [...stay.all(tasks)].some(row => row.$.private) || [...work.context.deletedOf(tasks)].some(row => row.$.private && Boolean(work.deleted(stay, row.key))),
+    isPrivate: (item, stay) => stay.get(tasks, item as TaskKey)?.$.private === true,
+    choices(name, item, stay, values) {
       const source = of(stay);
       return source.once(() => {
         const row = item ? source.index.rows.get(item as TaskKey) : undefined, solo = work.context.workspace.kind === "solo";
+        const parentPrivate = typeof values?.["parent"] === "string" && stay.get(tasks, values["parent"] as TaskKey)?.$.private === true;
+        const isPrivate = row ? Boolean(row.$.private) : values?.["private"] === true || parentPrivate;
         const allTasks = [...source.index.rows.values()].filter(one => !one.archived);
         const relations = source.index.graph.relations;
         const faceOf = (one: Assignee): Face => one.to === "agent"
           ? { kind: "agent", ...(one.person !== stay.me && { of: sayAuthor({ person: one.person }, stay) }) }
           : { kind: one.person === stay.me ? "me" : "person" };
-        if (name === "project") return [...stay.all(projects)].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
+        if (name === "project") return [...stay.all(projects, isPrivate ? undefined : "shared")].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
         if (name === "parent") {
           const myDepth = item ? subtreeDepth(source.index, item as TaskKey) : 0;
-          return orderedChoices(allTasks.map(one => {
+          return orderedChoices(allTasks.filter(one => isPrivate || !one.$.private).map(one => {
             let refused: Name | undefined;
             if (one.key === item) refused = says.refuseSelf;
             else if (closed(one)) refused = says.refuseClosed;
@@ -561,7 +589,7 @@ export function page(work: Work): ItemCode {
         }
         if (name === "subtasks") {
           const parentDepth = item ? source.index.parents(item as TaskKey).length : 0;
-          return orderedChoices(allTasks.filter(one => one.parent !== item).map(one => {
+          return orderedChoices(allTasks.filter(one => one.parent !== item && (!isPrivate || Boolean(one.$.private))).map(one => {
             let refused: Name | undefined;
             if (one.key === item) refused = says.refuseSelf;
             else if (conflicted(one) || (row && conflicted(row))) refused = says.refuseConflicted;
@@ -575,7 +603,7 @@ export function page(work: Work): ItemCode {
           }));
         }
         if (name === "prerequisites") {
-          return orderedChoices(allTasks.filter(one => !row?.prerequisites.includes(one.key)).map(one => {
+          return orderedChoices(allTasks.filter(one => !row?.prerequisites.includes(one.key) && (isPrivate || !one.$.private)).map(one => {
             let refused: Name | undefined;
             if (one.key === item) refused = says.refuseSelf;
             else if (closed(one)) refused = says.refuseClosed;
@@ -588,7 +616,7 @@ export function page(work: Work): ItemCode {
           }));
         }
         if (name === "related") {
-          return orderedChoices(allTasks.filter(one => one.key !== item && !source.index.related.get(item as TaskKey)?.has(one.key)).map(one => {
+          return orderedChoices(allTasks.filter(one => one.key !== item && !source.index.related.get(item as TaskKey)?.has(one.key) && (isPrivate || !one.$.private)).map(one => {
             const refused = conflicted(one) || (row && conflicted(row)) ? says.refuseConflicted : undefined;
             return taskChoice(source, one, refused);
           }));

@@ -283,7 +283,7 @@ async function createHarness(options: HarnessOptions = {}) {
     notes: {
       picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
       text: async () => NOTE_BODY,
-      show: async () => {},
+      show: async () => "shown" as const,
     },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined,
@@ -304,6 +304,7 @@ async function createHarness(options: HarnessOptions = {}) {
   };
   const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], ...connected, ...options.withAnchors ? [anchorStand] : []];
   if (options.withTasks) modules.push(...registeredModules.filter(({ of }) => ["task", "project", "detail"].includes(of.id)));
+  if (options.withTasks && !options.withAnchors) modules.push(anchorStand);
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false
       ? []

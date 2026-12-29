@@ -8,6 +8,7 @@ import { decisionDraftOps, draftAlarms } from "./drafts.ts";
 import { finishedVotes } from "./happened.ts";
 import { readHistory } from "./history.ts";
 import { listView } from "./list.ts";
+import { ofProject } from "./of-project.ts";
 import { page } from "./page.ts";
 import { ProposalReads } from "./proposal.ts";
 import { reads, source } from "./read.ts";
@@ -16,8 +17,12 @@ import { alarms } from "./poll.ts";
 import { progressDecisions, waitingDecisions } from "./waiting.ts";
 import { writes } from "./write.ts";
 
+import { DecisionNotes } from "./places.ts";
+import { noteActions } from "./notes.ts";
+import { slash } from "./quick.ts";
+
 export default implement(decisionModule, context => {
-  const receipts = new ProposalReads();
+  const receipts = new ProposalReads(), notes = new DecisionNotes(context);
   const pollAlarms = alarms(context);
   const watchDrafts = draftAlarms(context);
   return {
@@ -26,7 +31,8 @@ export default implement(decisionModule, context => {
       watchDrafts();
     },
     operations: {
-      ...writes(context, receipts), ...reads(context, receipts), ...readHistory(context), ...decisionDraftOps(context),
+      ...writes(context, receipts), ...reads(context, receipts, notes),
+      ...noteActions(context, notes), ...readHistory(context), ...decisionDraftOps(context),
       async openDecisions(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(decisionList);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -37,8 +43,9 @@ export default implement(decisionModule, context => {
     gives: {
       "decision.block": decisionKindCode,
       "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.happened": finishedVotes(context),
-      "decision.item": page(context, receipts), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
-      "decision.progress": progressDecisions(context), "decision.reference": decisionReferences(context), "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
+      "decision.item": page(context, receipts, notes), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
+      "decision.notes": door => notes.attach(door), "decision.of-project": ofProject(context),
+      "decision.progress": progressDecisions(context, notes), "decision.reference": decisionReferences(context), "decision.slash": slash(context, notes), "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
     },
   };
 });

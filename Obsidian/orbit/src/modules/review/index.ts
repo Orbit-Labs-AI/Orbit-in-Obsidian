@@ -5,6 +5,8 @@ import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
+import type { Roster } from "./team.ts";
+import { recordShown } from "./seen.ts";
 import { asking } from "./ask.ts";
 import { deciding } from "./decide.ts";
 import { listing } from "./list.ts";
@@ -17,13 +19,13 @@ import { reviewReferences } from "./reference.ts";
 import { Reviews } from "./read.ts";
 import { waitingReviews } from "./waiting.ts";
 
-export default implement(reviewModule, context => {
+export const reviewFor = (members: Roster) => implement(reviewModule, context => {
   const register = watchPoint(context, fileRegister);
   const getRegister = async (): Promise<FileRegister | undefined> => {
     await register.ready;
     return register.now;
   };
-  const reads = new Reviews(context, getRegister), names = new Names(context);
+  const reads = new Reviews(context, getRegister, members), names = new Names(context);
 
   if (context.has(screens)) {
     const ui = context.use(screens);
@@ -32,7 +34,7 @@ export default implement(reviewModule, context => {
   }
 
   return {
-    operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads), ...handingIn(context, reads), ...listingSteps(context, reads) },
+    operations: { keepSeen: recordShown(context), ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads), ...handingIn(context, reads), ...listingSteps(context, reads) },
     gives: {
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),
@@ -42,3 +44,5 @@ export default implement(reviewModule, context => {
     },
   };
 });
+
+export default reviewFor(() => []);

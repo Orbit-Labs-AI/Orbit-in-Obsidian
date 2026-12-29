@@ -5,6 +5,7 @@ import { docmodelModule, getOutline } from "../../../src/contracts/docmodel.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
   createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, listTemplates, openTemplates,
@@ -38,7 +39,7 @@ class TemplateDevice extends Device {
       { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
       { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
       { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-      { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+      { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
       { of: templateModule, load: () => import("../../../src/modules/template/index.ts") },
     ], "ada");
     this.ws = workspace;

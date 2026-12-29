@@ -1,6 +1,6 @@
 import { watchPoint } from "../../../shared/points.ts"
 import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
-import { act, amongOf, cameOf, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
+import { act, amongOf, cameOf, copyLinkMenu, items as itemPages, openItem, openNew, parts as detailParts, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
@@ -389,7 +389,7 @@ export class Board {
   }
   mayField(item: Item, field: EditField): boolean {
     const now = this.now(item)
-    if (now?.fate !== "here" || now.mayNot.includes(field)) return false
+    if (now?.fate !== "here" || now.mayNot === "every" || now.mayNot.includes(field)) return false
     const write = taskItem.fields[field]!.write as (seen: { readonly key: TaskKey; readonly title: string; readonly revision: Revision }, change: unknown) => Act
     const value = field === "assignees" || field === "tags" ? {} : field === "project" ? item.project : field === "acceptor" ? item.acceptor : field === "parent" ? item.parent : item.row[field]
     const call = write({ key: item.key, title: item.title, revision: item.row.$.revision }, value)
@@ -401,9 +401,10 @@ export class Board {
     return { at: el.querySelector(`[data-id="${ground.win.peek().CSS.escape(key)}"]`) ?? el, ground, life, event }
   }
 
-  open(item: Pick<Item, "key">, at?: string) {
+  open(item: Pick<Item, "key">, besideOrAt?: boolean | string) {
     const keys = this.trash.peek() ? this.inTrash.peek()?.tasks.map(one => one.key) ?? [] : this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
-    return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key), ...(at && { at }) })
+    const beside = besideOrAt === true, at = typeof besideOrAt === "string" ? besideOrAt : undefined
+    return this.stay.call(openItem, { item: item.key, ...(beside && { beside }), among: amongOf(keys, item.key), ...(at && { at }) })
   }
   /** Why the board cannot write right now, or null when writes are allowed. */
   readOnlyReason(): Words | null {
@@ -420,7 +421,7 @@ export class Board {
   }
   /** What they offer for a task and for any item, under the signs of a row as in the dialog. */
   offeredFor(item: Item): readonly ToolbarAction[] {
-    return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
+    return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key }).filter(line => !(item.row.$.private && line.id === copyLinkMenu.id))].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
   }
   copyLink(input: { readonly start?: string; readonly view?: BoardView }, event?: Event) {
     return this.#call({ by: copyViewLink, input }, event)

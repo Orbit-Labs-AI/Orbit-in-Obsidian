@@ -1,8 +1,8 @@
 import {
-  evaluateReview, giveBackReview, keepSeen, reviewModule, reviewSeen, updateReview, withdrawReview, type Enough, type ReviewCheckOutput, type ReviewDecision, type ReviewRequest,
+  evaluateReview, reviewModule, type Enough, type ReviewCheckOutput, type ReviewDecision, type ReviewRequest,
 } from "../../../src/contracts/review.ts";
 import type { FileKey } from "../../../src/contracts/document.ts";
-import { Refusal, type Context, type Day, type Eye, type Handlers, type Module, type Speaker, type Tx } from "../../../src/kernel/index.ts";
+import { type Context, type Day, type Eye, type Handlers, type Module, type Speaker } from "../../../src/kernel/index.ts";
 import review from "../../../src/modules/review/index.ts";
 import { summaryOf, standingOf } from "../../../src/modules/review/read.ts";
 import { mayDo } from "../../../src/modules/review/rights.ts";
@@ -43,11 +43,10 @@ function answer(name: string, me: string, now: Omit<ReviewCheckOutput, "exists" 
 /** A key by the place in the list: a vault without members registers no file. */
 const keyOf = (name: string) => `review:case${Object.keys(cases).indexOf(name)}` as const, nameOf = (review: string) => Object.keys(cases).find(name => keyOf(name) === review);
 
-const notYet = () => { throw new Refusal("not-yet", { zh: "这一步还没有接上。", en: "This step isn’t connected yet." }); };
 const { when: _alone, ...rest } = reviewModule;
 /** Orbit as a team will have it when the protected pieces of the review are in: the line and the dialog are the real ones, how a review stands is given. */
 export const modules: readonly Module[] = [{
-  of: { ...rest, collections: [...rest.collections, reviewSeen], operations: { ...rest.operations, giveBackReview, updateReview, withdrawReview, keepSeen } },
+  of: rest,
   load: async () => ({
     default: async (context: Context, caller: Speaker): Promise<Handlers> => {
       const real = await review(Object.create(context, { nameOf: { value: (id: string) => id.startsWith("id-") ? id.slice(3) : context.nameOf(id) } }) as Context, caller);
@@ -59,8 +58,6 @@ export const modules: readonly Module[] = [{
             const name = input.review ? nameOf(input.review) : Object.keys(cases).find(one => input.path === `Team/${one}.md`), out = await (real.operations!["checkReview"] as unknown as (input: object, eye: Eye) => Promise<ReviewCheckOutput>)(name ? { path: `Team/${name}.md` } : input, eye);
             return name ? answer(name, eye.by.person, { ...out, file: `file:${keyOf(name).slice(7)}` as FileKey, title: name, fileState: "here" }) : out;
           },
-          keepSeen: { do: (tx: Tx, { file, version }: { readonly file: FileKey; readonly version: string }) => { if (tx.get(reviewSeen, file)) tx.change(reviewSeen, file, { version }); else tx.create(reviewSeen, { version }, { key: file }); } },
-          giveBackReview: { do: notYet }, updateReview: { do: notYet }, withdrawReview: { do: notYet },
         },
       } as unknown as Handlers;
     },

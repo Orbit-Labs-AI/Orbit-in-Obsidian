@@ -54,6 +54,14 @@
     white-space: nowrap;
   }
 
+  /* A title that can be written in is a field of Obsidian, which takes its size from these. */
+  .orbit-page-title:has(.orbit-text) {
+    --font-ui-medium: var(--orbit-title);
+    --line-height-normal: 1.3;
+    overflow: visible;
+    white-space: normal;
+  }
+
   .orbit-page-title:has(> button) {
     overflow: visible;
   }

@@ -56,7 +56,7 @@ export class Runs {
 
   #runOf({ ask, until }: NewRequest, planned: number): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, planned, this.session]))}`; }
 
-  take(tx: Tx, request: NewRequest, terms: Terms, permit?: Permit): RunKey {
+  take(tx: Tx, request: NewRequest, terms: Terms, permit?: Permit, agreed = false): RunKey {
     const planned = Date.parse(tx.now), run = this.#runOf(request, planned);
     if (!permit) {
       const shown = tx.shown;
@@ -65,10 +65,12 @@ export class Runs {
         this.#previews.set(shown.id, { run, terms });
         return run;
       }
-      const preview = shown && this.#previews.get(shown.id);
-      if (!shown || !preview || preview.run !== run || !same(preview.terms, terms)) throw new Refusal("plan-changed", stops.changed);
-      terms = preview.terms;
-      tx.onSaved(() => { this.#previews.delete(shown.id); });
+      if (!agreed) {
+        const preview = shown && this.#previews.get(shown.id);
+        if (!shown || !preview || preview.run !== run || !same(preview.terms, terms)) throw new Refusal("plan-changed", stops.changed);
+        terms = preview.terms;
+        tx.onSaved(() => { this.#previews.delete(shown.id); });
+      }
     }
     tx.onSaved(() => {
       if (!this.#context.signal.aborted) this.#asked.set(run, { ask: request.ask, planned, terms, permit });

@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { blanks, copyLink, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
 import { deleteDraft, DRAFTS_KEPT, drafts, editorModule, setDraft } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
-import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
+import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Refusal, resolveConflict, updateSettings, type Gesture, type Key, type Module, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
@@ -21,7 +22,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { Device as TeamDevice } from "../task/fixture.ts";
 
 const modules: readonly Module[] = [
-  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") }, { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
 ];
 type Told = Parameters<DeskPorts["tell"]>[0];
 async function begin(device: Device) {
@@ -52,8 +53,8 @@ async function pair() {
   return { world, a, b, meet };
 }
 const click = "click" as unknown as Event, one = "one and the same click" as unknown as Event;
-const viewOf = ({ desk }: Here, page: Page) => new PageView({ desk, ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, page, new Life({ report: (error: unknown) => { throw error; } } as never));
-const blankOf = ({ desk }: Here, blank: Blank) => new BlankView({ desk, ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, blank, new Life({ report: (error: unknown) => { throw error; } } as never));
+const viewOf = ({ desk }: Here, page: Page) => new PageView({ desk, places: () => [], ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, page, new Life({ report: (error: unknown) => { throw error; } } as never));
+const blankOf = ({ desk }: Here, blank: Blank) => new BlankView({ desk, places: () => [], ui: { lines: () => [] }, say: (words: readonly string[]) => words[1] } as unknown as Screen, blank, new Life({ report: (error: unknown) => { throw error; } } as never));
 /** What a control on the slip was given, as the picker, the calendar or the segments get it. */
 const given = (drawn: unknown) => { const { props } = drawn as { props: any }; return props.spec ?? props; };
 const step = (page: Page, id: string) => { const now = page.now.peek(); return now?.fate === "here" ? now.steps.find(one => one.id === id)! : undefined!; };
@@ -79,6 +80,20 @@ test("a text is saved against the version it was begun from, also after a week, 
   await change(key!, { description: "theirs" });
   deepStrictEqual(await world.finish(page.save("description", "abcd", old)), { changed: page.text("description") });
   strictEqual((await world.finish(me.text(tasks, key!, "description"))).text, "theirs");
+});
+
+test("taking an earlier description uses the full text at the displayed revision, never a later value", { tags: ["task.history"] }, async () => {
+  const { world, me, make, open, change } = await alone(), [key] = await make({ title: "Book", description: "Early edition" });
+  const whole = "a".repeat(limits.firstWords + 1);
+  await change(key!, { description: whole });
+  const page = await open(key!), shown = page.item!;
+  strictEqual(page.text("description")?.text, whole);
+  strictEqual(await world.finish(page.change("description", "Early edition", click, shown)), true);
+  strictEqual((await world.finish(me.text(tasks, key!, "description"))).text, "Early edition");
+  const old = page.item!;
+  await change(key!, { description: "Someone else's words" });
+  strictEqual(await world.finish(page.change("description", whole, click, old)), false);
+  strictEqual((await world.finish(me.text(tasks, key!, "description"))).text, "Someone else's words");
 });
 
 test("a save never waits forever: the same words at a newer revision come back as changed, and a missing revision ends as failed", async () => {
@@ -323,7 +338,7 @@ test("killed at any write while a new task is created, there is one task in the 
     void here.desk.create(here.blank(), "click").catch(() => {});
     await world.run();
     const dead = device.fuse.dead;
-    if (dead) device.cut("killed"); else await device.close();
+    if (dead) device.cut("killed"); else { device.fuse.left = Infinity; await device.close(); }
     const again = await begin(device);
     await world.run();
     const [waiting] = again.desk.waiting.peek();
@@ -682,13 +697,14 @@ test("a read-only text part without an empty hint appears only while it has word
 
 test("everything besides the text is a word of the one folded line, and what is empty isn't there", async () => {
   const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page), folds = () => view.folds().map(({ id, says, waits }) => [id, says[1], waits === true]);
-  deepStrictEqual(folds(), []);
+  const history = ["detail.history", "History", false];
+  deepStrictEqual(folds(), [history]);
   await world.finish(page.add("prerequisites", { all: [{ key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision }] }));
-  deepStrictEqual(folds(), [["prerequisites", "waits for 1", false]]);
+  deepStrictEqual(folds(), [["prerequisites", "waits for 1", false], history]);
   await make({ title: "Part", parent: key });
   await world.finish(page.change("tags", { add: ["plates"] }));
   await world.run();
-  deepStrictEqual(folds(), [["subtasks", "1 subtask", true], ["prerequisites", "waits for 1", false], ["facts", "1 more fact", false]]);
+  deepStrictEqual(folds(), [["subtasks", "1 subtask", true], ["prerequisites", "waits for 1", false], history, ["facts", "1 more fact", false]]);
   await world.finish(page.take(page.rows["subtasks"]!.peek()![0]!.tick!.step!, click));
   await world.run();
   deepStrictEqual(folds()[0], ["subtasks", "1 subtask, all done", false]);
@@ -1463,4 +1479,20 @@ test("W1: J4 saving or discarding an older draft preserves newer words from anot
   await world.finish(blank.drop());
   await world.run();
   strictEqual(me.get(drafts, draftId(v2.drafts.keyOf("estimate"))), undefined, "explicit blank drop clears remaining blank drafts");
+});
+
+test("Back leads to where one was, forward to what one left, and something new ends the way forward", { tags: ["detail.trail"] }, async () => {
+  const { world, desk, make, open } = await alone(), [a] = await make({ title: "First" }), [b] = await make({ title: "Second" }), [c] = await make({ title: "Third" });
+  const back = async () => { await desk.closed(desk.top!); await world.run(); }, forward = async () => { await world.finish(desk.forward()); await world.run(); };
+  await open(a!); await open(b!); await open(c!);
+  await back(); await back();
+  strictEqual(desk.top!.key, a);
+  await forward();
+  strictEqual(desk.top!.key, b);
+  await forward(); await forward();
+  strictEqual(desk.top!.key, c);
+  await back();
+  await open(a!);
+  await forward();
+  strictEqual(desk.top!.key, a);
 });

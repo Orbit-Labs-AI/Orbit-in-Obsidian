@@ -9,6 +9,7 @@ import { archiveNote, deleteNote, impact, lifecycleModule, moves } from "../../.
 import { archiveProject, createProject, deleteProject, projectModule, projects, restoreProject, updateProject } from "../../../src/contracts/project.ts";
 import { reference, type Action, type Reference, type References } from "../../../src/contracts/reference.ts";
 import { approveReview, reviewModule, reviews, submitReview } from "../../../src/contracts/review.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, implement, list, operation, shape, text, undo, type Module, type Revision, type Setup, type Speaker } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
@@ -22,6 +23,7 @@ const pathB = "Plans/Checklist.md";
 const privatePath = "Private/Launch.md";
 
 const lifecycleMod: Module = { of: lifecycleModule, load: () => import("../../../src/modules/lifecycle/index.ts") };
+const anchorMod: Module = { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") };
 const taskMod: Module = { of: taskModule, load: () => import("../../../src/modules/task/index.ts") };
 const detailMod: Module = { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") };
 const editorMod: Module = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
@@ -148,7 +150,7 @@ async function openAll(options: {
   const needsTask = want.has("task") || want.has("decision");
   const mods: Module[] = [
     ...(needsDetail ? [detailMod, editorMod] : []),
-    ...(needsTask ? [taskMod] : []),
+    ...(needsTask ? [anchorMod, taskMod] : []),
     lifecycleMod,
     ...(want.has("decision") ? [decisionMod] : []),
     ...(want.has("review") ? [reviewMod] : []),

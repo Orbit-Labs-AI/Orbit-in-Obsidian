@@ -126,6 +126,7 @@ export const platformSupport = {
   },
   cli: { feature: "host.cli-request", name: { en: "Command line", zh: "命令行" }, platforms: desktopCommand },
   unknown: { feature: "host.unknown-outcome", name: { en: "Check a late reply", zh: "核对延迟回复" }, platforms: desktopCommand },
+  release: { feature: "metrics.overview", name: { en: "Orbit version", zh: "Orbit 版本" }, platforms: "all" },
   link: { feature: "host.uri-open", name: { en: "Open an Orbit link", zh: "打开 Orbit 链接" }, platforms: "all" },
 } as const satisfies Record<Capability, Support>;
 

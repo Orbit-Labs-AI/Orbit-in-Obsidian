@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dated, listDated, type Listed } from "../../../src/contracts/calendar.ts";
+import { announce, dated, listDated, listReminders, markRead, openReminders, readReminders, remind, reminded, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision } from "../../../src/contracts/decision.ts";
 import type { Act } from "../../../src/contracts/detail.ts";
+import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { archiveTask, cancelTask, createTask, tasks, updateTask, type NewTask } from "../../../src/contracts/task.ts";
-import { contract, give, implement, type Day, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { contract, give, implement, statusItems, switchModule, updateSettings, ways, type Day, type Key, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { calendarModule } from "../../../src/contracts/calendar.ts";
 import { datedTasks } from "../../../src/modules/task/dated.ts";
 import { Work } from "../../../src/modules/task/work.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
-import { Device, World } from "../../kit/world/world.ts";
+import { beginningOf } from "../../../src/shared/due.ts";
+import { message } from "../../../src/modules/calendar/reminders.ts";
+import { screens } from "../../../src/ui/index.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { ActiveWorld as World, Device } from "../../kit/world/world.ts";
 import { Device as Member, taskModules, only } from "../task/fixture.ts";
 
 const calendar = { of: calendarModule, load: () => import("../../../src/modules/calendar/index.ts") };
@@ -44,6 +49,10 @@ test("a week holds what has a date in it, what is late while today is one of its
   const { wording, options } = await call(getDecision, { decision: kept! });
   await call(conclude, { decision: kept!, wording, outcome: [options[0]!.id], reason: "Close by", again: on(3) });
 
+  const due = await call(listReminders, {});
+  assert.deepEqual(due.counts, { overdue: 1, today: 1, soon: 1, again: 1 });
+  assert.deepEqual(message(due.reminders), ["逾期 1 项 · 今天截止 1 项 · 三天内截止 1 项 · 1 项决策该再看一次", "1 overdue · 1 due today · 1 due within three days · 1 to look at again"]);
+  assert.deepEqual(message(due.reminders.slice(-1)), ["该再看一次“Which harbour?”了", "It is time to look at “Which harbour?” again"]);
   const seen = await week({ undated: true });
   assert.deepEqual(said(seen.entries, on), [
     ["Order the maps", "due", -9], ["Call the printer", "due", 0], ["Which paper?", "closes", 1], ["Walk the quay", "start", 2], ["Which harbour?", "again", 3], ["Read the proofs", "due", 5], ["Some day", "due", null],
@@ -77,7 +86,7 @@ test("the owner of a task moves it, its start only goes along where it would sta
 test("whoever may not see a project or a parent learns neither its name nor its key", { tags: ["calendar.agent-list"] }, async () => {
   const hidden = new Set<string>(), access = contract({ id: "access", words: { zh: "权限", en: "Access" }, guards: true });
   const guard = { of: access, load: async () => ({ default: implement(access, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) };
-  const { world, orbit, call, task, on } = await desk(new Member(new World(9), [...taskModules.filter(m => m.of.id !== "access"), calendar, guard], "ada"));
+  const { world, orbit, call, task, on } = await desk(new Member(new World(9), [...taskModules.filter(m => m.of.id !== access.id), calendar, guard], "ada"));
   const { project } = await call(createProject, { name: "Secret harbour" }), parent = await task("Quiet plan", { project });
   await call(createTask, { title: "Buy rope", parent, due: on(1) });
   await task("Buy tar", { project, due: on(1) });
@@ -94,4 +103,172 @@ test("in a team a task is up to whoever has it, and to who accepts it as long as
   await task("Given to me", { due: on(1), assignees: [{ to: "person", person: "gh-alice" }] });
   assert.deepEqual((await week()).entries.map(one => [one.title, one.mine]), [["Given to Bob", false], ["Given to me", true], ["Mine alone", true]]);
   assert.deepEqual((await week({ mine: true })).entries.length, 2);
+});
+
+test("my reminder list starts three days before the due date, keeps overdue dates first, and skips starts and other people's tasks", { tags: ["calendar.due"] }, async () => {
+  const { call, task, on, orbit, world } = await desk(new Member(new World(13), [...taskModules, calendar], "gh-alice"));
+  await task("Finished", { status: "done", due: on(0) });
+  await task("Later", { start: on(0), due: on(4) });
+  await task("Soon", { due: on(3) });
+  await task("Today", { due: on(0) });
+  await task("Late", { due: on(-9) });
+  await task("Bob", { due: on(0), assignees: [{ to: "person", person: "gh-bob" }] });
+  const { reminders, counts, unread } = await call(listReminders, {});
+  assert.deepEqual(reminders.map(r => [r.title, r.stage]), [["Late", "overdue"], ["Today", "today"], ["Soon", "soon"]]);
+  assert.deepEqual(counts, { overdue: 1, today: 1, soon: 1, again: 0 });
+  assert.equal(unread, 3);
+  const bob = orbit.as({ person: "gh-bob", agent: { id: "helper" } }, "agent");
+  const other = await world.finish(bob.call(listReminders, {}));
+  assert.deepEqual(other.out.reminders.map(row => row.title), ["Bob"]);
+});
+
+test("reading survives a restart but does not hide a changed date today or an overdue item tomorrow", { tags: ["calendar.acknowledge", "calendar.returns"] }, async () => {
+  const device = new Device(new World(14), [...taskModules, calendar]);
+  const { task, call, on } = await desk(device);
+  const key = await task("Deliver", { due: on(-9) });
+  const first = (await call(listReminders, {})).reminders[0]!;
+  await call(markRead, { reminders: [first.reminder] });
+  await device.close();
+  const again = await desk(device);
+  assert.equal((await again.call(listReminders, {})).unread, 0);
+  assert.equal((await again.call(listReminders, { day: on(1) })).unread, 1);
+  await again.call(updateTask, { tasks: [key], set: { due: on(-1) } });
+  const moved = (await again.call(listReminders, {})).reminders[0]!;
+  assert.notEqual(moved.reminder, first.reminder);
+  assert.equal(moved.read, false);
+});
+
+test("the message is off without hiding the list; a private item never even counts in a signal; one signal per device and day, including after sleep", { tags: ["calendar.exact-moment", "calendar.reminders"] }, async () => {
+  const personal = contract({ id: "personal", gives: [give(dated, { id: "personal.dated", feature: "calendar.due", data: {} })] });
+  let reads = 0;
+  const source = { of: personal, load: async () => ({ default: implement(personal, () => ({ gives: { "personal.dated": {
+    read(_look, span) {
+      reads++;
+      return [{ item: "task:private" as Key, sort: "due" as const, day: span.today, title: "Only me", private: true, mine: true,
+        mark: null, time: null, revision: null, over: false, under: null, project: null }];
+    },
+  } } })) }) };
+  const world = new World(15), device = new Device(world, [...taskModules, calendar, source]);
+  const { call, task, on, orbit } = await desk(device);
+  const heard: Reminded[] = [], settle = () => world.run(world.now + 200);
+  orbit.me.on(reminded, event => { heard.push(event); });
+  const helper = { person: orbit.me.me, agent: { id: "helper" } };
+  const offered = orbit.offered(helper, "agent").map(op => op.id);
+  assert.ok(offered.includes(openReminders.id));
+  assert.ok(!offered.includes(announce.id));
+  await assert.rejects(world.finish(orbit.as(helper, "agent").call(announce, {})), { code: "person-only" });
+  await settle();
+  assert.equal(heard.length, 0);
+  assert.equal(world.waiting, 1);
+  await call(updateSettings, { for: "person", set: { [remind.id]: false } });
+  const key = await task("Shared", { due: on(-1) });
+  await settle();
+  assert.deepEqual((await call(listReminders, {})).reminders.map(r => r.title), ["Shared", "Only me"]);
+  assert.equal(heard.length, 0);
+  await call(updateSettings, { for: "person", set: { [remind.id]: true } });
+  await settle();
+  assert.deepEqual(orbit.problems.map(problem => [problem.where, String(problem.error)]), []);
+  assert.deepEqual(heard, [{ day: on(0), only: key, counts: { overdue: 1, today: 0, soon: 0, again: 0 } }]);
+  const before = reads;
+  await task("Another", { due: on(0) });
+  await settle();
+  assert.equal(reads - before, 1);
+  assert.equal(heard.length, 1);
+  await world.run(Date.parse(beginningOf(on(1))) + 200);
+  assert.deepEqual(heard.map(one => one.day), [on(0), on(1)]);
+  assert.deepEqual(heard[1]!.counts, { overdue: 2, today: 0, soon: 0, again: 0 });
+  device.skew += 3 * 86_400_000;
+  device.wake();
+  await settle();
+  assert.deepEqual(heard.map(one => one.day), [on(0), on(1), on(4)]);
+  assert.ok(!JSON.stringify(heard).includes("Shared"));
+});
+
+class Computer extends Device {
+  override setup() { return { ...super.setup(), environment: { device: "computer" as const } }; }
+}
+
+function watchCount({ orbit }: Device) {
+  let words: string | undefined;
+  orbit.me.items(statusItems, items => {
+    const item = items.find(one => one.id === "calendar.reminders");
+    if (item) void item.load().then(run => run(orbit.me, state => { words = state.words; }));
+  });
+  return () => words;
+}
+
+test("two offline readers merge different marks, update both desktop counts and drop older days on the next read", { tags: ["calendar.acknowledge", "calendar.dialog"] }, async () => {
+  const world = new World(16), hub = new Hub(world);
+  const a = new Computer(world, [...taskModules, calendar]), b = new Computer(world, [...taskModules, calendar]);
+  const left = await desk(a), right = await desk(b), here = watchCount(a), there = watchCount(b);
+  const meet = async () => { for (const device of [a, b, a, b]) { await world.finish(hub.meet(device, "git")); await world.run(world.now + 200); } };
+  await left.task("One", { due: left.on(0) });
+  await left.task("Two", { due: left.on(0) });
+  await meet();
+  const { reminders } = await right.call(listReminders, {});
+  assert.equal(reminders.length, 2);
+  assert.deepEqual([here(), there()], ["2", "2"]);
+  await left.call(markRead, { reminders: [reminders[0]!.reminder] });
+  assert.deepEqual([here(), there()], ["1", "2"]);
+  await right.call(markRead, { reminders: [reminders[1]!.reminder] });
+  assert.deepEqual([here(), there()], ["1", "1"]);
+  await meet();
+  assert.deepEqual([here(), there()], ["", ""]);
+  for (const { call } of [left, right]) assert.equal((await call(listReminders, {})).unread, 0);
+  await world.run(Date.parse(beginningOf(left.on(1))) + 200);
+  const next = await left.call(listReminders, {});
+  assert.equal(next.unread, 2);
+  await left.call(markRead, { reminders: [next.reminders[0]!.reminder] });
+  assert.deepEqual(Object.values([...left.orbit.me.all(readReminders)][0]!.read), [left.on(1)]);
+  await meet();
+  assert.equal((await right.call(listReminders, {})).unread, 1);
+  assert.deepEqual([here(), there()], ["1", "1"]);
+});
+
+test("My reminders leads to dates first in the Inbox, or to today when the Inbox is off; its count stays independent of the message", { tags: ["calendar.dialog", "calendar.open"] }, async () => {
+  const opened: unknown[] = [];
+  class Desktop extends Computer {
+    override setup() {
+      const setup = super.setup();
+      return { ...setup, services: [...setup.services!, [screens, {
+        open: async (view: { id: string }, input: unknown) => { opened.push([view.id, input]); },
+      }] as const] };
+    }
+  }
+  const inbox = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+  const device = new Desktop(new World(17), [...taskModules, calendar, inbox]);
+  const { call, task, on, world } = await desk(device);
+  await call(updateSettings, { for: "person", set: { [remind.id]: false } });
+  const count = watchCount(device);
+  await world.run();
+  assert.equal(count(), "");
+  await task("Later", { due: on(2) });
+  await task("Earlier", { due: on(-1) });
+  assert.equal(count(), "2");
+  await call(openReminders, {});
+  assert.deepEqual(opened, [["inbox.main", undefined]]);
+  assert.equal((await call(listWaiting, { limit: 1 })).entries[0]?.title, "Earlier");
+  const { reminders } = await call(listReminders, {});
+  await call(markRead, { reminders: [reminders[0]!.reminder] });
+  assert.equal(count(), "1");
+  await call(updateSettings, { for: "person", set: { "calendar.reminder-count": false } });
+  assert.equal(count(), "");
+  await call(switchModule, { module: "inbox", on: false, for: "device" });
+  await call(openReminders, {});
+  assert.deepEqual(opened[1], ["calendar.main", { day: on(0) }]);
+});
+
+test("on a phone the two legacy commands lead to My reminders without a desktop status item", { tags: ["calendar.dialog"] }, async () => {
+  const device = new Device(new World(18), [...taskModules, calendar]);
+  const setup = device.setup();
+  device.setup = () => ({ ...setup, environment: { device: "phone" } });
+  const { orbit, world } = await desk(device);
+  let statuses: string[] | undefined, commands: readonly string[] | undefined;
+  orbit.me.items(statusItems, entries => { statuses = entries.map(item => item.id); });
+  orbit.me.items(ways, entries => {
+    commands = entries.find(item => item.id === openReminders.id)?.data.replaces;
+  });
+  await world.run();
+  assert.ok(statuses && !statuses.includes("calendar.reminders"));
+  assert.deepEqual(commands, ["team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"]);
 });

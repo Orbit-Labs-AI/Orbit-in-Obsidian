@@ -1,5 +1,6 @@
 import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { openNotes } from "../../contracts/detail.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
@@ -89,7 +90,7 @@ export class Shell extends Component {
       },
     });
     this.#session = this.#makeSession();
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.#pluginHost.life, this.#sections));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections));
     this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
     const storage: LastPictures = {
       read: async of => (await (this.#pictures ?? this.#picturesWait.promise))?.read(of) ?? null,
@@ -163,6 +164,21 @@ export class Shell extends Component {
       get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
+      async openFolder(path) {
+        const { vault, workspace } = shell.#plugin.app;
+        const folder = path ? vault.getFolderByPath(path) : vault.getRoot();
+        const leaf = workspace.getLeavesOfType("file-explorer")[0];
+        if (!folder || !leaf) return false;
+        await workspace.revealLeaf(leaf);
+        const view = leaf.view as typeof leaf.view & {
+          revealInFolder?(target: TAbstractFile): void;
+          fileItems?: Record<string, { setCollapsed?(closed: boolean): Promise<void> | void }>;
+        };
+        if (!view.revealInFolder) return false;
+        view.revealInFolder(folder);
+        await view.fileItems?.[folder.path]?.setCollapsed?.(false);
+        return true;
+      },
       stay: until => {
         if (session.life.ended || !shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
@@ -193,7 +209,7 @@ export class Shell extends Component {
   sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
     const message = toast(this.host.home, {
       text, action, lasting: !!action,
-      note: { title: path, onOpen: () => this.#notes.show(path) },
+      note: { title: path, onOpen: async () => { await this.#notes.show(path); } },
     });
     if (this.#attached) this.host.life.on(this.#attached.signal, "abort", message.close, { once: true });
     return message.open;

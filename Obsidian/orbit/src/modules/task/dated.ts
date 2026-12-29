@@ -14,7 +14,7 @@ const named = (look: Look, key: string) => { const name = look.nameOf(key); retu
 
 export const datedTasks = (work: Work): DatedSource => ({
   read(look, { from, to, today, late, undated }) {
-    const { context } = work, solo = context.workspace.kind === "solo", index = work.index(look), found: Dated[] = [];
+    const { context } = work, solo = context.workspace.kind === "solo", index = work.index(look, [], look.by.person !== context.me ? "shared" : undefined), found: Dated[] = [];
     for (const row of index.rows.values()) {
       const day = row.due ?? row.start, over = closed(row), isLate = late && !over && row.due !== null && row.due < today;
       if (row.archived || row.status === "canceled" || (day ? !isLate && (day < from || day > to) : over || !undated)) continue;
@@ -22,7 +22,7 @@ export const datedTasks = (work: Work): DatedSource => ({
       found.push({
         item: row.key, sort: row.due || !row.start ? "due" : "start", day, time: null, title: row.title,
         under: (row.parent && named(look, row.parent)) ?? project?.name ?? null, project: project?.key ?? null, mark: row.status, over,
-        mine: solo || isUpTo(rights(context, look, look.by, row).held, context.me), revision: row.$.revision,
+        private: row.$.private, ...(row.repeat && row.due && !over && { repeat: row.repeat }), mine: solo || isUpTo(rights(context, look, look.by, row).held, look.by.person), revision: row.$.revision,
       });
     }
     return found;

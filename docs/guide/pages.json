@@ -1811,7 +1811,7 @@
             "project.of-file",
             "project.safe-folders"
           ],
-          "says": "Which project a note belongs to when folders lie in one another."
+          "says": "The deepest folder determines the project of a new task in a note. Removing a folder keeps the notes."
         },
         {
           "id": "see",
@@ -2513,6 +2513,19 @@
             "tool.skills"
           ],
           "says": "What a tool from outside may read; how to try a skill and take it out again."
+        },
+        {
+          "id": "by-itself",
+          "en": "Let your agent act when something happens",
+          "zh": "某件事发生时让 Agent 自动处理",
+          "for": "everybody",
+          "from": [
+            "flow"
+          ],
+          "owns": [
+            "flow.automation"
+          ],
+          "says": "One sentence, turned on once; what it may do, how often, and how to turn it off."
         },
         {
           "id": "programs",
@@ -4701,6 +4714,7 @@
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
+        "flow.run",
         "forge.publish-record",
         "forge.cards",
         "forge.lazy-start",

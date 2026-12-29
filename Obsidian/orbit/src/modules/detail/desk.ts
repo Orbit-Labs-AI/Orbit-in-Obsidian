@@ -1,8 +1,8 @@
 import { blanks, items, openItem, openNew, parts, sends, showing, type BlankKey, type ItemCode, type ItemData, type PartCode, type PartData, type Values } from "../../contracts/detail.ts";
-import { Refusal, type Item, type Key, type Name } from "../../kernel/index.ts";
+import { Refusal, type Item, type Key, type Name, type Rec } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
-import { onlyHere, Page, undoWrite, type Home, type Note, type Part, type Ports } from "./page.ts";
+import { homesOf, onlyHere, Page, undoWrite, type Home, type Note, type Part, type Ports } from "./page.ts";
 import { along, fitting, sameDraft } from "./rules.ts";
 
 export type Shown = Page | Blank;
@@ -31,11 +31,14 @@ export class Desk {
   readonly #ground = state<readonly Shown[]>([]);
   #kinds: readonly Kind[] = [];
   #others: readonly Other[] = [];
+  #begun: readonly Rec<typeof blanks>[] = [];
   #homes: ReadonlyMap<string, Home> = new Map();
 
   readonly #unkept = new Map<BlankKey, { readonly by: string; readonly values: unknown; readonly sent: boolean }>();
   readonly #made = new WeakSet<Shown>();
   readonly #ready: Promise<unknown>;
+  /** What Back led away from, the last one last. */
+  readonly #ahead: Key[] = [];
   #turn = 0;
   #unwinding = false;
 
@@ -45,23 +48,43 @@ export class Desk {
     this.#ready = Promise.all([
       new Promise<void>(ready => ports.stay.items(items, all => {
         this.#kinds = all;
+        this.#offer();
         if (this.#ground.peek().some(shown => !all.some(one => one.data === shown.data))) stage.close();
         ready();
       })),
       new Promise<void>(ready => ports.stay.items(parts, all => { this.#others = all; ready(); })),
     ]);
     ports.stay.modules(all => {
-      this.#homes = new Map(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => { const kind = Object.values(of.key)[0]?.prefix; return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : []; })));
+      this.#homes = homesOf(all);
     });
     ports.stay.live(blanks, {}, rows => {
-      this.waiting.value = rows.filter(row => sameDraft(row, ports.stay.me, ports.stay.workspace.name)).map(row => ({ key: row.key, title: String((row.values as Values)["title"] ?? "") }));
+      this.#begun = rows.filter(row => sameDraft(row, ports.stay.me, ports.stay.workspace.name));
+      this.#offer();
+    });
+  }
+  /** Each by its title, which every kind calls its own: a name, a question. */
+  #offer(): void {
+    this.waiting.value = this.#begun.map(({ key, by, values }) => {
+      const fields = this.#kinds.find(one => one.data.creates?.by.id === by)?.data.fields ?? {}, title = Object.keys(fields).find(name => fields[name]!.in === "title");
+      return { key, title: String((title && (values as Values)[title]) ?? "") };
     });
   }
 
   get top(): Shown | null { return this.#ground.peek().at(-1) ?? null; }
+  holds(item: Key): boolean { return this.#ground.peek().some(shown => shown.key === item); }
+  /** Something stands below it that Back leads to. */
+  under(shown: Shown): boolean { return this.#ground.value.indexOf(shown) > 0; }
   name(item: Key): string { return this.ports.stay.nameOf(item); }
 
-  async open({ item, at, among }: { readonly item: Key; readonly at?: string | null; readonly among?: readonly Key[] }, byAgent = false): Promise<"dialog" | "offered"> {
+  async open(input: { readonly item: Key; readonly at?: string | null; readonly among?: readonly Key[] }, byAgent = false): Promise<"dialog" | "offered"> {
+    if (!byAgent) this.#ahead.length = 0;
+    return this.#open(input, byAgent);
+  }
+  async forward(): Promise<void> {
+    const item = this.#ahead.pop();
+    if (item) await this.#open({ item }, false);
+  }
+  async #open({ item, at, among }: Parameters<Desk["open"]>[0], byAgent: boolean): Promise<"dialog" | "offered"> {
     await this.#ready;
     const kind = this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
     if (!kind) throw new Refusal("no-view", openItem.refuses["no-view"]);
@@ -126,8 +149,8 @@ export class Desk {
     if (kind) await new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true, this.#homes.get(kind.data.kind)).drop();
   }
 
-  async create(blank: Blank, event: unknown): Promise<Key | null> {
-    const item = await blank.create(event);
+  async create(blank: Blank, event: unknown, anyway = false): Promise<Key | null> {
+    const item = await blank.create(event, anyway);
     if (!item) return null;
     const kind = blank.data.creates?.stays && this.#kinds.find(one => one.data === blank.data);
     const id = blank.madeBy, send = sends(this.ports.stay, event => this.ports.pressed(event));
@@ -156,6 +179,8 @@ export class Desk {
     this.#ground.value = ground;
     if (!this.#unwinding) this.#turn++;
     const below = ground.at(-1);
+    if (!ground.length) this.#ahead.length = 0;
+    else if (shown instanceof Page && !this.#unwinding) this.#ahead.push(shown.key);
     if (shown instanceof Page && !ground.length) this.ports.say({ item: shown.key, open: false });
     else if (below instanceof Page) this.ports.say({ item: below.key, open: true });
     const trail = this.trail.peek();

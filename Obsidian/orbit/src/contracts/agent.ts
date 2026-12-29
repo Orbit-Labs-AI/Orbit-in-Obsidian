@@ -1,6 +1,6 @@
 import {
   agentEntry, collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
-  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Look, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { happened } from "./activity.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
@@ -136,6 +136,26 @@ export const createRequest = operation({
   }),
   writes: [writes(requests, { create: true })],
   refuses: refusals,
+});
+
+/** What a person agreed to beforehand, for requests that nobody presses for. */
+export type Agreed = Pick<Terms, "model" | "thinking" | "account" | "destination">;
+/** `of`: the kind of key by which such an agreement is named. The code gives the terms that were agreed to for exactly this request, or refuses. It is asked before the request and again as it is written. */
+export const consents = point<{ readonly of: string }, (consent: Key, request: NewRequest, look: Pick<Look, "get">) => Agreed>({
+  id: "agent.consents", feature: "agent.request", name: { zh: "事先同意的请求", en: "Requests agreed to beforehand" },
+});
+
+export const startRequest = operation({
+  id: "agent.start-request",
+  feature: "agent.request",
+  does: "write",
+  silent: true,
+  agent: "asks",
+  name: { zh: "按事先的同意请求 Agent", en: "Ask the agent as agreed beforehand" },
+  what: { zh: "只由 Orbit 自己调用。本人事先同意过的请求，核对内容、模型、账号和去向都与同意时一致后才开始。", en: "Called only by Orbit itself. A request the person agreed to beforehand begins once its words, model, account and destination are proven to be those of the agreement." },
+  input: shape({ consent: item, ask: asked, until: moment({ zh: "最晚开始时间", en: "Nobody begins after this" }) }),
+  writes: [writes(requests, { create: true })],
+  refuses: { ...refusals, "not-agreed": { zh: "本人没有同意过这样的请求", en: "The person hasn’t agreed to this request" }, gone: { zh: "请求所涉及的内容已不在", en: "What the request is about is no longer there" } },
 });
 
 export interface Permit {
@@ -321,9 +341,9 @@ export const agentModule = contract({
   collections: [answers, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  operations: { confirmAnswer, createRequest, creditActivity, describeAttribution, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, stopRequest, viewAnswer },
+  operations: { confirmAnswer, createRequest, creditActivity, describeAttribution, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, startRequest, stopRequest, viewAnswer },
   signals: [requestEnded],
-  points: [answering, belowAnswer, desk, drivers, permission, requestsView],
+  points: [answering, belowAnswer, consents, desk, drivers, permission, requestsView],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),

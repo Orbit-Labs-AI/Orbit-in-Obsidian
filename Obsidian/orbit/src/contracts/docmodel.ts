@@ -148,6 +148,12 @@ const receipt = one({
   saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
 }, { en: "How far it got", zh: "写到哪一步" });
 
+export const notePatched = signal<{
+  readonly file: string;
+  readonly version: string;
+  readonly ranges: readonly { readonly from: number; readonly to: number }[];
+}>("docmodel.patched");
+
 export const incompleteRead = {
   en: "only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen.",
   zh: "只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。",
