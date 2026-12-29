@@ -44,6 +44,7 @@ const pick = async (before: string, after: string) => {
   await enter();
   await letters(after);
 };
+const lined = () => hand.until("the terms", shows, "on the account ");
 const body = (...paragraphs: string[]) => `# Harbour fees\n\nTwelve boats lie here.\n\n${paragraphs.join("\n\n")}\n\nThe harbour closes at ten.\n`;
 
 const ask: readonly (readonly [string, () => Promise<void>])[] = [
@@ -52,6 +53,7 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await waits(1);
+    await lined();
     const lines = await hand.run(() => [".orbit-pick-chip", ".orbit-note-pick-action"].map(one => document.querySelector(one)!.getBoundingClientRect()).map(({ top, bottom }) => (top + bottom) / 2));
     assert.ok(Math.abs(lines[0]! - lines[1]!) < 6, `Ask stands in the line of the name: ${lines}`);
     await hand.picture("1-waits");
@@ -80,6 +82,7 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await enter(); await enter();
     await pick("- ", "and at night?");
     await waits(1);
+    await lined();
     await hand.clickOn(".orbit-note-pick-action");
     await states("answered", "working");
     await enter(); await enter(); await enter();
@@ -227,6 +230,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await enter(); await enter();
     await pick("", "and who else?");
     await waits(1);
+    await lined();
     await enter(COMMAND);
     await hand.until("the reason", shows, "Another request is being worked on");
     await waits(1);
@@ -240,6 +244,7 @@ const asked: readonly (readonly [string, () => Promise<void>])[] = [
     await open();
     await caret(4);
     await pick("", "how many boats pay?");
+    await lined();
     await enter(COMMAND);
     await states("working");
     await say("Nine of the");
@@ -283,6 +288,7 @@ const cut: readonly (readonly [string, () => Promise<void>])[] = [
     await open();
     await caret(4);
     await pick("", "how many boats pay?");
+    await lined();
     await enter(COMMAND);
     await states("working");
     await say("Nine of the");
@@ -337,6 +343,7 @@ const cut: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(2);
     await enter(); await enter();
     await pick("", "how many boats pay?");
+    await lined();
     await enter(COMMAND);
     await states("failed", "working");
     await takeOut("@AlphainO ");
