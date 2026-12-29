@@ -10,6 +10,7 @@ export interface Collection<K extends string = string, N extends string = string
   readonly fields: F;
   readonly key: Readonly<Record<N, Type<K>>>;
   readonly place?: P;
+  readonly personOnly?: P extends "device" ? true : never;
   readonly shownAs?: keyof F;
   readonly most?: number;
   readonly countsFor?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;

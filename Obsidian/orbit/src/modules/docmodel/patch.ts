@@ -55,12 +55,19 @@ function targetOf(tree: MarkdownTree, resolve: (place: Place) => Proven, at: Pla
   return table && !found.at.words && !found.at.core && blocks.length === table.children.length ? spotOf([table]) : found.at
 }
 
+function afterBlock(tree: MarkdownTree, block: Block): number {
+  const { to } = tree.locate(block)
+  if (block.kind !== "row" || !block.header) return to
+  const end = tree.text.indexOf("\n", to + 1)
+  return end < 0 ? tree.text.length : end
+}
+
 function removal(tree: MarkdownTree, spot: Spot, loose: boolean): { change: Change; beside: { block: Block; where: Where } | null } {
   let first = spot.blocks[0], last = lastOf(tree, spot)
   for (;;) {
     const a = tree.locate(first), b = tree.locate(last), all = a.parent?.children ?? tree.roots, previous = all[a.index - 1], next = all[b.index + 1]
     if (next) return { change: { from: a.from, to: tree.locate(next).from, insert: loose && a.from > 0 ? `\n${tree.prefix(first)}` : "" }, beside: previous ? { block: previous, where: "after" } : { block: next, where: "before" } }
-    if (previous) return { change: { from: tree.locate(previous).to, to: b.to, insert: "" }, beside: { block: previous, where: "after" } }
+    if (previous) return { change: { from: afterBlock(tree, previous), to: b.to, insert: "" }, beside: { block: previous, where: "after" } }
     if (!a.parent) return { change: { from: a.from, to: b.to, insert: "" }, beside: null }
     if (isUnit(tree, a.parent)) return { change: { from: tree.locate(a.parent).own.to, to: b.to, insert: "" }, beside: { block: a.parent, where: "end" } }
     first = last = a.parent
@@ -93,8 +100,7 @@ function insertion(tree: MarkdownTree, edit: number, spot: Spot | null, where: W
     return put(to, prefix, listed || first.kind === "list" || (first.kind === "callout" && !inner), first.kind === "list" ? parentPath(tree, first) : pathOf(tree, first))
   }
   const rows = first.kind === "row" && last.kind === "row" && isRows(text), tight = rows || (listed && first.kind === "item" && last.kind === "item"), path = rows ? pathOf(tree, first) : parentPath(tree, first)
-  const under = last.kind === "row" && last.header ? tree.text.indexOf("\n", tree.locate(last).to + 1) : -1
-  if (where !== "before") return put(last.kind !== "row" || !last.header ? tree.locate(last).to : under < 0 ? tree.text.length : under, tree.prefix(last), tight, path)
+  if (where !== "before") return put(afterBlock(tree, last), tree.prefix(last), tight, path)
   /** Properties count only on the first line, so nothing blank stays above the first block. */
   const from = first === tree.roots[0] ? 0 : tree.locate(first).from, prefix = tree.prefix(first), lead = loose ? `\n${prefix}` : ""
   return { change: { from, to: from, insert: `${lead}${dress(text, prefix)}${tight ? "" : `\n${prefix.trimEnd()}`}\n${prefix}` }, start: from + lead.length, path }

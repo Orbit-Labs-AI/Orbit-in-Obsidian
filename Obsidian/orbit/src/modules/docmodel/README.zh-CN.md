@@ -10,7 +10,7 @@
 
 - `getOutline`（`docmodel.get-outline`）：列出笔记的标题和各章节的长短。
 - `getBlocks`（`docmodel.get`）：返回块及其位置，分页时始终取自同一版本。尚未保存的文字也算在内。若有 `cut`，可用 `words` 修改已读的文字，或调大 `budget` 单独重读该块。要替换或删除整个章节，先按大纲中的位置读取，再把返回的 `section` 作为 `at` 传入。只读大纲或长章节中的一页都不够。
-- `patchNote`（`docmodel.patch`）：`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。
+- `patchNote`（`docmodel.patch`）：`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。撤销表格的第一条数据后，表头和对齐分隔行保持原样。
 - `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。
 - `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
 - `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。
