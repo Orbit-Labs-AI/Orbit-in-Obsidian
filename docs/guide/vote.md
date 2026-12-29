@@ -8,7 +8,7 @@ In a team workspace, a decision can run as a vote before settling on an outcome.
 
 An agent can create only a **Draft**. As the owner, review the question and its options, then press **Start the vote**. A vote requires at least two options, and any deadline you set must lie in the future.
 
-Before starting, edit the rule sentences inside **The vote**:
+Before starting, edit the rule sentences inside **Votes**:
 
 - **Voters** defaults to **Everyone**, or picks specific members.
 - **Minimum voters** sets the quorum in voters (at least 1 person, never more than the chosen voters).
@@ -36,7 +36,7 @@ Once the two-minute **Counting** window closes, Orbit tallies every valid ballot
 
 ## When the question is changed
 
-While **Voting**, the owner can open **Change the question or options** inside **The vote**. When votes already exist, Orbit asks you to pick one option before **Save** is enabled and shows how many voters each choice affects:
+While **Voting**, the owner can open **Change the question or options** inside **Votes**. When votes already exist, Orbit asks you to pick one option before **Save** is enabled and shows how many voters each choice affects:
 
 - **Only a correction** keeps existing votes valid; it is disabled if you add or remove options.
 - **A new question** asks every voter to vote again and keeps earlier votes in history. Affected voters see a warning naming their previous answer, and any click on outdated wording is refused until they read the new text.

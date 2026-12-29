@@ -16,7 +16,7 @@ export function startFolderTemplates(context: Context): void {
       if (row.state !== "noted") continue;
       toast(ui.here, {
         key: `template.resume.${row.run}`,
-        text: fill(["“{path}”上次中断时有任务尚未创建。", "Some tasks for {path} weren't made after an interruption."], { path: asWritten(row.path) }),
+        text: fill(["“{path}”上次中断时有任务尚未创建。", "Some tasks for {path} were not created after an interruption."], { path: asWritten(row.path) }),
         action: {
           label: ["打开模板", "Open template"],
           onPress: () => {
