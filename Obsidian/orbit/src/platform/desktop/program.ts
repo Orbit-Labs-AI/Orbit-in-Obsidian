@@ -90,7 +90,7 @@ async function locate(name: string, vault?: string, first: readonly string[] = [
 
 const versionOfClaude = /[\\/]claude[\\/]versions[\\/][^\\/]+$/;
 async function verifyNative(path: string, kind: "agent" | "embedding" | "ocr" = "agent") {
-  const named = kind === "ocr" ? /^(?:osascript|powershell\.exe)$/.test(basename(path))
+  const named = kind === "ocr" ? /^(?:osascript|powershell\.exe)$/i.test(basename(path))
     : kind === "embedding" ? /^llama-embedding(?:\.exe)?$/i.test(basename(path))
       : agents.test(basename(path)) || versionOfClaude.test(path);
   if (!named) refused();
