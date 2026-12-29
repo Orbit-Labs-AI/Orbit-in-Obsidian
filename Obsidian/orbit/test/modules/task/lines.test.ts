@@ -148,6 +148,28 @@ test("signs inside an HTML comment are not instructions", { tags: ["task.checkbo
   assert.deepEqual([box.names, box.due, box.priority, box.repeats], [[], null, "none", false]);
 });
 
+const conflict = "<<<<<<< ours\nA\n=======\nB\n>>>>>>> theirs\n";
+
+test("a conflict anywhere in a note defers ticks and retitles until the note is resolved", { tags: ["task.hand-edit"] }, async t => {
+  const { one, me, promote, outside, now } = await setup();
+  t.after(() => one.close());
+  const { task } = await promote(), before = me.get(tasks, task)!;
+  const edited = now().replace("[ ] Proofread", "[x] Verify");
+  await outside(edited + conflict);
+  assert.equal(me.get(tasks, task)!.$.revision, before.$.revision);
+  await outside(edited + "B\n");
+  const after = me.get(tasks, task)!;
+  assert.deepEqual([after.title, after.status], ["Verify", "in-review"]);
+});
+
+test("a conflict cannot leave a newly promoted task behind", { tags: ["task.checkbox"] }, async t => {
+  const { one, me, promote, outside, now } = await setup();
+  t.after(() => one.close());
+  await outside(now() + conflict);
+  await assert.rejects(promote(), { code: "in-conflict" });
+  assert.equal([...me.all(tasks)].length, 0);
+});
+
 test("a saved Reading view tick counts while a second pane still has the same line unticked", { tags: ["task.hand-edit"] }, async t => {
   const { one, me, promote, now } = await setup();
   t.after(() => one.close());

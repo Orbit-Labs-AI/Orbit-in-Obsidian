@@ -9,7 +9,7 @@ import { minimalChange } from "../../shared/markdown/tree.ts";
 import { readNote } from "./old/note.ts";
 import { boxes, change, different, hasSigns, plain } from "./checkbox.ts";
 import { path as readable } from "./readable.ts";
-import type { Work } from "./work.ts";
+import { requireResolved, type Work } from "./work.ts";
 
 type Actions = Pick<Implementation<typeof taskModule>["operations"], "makeNoteTask" | "checkboxes" | "listCheckboxes" | "updateCheckbox">;
 type Row = Of<typeof listCheckboxes.output>["rows"][number];
@@ -68,6 +68,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
     forget,
     makeNoteTask: { async run({ file }, turn) {
       const notes = await open(), page = await notes.read({ file }, turn);
+      requireResolved(page.text);
       work.requireShared(file, turn);
       const existing = work.noteTask(turn, file);
       if (existing) return { task: existing.key };

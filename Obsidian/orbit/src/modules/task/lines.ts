@@ -4,10 +4,11 @@ import { pageChanged } from "../../contracts/services.ts";
 import { createTask, promoteCheckbox, reopenTask, submitTask, tasks, updateTask, type Task, type TaskKey, type taskModule } from "../../contracts/task.ts";
 import { writeLine } from "../../contracts/task-notes.ts";
 import { digest, Refusal, undo, type Implementation, type Look, type Of, type Speaker } from "../../kernel/index.ts";
+import { conflictsIn } from "../../shared/markdown/conflict.ts";
 import { apply } from "../../shared/markdown/text.ts";
 import { urgency } from "../../shared/task-signs.ts";
 import { boxes, change, different, plain, type Box } from "./checkbox.ts";
-import { missing, need, type Work } from "./work.ts";
+import { missing, need, requireResolved, type Work } from "./work.ts";
 
 type Actions = Pick<Implementation<typeof taskModule>["operations"], "promoteCheckbox" | "takeLine" | "writeLine" | "reconcileNote" | "readSource">;
 const ticked = (row: Task) => row.status === "done" || row.status === "in-review";
@@ -92,12 +93,13 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
     if (before === null || origin.is === "orbit" || origin.is === "other" && !saved) return;
     const look = context.look(caller), file = work.register?.keyOf(path, look);
     if (!file || !linked(file, look)) return;
-    if (!work.shared(file, look)) return;
+    if (!work.shared(file, look) || conflictsIn(after).length) return;
+    const resolved = conflictsIn(before).length > 0;
     const was = new Map(boxes(before).map(box => [box.task, box.ticked]));
     const ticks = new Map<TaskKey, Box | null>();
     for (const box of boxes(after)) {
       if (!box.task) continue;
-      ticks.set(box.task, ticks.has(box.task) || !box.ticked || was.get(box.task) !== false ? null : box);
+      ticks.set(box.task, ticks.has(box.task) || !box.ticked || !resolved && was.get(box.task) !== false ? null : box);
     }
     if ([...ticks.values()].some(Boolean)) await reconcile(file, caller, look, box => {
       const tick = box.task && ticks.get(box.task);
@@ -112,7 +114,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
 
   async function reconcile(file: FileKey, turn: Speaker, look: Look, take: (box: Box) => boolean, version?: string) {
     const note = await (await open()).read({ file }, turn);
-    if (version && note.version !== version) return;
+    if (version && note.version !== version || conflictsIn(note.text).length) return;
     const { text } = note;
     work.requireShared(file, look);
     const ids = new Map<string, number>();
@@ -206,11 +208,14 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
         const row = need(turn, prior.out.tasks[0]!);
         if (!row.home || !lineHome(row) || row.home.at !== at || !work.register?.same(file, row.home.file, turn)) throw different();
         const { text } = await (await open()).read({ file }, turn);
+        requireResolved(text);
         if (typeof find(text, row.key) !== "string") return { task: row.key, line: "written", undo: row.$.made.act };
         if (part(plain(text, at)) !== row.home.words) throw different();
         return bind(row, input, turn, turn);
       }
-      const source = await (await open()).read({ file }, turn), box = plain(source.text, at);
+      const source = await (await open()).read({ file }, turn);
+      requireResolved(source.text);
+      const box = plain(source.text, at);
       work.requireShared(file, turn);
       if (box.id || box.unclear.length || box.ticked || !box.title || part(box).length > 2_000) throw different();
       const patch = turn.may(patchNote);
@@ -270,6 +275,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       if (!row.home || !lineHome(row) || row.$.revision !== revision) throw different();
       const { text } = await (await open()).read({ file: row.home.file }, turn);
       work.requireShared(row.home.file, turn);
+      requireResolved(text);
       const box = find(text, task);
       if (typeof box === "string" || box.at !== at || box.repeats || !box.title || box.ticked && !ticked(row)) throw different();
       if (!box.ticked && row.status === "done") {

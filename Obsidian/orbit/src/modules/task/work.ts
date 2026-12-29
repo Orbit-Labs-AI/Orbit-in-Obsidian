@@ -1,11 +1,17 @@
+import { inConflict } from "../../contracts/docmodel.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { beside, tasks, TieSources, type Beside, type FileKey, type Task, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
+import { conflictsIn } from "../../shared/markdown/conflict.ts";
 import { localDay } from "../../shared/day.ts";
 import { TaskIndex } from "../../shared/tasks.ts";
 
 export const missing = () => new Refusal("missing", { zh: "找不到任务", en: "Task not found" });
 export const changed = () => new Refusal("changed", { zh: "任务已改变，请重新查看", en: "The task changed. Review it again." });
+
+export function requireResolved(text: string) {
+  if (conflictsIn(text).length) throw new Refusal("in-conflict", inConflict);
+}
 
 export class Work {
   readonly context: Context;

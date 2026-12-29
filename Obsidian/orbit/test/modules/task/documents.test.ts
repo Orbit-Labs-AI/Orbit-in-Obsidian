@@ -66,6 +66,16 @@ async function setup(body: string) {
   return { one, bridge: one.bridge, world, me, file, ensure, taskOf, all };
 }
 
+test("a note with existing task front matter cannot create a task during a merge conflict", { tags: ["task.document-task"] }, async t => {
+  const header = "---\norbit_kind: document-task\n---\n";
+  const { one, me, taskOf } = await setup(header + "<<<<<<< ours\nFirst\n=======\nSecond\n>>>>>>> theirs\n");
+  t.after(() => one.close());
+  await assert.rejects(taskOf(), { code: "in-conflict" });
+  assert.equal([...me.all(tasks)].length, 0);
+  one.pages.outside(path, header + "First\n");
+  assert.equal(me.get(tasks, await taskOf())!.home?.as, "note");
+});
+
 test("one YAML reader accepts a commented title and nested properties without moving any of them", { tags: ["task.document-task"] }, async t => {
   const body = "---\n# team note\norbit_title: 'Send: report' # title\nlabels:\n  - name: docs\n    depth: 2\n---\nKeep me\n";
   const { one, taskOf, me } = await setup(body);
