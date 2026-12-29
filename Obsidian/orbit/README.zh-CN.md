@@ -57,6 +57,12 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 - 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，并一同提交根目录的包清单和锁文件。
 
+## 在笔记中选取名字
+
+从 @ 菜单中选取名字只会插入名字，不会发出提问。要提问，请点击等待中的名字旁的操作，或将光标放在该段正文中，按下 Command+Enter（Mac）或 Ctrl+Enter（其他平台）。在其他段落、标题、属性和面板输入框中，这个快捷键仍由 Obsidian 处理。粘贴的名字不会进入等待状态。在同一次会话中移动或重新打开文件时，只要选中的文字还在原处，名字就会继续等待。画布卡片和表格单元格中不提供这类名字。笔记开头的属性区不显示斜杠菜单。
+
+模块可以通过[编辑器契约](src/contracts/editor.ts)在段落下方显示面板。编辑笔记时，面板按 `id` 保留输入内容；如需重新绘制，请更改 `key`。绘制失败时，原处会显示一句简短提示，笔记内容不变。在编辑器更新期间调用的 `set()` 会在本次更新后生效。
+
 ## 第三方数据许可声明
 
 `src/shared/match/` 中内置的语言数据表不引入任何 npm 依赖，数据源自以下两个上游项目，完整英文许可证原文见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)：
