@@ -18,7 +18,7 @@ test("finds.ts is finds.jsonl", () => {
   assert.deepEqual(FINDS, readFileSync(new URL("../../../scripts/settings/finds.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line)));
 });
 
-test("a setting is found by pinyin, by a typing mistake, by the other language and by an old name", () => {
+test("a setting is found by pinyin, by a typing mistake, by the other language and by an old name", { tags: ["config.search"] }, () => {
   const ask = finder(scope());
   assert.equal(idOf(ask("fenzhi").hits[0]!), "setting:git.branch");
   assert.equal(idOf(ask("langauge").hits[0]!), "setting:ui.language");
@@ -29,7 +29,7 @@ test("a setting is found by pinyin, by a typing mistake, by the other language a
   assert.deepEqual(ask("qqqqxyz"), { trouble: null, hits: [] });
 });
 
-test("a complaint leads when no name fits, and waits at the end when one does", () => {
+test("a complaint leads when no name fits, and waits at the end when one does", { tags: ["config.complaints"] }, () => {
   const ask = finder(scope());
   for (const [words, id] of [["网页卡片不出来", "card.not-shown"], ["link card missing", "card.not-shown"], ["文件不见了", "split.file-missing"]] as const) {
     const { trouble } = ask(words);
@@ -46,7 +46,7 @@ test("somebody alone finds nothing of a team, and a phone still finds what only 
   assert.ok(ids({ form: "phone" }).includes("setting:" + only.id));
 });
 
-test("the first cause that holds is the answer; what was looked at before it is fine", async () => {
+test("the first cause that holds is the answer; what was looked at before it is fine", { tags: ["config.complaints"] }, async () => {
   const cards = trouble("card.not-shown"), off = modules.map(one => one.id === "card" ? { ...one, state: "off" as const } : one);
   assert.equal((await judge(cards, off, values({}))).cause?.says.en, "This feature is off.");
   const both = await judge(cards, modules, values({ "card.show-in": "off", "card.fetch-online": false }));
@@ -55,7 +55,7 @@ test("the first cause that holds is the answer; what was looked at before it is 
   assert.deepEqual([second.cause?.fix.zh, second.fine.length], ["允许联网", 2]);
 });
 
-test("a check of the module is asked last and may name the cause; one that this package lacks is not said to have been made", async () => {
+test("a check of the module is asked last and may name the cause; one that this package lacks is not said to have been made", { tags: ["config.complaints"] }, async () => {
   const cards = trouble("card.not-shown"), stay = values({});
   assert.deepEqual([(await judge(cards, modules, stay)).cause, (await judge(cards, modules, stay)).fine.length], [null, 3]);
   const check = async () => [{ id: "a", fine: true, says: word("fine") }, { id: "b", fine: false, says: word("refused"), fix: { operation: "card.refresh", input: {}, name: word("Again") } }];

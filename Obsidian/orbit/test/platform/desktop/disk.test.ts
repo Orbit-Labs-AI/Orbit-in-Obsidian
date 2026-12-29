@@ -12,7 +12,7 @@ async function vault(t: TestContext) {
   return { root, disk: computer(root) };
 }
 
-test("a completed write is a whole UTF-8 file; a crash leaves no visible fragment", async t => {
+test("a completed write is a whole UTF-8 file; a crash leaves no visible fragment", { tags: ["host.atomic-write"] }, async t => {
   const { root, disk } = await vault(t);
   assert.equal(disk.keeps, process.platform === "win32" ? "app" : "power");
   assert.equal(await disk.read("log/missing.jsonl"), undefined);

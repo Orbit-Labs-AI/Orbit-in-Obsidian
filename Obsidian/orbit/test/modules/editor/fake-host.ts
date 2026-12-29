@@ -12,6 +12,7 @@ import {
   type FieldLife,
   type FieldOptions,
   type FieldsService,
+  type MarkdownHandle,
   type PickedItem,
   type ShowOptions,
   type ShownHandle,
@@ -171,6 +172,7 @@ export function createFakeEditorServices() {
                 const res = await options.send(field.text, {
                   key: "req",
                   picks: writing.picks,
+                  lapsed: [],
                   base: writing.base,
                   action,
                   question: "none",
@@ -226,8 +228,8 @@ export function createFakeEditorServices() {
               active = null;
             });
           },
-          show(_parent: HTMLElement, _options: ShowOptions): ShownHandle {
-            const handle: ShownHandle = { unload() {} };
+          show(_parent: HTMLElement, _options: ShowOptions): MarkdownHandle {
+            const handle: MarkdownHandle = { unload() {}, async update() {} };
             return track(life, handle, false, () => {});
           },
         };
