@@ -543,8 +543,8 @@ export interface Shell {
 }
 
 export const commentWindow = ({ here, open, about: locate }: Shell) => ({
-  async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
-    const about = on ? { on: writeKey(locate, on, eye) } : await here(eye);
+  async openNew({ on, selection }: { readonly on?: Key | null; readonly selection?: SelectionKey | null }, eye: Look) {
+    const about = on ? { on: writeKey(locate, on, eye), ...selection ? { selection } : {} } : await here(eye);
     if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
     await open(about);
     return { shown: "here" } as const;

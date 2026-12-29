@@ -5,7 +5,7 @@ import {
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
-import { noteMarks } from "./editor.ts";
+import { draftPlaces, noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
 import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
@@ -460,6 +460,7 @@ export const openNew = operation({
   what: { zh: "打开撰写框：选中了文字就评论它，否则评论整篇笔记；此时还没有写入任何内容。", en: "Opens the box: on what is selected, else on the whole note. Nothing is written yet." },
   input: shape({
     on: maybe(text<Key>(400, { zh: "整篇笔记或条目；不写则用当前的选择", en: "A whole note or an item; without it, what is selected now" })),
+    selection: maybe(key("selection", { zh: "已有选段草稿的编号", en: "A kept passage selection to continue" })),
   }),
   output: shape({ shown: one(["here", "offered"]) }),
   refuses: {
@@ -908,6 +909,7 @@ export const commentModule = contract({
   settings: [showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
+    give(draftPlaces, { id: "comment.draft-place", feature: "editor.find-drafts", data: { module: "comment" } }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
     give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),

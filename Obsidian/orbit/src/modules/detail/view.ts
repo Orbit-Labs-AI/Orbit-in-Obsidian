@@ -602,13 +602,25 @@ export class PageView extends View {
     const { drafts } = this;
     life.own(page.writes({ settle: () => drafts.settle(), get field() { return drafts.writing; } }));
     const reveal = derived(() => {
-      const name = screen.desk.at.value?.split("/")[0];
+      const raw = screen.desk.at.value?.split("/")[0];
+      const name = raw?.startsWith("add:") ? raw.slice(4) : raw;
       if (name && page.parts.some(part => part.name === name)) return name;
       const { folded, facts, advanced } = this.arranged.value;
+      if (name && [...facts, ...advanced].includes(name)) return "facts";
       return folded.find(part => this.restoredDraft(`add:${part}`)) ??
         ([...facts, ...advanced].some(field => this.restoredDraft(field) || this.restoredDraft(`add:${field}`)) ? "facts" : undefined);
     });
     life.effect(() => { if (reveal.value) this.#unfolded.value = reveal.value; });
+    let openedStep: string | null = null;
+    life.effect(() => {
+      const at = screen.desk.at.value, now = page.now.value;
+      if (!at?.startsWith("step:")) { openedStep = null; return; }
+      if (openedStep === at || page.question.peek() || !now || !("steps" in now)) return;
+      const step = now.steps.find(one => one.id === at.slice(5) && one.words);
+      if (!step) return;
+      openedStep = at;
+      void page.take(step, null, true);
+    });
     if (typeof stay.items === "function") {
       life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code; }).dispose);
     }
@@ -701,6 +713,14 @@ export class PageView extends View {
       page.writes(kept);
       if (field.in === "title") { element.tabIndex = -1; element.setAttribute("data-first", ""); }
       life.effect(() => { page.now.value; const now = page.text(name); if (now && now.revision !== last) { last = now.revision; kept.changed(now); } });
+      life.effect(() => {
+        if (screen.desk.at.value !== name) return;
+        life.frame(() => {
+          if (life.ended || screen.desk.at.peek() !== name) return;
+          (kept.field ?? kept.edit()).focus("end");
+          element.scrollIntoView({ block: "center" });
+        });
+      });
     } });
   }
 
@@ -884,7 +904,7 @@ export class PageView extends View {
   mark(name: string): Child {
     return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
       element.dataset["part"] = name;
-      life.effect(() => { if (this.screen.desk.at.value?.split("/")[0] === name) element.scrollIntoView({ block: "center" }); });
+      life.effect(() => { const raw = this.screen.desk.at.value?.split("/")[0]; if ((raw?.startsWith("add:") ? raw.slice(4) : raw) === name) element.scrollIntoView({ block: "center" }); });
     } });
   }
   /** What a word of the folded line says about its part. */
@@ -991,6 +1011,7 @@ export class BlankView extends View {
       const both = { label, text: String(blank.values.peek()[name] ?? ""), hint: hint ? screen.say(pair(hint)) : label, onInput: () => { blank.change(name, field.text); } };
       const field = screen.writing(life).field(element, shape === "line" ? { ...both, shape, onSubmit: () => { this.#text?.focus(); } } : { ...both, shape });
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
+      life.effect(() => { if (screen.desk.at.value === name) life.frame(() => { if (!life.ended) field.focus("end"); }); });
     } });
   }
   override word(name: string): Child | Words {

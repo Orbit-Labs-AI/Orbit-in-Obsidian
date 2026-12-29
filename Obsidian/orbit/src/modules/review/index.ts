@@ -4,6 +4,7 @@ import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { countedReviews } from "./counted.ts";
+import { createReviewDraftOpener, reviewDraftPlace } from "./draft-place.ts";
 import { attachReviewLine } from "./line.ts";
 import { asking } from "./ask.ts";
 import { deciding } from "./decide.ts";
@@ -20,11 +21,11 @@ export default implement(reviewModule, context => {
     await register.ready;
     return register.now;
   };
-  const reads = new Reviews(context, getRegister), names = new Names(context);
+  const reads = new Reviews(context, getRegister), names = new Names(context), opener = createReviewDraftOpener();
 
   if (context.has(screens)) {
     const ui = context.use(screens);
-    const stopLine = attachReviewLine(context, ui, ui.stay(context.signal), reads, names);
+    const stopLine = attachReviewLine(context, ui, ui.stay(context.signal), reads, names, opener);
     context.defer(stopLine);
   }
 
@@ -32,6 +33,7 @@ export default implement(reviewModule, context => {
     operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads) },
     gives: {
       "review.counted": countedReviews(reads),
+      "review.draft-place": reviewDraftPlace(context, names, () => register.now, opener),
       "review.item": page(context, reads, names),
       "review.reference": reviewReferences(reads),
       "review.waiting": waitingReviews(context, reads),
