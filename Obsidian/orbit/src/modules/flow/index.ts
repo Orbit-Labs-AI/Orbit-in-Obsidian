@@ -64,7 +64,8 @@ export default implement(flowModule, context => {
   });
   context.live(requests, { where: ({ state }) => isActive(state) }, active => {
     isBusy = active.length > 0;
-    if (!isBusy) start();
+    // One turn later: within this callback the voice of the module ends with it.
+    if (!isBusy) work.after(0, "free", start);
   });
 
   return {
