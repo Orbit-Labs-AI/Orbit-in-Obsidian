@@ -71,7 +71,7 @@ export const examples: readonly Example[] = [
     name: ["极大数值与缺失数据点", "Very large value with a gap"],
     shows: ["extreme"],
     draw: () => createElement(TrendChart, {
-      title: ["导入历史文档使单日字数达到 124 万", "Importing archive notes peaked at 1.24M words"],
+      title: ["导入历史笔记使单日字数达到 124 万", "Importing archive notes peaked at 1.24M words"],
       unit: ["字", "words"],
       points: week,
       series: [{ id: "words", name: ["新增字数", "Words added"], values: [18_400, 24_200, null, 1_240_000, 31_500, 19_800, 42_100], tone: "warn" }],

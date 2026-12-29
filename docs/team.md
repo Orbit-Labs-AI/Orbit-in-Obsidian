@@ -21,6 +21,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
+| [Have a note approved](guide/review.md) | How does a note get its approval, and what ends it? |
 | [Ask somebody else's agent](guide/others-agents.md) | How do I give work to an agent on another person's computer? |
 
 ## Common guide pages
