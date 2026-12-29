@@ -4,7 +4,7 @@ import {
   type Comment, type CommentKey, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
-import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, isDurableKey, myIdsFor, namesFit, orderByMade, sameSending, unsettled, type DeleteRefusal } from "./rules.ts";
+import { checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, namesFit, readThread, resurfacedComment, sameSending, tipsOfThread, unsettled, type CommentIdentity, type DeleteRefusal } from "./rules.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -25,6 +25,7 @@ export interface CommentOptions {
   readonly privacy?: PrivacyCheck;
   readonly same?: (a: Key, b: Key) => boolean;
   readonly myIds?: (by: By) => Iterable<string>;
+  readonly identity?: CommentIdentity;
 }
 
 const invalidTarget: Words = {
@@ -52,8 +53,6 @@ export function createCommentModule(options: CommentOptions = {}) {
     return target;
   };
 
-  const myIdsOf = (by: By) => myIdsFor(by, options.myIds?.(by));
-
   const allowDelete = (problem: DeleteRefusal | null) => {
     if (problem) throw new Refusal(problem, commentRefusals[problem]);
   };
@@ -62,20 +61,6 @@ export function createCommentModule(options: CommentOptions = {}) {
     look: { get: Tx["get"]; deleted: Tx["deleted"] },
     row: Comment,
   ): Thread | undefined => (row.thread ? look.get(threads, row.thread) ?? look.deleted(threads, row.thread) : undefined);
-
-  const restorableComment = (look: { get: Tx["get"]; deleted: Tx["deleted"] }, id: CommentKey): Comment | undefined => {
-    const gone = look.deleted(comments, id);
-    if (gone) return gone;
-    const live = look.get(comments, id);
-    return live && hasDeletedUnseen(live) ? live : undefined;
-  };
-
-  const restorableThread = (look: { get: Tx["get"]; deleted: Tx["deleted"] }, id: ThreadKey): Thread | undefined => {
-    const gone = look.deleted(threads, id);
-    if (gone) return gone;
-    const live = look.get(threads, id);
-    return live && hasDeletedUnseen(live) ? live : undefined;
-  };
 
   const onSharedThread = <I extends { readonly thread: ThreadKey }, O = void>(
     work: (tx: Tx, input: I, current: Thread) => O,
@@ -101,7 +86,9 @@ export function createCommentModule(options: CommentOptions = {}) {
     },
   });
 
-  return implement(commentModule, () => ({
+  return implement(commentModule, context => {
+    const creditOf = (by: By) => creditFor(by, context.device, options.identity, options.myIds);
+    return {
     operations: {
       createComment: {
         async look(input: Of<typeof createComment.input>, eye: Eye): Promise<Key | null> {
@@ -200,7 +187,7 @@ export function createCommentModule(options: CommentOptions = {}) {
             const parent = tx.need(comments, after);
             if (parent.thread !== thread) throw new Refusal("other-thread", commentRefusals["other-thread"]);
           }
-          const made = tx.create(comments, { thread, after, said: saidValue }, wanted ? { key: wanted } : {});
+          const made = tx.create(comments, { thread, after, said: saidValue, saw: tipsOfThread(tx, thread) }, wanted ? { key: wanted } : {});
           tx.change(threads, thread, current.resolved === true ? { last: made, resolved: null } : { last: made });
           return { comment: made };
         },
@@ -217,73 +204,63 @@ export function createCommentModule(options: CommentOptions = {}) {
       }),
       deleteComment: {
         async look({ comment }: Of<typeof deleteComment.input>, eye: Eye): Promise<Key | null> {
-          const row = eye.get(comments, comment);
+          const row = eye.get(comments, comment) ?? resurfacedComment(eye, comment);
           if (!row) return null;
-          const parent = threadOfComment(eye, row);
+          const parent = row.thread ? eye.get(threads, row.thread) : undefined;
           if (!parent || unsettled(parent, ["on"])) throw new Refusal("private", commentRefusals.private);
           return requireShared(parent.on, eye);
         },
         do(tx, { comment }, checkedTarget: Key | null) {
-          const row = tx.need(comments, comment);
-          const parent = threadOfComment(tx, row);
-          if (!parent || checkedTarget !== parent.on || unsettled(parent, ["on"])) {
+          const live = tx.get(comments, comment);
+          const row = live ?? resurfacedComment(tx, comment);
+          if (!row) tx.need(comments, comment);
+          const targetRow = row!;
+          const liveThread = targetRow.thread ? tx.get(threads, targetRow.thread) : undefined;
+          if (!liveThread || checkedTarget !== liveThread.on || unsettled(liveThread, ["on"])) {
             throw new Refusal("private", commentRefusals.private);
           }
-          allowDelete(checkDeleteRight(row, tx.by, myIdsOf(tx.by)));
-          const liveThread = row.thread ? tx.get(threads, row.thread) : undefined;
-          tx.delete(comments, comment);
-          if (liveThread) {
-            const nextLast = liveThread.last === comment
-              ? ([...tx.all(comments)].filter(one => one.thread === liveThread.thread).at(-1)?.comment ?? null)
-              : liveThread.last;
-            tx.change(threads, liveThread.thread, { last: nextLast });
-          }
+          allowDelete(checkDeleteRight(targetRow, tx.by, creditOf(tx.by)));
+          const saw = tipsOfThread(tx, liveThread.thread, false);
+          if (live) tx.delete(comments, comment);
+          tx.change(threads, liveThread.thread, { removed: { [comment]: saw } });
         },
       },
       restoreComment: {
         async look({ comment }: Of<typeof restoreComment.input>, eye: Eye): Promise<Key | null> {
-          const row = restorableComment(eye, comment);
-          if (!row) return null;
+          const row = eye.deleted(comments, comment);
+          if (!row || resurfacedComment(eye, comment)) return null;
           const parent = threadOfComment(eye, row);
           if (!parent || unsettled(parent, ["on"])) throw new Refusal("private", commentRefusals.private);
           return requireShared(parent.on, eye);
         },
         do(tx, { comment }, checkedTarget: Key | null) {
-          const row = restorableComment(tx, comment);
-          if (!row) {
-            if (tx.get(comments, comment)) throw new Refusal("stale", commentRefusals["not-deleted"]);
+          const row = tx.deleted(comments, comment);
+          if (!row || resurfacedComment(tx, comment)) {
+            if (tx.get(comments, comment) || row) throw new Refusal("stale", commentRefusals["not-deleted"]);
             throw new Refusal("missing", { zh: "找不到这条评论", en: "Comment not found" }, { in: comments.id, id: comment, fate: tx.fate(comments, comment) });
           }
           const parent = threadOfComment(tx, row);
           if (!parent || checkedTarget !== parent.on || unsettled(parent, ["on"])) {
             throw new Refusal("private", commentRefusals.private);
           }
-          allowDelete(checkDeleteRight(row, tx.by, myIdsOf(tx.by)));
-          const liveThread = row.thread ? tx.get(threads, row.thread) : undefined;
+          allowDelete(checkDeleteRight(row, tx.by, creditOf(tx.by)));
           tx.restore(comments, comment);
-          if (liveThread) {
-            const live = [...tx.all(comments)].filter(one => one.thread === liveThread.thread && one.comment !== row.comment);
-            live.push(row);
-            live.sort(orderByMade);
-            const nextLast = live.at(-1)?.comment ?? null;
-            if (nextLast !== liveThread.last) tx.change(threads, liveThread.thread, { last: nextLast });
-          }
         },
       },
       deleteThread: onSharedThread<Of<typeof deleteThread.input>>((tx, { thread }, current) => {
-        const own = [...tx.all(comments)].filter(one => one.thread === thread);
-        allowDelete(checkDeleteThreadRight(current, own, tx.by, myIdsOf(tx.by)));
+        const own = readThread(tx, thread).visible.map(item => item.comment);
+        allowDelete(checkDeleteThreadRight(current, own, tx.by, creditOf(tx.by)));
         tx.delete(threads, thread);
       }),
       restoreThread: {
         async look({ thread }: Of<typeof restoreThread.input>, eye: Eye): Promise<Key | null> {
-          const row = restorableThread(eye, thread);
+          const row = eye.deleted(threads, thread);
           if (!row) return null;
           if (unsettled(row, ["on"])) throw new Refusal("private", commentRefusals.private);
           return requireShared(row.on, eye);
         },
         do(tx, { thread }, checkedTarget: Key | null) {
-          const row = restorableThread(tx, thread);
+          const row = tx.deleted(threads, thread);
           if (!row) {
             if (tx.get(threads, thread)) throw new Refusal("stale", commentRefusals["thread-not-deleted"]);
             throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: thread, fate: tx.fate(threads, thread) });
@@ -292,7 +269,7 @@ export function createCommentModule(options: CommentOptions = {}) {
             throw new Refusal("private", commentRefusals.private);
           }
           const own = [...tx.all(comments)].filter(one => one.thread === thread);
-          allowDelete(checkDeleteThreadRight(row, own, tx.by, myIdsOf(tx.by)));
+          allowDelete(checkDeleteThreadRight(row, own, tx.by, creditOf(tx.by)));
           tx.restore(threads, thread);
         },
       },
@@ -303,7 +280,8 @@ export function createCommentModule(options: CommentOptions = {}) {
         return options.draw(screen, stay);
       },
     },
-  }));
+  };
+  });
 }
 
 export default createCommentModule();

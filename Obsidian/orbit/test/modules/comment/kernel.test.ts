@@ -7,8 +7,10 @@ import {
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
-import { hasDeletedUnseen, linesOf, standingOf } from "../../../src/modules/comment/rules.ts";
-import { agree, contract, implement, questions, resolveConflict, undo, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { hasDeletedUnseen, linesOf, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
+import { agentEntry, agree, contract, implement, questions, resolveConflict, undo, type Act, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
+import { Table } from "../../../src/kernel/store/table.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
 
@@ -897,11 +899,11 @@ test("delete and restore comment and thread keep replies under a deleted placeho
     { expect: [one.comment(reply.out.comment)!.$.revision, one.thread(thread)!.$.revision] },
   );
   assert.equal(one.comment(reply.out.comment), undefined);
-  assert.equal(one.thread(thread)!.last, first.out.comment);
+  assert.equal(readThread(one.device.orbit.store.lookUp, thread).last, first.out.comment);
   const trashedAgentReply = one.device.orbit.store.lookUp.deleted(comments, reply.out.comment)!;
   await one.call(restoreComment, { comment: reply.out.comment }, { expect: trashedAgentReply.$.revision });
   assert.equal(one.comment(reply.out.comment)?.said.text, "Agent answer");
-  assert.equal(one.thread(thread)!.last, reply.out.comment);
+  assert.equal(readThread(one.device.orbit.store.lookUp, thread).last, reply.out.comment);
 
   await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
   await meet();
@@ -933,40 +935,28 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
   );
   await meet();
 
+  const pairOf = (who: typeof one, id: CommentKey) => [who.comment(id)!.$.revision, who.thread(thread)!.$.revision] as const;
+
+  const beforeMissing = committedActs(one.device).length;
   await assert.rejects(one.call(deleteComment, { comment: first.out.comment }), refused("unseen"));
+  await assert.rejects(one.call(deleteComment, { comment: first.out.comment }, { expect: one.comment(first.out.comment)!.$.revision }), refused("unseen"));
+  await assert.rejects(one.call(deleteComment, { comment: first.out.comment }, { expect: one.thread(thread)!.$.revision }), refused("unseen"));
   await assert.rejects(one.call(deleteThread, { thread }), refused("unseen"));
+  await assert.rejects(one.as(AGENT)(deleteComment, { comment: agentReply.out.comment }, { dry: true, expect: one.comment(agentReply.out.comment)!.$.revision }), refused("unseen"));
+  assert.equal(committedActs(one.device).length, beforeMissing);
 
   const before = committedActs(two.device).length;
-  await assert.rejects(
-    two.call(deleteComment, { comment: first.out.comment }, { expect: two.comment(first.out.comment)!.$.revision }),
-    refused("not-yours"),
-  );
-  await assert.rejects(
-    two.call(deleteComment, { comment: agentReply.out.comment }, { expect: two.comment(agentReply.out.comment)!.$.revision }),
-    refused("not-yours"),
-  );
-  await assert.rejects(
-    two.call(deleteThread, { thread }, { expect: two.thread(thread)!.$.revision }),
-    refused("not-yours"),
-  );
+  await assert.rejects(two.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(two, first.out.comment) }), refused("not-yours"));
+  await assert.rejects(two.call(deleteComment, { comment: agentReply.out.comment }, { expect: pairOf(two, agentReply.out.comment) }), refused("not-yours"));
+  await assert.rejects(two.call(deleteThread, { thread }, { expect: two.thread(thread)!.$.revision }), refused("not-yours"));
   assert.equal(committedActs(two.device).length, before);
 
+  await assert.rejects(one.as(AGENT)(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) }), refused("not-yours"));
   await assert.rejects(
-    one.as(AGENT)(deleteComment, { comment: first.out.comment }, { expect: one.comment(first.out.comment)!.$.revision }),
+    one.as({ person: "gh-ann", agent: { id: "codex" } })(deleteComment, { comment: agentReply.out.comment }, { expect: pairOf(one, agentReply.out.comment) }),
     refused("not-yours"),
   );
-  await assert.rejects(
-    one.as({ person: "gh-ann", agent: { id: "codex" } })(
-      deleteComment,
-      { comment: agentReply.out.comment },
-      { expect: one.comment(agentReply.out.comment)!.$.revision },
-    ),
-    refused("not-yours"),
-  );
-  await assert.rejects(
-    one.as(AGENT)(deleteComment, { comment: agentReply.out.comment }, { expect: one.comment(agentReply.out.comment)!.$.revision }),
-    refused("ask-first"),
-  );
+  await assert.rejects(one.as(AGENT)(deleteComment, { comment: agentReply.out.comment }, { expect: pairOf(one, agentReply.out.comment) }), refused("ask-first"));
 
   const agentDeleteInput = { comment: agentReply.out.comment };
   const agentExpect = [one.comment(agentReply.out.comment)!.$.revision, one.thread(thread)!.$.revision];
@@ -1049,7 +1039,7 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
     }],
   }));
   await assert.rejects(
-    one.call(deleteComment, { comment: first.out.comment }, { expect: revBeforeEdit }),
+    one.call(deleteComment, { comment: first.out.comment }, { expect: [revBeforeEdit, one.thread(thread)!.$.revision] }),
     refused("changed"),
   );
 
@@ -1067,14 +1057,14 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
     }],
   }));
   await assert.rejects(
-    one.call(deleteComment, { comment: mysteryId }, { expect: one.comment(mysteryId)!.$.revision }),
+    one.call(deleteComment, { comment: mysteryId }, { expect: pairOf(one, mysteryId) }),
     refused("unknown-author"),
   );
 
   for (visibility of ["private", "unknown"] as const) {
     const actsBefore = committedActs(one.device).length;
     await assert.rejects(
-      one.call(deleteComment, { comment: first.out.comment }, { expect: one.comment(first.out.comment)!.$.revision }),
+      one.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) }),
       refused("private"),
     );
     await assert.rejects(
@@ -1084,7 +1074,7 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
     assert.equal(committedActs(one.device).length, actsBefore);
   }
   visibility = "shared";
-  await one.call(deleteComment, { comment: first.out.comment }, { expect: one.comment(first.out.comment)!.$.revision });
+  await one.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) });
   const deletedFirst = one.device.orbit.store.lookUp.deleted(comments, first.out.comment)!;
   visibility = "private";
   await assert.rejects(
@@ -1093,41 +1083,312 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
   );
 });
 
-test("two devices apart: deleted here and answered there stays marked, then keeps or deletes again", { tags: ["comment.delete"] }, async () => {
-  const { one, two, meet } = await start(["me", "me"]);
-  const first = await one.call(createComment, { on: { item: NOTE_A }, text: "Check harbour depth" });
+test("seen-or-refused holds for an agent allowed once and for missing or stale thread revisions", { tags: ["comment.delete", "comment.agent-write"] }, async () => {
+  const holder = contract({ id: "agent", name: { zh: "代理", en: "Agent" }, uses: [agentEntry] });
+  let entry: { open: (spec: any) => any } | undefined;
+  const holderMod: Module = {
+    of: holder,
+    load: async () => ({ default: implement(holder, ctx => { entry = ctx.use(agentEntry); return {}; }) }),
+  };
+  const { one, world } = await start(["gh-ann"], { extraModules: [holderMod] });
+  const first = await one.call(createComment, { on: { item: NOTE_A }, text: "Root" });
   const thread = first.out.thread;
-  await meet();
+  const agentReply = await one.as(AGENT)(replyTo, { thread, text: "Agent note" }, { expect: one.thread(thread)!.$.revision });
 
-  await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
-  const reply = await two.call(replyTo, { thread, text: "New soundings arrived!" }, { expect: two.thread(thread)!.$.revision });
-  await meet();
+  const run = entry!.open({
+    agent: AGENT.agent!,
+    from: one.device.orbit.me,
+    signal: new AbortController().signal,
+    bounds: ({ operation }: { operation: Operation }) =>
+      operation === deleteComment ? { yes: true } : { yes: false, code: "not-allowed", says: holder.name },
+  });
+  const actsBefore = committedActs(one.device).length;
+  await assert.rejects(
+    world.finish(run.call(deleteComment, { comment: agentReply.out.comment }, { expect: one.comment(agentReply.out.comment)!.$.revision })),
+    refused("unseen"),
+  );
+  assert.equal(committedActs(one.device).length, actsBefore);
 
-  for (const who of [one, two]) {
-    const live = who.thread(thread);
-    assert.ok(live, "thread deleted here and answered there must remain visible");
-    assert.equal(hasDeletedUnseen(live!), true);
-    assert.equal(who.comment(reply.out.comment)?.said.text, "New soundings arrived!");
+  const stalePair = [one.comment(agentReply.out.comment)!.$.revision, one.thread(thread)!.$.revision] as const;
+  const dry = await one.as(AGENT)(deleteComment, { comment: agentReply.out.comment }, { dry: true, key: "ag-del-stale", expect: stalePair });
+  await assert.rejects(
+    one.as(AGENT)(deleteComment, { comment: agentReply.out.comment }, { key: "ag-del-stale", plan: dry.plan!.seal, expect: stalePair }),
+    refused("ask-first"),
+  );
+  const q = [...one.device.orbit.me.all(questions)].find(item => item.plan.seal === dry.plan!.seal)!;
+  await one.call(agree, { question: q.key }, { press: one.device.orbit.press() });
+  await one.call(replyTo, { thread, text: "New reply after approval" });
+  const actsAfterReply = committedActs(one.device).length;
+  await assert.rejects(
+    one.as(AGENT)(deleteComment, { comment: agentReply.out.comment }, { key: "ag-del-stale", plan: dry.plan!.seal, expect: stalePair }),
+    refused("changed"),
+  );
+  await assert.rejects(
+    one.as(AGENT)(deleteComment, { comment: agentReply.out.comment }, { key: "ag-del-stale", plan: dry.plan!.seal, expect: stalePair[0] }),
+    refused("unseen"),
+  );
+  assert.equal(committedActs(one.device).length, actsAfterReply);
+});
+
+test("authorship credit: uncredited me stays device-local, identity.author credits person+device and refuses revoked authors", { tags: ["comment.delete", "comment.authorship"] }, async () => {
+  const uncredited = await start(["me", "me"]);
+  const solo = await uncredited.one.call(createComment, { on: { item: NOTE_A }, text: "Device one only" });
+  await uncredited.meet();
+  await assert.rejects(
+    uncredited.two.call(deleteComment, { comment: solo.out.comment }, { expect: [uncredited.two.comment(solo.out.comment)!.$.revision, uncredited.two.thread(solo.out.thread)!.$.revision] }),
+    refused("not-yours"),
+  );
+  await assert.rejects(
+    uncredited.two.call(deleteThread, { thread: solo.out.thread }, { expect: uncredited.two.thread(solo.out.thread)!.$.revision }),
+    refused("not-yours"),
+  );
+  await uncredited.one.call(deleteComment, { comment: solo.out.comment }, { expect: [uncredited.one.comment(solo.out.comment)!.$.revision, uncredited.one.thread(solo.out.thread)!.$.revision] });
+  assert.equal(uncredited.one.comment(solo.out.comment), undefined);
+
+  let revokedDevice: string | null = null;
+  const credited = await start(["me", "me"], {
+    moduleOptions: () => ({
+      identity: {
+        author: wrote => (wrote.device && wrote.device !== revokedDevice && wrote.by?.person === "me" ? "gh-ann" : null),
+        mine: () => ["gh-ann"],
+      },
+    }),
+  });
+  const shared = await credited.one.call(createComment, { on: { item: NOTE_A }, text: "Credited across devices" });
+  await credited.meet();
+  await credited.two.call(deleteComment, { comment: shared.out.comment }, { expect: [credited.two.comment(shared.out.comment)!.$.revision, credited.two.thread(shared.out.thread)!.$.revision] });
+  await credited.meet();
+  assert.equal(credited.one.comment(shared.out.comment), undefined);
+  await credited.one.call(restoreComment, { comment: shared.out.comment }, { expect: credited.one.device.orbit.store.lookUp.deleted(comments, shared.out.comment)!.$.revision });
+  await credited.meet();
+
+  revokedDevice = credited.one.device.orbit.store.device;
+  await assert.rejects(
+    credited.two.call(deleteComment, { comment: shared.out.comment }, { expect: [credited.two.comment(shared.out.comment)!.$.revision, credited.two.thread(shared.out.thread)!.$.revision] }),
+    refused("not-yours"),
+  );
+});
+
+test("deleted here, answered there: comment and thread stay visible in both arrival orders, survive restarts, respect Tuesday replies and converge across 3 devices", { tags: ["comment.delete"] }, async () => {
+  for (const mode of ["comment-after", "comment-thread-reply", "thread"] as const) {
+    for (const order of ["delete-first", "reply-first"] as const) {
+      const { one, two, hub, world } = await start(["gh-ann", "gh-bo"]);
+      const syncInOrder = async (devices: readonly (typeof one)[]) => {
+        for (let round = 0; round < 2; round++) {
+          for (const d of devices) { await world.finish(hub.meet(d.device, "git")); await world.run(); }
+        }
+      };
+      const first = await one.call(createComment, { on: { item: NOTE_A }, text: "Original words" });
+      const thread = first.out.thread, root = first.out.comment;
+      await syncInOrder([one, two]);
+
+      if (mode === "thread") {
+        await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
+      } else {
+        await one.call(deleteComment, { comment: root }, { expect: [one.comment(root)!.$.revision, one.thread(thread)!.$.revision] });
+      }
+      const reply = await two.call(
+        replyTo,
+        { thread, ...(mode === "comment-after" ? { after: root } : {}), text: "Unseen reply" },
+        { expect: two.thread(thread)!.$.revision },
+      );
+
+      await one.device.close();
+      await one.open();
+      await syncInOrder(order === "delete-first" ? [one, two] : [two, one]);
+
+      for (const who of [one, two]) {
+        const view = readThread(who.device.orbit.store.lookUp, thread);
+        assert.ok(view.thread, `${mode}/${order}: thread visible`);
+        assert.equal(who.thread(thread)!.last, reply.out.comment, `${mode}/${order}: threads.last never offline null`);
+        assert.equal(view.last, reply.out.comment, `${mode}/${order}: readThread.last is reply`);
+        assert.deepEqual(view.visible.map(v => v.comment.comment), [root, reply.out.comment]);
+        if (mode === "thread") {
+          assert.equal(view.deletedBeforeReply?.by?.person, "gh-ann");
+          await assert.rejects(who.call(restoreThread, { thread }, { expect: who.thread(thread)!.$.revision }), refused("stale"));
+        } else {
+          assert.equal(view.visible[0]!.deletedBeforeReply?.by?.person, "gh-ann");
+          assert.equal(view.deleted.length, 0);
+        }
+      }
+
+      if (mode !== "thread") {
+        const rootNow = readThread(one.device.orbit.store.lookUp, thread).visible[0]!.comment;
+        await one.call(deleteComment, { comment: root }, { expect: [rootNow.$.revision, one.thread(thread)!.$.revision] });
+        await syncInOrder([one, two]);
+        for (const who of [one, two]) {
+          const view = readThread(who.device.orbit.store.lookUp, thread);
+          assert.deepEqual(view.visible.map(v => v.comment.comment), [reply.out.comment]);
+          assert.deepEqual(view.deleted.map(c => c.comment), [root]);
+          assert.equal(view.last, reply.out.comment);
+        }
+      }
+    }
   }
 
-  await one.call(restoreThread, { thread }, { expect: one.thread(thread)!.$.revision });
-  await meet();
-  for (const who of [one, two]) {
-    assert.equal(hasDeletedUnseen(who.thread(thread)!), false);
-    assert.equal(who.allComments().length, 2);
+  const samePerson = await start(["me", "me"], {
+    moduleOptions: () => ({
+      identity: { author: wrote => (wrote.device && wrote.by?.person === "me" ? "gh-ann" : null), mine: () => ["gh-ann"] },
+    }),
+  });
+  const root2 = await samePerson.one.call(createComment, { on: { item: NOTE_A }, text: "Same person two devices" });
+  await samePerson.meet();
+  await samePerson.one.call(deleteThread, { thread: root2.out.thread }, { expect: samePerson.one.thread(root2.out.thread)!.$.revision });
+  await samePerson.two.call(replyTo, { thread: root2.out.thread, text: "My other device replied" }, { expect: samePerson.two.thread(root2.out.thread)!.$.revision });
+  await samePerson.meet();
+  assert.equal(readThread(samePerson.one.device.orbit.store.lookUp, root2.out.thread).deletedBeforeReply?.by?.person, "me");
+  await samePerson.one.call(deleteThread, { thread: root2.out.thread }, { expect: samePerson.one.thread(root2.out.thread)!.$.revision });
+  await samePerson.meet();
+  assert.equal(samePerson.one.thread(root2.out.thread), undefined);
+  assert.equal(samePerson.two.thread(root2.out.thread), undefined);
+
+  const three = await start(["gh-ann", "gh-bo", "gh-cy"]);
+  const [ann, bo, cy] = three.all as [typeof three.one, typeof three.one, typeof three.one];
+  const syncPair = async (pair: readonly (typeof ann)[]) => {
+    for (let r = 0; r < 2; r++) for (const d of pair) { await three.world.finish(three.hub.meet(d.device, "git")); await three.world.run(); }
+  };
+  const c1 = await ann.call(createComment, { on: { item: NOTE_A }, text: "Root across three" });
+  const t3 = c1.out.thread;
+  await three.meet();
+
+  await ann.call(deleteComment, { comment: c1.out.comment }, { expect: [ann.comment(c1.out.comment)!.$.revision, ann.thread(t3)!.$.revision] });
+  const c2 = await bo.call(replyTo, { thread: t3, text: "Bo offline" }, { expect: bo.thread(t3)!.$.revision });
+  const c3 = await cy.call(replyTo, { thread: t3, text: "Cy offline" }, { expect: cy.thread(t3)!.$.revision });
+
+  await syncPair([ann, bo]);
+  assert.deepEqual(readThread(ann.device.orbit.store.lookUp, t3).visible.map(v => v.comment.comment), [c1.out.comment, c2.out.comment]);
+  const c1Resurfaced = readThread(ann.device.orbit.store.lookUp, t3).visible[0]!.comment;
+  await ann.call(deleteComment, { comment: c1.out.comment }, { expect: [c1Resurfaced.$.revision, ann.thread(t3)!.$.revision] });
+  await syncPair([ann, bo]);
+  assert.deepEqual(readThread(bo.device.orbit.store.lookUp, t3).visible.map(v => v.comment.comment), [c2.out.comment]);
+
+  await three.meet();
+  for (const who of [ann, bo, cy]) {
+    const view = readThread(who.device.orbit.store.lookUp, t3);
+    assert.deepEqual(view.visible.map(v => v.comment.comment), [c1.out.comment, c2.out.comment, c3.out.comment]);
+    assert.equal(view.visible[0]!.deletedBeforeReply?.by?.person, "gh-ann");
   }
 
-  await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
-  const secondReply = await two.call(replyTo, { thread, text: "Second unseen answer" }, { expect: two.thread(thread)!.$.revision });
-  await meet();
-  assert.equal(hasDeletedUnseen(one.thread(thread)!), true);
+  const c1Again = readThread(ann.device.orbit.store.lookUp, t3).visible[0]!.comment;
+  await ann.call(deleteComment, { comment: c1.out.comment }, { expect: [c1Again.$.revision, ann.thread(t3)!.$.revision] });
+  await three.meet();
+  for (const who of [ann, bo, cy]) {
+    const view = readThread(who.device.orbit.store.lookUp, t3);
+    assert.deepEqual(view.visible.map(v => v.comment.comment), [c2.out.comment, c3.out.comment]);
+    assert.deepEqual(view.deleted.map(c => c.comment), [c1.out.comment]);
+  }
 
-  await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
+  const tuesday = await start(["gh-ann", "gh-bo", "gh-cy"]);
+  const [a2, b2, cy2] = tuesday.all as [typeof tuesday.one, typeof tuesday.one, typeof tuesday.one];
+  const sync2 = async (pair: readonly (typeof a2)[]) => {
+    for (let r = 0; r < 2; r++) for (const d of pair) { await tuesday.world.finish(tuesday.hub.meet(d.device, "git")); await tuesday.world.run(); }
+  };
+  const m1 = await a2.call(createComment, { on: { item: NOTE_A }, text: "Monday" });
+  await tuesday.meet();
+  await a2.call(deleteComment, { comment: m1.out.comment }, { expect: [a2.comment(m1.out.comment)!.$.revision, a2.thread(m1.out.thread)!.$.revision] });
+  await sync2([a2, b2]);
+  const tueReply = await b2.call(replyTo, { thread: m1.out.thread, text: "Tuesday reply after delete" }, { expect: b2.thread(m1.out.thread)!.$.revision });
+  await sync2([a2, b2]);
+  assert.deepEqual(readThread(b2.device.orbit.store.lookUp, m1.out.thread).visible.map(v => v.comment.comment), [tueReply.out.comment]);
+  const offCy = await cy2.call(replyTo, { thread: m1.out.thread, text: "Cy offline since Monday" }, { expect: cy2.thread(m1.out.thread)!.$.revision });
+  await tuesday.meet();
+  for (const who of [a2, b2, cy2]) {
+    const view = readThread(who.device.orbit.store.lookUp, m1.out.thread);
+    assert.deepEqual(view.visible.map(v => v.comment.comment), [m1.out.comment, tueReply.out.comment, offCy.out.comment]);
+    assert.equal(view.visible[0]!.deletedBeforeReply?.by?.person, "gh-ann");
+  }
+});
+
+test("2,000 random arrival orders across 3 devices converge to the exact same thread state", { tags: ["comment.delete"] }, async () => {
+  const { all, hub, world, meet } = await start(["gh-ann", "gh-bo", "gh-cy"]);
+  const [ann, bo, cy] = all as [typeof all[0], typeof all[0], typeof all[0]];
+  const syncPair = async (pair: readonly (typeof ann)[]) => {
+    for (let r = 0; r < 2; r++) for (const d of pair) { await world.finish(hub.meet(d.device, "git")); await world.run(); }
+  };
+  const r1 = await ann.call(createComment, { on: { item: NOTE_A }, text: "R1" });
+  const t = r1.out.thread;
+  const r2 = await ann.call(createComment, { on: { item: NOTE_B }, text: "T2 root" });
+  const t2 = r2.out.thread;
   await meet();
-  for (const who of [one, two]) {
-    assert.equal(who.thread(thread), undefined);
-    assert.equal(who.device.orbit.me.fate(threads, thread), "deleted");
-    assert.equal(who.comment(secondReply.out.comment)?.said.text, "Second unseen answer");
+  const c2 = await bo.call(replyTo, { thread: t, after: r1.out.comment, text: "R2" });
+  await meet();
+
+  await ann.call(deleteComment, { comment: r1.out.comment }, { expect: [ann.comment(r1.out.comment)!.$.revision, ann.thread(t)!.$.revision] });
+  await ann.call(deleteThread, { thread: t2 }, { expect: ann.thread(t2)!.$.revision });
+  const c3 = await bo.call(replyTo, { thread: t, text: "R3 offline" });
+  const c4 = await cy.call(replyTo, { thread: t, after: c2.out.comment, text: "R4 offline" });
+  await bo.call(replyTo, { thread: t2, text: "T2 reply offline" });
+  await syncPair([ann, bo]);
+  await bo.call(deleteComment, { comment: c2.out.comment }, { expect: [bo.comment(c2.out.comment)!.$.revision, bo.thread(t)!.$.revision] });
+  await cy.call(replyTo, { thread: t, text: "R5 cy follow-up" });
+  await cy.call(replyTo, { thread: t2, text: "T2 cy reply" });
+  await meet();
+
+  const snapshotOf = (look: CommentRead) => [t, t2].map(id => {
+    const view = readThread(look, id);
+    return {
+      id,
+      threadPresent: Boolean(view.thread),
+      threadLast: view.thread?.last ?? null,
+      threadDeletedBy: view.deletedBeforeReply?.act ?? null,
+      visible: view.visible.map(v => [v.comment.comment, v.deletedBeforeReply?.act ?? null]),
+      deleted: view.deleted.map(c => c.comment),
+      last: view.last,
+    };
+  });
+  const expected = snapshotOf(ann.device.orbit.store.lookUp);
+  assert.deepEqual(snapshotOf(bo.device.orbit.store.lookUp), expected);
+  assert.deepEqual(snapshotOf(cy.device.orbit.store.lookUp), expected);
+  assert.ok(expected[0]!.visible.some(([id]) => id === c3.out.comment));
+  assert.ok(expected[0]!.visible.some(([id]) => id === c4.out.comment));
+  assert.ok(expected[1]!.threadPresent && expected[1]!.threadDeletedBy);
+
+  const byAct = new Map<string, Act>();
+  for (const who of [ann, bo, cy]) for (const act of committedActs(who.device) as unknown as readonly Act[]) byAct.set(act.act, act);
+  const allActs = [...byAct.values()];
+  assert.ok(allActs.length >= 8);
+
+  let seed = 0x12345678;
+  const nextRand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  const replayOnce = (ordered: readonly Act[]) => {
+    const order = new Order();
+    const tTable = new Table(threads, order);
+    const cTable = new Table(comments, order);
+    for (const incoming of ordered) {
+      for (const { act: line, twin } of order.take(incoming)) {
+        for (const change of line.do) {
+          if (change.in === threads.id) tTable.fold(stampOf(line), change, twin);
+          else if (change.in === comments.id) cTable.fold(stampOf(line), change, twin);
+        }
+      }
+    }
+    const look: CommentRead = {
+      get: (of, key) => (of === threads ? tTable.get(key) : cTable.get(key)) as any,
+      deleted: (of, key) => (of === threads ? tTable.deleted(key) : cTable.deleted(key)) as any,
+      all: of => (of === threads ? tTable.all() : cTable.all()) as any,
+      deletedOf: of => (of === threads ? tTable.deletedOf() : cTable.deletedOf()) as any,
+      wrote: (of, key, field, member) => {
+        const tbl = of === threads ? tTable : cTable;
+        return tbl.heads(key, member ? field + "/" + member : field)[0]?.stamp ?? null;
+      },
+      fate: (of, key) => {
+        const f = (of === threads ? tTable : cTable).fate(key);
+        return f === "travelling" ? "unknown" : f;
+      },
+    };
+    return snapshotOf(look);
+  };
+
+  for (let i = 0; i < 2000; i++) {
+    const shuffled = [...allActs];
+    for (let j = shuffled.length - 1; j > 0; j--) {
+      const k = Math.floor(nextRand() * (j + 1));
+      [shuffled[j], shuffled[k]] = [shuffled[k]!, shuffled[j]!];
+    }
+    assert.deepEqual(replayOnce(shuffled), expected, `mismatch on random order #${i}`);
   }
 });
 

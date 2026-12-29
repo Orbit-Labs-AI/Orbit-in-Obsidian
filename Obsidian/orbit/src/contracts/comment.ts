@@ -1,5 +1,5 @@
 import {
-  byPerson, collection, command, contract, dialog, digest, either, event, flag, json, key, list, maybe, one, operation, shape, text, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, either, event, flag, json, key, list, maybe, named, one, operation, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Name, Of, Rec } from "../kernel/index.ts";
 
@@ -35,6 +35,13 @@ export const draftOf = (
   return ["comment", person, kind, id];
 };
 
+export const deleteSays: Name = {
+  zh: "所有设备上都会隐藏，文字仍保留在记录中。",
+  en: "Hidden on all devices. The words stay in the log.",
+};
+
+const actIds = list(text(100), 200);
+
 export const threads = collection({
   id: "comment.threads",
   feature: "comment.write",
@@ -45,9 +52,10 @@ export const threads = collection({
     anchor: maybe(key("anchor")),
     resolved: maybe(flag()),
     last: maybe(key("comment")),
+    removed: named(actIds, 10_000, key("comment")),
   },
-  countsFor: { resolved: ["last"] },
-  quiet: ["last"],
+  countsFor: { resolved: ["last"], removed: ["last"] },
+  quiet: ["last", "removed"],
   replaces: [
     "team/orbit-identity/record/Collaboration/log/events/<uuid>.json",
     "personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json",
@@ -64,6 +72,7 @@ export const comments = collection({
     after: maybe(key("comment")),
     said,
     reactions: byPerson(one(["like", "dislike"])),
+    saw: maybe(actIds),
   },
 });
 
@@ -207,9 +216,9 @@ export const deleteComment = operation({
   does: "write",
   agent: "asks",
   name: { zh: "删除评论", en: "Delete a comment" },
-  what: { zh: "在所有设备上隐藏一条评论，回复会留下；文字仍在记录文件和 Git 历史中。", en: "Hides a comment on all devices and keeps its replies; its words stay in the files of the log and in Git’s history." },
+  what: deleteSays,
   input: shape({ comment: commentKey }),
-  writes: [writes(comments, { delete: true }), writes(threads, { fields: ["last"] })],
+  writes: [writes(comments, { delete: true }), writes(threads, { fields: ["removed"] })],
   refuses: deleteRefuses,
   says: (_, language) => language === "zh" ? "删除这条评论" : "Delete this comment",
   example: { input: { comment: "comment:k7m2q9xd4p" } },
@@ -223,7 +232,7 @@ export const restoreComment = operation({
   name: { zh: "恢复评论", en: "Restore a comment" },
   what: { zh: "让删除的评论回到原来的位置。", en: "Brings a deleted comment back to where it stood." },
   input: shape({ comment: commentKey }),
-  writes: [writes(comments, { delete: true }), writes(threads, { fields: ["last"] })],
+  writes: [writes(comments, { delete: true })],
   refuses: deleteRefuses,
   says: (_, language) => language === "zh" ? "恢复这条评论" : "Restore this comment",
   example: { input: { comment: "comment:k7m2q9xd4p" } },
@@ -235,7 +244,7 @@ export const deleteThread = operation({
   does: "write",
   agent: "asks",
   name: { zh: "删除整段讨论", en: "Delete a whole thread" },
-  what: { zh: "在所有设备上隐藏一段讨论和其中全部回复，可以恢复。", en: "Hides a thread with all its replies on all devices; it can be restored." },
+  what: deleteSays,
   input: shape({ thread: threadKey }),
   writes: [writes(threads, { delete: true })],
   refuses: deleteRefuses,
@@ -363,7 +372,8 @@ export const commentModule = contract({
     "came-meanwhile": { zh: "你写的时候来了 {n} 条回复", en: "{n|reply|replies} came while you were writing" },
     "two-wordings": { zh: "这条评论在两台设备上写成了不同的内容", en: "This comment was written differently on two devices" },
     keep: { zh: "用这一版", en: "Keep this one" },
-    "delete-says": { zh: "所有设备上都会隐藏；文字仍留在记录文件和 Git 历史中。", en: "It is hidden on all devices; its words stay in the files of the log and in Git’s history." },
+    "delete-says": deleteSays,
+    "deleted-before-reply": { zh: "{person}在这条回复之前删除了它", en: "Deleted by {person} before this reply" },
     deleted: { zh: "已删除", en: "Deleted" },
     more: { zh: "展开全文", en: "Show all of it" },
     less: { zh: "收起", en: "Show less" },
