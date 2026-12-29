@@ -55,7 +55,6 @@ export const oldPlaces: readonly OldPlace[] = [
   read("archives", "归档、删除和恢复操作", "What was archived, deleted and restored together", "vault", /^Collaboration\/log\/lifecycle\/|^Orbit\/data\/state\/lifecycle-ops/, "lifecycle.old"),
   read("unfinished", "没有做完的归档或删除", "An archive or a deletion that stopped halfway", "storage", /^orbit-lifecycle-retries$/, "lifecycle.old"),
   read("moves", "Git 历史中的移动记录", "Moves from Git’s history", "plugins", /^orbit-identity\/snapshots\/moves-index\./, "transfer.start"),
-  read("kept-lists", "由 Orbit 维护的清单", "Lists that Orbit keeps current", "vault", /^Tools\/obsidian\/registries\.json$|^Attachments\/清单\.json$/, "lifecycle.old"),
   read("published", "发布到 GitHub 的笔记", "Notes that were published on GitHub", "vault", /^Collaboration\/records\/publications\/|^Orbit\/data\/publications\//, "forge.old"),
   read("conflicts", "还没有选定的两种写法", "Two versions of which nobody has chosen one", "vault", /^Collaboration\/state\/conflicts\//, "sync.old-conflicts"),
   read("sections", "文件列表的分区规则", "Sections of the file list", "vault", /^\.split-explorer$/, "split"),
@@ -65,13 +64,13 @@ export const oldPlaces: readonly OldPlace[] = [
 
   // Choices, drafts, layout, keys
   read("settings", "设置", "Settings", "plugins", /^orbit-[a-z-]+\/data\.json$|^orbit-sync\/(?:device|local|config-state)\.json$|^obsidian-git\/data\.json$/, "transfer.retry"),
-  read("team-settings", "团队共享的设置", "Settings that the team shares", "vault", /^Tools\/obsidian\/(?:sync\.json$|plugins\/)|^Collaboration\/team\/(?:scope|team)\.json$|^Orbit\/data\/scope\.json$/, "transfer.retry"),
+  read("team-settings", "团队共享的设置", "Settings that the team shares", "vault", /^Tools\/obsidian\/(?:(?:sync|registries)\.json$|plugins\/)|^Collaboration\/team\/(?:scope|team)\.json$|^Orbit\/data\/scope\.json$/, "transfer.retry"),
   read("loose-settings", "单独保存的设置", "Settings that were kept apart", "storage", /^(?:orbit-(?:tweet-card|cards)-offline|orbit-projects:apiBase|orbit-identity-team|obsidian-git:gitPath)$/, "transfer.retry"),
   read("drafts", "没有发出的草稿", "Drafts that were not sent", "storage", /^(?:orbit-comments-(?:drafts|unsent)|orbit-decisions-drafts|orbit-ui-draft:|orbit-projects-outbox:|orbit-projects:(?!apiBase$|device:))/, "transfer.retry"),
   read("layout", "团队的侧边栏", "The sidebars of the team", "vault", /^Tools\/obsidian\/layout\.json$/, "transfer.retry"),
   read("tabs", "其他设备上打开的标签页", "Tabs that were open on another device", "vault", /^Collaboration\/state\/accounts\/[^/]+\/workspace--/, "transfer.retry"),
   read("widths", "正文宽度", "Text width", "storage", /^orbit-(?:identity-)?text-width/, "layout"),
-  read("cards", "已下载的链接卡片", "Link cards that were loaded", "plugins", /^orbit-tweet-card\/cache\.json$/, "card"),
+  read("cards", "已下载的链接卡片", "Link cards that were loaded", "plugins", /^orbit-tweet-card\/cache\.json$/, "card.take-over"),
   read("github-key", "GitHub 登录", "The sign-in at GitHub", "secret", /^orbit-projects-(?:github-|token$)/, "forge"),
   read("first-events", "最早版本的隐藏记录", "Hidden records of the first builds", "vault", /^\.orbit-collab\/events\//, "transfer.start"),
 
@@ -79,7 +78,7 @@ export const oldPlaces: readonly OldPlace[] = [
   left("canvases", "导出的白板", "Exported whiteboards", "vault", /^Collaboration\/records\/canvases\/|^Orbit\/画布\//, file),
   left("reports", "Agent 的报告", "Reports of agents", "vault", /^Collaboration\/reports\//, file),
   left("releases", "旧插件的更新通知", "News about old plugin builds", "vault", /^Collaboration\/records\/releases\//, { zh: "说的是旧插件的版本；新版自己更新。", en: "It is about builds of the old plugins. The new Orbit updates itself." }),
-  left("made-files", "旧版生成的说明、目录和索引", "Guides, catalogues and indexes", "vault", /^Collaboration\/(?:README\.md|catalog\.json|store\.json|team\/catalog\.json|records\/tasks\.base|state\/index\/|log\/staging\/)|^Collaboration\/log\/packs\/.+\.index\.json$|^Orbit\/(?:README\.md|store\.json|data\/attachments\.json)$/, own),
+  left("made-files", "旧版生成的说明、目录和索引", "Guides, catalogues and indexes", "vault", /^Collaboration\/(?:README\.md|catalog\.json|store\.json|team\/catalog\.json|records\/tasks\.base|state\/index\/|log\/staging\/)|^Collaboration\/log\/packs\/.+\.index\.json$|^Orbit\/(?:README\.md|store\.json|data\/attachments\.json)$|^Attachments\/清单\.json$/, own),
   left("errors", "旧版的错误记录", "Errors of the old version", "vault", /^Collaboration\/log\/diagnostics\//, { zh: "旧版只保留三个月，与新版无关。", en: "The old version kept them for three months; they say nothing about the new one." }),
   left("device-errors", "旧版在本机的错误记录", "Errors of the old version on this device", "plugins", /^orbit-personal\/diagnostics\//, { zh: "旧版只保留三个月，与新版无关。", en: "The old version kept them for three months; they say nothing about the new one." }),
   left("caches", "旧插件的缓存", "Caches of the old plugins", "plugins", /^orbit-identity\/(?:index|journal-cache)\/|^orbit-identity\/(?:history-entries|rollover)\.json$|^orbit-(?:projects|comments)\/(?:snapshots|cache)|^orbit-notify\/(?:stats-cache\/|delivery\/.+cursors\.json$|activity\/[^/]+\/snapshot\.json$)/, own),
