@@ -88,6 +88,7 @@ export function changesOf(context: Context, here: Places, vault: Files | undefin
     if (!touched.length) return mayEdit();
     for (const word of touched) {
       let answer: May;
+      if (word === "path" && !isFolder && change.is === "change" && change.new === path && !by.agent && here.sets(path, false, by).yes) continue;
       if (word === "priority" || !isFolder && word === "path") answer = mayEdit();
       else if (by.agent && word !== "edits" && word !== "owners" && word !== "editors" && word !== "duty") answer = notByAgents(path);
       else if (word === "path" && change.is === "change" && !by.restores) answer = here.reads.may({ does: "move", path, into: parentOf(String(change.new)) }, by);

@@ -126,17 +126,30 @@ test("a folder that a carrier moved here brings its rule by itself, so nothing i
   await one.close();
 });
 
-test("a note keeps its lock wherever it goes, and another note at its old path has none", { tags: ["access.protect"] }, async () => {
-  const one = await home(VAULT);
-  await one.protect("Notes/Plan.md", { locked: true });
-  await one.move("Notes/Plan.md", "Café/Plan.md");
-  assert.equal(await one.write("Café/Plan.md", "me"), "locked");
-  one.kit.files.put("Notes/Plan.md", "Another.\n");
-  one.pages.files.set("Notes/Plan.md", "Another.\n");
-  one.kit.files.flush();
-  await one.world.run();
-  assert.equal(await one.write("Notes/Plan.md", "me"), null);
-  await one.close();
+test("a locked note follows renames and moves by key and accepts the first write after its owner unlocks it", { tags: ["access.protect", "access.check"] }, async t => {
+  for (const [from, to, path] of [
+    ["Notes/Plan.md", "Notes/Idea.md", "Notes/Idea.md"],
+    ["Notes/Plan.md", "Café/Plan.md", "Café/Plan.md"],
+    ["Notes", "Journal", "Journal/Plan.md"],
+  ] as const) {
+    const one = await home(VAULT);
+    t.after(() => one.close());
+    await one.protect("Notes/Plan.md", { locked: true });
+    await one.world.run();
+    const note = [...one.orbit.me.all(places)][0]!.note;
+    await one.move(from, to);
+    assert.equal(await one.write(path, "me"), "locked");
+    one.kit.files.put("Notes/Plan.md", "Another.\n");
+    one.pages.files.set("Notes/Plan.md", "Another.\n");
+    one.kit.files.flush();
+    await one.world.run();
+    assert.equal(await one.write("Notes/Plan.md", "me"), null);
+    assert.equal(one.offers(protectPlace, { path, locked: false }), true);
+    await one.protect(path, { locked: false });
+    assert.deepEqual([...one.orbit.me.all(places)].map(row => [row.note, row.path, row.locked]), [[note, path, false]]);
+    assert.equal(await one.write(path, "me"), null);
+    assert.match(one.pages.files.get(path)!, /A plan\.\n\nOne more line\./);
+  }
 });
 
 test("nothing about a private place reaches the shared log, also when a folder moves there", { tags: ["access.protect", "access.rule-rename"] }, async () => {

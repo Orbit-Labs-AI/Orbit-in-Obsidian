@@ -7,6 +7,7 @@ import { contract, give, implement, switchModule, undo, updateSettings, type Mod
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { Home, home } from "./home.ts";
+import { named } from "../identity/named.ts";
 
 const VAULT = { "Finance/Budget.md": "Budget.\n", "Finance/Secret/Pay.md": "Pay.\n", "Notes/Plan.md": "Plan.\n" };
 /** What module `guard` will prove: who maintained when he wrote something. Without an entry nothing is known. */
@@ -31,6 +32,27 @@ async function press(people: readonly string[], { proof, roles = ["alice"] }: { 
 const enforce = (one: Home) => one.press(updateSettings, { for: "team", set: { [enforceRules.id]: true } });
 const rule = { path: "Finance", edits: "chosen", editors: { add: ["bob"] }, owners: { add: ["dan"] } } as const;
 const may = async (one: Home, path = "Finance/Budget.md") => one.write(path, "me");
+
+test("a team reminder and an enforced refusal name the person in charge in both languages", { tags: ["access.check", "access.enforce"] }, async t => {
+  let starts = 0;
+  const directory = named(new Map([["dan", "Daniel Chen"]]), "alice", async () => { starts++; });
+  const one = await home(VAULT, { person: "alice", team: true, more: [directory] });
+  t.after(() => one.close());
+  one.orbit.setRole("maintainer");
+  await one.press(updateSettings, { for: "team", set: { [privateFolder.id]: "" } });
+  const check = () => one.finish(one.orbit.me.call(checkAccess, { path: "Finance/Budget.md", person: "bob" }));
+  assert.equal((await check()).may, true);
+  assert.equal(starts, 0);
+  await one.world.finish(one.orbit.part("identity").start());
+  await one.press(updateRule, { path: "Finance", edits: "owners", owners: { add: ["dan"] } });
+  for (const enforced of [false, true]) {
+    if (enforced) await enforce(one);
+    const { may, code, ask, says } = await check();
+    assert.deepEqual([may, code, ask], [!enforced, "in-charge", ["dan"]]);
+    assert.equal(says?.en, "Daniel Chen is in charge of “Finance”. Ask for the right to edit it.");
+    assert.equal(says?.zh, "由Daniel Chen负责“Finance”，请先申请修改权限。");
+  }
+});
 
 test("a name that a maintainer entered opens on every device, and one from anybody else closes only", { tags: ["access.rules", "access.maintainers"] }, async () => {
   for (const [who, proof, bob] of [["alice", { alice: {} }, null], ["carol", { alice: {}, carol: null }, "nobody"], ["carol", { alice: {} }, "nobody"], ["alice", undefined, "nobody"]] as const) {

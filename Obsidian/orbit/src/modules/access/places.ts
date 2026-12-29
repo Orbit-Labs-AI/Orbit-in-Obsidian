@@ -2,6 +2,7 @@ import {
   enforceRules, localRights, placeRules, places, refusals, touches, type About, type AccessReads, type Place, type PlaceMay, type PlaceRule, type Touch, type Why,
 } from "../../contracts/access.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
 import type { Asked, By, Context, Item, May, Point, Stamp } from "../../kernel/index.ts";
 import { authorOf, nameAuthor } from "../../shared/author.ts";
@@ -38,12 +39,12 @@ export function placesOf(context: Context): Places {
   let isStale = true, newest: Stamp | undefined, located: readonly Located[] | null = null, judge: Judge | null = null;
   const changed = () => { isStale = true; for (const one of [...watching]) one(); };
   /** What another module gives, asked for from the first time that it is needed: whoever sets nothing starts nobody. Null: it is on its way. Undefined: nobody gives it, or he can't. */
-  const once = <Code extends { watch(changed: () => void): () => void }>(point: Point<any, Code>) => {
-    let given: Code | null | undefined, from: Item<any, Code> | undefined, isAsked = false, stop = () => {};
-    const take = (item: Item<any, Code> | undefined, code: Code | null | undefined) => {
+  const once = <Data, Code>(point: Point<Data, Code>, watch?: (code: Code) => () => void) => {
+    let given: Code | null | undefined, from: Item<Data, Code> | undefined, isAsked = false, stop = () => {};
+    const take = (item: Item<Data, Code> | undefined, code: Code | null | undefined) => {
       if (item !== from) return;
       stop();
-      stop = code?.watch(changed) ?? (() => {});
+      stop = code && watch ? watch(code) : () => {};
       given = code;
       changed();
     };
@@ -61,7 +62,9 @@ export function placesOf(context: Context): Places {
       return given;
     };
   };
-  const register = once<FileRegister>(fileRegister), keepers = once(maintainers);
+  const register = once(fileRegister, code => code.watch(changed)), keepers = once(maintainers, code => code.watch(changed));
+  const identity = once(identityReads);
+  if (isTeam) context.hear(identityChanged, changed);
   let others: readonly Item<unknown, PlaceRule>[] = [];
   context.defer(context.items(placeRules, items => { others = items; changed(); }));
   context.defer(context.rights(() => { changed(); now(); }));
@@ -79,7 +82,7 @@ export function placesOf(context: Context): Places {
     people: () => ({ owner: null, unclear: true, authors: [] }),
     maintainers: () => isTeam ? keepers()?.people() ?? [] : [],
     nameOf(person) {
-      const [zh, en] = nameAuthor({ person }, { me: context.me, workspace: context.workspace.kind, device: context.device }).name;
+      const [zh, en] = nameAuthor({ person }, { me: context.me, workspace: context.workspace.kind, device: context.device, identity: identity(), nameOf: id => context.nameOf(id) }).name;
       return { zh, en };
     },
   };
