@@ -7,7 +7,7 @@ import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts"
 import { notePanels, triggers, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
-import { offer, type Gesture, type Point } from "../../../src/kernel/index.ts";
+import { offer, Refusal, type Gesture, type Point } from "../../../src/kernel/index.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { state } from "../../../src/ui/component.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -40,7 +40,7 @@ class Open extends Desk {
     this.notes = notes;
     const bench = this, { device } = this, setup = device.setup.bind(device), seat = {
       host, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
-      pressed: (event: Event): Gesture | undefined => { if (event.type !== "real") return undefined; bench.pressed++; return bench.orbit.press(); },
+      pressed: (event: Event): Gesture | undefined => { if (event.type !== "real" && event.type !== "click") return undefined; bench.pressed++; return bench.orbit.press(); },
     } as unknown as Screens;
     device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "" }, services: [...has.services ?? [], offer(screens, seat)] }; };
   }
@@ -417,4 +417,64 @@ test("a pane that was closed is let go: nothing calls it any more, and no refres
   reads = 0;
   waiting.again();
   assert.deepEqual([calls, reads, set], [0, 0, []]);
+});
+
+test("when reading sendings fails once or during cleanup, the note reports it in plain words with Try again, records it in orbit.problems, and retrying sends", { tags: ["mention.ask-here"] }, async () => {
+  for (const failReads of [1, 2]) {
+    const { host, win, dispose } = domHost();
+    const note = await new Open(undefined, undefined, host).open();
+    try {
+      const { from } = await note.pick();
+      const origTable = note.orbit.store.table.bind(note.orbit.store);
+      let left = failReads;
+      note.orbit.store.table = ((of: Parameters<typeof origTable>[0]) => {
+        if (of === sendings && left > 0) {
+          left -= 1;
+          throw new Refusal("failed", 'the records "mention.sendings" are not open here; name them in "reads"');
+        }
+        return origTable(of);
+      }) as typeof origTable;
+
+      await note.press(from, "button");
+      assert.equal(note.asked.length, 0);
+      assert.deepEqual(note.waiting, ["a"], `pick must stay retryable when sendings throws ${failReads}x`);
+      assert.ok(
+        note.orbit.problems.some(p => p.error instanceof Refusal && p.error.code === "failed"),
+        `orbit.problems must record the failed sendings read (failReads=${failReads})`,
+      );
+
+      const el = win.document.createElement("div");
+      const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+      try {
+        const textEn = el.textContent ?? "";
+        assert.doesNotMatch(textEn, /still checking/i, "must not disguise a read failure as unsure");
+        assert.doesNotMatch(textEn, /mention\.sendings|name them in/i, "must not expose raw kernel message");
+        assert.match(textEn, /Couldn’t read|Could not read/i);
+        const retryBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Try again");
+        assert.ok(retryBtn, "AlertBar must offer a Try again exit");
+
+        (host.language as ReturnType<typeof state<string>>).value = "zh";
+        await new Promise(done => setImmediate(done));
+        const textZh = el.textContent ?? "";
+        assert.doesNotMatch(textZh, /还在确认/);
+        assert.match(textZh, /读取/);
+        assert.ok([...el.querySelectorAll("button")].some(b => b.textContent?.trim() === "重试"), "Chinese Try again exit");
+
+        (host.language as ReturnType<typeof state<string>>).value = "en";
+        await new Promise(done => setImmediate(done));
+        const retryAgain = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Try again")!;
+        retryAgain.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+        await note.pass();
+        note.follow();
+        await note.pass();
+        assert.equal(note.asked.length, 1, "clicking Try again sends the question");
+        assert.deepEqual(note.waiting, []);
+        assert.equal(note.text, around(`${ASK}\n\n${TEXT}`));
+      } finally {
+        end();
+      }
+    } finally {
+      dispose();
+    }
+  }
 });

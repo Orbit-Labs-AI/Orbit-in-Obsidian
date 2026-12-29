@@ -42,6 +42,7 @@ class Window extends Bench {
     this.asker = await this.given(asking);
     this.list = await this.given(triggers as Point<any, TriggerCode<Row>>);
     await this.pass();
+    assert.deepEqual(this.orbit.problems, []);
     return this;
   }
   async given<T>(point: Point<any, T>): Promise<T> {

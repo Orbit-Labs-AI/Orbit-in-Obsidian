@@ -6,6 +6,7 @@ export { screens, type Host, type Screens } from "./host.ts";
 export { inlay } from "./inlay.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
+export { Contribution } from "./contribution.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";
 export { Native } from "./native.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";

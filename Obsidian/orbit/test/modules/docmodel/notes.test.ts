@@ -469,4 +469,3 @@ test("whatever a person, another device and the undo of the editor do meanwhile:
   assert.ok(count.saved > runs / 4 && count.unsaved > runs / 10)
   assert.equal(count.missed, 0, "what nobody touched is known to be saved")
 })
-

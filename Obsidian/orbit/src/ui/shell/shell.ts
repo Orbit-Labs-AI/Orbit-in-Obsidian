@@ -17,7 +17,7 @@ import { pair, type Language, type Words } from "../words.ts";
 import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
-import { absence, gone, unnamed } from "./absence.ts";
+import { absence, gone, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
@@ -54,8 +54,8 @@ export class Shell extends Component {
     return orbit && placesOf(this.#views, orbit);
   });
   readonly #around: Around;
-  readonly #pressed = presses(() => this.#running?.press());
-  readonly #refused = refusals(() => this.#running, this.#pressed);
+  readonly pressed = presses(() => this.#running?.press());
+  readonly #refused = refusals(() => this.#running, this.pressed);
   readonly #note: ReturnType<typeof openNote>["now"];
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
@@ -106,7 +106,8 @@ export class Shell extends Component {
         if (!shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
       },
-      pressed: this.#pressed,
+      pressed: this.pressed,
+      again: module => { if (shell.#running) retry(shell.#running, module); },
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),
@@ -217,7 +218,7 @@ export class Shell extends Component {
   readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.host, {
     belongs: this.#belongs, orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
     front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
-  }, this.#pressed, place, declared, seat);
+  }, this.pressed, place, declared, seat);
 
   #place({ what }: Declared, open: (event: Event | undefined) => Promise<unknown>): Place {
     return { id: what.id, icon: what.icon, name: pair(what.name), onOpen: event => this.#told(open(event)) };
@@ -288,7 +289,7 @@ export class Shell extends Component {
   readonly #press: Press = async (way, about, event) => {
     const offers = this.#offers.peek(), go = offers ? goes(offers, way, about) : notReady();
     if (go instanceof Refusal) throw go;
-    await go(this.#pressed(event));
+    await go(this.pressed(event));
   };
   #told(work: Promise<unknown>) { const { here } = this; work.catch(error => this.host.report(error, here)); }
   readonly #choose = (line: Line, event: Event) => {

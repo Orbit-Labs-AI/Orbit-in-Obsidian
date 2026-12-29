@@ -183,7 +183,7 @@ export const keepIntent = operation({
   feature: "docmodel.patch",
   does: "write",
   silent: true,
-  agent: "may",
+  agent: "never",
   name: { en: "Keep what is about to be written", zh: "记下即将写入的内容" },
   what: { en: "Notes on this device which text a write into a note begins from and ends in, so that it never happens twice.", zh: "在这台设备上记下一次笔记写入前后的版本，避免重复写入。" },
   input: shape({
@@ -204,7 +204,7 @@ export const dropIntent = operation({
   feature: "docmodel.patch",
   does: "write",
   silent: true,
-  agent: "may",
+  agent: "never",
   name: { en: "Forget a write that never happened", zh: "清除没有发生的写入记录" },
   what: { en: "Takes back what was noted about a write into a note once it is certain that nothing was written.", zh: "确定没有写入笔记后，清除为这次写入留下的记录。" },
   input: shape({ key: text(80, { en: "Whose key for which work", zh: "谁的哪项工作" }) }),
