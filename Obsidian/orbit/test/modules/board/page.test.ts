@@ -10,9 +10,9 @@ interface Known { status: string; due: string | null; title: string; project: st
 declare global { interface Window { ended?: number } }
 declare const board: {
   readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
-  get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; make(input: object): Promise<null>; show(input?: object): Promise<void>; end(): void
+  get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; make(input: object): Promise<string>; hide(key: string): void; show(input?: object): Promise<void>; end(): void
 }
-type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly lang?: "en" | "zh"; readonly size?: readonly [number, number, boolean?] }
+type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly rights?: true; readonly lang?: "en" | "zh"; readonly size?: readonly [number, number, boolean?] }
 
 let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]) })
@@ -20,8 +20,8 @@ after(() => { chrome?.close(); files?.close() })
 
 const LINE = ".orbit-list-line, .orbit-table-line, .orbit-columns-entry"
 const lineOf = (id: string) => `[data-id="item:0:${id}"]`
-async function stand({ data = "solo", view, team, lang, size = [1280, 900] }: Ask, work: (page: Page) => Promise<void>) {
-  const ask = new URLSearchParams({ data, ...lang && { lang }, ...team && { team: "" }, ...view && { view: JSON.stringify(view) } }), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
+async function stand({ data = "solo", view, team, rights, lang, size = [1280, 900] }: Ask, work: (page: Page) => Promise<void>) {
+  const ask = new URLSearchParams({ data, ...lang && { lang }, ...team && { team: "" }, ...rights && { rights: "" }, ...view && { view: JSON.stringify(view) } }), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
   try {
     await screen.size(size[0], size[1], size[2] ?? false)
     await until(screen, "the board", () => typeof board !== "undefined" && document.querySelectorAll(".orbit-page-body > *").length > 0 && !document.querySelector(".orbit-loading-state"))
@@ -226,6 +226,29 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.press("I have seen it", ".orbit-layer")
     await page.press("Delete all 2", ".orbit-layer")
     await page.until("both gone", (id: string) => !board.get(id) && !board.all().some(one => one.title === "New below it"), id)
+  }))
+
+  test("the question before deleting says nothing about what may no longer be read: a hidden subtask goes unnamed, and of a hidden task neither title nor number stays", { timeout: 40_000 }, () => stand({ data: "none", rights: true, view: { layout: "list", group: null, levels: false } }, async page => {
+    const { screen } = page, says = () => screen.run(() => document.querySelector<HTMLElement>("[role=alertdialog]")!.innerText)
+    const answer = (label: string, blocked: boolean) => page.until(`${label} ${blocked}`, (label: string, blocked: boolean) => { const one = document.querySelector<HTMLElement>(".orbit-confirm-foot button:last-child"); return one?.innerText.trim() === label && (one.getAttribute("aria-disabled") === "true") === blocked }, label, blocked)
+    const [report, secret] = await screen.run(async () => { const report = await board.make({ title: "Report on tides" }), secret = await board.make({ title: "Secret line", parent: report }); await board.make({ title: "Open line", parent: report }); return [report, secret] as const })
+    await page.until("its row", (line: string) => Boolean(document.querySelector(line)), lineOf(report))
+    await screen.click(await screen.at(`${lineOf(report)} .orbit-unfolding-action`))
+    await page.press("删除", ".orbit-layer")
+    await answer("全部删除（3 项）", false)
+    ok((await says()).includes("Secret line"))
+    await screen.run((key: string) => board.hide(key), secret)
+    await answer("全部删除（2 项）", true)
+    const anew = await says()
+    ok(!anew.includes("Secret line") && anew.includes("Open line") && anew.includes("提问之后又有变化"), anew)
+    await page.press("我看过了", "[role=alertdialog]")
+    await answer("全部删除（2 项）", false)
+    await screen.run((key: string) => board.hide(key), report)
+    await answer("删除", true)
+    const left = await says()
+    ok(!/Report|line|\d/.test(left) && left.includes("你看不到它"), left)
+    await screen.key("Escape")
+    await page.until("one can leave it", () => !document.querySelector("[role=alertdialog]"))
   }))
 
   test("a value that somebody else changes while one types stands beside the draft, and nothing is written before one has decided", { timeout: 55_000, tags: ["board.in-place"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table", fields: ["estimate", "due", "priority"] } }, async page => {

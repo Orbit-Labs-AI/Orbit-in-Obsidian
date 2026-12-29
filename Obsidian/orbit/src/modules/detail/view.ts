@@ -2,7 +2,7 @@ import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, ty
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
-import { newsOf, questionWords } from "../../shared/question.ts";
+import { deletionOf, endOf, newsOf, questionWords } from "../../shared/question.ts";
 import {
   ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type Opens, type PickerOption, type Property, type State, type ToolbarAction, type Words,
@@ -35,7 +35,6 @@ const words = {
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
   keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
   notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
-  deleteTitle: ["删除“{title}”？", "Delete {title}?"],
 } satisfies Record<string, Words>;
 
 interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null; readonly problem: State<Words | null> }
@@ -346,31 +345,23 @@ export class PageView extends View {
       let last = this.page.question.peek();
       if (!last) return null;
       this.#confirming.value = step.id;
+      const asked = () => last = this.page.question.value ?? last!;
       const drawNews = () => {
-        const current = this.page.question.value ?? last!;
-        if (this.page.question.value) last = current;
-        const { step: now, again, gone, fields } = current, trouble = this.page.troubles.value.get(now.id);
+        const current = asked(), { step: now, again, gone, fields } = current, { news } = deletionOf(current), trouble = this.page.troubles.value.get(now.id);
         return [
-          gone ? h(AlertBar, { key: "gone", tone: "warn", text: pair(questionWords.gone) })
-            : again ? h(AlertBar, { key: "again", tone: "warn", text: pair(newsOf(current)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }] })
-              : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
+          news ? h(AlertBar, { key: "news", tone: "warn", text: pair(news), exits: gone ? [] : [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }] })
+            : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
           !gone && !again && trouble && h(AlertBar, { key: "trouble", tone: "crit", text: fill(words.stepRefused, { reason: pair(trouble.says) }) }),
         ];
       };
       return confirm(() => {
-        const current = this.page.question.value ?? last!;
-        if (this.page.question.value) last = current;
-        const { step: now, again, gone } = current, along = now.along?.items ?? [];
-        const said = [...(now.says ?? []).map(one => fill(pair(one.words), one.with ?? {})), ...along.length ? [pair(now.along!.name)] : []];
+        const { title, says, items, act, blocked } = deletionOf(asked());
         return {
-          title: fill(words.deleteTitle, { title: now.item.title }),
-          says: [said.map(one => one[0]).join(""), said.map(one => one[1]).join(" ")],
-          items: along.map(one => one.title),
+          title: pair(title), says: pair(says), items,
           also: h(DeleteNews, { draw: drawNews, onLeave: () => { if (this.#confirming.peek() === step.id) this.#confirming.value = null; if (this.page.question.peek()?.step.id === step.id) this.page.drop(); this.page.forget(step.id); } }),
           tone: "danger",
           act: {
-            label: this.yes(pair(now.name), now),
-            blocked: gone ? pair(questionWords.gone) : again ? pair(questionWords.unsure) : undefined,
+            label: pair(act), blocked: blocked && pair(blocked),
             onPress: ({ event }: From) => this.page.confirm("", this.chosen.peek(), event),
           },
         };
@@ -400,7 +391,7 @@ export class PageView extends View {
     const question = this.page.question.value;
     if (!question) return undefined;
     const { step, again, gone, fields } = question, drop = () => { this.page.drop(); }, name = pair(step.name);
-    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: pair(questionWords.gone), exits: [{ label: pair(questionWords.close), onPress: drop }] });
+    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: pair(endOf(question)!), exits: [{ label: pair(questionWords.close), onPress: drop }] });
     const along = step.along?.items ?? [];
     return [
       again ? h(AlertBar, { key: "question", tone: "warn", text: pair(newsOf(question)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }, { label: pair(questionWords.drop), onPress: drop }] })
