@@ -37,7 +37,7 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
       const key = solo ? one.id : `${person ?? ""}\0${one.id}`;
       if (his) { decisions.set(key, solo ? one : { ...one, by: person! }); seenIds.add(one.id); } else empty.set(one.id, one);
     }
-    for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp ? (stamp.old ? oldPerson(one) : who(one, stamp)) : null; if (person) asked.add(person); }
+    for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp && who(one, stamp); if (person) asked.add(person); }
   }
   const enough = rows.some(row => row.enough === "every" || row.$?.open?.some(o => o.is === "other-value" && o.field === "enough" && o.value === "every")) ? "every" : "one";
   const due = rows.flatMap(row => [...row.due ? [row.due] : [], ...row.$?.open?.flatMap(one =>
