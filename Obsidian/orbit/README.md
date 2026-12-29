@@ -7,8 +7,6 @@ English | [简体中文](README.zh-CN.md)
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
-[Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs and leaves the checked-out branch alone. [Sync protection](src/modules/guard/README.md) explains private folders, the team setting required before sending, and how a person reviews deletions.
-
 ## Build and test
 
 Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources. The strict type check includes `noUncheckedIndexedAccess`. The phone check excludes Node globals even when a desktop package references Node types.
@@ -35,6 +33,10 @@ Pass test files or parts of filenames after `npm test --`; omit filters for all 
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: what `orbit-pdf` had stored is taken over, and a change counts at once for “Export to PDF”.
 
 The last two commands need Obsidian Desktop. The second one takes one of the parts `ways`, `states`, `offered`, `lost`, `team`, `restart`, `note` and `phone`, and shows a sample module in an isolated vault. For the first, the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
+
+## Sync and backup
+
+[Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs and leaves the checked-out branch alone. [Sync protection](src/modules/guard/README.md) explains private folders, the team setting required before sending, and how a person reviews deletions.
 
 ## Where code goes
 
