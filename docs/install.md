@@ -4,7 +4,7 @@ English | [简体中文](install.zh-CN.md)
 
 Orbit in Obsidian ships as one plugin for both personal and team vaults. This page covers requirements, exact file placement, one installation path for each platform, verification, and rollback. For your first tasks inside the plugin after installation, read [Start with Orbit](guide/start.md).
 
-> Preview build notice (version in `Obsidian/orbit/manifest.json`, package `b845c33c1`): install this preview only in a new, empty test vault, never in a vault that holds real notes. It is unfinished, has not been released publicly, and does not yet import tasks, comments, or settings from earlier plugins. Do not place it beside earlier Orbit plugins.
+> Install the preview only in a new, empty test vault. It has not been released publicly and cannot yet import tasks, comments, or settings from earlier Orbit plugins. Never use it in a vault with real notes or install it alongside earlier Orbit plugins.
 
 ## What you need
 
@@ -12,14 +12,21 @@ Orbit in Obsidian ships as one plugin for both personal and team vaults. This pa
 - The release or preview zip archive, which unpacks to one folder named `orbit` containing exactly three files: `main.js`, `manifest.json`, and `styles.css`.
 - Optional for AlphainO: an API key from Anthropic, OpenAI, or Google. Subscription sign-ins (Claude, ChatGPT, Google AI Ultra) are not supported.
 
-For the fifth preview archive (package `b845c33c1`), verify the SHA-256 checksums before copying:
+Before unpacking, compare the archive's SHA-256 checksum with the one supplied for your download. For the fifth preview, use the [checksums in the release notes](release-notes/0.1.0-dev.24.md#download-checksums). If the values differ, do not install the plugin.
 
-| File | Size (bytes) | SHA-256 |
-| --- | --- | --- |
-| preview archive (`b845c33c1`) | zip | `2a488bdd71415bcb431a6e9b2567c31241e359e9831118574891a74034d9445e` |
-| `orbit/main.js` | 3,968,821 | `f20c9ebf9a013db4484c76356632530bf917aa8d1d0e195720f016cd084d68da` |
-| `orbit/manifest.json` | 291 | `86355f4d5c13a2fd2a020b1ca416b08d576bb7dcc6fe40127dfe44e1cf5051ec` |
-| `orbit/styles.css` | 180,824 | `e8276d07848b8eac5694092cb83aa7ff0cfedeaeb9efef556cfaed6d1a6a87cd` |
+In the download folder, run the command for your system. Replace `orbit.zip` with the downloaded file's name.
+
+macOS:
+
+```sh
+shasum -a 256 "orbit.zip"
+```
+
+Windows (PowerShell):
+
+```powershell
+Get-FileHash -LiteralPath ".\orbit.zip" -Algorithm SHA256
+```
 
 ## Where the files go
 
@@ -40,7 +47,7 @@ After you enable Orbit and create data, Orbit writes its own records inside `Orb
 
 ## Platform status at a glance
 
-| Platform | Status for preview `b845c33c1` | Notes |
+| Platform | Preview status | Notes |
 | --- | --- | --- |
 | macOS | Walked on Obsidian `1.16.2` | Install, notes, board, comments, export, and restart checked in English and Chinese. Finder folder step and system save dialog were not clicked interactively. |
 | Windows | Core path walked on Obsidian `1.16.2` | Clean install, Chinese note across restart, board List and Columns, subtasks, prerequisites, undo (`Ctrl+Z`), and relaunch after forced stop checked. Hidden-folder toggle, Chinese PDF/Word fonts, high contrast, and display scaling are not yet verified. |
@@ -57,12 +64,6 @@ After you enable Orbit and create data, Orbit writes its own records inside `Orb
 5. Return to Obsidian, click the circular reload icon beside Installed plugins, find Orbit in Obsidian, and turn its toggle on. Close Settings.
 6. You will see a small opening dialog titled Orbit is ready (“Orbit 可以用了” in Chinese). Choose between Orbit's own appearance and your current Obsidian theme (light or dark mode follows Obsidian), then click Start (“开始使用”). The dialog appears once; press <kbd>Esc</kbd> to keep your current appearance.
 
-To check the archive hash on macOS before unpacking, run:
-
-```sh
-shasum -a 256 orbit-<version>-b845c33c1.zip
-```
-
 ## Install on Windows
 
 1. Open Obsidian, click the vault name at the lower left, choose Manage vaults, and create a new empty vault named `Orbit Test` outside your existing vaults.
@@ -71,12 +72,6 @@ shasum -a 256 orbit-<version>-b845c33c1.zip
 4. Copy the unpacked `orbit` folder into `.obsidian\plugins\`. Confirm that `main.js`, `manifest.json`, and `styles.css` sit directly inside `.obsidian\plugins\orbit\`.
 5. Return to Obsidian, click the reload icon beside Installed plugins, and turn on Orbit in Obsidian. Close Settings.
 6. When Orbit is ready (“Orbit 可以用了”) opens, choose between Orbit's own appearance and your current Obsidian theme (light or dark mode follows Obsidian), then click Start (“开始使用”). On Windows, shortcuts use <kbd>Ctrl</kbd> instead of <kbd>Cmd</kbd> (for example, <kbd>Ctrl</kbd>+<kbd>P</kbd> for the command palette and <kbd>Ctrl</kbd>+<kbd>Z</kbd> for undo).
-
-To check the archive hash in PowerShell before unpacking, run:
-
-```powershell
-Get-FileHash .\orbit-<version>-b845c33c1.zip -Algorithm SHA256
-```
 
 ## Install on Linux
 
