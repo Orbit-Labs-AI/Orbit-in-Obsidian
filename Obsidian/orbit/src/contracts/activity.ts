@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, day, flag, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, view, way, whole, writes,
+  collection, command, contract, day, flag, give, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Act, ActId, Change, Event, Eye, Key, Name, Of, Setting, Stay } from "../kernel/index.ts";
 import type { Act as Press } from "./detail.ts";
@@ -17,14 +17,16 @@ export type Origin = keyof typeof origins;
 
 const person = text(80), agent = orNull(text(80));
 const has = {
-  line: text(300, { zh: "这一条的编号", en: "The key of this line" }),
+  line: text(300, { zh: "这一条的编号，所有来源中只有一条用它", en: "The key of this line, which no other source uses for another one" }),
   at: moment({ zh: "什么时候，按当时那台设备的时钟", en: "When, by the clock of the device where it was done" }),
   by: orNull(shape({ person, agent }), { zh: "谁做的；Agent 与它代表的人写在一起，不知道时为空", en: "Who did it, an agent together with the person he works for; empty if it isn’t known" }),
   from: one(origins),
   event: text(100, { zh: "哪一种事，如 task.finished、comment.created；点号前是模块", en: "What kind of thing it is, such as task.finished or comment.created; the part before the dot is the module" }),
   says: shape({ zh: text(300), en: text(300) }, { zh: "发生了什么", en: "What happened" }),
-  item: orNull(text<Key>(400, { zh: "哪个条目", en: "The item" })), path: orNull(text(limits.path, { zh: "哪篇笔记或哪个文件", en: "The note or file" })),
-  title: text(limits.title), under: orNull(text(limits.title, { zh: "所在的项目、笔记或文件夹", en: "The project, note or folder that it is in" })),
+  item: orNull(text<Key>(400, { zh: "哪个条目", en: "The item" })), part: orNull(text<Key>(400, { zh: "条目中的哪一处，如讨论中的一条评论", en: "Which part of the item, such as one comment of a thread" })),
+  path: orNull(text(limits.path, { zh: "哪篇笔记或哪个文件", en: "The note or file" })),
+  title: text(limits.title), under: orNull(text(limits.title, { zh: "所在的项目、笔记、条目或文件夹", en: "The project, note, item or folder that it is in" })),
+  place: orNull(text(limits.path, { zh: "属于哪个项目（编号）或文件夹；可以用作 where", en: "The key of the project or the folder that it belongs to, as `where` takes it" })),
   times: whole(1, 1_000_000, { zh: "这一条代表几次：同一天里对同一条目的连续几次，或同一人一口气改动的五篇以上笔记，这时 path 是它们共同的文件夹", en: "How many this line stands for: several in a row on one item on the same day, or five and more notes that one person or agent changed in one go; `path` is then the folder they share" }),
   first: orNull(moment({ zh: "其中的第一次", en: "The first of them" })),
   concerns: flag({ zh: "别人或 Agent 动了与使用者有关的东西：由他新建，或写着他的名字", en: "Somebody else or an agent did it to something of the person: he made it, or it names him" }),
@@ -49,6 +51,8 @@ export interface Found {
   readonly lines: readonly Happened[];
   /** It has nothing older. */
   readonly end: boolean;
+  /** How far it has read where that is further than its last line: it knows of nothing between the two. */
+  readonly reached?: { readonly at: string; readonly line: string };
   /** Everything since this moment is here; null if nothing is missing. */
   readonly since: string | null;
 }
@@ -58,8 +62,8 @@ export interface HappenedSource {
   /** What a press does where it isn’t the item or the note that opens. */
   opens?(one: Happened, stay: Stay): Press | null;
 }
-/** `tells`: the setting that decides whether notify tells of its lines that concern the person. Without it none of them is told. */
-export const happened = point<{ readonly tells?: Setting<boolean> }, HappenedSource>({ id: "activity.happened", feature: "activity.timeline", name: { zh: "发生过的事", en: "What has happened" } });
+/** `name` stands above the list where it can't be read. `tells`: the setting that decides whether notify tells of its lines that concern the person. Without it none of them is told. */
+export const happened = point<{ readonly name: Name; readonly tells?: Setting<boolean> }, HappenedSource>({ id: "activity.happened", feature: "activity.timeline", name: { zh: "发生过的事", en: "What has happened" } });
 
 /** What the kernel has to give: task-past (zone work, #6912) moves this into `Archive` (kernel/store/record.ts), so that every look has it. It gives only what the one who asks may see, and an answer that has used it is asked again after each new act. */
 export interface Past {
@@ -135,7 +139,7 @@ export type Grouping = keyof typeof groupings;
 
 const filters = {
   period: maybe(one(periods, { zh: "哪段时间；不写就是全部", en: "Which time; everything without it" })),
-  who: maybe(list(text(170), limits.sources, { zh: "谁做的：me、agents、others、outside，或答案中 who 给出的 id", en: "Who did it: me, agents, others, outside, or an id from `who` in the answer" })),
+  who: maybe(list(text(170), limits.sources, { zh: "谁做的：me（本人亲自）、mine（本人的其他设备）、agents、others、outside，或答案中 who 给出的 id", en: "Who did it: me (the person himself), mine (his other devices), agents, others, outside, or an id from `who` in the answer" })),
   what: maybe(list(text(100), limits.sources, { zh: "哪些模块或哪种事，如 task、task.finished、document", en: "Which modules or kinds, such as task, task.finished or document" })),
   where: maybe(text(limits.path, { zh: "哪个文件夹，或哪个项目的编号", en: "A folder, or the key of a project" })),
   search: maybe(text(200, { zh: "标题、位置或名字里的文字", en: "Words in the title, the place or the name" })),
@@ -151,13 +155,15 @@ export const listActivity = operation({
   input: shape({
     ...filters, record: maybe(text<Key>(400, { zh: "只看这个条目", en: "Only this item" })), since: maybe(moment({ zh: "只看这之后的", en: "Only what came after this" })),
     before: maybe(text(400, { zh: "上一次答案的 next，接着往前读", en: "`next` of the last answer, to read on from there" })), limit: maybe(whole(1, limits.most, { zh: "最多几条，不写是 50", en: "How many at most, 50 without it" })),
+    each: maybe(flag({ zh: "同一条目的连续几次也逐条列出，不合并", en: "Every single one, also where several in a row would make one line" })),
+    soon: maybe(flag({ zh: "不等慢的来源，它们列在 missing 里", en: "Don't wait for slow sources; they are named in `missing`" })),
   }),
   output: shape({
     lines: list(listed, limits.most), next: orNull(text(400)),
     who: list(shape({ id: text(170), person: orNull(person), agent }), 1_000, { zh: "这段时间里都有谁", en: "Everybody who did something in this time" }),
     what: list(shape({ event: text(100), name: shape({ zh: text(300), en: text(300) }) }), 300, { zh: "这段时间里有哪几种事", en: "The kinds of things that happened in this time" }),
     since: orNull(moment({ zh: "这之后的记录完整；为空时没有缺失", en: "Everything after this is here; empty if nothing is missing" })),
-    arrived: text(limits.arrived), missing: list(shape({ source: text(100), why: text(2_000) }), limits.sources, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
+    arrived: text(limits.arrived), missing: list(shape({ source: text(100), why: text(2_000), late: flag({ zh: "还在读取", en: "It is still being read" }) }), limits.sources, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
   }),
   example: { input: { period: "today", limit: 20 } },
 });
@@ -188,6 +194,8 @@ export const activityModule = contract({
   operations: { listActivity, markSeen, openActivity },
   points: [happened],
   gives: [
+    give(happened, { id: "activity.acts", feature: "activity.timeline", data: { name: { zh: "Orbit 里的操作", en: "What was done in Orbit" } } }),
+    give(happened, { id: "activity.records", feature: "activity.partial-history", data: { name: { zh: "从旧版带来的记录", en: "Records brought over from the old version" } } }),
     way("link", openActivity, { id: "activity.link" }),
     activityMain,
     command(openActivity, { icon: "activity", replaces: ["team/orbit-notify/command/open-bulletin", "personal/orbit-notify/command/open-activity"] }),
