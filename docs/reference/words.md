@@ -16,12 +16,12 @@ Shared glossary from `Obsidian/orbit/registry/words.jsonl`.
 | `activity` | Activity | 动态 | What people and agents changed, newest first; it asks nothing of the reader. | — | All |
 | `activity-score` | Activity score | 活跃度 | A number from 0 to 100 that says how much somebody took part in a period, always shown with its formula; it doesn't judge the work. | — | All |
 | `advanced` | Advanced | 高级 | The part of a settings page or dialog that most people never need; it is closed at first. | — | All |
-| `agent` | Agent | Agent | A program that works with a model on somebody's behalf, under that person's rights. | 智能体 | All |
+| `agent` | Agent | Agent | A program that works with a model on somebody's behalf, under that person's rights. | Translating Agent into Chinese | All |
 | `agent-log` | Agent log | Agent 日志 | A note marked as a record of work, which the panes for people leave out; what the program itself writes down is the log. | — | All |
 | `agent-note` | Agent note | Agent 笔记 | A note marked as an agent's, which the panes for people leave out. | Agent 文档, Agent doc | All |
 | `alert-bar` | Alert bar | 提示条 | A line across a note or dialog that stays while something holds, such as a review that waits; the operating system shows banners. | — | All |
 | `alias` | Alias | 别名 | The name under which others see and mention a member. | — | Team only |
-| `alphaino` | AlphainO | AlphainO | The agent that comes with Orbit; all others are outside agents. | 内置智能体 | All |
+| `alphaino` | AlphainO | AlphainO | The agent that comes with Orbit; all others are outside agents. | Calling AlphainO just the built-in Agent | All |
 | `announcement` | Announcement | 公告 | A message to everybody in the team workspace. | — | Team only |
 | `api-key` | API key | API 密钥 | A secret text with which Orbit uses a model and pays by use. | — | All |
 | `appearance` | Appearance | 外观 | Theme, fonts and colours together, as Obsidian's settings hold them. | — | All |

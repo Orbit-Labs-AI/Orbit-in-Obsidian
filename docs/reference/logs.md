@@ -192,6 +192,62 @@ Records an agent run's question summary, read sources, written acts and timestam
 }
 ```
 
+### Remove local incident entries referencing erased records (`logs.scrub-incidents`)
+
+Removes local incident entries referencing permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `logs.incidents` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `incidents` | `array<object> (<= 30)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..10000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself records program log entries. |
+
+### Remove local run traces referencing erased records (`logs.scrub-runs`)
+
+Removes local run traces referencing permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `logs.runs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runs` | `array<key(run)> (<= 1000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..1000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself records program log entries. |
+
 ### Read current state (`logs.state`)
 
 Lists what is running, waiting, syncing or blocked right now, with the reason and one action for each, the most urgent first. What waits for the person's decision is in inbox.list.

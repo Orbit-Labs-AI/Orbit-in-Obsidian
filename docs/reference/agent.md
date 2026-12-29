@@ -396,6 +396,62 @@ Writes a kept answer into its place once, after the person has seen both; if the
 | `undo-uncertain` | The answer may still be in the note. Check the original place or copy the answer. |
 | `unplaced` | It was not written; the answer is still kept for you |
 
+### Remove kept answers referencing erased records (`agent.purge-answers`)
+
+Removes device-local kept answers referencing permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.answer-in-note` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `answers` | `array<key(request)> (<= 1000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..1000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | This device hasn’t authorized the request |
+
+### Remove device requests referencing erased records (`agent.purge-requests`)
+
+Removes device-local agent requests referencing permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.progress` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `requests` | `array<key(request)> (<= 1000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..1000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | This device hasn’t authorized the request |
+
 ### Accept a remote request (`agent.receive-request`)
 
 Accepts only a request verified and allowed on this device.

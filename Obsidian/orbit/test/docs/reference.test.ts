@@ -377,7 +377,7 @@ describe("reference generator and stale/name checks", () => {
       assert.ok(first.missing.operationFieldsWithoutSays.includes("demo.run input.dry"));
       assert.ok(first.missing.platformsUnsaidByModule.get("demo")?.includes("demo.unsaid"));
       assert.ok(first.missing.platformSentencesMissingZh.some(x => x.startsWith("demo.desktop-only")));
-      assert.ok(first.missing.kernelRefusalsWithoutBilingualText.includes("ask-first"));
+      assert.ok(first.missing.kernelRefusalsWithoutBilingualText.includes("invalid"));
 
       const platEn = first.files.get("docs/reference/platforms.md")!;
       const platZh = first.files.get("docs/reference/platforms.zh-CN.md")!;
@@ -390,7 +390,9 @@ describe("reference generator and stale/name checks", () => {
       const errZh = first.files.get("docs/reference/errors.zh-CN.md")!;
       assert.match(errEn, /The record is not here\./);
       assert.match(errZh, /找不到这条记录。/);
-      assert.match(errEn, /ask-first/);
+      assert.match(errEn, /Confirm the proposed action in Orbit before it runs\./);
+      assert.match(errZh, /请先在 Orbit 中确认要执行的操作。/);
+      assert.match(demoZh, /本人，或经确认后的 Agent/);
       assert.match(errEn, /demo-busy/);
 
       const renEn = first.files.get("docs/reference/renamed.md")!;
@@ -563,7 +565,14 @@ describe("reference generator and stale/name checks", () => {
     assert.ok(fileList.includes("docs/reference/renamed.md"));
     assert.ok(fileList.includes("docs/reference/words.md"));
     assert.deepEqual(pairSites(fileList, f => gen.files.get(f)!), []);
+    assert.deepEqual(gen.missing.kernelRefusalsWithoutBilingualText, []);
+    for (const file of ["docs/reference/errors.md", "docs/reference/errors.zh-CN.md"]) {
+      const kernel = gen.files.get(file)!.split("\n## ")[1]!;
+      assert.match(kernel, /`ask-first`/);
+      assert.doesNotMatch(kernel, /^\| [^|]+ \|\s*—?\s*\|/m, file);
+    }
     for (const [file, content] of gen.files) {
+      if (file.endsWith(".zh-CN.md")) assert.doesNotMatch(content, /智能体/, file);
       assert.deepEqual(boldSites(file, content), [], `boldSites failed on ${file}`);
       let expectedCols = 0;
       for (const [idx, line] of content.split("\n").entries()) {

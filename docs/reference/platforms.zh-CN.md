@@ -13,9 +13,10 @@
 | [`agent`](agent.zh-CN.md) | 17 | 15 | 2 | 0 |
 | [`alphaino`](alphaino.zh-CN.md) | 14 | 12 | 2 | 0 |
 | [`anchor`](anchor.zh-CN.md) | 12 | 11 | 1 | 0 |
-| [`auth`](auth.zh-CN.md) | 4 | 4 | 0 | 0 |
+| [`auth`](auth.zh-CN.md) | 13 | 11 | 2 | 0 |
 | [`board`](board.zh-CN.md) | 41 | 0 | 0 | 41 |
 | [`calendar`](calendar.zh-CN.md) | 13 | 11 | 2 | 0 |
+| [`cite`](cite.zh-CN.md) | 17 | 16 | 1 | 0 |
 | [`comment`](comment.zh-CN.md) | 26 | 24 | 2 | 0 |
 | [`component`](component.zh-CN.md) | 10 | 10 | 0 | 0 |
 | [`compose`](compose.zh-CN.md) | 13 | 10 | 3 | 0 |
@@ -23,7 +24,7 @@
 | [`context`](context.zh-CN.md) | 4 | 0 | 0 | 4 |
 | [`decision`](decision.zh-CN.md) | 37 | 0 | 0 | 37 |
 | [`delivery`](delivery.zh-CN.md) | 7 | 7 | 0 | 0 |
-| [`detail`](detail.zh-CN.md) | 13 | 0 | 0 | 13 |
+| [`detail`](detail.zh-CN.md) | 13 | 11 | 2 | 0 |
 | [`diagram`](diagram.zh-CN.md) | 19 | 15 | 4 | 0 |
 | [`docmodel`](docmodel.zh-CN.md) | 13 | 13 | 0 | 0 |
 | [`document`](document.zh-CN.md) | 10 | 0 | 0 | 10 |
@@ -57,7 +58,7 @@
 | [`review`](review.zh-CN.md) | 28 | 26 | 2 | 0 |
 | [`runtime`](runtime.zh-CN.md) | 9 | 9 | 0 | 0 |
 | [`split`](split.zh-CN.md) | 26 | 0 | 0 | 26 |
-| [`store`](store.zh-CN.md) | 30 | 30 | 0 | 0 |
+| [`store`](store.zh-CN.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.zh-CN.md) | 32 | 21 | 11 | 0 |
 | [`system`](system.zh-CN.md) | 29 | 0 | 0 | 29 |
 | [`task`](task.zh-CN.md) | 52 | 0 | 0 | 52 |
@@ -66,7 +67,7 @@
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 17 | 16 | 1 | 0 |
-| 合计 | 968 | 492 | 123 | 353 |
+| 合计 | 999 | 531 | 128 | 340 |
 
 ## 各模块平台差异
 
@@ -96,12 +97,25 @@
 | --- | --- | --- | --- | --- |
 | `anchor.follow-versions` | 沿修改记录找到原文 | 平板、手机 | 换一种方式 | — |
 
+### 账号 (`auth`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `auth.github-auto` | 打开 GitHub 视图时自动尝试连接 | 平板、手机 | 换一种方式 | — |
+| `auth.github-connect` | 选择方式连接 GitHub 账号 | 平板、手机 | 换一种方式 | — |
+
 ### 日历与提醒 (`calendar`)
 
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
 | `calendar.dialog` | 我的提醒：状态栏数量和弹窗 | 平板、手机 | 换一种方式 | — |
 | `calendar.file` | 把日程存为 .ics 文件 | 平板、手机 | 换一种方式 | — |
+
+### 文献引用 (`cite`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `cite.zotero` | 查找这台电脑上的 Zotero | 平板、手机 | 换一种方式 | — |
 
 ### 评论 (`comment`)
 
@@ -125,6 +139,14 @@
 | --- | --- | --- | --- | --- |
 | `config.device-sync-choice` | 本机同步选择持久化 | 平板、手机 | 换一种方式 | — |
 | `config.obsidian-shared` | 团队共享 Obsidian 应用设置与主题 | 平板、手机 | 换一种方式 | — |
+
+### 详情 (`detail`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `detail.beside` | 并排打开两条 | 手机 | 换一种方式 | — |
+| `detail.beside` | 并排打开两条 | 平板 | 换一种方式 | — |
+| `detail.side` | 把详情固定在侧边 | 手机 | 换一种方式 | — |
 
 ### 示意图 (`diagram`)
 

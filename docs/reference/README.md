@@ -22,11 +22,11 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`agent`](agent.md) | Agents | Hands a request that the person confirmed to the agent on this device and says truly how far it came. | [`context`](context.md), [`identity`](identity.md), [`ops`](ops.md) | Optional | 15 all, 2 different |
 | [`alphaino`](alphaino.md) | AlphainO | The agent that lives in Orbit: reads what the question is about and writes the answer through the chosen model. | [`context`](context.md), [`logs`](logs.md), [`model`](model.md), [`ops`](ops.md) | Optional | 12 all, 2 different |
 | [`anchor`](anchor.md) | Anchors | Finds the passage of a comment again after the text has changed. | [`docmodel`](docmodel.md), [`history`](history.md) | Optional | 11 all, 1 different |
-| [`auth`](auth.md) | Accounts | Connects model providers and keeps the keys in the keychain. | `host`, [`identity`](identity.md) | Optional | 4 all |
+| [`auth`](auth.md) | Accounts | Connects model providers and keeps the keys in the keychain. | `host`, [`identity`](identity.md) | Optional | 11 all, 2 different |
 | [`board`](board.md) | Board | Tasks as Today, list, table and columns. | [`detail`](detail.md), [`task`](task.md) | Optional | 41 not stated |
 | [`calendar`](calendar.md) | Calendar and reminders | Puts what has a date on its day, and reminds you in time. | [`identity`](identity.md), [`store`](store.md) | Optional | 11 all, 2 different |
 | [`card`](card.md) | Link cards | Draws a link as a card with title, picture and facts of what it leads to. | [`component`](component.md), `host` | — | — |
-| `cite` | Citations | Keeps references, checks them and formats footnotes and bibliography. | [`docmodel`](docmodel.md), `host`, [`store`](store.md) | — | — |
+| [`cite`](cite.md) | Citations | References are kept once, cited after a few letters, and listed at the end of the note in a way that reads well without Orbit. | [`docmodel`](docmodel.md) | Optional | 16 all, 1 different |
 | [`comment`](comment.md) | Comments | Keeps threads on a note, block, passage or several notes. | [`identity`](identity.md), [`store`](store.md) | Optional | 24 all, 2 different |
 | [`component`](component.md) | Component framework | Turns a few lines in a note into something to look at, press and fill in. | [`docmodel`](docmodel.md) | Always on | 10 all |
 | [`compose`](compose.md) | Block reuse | Moves, splits, joins and reuses text across notes; footnotes, links, threads and tasks go along. | [`docmodel`](docmodel.md) | Optional | 10 all, 3 different |
@@ -34,7 +34,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`context`](context.md) | Context | Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests. | [`docmodel`](docmodel.md), `index`, [`ops`](ops.md) | Optional | 4 not stated |
 | [`decision`](decision.md) | Decisions | Keeps questions to decide with their options, outcome and reason, so that they can be looked up later. | [`detail`](detail.md), [`task`](task.md) | Optional | 37 not stated |
 | [`delivery`](delivery.md) | Remote requests | Ask an agent on one device to answer a shared comment and see its receipts. | [`identity`](identity.md), [`store`](store.md), [`sync`](sync.md) | Optional | 7 all |
-| [`detail`](detail.md) | Details | Opens any item in one dialog, the same from everywhere. | [`editor`](editor.md) | Optional | 13 not stated |
+| [`detail`](detail.md) | Details | Opens any item in one dialog, the same from everywhere. | [`editor`](editor.md) | Optional | 11 all, 2 different |
 | [`diagram`](diagram.md) | Diagrams | Draws Mermaid diagrams in the workspace's colors, heatmaps and folder maps, and checks syntax. | [`component`](component.md) | Optional | 15 all, 4 different |
 | [`docmodel`](docmodel.md) | Document model | Reads notes as blocks and is the only one that writes into them, exactly where it was meant. | [`runtime`](runtime.md), [`store`](store.md) | Always on | 13 all |
 | [`document`](document.md) | Notes and files | Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key. | [`docmodel`](docmodel.md), [`store`](store.md) | Always on | 10 not stated |
@@ -56,7 +56,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | `jobs` | Scheduler | Runs background work on an event, a deadline or a request, within limits for Git, network, disk and models. | [`runtime`](runtime.md) | — | 3 all, 1 different |
 | [`layout`](layout.md) | Window layout | Manages text width, default and cross-device tabs, non-destructive team sidebar offers, and unified menu, ribbon, and status bar hosts. | [`ui`](ui.md) | Optional | 8 not stated |
 | [`lifecycle`](lifecycle.md) | Archive and delete | Archives, deletes and restores files together with what belongs to them. | [`document`](document.md) | Optional | 10 all, 1 different |
-| [`lint`](lint.md) | Note checks | Lists what is broken in a note and mends it when you ask. | [`docmodel`](docmodel.md) | Optional | 10 all |
+| [`lint`](lint.md) | Note checks | Lists what is broken in a note and repairs it when you ask. | [`docmodel`](docmodel.md) | Optional | 10 all |
 | [`logs`](logs.md) | Logs and state | Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents. | `events`, [`store`](store.md) | Optional | 5 all, 1 different |
 | `memory` | Memory | Keeps what is worth knowing about people, projects, times and further themes, each with its source. | [`docmodel`](docmodel.md), `index` | — | — |
 | [`mention`](mention.md) | Mention | Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents. | [`docmodel`](docmodel.md), [`identity`](identity.md) | Optional | 16 all, 1 different |
@@ -68,12 +68,12 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`ops`](ops.md) | Operations | Declares every operation once and checks, runs and records each call, whoever makes it. | [`runtime`](runtime.md) | — | 9 not stated |
 | [`project`](project.md) | Projects | Tasks and notes of one goal. | [`identity`](identity.md), [`store`](store.md) | Optional | 11 all, 1 different |
 | [`property`](property.md) | Properties | Reads, writes and tidies the properties at the head of a note after the workspace's own scheme. | [`document`](document.md), [`identity`](identity.md) | Optional | 12 not stated |
-| [`review`](review.md) | Reviews | Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git. | [`detail`](detail.md), [`document`](document.md), [`editor`](editor.md) | Optional; Personal space | 26 all, 2 different |
+| [`review`](review.md) | Reviews | Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git. | [`detail`](detail.md), [`document`](document.md), [`editor`](editor.md) | Optional | 26 all, 2 different |
 | [`runtime`](runtime.md) | Runtime | Reads what each module declares and starts or stops modules in the order of their needs, by kind of workspace, platform and choice. | — | — | 9 all |
 | `search` | Search | Finds notes, blocks and items by words, meaning, links and time, for people on one page and for agents by one operation. | `index` | — | — |
 | `semantic` | Semantic index | Cuts notes, PDF, pictures and tables into excerpts and keeps their vectors in step with every change. | `index`, `jobs`, [`model`](model.md) | — | — |
 | [`split`](split.md) | Split view | Lists the files in panes for people and agents. | [`ui`](ui.md) | — | 26 not stated |
-| [`store`](store.md) | Store and records | Inspect store health, capacity, layout and collection catalog, and maintain the store guide note. | `host`, `jobs`, [`runtime`](runtime.md) | Optional | 30 all |
+| [`store`](store.md) | Store and records | Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records. | `host`, `jobs`, [`runtime`](runtime.md) | Optional | 35 all |
 | [`sync`](sync.md) | Sync and backup | Keeps the devices of one vault in step and says truthfully where each file has arrived. | [`docmodel`](docmodel.md) | Optional | 21 all, 11 different |
 | [`system`](system.md) | Diagnostics and maintenance | Shows what is wrong and helps: diagnostics, guide, updates, clean-up and the last build that worked. | [`runtime`](runtime.md), [`store`](store.md) | — | 29 not stated |
 | [`task`](task.md) | Tasks | Tasks with state, day, subtasks and what they wait for. | [`detail`](detail.md) | Optional | 52 not stated |

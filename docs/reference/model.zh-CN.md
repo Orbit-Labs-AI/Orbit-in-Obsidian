@@ -56,7 +56,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 写入 |
-| 权限 | 本人或智能体；依赖服务 `workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `workers`、`surroundings` |
 | 所属功能 | `model.choose` |
 
 #### 输入
@@ -142,7 +142,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 写入 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `model.disclosure` |
 
 #### 输入
@@ -162,7 +162,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `workers`、`surroundings` |
 | 所属功能 | `model.choose` |
 
 #### 输入
@@ -195,7 +195,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `model.account-in-use` |
 
 #### 输入
@@ -228,7 +228,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `workers`、`surroundings` |
 | 所属功能 | `model.usage` |
 
 #### 输入
@@ -259,7 +259,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人或智能体；依赖服务 `net`、`workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `net`、`workers`、`surroundings` |
 | 所属功能 | `model.cost-limit` |
 
 #### 输入
@@ -296,7 +296,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `model.usage` |
 
 #### 输入
@@ -327,7 +327,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `workers`、`surroundings` |
 | 所属功能 | `model.why-not` |
 
 #### 输入
