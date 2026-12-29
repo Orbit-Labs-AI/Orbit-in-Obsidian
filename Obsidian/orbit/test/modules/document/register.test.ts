@@ -30,6 +30,7 @@ import {
   type Key,
   type Module,
 } from "../../../src/kernel/index.ts";
+import { checkReview, listReviews, submitReview } from "../../../src/contracts/review.ts";
 import { privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -406,6 +407,35 @@ test("a team registers only what the live guard has classified: undecided, one p
   ok(!JSON.stringify(answer).includes(mine));
   ok(!JSON.stringify(answer).includes(diary));
   deepStrictEqual(register.keysOf(diary), [mine, nowShared]);
+});
+
+test("an agent checking a review by file or typed path reads through the answer's view of the register", { tags: ["review.check", "document.move-tracking"] }, async t => {
+  const world = new World(775), agent = client();
+  const device = new VaultDevice(world, [agent.module, ...appModules.filter(m => ["guard", "review", "editor", "detail"].includes(m.of.id))]);
+  const path = "Diary/Doctor.md";
+  device.vault.seed(path, "Private appointment");
+  const orbit = await device.open(), { me } = orbit, register = await device.register();
+  t.after(() => device.close());
+  const { open } = await agent.start(device);
+  const { out: { file } } = await world.finish(me.call(submitReview, { path }));
+  const shared = open(file), view = orbit.stay(shared, shared.signal);
+  await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Diary" } }));
+  await world.run();
+  const mine = register.keyOf(path)!;
+  ok(mine && mine !== file);
+  for (const target of [{ file }, { file: mine }, { path }]) {
+    const { out } = await world.finish(shared.call(checkReview, { ...target, withText: true }));
+    strictEqual(out.currentText, null);
+    ok(!JSON.stringify(out).includes(mine));
+  }
+  const listed = (await world.finish(shared.call(listReviews, {}))).out;
+  ok(!JSON.stringify(listed).includes(path));
+  ok(!JSON.stringify(listed).includes(mine));
+  strictEqual(register.keyOf(path, view), undefined);
+  deepStrictEqual(register.keysOf(path, view), []);
+  strictEqual(register.about(file, view).is, "unknown");
+  strictEqual(register.keyOf(path), mine);
+  strictEqual((await world.finish(open(mine).call(checkReview, { path, withText: true }))).out.currentText, "Private appointment");
 });
 
 test("Declaring a folder private adopts its 2,000 existing keys in one private act; clearing the setting restores write order", { tags: ["document.move-tracking", "guard.private-folder"] }, async t => {

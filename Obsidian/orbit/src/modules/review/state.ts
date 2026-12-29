@@ -13,12 +13,12 @@ export interface ReadNote { readonly path: string; readonly raw: string; readonl
 export function refuse(code: keyof typeof reviewRefusals): never { throw new Refusal(code, reviewRefusals[code]); }
 export const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
 export const noteTitle = (path: string | null, fallback: string): string => path ? (path.split("/").at(-1) ?? path).replace(/\.md$/i, "") || path : fallback;
-export const sameFileKey = (register: FileRegister | undefined, a: FileKey, b: FileKey): boolean => a === b || (register ? register.same(a, b) : false);
-export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey): FileKey => register ? register.canonical(key) : key;
+export const sameFileKey = (register: FileRegister | undefined, a: FileKey, b: FileKey, eye?: Look): boolean => a === b || (register ? register.same(a, b, eye) : false);
+export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey, eye?: Look): FileKey => register ? register.canonical(key, eye) : key;
 
-export function findReviewsForFile(look: Pick<Look, "all">, register: FileRegister | undefined, file: FileKey): Review[] {
-  const canonical = canonicalFileKey(register, file), preferred = reviewKeyOf(canonical), out: Review[] = [];
-  for (const row of look.all(reviews)) if (row.file && sameFileKey(register, row.file, canonical)) out.push(row);
+export function findReviewsForFile(look: Look, register: FileRegister | undefined, file: FileKey): Review[] {
+  const canonical = canonicalFileKey(register, file, look), preferred = reviewKeyOf(canonical), out: Review[] = [];
+  for (const row of look.all(reviews)) if (row.file && sameFileKey(register, row.file, canonical, look)) out.push(row);
   return out.sort((a, b) => a.review === preferred ? -1 : b.review === preferred ? 1 : a.review.localeCompare(b.review));
 }
 
@@ -33,17 +33,18 @@ export function mergeReviews(rows: readonly Review[]): MergedReview | null {
   return { primary: rows[0]!, rows, requests: [...reqs.values()], decisions: [...decs.values()] };
 }
 
-export function resolveTarget(input: TargetInput, look: Pick<Look, "get" | "all">, register: FileRegister | undefined, vault: Files | undefined): ResolvedTarget {
+export function resolveTarget(input: TargetInput, look: Look, register: FileRegister | undefined, vault: Files | undefined): ResolvedTarget {
   if (!input.review && !input.file && !input.path) refuse("no-target");
   const direct = input.review ? look.get(reviews, input.review) : undefined;
   let path = input.path ? cleanPath(input.path) : null;
-  let fileKey: FileKey | null = direct?.file ? canonicalFileKey(register, direct.file)
-    : input.file ? canonicalFileKey(register, input.file)
-      : path && register?.keyOf(path) ? canonicalFileKey(register, register.keyOf(path)!) : null;
+  if (path && look.by.agent && (!register || register.privacy(path, look) === "unknown")) path = null;
+  const requested = direct?.file ?? input.file ?? (path && register?.keyOf(path, look));
+  const fileKey = requested ? canonicalFileKey(register, requested, look) : null;
 
   let fileState: ReviewFileState = "unknown";
   if (fileKey && register) {
-    const about = register.about(fileKey);
+    const about = register.about(fileKey, look);
+    if (look.by.agent && about.is === "unknown") return { reviewKey: null, fileKey: null, path: null, fileState: "unknown", merged: null };
     fileState = about.is;
     if (about.is === "here") path = about.path;
     else if (about.is !== "unknown") path = about.path ?? path;

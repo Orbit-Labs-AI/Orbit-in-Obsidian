@@ -22,7 +22,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { FileInfo, Key, Of } from "../kernel/index.ts";
+import type { FileInfo, Key, Look, Of } from "../kernel/index.ts";
 import { pathPrivacy, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
@@ -61,12 +61,12 @@ export interface RegisterChange {
 }
 
 export interface FileRegister {
-  privacy(path: string): ReturnType<typeof pagePrivacy>;
-  keyOf(path: string): FileKey | undefined;
-  about(key: FileKey): FileState;
-  canonical(key: FileKey): FileKey;
-  keysOf(target: FileKey | string): readonly FileKey[];
-  same(a: FileKey, b: FileKey): boolean;
+  privacy(path: string, eye?: Look): ReturnType<typeof pagePrivacy>;
+  keyOf(path: string, eye?: Look): FileKey | undefined;
+  about(key: FileKey, eye?: Look): FileState;
+  canonical(key: FileKey, eye?: Look): FileKey;
+  keysOf(target: FileKey | string, eye?: Look): readonly FileKey[];
+  same(a: FileKey, b: FileKey, eye?: Look): boolean;
   watch(listener: () => void): () => void;
 }
 

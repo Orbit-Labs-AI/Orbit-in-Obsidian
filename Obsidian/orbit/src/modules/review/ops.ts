@@ -17,11 +17,11 @@ const entryId = (device: string, tx: Tx, tag: string, seed: string) => digest(JS
 const isoNow = (tx: Tx) => new Date(tx.now).toISOString();
 
 function ensureRegistered(tx: Tx, seen: WriteSeen): FileKey {
-  return seen.targetFile ? canonicalFileKey(seen.register, seen.targetFile) : canonicalFileKey(seen.register, tx.do(ensureFile, { path: seen.note.path }).file);
+  return seen.targetFile ? canonicalFileKey(seen.register, seen.targetFile, tx.visible) : canonicalFileKey(seen.register, tx.do(ensureFile, { path: seen.note.path }).file, tx.visible);
 }
 
 function loadExisting(tx: Tx, fileKey: FileKey, seen: WriteSeen) {
-  const rows = findReviewsForFile(tx, seen.register, fileKey);
+  const rows = findReviewsForFile(tx.visible, seen.register, fileKey);
   if (seen.targetReview && !rows.some(r => r.review === seen.targetReview)) {
     const direct = tx.get(reviews, seen.targetReview);
     if (direct) rows.unshift(direct);
@@ -156,17 +156,18 @@ export function operations(context: Context, getRegister: () => Promise<FileRegi
     async listReviews({ states, waitingOnly, search, limit = 100, after }, eye) {
       const register = await getRegister(), v = vault(), grouped = new Map<string, Review[]>();
       for (const row of eye.all(reviews)) {
-        const canonical = row.file ? canonicalFileKey(register, row.file) : row.review;
+        const canonical = row.file ? canonicalFileKey(register, row.file, eye) : row.review;
         const bucket = grouped.get(canonical);
         if (bucket) bucket.push(row); else grouped.set(canonical, [row]);
       }
       const query = search?.trim().toLowerCase() ?? "", rows: ReviewRow[] = [];
       for (const group of grouped.values()) {
-        const fileKey = group[0]!.file ? canonicalFileKey(register, group[0]!.file) : null;
+        const fileKey = group[0]!.file ? canonicalFileKey(register, group[0]!.file, eye) : null;
         if (!fileKey) continue;
         const preferred = reviewKeyOf(fileKey);
         group.sort((a, b) => a.review === preferred ? -1 : b.review === preferred ? 1 : a.review.localeCompare(b.review));
-        const merged = mergeReviews(group)!, about = register?.about(fileKey), fileState = about?.is ?? "unknown";
+        const merged = mergeReviews(group)!, about = register?.about(fileKey, eye), fileState = about?.is ?? "unknown";
+        if (eye.by.agent && fileState === "unknown") continue;
         const path = about && about.is !== "unknown" ? about.path : null, baseEv = evaluateMerged(merged, null);
         let currentVersion: string | null = null;
         if (fileState === "here" && path && (baseEv.approvedVersion || baseEv.others.length > 0)) {

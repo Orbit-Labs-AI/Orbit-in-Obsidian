@@ -334,36 +334,43 @@ export default implement(documentModule, context => {
   };
 
   const register: FileRegister = {
-    privacy,
-    keyOf(path) {
+    privacy(path, eye) {
+      const scope = privacy(path);
+      if (!eye || scope === "unknown") return scope;
+      syncIndexFromStore();
+      const key = originalAt(path) ?? index.keyOf(path, scope === "private");
+      if (key) return eye.get(registeredFiles, key) ? scope : "unknown";
+      return scope === "private" && eye.by.agent ? "unknown" : scope;
+    },
+    keyOf(path, eye = context) {
       if (privacy(path) === "unknown") return undefined;
       syncIndexFromStore();
       const mine = privacy(path) === "private";
       const key = originalAt(path) ?? index.keyOf(path, mine);
-      return key && context.get(registeredFiles, key)?.$.private === mine ? key : undefined;
+      return key && eye.get(registeredFiles, key)?.$.private === mine ? key : undefined;
     },
-    about(key) {
+    about(key, eye = context) {
       syncIndexFromStore();
       refreshKeyFromContext(key);
       const row = index.rowOf(key);
       if (row && privacy(row.path) === "unknown") return { is: "unknown", key };
-      return index.about(key, context, vault);
+      return index.about(key, eye, vault);
     },
-    canonical(key) {
+    canonical(key, eye = context) {
       syncIndexFromStore();
-      return index.keysOf(key, context)[0] ?? key;
+      return index.keysOf(key, eye)[0] ?? key;
     },
-    keysOf(target) {
+    keysOf(target, eye = context) {
       syncIndexFromStore();
       const key = target.startsWith("file:") ? target as FileKey : originalAt(target) ?? index.keyOf(target);
       if (!key) return [];
       const row = index.rowOf(key);
       if (!row || privacy(row.path) === "unknown") return [];
       if (!target.startsWith("file:") && privacy(target) === "private" && !row.$.private) return [];
-      return index.keysOf(key, context);
+      return index.keysOf(key, eye);
     },
-    same(a, b) {
-      return a === b || register.canonical(a) === register.canonical(b);
+    same(a, b, eye = context) {
+      return a === b || register.canonical(a, eye) === register.canonical(b, eye);
     },
     watch(listener) {
       watchers.add(listener);
