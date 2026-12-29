@@ -596,9 +596,14 @@ export class Log {
   async scrubShared(never: ReadonlySet<string>, signal?: AbortSignal): Promise<number> {
     if (this.copied || !never.size) return 0;
     const { disk, local, keys } = this.#host, keep = withoutCollections(never), marks = [...never].map(id => JSON.stringify(id));
-    const reseal: Reseal = async (body, of, sum, was, acts) => {
-      if (!was.sig) return { seal: "", of, sum };
-      if (keys && was.seal === keys.id) return { seal: keys.id, of, sum, sig: await keys.sign(PURPOSE + body) };
+    const reseal: Reseal = async (body, of, sum, acts, was) => {
+      const { sig } = was.seal;
+      if (!sig) return { seal: "", of, sum };
+      if (keys && was.seal.seal === keys.id) {
+        const genuine = await Promise.all(was.acts.map(act => keys.check(PURPOSE + was.body, { ...was.seal, sig }, act)));
+        if (!genuine.every(Boolean)) throw new Refusal("not-allowed", "a log group claims this device's key without its signature");
+        return { seal: keys.id, of, sum, sig: await keys.sign(PURPOSE + body) };
+      }
       return acts.every(act => act.op === SCRUBBED) ? { seal: "", of, sum } : undefined;
     };
     let scrubbed = 0;

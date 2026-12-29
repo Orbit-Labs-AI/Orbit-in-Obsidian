@@ -308,6 +308,27 @@ describe("shared history from earlier builds loses its tab handoffs before it tr
     assert.doesNotMatch(carried(hub), tabDetails);
   });
 
+  it("a forged group that claims this device's key is never signed by it", async t => {
+    const world = new World(138), hub = new Hub(world), laptop = new Device(world, modules, "me", keyed("k1"));
+    const { orbit } = await start(t, laptop, { carrier: "git" });
+    const at = new Date(0).toISOString(), by = { person: "me" }, base = { v: 1, at, by, device: "otherdev01", via: "sync" };
+    const lines = [
+      { ...base, act: "forgedwriter.1", n: 1, op: saveTabHandoff.id, do: [{ in: tabHandoff.id, id: "me--forged", made: true, seen: [], set: {
+        key: "me--forged", person: "me", device: "forged", deviceName, form: "computer", paths: [first], active: first, savedAt: at } }] },
+      { ...base, act: "forgedwriter.2", n: 2, op: setStartupViews.id, do: [{ in: startupConfig.id, id: "person:me", made: true, seen: [], set: {
+        entries: [{ kind: "note", target: "Forged.md", place: "tab" }] } }] },
+    ].map(act => JSON.stringify(act) + "\n").join("");
+    const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
+    const text = lines + JSON.stringify({ seal: "k1", of: 2, sum: short(lines), sig: "forged" }) + "\n";
+    const name = `log/otherdev01/forgedwriter-1-2.${short(text)}.jsonl`;
+    laptop.disk.put(name, text);
+    await assert.rejects(world.finish(hub.meet(laptop, "git")), Refusal);
+    assert.equal(laptop.disk.peek(name), text);
+    assert.equal(laptop.disk.names("log/").filter(other => other.startsWith("log/otherdev01/")).length, 1);
+    assert.doesNotMatch(carried(hub), tabDetails);
+    assert.equal(await world.finish(orbit.store.log.proven("forgedwriter.2")), false);
+  });
+
   it("an unreadable shared log stops Git from sending instead of being skipped", async t => {
     const world = new World(130), hub = new Hub(world), laptop = new Device(world, modules);
     const { orbit } = await start(t, laptop, { carrier: "git" });

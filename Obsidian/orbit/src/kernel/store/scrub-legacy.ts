@@ -2,7 +2,8 @@ import { readLine, type Act, type Seal } from "./act.ts";
 
 export const SCRUBBED = "store.scrubbed";
 export type Keep = (act: Act) => Act;
-export type Reseal = (body: string, of: number, sum: string, was: Seal, acts: readonly Act[]) => Promise<Seal | undefined>;
+export interface Group { readonly body: string; readonly seal: Seal; readonly acts: readonly Act[] }
+export type Reseal = (body: string, of: number, sum: string, acts: readonly Act[], was: Group) => Promise<Seal | undefined>;
 export interface Rewritten { readonly text: string; readonly sums: readonly string[] }
 
 export const withoutCollections = (never: ReadonlySet<string>): Keep => act => {
@@ -20,20 +21,21 @@ export async function rewriteLog(text: string, keep: Keep, hash: (text: string) 
     if (typeof entry !== "object" || !("seal" in entry)) continue;
     const begin = i - entry.of, body = lines.slice(begin, i).join("\n") + "\n";
     if (begin !== start || await hash(body) !== entry.sum) return "invalid";
-    const acts: Act[] = [];
+    const acts: Act[] = [], old: Act[] = [];
     let touched = false;
     for (const line of parsed.slice(begin, i)) {
       if (typeof line !== "object" || !("act" in line)) return "invalid";
       const next = keep(line);
       touched ||= next !== line;
       acts.push(next);
+      old.push(line);
     }
     start = i + 1;
     if (!touched) { groups.push(body + lines[i] + "\n"); continue; }
     changed = true;
     const next = acts.map(act => JSON.stringify(act) + "\n");
     if (next.some(line => typeof readLine(line) === "string")) return "invalid";
-    const nextBody = next.join(""), sum = await hash(nextBody), seal = await reseal(nextBody, acts.length, sum, entry, acts);
+    const nextBody = next.join(""), sum = await hash(nextBody), seal = await reseal(nextBody, acts.length, sum, acts, { body, seal: entry, acts: old });
     if (!seal) return "signed";
     groups.push(nextBody + JSON.stringify(seal) + "\n");
     sums.push(sum);
