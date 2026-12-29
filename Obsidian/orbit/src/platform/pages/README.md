@@ -24,11 +24,16 @@ English | [简体中文](README.zh-CN.md)
 - What counts as gone: only a file that doesn't exist. Any other failed read rejects the turn and keeps what is known.
 - `host.pageChanged` comes once the text rests. Orbit's words are told as Orbit's when the editors get them, and marked as saved after the file is written. `typed` never contains a letter from Orbit, a paste, another plugin or the disk, and a word that is being composed is told once, after its end. `carrier` comes from the tracker of the file service. The text of a closed note isn't kept, so its next change from outside has `before: null`.
 
+Before replacing a note, Pages records its path, previous contents and intended contents in this device’s IndexedDB under `private/pages-recovery/<id>.json`. It writes no temporary file in the vault. Obsidian’s `vault.process` can still leave a file briefly empty. Pages checks the file before clearing the record; it also clears a record if the write was refused before the file changed.
+
+On startup, Pages waits for the [guard](../../modules/guard/README.md). If a pending write left a file missing, empty or cut off at a prefix of either version, Pages restores the previous bytes. A complete version, including an intentional empty result, or different text from another edit is left alone. A protected file is not rewritten; the record stays on this device for a later start.
+
 ## Where things are
 
 | File | Holds |
 | --- | --- |
 | `engine.ts` | One state for each note; turns, saves and what comes from outside |
+| `journal.ts` | Device-only recovery records and byte comparisons for interrupted writes |
 | `join.ts` | Joining by lines, words and properties, with the place of each clash. The seam for the new merge library |
 | `clash.ts` | The record of a clash, its storage and the operation that shows it |
 | `rest.ts` | `pageChanged` with an honest origin |
@@ -41,3 +46,5 @@ The adapter guards `save`, `writeData` and `loadFileInternal` of `MarkdownView`,
 ## Tests
 
 `test/kit/pages` replaces Obsidian in tests. It hands over facts as the adapter does: a read fails or finds nothing, and the engine decides what that means. In the isolated Obsidian, on desktop and in phone emulation, run `obsidian.mjs`, `judge.mjs` and `clashes.mjs` in `test/platform/pages`; the last two take `--phone` and `--only=`, followed by the names of cases.
+
+Run `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs` from the repository root to observe an uninterrupted batch and check recovery after killing the isolated app during ten batches and two streamed answers, one in a closed note and one in an open note.
