@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { composeModule, listWorks, moveBlocks, moves, takeOut, tellMoved, undoWork } from "../../../src/contracts/compose.ts";
-import { getBlocks } from "../../../src/contracts/docmodel.ts";
+import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { noteLinks, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
-import { offer, type Of, type Setup } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, files, implement, offer, type AgentEntry, type Files, type Module, type Of, type Setup } from "../../../src/kernel/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { find, spanOf, type Place } from "../../../src/shared/markdown/place.ts";
 import { World } from "../../kit/world/world.ts";
@@ -15,7 +15,7 @@ const initial = { [old]: "# Field notes\n\n" + passage + "\n\nAfter.\n", [target
 const module = { of: composeModule, load: () => import("../../../src/modules/compose/index.ts") };
 
 class MoveDesk extends Desk {
-  constructor() { super(new World(), undefined, true, [module]); }
+  constructor(extra: readonly Module[] = []) { super(new World(), undefined, true, [module, ...extra]); }
   incoming: string[] = [third];
   complete = true;
   override setup(): Setup {
@@ -26,7 +26,9 @@ class MoveDesk extends Desk {
       write: path => this.pages.files.has(path) ? "[[" + path.replace(/\.md$/, "") + "]]" : null,
       usedBy: path => path === old ? this.incoming : [], uses: () => [], watch: () => () => {},
     };
-    return { ...base, services: [...base.services!, offer(noteLinks, links)] };
+    const vault = (base.services!.find(([service]) => service === files)![1] as { for(): Files }).for();
+    const withTrash = offer(files, { for: () => ({ ...vault, trash: async (path: string) => { this.pages.files.delete(path); } }) });
+    return { ...base, services: [...base.services!.filter(([service]) => service !== files), withTrash, offer(noteLinks, links)] };
   }
   async begin(files: Readonly<Record<string, string>> = initial) {
     for (const [path, text] of Object.entries(files)) this.pages.files.set(path, text);
@@ -125,7 +127,139 @@ test("a new note does not overwrite another spelling of its name or accept a res
   assert.ok(desk.pages.files.get("Waves.md")!.includes(passage));
   assert.match(desk.pages.files.get(old)!, /\[\[Waves/);
   await desk.undo(made.work);
-  assert.equal(desk.pages.files.get(old), initial[old]);
+  assert.deepEqual(desk.texts(), initial);
+  assert.equal([...desk.orbit.me.all(moves)][0]?.back, true);
+});
+
+test("a removed or renamed source after the copy stops the move and never publishes a pair", { tags: ["compose.move", "compose.recover"] }, async () => {
+  for (const rename of [false, true]) {
+    const desk = await new MoveDesk().begin();
+    desk.pages.meanwhile = (when, path) => {
+      if (when !== "replaced" || path !== target) return;
+      if (rename) desk.pages.files.set("Renamed.md", initial[old]);
+      desk.pages.files.delete(old);
+    };
+    const out = await desk.transfer(await desk.selection());
+    assert.equal(out.twice, true);
+    assert.equal((await desk.list()).works[0]!.state, "twice");
+    assert.equal([...desk.orbit.me.all(moves)].length, 0);
+    assert.ok(desk.texts()[target]!.includes(passage));
+    await desk.close();
+  }
+});
+
+test("a destination deleted after the backlink write never causes removal from the source", { tags: ["compose.move", "compose.links"] }, async t => {
+  const desk = await new MoveDesk().begin();
+  t.after(() => desk.close());
+  desk.pages.meanwhile = (when, path) => {
+    if (when === "replaced" && path === third) desk.pages.files.delete(target);
+  };
+  const out = await desk.transfer(await desk.selection());
+  assert.equal(out.twice, true);
+  assert.equal(desk.texts()[old], initial[old]);
+  assert.equal([...desk.orbit.me.all(moves)].length, 0);
+});
+
+test("two open editors each get exactly one native undo, and a subsequent move undo leaves both notes alone", { tags: ["compose.move", "compose.undo"] }, async t => {
+  const desk = await new MoveDesk().begin();
+  t.after(() => desk.close());
+  const a = desk.pages.open(old), b = desk.pages.open(target);
+  const result = await desk.transfer(await desk.selection());
+  assert.deepEqual([a.steps, b.steps], [1, 1]);
+  a.undo();
+  b.undo();
+  assert.deepEqual([a.text, b.text], [initial[old], initial[target]]);
+  await desk.undo(result.work);
+  assert.deepEqual(desk.texts(), initial);
+  assert.deepEqual([a.steps, b.steps], [0, 0]);
+});
+
+test("one editor undo or an edit in the other note cannot remove the last copy", { tags: ["compose.undo"] }, async () => {
+  for (const which of ["old", "new", "edited"] as const) {
+    const desk = await new MoveDesk().begin(), a = desk.pages.open(old), b = desk.pages.open(target);
+    const result = await desk.transfer(await desk.selection());
+    if (which === "old") a.undo();
+    if (which === "new") b.undo();
+    if (which === "edited") b.type({ from: b.text.length, to: b.text.length, insert: "Later.\n" });
+    const { stayed } = await desk.undo(result.work);
+    assert.equal(a.text, initial[old]);
+    if (which === "edited") { assert.ok(stayed.includes(target)); assert.match(b.text, /Later\./); }
+    else assert.equal(b.text, initial[target]);
+    await desk.close();
+  }
+});
+
+test("a section takes renamed footnotes, link definitions and its references along, with the byte order mark and CRLF restored", { tags: ["compose.move", "compose.carry", "compose.undo"] }, async t => {
+  const texts = {
+    [old]: "\uFEFF# Main\r\n\r\n## Samples\r\n\r\nA sample[^n] and [a book][ref].\r\n\r\n## Keep\r\n\r\nHere.\r\n\r\n[^n]: Mud.\r\n\r\n[ref]: https://a.example/\r\n",
+    [target]: "\uFEFF# Report\r\n\r\nPrior[^n] [link][ref].\r\n\r\n[^n]: Ice.\r\n\r\n[ref]: https://b.example/\r\n",
+    [third]: "See [[Source#Samples]] and [more](Source.md#Samples).\n",
+  };
+  const desk = await new MoveDesk().begin(texts);
+  t.after(() => desk.close());
+  const input = await desk.selection("Samples"), out = await desk.transfer(input);
+  assert.doesNotMatch(desk.texts()[old]!, /Mud|Samples/);
+  assert.match(desk.texts()[old]!, /Here/);
+  assert.match(desk.texts()[target]!, /sample\[\^n-2\]/);
+  assert.match(desk.texts()[target]!, /\[ref-2\]: https:\/\/a.example\//);
+  assert.equal(desk.texts()[third], "See [[Destination#Samples]] and [more](Destination.md#Samples).\n");
+  assert.ok(out.along.footnotes > 0);
+  await desk.undo(out.work);
+  assert.deepEqual(desk.texts(), texts);
+});
+
+for (const mode of ["move", "undo"] as const) for (const how of ["power", "killed"] as const)
+  test(mode + " survives " + how + " just before or after every note write without losing a word", { tags: ["compose.recover", "compose.undo"] }, async () => {
+    for (const moment of ["decided", "replaced"] as const) for (const stop of [1, 2, 3]) {
+      const desk = await new MoveDesk().begin();
+      const input = await desk.selection(), done = mode === "undo" ? await desk.transfer(input) : null;
+      let at = 0, cut = false;
+      desk.pages.meanwhile = when => {
+        if (when === moment && ++at === stop) {
+          cut = true;
+          desk.cut(how);
+          throw new Error("app ended");
+        }
+      };
+      const call = done ? desk.orbit.me.call(undoWork, { work: done.work }) : desk.orbit.me.call(moveBlocks, input, { key: "go" });
+      call.then(() => {}, () => {});
+      await desk.world.run(desk.world.now + 60_000);
+      assert.ok(cut);
+      assert.ok([old, target].some(path => desk.texts()[path]!.includes(passage)));
+      desk.pages.meanwhile = () => {};
+      await desk.begin({});
+      const [row] = (await desk.list()).works;
+      assert.equal(row!.state, done ? "undone" : moment === "decided" && stop === 1 ? "stopped" : "done", mode + " " + moment + " " + stop);
+      if (row!.state === "done") {
+        assert.ok(desk.texts()[target]!.includes(passage));
+        assert.equal([...desk.orbit.me.all(moves)].length, 1);
+        await desk.undo(row!.work);
+      }
+      assert.deepEqual(desk.texts(), initial);
+      await desk.close();
+    }
+  });
+
+test("a private source cannot move through a public answer or be copied into a public note by an agent who read it", { tags: ["compose.move", "compose.recover"] }, async t => {
+  const of = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, what: { en: "Run an agent.", zh: "运行智能体。" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const secret = "Private/Field.md";
+  const desk = await new MoveDesk([{ of, load: async () => ({ default: implement(of, context => { entry = context.use(agentEntry); return {}; }) }) }]).begin({ ...initial, [secret]: initial[old] });
+  const stop = new AbortController();
+  t.after(() => { stop.abort(); return desk.close(); });
+  await desk.world.finish(desk.orbit.part("agent").start());
+  const run = { from: desk.orbit.me, agent: { id: "ao" }, signal: stop.signal, bounds: () => ({ yes: true } as const) };
+  const own = entry.open({ ...run, answer: { at: "own-chat" } }), shared = entry.open(run);
+  const input = { ...await desk.selection(), file: secret };
+  await assert.rejects(desk.finish(shared.call(moveBlocks, input, { key: "public" })), { code: "no-note" });
+  await assert.rejects(desk.finish(own.call(moveBlocks, input, { key: "private" })), { code: "private" });
+  assert.deepEqual((await desk.finish(shared.call(listWorks, {}))).works, []);
+  assert.deepEqual(desk.texts(), { ...initial, [secret]: initial[old] });
+  const bounded = entry.open({ ...run, bounds: asked => asked.operation === patchNote && (asked.input as { file: string }).file === third
+    ? { yes: false, code: "not-allowed", says: { en: "Not allowed.", zh: "不能修改。" } } : { yes: true } });
+  await desk.finish(bounded.call(moveBlocks, await desk.selection(), { key: "bounded" }));
+  assert.equal(desk.texts()[third], initial[third]);
+  assert.match(desk.texts()[old]!, /\[\[Destination/);
 });
 
 test("a caller cannot invent an event to move somebody else's discussion", { tags: ["compose.follow"] }, async t => {

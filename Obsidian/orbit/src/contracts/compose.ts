@@ -191,7 +191,8 @@ export const keepWork = operation({
   name: { zh: "记下整理的进度", en: "Keep how far a piece of work is" },
   what: { zh: "由模块自己在写每篇笔记前后记下进度，断开后接着做完或说明现状。", en: "By the module itself, before and after each note is written, so that it can go on after a crash or say how things stand." },
   input: shape({ work, ...works.fields }),
-  writes: [writes(works, { create: true, fields: ["state", "steps", "pairs", "along", "stayed"] })],
+  refuses: { "not-prepared": { zh: "只能记录正在进行的整理。", en: "Only work in progress can be recorded." } },
+  writes: [writes(works, { create: true, fields: ["state", "steps", "pairs", "along", "stayed", "agent"] })],
 });
 
 

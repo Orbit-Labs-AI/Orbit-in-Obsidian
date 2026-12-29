@@ -25,12 +25,12 @@ export function stepOf(work: WorkKey, note: Pick<NoteText, "path" | "text">, edi
   };
 }
 
-export function keep(tx: Tx, { work, ...row }: Work) {
+function keep(tx: Tx, { work, ...row }: Work) {
   const old = tx.get(works, work);
   if (!old) { tx.create(works, row, { key: work }); return; }
   if (old.receipt !== row.receipt) throw new Refusal("reused", { en: "This key already belongs to another move.", zh: "这个编号已用于另一次移动。" });
-  const { steps, state, pairs, along, stayed } = row;
-  tx.change(works, work, { steps, state, pairs, along, stayed });
+  const { steps, state, pairs, along, stayed, agent } = row;
+  tx.change(works, work, { steps, state, pairs, along, stayed, agent });
 }
 
 export class Journal {
@@ -38,6 +38,7 @@ export class Journal {
   readonly notes: Promise<ManagedNotes>;
   readonly register: FileRegister;
   #publishing: Message | null = null;
+  #saving: Work | null = null;
   #busy = false;
 
   constructor(context: Context, notes: Promise<ManagedNotes>, register: FileRegister) {
@@ -68,8 +69,16 @@ export class Journal {
   }
 
   async save(row: Work): Promise<Work> {
-    await this.context.own.call(keepWork, row);
-    return row;
+    this.#saving = row;
+    try {
+      await this.context.own.call(keepWork, row);
+      return row;
+    } finally { this.#saving = null; }
+  }
+
+  keep(tx: Tx, work: WorkKey) {
+    if (this.#saving?.work !== work) throw new Refusal("not-prepared", keepWork.refuses["not-prepared"]);
+    keep(tx, this.#saving);
   }
 
   async identify(path: string, turn: Caller) {
@@ -100,7 +109,25 @@ export class Journal {
     return sum === step.before ? "before" : "changed";
   }
 
-  async write(step: Step, work: ManagedWork, shared: boolean, reverse = false, guard?: () => boolean): Promise<Step> {
+  async saved<I>(step: Step, work: ManagedWork<I>, shared: boolean) {
+    const vault = this.context.use(files, work.turn);
+    const onDisk = async () => digest(new FileText(await vault.read(step.path)).text);
+    if (!this.valid(step, work.turn, shared)) return false;
+    const was = await onDisk();
+    if (was === step.before) return true;
+    if (was !== step.after) return false;
+    const notes = await this.notes;
+    const result = await notes.write({
+      file: step.path, undo: "none", key: "saved:" + step.key,
+      make: now => {
+        if (digest(now.text) !== step.before || !this.valid(step, work.turn, shared)) refused("changed");
+        return [];
+      },
+    }, work);
+    return result.saved && await onDisk() === step.before;
+  }
+
+  async write<I>(step: Step, work: ManagedWork<I>, shared: boolean, reverse = false, guard?: () => boolean): Promise<Step> {
     const { path, key } = step, { turn } = work, notes = await this.notes;
     const check = () => {
       if (!this.valid(step, turn, shared) || guard && !guard()) refused("changed");
@@ -126,6 +153,7 @@ export class Journal {
       if (await vault.read(path) !== "") refused("changed");
       check();
       await vault.trash(path);
+      if (vault.get(path)) refused("changed");
     }
     return changed;
   }
@@ -135,7 +163,8 @@ export class Journal {
     if (!row.shared || !old.file || !target.file || !row.pairs.length) return;
     const move = moveKey(row.work), exists = this.context.get(moves, move);
     if (back ? !exists || exists.back : !!exists) return;
-    if (!this.valid(old, turn, true) || !this.valid(target, turn, true)) return;
+    const removed = back && target.does === "make" && !this.context.use(files, turn).get(target.path);
+    if (!this.valid(old, turn, true) || !removed && !this.valid(target, turn, true)) return;
     const input: Message = { move, from: old.file as FileKey, to: target.file as FileKey, version: row.version, blocks: row.pairs, back };
     this.#publishing = input;
     try { await turn.call(tellMoved, input); } finally { this.#publishing = null; }

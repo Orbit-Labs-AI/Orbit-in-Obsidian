@@ -4,7 +4,7 @@ import { getBlocks, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement, Refusal, type Of } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
-import { Journal, keep } from "./journal.ts";
+import { Journal } from "./journal.ts";
 import { moving, recover, undoing } from "./move.ts";
 
 export default implement(composeModule, async context => {
@@ -34,7 +34,7 @@ export default implement(composeModule, async context => {
   }));
   return {
     operations: {
-      keepWork: keep,
+      keepWork: (tx, { work }) => journal.keep(tx, work),
       tellMoved: (tx, input) => journal.tell(tx, input),
       listWorks({ open }, eye): Of<typeof listWorks.output> {
         const shown = [...context.own.all(works)].reverse().flatMap(({ work, state, steps, title, does }) => {

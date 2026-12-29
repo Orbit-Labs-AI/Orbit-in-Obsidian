@@ -15,7 +15,7 @@ import { leadsIn, leaveBehind, redirected } from "./links.ts";
 
 type Move = Of<typeof moveBlocks.input>;
 type Take = Of<typeof takeOut.input>;
-type Job = ManagedWork<Move> | ManagedWork<Take>;
+type Job<I extends Move | Take> = ManagedWork<I>;
 const order = (a: Change, b: Change) => a.from - b.from || a.to - b.to;
 const terminal = (error: unknown) => !(error instanceof Refusal) || ["stopped", "cancelled", "failed", "over", "uncertain", "too-long"].includes(error.code);
 
@@ -90,7 +90,7 @@ function present(work: WorkKey, tree: MarkdownTree, spots: readonly Spot[], targ
   return { anchors, starts, body };
 }
 
-async function destination(journal: Journal, job: Job, source: NoteText, title: string): Promise<NoteText | Pick<NoteText, "text" | "path">> {
+async function destination<I extends Move | Take>(journal: Journal, job: Job<I>, source: NoteText, title: string): Promise<NoteText | Pick<NoteText, "text" | "path">> {
   const { input, turn } = job;
   if ("to" in input) {
     const note = await journal.read(input.to, turn);
@@ -104,7 +104,7 @@ async function destination(journal: Journal, job: Job, source: NoteText, title: 
   return { path: out.path, text: "" };
 }
 
-async function begin(journal: Journal, job: Job, key: WorkKey, receipt: string): Promise<Work> {
+async function begin<I extends Move | Take>(journal: Journal, job: Job<I>, key: WorkKey, receipt: string): Promise<Work> {
   const { turn, input } = job, source = await journal.read(input.file, turn);
   if (input.since && source.version !== input.since) refused("changed");
   const eye = journal.context.look(turn), register = journal.register;
@@ -135,14 +135,15 @@ async function begin(journal: Journal, job: Job, key: WorkKey, receipt: string):
     agent: !!turn.by.agent, shared, at: new Date(journal.context.now()).toISOString(), version: source.version,
     asked: JSON.stringify(input), selection: items.map(item => item.was), leave: left, pairs, anchors,
     steps: [stepOf(key, target, edits, to, made), stepOf(key, source, [], from)],
-    along: { footnotes: carried.footnotes, links: carried.links + own.length, comments: 0, tasks: 0 }, stayed: [],
+    along: { footnotes: carried.footnotes, links: carried.links + own.length, comments: 0, tasks: 0 },
+    stayed: shared ? [] : [journal.context.say({ zh: "涉及私密笔记的移动不会转移讨论和任务。", en: "Discussions and tasks stay in place when a move involves private notes." })],
   });
 }
 
 const update = (row: Work, at: number, step: WorkStep) => ({ ...row, steps: row.steps.with(at, step) });
 const stayed = (row: Work, path: string) => row.stayed.includes(path) || row.stayed.length === 50 ? row.stayed : [...row.stayed, path.slice(0, 500)];
 
-async function others(journal: Journal, job: Job, row: Work, links: NoteLinks, parts: Carried["parts"]) {
+async function others<I extends Move | Take>(journal: Journal, job: Job<I>, row: Work, links: NoteLinks, parts: Carried["parts"]) {
   const old = row.steps.at(-1)!, target = row.steps[0]!, { turn } = job;
   const eye = journal.context.look(turn);
   let keep = !links.complete;
@@ -181,7 +182,7 @@ async function others(journal: Journal, job: Job, row: Work, links: NoteLinks, p
   return { row, keep: keep || !links.complete };
 }
 
-async function advance(journal: Journal, job: Job, original: Work, recovering: boolean): Promise<Work> {
+async function advance<I extends Move | Take>(journal: Journal, job: Job<I>, original: Work, recovering: boolean): Promise<Work> {
   const { turn } = job;
   let row = original, target = row.steps[0]!, source = row.steps.at(-1)!;
   const finish = (state: Work["state"]) => journal.save({ ...row, state });
@@ -202,7 +203,12 @@ async function advance(journal: Journal, job: Job, original: Work, recovering: b
     row = await journal.save(update(row, 0, target));
   }
   if (!journal.valid(target, turn, row.shared) || await journal.side(target, turn) !== "after") return finish("twice");
-  const old = await journal.read(source.path, turn);
+  if (!journal.valid(source, turn, row.shared)) return finish("twice");
+  const old = await journal.read(source.path, turn).catch((error: unknown) => {
+    if (error instanceof Refusal && error.code === "no-note") return null;
+    throw error;
+  });
+  if (!old) return finish("twice");
   if (digest(old.text) !== source.after || source.before === source.after) {
     if (digest(old.text) !== source.before || !journal.valid(source, turn, row.shared)) return finish("twice");
     const now = await journal.read(target.path, turn), links = journal.context.use(noteLinks, turn);
@@ -216,9 +222,14 @@ async function advance(journal: Journal, job: Job, original: Work, recovering: b
     const edits = link ? carry(here, spots, there, leads, link).old : carried.old;
     source = stepOf(row.work, old, edits, source.file as FileKey | undefined);
     row = await journal.save(update(row, -1, source));
-    if (await journal.side(target, turn) !== "after") return finish("twice");
+    const vault = journal.context.use(files, turn), seen = vault.get(target.path);
+    if (!seen || await journal.side(target, turn) !== "after") return finish("twice");
+    const stillThere = () => {
+      const info = vault.get(target.path);
+      return info?.changed === seen.changed && info.bytes === seen.bytes && journal.valid(target, turn, row.shared);
+    };
     try {
-      source = await journal.write(source, job, row.shared, false, () => journal.valid(target, turn, row.shared));
+      source = await journal.write(source, job, row.shared, false, stillThere);
     } catch (error) {
       if (terminal(error)) throw error;
       await finish("twice");
@@ -235,7 +246,7 @@ async function advance(journal: Journal, job: Job, original: Work, recovering: b
   return finish("done");
 }
 
-export async function moving(journal: Journal, job: Job, key: string) {
+export async function moving<I extends Move | Take>(journal: Journal, job: Job<I>, key: string) {
   const id = workKey(key), receipt = digest(JSON.stringify([job.operation.id, job.input]));
   let row = journal.load(id, job.turn);
   if (row && row.receipt !== receipt) throw new Refusal("reused", { zh: "这个编号已用于别的操作。", en: "This key already belongs to another operation." });
@@ -246,9 +257,9 @@ export async function moving(journal: Journal, job: Job, key: string) {
   return { work, along, stayed, twice: state === "twice", made: [{ path: steps[0]!.path, title }] };
 }
 
-export async function undoing(journal: Journal, job: ManagedWork, original: Work) {
+export async function undoing(journal: Journal, job: ManagedWork<Of<typeof undoWork.input>>, original: Work) {
   if (original.state === "undone" || original.state === "stopped") return { stayed: original.stayed };
-  let row = await journal.save({ ...original, state: "undoing", stayed: [] });
+  let row = await journal.save({ ...original, agent: !!job.turn.by.agent, state: "undoing", stayed: [] });
   const source = row.steps.at(-1)!;
   let restored = source.is === "reverted";
   for (let index = row.steps.length - 1; index >= 0; index--) {
@@ -256,8 +267,8 @@ export async function undoing(journal: Journal, job: ManagedWork, original: Work
     if (step.is === "refused" || step.is === "reverted") continue;
     const side = await journal.side(step, job.turn);
     let next: WorkStep | undefined;
-    if (side === "before" || step.does === "make" && side === "missing") next = { ...step, is: "reverted" };
-    else if (side === "after" && (step.path === source.path || restored && await journal.side(source, job.turn) === "before")) {
+    if (side === "before" && await journal.saved(step, job, row.shared) || step.does === "make" && side === "missing") next = { ...step, is: "reverted" };
+    else if (side === "after" && (step.path === source.path || restored && await journal.side(source, job.turn) === "before" && await journal.saved(source, job, row.shared))) {
       try { next = await journal.write(step, job, row.shared, true); }
       catch (error) { if (terminal(error) || error instanceof Refusal && error.code === "private") throw error; }
     }
@@ -266,14 +277,18 @@ export async function undoing(journal: Journal, job: ManagedWork, original: Work
     row = await journal.save(row);
   }
   if (restored && row.steps[0]!.is === "reverted") await journal.publish(row, job.turn, true);
-  await journal.save({ ...row, state: "undone" });
+  await journal.save({ ...row, state: row.stayed.length ? "twice" : "undone" });
   return { stayed: row.stayed };
 }
 
 export async function recover(journal: Journal, turn: Caller, row: Work) {
+  if (row.agent) {
+    const step = row.steps[0]!, side = await journal.side(step, turn);
+    const empty = step.is === "meant" && (side === "before" || side === "missing" && step.does === "make");
+    return journal.save({ ...row, state: empty ? "stopped" : "twice" });
+  }
   if (row.state === "undoing") return undoing(journal, { turn, operation: undoWork, input: { work: row.work } }, row);
   if (row.state !== "begun") return;
-  if (row.agent) return journal.save({ ...row, state: "twice" });
   const asked: unknown = JSON.parse(row.asked);
   return row.does === "take-out"
     ? advance(journal, { turn, operation: takeOut, input: takeOut.input.check(asked, "") }, row, true)
