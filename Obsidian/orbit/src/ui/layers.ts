@@ -31,9 +31,26 @@ export type LayerOptions = {
   readonly beside?: true;
 };
 
-const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
+const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250, KEY_WINDOW_MS = 500;
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta"]);
 const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex], [contenteditable="true"]';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
+
+const modalities = new WeakMap<Host, WeakMap<Win, { keyAt: number }>>();
+/** Tracks whether the most recent user gesture in this window was keyboard or pointer, so dialogs know whether to light their first button. */
+export function watchInput(host: Host, win: Win): { keyAt: number } {
+  let perHost = modalities.get(host);
+  if (!perHost) modalities.set(host, perHost = new WeakMap());
+  let entry = perHost.get(win);
+  if (entry) return entry;
+  entry = { keyAt: -Infinity };
+  perHost.set(win, entry);
+  host.life.on(win, "keydown", event => {
+    if (!MODIFIERS.has((event as KeyboardEvent).key)) entry!.keyAt = host.clock.now();
+  }, { capture: true, passive: true });
+  host.life.on(win, "pointerdown", () => { entry!.keyAt = -Infinity; }, { capture: true, passive: true });
+  return entry;
+}
 
 /** The Escape and the Enter with which somebody picks Chinese characters belong to the input method. */
 export const composing = (event: KeyboardEvent) => event.isComposing || event.keyCode === 229;
@@ -171,6 +188,8 @@ export class Layer {
   readonly kind: Kind;
   /** Whether it was there before its partner. */
   readonly first: boolean;
+  /** Whether a keyboard gesture opened this layer. */
+  readonly byKey: boolean;
   readonly #partner = signal<Layer | null>(null);
   /** For a menu: what the button or the line that opened it does now. */
   readonly offer = signal<unknown>(null);
@@ -194,6 +213,8 @@ export class Layer {
     this.#stack = stack;
     this.#options = options;
     this.first = !options.partner;
+    const { keyAt } = watchInput(stack.host, win);
+    this.byKey = stack.host.clock.now() - keyAt < KEY_WINDOW_MS;
     const box = options.spot && options.anchor?.getBoundingClientRect();
     this.#spot = box ? { x: options.spot!.x - box.left, y: options.spot!.y - box.top } : null;
     this.life = new Life(ground);

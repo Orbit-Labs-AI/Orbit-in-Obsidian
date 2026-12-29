@@ -107,6 +107,10 @@
     border-radius: var(--radius-s);
   }
 
+  .orbit[data-quiet-focus]:focus-visible {
+    outline: none;
+  }
+
   .orbit[data-unseen] {
     position: absolute;
     inline-size: 1px;

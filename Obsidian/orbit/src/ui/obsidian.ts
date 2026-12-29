@@ -3,6 +3,7 @@ import { Scope, getIcon, type App } from "obsidian";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
+import { watchInput } from "./layers.ts";
 import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
@@ -53,6 +54,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
     },
   };
+  watchInput(host, first.win.peek());
   return host;
 }
 

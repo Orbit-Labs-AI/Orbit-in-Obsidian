@@ -43,6 +43,8 @@ export type Page = {
 };
 /** The free part of the head and the sign move the window: words can be selected, other controls pressed. */
 const HELD_BY_OTHERS = "button, a, input, textarea, [role], [contenteditable], .orbit-dialog-words";
+/** Controls into which a person starts typing right away when a dialog opens on a desktop. */
+const WRITES = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]), textarea, [contenteditable="true"]';
 
 /** What the window of a dialog lets the one beside it do: make room for it, and take the room back. */
 type Frame = { at(): Box; lend(box: Box | null): void };
@@ -217,7 +219,15 @@ export const Dialog = component({
     if (placed.peek() && !focused && frame.current?.style.visibility === "visible") {
       focused = true;
       const inside = shownPage(), touch = win.peek().matchMedia("(hover: none)").matches;
-      (touch ? layer.element : heading.current?.querySelector<HTMLElement>("[data-first]") ?? inside.querySelector<HTMLElement>("[data-first]") ?? tabbable(inside)[0] ?? layer.element).focus({ preventScroll: true });
+      const first = heading.current?.querySelector<HTMLElement>("[data-first]") ?? inside.querySelector<HTMLElement>("[data-first]") ?? tabbable(inside)[0];
+      const target = touch ? layer.element : first ?? layer.element;
+      if (!touch && target !== layer.element && !layer.byKey && !target.matches(WRITES)) {
+        target.dataset.quietFocus = "";
+        const clear = () => { delete target.dataset.quietFocus; stopKey(); stopBlur(); };
+        const stopKey = layer.life.on(win.peek(), "keydown", clear, { capture: true, passive: true });
+        const stopBlur = layer.life.on(target, "blur", clear);
+      }
+      target.focus({ preventScroll: true });
     }
     if (begun || !frame.current || !head.current) return;
     begun = true;

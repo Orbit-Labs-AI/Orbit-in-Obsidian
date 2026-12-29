@@ -186,7 +186,7 @@
   .orbit-text:hover:not(.is-edited) {
     background: var(--background-modifier-hover);
   }
-  .orbit-text:focus-visible {
+  .orbit-text:focus-visible:not([data-quiet-focus]) {
     box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
     outline: none;
   }
