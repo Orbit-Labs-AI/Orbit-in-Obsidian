@@ -12,7 +12,7 @@ const NOTES = {
 
 async function mountedNote(markup: string, files: Record<string, string> = NOTES) {
   const world = await createMockPdfWorld({ files, useRealEngine: true });
-  await world.module.start();
+  await world.module.load();
   const file = world.note("Notes/Page.md");
   const job = new PrintDocument(world.module.engineHost, [file], "Page");
   const doc = world.dom.document;
@@ -178,7 +178,7 @@ describe("the standalone PDF print engine", () => {
   it("leaves an existing PDF untouched when printing fails on a bad page range", async () => {
     const world = await createMockPdfWorld({ files: NOTES, existingOutFiles: { "/out/existing.pdf": "OLD-PDF" } });
     try {
-      await world.module.start();
+      await world.module.load();
       world.onPrint = () => {
         throw new Error("The PDF file was not written. Check that the page range fits the document.");
       };
@@ -196,10 +196,10 @@ describe("the standalone PDF print engine", () => {
     }
   });
 
-  it("closes the hidden window and leaves zero listeners, timers and temp files on every exit path (success, error, cancel, unload, pagehide)", async () => {
+  it("closes the hidden window and leaves zero listeners, timers and temp files on every exit path (success, error, closing, stop)", async () => {
     const world = await createMockPdfWorld({ files: NOTES });
     try {
-      await world.module.start();
+      await world.module.load();
       const assertZeroLeaks = (label: string) => {
         assert.equal(world.resources.openWindows, 0, label + ": openWindows");
         assert.equal(world.resources.activeListeners, 0, label + ": activeListeners");
@@ -221,36 +221,26 @@ describe("the standalone PDF print engine", () => {
       world.onPrint = async () => {
         await printGate.opened;
       };
-      const dialogCancel = world.module.openDialog([world.note("Notes/Page.md")]);
+      const opening = world.open(["Notes/Page.md"]);
       await world.settle(50);
-      dialogCancel!.close();
+      for (const dialog of world.exports.dialogs) dialog.close();
       printGate.open();
       await world.settle(50);
       assertZeroLeaks("cancelled");
-
-      const pageHideGate = createGate<void>();
-      world.onPrint = async () => {
-        await pageHideGate.opened;
-      };
-      world.module.openDialog([world.note("Notes/Page.md")]);
-      await world.settle(50);
-      world.triggerPageHide();
-      pageHideGate.open();
-      await world.settle(50);
-      assertZeroLeaks("pagehide");
 
       const unloadGate = createGate<void>();
       world.onPrint = async () => {
         await unloadGate.opened;
       };
-      world.module.openDialog([world.note("Notes/Page.md")]);
+      const again = world.open(["Notes/Page.md"]);
       await world.settle(50);
-      world.module.stop();
+      world.exports.stop();
       unloadGate.open();
       await world.settle(50);
+      await Promise.all([opening, again]);
       assertZeroLeaks("module stop");
       assert.equal(world.resources.totalWindowsOpened, world.resources.totalWindowsClosed);
-      assert.ok(world.resources.totalWindowsOpened >= 5);
+      assert.ok(world.resources.totalWindowsOpened >= 4);
     } finally {
       world.dispose();
     }

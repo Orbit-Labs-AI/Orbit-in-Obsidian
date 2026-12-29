@@ -1,12 +1,13 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import type { FieldsService } from "./contracts/editor.ts";
+import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
-import { exportFailed, failed } from "./platform/host/messages.ts";
+import { failed } from "./platform/host/messages.ts";
 import type { PagesRuntime } from "./platform/pages/obsidian.ts";
-import type { ExportModule, ExportRunInput, ExportRunOutput } from "./modules/index.ts";
+import type { ExportModule } from "./modules/index.ts";
 import type { OfferedEditorServices } from "./ui/editor-fields.ts";
 import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
@@ -78,7 +79,7 @@ export default class OrbitPlugin extends Plugin {
       } });
       this.register(() => tab.dispose());
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, pages, shell, editor };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), this.#exports()], refused: shell.refused }, services, pages, shell, editor };
     });
     const restart = () => {
       const previous = this.#window;
@@ -106,7 +107,6 @@ export default class OrbitPlugin extends Plugin {
           this.pages = pages;
           this.fields = editor.fields;
           this.running = running;
-          await (this.exportModule ? this.exportModule.follow(running.orbit) : this.#offerExport(running.orbit)).catch(error => { console.error(error); tell(exportFailed); });
         }
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
@@ -119,30 +119,20 @@ export default class OrbitPlugin extends Plugin {
     restart();
   }
 
-  async #offerExport(orbit: Running["orbit"]) {
-    const [{ loadExport }, { createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([
-      import("./modules/index.ts"), import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts"),
-    ]);
-    const { ExportModule } = await loadExport();
-    if (this.#closing) return;
-    this.exportModule = new ExportModule(createObsidianExportAdapter(this), createObsidianWordAdapter(this));
-    await this.exportModule.follow(orbit);
-    await this.exportModule?.start();
+  #exports() {
+    return offer(exportHost, { for: () => ({
+      open: async () => {
+        const [{ createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts")]);
+        return { adapter: createObsidianExportAdapter(this), word: createObsidianWordAdapter(this) };
+      },
+      runs: module => { this.exportModule = module as ExportModule | undefined; },
+    }) });
   }
 
   get exportPdf() { return this.exportModule?.pdf; }
 
-  async runExport(input: ExportRunInput): Promise<ExportRunOutput> {
-    if (!this.exportModule) throw new Error("Export has not started.");
-    return this.exportModule.run(input);
-  }
-
-  override onExternalSettingsChange() { void this.exportModule?.onExternalSettingsChange(); }
-
   close(): Promise<void> {
     this.running = undefined;
-    this.exportModule?.stop();
-    this.exportModule = undefined;
     this.services = undefined;
     this.pages = undefined;
     this.fields = undefined;

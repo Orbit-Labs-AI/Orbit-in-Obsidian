@@ -118,6 +118,7 @@ export class Shell extends Component {
       this.refused(event.reason);
     });
     this.registerEvent(app.workspace.on("file-menu", (menu, { path }) => intoMenu(menu, arrange(this.#lines("file", { path })), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) })), this.#language, this.#choose)));
     this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }

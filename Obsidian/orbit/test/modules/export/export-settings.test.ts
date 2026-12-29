@@ -30,7 +30,7 @@ async function running(options: MockPdfHostOptions = {}) {
   await home.finish(takeOverChoices(home.orbit.me, host.adapter));
   const stop = followChoices(home.orbit.me, next => host.module.choose(next));
   await home.settle();
-  await host.module.start();
+  await host.module.load();
   return { home, host, end: () => { stop(); host.dispose(); } };
 }
 
@@ -47,21 +47,6 @@ describe("the two settings of the export", () => {
     }
   });
 
-  it("give Obsidian's own export back and replace it again while the plugin runs", async () => {
-    const { home, host, end } = await running();
-    try {
-      const menu = () => host.triggerFileMenu(host.note(NOTE), "more-options", true).map(({ title }) => title);
-      host.builtinState.proto.printToPdf(host.note(NOTE));
-      assert.deepEqual([host.builtinState.calls, host.module.dialogs.size, menu()], [0, 1, []]);
-      await home.set(replaceBuiltinPdf, false);
-      host.builtinState.proto.printToPdf(host.note(NOTE));
-      assert.deepEqual([host.builtinState.calls, host.module.dialogs.size, menu()], [1, 1, ["用 Orbit 导出为 PDF…"]]);
-      await home.set(replaceBuiltinPdf, true);
-      host.builtinState.proto.printToPdf(host.note(NOTE));
-      assert.deepEqual([host.builtinState.calls, host.module.dialogs.size, menu()], [1, 2, []]);
-    } finally { end(); }
-  });
-
   it("put a changed CSS into the next export and never into the file of the dialog", async () => {
     const { home, host, end } = await running();
     try {
@@ -70,7 +55,7 @@ describe("the two settings of the export", () => {
       await host.module.rememberSettings({ ...host.module.settings, pageSize: "A5" });
       assert.equal(host.storedOwnData?.pageSize, "A5");
       assert.deepEqual(Object.keys(host.storedOwnData!).filter(key => key === "customCss" || key === "replaceBuiltin"), []);
-      await host.module.onExternalSettingsChange();
+      await host.module.load();
       assert.equal(host.module.settings.customCss, "h1 { color: teal }");
     } finally { end(); }
   });

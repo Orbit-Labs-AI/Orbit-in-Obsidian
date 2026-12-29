@@ -22,10 +22,9 @@ export const modules: readonly Module[] = [
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
-  { of: exportModule, load: () => import("./export/settings.ts") },
+  { of: exportModule, load: () => import("./export/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },
 ];
 
-export type { ExportModule, ExportRunInput, ExportRunOutput } from "./export/index.ts";
-export const loadExport = () => import("./export/index.ts");
+export type { ExportModule } from "./export/module.ts";
