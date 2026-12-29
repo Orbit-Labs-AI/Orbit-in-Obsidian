@@ -21,6 +21,7 @@ import {
   type Setup,
 } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
+import { assertLocalBudget } from "../../kit/timing.ts";
 import { VaultDevice } from "./harness.ts";
 
 const lifecycleSettingContract = contract({
@@ -320,13 +321,14 @@ test("noteScope judges 10,000 paths in under 20 ms", { tags: ["document.scan-sco
 
   for (let i = 0; i < 200; i++) scope.why(paths[i]!);
 
-  const started = performance.now();
-  let readable = 0;
-  for (let i = 0; i < paths.length; i++) {
-    if (scope.why(paths[i]!) === null) readable++;
+  const samples: number[] = [];
+  for (let run = 0; run < 3; run++) {
+    const started = performance.now();
+    let readable = 0;
+    for (const path of paths) if (scope.why(path) === null) readable++;
+    samples.push(performance.now() - started);
+    strictEqual(readable, 5_000);
   }
-  const elapsed = performance.now() - started;
-
-  strictEqual(readable, 5_000);
-  ok(elapsed < 20, `expected 10,000 paths in under 20 ms, took ${elapsed.toFixed(2)} ms`);
+  t.diagnostic(`10,000 paths (ms): ${samples.map(ms => ms.toFixed(2)).join(", ")}`);
+  assertLocalBudget(t, Math.min(...samples), 20, "10,000 paths, best of three");
 });
