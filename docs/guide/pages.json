@@ -497,7 +497,7 @@
           "from": [
             "compose"
           ],
-          "owns": [],
+          "owns": ["compose.carry","compose.move","compose.take-out","compose.links","compose.undo","compose.recover","compose.follow"],
           "says": "With their footnotes, citations, links and comments; when a copy and when the same block in two notes; the order of steps, and Undo."
         },
         {

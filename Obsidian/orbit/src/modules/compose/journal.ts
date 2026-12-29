@@ -1,6 +1,6 @@
 import { keepWork, moveBlocks, moves, tellMoved, undoWork, works } from "../../contracts/compose.ts";
 import type { MoveKey, Work, WorkKey, WorkStep } from "../../contracts/compose.ts";
-import { getBlocks, type ManagedNotes, type ManagedWork, type NoteChange, type NoteText } from "../../contracts/docmodel.ts";
+import { getBlocks, type ManagedNotes, type ManagedReceipt, type ManagedWork, type NoteChange, type NoteText } from "../../contracts/docmodel.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { digest, files, Refusal, type Caller, type Context, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { apply, FileText } from "../../shared/markdown/text.ts";
@@ -133,7 +133,7 @@ export class Journal {
       if (!this.valid(step, turn, shared) || guard && !guard()) refused("changed");
     };
     check();
-    const result = step.does === "make" && !reverse
+    const result: ManagedReceipt = step.does === "make" && !reverse
       ? await notes.create({ path, key, text: step.text! }, work)
       : await notes.write({
         file: path, undo: "own step", key: reverse ? "back:" + key : key,
@@ -145,7 +145,7 @@ export class Journal {
         },
       }, work);
     if (!result.saved) throw new Refusal("busy", { en: "The edit has not reached the file yet.", zh: "改动还没有存入文件。" });
-    const rawBack = (result as { rawBack?: readonly NoteChange[] }).rawBack;
+    const { rawBack } = result;
     const changed: Step = { ...step, is: reverse ? "reverted" : "done", ...!reverse && rawBack && { rawBack } };
     if (await this.side(step, turn) !== (reverse ? "before" : "after")) refused("changed");
     if (reverse && step.does === "make") {

@@ -167,7 +167,7 @@ export const workStep = shape({
   path: file({ zh: "笔记路径", en: "Where the note is" }),
   file: maybe(text(200, { zh: "笔记的持久编号", en: "Its lasting key" })),
   key: text(200, { zh: "这一次写入的名称", en: "The key of this write" }),
-  before: text(40), after: text(40), edits: changes, back: changes, rawBack: maybe(changes),
+  before: text(40), after: text(40), edits: changes, back: changes, rawBack: maybe(list(change, 50_000)),
   text: maybe(text(5_000_000, { zh: "新笔记的全文，或进回收站的笔记原来的全文", en: "The whole text of a new note, or of one that goes to the trash" })),
   is: one({ reverted: { zh: "已撤回", en: "Taken back" }, meant: { zh: "还没有写", en: "Not written yet" }, done: { zh: "已写入", en: "Written" }, refused: { zh: "没有写入", en: "Refused" } }),
 });
@@ -289,7 +289,7 @@ export const composeModule = contract({
   what: { zh: "在笔记之间移动、拆分、合并和复用内容，脚注、链接、讨论和任务跟着走。", en: "Moves, splits, joins and reuses text across notes; footnotes, links, threads and tasks go along." },
   needs: [docmodelModule, documentModule],
   collections: [works, moves], settings: [leaveSetting], events: [moved, movedBack],
-  operations: { keepWork, listWorks, moveBlocks, takeOut, undoWork, resumeWork, tellMoved },
+  operations: { listWorks, moveBlocks, resumeWork, keepWork, takeOut, tellMoved, undoWork },
   gives: [
     give(managedNotes, { id: "compose.notes", feature: "compose.move", data: {} }),
     give(startsWithOrbit, { id: "compose.recover", feature: "compose.recover", data: null }),

@@ -240,6 +240,38 @@ for (const mode of ["move", "undo"] as const) for (const how of ["power", "kille
     }
   });
 
+test("after restart Undo restores the original line endings even when a BOM was the only byte left", { tags: ["compose.recover", "compose.undo"] }, async t => {
+  const before = { [old]: "\uFEFFSediment.\r\nAnother line.\r\n", [target]: "\uFEFF# Out\r\n\r\nOld text.\n" };
+  const desk = await new MoveDesk().begin(before);
+  t.after(() => desk.close());
+  desk.incoming = [];
+  const out = await desk.transfer(await desk.selection());
+  assert.equal(desk.pages.files.get(old), "\uFEFF");
+  await desk.close();
+  await desk.begin({});
+  await desk.undo(out.work);
+  assert.deepEqual(desk.texts(), before);
+});
+
+test("two blocks in reverse order land in source order before a named block and live references use their own IDs", { tags: ["compose.move", "compose.links"] }, async t => {
+  const before = { [old]: "First.\n\nSecond.\n\nOther.\n", [target]: "# Place\n\nBefore me.\n" };
+  const desk = await new MoveDesk().begin(before);
+  t.after(() => desk.close());
+  desk.incoming = [];
+  const [source, dest] = await Promise.all([desk.finish(desk.orbit.me.call(getBlocks, { file: old })), desk.finish(desk.orbit.me.call(getBlocks, { file: target }))]);
+  const result = await desk.transfer({
+    file: old, blocks: [source.blocks[1]!.at, source.blocks[0]!.at], since: source.version,
+    to: target, at: dest.blocks[1]!.at, toSince: dest.version, where: "before", leave: "live",
+  });
+  const now = desk.texts();
+  assert.match(now[target]!, /First\. \^orbit-[\w-]+\n\nSecond\. \^orbit-[\w-]+\n\nBefore me\./);
+  const ids = [...now[old]!.matchAll(/!\[\[Destination#\^([^\]]+)\]\]/g)].map(match => match[1]);
+  assert.equal(new Set(ids).size, 2);
+  for (const id of ids) assert.ok(now[target]!.includes("^" + id));
+  await desk.undo(result.work);
+  assert.deepEqual(desk.texts(), before);
+});
+
 test("a private source cannot move through a public answer or be copied into a public note by an agent who read it", { tags: ["compose.move", "compose.recover"] }, async t => {
   const of = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, what: { en: "Run an agent.", zh: "运行智能体。" }, uses: [agentEntry] });
   let entry!: AgentEntry;
