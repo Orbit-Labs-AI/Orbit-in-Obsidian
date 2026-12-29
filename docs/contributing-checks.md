@@ -44,10 +44,10 @@ Local hooks do not intercept reverts, cherry-picks, clean merges, untracked file
 
 ## Continuous integration
 
-The publisher advances `ci/next` to the newest published `next` at most once every half hour. Pushing `ci/next` runs `.github/workflows/verify.yml` as read-only Linux checks (`Verify`) and cancels any older `ci/next` run; if the commit no longer matches `next` at checkout, the run skips the stale commit. Each run divides the package tests into four parts; `Verify` checks their `round.json` reports against the same commit and rejects missing or duplicate files. The first run also covers the full baseline of the existing plugin suites, and later runs select legacy tests for all changes since the previous `ci/next` commit.
+The publisher advances `ci/next` to the newest published `next` at most once every half hour. Pushing `ci/next` runs `.github/workflows/verify.yml` as read-only Linux checks (`Verify`) and cancels any older `ci/next` run; if the commit no longer matches `next` at checkout, the run skips the stale commit. `Verify` checks that all test groups report the same commit in `round.json` and rejects missing or duplicate files. The first run also covers the full baseline of the existing plugin suites, and later runs select legacy tests for all changes since the previous `ci/next` commit.
 
 - `Fast checks` runs `node scripts/ci.mjs --phase fast` on `ubuntu-latest` with Node.js 26 and a 6-minute timeout. It checks the commit range, docs, registry, boundaries, craft, budgets, and reproducible builds, and writes the `test_groups`, `test_mode`, and `windows_checks` outputs.
-- `Tests (<group>)` runs the four Linux test parts (`1`, `2`, `3`, `4`) in parallel from `test_groups` when `test_mode` is `full`.
+- `Tests (<group>)` runs the Linux test groups selected by `test_groups` in parallel.
 - `Verify` confirms every required job succeeded.
 
 For each checked package, the publisher advances the `ci/package` branch once to build and stage its artifact (retained for 7 days) and call `.github/workflows/windows-app.yml` for the Windows Obsidian app check.
@@ -56,7 +56,7 @@ For a non-draft pull request to `next`, add `state: ready` first, then add `ci: 
 
 Preview the same checks locally with `node scripts/ci.mjs origin/next` on a clean topic branch after fetching `next`. Set `PR_TITLE` to test a proposed pull request title.
 
-As of 2026-12-29, [GitHub's shared compute allowance](https://docs.github.com/en/billing/concepts/product-billing/github-actions) for a free organization is USD 12 per month. Standard Linux, Windows, and macOS runners cost USD 0.006, 0.010, and 0.062 per minute. At the 6-minute job limit, 200 Linux jobs use USD 7.20 and 5 extra pairs of Windows and macOS jobs use USD 2.16, leaving USD 2.64. Keep paid Actions budgets at 0 with spending blocked, and apply `ci: cross-platform` only when platform behavior warrants it.
+Keep the paid Actions budget at 0 and block excess spending. Use `ci: cross-platform` only for changes that need Windows and macOS checks. See [GitHub's shared compute allowance](https://docs.github.com/en/billing/concepts/product-billing/github-actions) for current limits and rates.
 
 ## Language and documentation policy
 

@@ -12,7 +12,7 @@ No. Your notes remain ordinary Markdown files in your vault. Orbit stores its st
 
 ## Can I install the current preview in my main vault today?
 
-No. The current preview (`b845c33c1`, version in `Obsidian/orbit/manifest.json`) is unfinished, does not yet import records from earlier Orbit plugins, and is meant only for a new, empty test vault. See [Install Orbit in Obsidian](install.md).
+No. Install the preview only in a new, empty test vault. It cannot yet import records from earlier Orbit plugins. See [Install Orbit in Obsidian](install.md).
 
 ## Is Orbit open source, and what does it cost?
 
@@ -28,7 +28,7 @@ Yes. Network requests and external processes stay off by default (`host.offline-
 
 ## Should I use Obsidian Sync or Git?
 
-Team spaces require Git on desktop; Obsidian Sync is for personal vaults only. If you work alone, you can use Obsidian Sync (turn on Sync all other types on every device to sync across desktop and mobile), Git sync and backup on desktop, both (with Git as history and backup), or neither. Note that Git sync and GitHub pages are not yet part of preview `b845c33c1`.
+Team spaces require Git on desktop; Obsidian Sync is for personal vaults only. If you work alone, you can use Obsidian Sync (turn on Sync all other types on every device to sync across desktop and mobile), Git sync and backup on desktop, both (with Git as history and backup), or neither. The current preview does not yet include Git sync or GitHub pages.
 
 ## Which platforms are supported today?
 
