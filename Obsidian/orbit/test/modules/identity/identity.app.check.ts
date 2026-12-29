@@ -404,8 +404,9 @@ const steps: [string, () => Promise<void>][] = [
       assert.equal((await pageText()).includes(L.advanced), false);
       await hand.run(async () => {
         const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
-        app.workspace.activeLeaf.detach();
+        const before = app.workspace.activeLeaf;
         await orbit.me.call(orbit.named("identity.open"), { source: "old:personal:me" });
+        before.detach();
       });
       await pageHas("Advanced appears", L.advanced);
       await hand.run(title => {
@@ -415,8 +416,11 @@ const steps: [string, () => Promise<void>][] = [
       await pageHas("the old records stand there", L.oldRecords);
       for (const [now, then] of [[L.wrote, L.takeBack], [L.takeBack, L.wrote]] as const) {
         await clickRowAction(L.oldRecords, now);
-        await pageHas(`"${now}" turns into "${then}"`, then);
-        assert.equal((await pageText()).includes(now), false);
+        await hand.until(`"${now}" turns into "${then}"`, (row: string, words: string) => {
+          const rows = [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-setting-item")];
+          const buttons = [...rows.find(one => one.innerText.includes(row))!.querySelectorAll<HTMLElement>("button")];
+          return buttons.length === 1 && buttons[0]!.innerText.trim() === words;
+        }, L.oldRecords, then);
       }
       assert.doesNotMatch(await pageText(), FORBIDDEN_SOLO);
       await hand.picture("old-records-light-1100");
