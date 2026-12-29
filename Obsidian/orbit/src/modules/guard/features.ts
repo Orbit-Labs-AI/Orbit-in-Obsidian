@@ -1,7 +1,7 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"guard.excluded-folders","zh":"排除文件夹写入保护","en":"Exclude protected folders from note writes","what":"Leave notes in hidden, private, archived, Obsidian-ignored and user-excluded folders unchanged. Still allow reading, comments and incoming transfers. A name unsupported on Windows is not a reason to block a local edit.","level":"advanced"},
+  {"id":"guard.excluded-folders","zh":"在排除的文件夹中跳过自动修改","en":"Skip automatic edits in excluded folders","what":"Leave private, archived, Obsidian-ignored and excluded folders alone unless the person or their own private agent asks for a change. Keep hidden folders closed and shared calls out of private notes. Exclusions do not stop incoming sync.","level":"advanced"},
   {"id":"guard.git-attributes","zh":"保护 Git 属性文件与二进制文件","en":"Protect Git attributes and binary files","what":"Accept .gitattributes edits only from maintainers and hold images, PDFs or other binary files that attribute rules would rewrite.","solo":"changed: keep binary file protection when Git is enabled","level":"advanced"},
   {"id":"guard.git-hook","zh":"受保护路径的 Git 提交前钩子","en":"Pre-commit Git hook for protected paths","what":"Install or update an optional Git pre-commit hook that blocks manual commits to protected paths without replacing an existing custom hook.","solo":"hidden","level":"advanced"},
   {"id":"guard.hand-over-maintainers","zh":"转交维护者名单","en":"Hand over the maintainer list","what":"Apply a maintainer's handover of the maintainer list in sync.json on every device even when another device changed the list meanwhile.","solo":"hidden","level":"advanced"},

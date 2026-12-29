@@ -1,7 +1,6 @@
 import type { Extension, StateField } from "@codemirror/state";
-import { editorInfoField, MarkdownView, Notice, Platform, type App } from "obsidian";
-import { offer, type Module, type Service } from "../../kernel/index.ts";
-import { clock } from "../host/clock.ts";
+import { editorInfoField, MarkdownView, Notice, type App } from "obsidian";
+import { offer, type Clock, type Module, type Service } from "../../kernel/index.ts";
 import type { Protection } from "../host/protection.ts";
 import type { OriginTracker } from "../services/files.ts";
 import { createObsidianPages as createPagesAdapter, type ObsidianPagesController } from "./adapter.ts";
@@ -36,6 +35,8 @@ function tellKept(language: "zh" | "en", path: string, others: readonly string[]
 export function createObsidianPages(options: {
   readonly app: App;
   readonly language: () => "zh" | "en";
+  readonly clock: Clock;
+  readonly mobile: boolean;
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly origins: OriginTracker;
   readonly protection: Protection;
@@ -48,8 +49,6 @@ export function createObsidianPages(options: {
   const journal = deviceJournal(storage);
   const controller = createPagesAdapter({
     ...rest,
-    mobile: Platform.isMobile,
-    clock: clock(window, document, lifetime.signal, Platform.isMobile),
     signal: lifetime.signal,
     clashes,
     journal,

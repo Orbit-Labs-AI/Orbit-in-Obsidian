@@ -1,4 +1,5 @@
-import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
+import type { App, Events, FileSystemAdapter } from "obsidian";
+import type { HostDevice } from "../../contracts/platform.ts";
 import { receiptScope } from "../../contracts/git-backup.ts";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
@@ -7,7 +8,7 @@ import { anonymous, offer as offerService, Orbit, profile, Refusal, type Clock, 
 import { syncVault } from "../obsidian-sync/borrowed.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
 import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
-import { clock } from "./clock.ts";
+import { deviceName } from "./form.ts";
 import { backupProof, device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
 import { deviceServices, kernel, localDisk, type Host } from "./kernel.ts";
@@ -46,8 +47,9 @@ function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string
 
 interface Options {
   readonly language: () => "en" | "zh";
-  readonly desktop?: boolean;
-  readonly pages?: Pick<PagesRuntime, "note">;
+  readonly clock: Clock;
+  readonly device: HostDevice;
+  readonly pages?: Pick<PagesRuntime, "note" | "carriedMoves">;
   readonly sync: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
   restart(newAuthor?: boolean): void;
@@ -74,14 +76,10 @@ async function askSync(app: App, { language }: Options, signal: AbortSignal) {
   }).finally(() => signal.removeEventListener("abort", close));
 }
 
-async function location(app: App, tell: Tell, desktop?: boolean) {
+async function location(app: App, tell: Tell, desktop: boolean) {
   const skip = (path: string) => tell({ en: "Orbit skipped an unreadable entry: Orbit/" + path, zh: "Orbit 已跳过无法读取的条目：Orbit/" + path });
   const { adapter } = app.vault;
-  const info = app as App & { appId?: string; isMobile?: boolean };
-  if (desktop === undefined) {
-    try { desktop = !(Platform.isMobile || info.isMobile); }
-    catch { desktop = !Platform.isMobile; }
-  }
+  const info = app as App & { appId?: string };
   if (!desktop) {
     if (!info.appId) throw new Error("No vault identifier");
     return { folder: info.appId, files: phone(adapter, skip), mobile: true };
@@ -150,7 +148,7 @@ export interface Running {
 
 async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace">, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
   signal.throwIfAborted();
-  const place = await location(app, tell, options.desktop);
+  const place = await location(app, tell, options.device.form === "computer");
   const memory = await owner(place, signal, tell, (app as App & { appId?: string }).appId);
   const lifetime = new AbortController();
   let orbit: Orbit | undefined, carrying: Promise<void> | undefined;
@@ -173,7 +171,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       if (!provisional && saved.has(pending)) await memory.local.write(new Map(), [pending]);
     }
     signal.throwIfAborted();
-    const time = clock(window, document, lifetime.signal, place.mobile);
+    const time = options.clock;
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
       tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
@@ -242,10 +240,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    const form = place.mobile && Platform.isTablet ? "tablet" : host.form;
-    const name = place.mobile
-      ? Platform.isIosApp ? (form === "tablet" ? "iPad" : "iPhone") : "Android"
-      : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
+    const { form } = options.device, name = deviceName(options.device);
     const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
     const proof = backupProof(() => syncVault(app), identity);

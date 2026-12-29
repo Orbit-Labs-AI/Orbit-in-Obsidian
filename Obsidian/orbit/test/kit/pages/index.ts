@@ -19,6 +19,7 @@ import {
   type JoinFn,
   type LooseWords,
   type ManagedPane,
+  type PagesHostAdapter,
   type PageChange,
   type Pages,
   type Pane,
@@ -198,6 +199,7 @@ export class MemoryPages {
   constructor(options: {
     readonly clock: Clock;
     readonly join?: JoinFn;
+    readonly protection?: PagesHostAdapter["protection"];
     readonly restMs?: number;
     readonly composePollMs?: number;
     readonly emit?: (change: PageChange) => void;
@@ -222,6 +224,7 @@ export class MemoryPages {
       clock: options.clock,
       signal: this.#lifetime.signal,
       ...(options.join ? { join: options.join } : {}),
+      ...(options.protection ? { protection: options.protection } : {}),
       ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
       ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
       clashes,
