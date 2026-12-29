@@ -305,21 +305,24 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "activity.here", "activity.notes", "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts",
-    "alphaino.readings", "alphaino.turns", "anchor.passages", "anchor.seen", "auth.accounts", "board.looks",
-    "board.own-views", "board.views", "cite.references", "component.device", "config.appearance-state", "config.device-settings",
-    "config.obsidian-shared", "config.start", "decision.drafts", "delivery.choices", "delivery.evidence",
-    "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files",
-    "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection",
-    "forge.news", "forge.publications", "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config", "guard.private-moves", "guard.signer-pin",
-    "history.looks", "identity.devices", "identity.folder-moves", "identity.groups", "identity.known",
-    "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
-    "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves",
-    "lifecycle.outcomes", "lint.aside", "logs.incidents", "logs.runs", "mention.note-calls",
-    "mention.put-away", "mention.sendings", "message.drafts", "message.messages", "model.choices",
-    "model.consents", "model.exchanges", "model.payers", "notify.here", "notify.told", "ops.questions",
-    "project.projects", "review.reviews", "review.texts", "store.pending-erases", "sync.conflict-receipts", "template.runs",
-    "transfer.devices", "transfer.personal-devices", "ui.looks",
+    "activity.here", "activity.notes", "agent.answers", "agent.parts", "agent.programs", "agent.requests",
+    "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns", "anchor.passages",
+    "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "cite.references",
+    "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared",
+    "config.start", "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters",
+    "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot",
+    "editor.drafts", "export.memory", "forge.attempts", "forge.connection", "forge.news", "forge.publications",
+    "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config",
+    "guard.private-moves", "guard.signer-pin", "history.looks", "identity.devices", "identity.folder-moves",
+    "identity.groups", "identity.known", "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots",
+    "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template", "lifecycle.copied",
+    "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "lint.aside", "logs.incidents", "logs.runs",
+    "memory.forgotten", "memory.looks", "mention.note-calls", "mention.put-away", "mention.sendings",
+    "message.drafts", "message.messages", "model.choices", "model.consents", "model.exchanges", "model.payers",
+    "model.servers", "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews",
+    "review.texts", "search.recent", "search.saved", "store.pending-erases", "sync.conflict-receipts",
+    "template.runs", "tool.approvals", "tool.plans", "transfer.devices", "transfer.personal-devices",
+    "ui.looks",
   ]);
 });
 
@@ -328,6 +331,8 @@ test("every operation that can write files names its targets or explains where t
   const reads = "reads the text of a note and writes only records";
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
+    "search.copy": "reads matching notes and sends the selected text to the clipboard, without changing files",
+    "search.rebuild": "reads vault files to refresh the search index without modifying them",
     "template.create": "managed.create checks the actual template path through docmodel.patch",
     "template.create-note": "managed.create checks the resolved note path through docmodel.patch",
     "template.insert": "managed.write checks the target note through docmodel.patch",

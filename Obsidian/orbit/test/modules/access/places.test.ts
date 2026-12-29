@@ -238,15 +238,15 @@ test("a question before the lasting keys are known is a no, and after a restart 
   await one.close();
 });
 
-test("without any rule nobody waits, and neither the register nor identity starts", { tags: ["access.check"] }, async () => {
+test("without a rule the document register stays cold and the guard can resolve the current identity", { tags: ["access.check"] }, async () => {
   const one = new Home(VAULT, { only: ["access", "document", "docmodel", "guard", "identity"] });
   await one.open();
   assert.equal(one.orbit.me.may(patchNote, { file: "Notes/Plan.md", edits: [] }).yes, true);
   assert.equal(one.reads.may({ does: "edit", path: "Notes/Plan.md" }, { person: "me", agent: { id: "alphaino" } }).yes, true);
-  assert.deepEqual(["document", "identity"].map(id => one.orbit.part(id).state), ["idle", "idle"]);
+  assert.deepEqual(["document", "identity"].map(id => one.orbit.part(id).state), ["idle", "running"]);
   await one.protect("Notes", { agents: "never" });
   await one.world.run();
-  assert.equal(one.orbit.part("identity").state, "idle");
+  assert.equal(one.orbit.part("identity").state, "running");
   await one.close();
 });
 

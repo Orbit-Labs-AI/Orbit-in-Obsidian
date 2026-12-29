@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, deleteComment, deleteThread, restoreComment, restoreThread, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
-import { identityModule, join, updateAgent } from "../../../src/contracts/identity.ts";
+import { identityModule, join, listDevices, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, asks, storeSending, linkTo, mentionLink, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
 import { offer, questions, type Key, type Point } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
@@ -109,6 +109,7 @@ test("the picked agent uses the team owner in the note and distinguishes two loc
     await bench.soon(orbit.me.call(join, { name: "Ada" }, { press: orbit.press() }));
     await bench.pass();
     assert.equal(list.text((await bench.rowsFor())[0]!, asking), "@{Ada@AlphainO} ");
+    await orbit.me.call(listDevices, {});
     await bench.soon(orbit.me.call(updateAgent, { agent: "agent:second", name: "AlphainO" }, { press: orbit.press() }));
     await bench.pass();
     const labels = (await bench.rowsFor()).map(row => {
