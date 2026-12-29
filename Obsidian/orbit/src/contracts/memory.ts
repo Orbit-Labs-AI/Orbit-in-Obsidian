@@ -470,7 +470,7 @@ export const memoryModule = contract({
   id: "memory", name: { zh: "记忆", en: "Memory" },
   what: { zh: "记住关于人、项目、时间和其他方面值得知道的事，每条都有来源，提问时交给你的 Agent。", en: "Keeps what is worth knowing about people, projects, times and more, each with its source, and hands it to your agent when you ask." },
   when: { workspace: "solo" }, needs: [detailModule], reads: [projects],
-  collections: [entries, forgotten],
+  collections: [entries, forgotten, proposals],
   operations: { createEntry, getEntry, listEntries, listSubjects, mergeEntries, renameSubject, replaceEntry, updateEntry },
   labels: dimensions,
   skill: {
@@ -497,10 +497,10 @@ export const toBuild = {
   forget: { operations: { checkForget, forgetEntries } },
   team: { operations: { endCopy, lendEntries, shareEntry, unshareEntry } },
   proposals: {
-    collections: [proposals], operations: { dismissProposals, keepProposal, listProposals, proposeEntry }, settings: [proposesItself],
+    operations: { dismissProposals, keepProposal, listProposals, proposeEntry }, settings: [proposesItself],
     skill: {
-      zh: "本人说出以后还用得上的事（偏好、约定、谁负责什么、为什么这样定）时，用 memory.propose 提出，一次一件，写完整的一句话，归到已有的名字下，注明来源并照抄原话。不要提出猜测、一时的状态、健康和家庭等私事，也不要提出密码。",
-      en: "When the person says something that will still matter later (a preference, an arrangement, who does what, why something was settled so), propose it with memory.propose: one thing at a time, as a whole sentence, under a name that is there already, with the source and its exact words. Never propose guesses, passing states, private matters such as health or family, or passwords.",
+      zh: "本人说出以后还用得上的事（偏好、约定、谁负责什么、为什么这样定）时，用 memory.propose 提出，一次一件，写完整的一句话，归到已有的名字下，注明来源并照抄原话。本人明确要求记住时用 memory.create；在别人能看到回答的地方只能建议。不要提出猜测、一时的状态、健康和家庭等私事，也不要提出密码。",
+      en: "When the person says something that will still matter later (a preference, an arrangement, who does what, why something was settled so), propose it with memory.propose: one thing at a time, as a whole sentence, under a name that is there already, with the source and its exact words. When he asks you to remember something, use memory.create; where others read your answer you can only propose it. Never propose guesses, passing states, private matters such as health or family, or passwords.",
     },
   },
   along: { operations: { listFitting }, settings: [goesAlong, mostAlong] },
