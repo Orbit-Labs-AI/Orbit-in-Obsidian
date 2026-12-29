@@ -10,6 +10,7 @@ import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
+import { holidayWarning, previewRepeat } from "../../shared/days/repeat.ts";
 import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
 import { ownAssignees, rights } from "./rights.ts";
@@ -151,6 +152,10 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
   const shown = inSight[row.status], place = (id: Doing) => { const at = shown.indexOf(id); return at < 0 ? shown.length : at; };
   const found = states(row).filter(id => may(id) && !(id === "start" && waits && !!stay.by.agent) && !(id === "submit" && ((solo && !stay.by.agent) || row.status === "in-review")) && !(id === "accept-again" && accepted(row, index.openBelow(key)) !== "again"));
   const all: Step[] = found.sort((a, b) => place(a) - place(b)).map(id => ({ ...stepOf(id, row, index), ...(!shown.includes(id) && { rare: true as const }) }));
+  if (row.repeat && may("cancel")) all.push({
+    id: "skip", name: { zh: "跳过本次", en: "Skip this occurrence" }, after: { zh: "已跳过本次", en: "Occurrence skipped" }, icon: "skip-forward", item, rare: true,
+    act: () => act(cancelTask, { ...only, skip: true }, [revision]),
+  });
   if (may("archive")) {
     const below = under(index, key, one => !one.archived).map(seen);
     all.push({
@@ -187,7 +192,7 @@ function nextOf(row: Task, { held }: Held, solo: boolean, me: string, waits: boo
 }
 
 const actionOf: Readonly<Record<string, TaskAction>> = {
-  title: "update", description: "update", due: "update", priority: "update", tags: "update", start: "update", estimate: "update", prerequisites: "update", related: "update",
+  title: "update", description: "update", due: "update", priority: "update", tags: "update", start: "update", estimate: "update", repeat: "repeat", prerequisites: "update", related: "update",
   project: "move", parent: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", subtasks: "attach",
 };
 const daysBetween = (from: Day, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
@@ -214,6 +219,10 @@ function linesOf(row: Task, index: Index, work: Work, held: Held, me: string, ov
   }
   if (again) lines.push({ tone: "warn", words: says.again });
   if (row.$.open.some(one => one.is === "incomplete")) lines.push({ words: says.partial });
+  if (!closed(row) && row.repeat?.rule.onNonWorking && row.repeat.rule.onNonWorking !== "none") {
+    const warning = holidayWarning(previewRepeat(row.repeat, row.due, work.today).missingYears);
+    if (warning) lines.push({ words: warning });
+  }
   return lines;
 }
 
@@ -285,7 +294,7 @@ class Source {
     const shown = {
       item: seen(row), texts: text ? { description: text } : {},
       values: {
-        title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate,
+        title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
         prerequisites, related, askedBy: held.held.askedBy, acceptor: acceptorOf(held.held), editing, editors: held.held.editors, description: (row.description as LongText).length > 0,
       },
       path: [...projectName ? [{ title: projectName }] : [], ...index.parents(key).map(at => ({ title: index.rows.get(at)!.title, item: at }))],

@@ -39,6 +39,7 @@ class TestEl {
   overflowY = "visible";
   readonly ownerDocument: {
     readonly defaultView: {
+      readonly Event: typeof Event;
       readonly localStorage: { getItem(k: string): string | null };
       readonly document: { readonly documentElement: { readonly lang: string } };
       getSelection(): { readonly isCollapsed: boolean } | null;
@@ -59,6 +60,7 @@ class TestEl {
     this.tagName = tag.toUpperCase();
     this.ownerDocument = {
       defaultView: {
+        Event,
         localStorage: { getItem: key => (key === "language" ? lang : null) },
         document: { documentElement: { lang } },
         getSelection: () => ({ isCollapsed: true }),
@@ -205,9 +207,10 @@ class TestEl {
     const at = list.indexOf(fn);
     if (at >= 0) list.splice(at, 1);
   }
-  click(): void {
-    for (const fn of [...(this.#listeners.get("click") ?? [])]) fn({});
+  dispatchEvent(event: { readonly type: string }): void {
+    for (const fn of [...(this.#listeners.get(event.type) ?? [])]) fn(event);
   }
+  click(): void { this.dispatchEvent({ type: "click" }); }
   closest(): TestEl | null { return null; }
   querySelector(): TestEl | null { return null; }
   querySelectorAll(): TestEl[] { return []; }

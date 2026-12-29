@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { listProjects } from "../../../src/contracts/project.ts";
-import { createTask, finishSeen, finishTask, getTask, listTasks, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { createTask, finishSeen, finishTask, getTask, listTasks, stepBetween, statuses, taskRights, tasks, updateTask, type Status } from "../../../src/contracts/task.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -37,4 +37,14 @@ test("unavailable note, history and trash reads are not advertised or accepted",
   assert.equal(listTasks.input.check({ in: "trash" }).ok, false);
   assert.equal(listProjects.input.check({ in: "trash" }).ok, false);
   assert.ok(!Object.hasOwn(listTasks.output.fields!, "checkboxes"));
+});
+
+test("one table says which step leads from a state to another: each is allowed from there, and only what is closed has no way to the other end", () => {
+  const all = Object.keys(statuses) as Status[], ends = ["done", "canceled"];
+  for (const from of all) for (const to of all) {
+    const step = stepBetween(from, to);
+    if (!step) assert.ok(from === to || ends.includes(from) && ends.includes(to), `${from} to ${to}`);
+    else assert.ok((taskRights[step].from as readonly string[]).includes(from), `${step} from ${from} to ${to}`);
+  }
+  assert.deepEqual([stepBetween("in-progress", "todo"), stepBetween("backlog", "todo"), stepBetween("todo", "backlog"), stepBetween("in-review", "todo"), stepBetween("done", "in-progress")], ["pause", "plan", "put-off", "send-back", "reopen"]);
 });

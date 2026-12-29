@@ -35,7 +35,7 @@ const fieldName = (field: string): Words => field in taskKind.fields ? pair(task
 function choiceWords(board: Board, path: string, view: BoardView): Words {
   if (path.startsWith("filters/")) return filterWords(board, path.slice("filters/".length), view.filters?.[path.slice("filters/".length)])
   const field = path as Exclude<ViewField, "filters">, value = view[field], name = CHOICES[field]
-  const said = value === undefined ? words.usual : field === "layout" ? pair(layouts[value as keyof typeof layouts] ?? { zh: String(value), en: String(value) }) : field === "fields" ? view.fields!.length ? joined(view.fields!.map(fieldName)) : words.onlyTitle
+  const said = value === undefined ? words.usual : field === "layout" ? pair(layouts[value as keyof typeof layouts] ?? board.guests.value?.find(one => one.data.layout === value)?.data.name ?? { zh: String(value), en: String(value) }) : field === "fields" ? view.fields!.length ? joined(view.fields!.map(fieldName)) : words.onlyTitle
     : field === "order" ? joined(view.order!.map(one => fieldName(one.field))) : field === "group" ? value === null ? words.off : fieldName(String(value)) : value === true || value === "all" ? words.on : value === false || value === 0 ? words.off : asWritten(String(value))
   return [`${name[0]}：${said[0]}`, `${name[1]}: ${said[1]}`]
 }
@@ -132,7 +132,7 @@ export const ViewNews = component({
   ]
 })
 
-export function unsupportedLine(view: BoardView) {
-  const missing = unsupportedIn(view)
+export function unsupportedLine({ view, guests }: Board) {
+  const missing = unsupportedIn(view.value, guests.value?.map(one => one.data))
   return missing.length > 0 && sentence(fill(words.unsupported, { parts: joined(missing.map(pair)) }), {})
 }
