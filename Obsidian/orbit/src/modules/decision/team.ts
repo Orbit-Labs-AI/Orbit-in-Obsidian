@@ -100,7 +100,7 @@ export function teamOptions(context: Context, stay: Stay, send: Send, keep: (id:
       },
     });
     const setup = owner && draft && [
-      h(Advanced, { holds: ["投票人、最低人数、答法和平票拍板人", "Voters, quorum, answers and tie-breaker"] },
+      h(Advanced, { place: "decision.rules", holds: ["投票人、最低人数、答法和平票拍板人", "Voters, quorum, answers and tie-breaker"] },
         h(PlainField, { label: ["投票人", "Voters"], note: ["填写成员 ID，用逗号隔开。留空邀请所有人。", "Member IDs, separated by commas. Leave empty for everyone."], value: voters, keep: keep("voters") }),
         h(PlainField, { label: ["至少几人投票", "Minimum voters"], kind: "number", value: quorum, keep: keep("quorum") }),
         h(PlainField, { label: ["平票拍板人", "Tie-breaker"], note: ["填成员 ID。留空由发起人拍板。", "Member ID. Leave empty for the owner."], value: breaker, keep: keep("breaker") }),
@@ -177,12 +177,12 @@ export function teamOptions(context: Context, stay: Stay, send: Send, keep: (id:
       owner && now.state === "decided" && apply(row),
       !!now.outcome && !frozen && [
         ...info.objections.map(o => sentence(["{who} 的异议：{words}", "{who} objects: {words}"], { who: asWritten(display(o.person)), words: asWritten(o.words) })),
-        h(Disclosure, { title: pair(objectToDecision.name) }, prose("objection:" + wording, pair(objectToDecision.name), objection),
+        h(Disclosure, { label: pair(objectToDecision.name), place: "decision.objection", folds: [{ id: "objection", says: pair(objectToDecision.name), draw: () => [prose("objection:" + wording, pair(objectToDecision.name), objection),
           button(pair(objectToDecision.name), async event => {
             await send({ by: objectToDecision, input: { decision, wording, review, words: objection.peek() }, expect }, event);
             keep("objection:" + wording).write("text", null);
             objection.value = "";
-          })),
+          })] }] }),
       ],
     ];
     return { setup, team, deciding, owner, draft, tied: now.state === "tie" ? info.tied : null, other: info.other };

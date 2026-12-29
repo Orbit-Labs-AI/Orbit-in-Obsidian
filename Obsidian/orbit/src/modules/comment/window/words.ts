@@ -72,7 +72,7 @@ export const words = {
   onItsWay: both(labels["on-its-way"]),
   deleteSays: both(labels["delete-says"]),
   deletedBeforeReply: both(labels["deleted-before-reply"]),
-  deletedSection: both(labels.deleted),
+  deletedSection: both(labels.deleted), counted: ["{name} {n}", "{name} {n}"],
   deletedCommentToast: ["评论已删除。" + labels["delete-says"].zh, "Comment deleted. " + labels["delete-says"].en],
   deletedThreadToast: ["讨论已删除。" + labels["delete-says"].zh, "Thread deleted. " + labels["delete-says"].en],
   nothingToUndo: ["无需撤销，内容已重新显示。", "Already visible. There’s nothing to undo."],

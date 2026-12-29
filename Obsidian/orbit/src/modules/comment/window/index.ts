@@ -310,10 +310,8 @@ function windowOf(
     return out;
   };
 
-  const opened = state(true);
   const list = (key: string, label: Words, rows: readonly { readonly row: ThreadRow; readonly first: CommentRow }[], open: boolean) => rows.length > 0
-    && h(Disclosure, { key, title: label, summary: asWritten(String(rows.length)), place: "comment." + key, ...open ? { open: opened } : {} },
-      ...rows.map(({ row, first }) => h(ItemLink, { key: row.thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => show(row.thread) })));
+    && h(Disclosure, { key, label, place: "comment." + key, folds: [{ id: key, waits: open, says: fill(words.counted, { name: label, n: rows.length }), draw: () => rows.map(({ row, first }) => h(ItemLink, { key: row.thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => show(row.thread) })) }] });
 
   const trashRow = (key: string, titleText: string, onOpen: () => void, onRestore?: () => void) =>
     h(ActionRow, { key, label: words.deletedSection, ...onRestore ? { end: h(Button, { icon: "rotate-ccw", label: words.restore, onPress: onRestore }) } : {} },
@@ -322,11 +320,11 @@ function windowOf(
   const trashSection = (goneThreads: readonly Child[], goneComments: readonly CommentRow[]): Child => {
     const total = goneThreads.length + goneComments.length;
     if (total === 0) return null;
-    return h(Disclosure, { key: "deleted", title: words.deletedSection, summary: asWritten(String(total)), place: "comment.deleted" },
+    return h(Disclosure, { key: "deleted", label: words.deletedSection, place: "comment.deleted", folds: [{ id: "deleted", says: fill(words.counted, { name: words.deletedSection, n: total }), draw: () => [
       ...goneThreads,
       ...goneComments.map(row => trashRow("del-comment:" + row.comment, previewOf(row.said.text), () => { if (row.thread) show(row.thread); },
         canRestore(row) ? () => doRestore("comment", row) : undefined)),
-    );
+    ] }] });
   };
 
   const draftPage = (selection: SelectionKey): Child => {
@@ -361,8 +359,8 @@ function windowOf(
     void saved.value;
     void picked.value;
     const unsent = unsentOn(stay, about, same);
-    return unsent.length > 0 && h(Disclosure, { key: "unsent", title: words.unsent, summary: asWritten(String(unsent.length)), place: "comment.unsent", open: opened },
-      ...unsent.map(({ selection, preview }) => h(ItemLink, { key: selection, title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }), to: "message", hang: true, onOpen: () => { writing.value = selection; } })));
+    return unsent.length > 0 && h(Disclosure, { key: "unsent", label: words.unsent, place: "comment.unsent", folds: [{ id: "unsent", waits: true, says: fill(words.counted, { name: words.unsent, n: unsent.length }), draw: () =>
+      unsent.map(({ selection, preview }) => h(ItemLink, { key: selection, title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }), to: "message", hang: true, onOpen: () => { writing.value = selection; } })) }] });
   };
 
   const notePage = (requested: Key): Child => {

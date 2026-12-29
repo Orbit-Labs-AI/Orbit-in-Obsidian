@@ -29,12 +29,11 @@ function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null
     if (decided || current?.state === "tie" || current?.state === "unanswered") steps.push({ id: "reopen", name: reopenDecision.name, item, icon: "rotate-ccw", after: decisionStates.open, act: () => act(reopenDecision, { decision: key, ...current && row.asked && { closes: addDays(localDay(current.now), 3) } }, [revision]) });
     steps.push({ id: "archive", name: { zh: "归档", en: "Archive" }, item, icon: "archive", after: decisionFields.archived, rare: true, act: () => act(archiveDecision, which, [revision]) });
   }
-  const frees = row.archived || decided ? [] : waiting(stay, key).filter(one => !one.archived && !closed(one));
+  const frees = row.archived || decided ? 0 : waiting(stay, key).filter(one => !one.archived && !closed(one)).length;
   steps.push({
     id: "delete", name: { zh: "删除", en: "Delete" }, item, icon: "trash-2", rare: true, destroys: true,
     after: { zh: "已移到回收站", en: "Moved to the trash" },
-    says: [{ words: { zh: "决策和理由可以从回收站恢复。", en: "You can restore the decision and its reason from the trash." } },
-      ...frees.map(one => ({ words: { zh: "“{title}”将不必再等这个决定。", en: "“{title}” will no longer wait for this decision." }, with: { title: one.title } }))],
+    ...frees && { says: [{ words: frees === 1 ? { zh: "1 项任务不再等它", en: "1 task no longer waits for it" } : { zh: "{n} 项任务不再等它", en: "{n} tasks no longer wait for it" }, with: { n: frees } }] },
     act: () => act(deleteDecision, which, [revision]),
   });
   return steps;

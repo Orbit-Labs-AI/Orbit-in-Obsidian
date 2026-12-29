@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { archiveDecision, conclude, createDecision, decisions, deleteDecision, getDecision, listDecisions, reopenDecision, restoreDecision, updateDecision, type DecisionKey } from "../../../src/contracts/decision.ts";
-import { items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
+import { cameOf, items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
 import { createTask, getTask, tasks, TieSources } from "../../../src/contracts/task.ts";
 import { resolveConflict, undo, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -249,7 +249,7 @@ test("the decision page shows which decisions it follows and can remove a link",
   stop();
 });
 
-test("the dialog refreshes the consequences of Delete and restores the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {
+test("the line after Delete names the tasks that no longer wait, and Restore brings back the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {
   const { a: { me, call, decide }, world, decision } = await desk();
   let code: ItemCode | undefined;
   me.items(items, all => { code = all.find(one => one.id === "decision.item")?.code; });
@@ -267,13 +267,13 @@ test("the dialog refreshes the consequences of Delete and restores the same ques
     await world.run();
   };
   await world.run();
-  assert.equal(step("delete").says?.[1]?.with?.["title"], "Send files");
+  assert.equal(cameOf(step("delete")).en, "Moved to the trash; 1 task no longer waits for it");
   await call(createTask, { title: "Bind the book", prerequisites: [decision] });
   await world.run();
-  assert.equal(step("delete").says?.length, 3);
+  assert.equal(cameOf(step("delete")).en, "Moved to the trash; 2 tasks no longer wait for it");
   await decide(decision, 1, "Less waste");
   await world.run();
-  assert.equal(step("delete").says?.length, 1);
+  assert.equal(cameOf(step("delete")).en, "Moved to the trash");
   await take("delete");
   assert.equal(shown.at(-1)?.fate, "deleted");
   await take("restore");

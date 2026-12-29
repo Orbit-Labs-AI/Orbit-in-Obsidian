@@ -17,12 +17,12 @@ export function application(
   stay: Stay, send: Send, life: Life, current: () => Decision | undefined, keep: (id: string) => Keep,
   prose: (id: string, label: Words, value: State<string>) => Child, error: State<Words | null>,
 ) {
-  const open = state(false), title = state(""), related = state<readonly Task[]>([]);
+  const title = state(""), related = state<readonly Task[]>([]);
   const edits = new Map<TaskKey, { action: State<string>; give: State<string> }>();
   const shown = state<{ plan: Plan; input: Steps; lines: Words[] } | null>(null);
   life.effect(() => {
     const row = current();
-    if (!open.value || !row) return;
+    if (!row?.asked) return;
     return stay.live(tasks, { where: task => !task.$.private && !task.archived && !closed(task) &&
       (task.prerequisites.includes(row.key) || row.related.includes(task.key) || task.related.includes(row.key)) }, rows => {
       related.value = rows;
@@ -37,7 +37,7 @@ export function application(
         if (preview) {
           await send({ by: applyDecision, input: preview.input, expect: [revision] }, event, { plan: preview.plan.seal });
           keep("follow-up").write("text", null);
-          title.value = ""; open.value = false; edits.clear(); shown.value = null;
+          title.value = ""; edits.clear(); shown.value = null;
           return;
         }
         const lines: Words[] = [], start: TaskKey[] = [], cancel: TaskKey[] = [];
@@ -57,7 +57,7 @@ export function application(
         if (plan) shown.value = { input, lines, plan };
       } catch (failure) { error.value = why(failure); shown.value = null; }
     };
-    return h(Disclosure, { title: pair(applyDecision.name), open },
+    return h(Disclosure, { label: pair(applyDecision.name), place: "decision.apply", folds: [{ id: "apply", says: pair(applyDecision.name), draw: () => [
       preview ? preview.lines.map(words => sentence(["{step}", "{step}"], { step: words })) : [
         ...related.value.map(({ key, title }) => {
           if (!edits.has(key)) edits.set(key, { action: state("keep"), give: state("") });
@@ -72,6 +72,6 @@ export function application(
       ],
       h(ActionRow, { label: pair(applyDecision.name) },
         h(Button, { tone: "main", label: preview ? ["确认落实", "Confirm changes"] : ["预览改动", "Preview changes"], onPress: save }),
-        preview && h(Button, { label: ["返回修改", "Back to edit"], onPress: () => { shown.value = null; } })));
+        preview && h(Button, { label: ["返回修改", "Back to edit"], onPress: () => { shown.value = null; } })) ] }] });
   };
 }
