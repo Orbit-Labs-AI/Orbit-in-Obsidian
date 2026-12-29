@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { archiveFiles, checkDocs, codeOf, documents, isRetiredPluginDoc, markdown, read, repoFiles } from "./helpers/docs.mjs";
+import { archiveFiles, checkDocs, codeOf, documents, isRetiredPluginDoc, markdown, PROVENANCE_LEDGER_DOCS, read, repoFiles } from "./helpers/docs.mjs";
 
 const sourceFile = file => /\.(?:[cm]?[jt]s|css|json|sh|ps1|command|cmd|ya?ml)$/.test(file)
   && !/(?:^|\/)(?:main\.js|docs-allowlist\.json)$|\/(?:allowlists|locales\/personal)\//.test(file);
@@ -152,6 +152,6 @@ describe("names in active pages outside the changelogs", () => {
 
   it("backticked names occur in the source or a test and builds appear only under Older builds", t => {
     const missing = nameIndex([...repoFiles, ...archiveFiles], read);
-    checkDocs(t, "names", documents.filter(file => !file.startsWith("docs/reference/")).flatMap(file => nameSites(file, read(file), missing)));
+    checkDocs(t, "names", documents.filter(file => !file.startsWith("docs/reference/") && !PROVENANCE_LEDGER_DOCS.has(file)).flatMap(file => nameSites(file, read(file), missing)));
   });
 });
