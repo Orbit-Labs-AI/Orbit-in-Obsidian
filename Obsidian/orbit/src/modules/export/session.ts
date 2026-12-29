@@ -38,6 +38,8 @@ export class ExportSession {
   readonly format: State<string>;
   readonly pages = state("all");
   readonly range = state("");
+  readonly narrow = state(false);
+  readonly tab = state<"preview" | "options">("preview");
   readonly printed = state<Printed | null>(null);
   readonly look = state<Look | null>(null);
   readonly drawing = state(false);

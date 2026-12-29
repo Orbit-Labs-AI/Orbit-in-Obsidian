@@ -192,4 +192,20 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
       deepStrictEqual(wrong, []);
     }, [width, height, touch]));
   }
+
+  test("below 860 px, Preview and Options switch as tabs while format sits on the right", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until, press }) => {
+    const bar = await screen.run(() => {
+      const tabs = [...document.querySelectorAll<HTMLElement>(".orbit-action-row .orbit-segmented-option")].map(el => el.innerText.trim());
+      const picker = document.querySelector<HTMLElement>(".orbit-action-row .orbit-setting-select")?.innerText.trim() ?? "";
+      return { tabs, picker };
+    });
+    deepStrictEqual(bar, { tabs: ["Preview", "Options"], picker: "PDF" });
+    await press("Options");
+    await until(() => document.querySelector(".orbit-setting-section") !== null && document.querySelector(".orbit-export-look") === null);
+    await press("Normal");
+    await press("Wide");
+    await until(() => bench.printed.at(-1)?.margin === "wide");
+    await press("Preview");
+    await until(() => document.querySelector(".orbit-export-page canvas") !== null);
+  }, [390, 844, true]));
 });

@@ -76,7 +76,7 @@ const SAVE_FAILED: Words = ["未能保存这项设置，可以再试一次。", 
 const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "That did not work. You can try again."];
 const UNDO: Words = ["撤销", "Undo"];
 const LOCK_ACT: Words = ["为团队锁定", "Lock for team"];
-const UNLOCK_ACT: Words = ["解除锁定", "Unlock"];
+const UNLOCK_ACT: Words = ["解锁", "Unlock"];
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
 
@@ -228,14 +228,19 @@ export const SettingRowView = component({
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
     const target = targetScopeOf(setting, stay.workspace);
-    if (prev.locked || !target.writable) return false;
+    const isMaintainer = stay.workspace.kind === "team" && stay.workspace.role === "maintainer";
+    const keepLock = prev.locked && isMaintainer && setting.for !== "device";
+    if ((prev.locked && !keepLock) || !target.writable) return false;
     if (!isReset && equalValue(next, prev.value)) return true;
     rememberRunningValue(stay, setting, prev.value);
-    const scope: "team" | "person" | "device" = isReset && prev.reset
-      ? prev.reset.for
-      : isReset && prev.from !== "normal"
-        ? prev.from
-        : target.scope;
+    const nextLock = keepLock ? (!isReset && canLockValue(setting, next)) : undefined;
+    const scope: "team" | "person" | "device" = keepLock
+      ? "team"
+      : isReset && prev.reset
+        ? prev.reset.for
+        : isReset && prev.from !== "normal"
+          ? prev.from
+          : target.scope;
     const kind = settingKind(setting);
     if (kind !== "whole" && kind !== "text") show(isReset
       ? (prev.reset
@@ -243,10 +248,10 @@ export const SettingRowView = component({
           : prev.team !== undefined && setting.for !== "team"
             ? { value: prev.team, from: "team", locked: false, wrote: null }
             : { value: setting.normal as Json, from: "normal", locked: false, wrote: null })
-      : { ...prev, value: next, from: scope });
+      : { ...prev, value: next, from: scope, ...(nextLock !== undefined ? { locked: nextLock } : {}) });
     committing = true;
     try {
-      await stay.update(setting.id, isReset ? null : next, scope);
+      await stay.update(setting.id, isReset ? null : next, scope, nextLock);
       show(readExplain(stay, setting));
       foreign.value = null;
       onChanged?.();
@@ -320,7 +325,8 @@ export const SettingRowView = component({
     const isMaintainer = stay.workspace.kind === "team" && stay.workspace.role === "maintainer";
     const canUnlock = isMaintainer && exp.locked && setting.for !== "device";
     const canLock = isMaintainer && !exp.locked && canLockValue(setting, exp.value);
-    const locked: Words | undefined = lockWords(exp, { canUnlock, me: stay.me }) ?? target.readOnlyReason;
+    const lockNote: Words | undefined = lockWords(exp, { canUnlock, value: shortValueOf(setting, exp.value, mod) }) ?? target.readOnlyReason;
+    const locked: Words | undefined = canUnlock ? target.readOnlyReason : lockNote;
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
     const foreignExplain = locked ? null : foreign.value, pendingRestart = isRestartPending(stay, setting, exp.value), moduleId = setting.id.split(".")[0]!;
     const isTyped = kind === "whole" || kind === "text", team = teamSuggestionWords(setting, exp, mod);
@@ -331,7 +337,7 @@ export const SettingRowView = component({
       onChanged?.();
     } } : undefined;
     const notes = [
-      ...locked ? [{ icon: "lock", text: locked }] : [],
+      ...lockNote ? [{ icon: "lock", text: lockNote, ...canUnlock && { act: { icon: "lock-open", label: UNLOCK_ACT, onPress: () => toggleLock(false) } } }] : [],
       ...pendingRestart ? [{ icon: "refresh-cw", text: restartNote(feature), tone: "warn" as const, ...restart && { act: restart } }] : [],
       ...foreignExplain && !isTyped ? [{ icon: "pencil", text: foreignEditWords(setting, foreignExplain, mod, stay.me) }] : [],
       ...team ? [{ icon: "users", text: team }] : [],
@@ -340,11 +346,7 @@ export const SettingRowView = component({
     const back = target.writable && canReset(setting, exp) && !equalValue(exp.value, before)
       ? { label: [`恢复为“${was[0]}”`, `Back to “${was[1]}”`] as Words, onPress: () => commit(setting.normal as Json, true) }
       : undefined;
-    const lock = canUnlock
-      ? { locked: true, label: UNLOCK_ACT, onPress: () => toggleLock(false) }
-      : canLock
-        ? { locked: false, label: LOCK_ACT, onPress: () => toggleLock(true) }
-        : undefined;
+    const lock = canLock ? { label: LOCK_ACT, onPress: () => toggleLock(true) } : undefined;
     const rowBase = { name: label, what: toWords(setting.what), ...back && { back }, ...lock && { lock }, notes };
     const options: readonly Option[] = kind === "one" || setting.optionWhat ? optionsOf(setting, env).map(({ id, label }) => ({ id, label, ...setting.optionWhat?.[id] && { note: toWords(setting.optionWhat[id]) } })) : [];
     const pick = (id: string) => { const next: Json = kind === "flag" ? id === "on" : id; if (!equalValue(next, current.peek().value)) void commit(next); };

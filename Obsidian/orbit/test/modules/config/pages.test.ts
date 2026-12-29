@@ -605,8 +605,10 @@ describe("config settings pages in Chrome", () => {
         const { modules } = harness.buildSettingsFromRows(chosen);
 
         const wait = () => new Promise<void>(done => requestAnimationFrame(() => setTimeout(done, 40)));
-        const lockBtn = (root: Element, id: string) =>
-          root.querySelector<HTMLButtonElement>(`[data-row-id="${id}"] .orbit-setting-row-head .orbit-unfolding-action[aria-pressed]`);
+        const headLockBtn = (root: Element, id: string) =>
+          [...root.querySelectorAll<HTMLButtonElement>(`[data-row-id="${id}"] .orbit-setting-row-head .orbit-unfolding-action`)].find(b => b.textContent?.includes("Lock for team")) ?? null;
+        const noteUnlockBtn = (root: Element, id: string) =>
+          root.querySelector<HTMLButtonElement>(`[data-row-id="${id}"] .orbit-setting-row-note .orbit-unfolding-action`);
 
         const box = document.createElement("div");
         document.body.append(box);
@@ -620,35 +622,42 @@ describe("config settings pages in Chrome", () => {
         await wait();
 
         const before = {
-          deviceBtn: Boolean(lockBtn(box, "notify.system-banners")),
-          mentionsBtn: lockBtn(box, "notify.mentions")?.textContent?.trim() ?? null,
-          tasksWhenTrue: Boolean(lockBtn(box, "notify.tasks")),
-          commentsEmptyLocks: Boolean(lockBtn(box, "notify.comments")),
+          deviceBtn: Boolean(headLockBtn(box, "notify.system-banners")),
+          mentionsBtn: headLockBtn(box, "notify.mentions")?.textContent?.trim() ?? null,
+          tasksWhenTrue: Boolean(headLockBtn(box, "notify.tasks")),
+          commentsEmptyLocks: Boolean(headLockBtn(box, "notify.comments")),
         };
 
-        lockBtn(box, "notify.mentions")!.click();
+        headLockBtn(box, "notify.mentions")!.click();
         await wait();
         const afterLock = {
           calls: [...maintainer.stats.updateCalls],
-          pressed: lockBtn(box, "notify.mentions")?.getAttribute("aria-pressed"),
-          label: lockBtn(box, "notify.mentions")?.textContent?.trim() ?? "",
+          headLockGone: !headLockBtn(box, "notify.mentions"),
+          unlockLabel: noteUnlockBtn(box, "notify.mentions")?.textContent?.trim() ?? "",
           switchDisabled: box.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-disabled"),
-          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note')?.textContent?.trim() ?? "",
+          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note .orbit-setting-row-said')?.textContent?.trim() ?? "",
         };
 
-        lockBtn(box, "notify.mentions")!.click();
+        box.querySelector<HTMLButtonElement>('[data-row-id="notify.mentions"] [role="switch"]')!.click();
+        await wait();
+        const afterEditWhileLocked = {
+          lastCall: maintainer.stats.updateCalls.at(-1),
+          stillUnlockable: Boolean(noteUnlockBtn(box, "notify.mentions")),
+          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note .orbit-setting-row-said')?.textContent?.trim() ?? "",
+        };
+
+        noteUnlockBtn(box, "notify.mentions")!.click();
         await wait();
         const afterUnlock = {
           lastCall: maintainer.stats.updateCalls.at(-1),
-          pressed: lockBtn(box, "notify.mentions")?.getAttribute("aria-pressed"),
-          switchDisabled: box.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-disabled"),
-          note: box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note')?.textContent?.trim() ?? "",
+          headLockBack: Boolean(headLockBtn(box, "notify.mentions")),
+          noteGone: !box.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note'),
         };
 
         box.querySelector<HTMLButtonElement>('[data-row-id="notify.tasks"] [role="switch"]')!.click();
         await wait();
-        const tasksWhenFalse = Boolean(lockBtn(box, "notify.tasks"));
-        lockBtn(box, "notify.tasks")!.click();
+        const tasksWhenFalse = Boolean(headLockBtn(box, "notify.tasks"));
+        headLockBtn(box, "notify.tasks")!.click();
         await wait();
         const tasksLockedCall = maintainer.stats.updateCalls.at(-1);
         stopM();
@@ -673,7 +682,8 @@ describe("config settings pages in Chrome", () => {
         const stopMem = harness.renderTabPageInto(memberBox, memPage);
         await wait();
         const memberState = {
-          anyLockBtn: memberBox.querySelectorAll('.orbit-setting-row-head .orbit-unfolding-action[aria-pressed]').length,
+          anyLockBtn: [...memberBox.querySelectorAll('.orbit-setting-row-head .orbit-unfolding-action')].filter(b => b.textContent?.includes("Lock")).length,
+          anyUnlockBtn: memberBox.querySelectorAll('.orbit-setting-row-note .orbit-unfolding-action').length,
           mentionsDisabled: memberBox.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-disabled"),
           mentionsChecked: memberBox.querySelector('[data-row-id="notify.mentions"] [role="switch"]')?.getAttribute("aria-checked"),
           mentionsNote: memberBox.querySelector('[data-row-id="notify.mentions"] .orbit-setting-row-note')?.textContent?.trim() ?? "",
@@ -682,7 +692,7 @@ describe("config settings pages in Chrome", () => {
         box.remove();
         memberBox.remove();
 
-        return { before, afterLock, afterUnlock, tasksWhenFalse, tasksLockedCall, memberState };
+        return { before, afterLock, afterEditWhileLocked, afterUnlock, tasksWhenFalse, tasksLockedCall, memberState };
       }, RAW_ROWS);
 
       assert.equal(result.before.deviceBtn, false);
@@ -691,20 +701,24 @@ describe("config settings pages in Chrome", () => {
       assert.equal(result.before.commentsEmptyLocks, false);
 
       assert.deepEqual(result.afterLock.calls, [{ id: "notify.mentions", value: true, scope: "team", lock: true }]);
-      assert.equal(result.afterLock.pressed, "true");
-      assert.equal(result.afterLock.label, "Unlock");
-      assert.equal(result.afterLock.switchDisabled, "true");
-      assert.match(result.afterLock.note, /You locked this for the whole team/);
+      assert.equal(result.afterLock.headLockGone, true);
+      assert.equal(result.afterLock.unlockLabel, "Unlock");
+      assert.equal(result.afterLock.switchDisabled, null);
+      assert.equal(result.afterLock.note, "Maintainer 林澈 locked this for the team to “On”");
 
-      assert.deepEqual(result.afterUnlock.lastCall, { id: "notify.mentions", value: true, scope: "team", lock: false });
-      assert.equal(result.afterUnlock.pressed, "false");
-      assert.equal(result.afterUnlock.switchDisabled, null);
-      assert.equal(result.afterUnlock.note, "");
+      assert.deepEqual(result.afterEditWhileLocked.lastCall, { id: "notify.mentions", value: false, scope: "team", lock: true });
+      assert.equal(result.afterEditWhileLocked.stillUnlockable, true);
+      assert.equal(result.afterEditWhileLocked.note, "Maintainer 林澈 locked this for the team to “Off”");
+
+      assert.deepEqual(result.afterUnlock.lastCall, { id: "notify.mentions", value: false, scope: "team", lock: false });
+      assert.equal(result.afterUnlock.headLockBack, true);
+      assert.equal(result.afterUnlock.noteGone, true);
 
       assert.equal(result.tasksWhenFalse, true);
       assert.deepEqual(result.tasksLockedCall, { id: "notify.tasks", value: false, scope: "team", lock: true });
 
       assert.equal(result.memberState.anyLockBtn, 0);
+      assert.equal(result.memberState.anyUnlockBtn, 0);
       assert.equal(result.memberState.mentionsDisabled, "true");
       assert.equal(result.memberState.mentionsChecked, "false");
       assert.match(result.memberState.mentionsNote, /Lin set this for the whole team on 29 Dec; ask them to change it/);

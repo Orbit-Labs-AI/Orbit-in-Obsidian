@@ -507,11 +507,11 @@ test("canLockValue and lockWords respect Setting.locks, device scope, and mainta
   assert.match(memberWords![0], /可以请对方修改/);
   assert.match(memberWords![1], /ask them to change it/);
 
-  const selfWords = lockWords({ value: false, from: "team", locked: true, wrote: stamp }, { canUnlock: true, me: "u1" });
-  assert.match(selfWords![0], /你在 12 月 29 日 为整个团队锁定/);
-  assert.match(selfWords![1], /You locked this for the whole team on 29 Dec/);
+  const maintainerWords = lockWords({ value: false, from: "team", locked: true, wrote: stamp }, { canUnlock: true, value: ["关", "Off"] });
+  assert.equal(maintainerWords![0], "维护者 Ada 已为团队锁定为「关」");
+  assert.equal(maintainerWords![1], "Maintainer Ada locked this for the team to “Off”");
 
-  const otherMaintainerWords = lockWords({ value: false, from: "team", locked: true, wrote: stamp }, { canUnlock: true, me: "u2" });
-  assert.match(otherMaintainerWords![0], /Ada在 12 月 29 日 为整个团队锁定/);
-  assert.match(otherMaintainerWords![1], /Ada locked this for the whole team on 29 Dec/);
+  const anonymousMaintainerWords = lockWords({ value: false, from: "team", locked: true, wrote: null }, { canUnlock: true, value: ["关", "Off"] });
+  assert.equal(anonymousMaintainerWords![0], "已为团队锁定为「关」");
+  assert.equal(anonymousMaintainerWords![1], "Locked for the team to “Off”");
 });

@@ -266,35 +266,33 @@ export function canLockValue(setting: Setting, value: Json): boolean {
 
 export function lockWords(
   explain: SettingExplain,
-  options?: { readonly canUnlock?: boolean; readonly me?: string },
+  options?: { readonly canUnlock?: boolean; readonly value?: Words },
 ): Words | undefined {
   if (!explain.locked) return undefined;
   const wrote = explain.wrote;
   const raw = wrote?.by.name;
   const who = raw && !isOpaqueId(raw, [wrote.by.id, wrote.device]) ? raw : undefined;
   if (options?.canUnlock) {
-    if (options.me && wrote?.by.id === options.me) {
-      if (wrote.at) {
-        return [
-          `你在 ${formatDay(wrote.at, "zh")} 为整个团队锁定了这项设置`,
-          `You locked this for the whole team on ${formatDay(wrote.at, "en")}`,
-        ];
-      }
-      return ["你已为整个团队锁定了这项设置", "You locked this for the whole team"];
-    }
-    if (who && wrote?.at) {
+    const val = options.value;
+    if (who && val) {
       return [
-        `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队锁定了这项设置`,
-        `${who} locked this for the whole team on ${formatDay(wrote.at, "en")}`,
+        `维护者 ${who} 已为团队锁定为「${val[0]}」`,
+        `Maintainer ${who} locked this for the team to “${val[1]}”`,
+      ];
+    }
+    if (val) {
+      return [
+        `已为团队锁定为「${val[0]}」`,
+        `Locked for the team to “${val[1]}”`,
       ];
     }
     if (who) {
       return [
-        `${who}为整个团队锁定了这项设置`,
-        `${who} locked this for the whole team`,
+        `维护者 ${who} 已为团队锁定这项设置`,
+        `Maintainer ${who} locked this setting for the team`,
       ];
     }
-    return ["这项设置已为整个团队锁定", "Locked for the whole team"];
+    return ["这项设置已为团队锁定", "Locked for the team"];
   }
   if (who && wrote?.at) {
     return [

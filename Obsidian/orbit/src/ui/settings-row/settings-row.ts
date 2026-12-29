@@ -39,7 +39,7 @@ export const SettingRow = component({
     small: s.preset(s.flag(), false),
     /** Takes a changed value back; quietly beside the name. */
     back: s.optional(s.own<{ readonly label: Words; readonly onPress: (from: From) => unknown }>()),
-    lock: s.optional(s.own<{ readonly locked: boolean; readonly label: Words; readonly onPress: (from: From) => unknown }>()),
+    lock: s.optional(s.own<{ readonly label: Words; readonly onPress: (from: From) => unknown }>()),
     /** What else has to be said about it now: who set it, that it needs a restart, what somebody else has just changed. */
     notes: s.preset(s.own<readonly RowNote[]>(), []),
     children: s.optional(s.slot()),
@@ -53,15 +53,7 @@ export const SettingRow = component({
     createElement("div", ui.at("head"),
       createElement("span", { ...ui.at("name"), id: ui.id("name") }, ui.say(name)),
       back && createElement(UnfoldingAction, { icon: "undo-2", label: back.label, toward: "end", onPress: back.onPress }),
-      lock && createElement(UnfoldingAction, {
-        icon: lock.locked ? "lock-open" : "lock",
-        label: lock.label,
-        words: lock.locked ? "shown" : "unfold",
-        tone: lock.locked ? "here" : "quiet",
-        pressed: lock.locked,
-        toward: "end",
-        onPress: lock.onPress,
-      })),
+      lock && createElement(UnfoldingAction, { icon: "lock", label: lock.label, toward: "end", onPress: lock.onPress })),
     what && createElement("p", { ...ui.at("what"), id: ui.id("what") }, ui.say(what)),
     notes.map(({ icon, text, tone, act }, index) => createElement("div", { ...ui.at("note", { tone }), key: index },
       createElement(Icon, { name: icon }), createElement("span", ui.at("said"), ui.say(text)),
