@@ -86,7 +86,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     elsewhere: places.filter(place => askers.some(row => row.source === place.key)).map(place => ({ place, beside: fill(W.elsewhereBeside, { on: place.on }) })),
     devices: ORDER.flatMap(is => present.filter(row => row.is === is)).map(row => ({ row, beside: besideOf(row), notes: notesOf(row) })),
     removed: removed.filter(({ row, notes }) => !row.former || notes.length > 0),
-    earlier: rows.filter(row => row.former && (row.is === "was-mine" || row.is === "not-mine")).map(row => ({ row, beside: row.is === "was-mine" ? W.oldRecordsLinked : W.earlierUnlinked, notes: [], linked: row.is === "was-mine" })),
+    earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, notes: [], linked: row.is !== "not-mine" })),
     asks,
   };
 }

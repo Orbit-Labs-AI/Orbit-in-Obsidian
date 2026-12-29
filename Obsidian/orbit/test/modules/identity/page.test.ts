@@ -237,6 +237,46 @@ test("a device that got a new key says so in a sentence of its own and asks once
   assert.equal(mac.identity.byline(wrote).you, false);
 });
 
+test("somebody who returns to a computer that another person used meanwhile is asked once about his earlier words, and gets nobody's rights back", { tags: ["identity.trust", "identity.writer"] }, async t => {
+  const [mac, phone] = await seats(t, "Mac", "iPhone") as [Seat, Seat];
+  await pair(mac, phone);
+  await turn(mac, true);
+  const owner = mac.person, former = mac.host.key!, wrote = { by: { person: owner }, device: mac.host.id }, list = new Map(mac.local.data);
+  await mac.press(renewDevice, { before: "other" });
+  await mac.restart();
+  assert.notEqual(mac.person, owner);
+  assert.equal((await page(mac)).asks, null, "whoever uses it meanwhile isn't asked whether he wrote the words of the first");
+  await mac.orbit.close();
+  await mac.host.renew("team");
+  await mac.secrets.write(new Map([["person", owner]]));
+  mac.local.data = list;
+  await mac.open();
+  let now = await page(mac);
+  assert.deepEqual([now.bars.map(({ id }) => id), now.asks?.source], [["new"], former]);
+  assert.deepEqual(now.agents.map(({ turn, beside }) => [turn, beside]), [[null, null]], "nobody can be let in before somebody is confirmed");
+  await mac.press(linkRecords, { source: former });
+  now = await page(mac);
+  assert.deepEqual([now.bars, mac.identity.byline(wrote).you], [[], true]);
+  assert.equal(await mayStart(mac, await phone.ask(mac)), "waiting");
+});
+
+test("a device of before that an earlier build had let in can be taken back, and stands nowhere as a device", { tags: ["identity.trust"] }, async t => {
+  const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
+  await pair(mac, pad);
+  const former = mac.host.key!;
+  await mac.orbit.close();
+  await mac.host.renew("copied");
+  await mac.open();
+  await mac.press(trustDevice, { key: former });
+  let now = await page(mac);
+  assert.deepEqual([now.bars, now.devices.map(({ row }) => row.name), now.earlier.map(({ linked }) => linked)], [[], ["iPad", "Mac"], [true]]);
+  says(now.lead, /^你在这台设备上使用这个仓库。/, /^You use this vault on this device\./);
+  await mac.press(unlinkRecords, { source: former });
+  now = await page(mac);
+  assert.deepEqual(now.earlier.map(({ linked }) => linked), [false]);
+  assert.equal(mac.identity.owner(former), null);
+});
+
 test("started anew by hand, the device of before stands under Removed only while another device still accepts its code", { tags: ["identity.trust", "identity.remove-device"] }, async t => {
   const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
   await pair(mac, pad);
