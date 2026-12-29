@@ -148,7 +148,7 @@ export const Thread = component({
   words: {
     resolve: ["解决", "Resolve"],
     reopen: ["重新打开", "Reopen"],
-    resolvedLine: ["此讨论已标为已解决。", "This thread is resolved."],
+    resolvedLine: ["这段讨论已标为已解决。", "This thread is resolved."],
     unread: ["以下为未读", "Unread below"],
     lost: ["未找到原文", "Passage not found"],
     choose: ["重新选择原文", "Choose the passage again"],
@@ -161,7 +161,7 @@ export const Thread = component({
     moreActions: ["更多操作", "More actions"],
     entryActions: ["条目操作", "Entry actions"],
     summaryDone: ["已收到完整回答。", "Response complete."],
-    waiting: ["等待批准", "Waiting approval"],
+    waiting: ["等待批准", "Waiting for approval"],
     showMore: ["展开更多", "Show more"],
     showLess: ["收起", "Show less"],
     expandQuote: ["展开原文", "Expand full text"],
