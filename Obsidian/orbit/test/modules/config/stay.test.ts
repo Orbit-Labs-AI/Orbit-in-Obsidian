@@ -35,10 +35,12 @@ test("Features leaves out team-only modules and what depends on them, but not in
 });
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
-  const { world, orbit, opened, pages } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "writing", "maintenance"]);
+  const { world, orbit, opened, pages, rows } = await open();
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "files", "writing", "maintenance"]);
+  assert.ok(rows("files").includes("split.layout"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
-  assert.deepEqual(opened, [[["writing"], "card.fetch-online"]]);
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "split.layout" }));
+  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "split.layout"]]);
 });
 
 for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, async () => {
