@@ -49,7 +49,10 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     } catch (error) { if (!(error instanceof Refusal)) throw error; }
   };
   const afterDrawing = (work: () => unknown): void => { void Promise.resolve().then(() => life.ended ? undefined : work()); };
-  life.effect(() => { for (const { request } of kept.value) afterDrawing(() => look(request)); });
+  life.effect(() => {
+    const stops = kept.value.map(({ request }) => answering.follow(request, whole => { if (whole === null) afterDrawing(() => look(request)); }));
+    return () => { for (const stop of stops) stop(); };
+  });
   life.effect(() => {
     if (done) for (const { request, state: is } of found.value) if (is === "answered" && !undos.peek().has(request)) {
       afterDrawing(async () => {

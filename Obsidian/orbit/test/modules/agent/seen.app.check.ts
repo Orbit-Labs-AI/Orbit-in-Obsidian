@@ -38,7 +38,7 @@ const looks = async (name: string) => {
       (window as any).app.plugins.plugins.orbit.shell.host.language.value = lang;
     }, lang, dark);
     await new Promise(done => setTimeout(done, 250));
-    const over = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry] *")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX === "visible" && one.clientWidth > 0 && getComputedStyle(one).display !== "inline").map(one => `${one.className || one.tagName} ${one.scrollWidth}/${one.clientWidth}`));
+    const over = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry] *, .orbit-disclosure .orbit-native *")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX === "visible" && one.clientWidth > 0 && getComputedStyle(one).display !== "inline").map(one => `${one.className || one.tagName} ${one.scrollWidth}/${one.clientWidth}`));
     assert.deepEqual(over, [], `${name} ${lang} ${width}: wider than its place`);
     await hand.picture(`${name}-${lang}-${dark ? "dark" : "light"}${width ? "-narrow" : ""}`);
   }
@@ -176,7 +176,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("AlphainO · Answered");
     await reads("the answer", text => text.includes(LINE + "\n\nNine of the **twelve** boats pay."));
     await said("Undo the answer");
-    await hand.picture("8-task-answered");
+    await looks("8-task-answered");
     await edit("# Harbour fees", "# Harbour fees of May");
     await hand.press("undo", "Undo the answer");
     await said("The answer was taken back");
@@ -213,7 +213,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     assert.ok((await note()).includes("ten of them pay"));
     await hand.press("now", "What stands there now");
     await said("and ten of them pay.");
-    await hand.picture("11-decide-changed");
+    await looks("11-decide-changed");
     await hand.press("replace", "Replace the passage");
     await said("AlphainO · Answered");
     await reads("the replaced passage", text => text.trim() === "# Harbour fees\n\nNine of twelve boats pay.");
