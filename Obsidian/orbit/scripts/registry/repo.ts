@@ -173,7 +173,7 @@ async function loadModule<T>(absPath: string, relPath: string): Promise<T> {
   }
 }
 
-function findExportedContracts(exported: Record<string, unknown>, moduleId?: string): ContractLike[] {
+export function findExportedContracts(exported: Record<string, unknown>, moduleId?: string): ContractLike[] {
   const seen = new Set<object>();
   const out: ContractLike[] = [];
   for (const value of Object.values(exported)) {
