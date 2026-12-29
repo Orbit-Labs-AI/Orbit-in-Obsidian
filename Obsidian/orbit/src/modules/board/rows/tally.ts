@@ -1,6 +1,6 @@
 import type { BoardView, Field, Filters, HiddenState, RowSource, Tally, Value } from "../../../contracts/board.ts"
-import { compileFilter, isFilter } from "../../../shared/filter.ts"
-import { fieldOf, normalizeValue, searchMatcher, stateMatcher, stateRequested, valueOrder } from "./fields.ts"
+import { isFilter } from "../../../shared/filter.ts"
+import { fieldOf, filterTest, normalizeValue, searchMatcher, stateMatcher, stateRequested, valueOrder } from "./fields.ts"
 
 export type ChipSpec = Filters | { readonly filters: Filters }
 
@@ -58,11 +58,10 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
   const search = view.search?.trim()
   const match = searchMatcher(source)
   const stateOf = stateMatcher(source)
-  const viewFilters = Object.entries(view.filters ?? {}).map(([name, filter]) => {
-    const field = fieldOf(source, name)
-    const accepts = compileFilter(filter, source.context)
-    return { name, test: (item: T) => !!field && accepts(field.read(item)) }
-  })
+  const viewFilters = Object.entries(view.filters ?? {}).map(([name, filter]) => ({
+    name,
+    test: filterTest(fieldOf(source, name), filter, source.context),
+  }))
 
   const shows = (filters: Filters | undefined) => ({
     doneLimit: view.done === "all" || stateRequested(source, filters, "done") ? Infinity : Math.max(0, Math.floor(view.done ?? 0)),
@@ -72,11 +71,7 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
   const compiledChips = Object.entries(ask.chips ?? {}).map(([name, spec]) => {
     const filters = chipFilters(spec)
     const clicked = { ...view.filters, ...filters }
-    const tests = Object.entries(filters).map(([fieldName, filter]) => {
-      const field = fieldOf(source, fieldName)
-      const accepts = compileFilter(filter, source.context)
-      return (item: T) => !!field && accepts(field.read(item))
-    })
+    const tests = Object.entries(filters).map(([fieldName, filter]) => filterTest(fieldOf(source, fieldName), filter, source.context))
     return {
       name,
       tests,
@@ -140,4 +135,15 @@ export function tally<T>(items: readonly T[], source: RowSource<T>, view: BoardV
     })
   }
   return { chips, values }
+}
+
+export function lazyTally<T>(items: readonly T[], source: RowSource<T>, view: BoardView, ask: TallyAsk = {}): Tally {
+  const { chips } = ask.chips ? tally(items, source, view, { chips: ask.chips }) : { chips: {} }
+  let values: Tally["values"] | undefined
+  return {
+    chips,
+    get values() {
+      return values ??= ask.fields?.length ? tally(items, source, view, { fields: ask.fields }).values : {}
+    },
+  }
 }

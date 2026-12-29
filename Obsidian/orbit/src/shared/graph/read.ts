@@ -18,6 +18,7 @@ export type GraphRead = {
   readonly ready: readonly string[];
   readonly waiting: readonly string[];
   readonly task: (id: string) => TaskRead | undefined;
+  readonly waits: (id: string) => Pick<TaskRead, "waitingFor" | "waitingUntil"> | undefined;
   /** In which steps it is worked on; undefined for what has ended and for what lies on a loop. */
   readonly steps: (id: string) => Steps | undefined;
   /** The way that is drawn thick and read step by step; without a goal, the longest of all. */
@@ -63,8 +64,8 @@ export function readGraph(tasks: readonly GraphTask[], options: GraphOptions): G
   const relations = new Relations(tasks);
   const network = new Network(relations, options.today, options.deleted);
   const settings = { ...options };
-  const plan = planFor(network, settings);
-  const next = suggestions(network, plan, settings);
+  let whole: Plan | undefined, all: readonly NextTask[] | undefined;
+  const plan = () => whole ??= planFor(network, settings), next = () => all ??= suggestions(network, plan(), settings);
   return {
     relations,
     issues: network.issues,
@@ -73,10 +74,11 @@ export function readGraph(tasks: readonly GraphTask[], options: GraphOptions): G
     ready: network.ready,
     waiting: network.waiting,
     task: (id: string) => network.task(id),
+    waits: (id: string) => network.waitsOf(id),
     steps: (id: string) => network.steps(id),
     chain: (goal?: string) => chainFor(network, goal),
-    plan: (goal?: string) => goal === undefined ? plan : planFor(network, settings, goal),
-    next: (assignee?: string) => assignee === undefined ? next
-      : Object.freeze(next.filter(({ id }) => at(relations.tasks, relations.index.get(id)!).assignees?.includes(assignee))),
+    plan: (goal?: string) => goal === undefined ? plan() : planFor(network, settings, goal),
+    next: (assignee?: string) => assignee === undefined ? next()
+      : Object.freeze(next().filter(({ id }) => at(relations.tasks, relations.index.get(id)!).assignees?.includes(assignee))),
   };
 }
