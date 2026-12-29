@@ -3,6 +3,7 @@ import {
   listDecisionDrafts, listDecisions, restoreDecisionDraft, turned,
 } from "../../contracts/decision.ts";
 import { amongOf, openItem, openNew, parts as detailParts, sends } from "../../contracts/detail.ts";
+import { identityChanged } from "../../contracts/identity.ts";
 import { Refusal, type Context, type Draw, type Key, type Of, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { readLegacyStorageEntries } from "./drafts.ts";
@@ -43,6 +44,7 @@ export const listView = (context: Context): Draw => (screen, stay) => {
     }));
     surface.life.own(() => { stopComments?.(); });
     stay.on(turned, () => { tick.value++; });
+    stay.on(identityChanged, () => { tick.value++; });
     const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly tab?: unknown }, search = state(typeof kept.search === "string" ? kept.search : ""), tab = state(tabs.find(({ id }) => id === kept.tab)?.id as string ?? "current"), after = state(""), failure = state<Words | null>(null);
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
     const draftRows = surface.live(decisionDrafts, {});

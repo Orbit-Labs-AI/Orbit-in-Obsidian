@@ -12,13 +12,14 @@ import { page } from "./page.ts";
 import { ProposalReads } from "./proposal.ts";
 import { reads, source } from "./read.ts";
 import { decisionReferences } from "./reference.ts";
-import { alarms } from "./poll.ts";
+import { alarms, whoOf } from "./poll.ts";
 import { progressDecisions, waitingDecisions } from "./waiting.ts";
-import { writes } from "./write.ts";
+import { decisionRules, writes } from "./write.ts";
 
 export default implement(decisionModule, context => {
   const receipts = new ProposalReads();
-  const pollAlarms = alarms(context);
+  const who = whoOf(context);
+  const pollAlarms = alarms(context, who);
   const watchDrafts = draftAlarms(context);
   return {
     alarms() {
@@ -26,7 +27,7 @@ export default implement(decisionModule, context => {
       watchDrafts();
     },
     operations: {
-      ...writes(context, receipts), ...reads(context, receipts), ...readHistory(context), ...decisionDraftOps(context),
+      ...writes(context, receipts, who), ...reads(context, receipts, who), ...readHistory(context, who), ...decisionDraftOps(context),
       async openDecisions(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(decisionList);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -35,10 +36,11 @@ export default implement(decisionModule, context => {
       },
     },
     gives: {
+      ...decisionRules(who),
       "decision.block": decisionKindCode,
-      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.happened": finishedVotes(context),
-      "decision.item": page(context, receipts), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
-      "decision.progress": progressDecisions(context), "decision.reference": decisionReferences(context), "decision.ties": source(context), "decision.waiting": waitingDecisions(context),
+      "decision.counted": countedDecisions(context, who), "decision.dated": datedDecisions(context, who), "decision.happened": finishedVotes(context, who),
+      "decision.item": page(context, receipts, who), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
+      "decision.progress": progressDecisions(context, who), "decision.reference": decisionReferences(context, who), "decision.ties": source(context, who), "decision.waiting": waitingDecisions(context, who),
     },
   };
 });

@@ -6,6 +6,7 @@ import {
 import { fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import type { Reference, References } from "../../contracts/reference.ts";
 import { Refusal, type Context, type Look } from "../../kernel/index.ts";
+import type { Who } from "./poll.ts";
 import { mayChangeDecision } from "./write.ts";
 
 const stay = {
@@ -30,7 +31,7 @@ function scopeMismatch(look: Look, files: readonly FileKey[], isPrivate: boolean
   return false;
 }
 
-export function decisionReferences(context: Context): References {
+export function decisionReferences(context: Context, who?: Who): References {
   let hasFiles = false;
   context.defer(context.items(fileRegister, items => { hasFiles = items.length > 0; }));
 
@@ -54,7 +55,7 @@ export function decisionReferences(context: Context): References {
       for (const { row, gone } of candidates) {
         const matched = filesOf(row).filter(file => matches.has(file));
         if (!matched.length) continue;
-        const allowed = mayChangeDecision({ is: "restore", ...known(row) }, actor);
+        const allowed = mayChangeDecision({ is: "restore", ...known(row) }, actor, who);
         found.push({
           id: row.key,
           title: { en: row.question, zh: row.question },
@@ -83,8 +84,8 @@ export function decisionReferences(context: Context): References {
       const matched = allFiles.filter(file => matches.has(file));
       if (!matched.length) continue;
       const allowed = action === "delete"
-        ? mayChangeDecision({ is: "delete", ...known(row) }, actor)
-        : mayChangeDecision({ is: "change", ...known(row), field: "archived", new: true, other }, actor);
+        ? mayChangeDecision({ is: "delete", ...known(row) }, actor, who)
+        : mayChangeDecision({ is: "change", ...known(row), field: "archived", new: true, other }, actor, who);
       found.push({
         id: row.key,
         title: { en: row.question, zh: row.question },
@@ -104,7 +105,7 @@ export function decisionReferences(context: Context): References {
           if (tx.need(decisions, row.key).$.revision !== row.$.revision) throw changed();
           const permission = mayChangeDecision({
             is: "change", ...known(row, tx.visible), field: "related", new: row.related.map(key => key === from ? to : key), other,
-          }, actorFor(tx.visible));
+          }, actorFor(tx.visible), who);
           if (!permission.yes) throw new Refusal(permission.code, permission.says);
           tx.do(updateDecision, { decision: row.key, set: { related: { remove: [from], add: [to] } } });
         },

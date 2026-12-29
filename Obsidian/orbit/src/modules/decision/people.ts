@@ -4,7 +4,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { tasks } from "../../contracts/task.ts";
 import type { Context, Name, Stay } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
-import { breakerOf, known, ownerOf } from "./poll.ts";
+import { breakerOf, known, ownerOf, type Who } from "./poll.ts";
 
 export interface People {
   /** His name in a sentence, never his ID. A sentence speaks to whoever reads it. */
@@ -17,9 +17,9 @@ export interface People {
   follow(stay: Stay, tell: () => void): () => void;
 }
 
-export function people(context: Context): People {
+export function people(context: Context, who?: Who): People {
   let identity: IdentityReads | undefined;
-  watchPoint(context, identityReads, code => { identity = code; });
+  context.defer(watchPoint(context, identityReads, code => { identity = code; }).dispose);
   const called = (me: Name): People["name"] => (person, stay, agent) => {
     if (!agent && person === stay.me) return me;
     const [zh, en] = authorLabel(nameAuthor({ person, agent }, { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity, nameOf: id => stay.nameOf(id) }));
@@ -29,7 +29,7 @@ export function people(context: Context): People {
     name: called({ zh: "你", en: "you" }), listed: called({ zh: "我", en: "You" }),
     known(stay) {
       const found = new Set([stay.me]);
-      for (const row of stay.all(decisions)) for (const one of [ownerOf(row), breakerOf(row), ...row.voters, ...Object.keys(row.ballots)]) found.add(one);
+      for (const row of stay.all(decisions)) for (const one of [ownerOf(row, who), breakerOf(row, who), ...row.voters, ...Object.keys(row.ballots)]) found.add(one);
       for (const { assignees } of stay.all(tasks)) for (const one of assignees) if (one.to === "person") found.add(one.person);
       return [...found].filter(known);
     },

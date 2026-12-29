@@ -230,13 +230,20 @@ test("decision.unsaved keeps typed drafts across restart and account switches, i
   assert.equal(restored.question, "Which paper stock for edition 2?");
   assert.equal((await call(listDecisionDrafts, {})).out.drafts.some(d => d.draft === kept.draft), true);
 
-  // 5. Discard again and advance past 10 seconds -> restore refused with expired (or missing after purge).
   await call(discardDecisionDraft, { draft: kept.draft });
   world.now += DECISION_DRAFT_UNDO_MS + 1_000;
   await assert.rejects(
     () => call(restoreDecisionDraft, { draft: kept.draft }),
     (error: unknown) => error instanceof Refusal && (error.code === "expired" || error.code === "missing"),
   );
+
+  const legacyDraft = (await call(listDecisionDrafts, {})).out.drafts.find(d => d.source === "legacy")!;
+  assert.ok(legacyDraft);
+  await call(discardDecisionDraft, { draft: legacyDraft.draft });
+  await world.run(world.now + DECISION_DRAFT_UNDO_MS + 1_000);
+  const reimported = (await call(importLegacyDecisionDrafts, { entries: legacyEntries })).out;
+  assert.equal(reimported.imported.length, 0);
+  assert.equal((await call(listDecisionDrafts, {})).out.drafts.some(d => d.draft === legacyDraft.draft), false);
 
   await device.close();
 });

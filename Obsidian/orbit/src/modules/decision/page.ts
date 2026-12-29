@@ -5,7 +5,7 @@ import {
 import { act, type ItemCode, type ItemNow, type Line, type PartCode, type Row, type Seen, type Step, type Values } from "../../contracts/detail.ts";
 import { tasks, updateTask, type Task } from "../../contracts/task.ts";
 import type { Context, Day, Stay } from "../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import { writtenAt } from "../../shared/author.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { closed } from "../../shared/tasks.ts";
 import { screens } from "../../ui/index.ts";
@@ -15,7 +15,7 @@ import { historyPart } from "./history.ts";
 import { options } from "./options.ts";
 import type { ProposalReads } from "./proposal.ts";
 import { people } from "./people.ts";
-import { ownerOf, poll, showPoll, type Poll } from "./poll.ts";
+import { ownerOf, personOf, poll, showPoll, type Poll, type Who } from "./poll.ts";
 import { answer, links, stateOf, waiting } from "./read.ts";
 import { votes, votesSay } from "./votes.ts";
 
@@ -60,7 +60,7 @@ function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null
 }
 
 /** What the one sentence of facts needs at this point of a decision, and nothing else: whatever has a value here is said there. */
-function facts(row: Decision, current: Poll | null, stay: Stay, over: boolean): Values {
+function facts(row: Decision, current: Poll | null, stay: Stay, over: boolean, resolve?: Who): Values {
   const wrote = stay.wrote(decisions, row.key, "outcome"), at = writtenAt(wrote), day = (moment: string | null | undefined) => moment ? localDay(moment) : null;
   if (over) return { over: true };
   if (!current) return standing(row) ? { closed: day(at), over: true } : { closes: day(row.closes) };
@@ -71,7 +71,7 @@ function facts(row: Decision, current: Poll | null, stay: Stay, over: boolean): 
   if (state === "tie") return { tie: true, anyway: row.majority, ...turn(tieBreaker) };
   if (state === "unanswered") return turn(owner);
   if (state !== "decided" && state !== "applied") return { over: true };
-  return current.count.decidedBy === "votes" ? { voted: current.count.tally.ballots.length, closed: day(closes) } : { decider: authorOf(wrote)?.person ?? null, closed: day(at), over: true };
+  return current.count.decidedBy === "votes" ? { voted: current.count.tally.ballots.length, closed: day(closes) } : { decider: personOf(wrote, resolve) || null, closed: day(at), over: true };
 }
 
 function follow(stay: Stay, tell: () => void) {
@@ -79,12 +79,12 @@ function follow(stay: Stay, tell: () => void) {
   return () => { for (const end of stop) end(); };
 }
 
-export function page(context: Context, receipts: ProposalReads): ItemCode {
+export function page(context: Context, receipts: ProposalReads, resolve?: Who): ItemCode {
   const team = context.workspace.kind === "team";
-  const manages = (row: Decision, stay: Stay) => !row.archived && (!team || ownerOf(row) === stay.me);
+  const manages = (row: Decision, stay: Stay) => !row.archived && (!team || ownerOf(row, resolve) === stay.me);
   const watchers = new Map<DecisionKey, Set<() => void>>();
   context.hear(turned, ({ decision }) => { for (const tell of watchers.get(decision) ?? []) tell(); });
-  const who = people(context);
+  const who = people(context, resolve);
   /** Tells at once, and again when the records, the rights, a name or the hour change what the page says. */
   const told = (key: DecisionKey, stay: Stay, tell: () => void) => {
     const stop = [follow(stay, tell), who.follow(stay, tell)], all = watchers.get(key) ?? new Set<() => void>();
@@ -98,7 +98,7 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
       show(row ? make(row, stay) : []);
     }),
   });
-  const pollOf = (row: Decision, stay: Stay) => team ? poll(row, stay, context.now()) : null;
+  const pollOf = (row: Decision, stay: Stay) => team ? poll(row, stay, context.now(), resolve) : null;
   return {
     watch(item, stay, show) {
       const key = item as DecisionKey;
@@ -112,9 +112,9 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
         const outcome = current ? current.outcome : standing(row), over = archived || state === "replaced";
         const words = archived ? decisionFields.archived : current && state === "open" ? { zh: "投票中", en: "Voting" } : state === "unanswered" ? { zh: "没有得出结果", en: "No answer has won" } : state === "applied" ? { zh: "已决定并落实", en: "Decided and carried out" } : decisionStates[state];
         const mark = state === "replaced" ? "canceled" : outcome ? "done" : state === "counting" ? "waiting" : "todo";
-        const decider = outcome?.preparedBy && authorOf(stay.wrote(decisions, key, "outcome"))?.person;
+        const decider = outcome?.preparedBy && (personOf(stay.wrote(decisions, key, "outcome"), resolve) || null);
         const preparedBy = decider && stay.say(who.name(decider, stay, outcome!.preparedBy!.agent));
-        const values = { question, ...preparedBy && !over && { preparedBy }, priority: priority === "none" ? null : priority, again, options: row.options, reason: row.reason.length, background: row.background.length, ...facts(row, current, stay, over || gone) };
+        const values = { question, ...preparedBy && !over && { preparedBy }, priority: priority === "none" ? null : priority, again, options: row.options, reason: row.reason.length, background: row.background.length, ...facts(row, current, stay, over || gone, resolve) };
         const read = async (name: "reason" | "background") => row[name].length ? (gone ? context : stay).text(decisions, key, name) : { text: "", revision };
         const [reason, background] = await Promise.all([state === "open" && !gone && !archived ? { text: "", revision } : read("reason"), read("background")]);
         if (at !== generation || stay.signal.aborted || stay.fate(decisions, key) !== fate) return;
@@ -150,9 +150,9 @@ export function page(context: Context, receipts: ProposalReads): ItemCode {
     },
     parts: {
       history: historyPart(context, who),
-      options: { draw: options(context, who, receipts) },
+      options: { draw: options(context, who, receipts, resolve) },
       votes: {
-        draw: votes(context, who),
+        draw: votes(context, who, resolve),
         says: (item, stay, show) => told(item as DecisionKey, stay, () => {
           const row = stay.get(decisions, item as DecisionKey), current = row && pollOf(row, stay);
           show(row && current ? votesSay(row, current, showPoll(row, current, stay.me, true), stay.me, one => who.name(one, stay)) : null);

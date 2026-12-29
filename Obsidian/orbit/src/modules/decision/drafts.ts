@@ -175,6 +175,11 @@ function isExpired(row: DraftRow, now: number): boolean {
   return !Number.isFinite(at) || now - at > DECISION_DRAFT_UNDO_MS;
 }
 
+function isClearedLegacy(row: DraftRow): boolean {
+  return row.source === "legacy" && Boolean(row.discardedAt)
+    && !row.question && !row.options.length && !row.background.length && !row.reason.length && !row.ownWords && !row.target && !row.closes;
+}
+
 export function decisionDraftOps(context: Context): Pick<
   Implementation<typeof decisionModule>["operations"],
   "discardDecisionDraft" | "importLegacyDecisionDrafts" | "keepDecisionDraft" | "listDecisionDrafts" | "purgeDecisionDraft" | "restoreDecisionDraft"
@@ -278,9 +283,22 @@ export function decisionDraftOps(context: Context): Pick<
 
     purgeDecisionDraft(tx, { draft }) {
       const row = tx.get(decisionDrafts, draft);
-      if (row && row.workspace === workspace() && isExpired(row, context.now())) {
-        tx.delete(decisionDrafts, draft);
+      if (!row || row.workspace !== workspace() || !isExpired(row, context.now())) return;
+      if (row.source === "legacy") {
+        if (isClearedLegacy(row)) return;
+        tx.change(decisionDrafts, draft, {
+          target: null,
+          question: "",
+          options: [],
+          background: "",
+          reason: "",
+          ownWords: "",
+          closes: null,
+          priority: "none",
+        });
+        return;
       }
+      tx.delete(decisionDrafts, draft);
     },
 
     restoreDecisionDraft(tx, { draft }) {
@@ -350,7 +368,7 @@ export function draftAlarms(context: Context): () => void {
   let watching = false;
   const sync = (key: DecisionDraftKey) => {
     const row = context.get(decisionDrafts, key);
-    if (!row?.discardedAt) {
+    if (!row?.discardedAt || isClearedLegacy(row)) {
       context.work.forget(`draft-purge:${key}`);
       return;
     }

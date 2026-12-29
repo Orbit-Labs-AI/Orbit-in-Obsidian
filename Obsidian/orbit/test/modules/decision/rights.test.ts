@@ -1,5 +1,7 @@
 import { test } from "node:test";
+import { breakerOf, ownerOf, poll, type Who } from "../../../src/modules/decision/poll.ts";
 import { taskRead } from "../../../src/modules/decision/proposal.ts";
+import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import assert from "node:assert/strict";
 import {
   applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, deleteDecision, objectToDecision, reopenDecision, restoreDecision, reword,
@@ -400,4 +402,79 @@ test("the owner undoes his own answer to an open vote, but not once something el
   if (!guarded.skip) await assert.rejects(back(act), only("decided"));
   await back(carried);
   assert.equal((await a.get()).state, "decided");
+});
+
+test("after a colleague joins, a decision made alone as me stays owned by its creator across trusted devices and stays incomplete when untrusted", { tags: ["decision.rights", "decision.start-end"] }, async () => {
+  const { world, open } = await desk();
+  const soloDevice = new Device(world, modules, "me");
+  const alone = await open("me", soloDevice);
+  const { decisions: [openKey] } = (await alone.call(createDecision, {
+    question: "Solo open?",
+    options: [{ words: "A" }, { words: "B" }],
+  })).out;
+  const { decisions: [decidedKey] } = (await alone.call(createDecision, {
+    question: "Solo decided?",
+    options: [{ words: "Yes" }, { words: "No" }],
+  })).out;
+  const seenDecided = await alone.get(decidedKey!);
+  await alone.call(conclude, {
+    decision: decidedKey!,
+    wording: seenDecided.wording,
+    outcome: [seenDecided.options[0]!.id],
+    reason: "Solo choice",
+  });
+
+  const openRow = alone.me.get(decisions, openKey!)!;
+  const decidedRow = alone.me.get(decisions, decidedKey!)!;
+  const creatorDevice = openRow.$.made.device;
+  assert.ok(creatorDevice);
+  assert.equal(openRow.$.made.by?.person, "me");
+
+  const trusted: Who = (id, written) => id === "me" && !written.old && written.device === creatorDevice ? "ann" : null;
+  const untrusted: Who = () => null;
+
+  assert.equal(ownerOf(openRow, trusted), "ann");
+  assert.equal(breakerOf(openRow, trusted), "ann");
+  assert.equal(ownerOf(openRow, untrusted), "");
+
+  const openTrusted = poll(openRow, alone.me, world.now, trusted);
+  const decidedTrusted = poll(decidedRow, alone.me, world.now, trusted);
+  assert.equal(openTrusted.state, "draft");
+  assert.equal(openTrusted.owner, "ann");
+  assert.equal(decidedTrusted.state, "decided");
+  assert.equal(decidedTrusted.owner, "ann");
+  assert.deepEqual(decidedTrusted.outcome?.options, [seenDecided.options[0]!.id]);
+
+  const openUntrusted = poll(openRow, alone.me, world.now, untrusted);
+  const decidedUntrusted = poll(decidedRow, alone.me, world.now, untrusted);
+  assert.equal(openUntrusted.state, "incomplete");
+  assert.equal(decidedUntrusted.state, "incomplete");
+  assert.equal(decidedUntrusted.outcome, null);
+
+  const changeOpen = {
+    is: "change" as const,
+    before: openRow,
+    wrote: (field: keyof typeof decisions.fields, member?: string) => alone.me.wrote(decisions, openKey!, field, member),
+    field: "asked" as const,
+    new: new Date(world.now).toISOString(),
+    other: () => null,
+  };
+  const changeReopen = {
+    is: "change" as const,
+    before: decidedRow,
+    wrote: (field: keyof typeof decisions.fields, member?: string) => alone.me.wrote(decisions, decidedKey!, field, member),
+    field: "outcome" as const,
+    new: null,
+    other: () => null,
+  };
+  const ann = { person: "ann", solo: false, maintains: false, restores: false, now: world.now };
+  const bob = { person: "bob", solo: false, maintains: false, restores: false, now: world.now };
+  assert.equal(mayChangeDecision(changeOpen, ann, trusted).yes, true);
+  assert.equal(mayChangeDecision(changeReopen, ann, trusted).yes, true);
+  assert.equal(mayChangeDecision(changeOpen, bob, trusted).yes, false);
+  assert.equal(mayChangeDecision(changeReopen, bob, trusted).yes, false);
+  assert.equal(mayChangeDecision(changeOpen, ann, untrusted).yes, false);
+  assert.equal(mayChangeDecision(changeReopen, ann, untrusted).yes, false);
+
+  await soloDevice.close();
 });
