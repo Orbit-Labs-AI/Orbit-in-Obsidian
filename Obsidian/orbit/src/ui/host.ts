@@ -1,6 +1,7 @@
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
+import type { Unsent } from "./frame.ts";
 import type { Child, Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
@@ -32,6 +33,7 @@ export interface Host {
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
+  readonly unsent?: Unsent | undefined;
   icon(name: string): SVGElement | null;
   /**
    * Shows every key pressed in this window to `take` before anybody else gets it; true takes it away from the others.

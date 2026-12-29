@@ -36,6 +36,7 @@ export class Writer {
   readonly words: Field<string>;
   readonly failure: Signal<{ readonly error: unknown } | null>;
   /** The save on its way has not answered for long. */
+  get unkept() { return this.#draft.unkept; }
   readonly silent = signal(false);
   readonly restored = signal(false);
   readonly #draft: Draft<{ value: string }>;
@@ -83,7 +84,8 @@ export class Writer {
     const { words } = this, before = this.#before;
     this.#shown -= 1;
     if (this.#pressed === by) this.#pressed = null;
-    if (before?.by === by) {
+    if (before?.by === by && this.#draft.receipt) this.putAway();
+    else if (before?.by === by) {
       this.#before = null;
       if (before.words === null) words.drop(); else words.value = before.words;
       if (!this.#way.save) this.value.value = words.peek();
@@ -124,6 +126,15 @@ export class Writer {
   }
 
   /** Stores the words as soon as that is possible. `again`, as Enter does, takes what stands there, and also sends what is stored already. */
+  putAway() {
+    if (!this.#draft.receipt) return;
+    this.#draft.flush();
+    if (!this.words.edit.peek()) return;
+    this.#stop();
+    this.#wants = this.#before = null;
+    this.restored.value = true;
+  }
+
   ask(again = false, act?: Event) {
     this.#stop();
     if (this.restored.peek() && !again) return;

@@ -2,6 +2,7 @@ import { signal } from "@preact/signals";
 import { Platform, Scope, getIcon, type App } from "obsidian";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
+import { deviceWords } from "./unsent.ts";
 import type { Host } from "./host.ts";
 import { watchInput } from "./layers.ts";
 import { Life, type End, type Win } from "./life.ts";
@@ -28,6 +29,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     pageWarning: signal(null),
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
+    get unsent() { return deviceWords(app); },
     keep: {
       read(key) {
         try { return app.loadLocalStorage(KEPT + key) as unknown; } catch (error) { around.report(error); return null; }

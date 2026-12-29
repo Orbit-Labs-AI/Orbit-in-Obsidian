@@ -5,7 +5,11 @@ import type { Words } from "./words.ts";
 export type Plain = string | number | boolean | null | readonly Plain[] | { readonly [key: string]: Plain };
 export type Values = { readonly [key: string]: Plain };
 /** The memory of this device. `write` says whether the value is really there now; null takes it away. */
-export type Keep = { read(key: string): unknown; write(key: string, value: unknown): boolean };
+export type Keep = {
+  read(key: string): unknown;
+  write(key: string, value: unknown): boolean;
+  readonly receipt?: { readonly state: ReadonlySignal<"waiting" | "failed" | "kept">; wait(): Promise<void>; retry(): void } | undefined;
+};
 export type Clock = { now(): number; after(ms: number, run: () => void): () => void };
 export type Saved = "stored" | "stored, but newer input waits" | "busy" | "failed" | "overtaken";
 
@@ -170,7 +174,7 @@ export class Draft<V extends Values> {
       const now = all().filter(([, field]) => field.overtaken.value).map(([name]) => name);
       return same(now, last) ? last : last = now;
     });
-    this.unkept = computed(() => this.#refused.value && this.changed.value);
+    this.unkept = computed(() => (this.#refused.value || this.#keep.receipt?.state.value === "failed") && this.changed.value);
     this.restored = this.changed.peek();
     if (this.#names.some(name => this.#known.has(name) && !this.fields[name].edit.peek())) this.#touch();
   }
@@ -235,7 +239,10 @@ export class Draft<V extends Values> {
    */
   flush() {
     const changed = this.#names.map(name => ({ name, edit: this.fields[name].edit.peek(), known: this.#known.get(name) ?? null })).filter(({ edit, known }) => !sameEdit(edit, known));
-    if (!changed.length) return;
+    if (!changed.length) {
+      this.#keep.receipt?.retry();
+      return;
+    }
     const held = this.#read();
     for (const { name, edit, known } of changed) if (edit && !same(edit.value, known?.value) || sameEdit(editIn(held, name), known)) put(held, name, edit);
     this.#refused.value = !this.#keep.write(this.#key, Object.keys(held.values).length ? held : null);
@@ -243,6 +250,8 @@ export class Draft<V extends Values> {
   }
 
   /** Whether the device still holds what this draft put there. */
+  get receipt() { return this.#keep.receipt; }
+
   kept() {
     const held = this.#read();
     return this.#names.every(name => sameEdit(editIn(held, name), this.#known.get(name)));

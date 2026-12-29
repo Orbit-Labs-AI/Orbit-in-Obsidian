@@ -234,6 +234,7 @@ export default class OrbitPlugin extends Plugin {
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
+        await editor.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
         if (!this.#closing && this.ready === opening) {
