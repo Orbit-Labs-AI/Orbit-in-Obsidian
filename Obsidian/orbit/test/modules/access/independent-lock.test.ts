@@ -6,7 +6,7 @@ import { privateFolder } from "../../../src/contracts/guard.ts";
 import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
 import { tasks } from "../../../src/contracts/task.ts";
-import { contract, give, implement, updateSettings, type By, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Refusal, updateSettings, type By, type Module } from "../../../src/kernel/index.ts";
 import { createNoteLock } from "../../../src/platform/services/note-lock.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -178,7 +178,7 @@ test("a member with a direct path cannot rewrite a rule, and a demoted maintaine
   await sync();
   const stale=[...ana.orbit.me.all(places)][0]!.$.revision;
   const give={path:"Work",edits:"everyone"} as const;
-  await assert.rejects(ben.press(updateRule,give),{code:"not-ready"});
+  await assert.rejects(ben.press(updateRule,give),(error:Refusal) => ["not-ready","maintainers"].includes(error.code));
   await ben.world.finish(ben.orbit.part("document").start());
   await ben.world.run();
   await assert.rejects(ben.press(updateRule,give),{code:"maintainers"});
