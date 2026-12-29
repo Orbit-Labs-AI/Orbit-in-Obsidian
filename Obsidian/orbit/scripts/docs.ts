@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { isEntryPoint } from "./entry.ts";
 import type { Feature, ModuleEntry, WordEntry } from "./registry/types.ts";
 import { findPullRequestBase, gitFind, gitText } from "./registry/repo.ts";
 import { buildPagesLineMap, checkPages, renderSheet } from "./docs/pages.ts";
@@ -16,16 +17,6 @@ import { checkDeclaredNames, checkReferenceStale } from "./docs/reference.ts";
 import type { DocFault, DocNotice, PagesBook, PreviewHandoutSpec } from "./docs/types.ts";
 
 const rootDir = resolve(import.meta.dirname, "../../..");
-
-function isEntryPoint(): boolean {
-  if (typeof import.meta.main === "boolean") return import.meta.main;
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(resolve(process.argv[1])) === realpathSync(import.meta.filename);
-  } catch {
-    return false;
-  }
-}
 
 function readJsonLines<T>(absPath: string): T[] {
   const raw = readFileSync(absPath, "utf8");
@@ -355,7 +346,7 @@ async function main() {
   else console.log("docs: generated pages already up to date");
 }
 
-if (isEntryPoint()) {
+if (isEntryPoint(import.meta)) {
   main().catch(error => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 2;

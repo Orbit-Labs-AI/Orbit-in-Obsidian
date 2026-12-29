@@ -1,0 +1,77 @@
+import { changed, connection, forgeModule, github } from "../../contracts/forge.ts";
+import { projects } from "../../contracts/project.ts";
+import { createTask, tasks, updateTask } from "../../contracts/task.ts";
+import { implement, Refusal } from "../../kernel/index.ts";
+import { clipboard } from "../../contracts/services.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
+import { detail, view } from "./view.ts";
+import { empty } from "./client.ts";
+import { doings } from "./once.ts";
+import { account, Session } from "./session.ts";
+
+export default implement(forgeModule, ctx => {
+  const session = new Session(ctx), observers = new Set<() => void>();
+  ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
+  return {
+    operations: {
+      ...doings,
+      async openGitHub(input, eye) {
+        const ui = ctx.use(screens), open = () => ui.open(github, input);
+        if (!eye.by.agent) { await open(); return { shown: "here" }; }
+        toast(ui.here, { key: "forge.open", text: ["Agent 想给你看 GitHub 条目。", "Your agent has GitHub items to show you."],
+          action: { label: ["打开 GitHub", "Open GitHub"], onPress: open }, lasting: true });
+        return { shown: "offered" };
+      },
+      async copyLink({ repository: repo, number }, eye) {
+        const item = session.find(repo, number);
+        if (!item || eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
+        await ctx.use(clipboard).write({ text: urlOf(repo, item) });
+      },
+      rotate(tx) {
+        if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
+        const row = tx.get(connection, account), revision = (row?.revision ?? 0) + 1;
+        if (row) tx.change(connection, account, { revision, copies: [] });
+        else tx.create(connection, { revision }, { key: account });
+        return { revision };
+      },
+      keepCopies(tx, { revision }) {
+        const copies = session.copies;
+        if (copies && tx.by.person === ctx.me && tx.get(connection, account)?.revision === revision)
+          tx.change(connection, account, { copies });
+      },
+      readGitHub: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
+        ? session.read(input.repository, input.number, input.mode) : empty("denied"),
+      linkItem(tx, { repository: repo, number, project, task, wait }) {
+        const key = itemKey(repo, number), row = tx.get(projects, project);
+        if (!row || row.archived || !allows(row.repositories, repo) || key.length > 200 || !session.find(repo, number) || tx.by.person !== ctx.me)
+          throw new Refusal("missing", { zh: "请先重新查看项目中的 GitHub 条目。", en: "Read the GitHub item in this project again first." });
+        if (task) {
+          const existing = tx.get(tasks, task);
+          if (!existing || existing.archived) throw new Refusal("missing", { zh: "请选择未归档的任务。", en: "Choose a task outside the archive." });
+          if (!(wait ? existing.prerequisites.includes(key) : linked(existing, key)))
+            tx.do(updateTask, { tasks: [task], set: wait ? { prerequisites: { add: [key] } } : { related: { add: [key] } } });
+          return { task };
+        }
+        for (const other of tx.all(tasks)) if (!other.archived && linked(other, key)) return { task: other.key };
+        const made = tx.do(createTask, { title: repo + "#" + number, project, ...(wait ? { prerequisites: [key] } : { related: [key] }) });
+        return { task: made.tasks[0]! };
+      },
+    },
+    gives: {
+      "forge.entry": { change: session.change },
+      "forge.github": view(ctx, session),
+      "forge.item": detail(ctx, session),
+      "forge.ties": {
+        address: key => address(key) ? key.slice(7) : undefined,
+        watch(_, refresh) { observers.add(refresh); return () => { observers.delete(refresh); }; },
+        read(key, look) {
+          const point = address(key);
+          if (!point || look.by.person !== ctx.me) return;
+          const found = session.find(point.repository, point.number);
+          if (found) return { title: key.slice(7), state: found.state === "open" ? "open" : "finished" };
+        },
+      },
+    },
+  };
+});

@@ -1,0 +1,16 @@
+{"old":"discuss/activity.aggregate","to":"activity.aggregate"}
+{"old":"discuss/activity.delivery-retry","to":"activity.delivery-retry"}
+{"old":"discuss/activity.edit-notifications","to":"activity.edit-notifications"}
+{"old":"discuss/activity.filters","to":"activity.filters"}
+{"old":"discuss/activity.history-catchup","to":"activity.history-catchup"}
+{"old":"discuss/activity.outside-feed","to":"activity.outside-feed"}
+{"old":"discuss/activity.partial-history","to":"activity.partial-history"}
+{"old":"discuss/activity.personal-log","to":"activity.personal-log"}
+{"old":"discuss/activity.personal-source","to":"activity.personal-source","why":"Keeps local and outside as provenance sources rather than fabricating people in personal workspaces."}
+{"old":"discuss/activity.personal-timeline","to":"activity.timeline","why":"Unifies Team Activity and My Activity into one Activity view backed by Git or the local change log."}
+{"old":"discuss/activity.retired-startup","to":"activity.startup","why":"Shares one optional startup-activity setting across personal and team workspaces instead of keeping a second switch."}
+{"old":"discuss/activity.startup","to":"activity.startup","why":"Shares one optional startup-activity setting across personal and team workspaces instead of keeping a second switch."}
+{"old":"discuss/activity.timeline","to":"activity.timeline","why":"Unifies Team Activity and My Activity into one Activity view backed by Git or the local change log."}
+{"old":"discuss/activity.visit","to":"activity.visit"}
+{"old":"identity/activity.people","to":"activity.filters"}
+{"old":"identity/activity.solo-provenance","to":"activity.personal-source","why":"Keeps local and outside as provenance sources rather than fabricating people in personal workspaces."}
