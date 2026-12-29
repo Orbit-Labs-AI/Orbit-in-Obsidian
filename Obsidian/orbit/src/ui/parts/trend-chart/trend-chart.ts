@@ -1,4 +1,5 @@
 import { createElement } from "preact";
+import { ChartCursor } from "../../chart-cursor.ts";
 import { chartFrame } from "../../chart-frame.ts";
 import {
   clamp,
@@ -15,7 +16,6 @@ import {
   type ValueFormat,
 } from "../../charts.ts";
 import { component, state } from "../../component.ts";
-import { composing } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { inLanguage, type Words } from "../../words.ts";
 
@@ -91,47 +91,8 @@ export const TrendChart = component({
   },
 }, ui => {
   const frame = chartFrame(ui, 520);
-  const active = state<number | null>(null);
+  const cursor = new ChartCursor();
   const highlight = state<string | null>(null);
-
-  const pickAt = (index: number) => {
-    const { points, onPick } = ui.props.peek();
-    const pt = points[index];
-    if (pt && onPick) onPick(index, pt);
-  };
-
-  const startIndex = () => {
-    const { points, selected } = ui.props.peek();
-    if (!points.length) return null;
-    if (selected) {
-      const found = points.findIndex(pt => pt.key === selected);
-      if (found >= 0) return found;
-    }
-    return points.length - 1;
-  };
-
-  const onKey = (event: KeyboardEvent) => {
-    if (composing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
-    const { points, frozen } = ui.props.peek();
-    const count = points.length;
-    if (frozen || count === 0) return;
-    const cur = active.peek() ?? startIndex() ?? count - 1;
-    let next: number | null = null;
-    if (event.key === "ArrowLeft") next = clamp(cur - 1, 0, count - 1);
-    else if (event.key === "ArrowRight") next = clamp(cur + 1, 0, count - 1);
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = count - 1;
-    else if (event.key === "Enter") { event.preventDefault(); active.value = cur; pickAt(cur); return; }
-    else return;
-    event.preventDefault();
-    active.value = next;
-  };
-
-  const onPlotFocus = () => {
-    const { frozen, points } = ui.props.peek();
-    if (frozen || !points.length) return;
-    if (active.peek() === null) active.value = startIndex();
-  };
 
   return ({ title, unit, format, points, series, variant, selected, fromZero, loading, frozen, empty, onPick }) => {
     const lang = ui.host.language.value;
@@ -145,8 +106,13 @@ export const TrendChart = component({
       }
     }
     const hasData = n > 0 && flat.length > 0;
-    const idx = active.value !== null && active.value < n ? active.value : null;
+    const idx = cursor.index(n);
     const selectedIdx = selected ? points.findIndex(pt => pt.key === selected) : -1;
+    const controls = (hit: (el: Element, clientX: number) => number) => cursor.controls({
+      items: points, frozen, hit,
+      start: () => selectedIdx >= 0 ? selectedIdx : n - 1,
+      pick: (point, index) => onPick?.(index, point),
+    });
     const fmtOpts = format ? { format } : {};
     const fmtVal = (v: number | null | undefined, compactNum = false) => formatValue(v, lang, { compact: compactNum, ...fmtOpts });
 
@@ -179,18 +145,8 @@ export const TrendChart = component({
           ? createElement("span", {
               ...ui.at("spark-plot"),
               role: "img",
-              tabIndex: frozen ? undefined : 0,
               "aria-labelledby": ui.id("title"),
-              onKeyDown: onKey,
-              onFocus: onPlotFocus,
-              onPointerMove: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse" || event.buttons > 0 || event.pointerType === "touch") active.value = sparkHit(event.currentTarget as Element, event.clientX); },
-              onPointerDown: frozen ? undefined : (event: PointerEvent) => { active.value = sparkHit(event.currentTarget as Element, event.clientX); },
-              onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") active.value = null; },
-              onBlur: frozen ? undefined : () => { active.value = null; },
-              onClick: frozen ? undefined : (event: MouseEvent) => {
-                const hit = event.detail > 0 ? sparkHit(event.currentTarget as Element, event.clientX) : (active.peek() ?? startIndex());
-                if (hit !== null) { active.value = hit; if (onPick) pickAt(hit); }
-              },
+              ...controls(sparkHit),
             },
             createElement("svg", {
               ...ui.at("svg"),
@@ -268,12 +224,6 @@ export const TrendChart = component({
       return n <= 1 ? 0 : Math.round(ratio * (n - 1));
     };
 
-    const scrub = (event: PointerEvent) => {
-      if (frozen || !hasData) return;
-      if (event.type === "pointermove" && event.pointerType !== "mouse" && event.buttons === 0 && event.pointerType !== "touch") return;
-      active.value = hitIndex(event.currentTarget as Element, event.clientX);
-    };
-
     return createElement("section", {
       ...ui.at(undefined, { loading, empty: !loading && !hasData, frozen, table: frame.table }),
       ref: frame.root,
@@ -336,21 +286,8 @@ export const TrendChart = component({
                 createElement("div", {
                   ...ui.at("plot"),
                   role: "img",
-                  tabIndex: frozen ? undefined : 0,
                   "aria-labelledby": ui.id("title"),
-                  onKeyDown: onKey,
-                  onFocus: onPlotFocus,
-                  onPointerMove: scrub,
-                  onPointerDown: scrub,
-                  onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") active.value = null; },
-                  onBlur: frozen ? undefined : () => { active.value = null; },
-                  onClick: frozen ? undefined : (event: MouseEvent) => {
-                    const hit = event.detail > 0 ? hitIndex(event.currentTarget as Element, event.clientX) : (active.peek() ?? startIndex());
-                    if (hit !== null) {
-                      active.value = hit;
-                      if (onPick) pickAt(hit);
-                    }
-                  },
+                  ...controls(hitIndex),
                 },
                 createElement("svg", {
                   ...ui.at("svg"),
