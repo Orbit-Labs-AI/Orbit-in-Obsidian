@@ -19,7 +19,7 @@ export function program(post: (reply: unknown) => void) {
       case "move": return live.move(message.from, message.to, message.title, message.day, message.apart);
       case "attach": return live.attach(message.day, message.apart, message.count);
       case "pending": return live.pending();
-      case "kept": return live.kept(message.mark);
+      case "kept": return live.kept(message.mark, message.shared);
       case "read": return past.preview(await live.read(message.from, message.to), message.from, message.to);
       case "past": return past.cursor(message.rules, message.again);
       case "commits": return past.plan(message.commits, message.reset, message.head, message.me);

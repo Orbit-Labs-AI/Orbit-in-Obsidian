@@ -1,5 +1,5 @@
 import { excludedFolders, watchedFolders } from "../../contracts/document.ts";
-import { limits, noteKey, recounted, runCount, type GitChange, type GitCommit } from "../../contracts/metrics.ts";
+import { days, limits, noteKey, recounted, runCount, type Daily, type DayCount, type GitChange, type GitCommit } from "../../contracts/metrics.ts";
 import { vaultHistory, type VaultCommit } from "../../contracts/services.ts";
 import { digest, Refusal, type Context, type Day, type Eye, type Of, type Speaker } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -17,21 +17,40 @@ function typed(message: string) {
   return paths;
 }
 
-function describe(commit: VaultCommit, context: Context, scope: Scope, eye: Eye): GitCommit | undefined {
+async function privateWriting(eye: Eye, local: Counting) {
+  const hidden = new Map<Day, Set<string>>();
+  const remember = (row: DayCount | Daily) => {
+    if (!row.day) return;
+    const entries = hidden.get(row.day) ?? new Set<string>();
+    for (const key of Object.keys(row.notes)) entries.add(key);
+    if (row.rest || row.arrived) entries.add("*");
+    if (row.attachments) entries.add("attachments");
+    hidden.set(row.day, entries);
+  };
+  for (const row of eye.all(days)) if (row.$.private) remember(row);
+  const pending = await local.counter.ask("pending", {});
+  for (const row of pending.rows) if (row.apart) remember(row);
+  return hidden;
+}
+
+function describe(commit: VaultCommit, context: Context, scope: Scope, eye: Eye, hidden: Map<Day, Set<string>>): GitCommit | undefined {
   const team = context.workspace.kind === "team";
   if (!commit.changes.length || team && /^docs\(backup\):/.test(commit.message)) return;
   const author: VaultCommit["author"] & { person?: string; local?: boolean } = commit.author;
   const person = !team || author.local ? context.me : author.person ?? null;
-  const named = typed(commit.message), changes: GitChange[] = [];
+  const named = typed(commit.message), changes: GitChange[] = [], day = localDay(commit.at) as Day;
+  const privateNotes = person === context.me ? hidden.get(day) : undefined;
   for (const { path, was, before, after } of commit.changes) {
     const kind = scope.kind(path), attachment = kind === "attachment";
     if (!kind || attachment && (before || was || !after)) continue;
-    const apart = scope.apart(path, eye) || !!was && scope.apart(was, eye);
+    const note = noteKey(path), old = was ? noteKey(was) : null;
+    const apart = !!privateNotes?.has("*") || !!privateNotes?.has(attachment ? "attachments" : note) || !!old && !!privateNotes?.has(old)
+      || scope.apart(path, eye) || !!was && scope.apart(was, eye);
     if (apart && person !== context.me) continue;
-    changes.push({ note: noteKey(path), title: titleOf(path), apart, before, after, was: was ? noteKey(was) : null, typed: named.has(path), attachment });
+    changes.push({ note, title: titleOf(path), apart, before, after, was: old, typed: named.has(path), attachment });
   }
   if (changes.length) return {
-    id: commit.id, at: commit.at, day: localDay(commit.at) as Day, hour: new Date(commit.at).getHours(),
+    id: commit.id, at: commit.at, day, hour: new Date(commit.at).getHours(),
     person, author: person ?? digest(author.email || author.name), assisted: /^Assisted-by:[ \t]*\S/im.test(commit.message), changes,
   };
 }
@@ -57,11 +76,11 @@ export async function* countHistory(context: Context, local: Counting | undefine
     const rules = digest(JSON.stringify([1, limits.bulk, Intl.DateTimeFormat().resolvedOptions().timeZone, context.setting(excludedFolders), context.setting(watchedFolders), scope.revision]));
     let after = await counter.ask("past", { rules, again: !!input.again });
     if (after === head) { local.history = "read"; return none; }
-    const commits: GitCommit[] = [];
+    const hidden = await privateWriting(turn, local), commits: GitCommit[] = [];
     const collect = async () => {
       for await (const commit of await history.commits(head, after, signal)) {
         signal.throwIfAborted();
-        const metadata = describe(commit, context, scope, turn);
+        const metadata = describe(commit, context, scope, turn, hidden);
         if (metadata) commits.push(metadata);
         if (commits.length && commits.length % 128 === 0) await context.work.breathe(turn);
       }

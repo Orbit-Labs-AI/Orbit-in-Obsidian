@@ -147,9 +147,9 @@ export class Live {
     return { rows, mark: vault.mark };
   }
 
-  async kept(mark: number) {
+  async kept(mark: number, shared = true) {
     const batch: Batch = new Map();
-    for (const [key, at] of await this.#store.range<number>("dirty/")) if (at <= mark) batch.set(key, undefined);
+    for (const [key, at] of await this.#store.range<number>("dirty/")) if (at <= mark && (shared || key.endsWith("/p"))) batch.set(key, undefined);
     if (batch.size) await this.#store.write(batch);
   }
 
@@ -175,7 +175,7 @@ export class Live {
         shared.set(day, group);
       }
     }
-    for (const entry of (await this.#store.range<Rhythm>("rhythm/", from, to)).values()) if (!rhythm.has(entry.day)) include(entry);
+    for (const entry of (await this.#store.range<Rhythm>("rhythm/", from, to)).values()) if (!rhythm.get(entry.day)?.hours.some(Boolean)) include(entry);
     for (const [day, entry] of rhythm) days.set(day, { hours: entry.hours, terms: termsOfDay(entry.details, this.#limits.keywords), sharedTerms: termsOfDay(shared.get(day) ?? [], this.#limits.keywords) });
     const { ready, notes, words } = await this.#vault();
     const past = [...(await this.#store.range<PastDay>("past/", from, to)).values()];

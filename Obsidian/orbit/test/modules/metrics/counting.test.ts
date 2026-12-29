@@ -118,3 +118,26 @@ test("history starts on demand, keeps both commits in a second and replaces rath
   assert.deepEqual((await read()).figures.map(f => f.value), [1, 1, 0]);
   await close();
 });
+
+test("later Git backfill cannot publish a day of opted-out writing even after sharing resumes", { tags: ["metrics.member-scope"] }, async () => {
+  const path = "Memo.md";
+  const { world, device, orbit, write, close } = await desk({
+    head: async () => "a",
+    async *commits() {
+      yield { id: "a", author: { name: "Ann", email: "a@example.org", local: true }, at: world.now,
+        message: "one change", changes: [{ path, before: null, after: "one", was: null }] };
+    },
+    async *contents() { yield new TextEncoder().encode("hidden words"); },
+  });
+  const share = (value: boolean) => world.finish(orbit.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: value } }, { press: orbit.press() }));
+  await share(false);
+  await write({ [path]: "hidden words" });
+  await share(true);
+  await world.finish(orbit.me.call(runCount, {}));
+  await world.finish(orbit.leaving());
+  const shared = device.disk.names("log").map(name => device.disk.peek(name)).join("");
+  assert.equal(shared.includes(noteKey(path)), false);
+  const { out } = await world.finish(orbit.me.call(listMetrics, { who: "me", days: 1, metrics: ["metrics.words"] }));
+  assert.equal(out.figures[0]?.value, 2);
+  await close();
+});

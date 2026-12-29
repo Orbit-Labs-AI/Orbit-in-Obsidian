@@ -19,8 +19,9 @@ export class Store {
   }
 
   static async open(name: string, memory?: Memory) {
-    if (memory || !globalThis.indexedDB) return new Store(undefined, memory);
+    if (memory) return new Store(undefined, memory);
     try {
+      if (!globalThis.indexedDB) return new Store();
       const request = indexedDB.open(name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore("counts");
       const db = await result(request);

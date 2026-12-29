@@ -10,12 +10,14 @@ const writer = (origin: Origin): Observation["by"] => origin.is === "orbit" && o
 const stamp = (at: number) => ({ day: localDay(at) as Day, hour: new Date(at).getHours() });
 
 export async function saveDays(caller: Speaker, rows: readonly Daily[], sharing: () => boolean) {
+  let shared = true;
   for (const apart of [false, true]) {
     const batch: Omit<Daily, "apart">[] = [];
     let size = 0;
     const send = async () => {
       if (!batch.length) return;
       if (apart || sharing()) await caller.call(updateDays, { days: batch.slice(), private: apart, complete: true });
+      else shared = false;
       batch.length = 0;
       size = 0;
     };
@@ -28,6 +30,7 @@ export async function saveDays(caller: Speaker, rows: readonly Daily[], sharing:
     }
     await send();
   }
+  return shared;
 }
 
 export class Counting implements Here {
@@ -63,8 +66,8 @@ export class Counting implements Here {
   async #flush(caller: Speaker) {
     const { mark, rows } = await this.counter.ask("pending", {});
     if (rows.length) {
-      await saveDays(caller, rows, () => this.scope.sharing);
-      await this.counter.ask("kept", { mark });
+      const shared = await saveDays(caller, rows, () => this.scope.sharing);
+      await this.counter.ask("kept", { mark, shared });
     }
     this.#scheduled = false;
     this.#context.work.forget("log");
@@ -122,7 +125,10 @@ export class Counting implements Here {
       const seen: Observation[] = gone.map(note => ({ note, title: "", bytes: 0, changed: 0, text: null, by: "other", apart: true, ...stamp(now) }));
       await this.counter.ask("observe", { seen, baseline: true });
     }
-    if (first) await this.counter.ask("begin", { day, at: new Date(now).toISOString(), apart: !this.scope.sharing });
+    if (first) {
+      await this.counter.ask("begin", { day, at: new Date(now).toISOString(), apart: !this.scope.sharing });
+      this.counter.fresh = false;
+    }
     this.#started = true;
     if (first || dirty) this.#notify(null);
     else context.emit(recounted, { from: null });

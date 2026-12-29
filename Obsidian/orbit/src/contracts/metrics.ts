@@ -205,7 +205,7 @@ export interface MetricsRequests {
   attach: [{ day: Day; apart: boolean; count: number }, boolean];
   begin: [{ day: Day; at: Moment; apart: boolean }, void];
   pending: [{}, { rows: Daily[]; mark: number }];
-  kept: [{ mark: number }, void];
+  kept: [{ mark: number; shared: boolean }, void];
   read: [{ from: Day; to: Day }, DeviceReading];
   sleep: [{}, Memory | undefined];
   past: [{ rules: string; again: boolean }, string | null];
