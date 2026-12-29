@@ -10,7 +10,7 @@ const said = (text: string) => createElement("p", { class: "orbit", style: { mar
 const take = (label: readonly [string, string]) => createElement(ActionRow, { label }, createElement(Button, { label, onPress: nothing }));
 
 export const examples: readonly Example[] = [
-  { name: ["两台设备改了同一处", "Two devices changed one passage"], shows: ["rest"], draw: () => createElement(Pair, {
+  { name: ["两台设备改了同一处", "Two devices changed one passage"], shows: ["rest"], beside: true, draw: () => createElement(Pair, {
     label: ["两个版本", "Two versions"],
     first: { head: said("平板 · 今天 14:02"), body: createElement(Diff, { before, after, alone: "before" }), act: take(["采用平板的版本", "Use Tablet's version"]) },
     second: { head: said("手机 · 今天 14:05"), body: createElement(Diff, { before, after, alone: "after" }), act: take(["采用手机的版本", "Use Phone's version"]) },
