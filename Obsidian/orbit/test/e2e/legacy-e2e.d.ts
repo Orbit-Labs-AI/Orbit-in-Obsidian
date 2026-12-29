@@ -42,6 +42,7 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
   export interface CdpClient {
     closed: boolean;
     on(method: string, receive: (message: Record<string, unknown>) => void): void;
+    off(method: string, receive: (message: Record<string, unknown>) => void): void;
     send(method: string, params?: Record<string, unknown>, timeout?: number): Promise<Record<string, unknown>>;
     close(): void;
   }
