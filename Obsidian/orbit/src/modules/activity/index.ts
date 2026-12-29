@@ -1,0 +1,72 @@
+import { activityMain, activityModule, happened, here, limits, markSeen, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
+import { implement, Refusal, type Eye, type Name } from "../../kernel/index.ts";
+import { addDays, localDay } from "../../shared/day.ts";
+import { foldText } from "../../shared/match/fold.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { actsSource } from "./acts.ts";
+import { gathered, read, spotOf, weigh, whoOf, type Source } from "./merge.ts";
+import { page } from "./page.ts";
+import { recordsSource } from "./records.ts";
+import { Things } from "./things.ts";
+
+const words = {
+  late: { zh: "还在读取", en: "it is still being read" },
+  offered: ["Agent 想给你看看动态", "Your agent wants to show you Activity"], open: ["打开动态", "Open Activity"],
+} as const;
+/** A person sees at once what is there; an agent rather waits for all of it. */
+const PATIENCE = { soon: 300, whole: 10_000 }, READING = { soon: 150, whole: 2_000 };
+const DAYS: Partial<Record<Period, number>> = { today: 0, week: 6, month: 29 };
+const morning = (now: number, days: number): string => new Date(`${addDays(localDay(now), -days)}T00:00:00`).toISOString();
+
+export default implement(activityModule, context => {
+  const things = new Things(context);
+  let sources: readonly Source[] = [], turns = 0;
+  context.items(happened, all => { sources = all; });
+
+  const fitting = (eye: Eye, { period, who, what, where, search, concerns }: { readonly [K in "period" | "who" | "what" | "where" | "search" | "concerns"]?: unknown }) => {
+    const people = who as readonly string[] | undefined, kinds = what as readonly string[] | undefined, place = where as string | undefined, asked = foldText(search as string ?? "").trim();
+    const by = (one: Happened) => (id: string): boolean => id === "me" ? Boolean(one.by && !one.by.agent && things.isMine(one.by.person)) : id === "mine" ? one.from === "mine" : id === "agents" ? Boolean(one.by?.agent)
+      : id === "others" ? one.from === "others" : id === "outside" ? one.from === "outside" : id === whoOf(one);
+    const holds = (one: Happened) => [one.title, one.under, one.path, one.says.zh, one.says.en, one.by?.agent, one.by && eye.nameOf(one.by.person)].some(part => part && foldText(part).includes(asked));
+    return (one: Listed): boolean => (period !== "fresh" || one.fresh) && (!concerns || one.concerns) && (!people?.length || people.some(by(one)))
+      && (!kinds?.length || kinds.some(id => id === one.event || one.event.startsWith(`${id}.`)))
+      && (!place || one.place === place || one.item === place || one.path === place || Boolean(one.place?.startsWith(`${place}/`))) && (!asked || holds(one));
+  };
+
+  return {
+    operations: {
+      async listActivity({ record, since, before, limit = limits.page, each, soon, ...filters }, eye) {
+        await things.ready();
+        const arrived = eye.by.agent ? "" : (await eye.past({ most: 1, acts: [] })).arrived;
+        const kept = eye.get(here, thisDevice), days = DAYS[filters.period ?? "all"], until = [since, days === undefined ? undefined : morning(context.now(), days)].filter(one => one !== undefined && one !== null).sort().at(-1) ?? null;
+        const pace = soon ? "soon" : "whole", began = context.now(), alarm = `activity.late.${++turns}`, { promise: late, resolve } = Promise.withResolvers<void>();
+        const who = new Map<string, NonNullable<Happened["by"]>>(), what = new Map<string, Name>();
+        context.work.after(PATIENCE[pace], alarm, async () => { resolve(); });
+        try {
+          const found = await read(sources, eye, {
+            before: before ? spotOf(before) : null, limit, late, fits: fitting(eye, filters), slow: context.say(words.late),
+            ask: { until, record: record ?? null, visit: kept?.arrived && kept.visited ? { arrived: kept.arrived, at: kept.visited } : null },
+            met: one => { if (one.by) who.set(whoOf(one), one.by); what.set(one.event, one.says); },
+            spent: () => context.now() - began >= READING[pace],
+            why: error => error instanceof Refusal ? context.say(error.says) : String(error),
+          });
+          const lines = each ? found.lines : gathered(found.lines, weigh(things.events, eye)).map(({ parts: _, key: __, ...line }) => line);
+          return { ...found, lines, arrived, who: [...who].map(([id, by]) => ({ id, ...by })), what: [...what].map(([event, name]) => ({ event, name })) };
+        } finally { context.work.forget(alarm); }
+      },
+      markSeen(tx, { arrived }) {
+        if (tx.by.agent) throw new Refusal("not-looked", markSeen.refuses["not-looked"]);
+        const seen = { arrived, visited: tx.now };
+        if (tx.get(here, thisDevice)) tx.change(here, thisDevice, seen);
+        else tx.create(here, seen, { key: thisDevice });
+      },
+      async openActivity(filters, { by }) {
+        const ui = context.use(screens), open = () => ui.open(activityMain, filters);
+        if (!by.agent) { await open(); return { shown: "here" }; }
+        toast(ui.here, { key: "activity.open", text: words.offered, action: { label: words.open, onPress: open }, lasting: true });
+        return { shown: "offered" };
+      },
+    },
+    gives: { "activity.acts": actsSource(things, context.device), "activity.records": recordsSource(context, things), "activity.main": page(context, things) },
+  };
+});

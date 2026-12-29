@@ -58,13 +58,13 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
   readonly stay?: RowStay;
 }): Rowset {
   const { folds, set } = folding(host, props.peek().place), asked = state<string | null>(null), news = state(0);
-  const shape = steady(() => { const { rows, id, parent, group, groups, done } = props.value; return { rows, id, parent, group, groups, done }; });
+  const shape = steady(() => { const { rows, id, parent, shut, group, groups, done } = props.value; return { rows, id, parent, shut, group, groups, done }; });
   let before = new Map<string, Line<Row>>();
   const lines = derived(() => { const list = outline(shape.value, folds.value, before); before = new Map(list.map(line => [line.id, line])); return list; });
   const rows = long({ life, ground }, derived(() => lines.value.map(line => line.id)), { guess, lid });
   const lineOf = (id: string) => lines.peek()[rows.index(id)];
   const turn = (line: Line<Row>) => { if (line.open !== null) set(line.id, !line.open); };
-  const enter = (id: string, beside: boolean) => { const line = lineOf(id); if (!line) return; if (line.row === null) turn(line); else props.peek().onOpen?.(line.row, beside); };
+  const enter = (id: string, beside: boolean) => { const line = lineOf(id); if (!line) return; if (line.row === null || line.open !== null && props.peek().shut?.(line.row) === "press") turn(line); else props.peek().onOpen?.(line.row, beside); };
 
   let from: string | null = null;
   const pick = (line: Line<Row>, range: boolean) => {

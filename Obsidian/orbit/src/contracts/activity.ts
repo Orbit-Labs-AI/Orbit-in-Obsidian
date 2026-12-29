@@ -1,7 +1,7 @@
 import {
   collection, command, contract, day, flag, give, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Act, ActId, Change, Event, Eye, Key, Name, Of, Setting, Stay } from "../kernel/index.ts";
+import type { Eye, Key, Name, Of, Setting, Stay } from "../kernel/index.ts";
 import type { Act as Press } from "./detail.ts";
 
 export const limits = { page: 50, most: 500, title: 300, path: 1_000, days: 120, notes: 5_000, arrived: 1_000_000, sources: 50 } as const;
@@ -65,25 +65,6 @@ export interface HappenedSource {
 /** `name` stands above the list where it can't be read. `tells`: the setting that decides whether notify tells of its lines that concern the person. Without it none of them is told. */
 export const happened = point<{ readonly name: Name; readonly tells?: Setting<boolean> }, HappenedSource>({ id: "activity.happened", feature: "activity.timeline", name: { zh: "发生过的事", en: "What has happened" } });
 
-/** What the kernel has to give: task-past (zone work, #6912) moves this into `Archive` (kernel/store/record.ts), so that every look has it. It gives only what the one who asks may see, and an answer that has used it is asked again after each new act. */
-export interface Past {
-  past(ask: {
-    readonly before?: string; readonly until?: string; readonly most: number;
-    /** Only acts on these records. */
-    readonly records?: readonly string[];
-    /** `arrived` of an earlier answer: `fresh` is then true for what has come since. */
-    readonly arrived?: string;
-  }): Promise<{
-    /** Newest first by the clock of whoever made them. `happened`: the events that modules have declared and that fit, by the rule of the followers. */
-    readonly acts: readonly { readonly act: Act; readonly fresh: boolean; readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[] }[];
-    readonly next: string | null;
-    readonly arrived: string;
-    /** Everything since this moment is here; null if nothing is known to be missing or unreadable. */
-    readonly since: string | null;
-  }>;
-}
-export type { ActId };
-
 // What this device keeps
 
 /** One record: what was here when the person last looked, and up to when changes of notes are noted. */
@@ -121,11 +102,12 @@ export const noteChanged = operation({
   writes: [writes(noteDays, { create: true, fields: ["date", "notes"] }), writes(here, { create: true, fields: ["noted"] })],
 });
 export const markSeen = operation({
-  id: "activity.mark-seen", feature: "activity.visit", does: "write", silent: true, agent: "never",
+  id: "activity.mark-seen", feature: "activity.visit", does: "write", silent: true, agent: "may",
   name: { zh: "全部标为已看", en: "Mark everything as seen" },
   what: { zh: "记住这台设备上看到了哪里；之后到达的才算新的。", en: "Remembers on this device what has been seen. Only what comes later counts as new." },
   input: shape({ arrived: text(limits.arrived, { zh: "activity.list 给出的位置", en: "The position that activity.list gave" }) }),
   writes: [writes(here, { create: true, fields: ["arrived", "visited"] })],
+  refuses: { "not-looked": { zh: "只有本人看过的才算已看", en: "Only what the person has looked at himself counts as seen" } },
 });
 
 // Reading it
