@@ -383,7 +383,7 @@ export const KindBoard = component({
       label: pair(data.name),
       place: "board/kind/" + data.of + "/" + asked.layout,
       rows: itemRows,
-      empty: h(EmptyState, { reason: search.value || chipOn.value || Object.keys(mergedFilters).length ? words.fits : words.empty, ...(search.value || chipOn.value || Object.keys(mergedFilters).length ? { primary: { label: words.clear, onPress: () => { search.value = ""; chipOn.value = null; const { filters: _f, search: _s, ...keep } = baseView.peek(); baseView.value = keep } } } : {}) }),
+      empty: h(EmptyState, { reason: search.value || chipOn.value || Object.keys(mergedFilters).length ? words.fits : words.empty, ...(search.value || chipOn.value || Object.keys(mergedFilters).length ? { kind: "filtered" as const, exits: [{ label: words.clear, onPress: () => { search.value = ""; chipOn.value = null; const { filters: _f, search: _s, ...keep } = baseView.peek(); baseView.value = keep } }] } : {}) }),
       facts,
       id: row => row.key,
       name: row => row.item.title,
