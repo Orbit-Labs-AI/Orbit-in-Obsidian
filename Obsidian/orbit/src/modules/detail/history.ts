@@ -34,6 +34,7 @@ function fieldLine(view: PageView, one: Field, item: Seen, made: boolean): Child
     : view.version({ path: field, field }, { value, wrote: null });
   const many = definition?.type.merges === "each";
   const take = !made && known && definition?.write && page.may(field) && (from !== null || definition.type.maybe)
+    && (definition.in !== "text" || page.text(field)?.revision === item.revision)
     && JSON.stringify(from) !== JSON.stringify(to) && h(Button, {
       label: ["采用这个值", "Take this value"], tone: "quiet",
       onPress: ({ event }: From) => page.change(field, many ? { add: from, remove: to } : from, event, item),

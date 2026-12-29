@@ -171,8 +171,11 @@ export class Page {
   choices(name: string): readonly Choice[] { return this.code.choices(name, this.key, this.stay); }
 
   change(name: string, value: unknown, event?: unknown, seen: Seen | null = this.item): Promise<boolean> {
-    const write = this.data.fields[name]!.write as unknown as (item: Seen, change: unknown) => Act;
-    return seen ? this.#try(name, write(seen, value), [name], event, { value }) : Promise.resolve(false);
+    if (!seen) return Promise.resolve(false);
+    const field = this.data.fields[name]!, write = field.write as unknown as (item: Seen, change: unknown) => Act;
+    const base = field.in === "text" ? this.text(name) : null;
+    const item = base?.revision === seen.revision ? { ...seen, was: base.text } : seen;
+    return this.#try(name, write(item, value), [name], event, { value });
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
@@ -312,7 +315,8 @@ export class Page {
   async #try(spot: string, act: Act, writes: readonly string[], event?: unknown, wanted?: { readonly value: unknown }): Promise<boolean> {
     if (!this.writable) return false;
     this.#clear(spot);
-    try { await this.#do(act, writes, event); return true; } catch (error) { this.#fail(spot, error, wanted); return false; }
+    const written = typeof wanted?.value === "string" && this.data.fields[spot]?.in === "text" ? { [spot]: wanted.value } : undefined;
+    try { await this.#do(act, writes, event, written); return true; } catch (error) { this.#fail(spot, error, wanted); return false; }
   }
 
   #do(make: Act | (() => Act), writes: readonly string[], event?: unknown, writtenTexts?: Readonly<Record<string, string>>): Promise<Undoing | null> {
