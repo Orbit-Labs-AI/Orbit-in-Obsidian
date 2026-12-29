@@ -118,8 +118,10 @@ export type ThemeFile = typeof themeFiles[number];
 export interface Themes {
   /** As Obsidian names it, "" for its own look. Null where this version of Obsidian doesn't say it. */
   readonly worn: string | null;
-  /** A theme, an accent color or a snippet has been chosen here. */
+  /** A theme, an accent color or a snippet has been chosen here, or this version of Obsidian doesn't say. */
   readonly chosen: boolean;
+  /** The accent color that has been chosen; it counts in every theme. */
+  readonly accent: string | null;
   has(theme: string): Promise<boolean>;
   /** Null where there is no such file, or only the beginning of what was being written when Obsidian ended. */
   read(theme: string): Promise<Readonly<Record<ThemeFile, string | null>>>;
