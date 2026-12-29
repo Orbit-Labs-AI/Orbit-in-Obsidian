@@ -161,7 +161,7 @@ const fmtNum = (v: number | null): string => (v === null ? "–" : v && (Math.ab
 
 export function renderHeatmapSvg(model: HeatmapModel, options: RenderHeatmapOptions = {}): RenderedSvg {
   const palette = options.palette ?? buildHeatmapPalette(options.theme === "dark" ? DEFAULT_DARK_THEME : options.theme === "print" ? PRINT_THEME : DEFAULT_LIGHT_THEME);
-  const width = Math.max(200, Math.round(options.width ?? 640)), id = options.idPrefix ?? "orbit-heatmap", measure = options.measureText ?? estimateWidth;
+  const width = Math.max(200, Math.round(options.width ?? 640)), id = options.idPrefix ?? "orbit-diagrams-heat", measure = options.measureText ?? estimateWidth;
   const font = palette.font, labelFont = `13px ${font}`, smallFont = `12px ${font}`, cols = model.columns.length;
   let lo = Infinity, hi = -Infinity;
   for (const r of model.rows) for (const v of r.values) if (v !== null) { if (v < lo) lo = v; if (v > hi) hi = v; }
@@ -190,31 +190,31 @@ export function renderHeatmapSvg(model: HeatmapModel, options: RenderHeatmapOpti
   const showValues = model.values ?? (cellW >= 30 && cols <= 16), label = model.accTitle || model.title, gid = `${id}-heat`;
 
   const parts: string[] = [
-    `<svg xmlns="${SVG_NS}" id="${escapeXml(id)}" class="pele orbit-heatmap-chart" role="img"${label ? ` aria-label="${escapeXml(label)}"` : ""} viewBox="0 0 ${totW} ${totH}" width="${totW}" height="${totH}">`,
+    `<svg xmlns="${SVG_NS}" id="${escapeXml(id)}" class="pele orbit-diagrams-heat" role="img"${label ? ` aria-label="${escapeXml(label)}"` : ""} viewBox="0 0 ${totW} ${totH}" width="${totW}" height="${totH}">`,
     ...(model.accDescr ? [`<desc>${escapeXml(model.accDescr)}</desc>`] : []),
     `<defs><linearGradient id="${escapeXml(gid)}" x1="0" x2="1" y1="0" y2="0">${Array.from({ length: 9 }, (_, i) => `<stop offset="${i / 8}" stop-color="${ramp(stops, i / 8)}"/>`).join("")}</linearGradient></defs>`,
-    `<g class="orbit-heatmap" font-family="${escapeXml(font)}">`,
-    ...(model.title ? [`<text x="${totW / 2}" y="18" font-size="15" font-weight="600" fill="${palette.ink}" text-anchor="middle" class="orbit-heatmap-title">${escapeXml(model.title)}</text>`] : []),
+    `<g font-family="${escapeXml(font)}">`,
+    ...(model.title ? [`<text x="${totW / 2}" y="18" font-size="15" font-weight="600" fill="${palette.ink}" text-anchor="middle" class="orbit-diagrams-heat-title">${escapeXml(model.title)}</text>`] : []),
   ];
   model.columns.forEach((col, i) => {
     const x = rowW + cellW * (i + 0.5), shown = colLabels[i]!, tip = shown !== col ? `<title>${escapeXml(col)}</title>` : "";
-    parts.push(`<text x="${x}" y="${top - (rotated ? 6 : 7)}" font-size="12" fill="${palette.ink2}" text-anchor="${rotated ? "start" : "middle"}" class="orbit-heatmap-column"${rotated ? ` transform="rotate(-40 ${x} ${top - 6})"` : ""}>${escapeXml(shown)}${tip}</text>`);
+    parts.push(`<text x="${x}" y="${top - (rotated ? 6 : 7)}" font-size="12" fill="${palette.ink2}" text-anchor="${rotated ? "start" : "middle"}" class="orbit-diagrams-heat-column"${rotated ? ` transform="rotate(-40 ${x} ${top - 6})"` : ""}>${escapeXml(shown)}${tip}</text>`);
   });
   model.rows.forEach((row, r) => {
     const y = top + cellH * r, cy = y + cellH / 2, shown = fitLabel(row.label, labelFont, rowW - 12, measure);
-    parts.push(`<text x="${rowW - 10}" y="${cy}" font-size="13" fill="${palette.ink}" text-anchor="end" dominant-baseline="central" class="orbit-heatmap-row">${escapeXml(shown)}${shown !== row.label ? `<title>${escapeXml(row.label)}</title>` : ""}</text>`);
+    parts.push(`<text x="${rowW - 10}" y="${cy}" font-size="13" fill="${palette.ink}" text-anchor="end" dominant-baseline="central" class="orbit-diagrams-heat-row">${escapeXml(shown)}${shown !== row.label ? `<title>${escapeXml(row.label)}</title>` : ""}</text>`);
     row.values.forEach((val, c) => {
       const x = rowW + cellW * c, fill = val === null ? mixHex(palette.bg, palette.ink, 0.04) : ramp(stops, pos(val));
       const tip = `${row.label} · ${model.columns[c]!}: ${fmtNum(val)}${val === null || !model.unit ? "" : ` ${model.unit}`}`;
-      parts.push(`<rect x="${x + 1}" y="${y + 1}" width="${cellW - 2}" height="${cellH - 2}" rx="3" fill="${fill}" class="orbit-heatmap-cell"><title>${escapeXml(tip)}</title></rect>`);
+      parts.push(`<rect x="${x + 1}" y="${y + 1}" width="${cellW - 2}" height="${cellH - 2}" rx="3" fill="${fill}" class="orbit-diagrams-heat-cell"><title>${escapeXml(tip)}</title></rect>`);
       if (showValues || val === null) {
         const ink = val === null ? palette.ink3 : inkOn(fill, palette.dark ? "#111111" : palette.ink, "#ffffff");
-        parts.push(`<text x="${x + cellW / 2}" y="${cy}" font-size="12" fill="${ink}" text-anchor="middle" dominant-baseline="central" font-variant-numeric="tabular-nums" class="orbit-heatmap-value">${escapeXml(fmtNum(val))}</text>`);
+        parts.push(`<text x="${x + cellW / 2}" y="${cy}" font-size="12" fill="${ink}" text-anchor="middle" dominant-baseline="central" font-variant-numeric="tabular-nums" class="orbit-diagrams-heat-value">${escapeXml(fmtNum(val))}</text>`);
       }
     });
   });
   const lw = Math.min(180, gridW), lx = rowW + gridW - lw, endTxt = (v: number) => (empty && !model.scale ? "–" : fmtNum(v) + (model.unit ? ` ${model.unit}` : ""));
-  parts.push(`<rect x="${lx}" y="${legY}" width="${lw}" height="8" rx="4" fill="url(#${escapeXml(gid)})" class="orbit-heatmap-legend"/>`);
+  parts.push(`<rect x="${lx}" y="${legY}" width="${lw}" height="8" rx="4" fill="url(#${escapeXml(gid)})" class="orbit-diagrams-heat-legend"/>`);
   const ticks: (readonly [number, string, string])[] = [[lx, "start", endTxt(lo)], [lx + lw, "end", endTxt(hi)], ...(center !== null && !(empty && !model.scale) ? [[lx + lw / 2, "middle", fmtNum(center)] as const] : [])];
   for (const [x, anchor, t] of ticks) parts.push(`<text x="${x}" y="${legY + 24}" font-size="11.5" fill="${palette.ink2}" text-anchor="${anchor}">${escapeXml(t)}</text>`);
   parts.push("</g></svg>");
