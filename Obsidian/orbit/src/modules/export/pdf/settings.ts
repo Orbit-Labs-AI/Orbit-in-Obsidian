@@ -82,10 +82,6 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-export function cleanName(value: unknown): string {
-  return String(value ?? "").replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
-}
-
 export function settingsFrom(data: Record<string, unknown> | null | undefined): PdfSettings {
   const out: PdfSettings = { ...DEFAULT_SETTINGS };
   if (!data || typeof data !== "object") return out;

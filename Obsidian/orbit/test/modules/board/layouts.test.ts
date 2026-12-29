@@ -13,7 +13,7 @@ import { Device, World } from "../../kit/world/world.ts"
 import { module, project } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
 
-const data: LayoutData = { layout: "map", name: { zh: "地图", en: "Map" }, of: ["task"], begins: { layout: "map", fields: ["due"], done: 0 }, takes: ["closed"] }
+const data: LayoutData = { layout: "map", name: { zh: "地图", en: "Map" }, of: ["task"], begins: { layout: "map", fields: ["due"], done: 0 }, takes: ["closed", "fields"] }
 const mapModule = contract({ id: "map", name: data.name, what: { zh: "测试用的布局", en: "A layout for a test" }, gives: [give(boardLayouts, { id: "map.layout", feature: "map.layout", data })] })
 const map: Module = { of: mapModule, load: async () => ({ default: implement(mapModule, () => ({ gives: { "map.layout": screen => { screen.el.textContent = "drawn" } } })) }) }
 const others: readonly Module[] = [
@@ -34,8 +34,11 @@ test("a layout of another module begins with its own look, takes what the view s
   deepStrictEqual([board.layout.value, board.guest.value?.data, board.asked.value.fields, board.asked.value.search, board.fields.value], ["map", data, ["due"], "ink", ["due"]])
   board.set({ fields: ["status"] })
   deepStrictEqual(board.fields.value, ["status"])
+  board.set({ group: "assignees", levels: false, done: "all" })
+  const { group, levels, done } = board.asked.value
+  deepStrictEqual([group, levels, done, board.view.value.group], [undefined, undefined, "all", "assignees"])
   board.show("list")
-  strictEqual(board.guest.value, undefined)
+  deepStrictEqual([board.guest.value, board.asked.value.group, board.asked.value.levels], [undefined, "assignees", false])
   board.show("map")
   await world.finish(me.call(switchModule, { module: "map", on: false, for: "person" }, { press: orbit.press() }))
   await world.run()
@@ -53,8 +56,8 @@ test("without the module the list stands there from the start, and the look of t
 
 test("the seat hands over the rows that the view shows and the reading of all tasks, and its changes have the Undo of the board", { tags: ["board.layouts"] }, async () => {
   const { world, me, make, open, close } = await desk([...others, map]), ink = await make("Order ink"), paper = await make("Order paper"), board = await open({ view: { layout: "map", search: "ink" } })
-  const rows = new Rows(board), seat = seatOf(board, derived(() => rows.entries(rows.items(), board.asked.value, null))), event = new Event("click"), titles = () => seat.rows.value.rows.map(seat.rows.value.name)
-  deepStrictEqual([titles(), [...seat.read.value.rows.keys()].sort()], [["Order ink"], [ink, paper].sort()])
+  const rows = new Rows(board), seat = seatOf(board, derived(() => rows.entries(rows.items(), board.asked.value, null))), event = new Event("click"), titles = () => seat.rows.value.rows.map(row => [seat.rows.value.id(row), seat.rows.value.name(row)])
+  deepStrictEqual([titles(), [...seat.read.value.rows.keys()].sort()], [[[ink, "Order ink"]], [ink, paper].sort()])
   const waits = act(updateTask, { tasks: [ink], set: { prerequisites: { add: [paper] } } }, [])
   strictEqual(await world.finish(seat.does({ key: ink, title: "Order ink" }, waits, { zh: "等纸", en: "Waits for the paper" }, event)), true)
   await world.run()

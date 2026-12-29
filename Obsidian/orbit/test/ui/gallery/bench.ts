@@ -12,6 +12,9 @@ import { columns, moved, tasks, type Task } from "../parts/tree-table/examples.t
 import { taskActions } from "../parts/toolbar/examples.ts";
 import { stock } from "../stock.ts";
 import { broken } from "../broken.ts";
+import { inspect } from "../../kit/visual/inspect.ts";
+import { orbitFullTextOf, orbitInspectOptions } from "../../kit/visual/orbit.ts";
+import * as causes from "./causes.ts";
 import { faults } from "./faults.ts";
 import { openGallery } from "./gallery.ts";
 import { lent } from "./still.ts";
@@ -46,7 +49,7 @@ export function bench(around: Watched) {
     return element;
   };
   return {
-    ...around, host, ...component, ...dragging, ...hints, ...ui, ...layers, createElement, stock, broken, faults, openGallery, Rules, Sample, taskActions, taskDialog, Places, placesSample, ugly, uglyColumns, uglyEntries, taskColumns: columns, moved, tasks, box, grounds, lives,
+    ...around, host, ...component, ...dragging, ...hints, ...ui, ...layers, createElement, stock, broken, faults, inspect, orbitFullTextOf, orbitInspectOptions, openGallery, Rules, Sample, taskActions, taskDialog, Places, placesSample, ugly, uglyColumns, uglyEntries, causes, taskColumns: columns, moved, tasks, box, grounds, lives,
     /** Mounts a drawing into a new box and keeps its ground at hand under the same name. */
     stand(id: string, draw: (ground: component.Ground, life: ui.Life) => ui.Child, style = "", view: Document = document) {
       const Stand = ui.component({ id: `bench-${id}`, name: ["台", "Stand"], purpose: ["", ""], role: "group", props: {}, words: {}, keys: [], states: {} }, own => { grounds.set(id, own.ground); lives.set(id, own.life); return () => draw(own.ground, own.life); });

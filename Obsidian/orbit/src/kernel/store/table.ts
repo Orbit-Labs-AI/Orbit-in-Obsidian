@@ -6,7 +6,7 @@ import { created, Order, stampOf } from "./seen.ts";
 
 export { created };
 export interface Head { readonly stamp: Stamp; readonly value: unknown; readonly about?: AboutPaths; readonly length?: number; readonly unreadable?: true; readonly unverified?: true }
-interface Snapshot { origin: Origin; stamp: Stamp; values: Record<string, Head> }
+interface Snapshot { origin: Origin; stamp: Stamp; values: Record<string, Head>; replaced?: true; joined?: Record<string, Stamp[]> }
 export interface Row {
   snapshots?: Snapshot[];
   id: string; made?: Stamp; last: Stamp; tips: Stamp[]; heads: Map<string, Head[]>;
@@ -26,7 +26,8 @@ export const freeze = <T>(value: T): T => {
 };
 const equal = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every(id => b.has(id));
 const members = (type?: Type<any>) => type?.merges && type.merges !== "words";
-const long = (head?: Head) => ({ long: true, length: head?.length ?? 0 });
+const EMPTY_DIGEST = digest("");
+const long = (head?: Head, device = false) => ({ long: true, length: head?.length ?? 0, digest: typeof head?.value === "string" ? (device ? digest(head.value) : head.value) : EMPTY_DIGEST });
 
 export class Table {
   readonly of: AnyCollection;
@@ -45,20 +46,36 @@ export class Table {
     this.of = of;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
   #later = (a: Stamp, b: Stamp) => this.#order.compare(a, b) > 0 ? a : b;
   name = (id: string) => this.#order.name(id);
   key(row: Rec<any>): string { return row[Object.keys(this.of.key)[0]!] as string; }
-  source(id: string, snapshot?: Snapshot): Table {
-    const table = new Table(this.of, this.#order);
-    if (snapshot) {
-      const { stamp, values } = snapshot, entries = Object.entries(values);
-      table.rows.set(id, { id, made: stamp, last: stamp, tips: [stamp], heads: new Map(entries.map(([p, h]) => [p, [h]])),
-        first: new Map(entries.map(([p, h]) => [p, h.stamp])) });
+  history(id: string, from: string) {
+    return this.rows.get(id)?.snapshots?.filter(s => s.origin.from === from)
+      .sort((a, b) => this.#order.compare(this.#order.stamp(a.stamp), this.#order.stamp(b.stamp))) ?? [];
+  }
+  locallySet(id: string, field: string): boolean {
+    for (const path of this.rows.get(id)?.heads.keys() ?? []) {
+      if (under(path, field) && this.heads(id, path).some(head => !head.stamp.old)) return true;
     }
+    return false;
+  }
+  source(id: string, bases: readonly Snapshot[]): Table {
+    const table = new Table(this.of, this.#order), last = bases.at(-1)?.stamp;
+    if (!last) return table;
+    const heads = new Map<string, Head[]>(), first = new Map<string, Stamp>();
+    for (const base of bases) for (const [path, head] of Object.entries(base.values)) {
+      const list = heads.get(path) ?? [];
+      for (const stamp of base.joined?.[path] ?? [head.stamp]) {
+        if (!list.some(h => h.stamp.act === stamp.act)) list.push({ ...head, stamp });
+      }
+      first.set(path, head.stamp);
+      heads.set(path, list);
+    }
+    table.rows.set(id, { id, made: last, last, tips: bases.map(s => s.stamp), heads, first });
     return table;
   }
   #shown(row: Row, stamp: Stamp, made = false): Stamp {
@@ -68,8 +85,9 @@ export class Table {
       const { by, ...unknown } = stamp;
       return unknown;
     }
-    const { from, place } = origin, { by, at } = (made ? origin.made : origin) ?? {};
-    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
+    const bound = made ? row.snapshots?.findLast(s => s.origin.bound)?.origin.bound : origin.bound;
+    const { from, place, edition } = origin, { by, at } = (made ? origin.made : origin) ?? {};
+    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(bound && { bound }), ...(edition && { edition }), ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
       ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) };
   }
   #track(stamp: Stamp): void {
@@ -107,8 +125,19 @@ export class Table {
     if (made || twin || !row.made) this.#ordered = undefined;
     this.dirty.add(id);
     row.shown = row.deleted = undefined;
-    const source = old && !twin ? row.snapshots?.find(one => one.origin.from === old.from && change.seen.some(id => this.name(id) === this.name(one.stamp.act))) : undefined;
-    const state: Record<string, Head> | undefined = old && !twin ? Object.assign(Object.create(null), source?.values) : undefined;
+    let snapshot: Snapshot | undefined;
+    if (old && !twin) {
+      const bases = this.history(id, old.from).filter(one => change.seen.some(parent => this.name(parent) === this.name(one.stamp.act)));
+      const base = bases.at(-1);
+      snapshot = { origin: old, stamp: chosen, values: Object.assign(Object.create(null), base?.values) };
+      for (const prior of bases) prior.replaced = true;
+      if (base?.joined) snapshot.joined = Object.assign(Object.create(null), base.joined);
+      if (bases.length > 1) for (const [path, head] of Object.entries(snapshot.values)) {
+        if (Object.hasOwn(set, path) || !bases.every(one => same(one.values[path]?.value, head.value))) continue;
+        const peers = bases.flatMap(one => one.joined?.[path] ?? [one.values[path]!.stamp]);
+        if (peers.some(s => this.name(s.act) !== this.name(head.stamp.act))) (snapshot.joined ??= Object.create(null))[path] = peers;
+      }
+    }
     for (const [path, value] of Object.entries(set)) {
       const type = this.#fields.get(first(path));
       if (type?.merges === "each" && value !== null && path.includes("/")) {
@@ -120,13 +149,16 @@ export class Table {
       const heads = (row.heads.get(path) ?? []).filter(h => !removed.includes(this.name(h.stamp.act)) && this.name(h.stamp.act) !== this.name(stamp.act));
       const about = change.for && Object.hasOwn(change.for, path) ? change.for[path] : undefined;
       const keep = type?.apart && typeof value === "string", valid = this.accepts(path, value);
-      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && !change.seen.length && { unverified: true }), ...(!valid && { unreadable: true }) });
+      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && path !== GONE && !this.of.oldStates?.includes(first(path)) && { unverified: true }), ...(!valid && { unreadable: true }) });
       row.heads.set(path, heads);
-      if (state) state[path] = heads.at(-1)!;
+      if (snapshot) {
+        snapshot.values[path] = heads.at(-1)!;
+        if (snapshot.joined) delete snapshot.joined[path];
+      }
     }
-    if (old && state) (row.snapshots ??= []).push({ origin: old, stamp: chosen, values: state });
+    if (snapshot) (row.snapshots ??= []).push(snapshot);
     if (this.#order.skipped.size) for (const parent of parents(change)) if (!this.#order.seen.has(parent)) (row.holes ??= new Set()).add(parent);
-    if (!twin && (made || Object.keys(set).some(path => path !== GONE))) {
+    if (!twin && (made || old && !set[GONE] || Object.keys(set).some(path => path !== GONE))) {
       const seen = change.seen.map(this.name);
       row.tips = row.tips.filter(s => !seen.includes(this.name(s.act)) && this.name(s.act) !== this.name(stamp.act));
       row.tips.push(chosen);
@@ -174,6 +206,12 @@ export class Table {
   }
   compare(path: string, a: Head, b: Head): number {
     const field = first(path), far = this.of.furthest?.[field], member = field !== path && this.#fields.get(field)?.merges !== "persons";
+    if (a.stamp.old || b.stamp.old) {
+      if (!a.stamp.old || !b.stamp.old) return a.stamp.old ? 1 : -1;
+      const order = this.of.oldRights?.[field];
+      if (Array.isArray(order)) return order.indexOf(b.value) - order.indexOf(a.value) || this.#order.compare(a.stamp, b.stamp);
+      if (order === "remove" && member) return Number(b.value === null) - Number(a.value === null);
+    }
     return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
       || (member ? Number(a.value === null) - Number(b.value === null) : 0)
       || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent) || this.#order.compare(b.stamp, a.stamp);
@@ -181,12 +219,14 @@ export class Table {
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
-    const all = list.map(h => this.#order.stamp(h.stamp) === h.stamp ? h : { ...h, stamp: this.#order.stamp(h.stamp) });
-    all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
-    for (const [i, head] of all.entries()) {
-      const stamp = this.#shown(row!, head.stamp);
-      if (stamp !== head.stamp) all[i] = { ...head, stamp };
+    let all = list.map(head => ({ ...head, stamp: this.#shown(row!, this.#order.stamp(head.stamp)) }));
+    if (all.length > 1 && all.some(h => !h.stamp.old)) for (const snapshot of row!.snapshots ?? []) {
+      const peers = snapshot.joined?.[path];
+      if (!peers || snapshot.replaced) continue;
+      const known = peers.map(s => this.name(s.act));
+      if (known.some(name => !all.some(h => this.name(h.stamp.act) === name))) all = all.filter(h => !known.includes(this.name(h.stamp.act)));
     }
+    all.sort((a, b) => Number(!!this.#since(id, a).length) - Number(!!this.#since(id, b).length) || this.compare(path, a, b));
     return all;
   }
   revision(id: string): Revision {
@@ -238,10 +278,14 @@ export class Table {
         open.push({ is: "in-question", field: path, value: h.value as Json, wrote: h.stamp, since: this.#since(id, h) });
       if (!type || !top) continue;
       if (type.merges !== "persons" && !type.plain && !this.of.quiet?.includes(field)) for (const h of good.slice(1)) {
-        if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h) : h.value) as Json, wrote: h.stamp });
+        if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h, this.of.place === "device") : h.value) as Json, wrote: h.stamp });
       }
       if (top.value === null) continue;
-      if (path === field) found[field] = type.apart ? long(top) : top.value;
+      if (top.stamp.old && this.of.oldRights?.[field] === "remove" && row.snapshots?.some(s => !s.replaced && !s.values[path]?.value)) {
+        open.push({ is: "other-value", field: path, value: top.value as Json, wrote: top.stamp });
+        continue;
+      }
+      if (path === field) found[field] = type.apart ? long(top, this.of.place === "device") : top.value;
       else {
         if (!lists.has(field)) lists.set(field, []);
         const key = path.slice(field.length + 1);

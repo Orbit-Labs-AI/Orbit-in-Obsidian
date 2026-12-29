@@ -1,7 +1,9 @@
 import { boardLimits, listBoard, type BoardAnswer, type BoardView, type Head, type Name } from "../../contracts/board.ts"
+import type { IdentityReads } from "../../contracts/identity.ts"
 import { projects as projectRecords } from "../../contracts/project.ts"
 import { tasks as taskRecords, type DeletedPlace, type TieSources } from "../../contracts/task.ts"
 import { Refusal, type Json, type Look } from "../../kernel/index.ts"
+import { nameAuthor } from "../../shared/author.ts"
 import { localDay } from "../../shared/day.ts"
 import { askedOf } from "./looks.ts"
 import { boardRows } from "./rows/rows.ts"
@@ -11,14 +13,26 @@ import { ofTasks, startOf, type ViewContext } from "./views.ts"
 const itemOf = ({ key, title, status, due, project, parent, who, overdue, ready, waits, acceptor, today, row }: Item) =>
   ({ key, title, status, priority: row.priority, due, project, parent, assignees: who, tags: row.tags, archived: row.archived, revision: row.$.revision, overdue, ready, waits, ...acceptor !== null && { acceptor }, ...today !== null && { today } }) as unknown as Json
 
-export function listBoardRows(eye: Look, context: ViewContext & { readonly say: (name: Name) => string; readonly now: number; readonly ties: TieSources; readonly places: readonly DeletedPlace[] }, { of, start, view, limit = boardLimits.page, after }: {
+export function listBoardRows(eye: Look, context: ViewContext & { readonly say: (name: Name) => string; readonly now: number; readonly ties: TieSources; readonly places: readonly DeletedPlace[]; readonly identity?: IdentityReads | undefined }, { of, start, view, limit = boardLimits.page, after }: {
   readonly of?: string | undefined; readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly limit?: number | undefined; readonly after?: string | undefined
 }): BoardAnswer {
   ofTasks(of)
   const begun = startOf(eye, context, { start, view }), today = localDay(context.now), me = eye.by.person, { workspace, device, say } = context
   if (!begun) throw new Refusal("no-view", listBoard.refuses!["no-view"]!)
-  const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me, device, workspace, today, ties: context.ties, deleted: new Map(context.places.map(one => [one.key, one])) }), nameOf = (key: string) => eye.nameOf(key as never) || key
-  const known = knownIn(items, me, workspace), shared = sharedNames(known), source = sourceOf({ say, person: one => one.to === "person" ? nameOf(one.person) : shared.has(one.agent) ? `${nameOf(one.agent)} (${nameOf(one.person)})` : nameOf(one.agent), projects: [...eye.all(projectRecords)], known }, { me, today, workspace })
+  const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me, device, workspace, today, ties: context.ties, deleted: new Map(context.places.map(one => [one.key, one])) })
+  const sayWords = ([zh, en]: readonly [string, string]) => say({ zh, en })
+  const personName = (id: string) => sayWords(nameAuthor({ person: id }, { me, workspace, device, identity: context.identity, nameOf: key => eye.nameOf(key as never) }).name)
+  const known = knownIn(items, me, workspace), shared = sharedNames(known), source = sourceOf({
+    say,
+    person: one => {
+      if (one.to === "person") return personName(one.person)
+      const name = sayWords(nameAuthor({ person: one.person, agent: one.agent }, { me, workspace, device, identity: context.identity, nameOf: key => eye.nameOf(key as never) }).name)
+      return shared.has(one.agent) ? `${name} (${personName(one.person)})` : name
+    },
+    personOf: personName,
+    projects: [...eye.all(projectRecords)],
+    known,
+  }, { me, today, workspace })
   const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view))
   const picked: BoardAnswer["rows"][number][] = []
   let head: Head | null = null, seen = after === undefined, left = limit, more: string | null = null

@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   applyTeamLayout,
   deleteTeamLayout,
+  deviceState,
   dismissTeamLayout,
   layoutHost,
   layoutModule,
@@ -15,6 +16,7 @@ import {
   restorePreviousSidebars,
   saveTabHandoff,
   setStartupViews,
+  tabHandoff,
   type LayoutHost,
   type SidebarSnapshot,
   type StartupEntry,
@@ -42,6 +44,7 @@ function fakeScreens(getOrbit: () => Orbit): Screens {
     notes: {} as never,
     open: async () => {},
     lines: () => [],
+    again() {},
   };
 }
 
@@ -178,6 +181,7 @@ function createFakeWorkspaceHost(options: {
     setOpenPaths: (p: string[], a: string | null) => { openPaths = p; activePath = a; },
     triggerLayoutChange: () => watchHandlers?.onLayoutChange(),
     triggerIdleBlur: () => watchHandlers?.onIdleBlur(),
+    triggerActiveLeaf: (type: string, inRight: boolean) => watchHandlers?.onActiveLeafChange(type, inRight),
   };
 }
 
@@ -418,6 +422,24 @@ describe("in a team, what one person has open or opens stays on the device", { t
     assert.deepEqual(offers.map(one => [one.id, one.startupCount]), [[published.id, 1]]);
     await world.finish(orbit.close());
     assert.deepEqual(naming(dev, ["Secret pay"]), []);
+  });
+});
+
+describe("after the start is over", { tags: ["layout.account-tabs", "layout.sidebar-defaults"] }, () => {
+  it("still remembers what the person opens, and hands the open tabs on after a pause", async () => {
+    const world = new World(28), fake = createFakeWorkspaceHost();
+    const { orbit } = await bootDevice(world, fake, { workspace: { kind: "solo", name: "Mine" } });
+    const own = () => { const life = new AbortController(), [row] = [...orbit.stay(orbit.me, life.signal).all(deviceState)]; life.abort(); return row; };
+    fake.setOpenPaths(["Notes/c.md"], "Notes/c.md");
+    fake.triggerLayoutChange();
+    fake.triggerActiveLeaf("outline", true);
+    fake.triggerIdleBlur();
+    await world.finish(orbit.still());
+    assert.deepEqual([own()?.openTabs, own()?.keptCoreTabs], [["Notes/c.md"], ["outline"]]);
+    const life = new AbortController();
+    assert.deepEqual([...orbit.stay(orbit.me, life.signal).all(tabHandoff)].map(one => one.paths), [["Notes/c.md"]]);
+    life.abort();
+    await world.finish(orbit.close());
   });
 });
 

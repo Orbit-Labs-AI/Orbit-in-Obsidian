@@ -19,18 +19,20 @@ export function assertWords(words: Words, where: string): Words {
 
 export const inLanguage = (words: Words, language: Language): string => words[language === "zh" ? 0 : 1];
 
+/** The words of the kernel as those of the interface. */
+export const pair = ({ zh, en }: { readonly zh: string; readonly en: string }): Words => [zh, en];
 /** Data that reads the same in every language: a title, a name, a path. */
 export const asWritten = (text: string): Words => [text, text];
 
 /** A number with its noun: `counted(3, "项任务", "task", "tasks")` reads 3 项任务 and 3 tasks. */
 export const counted = (count: number, zh: string, one: string, many: string): Words => [`${count} ${zh}`, `${count} ${count === 1 ? one : many}`];
 
-/** Puts values into the {places} of a sentence, in both languages at once. */
-export function fill(words: Words, values: Readonly<Record<string, string | number | Words>>): Words {
+/** Puts values into the {places} of a sentence, in both languages at once. A value that reads differently in each, such as several names, brings both. */
+export function fill(words: Words, values: Readonly<Record<string, string | number | Words | { readonly zh: string; readonly en: string }>>): Words {
   const put = (text: string, at: 0 | 1) => text.replace(/\{(\w+)\}/g, (place, name: string) => {
     const value = values[name];
     if (value === undefined) throw new Error(`No value for ${place} in "${text}"`);
-    return typeof value === "object" ? value[at] : String(value);
+    return typeof value !== "object" ? String(value) : "zh" in value ? value[at ? "en" : "zh"] : value[at];
   });
   return [put(words[0], 0), put(words[1], 1)];
 }

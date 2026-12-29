@@ -5,12 +5,15 @@ import https from "node:https";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
 import net from "node:net";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { buffer } from "node:stream/consumers";
 import { test, type TestContext } from "node:test";
 import { gzipSync, deflateSync, brotliCompressSync } from "node:zlib";
 import { World } from "../../kit/world/world.ts";
 import { createNetController } from "../../../src/platform/services/net.ts";
 import { createWeb, type DesktopWeb, type Hop } from "../../../src/platform/net/channel.ts";
-import { chooseProxy, socketTransport } from "../../../src/platform/desktop/web.ts";
+import { chooseProxy, decodeBody, socketTransport } from "../../../src/platform/desktop/web.ts";
 import { verifyAddress } from "../../../src/platform/desktop/web-dns.ts";
 
 const url = "https://public.example/path?key=1";
@@ -111,6 +114,25 @@ test("isolated socket preserves Host but not cookies, decodes gzip, deflate and 
   for (const code of ["failed", "too-large", "failed"]) await assert.rejects(source.fetch(request, life.signal), { code });
 });
 
+test("a truncated body that fails before the first read rejects only its request", { tags: ["host.safe-fetch"] }, async t => {
+  const errors: Error[] = [];
+  const escaped = (error: Error) => { errors.push(error); };
+  process.on("uncaughtExceptionMonitor", escaped);
+  t.after(() => { process.off("uncaughtExceptionMonitor", escaped); });
+  for (const [encoding, bytes] of [["gzip", gzipSync("short")], ["deflate", deflateSync("short")]] as const) {
+    const response = new http.IncomingMessage(new net.Socket());
+    response.headers["content-encoding"] = encoding;
+    const body = decodeBody(response);
+    const closed = new Promise<void>(resolve => body.once("close", resolve));
+    response.push(bytes.subarray(0, -2));
+    response.complete = true;
+    response.push(null);
+    await closed;
+    await assert.rejects(buffer(body), { code: "Z_BUF_ERROR" });
+  }
+  assert.deepEqual(errors, []);
+});
+
 test("pinned DNS-over-HTTPS checks both address families and rejects incomplete answers", { tags: ["host.safe-fetch"] }, async () => {
   const families: number[] = [];
   const resolver = async (hop: Hop) => {
@@ -167,16 +189,18 @@ test("public-looking neighbours of this device never get a socket, including thr
 });
 
 test("a TLS server with the wrong certificate gets no HTTP request", { tags: ["host.safe-fetch"], timeout: 5000 }, async t => {
-  let pair: Buffer;
+  const folder = mkdtempSync(join(os.tmpdir(), "orbit-tls-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const key = join(folder, "key.pem"), cert = join(folder, "cert.pem");
   try {
-    pair = execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-      "-nodes", "-days", "1", "-subj", "/CN=wrong.example", "-keyout", "-", "-out", "-"], { stdio: ["ignore", "pipe", "pipe"] });
+    execFileSync("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+      "-nodes", "-days", "1", "-subj", "/CN=wrong.example", "-keyout", key, "-out", cert], { stdio: ["ignore", "pipe", "pipe"] });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return t.skip("OpenSSL unavailable");
     throw error;
   }
   let requests = 0, handshakes = 0;
-  const server = https.createServer({ cert: pair, key: pair }, (_req, res) => { requests++; res.end(); });
+  const server = https.createServer({ cert: readFileSync(cert), key: readFileSync(key) }, (_req, res) => { requests++; res.end(); });
   server.on("tlsClientError", () => handshakes++);
   const port = await listen(t, server);
   const send = socketTransport({ dial: () => net.connect(port, "127.0.0.1") });

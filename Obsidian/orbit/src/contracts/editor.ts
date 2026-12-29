@@ -1,6 +1,9 @@
 import {
   collection,
+  command,
   contract,
+  day,
+  flag,
   list,
   long,
   maybe,
@@ -315,6 +318,12 @@ export interface TriggerData {
   readonly order?: number;
 }
 
+export interface StripNow {
+  readonly text: string;
+  readonly picks: readonly PickedItem[];
+  readonly lapsed: readonly PickedItem[];
+}
+
 export interface TriggerCode<T = unknown> {
   readonly notAfter?: RegExp;
   readonly now?: Name;
@@ -324,10 +333,11 @@ export interface TriggerCode<T = unknown> {
   text(item: T, asking: TriggerAsking<T>): string | undefined;
   value?(item: T): string | undefined;
   chosen?(item: T, choice: TriggerChoice<T>): void;
+  going?(now: StripNow): string;
   onPicks?(update: PicksUpdate): void;
   waiting?(query: NotePickQuery): NotePickAction | null | undefined;
   act?(run: NotePickRun): void | Promise<void>;
-  strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void): void;
+  strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: TriggerAsked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: TriggerAsked, made: string | undefined): void | Promise<void>;
 }
@@ -417,6 +427,7 @@ export interface NotePanelHost {
   readonly note: string;
   readonly pane: NotePaneId;
   readonly mode: NoteViewMode;
+  readonly text?: () => string;
   set(panels: readonly NotePanelSpec[]): void;
 }
 
@@ -481,8 +492,8 @@ export interface EditorMountedHost {
   syncTriggers(): void;
   syncNoteMarks?(): void;
   syncNotePanels?(): void;
+  focusPanel?(): boolean;
   flush(): Promise<void>;
-  tidy(now?: number): Promise<void>;
   isOpen(key: DraftKey): boolean;
   status(): EditorHostStatus;
   dispose(): void;
@@ -559,6 +570,10 @@ export const drafts = collection({
     sending: maybe(text(120, { zh: "发送中的幂等键", en: "Idempotency key of an in-flight send" })),
     question: maybe(questionSchema),
     at: maybe(moment({ zh: "最后编辑时间", en: "Last edit time" })),
+    idle: maybe(shape({
+      days: whole(1, 100_000, { zh: "关闭后使用 Orbit 的天数", en: "Days of use since it was last changed" }),
+      on: day({ zh: "最近计入的一天", en: "The last day counted" }),
+    })),
   },
 });
 
@@ -671,7 +686,7 @@ export const setDraft = operation({
   writes: [
     writes(drafts, {
       create: true,
-      fields: ["module", "parts", "preview", "text", "picks", "lapsed", "base", "sending", "question", "at"],
+      fields: ["module", "parts", "preview", "text", "picks", "lapsed", "base", "sending", "question", "at", "idle"],
     }),
   ],
   refuses: {
@@ -688,6 +703,25 @@ export const setDraft = operation({
       text: "Looks good to me.",
     },
   },
+});
+
+export const ageDrafts = operation({
+  id: "editor.age-drafts",
+  feature: "editor.composer",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理长期未修改的草稿", en: "Clear out old drafts" },
+  what: { zh: "每个使用日为已关闭的草稿计一天，并删除 90 天未修改的草稿。", en: "Count each day of use for closed drafts and delete those unchanged for 90 days." },
+  input: shape({}),
+  output: shape({
+    removed: list(shape({
+      draft: text(240, { zh: "草稿键", en: "Draft key" }),
+      module: text(60, { zh: "所属模块", en: "Owning module" }),
+    }), DRAFTS_KEPT),
+  }),
+  writes: [writes(drafts, { fields: ["idle"], delete: true })],
+  example: { input: {} },
 });
 
 export const editorStatus = operation({
@@ -710,6 +744,26 @@ export const editorStatus = operation({
   },
 });
 
+export const focusPanel = operation({
+  id: "editor.focus-panel",
+  feature: "editor.submit-keys",
+  does: "reach",
+  agent: "never",
+  name: { zh: "聚焦笔记面板", en: "Focus note panel" },
+  what: {
+    zh: "将键盘焦点移到当前笔记段落下方打开的面板（如停止或撤销按钮），按 Escape 返回光标原处。",
+    en: "Move keyboard focus into the open panel below the current note paragraph (such as Stop or Undo); Escape returns to the cursor.",
+  },
+  input: shape({}),
+  output: shape({
+    focused: flag({ zh: "是否已聚焦到面板", en: "Whether a note panel received focus" }),
+  }),
+  says: (_input, language) => (language === "zh" ? "聚焦笔记面板" : "Focus note panel"),
+  example: {
+    input: {},
+  },
+});
+
 export const editorModule = contract({
   id: "editor",
   fixed: true,
@@ -718,13 +772,16 @@ export const editorModule = contract({
   what: { zh: "为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与本机草稿。", en: "Provides one rich text field and local drafts for notes, dialogs, comments, tasks and chats." },
   collections: [drafts],
   operations: {
+    ageDrafts,
     deleteDraft,
+    focusPanel,
     listDrafts,
     setDraft,
     editorStatus,
   },
   signals: [draftChanged],
   points: [noteMarks, notePanels, triggers],
+  gives: [command(focusPanel, { needs: "note" })],
   labels: {
     send: { zh: "发送", en: "Send" },
     cancel: { zh: "取消", en: "Cancel" },

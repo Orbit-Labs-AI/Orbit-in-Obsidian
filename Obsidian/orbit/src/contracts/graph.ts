@@ -2,7 +2,7 @@ import {
   collection, command, contract, day, dialog, event, files, flag, give, key, list, maybe, number, one, operation, orNull, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Name, Of, Rec } from "../kernel/index.ts";
-import { boardLayouts, openBoard } from "./board.ts";
+import { boardLayouts, boardModule, openBoard } from "./board.ts";
 import { detailModule } from "./detail.ts";
 import { projects } from "./project.ts";
 import { limits, taskModule, tasks, type TaskKey } from "./task.ts";
@@ -111,7 +111,7 @@ export const listSteps = operation({
     chain: one(chains), goal: orNull(named), due: orNull(day()), days: orNull(number(0, 1e6), { zh: "工作日之和；只有每一步都有预计用时才给出，不是预测", en: "Sum of the working days, given only when every step has an estimate; no forecast" }),
     steps: list(shape({ step: whole(1, 1e6), task, title: text(limits.title), due: orNull(day()), estimate: orNull(number(0, 1_000)) }), limits.atOnce),
     held: orNull(shape({ task, title: text(limits.title), from: day() }), { zh: "这一项的开始日期比前面全部做完还晚，所以是它决定何时完成", en: "This one starts later than all before it is finished, so its start day decides the end" }),
-    lacks: list(one({ estimate: { zh: "有任务没有预计用时", en: "Some tasks have no estimate" }, unread: { zh: "有内容读不出来或不在这里", en: "Something can't be read or isn't here" }, loop: { zh: "有任务互相等待", en: "Some tasks wait for each other" } }), 3),
+    lacks: list(one({ estimate: { zh: "有任务没有预计用时", en: "Some tasks have no estimate" }, unread: { zh: "有内容读不出来或不在这里", en: "Something can't be read or isn't here" }, loop: { zh: "有任务互相等待", en: "Some tasks wait for each other" }, holidays: { zh: "跨进没有节假日表的年份，日期只按周一至周五估算、不作准", en: "Reaches into a year without a holiday table, so weekdays only and no day is certain" } }), 4),
   }),
   example: { input: {} },
 });
@@ -194,10 +194,11 @@ export const canvasWay = way("menu", createCanvas, { id: "graph.export", at: "bo
 
 export const graphModule = contract({
   id: "graph", name: { zh: "关联", en: "Relations" }, what: { zh: "知道谁属于谁、谁要等谁，并从头到尾画出来。", en: "Knows what belongs to what and what waits for what, and draws it from beginning to end." },
-  needs: [detailModule, taskModule], reads: [projects, tasks],
+  needs: [boardModule, detailModule, taskModule], reads: [projects, tasks],
   operations: { checkRelations, explainTask, listNext, listSteps },
+  gives: [mapLayout, openGraph],
   skill: {
-    zh: "问“接下来做什么”用 graph.list-next；问“为什么还不能做”或“它影响什么”用 graph.explain；问“还要多久、卡在哪里”用 graph.list-steps，没有给出 days 时只说步数。建立或去掉前置、相关用 task.update，换父任务用 task.move；会形成循环时它们会拒绝并说明路径。graph.check 只报告矛盾，去掉哪条关系由人决定。",
-    en: "For “what next” use graph.list-next, for “why not yet” or “what does it hold up” graph.explain, for “how far is it and where is it stuck” graph.list-steps; without days speak of steps only. Prerequisites and related tasks are written with task.update, another parent with task.move; both refuse a loop and name the way. graph.check only reports; which relation goes is for the person to decide.",
+    zh: "问“接下来做什么”用 graph.list-next（验收只能由人来做）；问“为什么还不能做”或“它影响什么”用 graph.explain；问“还要多久、卡在哪里”用 graph.list-steps，没有给出 days 时只说步数，lacks 含 holidays 时不把任何日期说成确定。建立或去掉前置、相关用 task.update，换父任务用 task.move；会形成循环时它们会拒绝并说明路径。graph.check 只报告矛盾，去掉哪条关系由人决定。",
+    en: "For “what next” use graph.list-next (only a person accepts), for “why not yet” or “what does it hold up” graph.explain, for “how far is it and where is it stuck” graph.list-steps; without days speak of steps only, and when lacks includes holidays call no calendar day certain. Prerequisites and related tasks are written with task.update, another parent with task.move; both refuse a loop and name the way. graph.check only reports; which relation goes is for the person to decide.",
   },
 });

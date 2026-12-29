@@ -568,4 +568,73 @@ export const toasts: readonly Proof[] = [
     await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
     assert.deepEqual(check, []);
   } },
+  { name: "messages from a view with a foot line and from elsewhere in the same window share one stack without covering each other or foot-line buttons", async run({ screen }) {
+    await screen.run(stand);
+    await screen.run(() => {
+      const own = window as unknown as Did & { trash: number };
+      own.trash = 0;
+      orbit.stand("board", () => orbit.createElement(orbit.FootLine, {}, [
+        orbit.sentence(["2 项任务。", "2 tasks."], {}),
+        orbit.createElement("span", { style: { flex: "1 1 auto" } }),
+        orbit.createElement(orbit.Button, { label: ["1 项已删除", "1 deleted"], onPress: () => { own.trash += 1; } }),
+      ]), "position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end");
+    });
+    await screen.rest(60);
+    await screen.run(() => {
+      const own = window as unknown as Did;
+      orbit.toast(orbit.grounds.get("view")!, { text: ["尚未创建；已保留草稿。", "Not created yet; draft kept."], action: { label: ["接着写", "Go on with it"], onPress: () => { own.did.push("draft"); } } });
+    });
+    await screen.rest(80);
+    const trashHit = await screen.run(() => {
+      const btn = document.querySelector<HTMLElement>(".orbit-foot-line .orbit-button")!;
+      const { left, top, width, height } = btn.getBoundingClientRect();
+      return btn.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    });
+    assert.equal(trashHit, true, "corner toast must not cover foot-line Trash button");
+    await screen.click(await screen.at(".orbit-foot-line .orbit-button"));
+    assert.equal(await screen.run(() => (window as unknown as { trash: number }).trash), 1);
+
+    await screen.run(() => {
+      const own = window as unknown as Did;
+      orbit.toast(orbit.grounds.get("board")!, { text: ["已改为进行中", "Moved to In progress"], action: { label: ["撤销", "Undo"], onPress: () => { own.did.push("board-undo"); } } });
+    });
+    await screen.rest(80);
+    const stacked = await screen.run(() => {
+      const cornerCards = [...document.querySelectorAll<HTMLElement>('.orbit-toast[data-place="corner"] .orbit-toast-card')];
+      const footCards = [...document.querySelectorAll<HTMLElement>('.orbit-toast[data-place="foot"] .orbit-toast-card')];
+      const hits = cornerCards.map(card => {
+        const btn = card.querySelector<HTMLElement>(".orbit-toast-actions > .orbit-button")!;
+        const { left, top, width, height } = btn.getBoundingClientRect();
+        return { text: btn.textContent, hit: btn.contains(document.elementFromPoint(left + width / 2, top + height / 2)) };
+      });
+      return { corner: cornerCards.length, foot: footCards.length, hits };
+    });
+    assert.deepEqual(stacked, { corner: 2, foot: 0, hits: [{ text: "接着写", hit: true }, { text: "撤销", hit: true }] });
+    await press(screen, 2);
+    await screen.rest(60);
+    assert.deepEqual(await did(screen), ["board-undo"]);
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+    await screen.rest(60);
+
+    await screen.run(() => {
+      const own = window as unknown as Did;
+      orbit.toast(orbit.grounds.get("board")!, { text: ["已归档一", "Archived one"], action: { label: ["撤销", "Undo"], onPress: () => { own.did.push("foot-first"); } } });
+    });
+    await screen.rest(60);
+    assert.equal(await screen.run(() => document.querySelectorAll('.orbit-toast[data-place="foot"] .orbit-toast-card').length), 1);
+    await screen.run(() => {
+      const own = window as unknown as Did;
+      orbit.toast(orbit.grounds.get("view")!, { text: ["尚未创建；已保留草稿。", "Not created yet; draft kept."], action: { label: ["接着写", "Go on with it"], onPress: () => { own.did.push("draft-2"); } } });
+    });
+    await screen.rest(80);
+    const reverse = await screen.run(() => ({
+      corner: document.querySelectorAll('.orbit-toast[data-place="corner"] .orbit-toast-card').length,
+      foot: document.querySelectorAll('.orbit-toast[data-place="foot"] .orbit-toast-card').length,
+    }));
+    assert.deepEqual(reverse, { corner: 2, foot: 0 });
+    await press(screen, 1);
+    await screen.rest(60);
+    assert.deepEqual(await did(screen), ["foot-first"]);
+    await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+  } },
 ];

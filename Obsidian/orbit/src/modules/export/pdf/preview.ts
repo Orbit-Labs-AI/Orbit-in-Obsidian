@@ -1,15 +1,11 @@
 import type { PdfJsDocument, PdfJsLib } from "../../../platform/export-adapter.ts";
+import type { Life } from "../../../ui/index.ts";
 import { clamp } from "./settings.ts";
 
 export const PREVIEW_CANVASES_MAX = 8;
 export const PREVIEW_CANVAS_MAX_PIXELS = 6_000_000;
 const PREVIEW_PIXELS_MAX = PREVIEW_CANVASES_MAX * PREVIEW_CANVAS_MAX_PIXELS;
-
-function dropCanvas(canvas: HTMLCanvasElement): void {
-  canvas.remove();
-  canvas.width = 0;
-  canvas.height = 0;
-}
+const NEAR = "600px 0px";
 
 export interface PdfPreviewInfo {
   readonly pages: number;
@@ -17,192 +13,120 @@ export interface PdfPreviewInfo {
   readonly heightMm: number;
 }
 
-export interface PdfPreviewOptions {
-  readonly loadPdfJs: () => Promise<PdfJsLib>;
-  readonly onPageClick?: (pageNumber: number, event: MouseEvent) => void;
-  readonly label?: (pageNumber: number) => string;
+interface Shown {
+  readonly slots: readonly HTMLElement[];
+  readonly pdf: PdfJsDocument;
+  readonly life: Life;
 }
 
-function makeDiv(doc: Document, cls: string, text?: string): HTMLDivElement {
-  const el = doc.createElement("div");
-  if (cls) el.className = cls;
-  if (text !== undefined) el.textContent = text;
-  return el;
+function dropCanvas(canvas: HTMLCanvasElement): void {
+  canvas.remove();
+  canvas.width = 0;
+  canvas.height = 0;
 }
 
+/** The pages of a PDF below each other in a place that scrolls. Only the pages near the view are drawn. */
 export class PdfPreview {
-  private readonly el: HTMLElement;
-  private readonly opts: PdfPreviewOptions;
-  private tok = 0;
-  private slots: HTMLDivElement[] = [];
-  private includeFn: ((page: number) => boolean) | null = null;
-  private obs: IntersectionObserver | null = null;
-  private dropAll: (() => void) | null = null;
-  private pdf: PdfJsDocument | null = null;
+  readonly #place: HTMLElement;
+  readonly #life: Life;
+  readonly #load: () => Promise<PdfJsLib>;
+  readonly #onPage: (page: number, toEnd: boolean) => void;
+  #turn = 0;
+  #shown: Shown | null = null;
+  #chosen: ((page: number) => boolean) | null = null;
 
-  constructor(el: HTMLElement, opts: PdfPreviewOptions) {
-    this.el = el;
-    this.opts = opts;
+  constructor(place: HTMLElement, life: Life, load: () => Promise<PdfJsLib>, onPage: (page: number, toEnd: boolean) => void) {
+    this.#place = place;
+    this.#life = life;
+    this.#load = load;
+    this.#onPage = onPage;
+    life.own(() => this.#clear());
   }
 
-  setSelection(fn: ((page: number) => boolean) | null): void {
-    this.includeFn = fn;
-    for (const slot of this.slots) {
-      const pageNum = Number(slot.dataset.page);
-      slot.classList.toggle("is-excluded", fn !== null && !fn(pageNum));
-    }
+  choose(chosen: ((page: number) => boolean) | null): void {
+    this.#chosen = chosen;
+    this.#shown?.slots.forEach((slot, index) => slot.toggleAttribute("data-left-out", chosen !== null && !chosen(index + 1)));
   }
 
-  async show(data: Uint8Array): Promise<PdfPreviewInfo | null> {
-    const tok = ++this.tok;
-    const lib = await this.opts.loadPdfJs();
-    const pdf = await lib.getDocument({ data: data.slice() }).promise;
-    if (tok !== this.tok) {
-      void pdf.destroy();
-      return null;
-    }
-
-    const box = this.el;
-    const doc = box.ownerDocument;
-    const win = (doc?.defaultView ?? (typeof window !== "undefined" ? window : globalThis)) as Window & typeof globalThis;
-    const page1 = await pdf.getPage(1);
-    const base = page1.getViewport({ scale: 1 });
-    const natW = (base.width * 96) / 72;
-    const prev = box.querySelector<HTMLElement>(".pgs");
-    const scrollRatio = prev && prev.scrollHeight > 0 ? box.scrollTop / prev.scrollHeight : 0;
-
-    const wrap = makeDiv(doc, "pgs");
-    wrap.style.visibility = "hidden";
-    box.appendChild(wrap);
-
-    const slots: HTMLDivElement[] = [];
-    for (let i = 1; i <= pdf.numPages; i++) {
-      const slot = makeDiv(doc, "pg");
-      slot.style.maxWidth = Math.round(natW * 1.15) + "px";
+  /** Null when newer pages came meanwhile, or the place has gone. The pages before stay until the first new ones are drawn. */
+  async show(bytes: Uint8Array): Promise<PdfPreviewInfo | null> {
+    const turn = ++this.#turn, place = this.#place, view = place.ownerDocument;
+    const pdf = await (await this.#load()).getDocument({ data: bytes.slice() }).promise;
+    if (turn !== this.#turn) { void pdf.destroy(); return null; }
+    const first = await pdf.getPage(1), base = first.getViewport({ scale: 1 }), wide = (base.width * 96) / 72;
+    const life = this.#life.child(), drawn = new Map<number, HTMLCanvasElement>(), busy = new Set<number>(), near = new Set<number>();
+    const pages = view.createElement("div");
+    pages.className = "orbit orbit-export-pages";
+    pages.style.visibility = "hidden";
+    const slots = Array.from({ length: pdf.numPages }, (_, index) => {
+      const slot = view.createElement("div"), number = view.createElement("span");
+      slot.className = "orbit orbit-export-page";
+      number.className = "orbit orbit-export-number";
+      number.textContent = String(index + 1);
+      slot.dataset.page = number.textContent;
+      slot.style.maxWidth = Math.round(wide * 1.15) + "px";
       slot.style.aspectRatio = String(base.width / base.height);
-      slot.dataset.page = String(i);
-      slot.appendChild(makeDiv(doc, "pnum", String(i)));
-      if (this.opts.label) slot.setAttribute("aria-label", this.opts.label(i));
-      const pageNum = i;
-      slot.addEventListener("click", ev => this.opts.onPageClick?.(pageNum, ev));
-      wrap.appendChild(slot);
-      slots.push(slot);
-    }
+      slot.append(number);
+      life.on(slot, "click", event => this.#onPage(index + 1, event.shiftKey));
+      return slot;
+    });
+    pages.append(...slots);
+    place.append(pages);
 
-    const drawn = new Map<number, HTMLCanvasElement>();
-    const busy = new Set<number>();
-    const near = new Set<number>();
-    const release = (n: number) => {
-      const canvas = drawn.get(n);
-      if (canvas) {
-        drawn.delete(n);
-        dropCanvas(canvas);
-      }
+    const release = (page: number) => {
+      const canvas = drawn.get(page);
+      if (canvas && drawn.delete(page)) dropCanvas(canvas);
     };
-    const heldPixels = (): number => {
-      let sum = 0;
-      for (const canvas of drawn.values()) sum += canvas.width * canvas.height;
-      return sum;
-    };
-    const dropAll = () => {
-      for (const n of Array.from(drawn.keys())) release(n);
-    };
-
-    const draw = async (slot: HTMLDivElement): Promise<void> => {
-      const n = Number(slot.dataset.page);
-      if (drawn.has(n) || busy.has(n) || tok !== this.tok) return;
-      busy.add(n);
+    const held = () => [...drawn.values()].reduce((sum, { width, height }) => sum + width * height, 0);
+    const draw = async (page: number): Promise<void> => {
+      if (drawn.has(page) || busy.has(page) || life.ended) return;
+      busy.add(page);
+      const slot = slots[page - 1]!, canvas = view.createElement("canvas");
       try {
-        const page = n === 1 ? page1 : await pdf.getPage(n);
-        const scale = Math.min(
-          ((slot.clientWidth || Math.min(natW, 800)) / base.width) * (win?.devicePixelRatio || 1),
+        const sheet = page === 1 ? first : await pdf.getPage(page);
+        const viewport = sheet.getViewport({ scale: Math.min(
+          ((slot.clientWidth || Math.min(wide, 800)) / base.width) * (view.defaultView?.devicePixelRatio || 1),
           16_000 / base.height,
           Math.sqrt(PREVIEW_CANVAS_MAX_PIXELS / (base.width * base.height)),
-        );
-        const viewport = page.getViewport({ scale });
-        const canvas = doc.createElement("canvas");
+        ) });
+        canvas.className = "orbit";
         canvas.width = Math.max(1, Math.floor(viewport.width));
         canvas.height = Math.max(1, Math.floor(viewport.height));
-        await page.render({ canvasContext: canvas.getContext("2d"), viewport, canvas }).promise;
-        if (tok !== this.tok || !near.has(n)) {
-          dropCanvas(canvas);
-          return;
-        }
-        for (const existing of Array.from(slot.querySelectorAll("canvas"))) {
-          dropCanvas(existing);
-        }
-        slot.appendChild(canvas);
-        drawn.set(n, canvas);
-        while (heldPixels() > PREVIEW_PIXELS_MAX) {
-          const evict = Array.from(drawn.keys()).find(k => !near.has(k)) ?? drawn.keys().next().value;
-          if (evict === undefined) break;
-          release(evict);
-        }
-      } catch {
-        release(n);
+        await sheet.render({ canvasContext: canvas.getContext("2d"), viewport, canvas }).promise;
+        if (life.ended || !near.has(page)) { dropCanvas(canvas); return; }
+        slot.append(canvas);
+        drawn.set(page, canvas);
+        while (held() > PREVIEW_PIXELS_MAX) release([...drawn.keys()].find(one => !near.has(one)) ?? drawn.keys().next().value!);
+      } catch (error) {
+        dropCanvas(canvas);
+        if (!life.ended) throw error;
       } finally {
-        busy.delete(n);
+        busy.delete(page);
       }
     };
+    life.own(() => { for (const page of [...drawn.keys()]) release(page); pages.remove(); void pdf.destroy(); });
 
-    this.obs?.disconnect();
-    const startIdx = clamp(Math.floor(scrollRatio * pdf.numPages), 0, Math.max(0, pdf.numPages - 1));
-    const initial = slots.slice(startIdx, startIdx + 2);
-    for (const slot of initial) near.add(Number(slot.dataset.page));
-    await Promise.all(initial.map(draw));
-    if (tok !== this.tok) {
-      dropAll();
-      wrap.remove();
-      void pdf.destroy();
-      return null;
-    }
+    const before = this.#shown ? place.scrollTop / Math.max(1, place.scrollHeight) : 0;
+    const start = clamp(Math.floor(before * slots.length), 0, slots.length - 1);
+    const initial = [start + 1, start + 2].filter(page => page <= slots.length);
+    for (const page of initial) near.add(page);
+    try { await Promise.all(initial.map(draw)); } catch (error) { life.end(); throw error; }
+    if (turn !== this.#turn) { life.end(); return null; }
 
-    this.dropAll?.();
-    this.dropAll = dropAll;
-    prev?.remove();
-    wrap.style.visibility = "";
-    this.slots = slots;
-    this.setSelection(this.includeFn);
-    box.scrollTop = scrollRatio * wrap.scrollHeight;
-
-    const IO = win?.IntersectionObserver ?? globalThis.IntersectionObserver;
-    if (IO) {
-      this.obs = new IO(
-        entries => {
-          for (const entry of entries) {
-            const target = entry.target as HTMLDivElement;
-            const n = Number(target.dataset.page);
-            if (entry.isIntersecting) {
-              near.add(n);
-              void draw(target);
-            } else {
-              near.delete(n);
-              release(n);
-            }
-          }
-        },
-        { root: box, rootMargin: "600px 0px" },
-      );
-      for (const slot of slots) this.obs.observe(slot);
-    }
-
-    void this.pdf?.destroy();
-    this.pdf = pdf;
-    return {
-      pages: pdf.numPages,
-      widthMm: (base.width * 25.4) / 72,
-      heightMm: (base.height * 25.4) / 72,
-    };
+    this.#shown?.life.end();
+    this.#shown = { slots, pdf, life };
+    this.choose(this.#chosen);
+    pages.style.visibility = "";
+    place.scrollTop = before * place.scrollHeight;
+    slots.forEach((slot, index) => life.seen(slot, seen => {
+      if (seen) { near.add(index + 1); void draw(index + 1).catch(error => { console.error(error); }); } else { near.delete(index + 1); release(index + 1); }
+    }, { root: place, rootMargin: NEAR }));
+    return { pages: slots.length, widthMm: (base.width * 25.4) / 72, heightMm: (base.height * 25.4) / 72 };
   }
 
-  destroy(): void {
-    this.tok++;
-    this.obs?.disconnect();
-    this.obs = null;
-    this.dropAll?.();
-    this.dropAll = null;
-    void this.pdf?.destroy();
-    this.pdf = null;
-    this.slots = [];
+  #clear(): void {
+    this.#turn++;
+    this.#shown?.life.end();
+    this.#shown = null;
   }
 }

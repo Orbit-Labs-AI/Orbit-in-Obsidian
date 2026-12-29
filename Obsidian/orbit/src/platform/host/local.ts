@@ -59,6 +59,7 @@ export function local(db: IDBDatabase, image: string, failed: (error: unknown) =
       return run("readwrite", records => {
         for (const key of remove) records.delete(prefix + key);
         for (const [key, value] of put) records.put(value, prefix + key);
+        records.transaction.commit();
       });
     },
     keys(start) {

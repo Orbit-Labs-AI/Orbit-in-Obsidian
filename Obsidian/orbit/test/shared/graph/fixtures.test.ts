@@ -40,6 +40,7 @@ function load(name: "ugly" | "broken" | "solo"): { today: string; tasks: GraphTa
     ...(t.blockedBy !== undefined ? { prerequisites: t.blockedBy } : {}),
     ...(t.related !== undefined ? { related: t.related } : {}),
     ...(t.status === "backlog" ? { planned: false } : {}),
+    ...(t.status === "in-review" ? { accept: true } : {}),
     ...(t.owner !== undefined ? { assignees: [t.owner] } : {}),
     ...(t.start !== undefined ? { start: t.start } : {}),
     ...(t.due !== undefined ? { due: t.due } : {}),
@@ -81,7 +82,13 @@ test("ugly.json is order-independent, respects frames, and emits no day contradi
   assert.deepEqual(dayIssuesOnClosed, []);
   assert.equal(graph.task("U-003")?.ready, true);
   assert.equal(graph.next().some(x => x.id === "U-003"), false);
-  for (const item of graph.next()) assert.ok(graph.ready.includes(item.id));
+  assert.deepEqual(
+    graph.next().map(x => x.id).sort(),
+    ["U-005", "U-006", "U-056", "U-090", "U-111", "U-121", "U-123", "U-125", "U-131"],
+  );
+  assert.equal(graph.next().filter(x => x.reasons.some(r => r.code === "going")).length, 5);
+  assert.equal(graph.next().filter(x => x.reasons.some(r => r.code === "accept")).length, 2);
+  assert.equal(graph.ready.length, 3);
 });
 
 test("broken.json surfaces cycles, duplicates, unknown states, and refuses only ties landing on a cycle", () => {

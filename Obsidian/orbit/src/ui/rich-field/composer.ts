@@ -2,7 +2,7 @@ import type { Question, UnheardEntry } from "./drafts.ts";
 import type { OrbitField } from "./field.ts";
 import { setAccessibleLabel } from "./frame.ts";
 import { setIcon } from "./internals.ts";
-import { picksOf } from "./picks.ts";
+import { lapsedOf, picksOf } from "./picks.ts";
 import type { ActionButton } from "./ports.ts";
 import type { Asked, Composer, ComposerOptions, FieldHost, Picked, SettleResult, Trigger } from "./types.ts";
 import { FIELD_WORDS, say } from "./words.ts";
@@ -115,14 +115,26 @@ export class OrbitComposer extends Writer implements Composer {
   }
 
   #drawStrip(): void {
-    const picks = picksOf(this.field.view.state);
-    const all = pickNames(picks);
+    const { field } = this, { state } = field.view;
+    // This runs at every key, and joining the text costs more the longer it is: only a trigger that looks at it pays, once.
+    let whole: string | undefined;
+    const lines = [...this.shared.triggers].flatMap(trigger => {
+      if (!trigger.strip) return [];
+      const own = (picks: readonly Picked[]): readonly Picked[] => picks.filter(pick => pick.trigger === trigger.id);
+      const now = { get text() { return whole ??= field.text; }, picks: own(picksOf(state)), lapsed: own(lapsedOf(state)) };
+      const key = trigger.going ? trigger.going(now) : pickNames(now.picks);
+      return key ? [{ trigger, now, key }] : [];
+    });
+    const all = lines.map(({ trigger, key }) => `${trigger.id} ${key}`).join("\n");
     if (all === this.#drawn) return;
     this.#drawn = all;
     this.#strip.empty();
-    for (const [trigger, own] of this.#of(picks)) {
-      trigger.strip?.(own, this.#strip.createDiv(), (id, value) => this.revalue(this.field.view, id, value));
-    }
+    const change = (id: string, value: string): void => {
+      this.revalue(this.field.view, id, value);
+      this.life.after(0, () => { if (this.el.doc.activeElement === this.el.doc.body) this.field.view.focus(); });
+    };
+    for (const { trigger, now } of lines) trigger.strip!(now.picks, this.#strip.createDiv(), change, now);
+    if (lines.length && this.field.view.hasFocus) this.life.after(0, () => this.#send.scrollIntoView({ block: "nearest" }));
   }
 
   #of(picks: readonly Picked[]): [Trigger, readonly Picked[]][] {

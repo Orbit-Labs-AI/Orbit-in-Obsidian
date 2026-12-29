@@ -4,10 +4,10 @@ import { chainFor, planFor, type Chain, type GraphOptions, type Plan } from "./p
 
 export type { Cycle, Edge, GraphTask, Refusal, RelationKind, RelationStep, Relations } from "./relations.ts";
 export type { Issue, Steps, TaskRead, Wait, WaitingUntil } from "./network.ts";
-export type { Chain, GraphOptions, Plan, PlanMissing, Timing, WorkingDay } from "./plan.ts";
+export type { Chain, GraphOptions, MissingYears, Plan, PlanMissing, Timing, WorkingDay } from "./plan.ts";
 
 export type Reason =
-  | { readonly code: "late" | "dueSoon" | "deciding" | "ready" }
+  | { readonly code: "late" | "dueSoon" | "deciding" | "going" | "accept" | "ready" }
   | { readonly code: "unlocks"; readonly count: number };
 export type NextTask = { readonly id: string; readonly reasons: readonly Reason[] };
 export type GraphRead = {
@@ -30,24 +30,32 @@ const emptyNext: readonly NextTask[] = Object.freeze([]);
 
 function suggestions(network: Network, plan: Plan, { today, soonThrough, calendar }: GraphOptions): readonly NextTask[] {
   const { index, tasks } = network.relations;
-  const actionable = network.ready.filter(id => network.action[index.get(id)!]);
+  const actionable = network.beginnings.filter(id => {
+    const i = index.get(id)!, task = at(tasks, i);
+    if (task.conflicted) return false;
+    if (task.state === "running") return true;
+    const start = network.starts[i];
+    return task.state === "open" && task.planned !== false && (!start || start <= today);
+  });
   if (!actionable.length) return emptyNext;
   const deciding = new Set(plan.deciding);
   const soon = soonThrough ?? (calendar ? calendar(today, 2) : today);
   const ranked = actionable.map(id => {
-    const i = index.get(id)!, { due } = at(tasks, i);
+    const i = index.get(id)!, task = at(tasks, i), { due } = task;
     const reasons: Reason[] = [];
     const urgency = due ? (due < today ? 2 : due <= soon ? 1 : 0) : 0;
     if (urgency) reasons.push(Object.freeze({ code: urgency === 2 ? "late" : "dueSoon" }));
     const onChain = deciding.has(id), count = network.unlocks[i]?.length ?? 0;
     if (onChain) reasons.push(Object.freeze({ code: "deciding" }));
     if (count) reasons.push(Object.freeze({ code: "unlocks", count }));
-    if (!reasons.length) reasons.push(Object.freeze({ code: "ready" }));
-    return { id, reasons: Object.freeze(reasons), i, urgency, onChain, count, due: due ?? "" };
+    const progress = task.state === "running" ? (task.accept ? 1 : 2) : 0;
+    if (task.state === "running") reasons.push(Object.freeze({ code: task.accept ? "accept" : "going" }));
+    else if (!reasons.length) reasons.push(Object.freeze({ code: "ready" }));
+    return { id, reasons: Object.freeze(reasons), i, urgency, onChain, count, progress, due: due ?? "" };
   });
   ranked.sort((a, b) => b.urgency - a.urgency
     || (a.urgency && a.due !== b.due ? (a.due < b.due ? -1 : 1) : 0)
-    || Number(b.onChain) - Number(a.onChain) || b.count - a.count || a.i - b.i);
+    || Number(b.onChain) - Number(a.onChain) || b.count - a.count || b.progress - a.progress || a.i - b.i);
   return Object.freeze(ranked.map(({ id, reasons }) => Object.freeze({ id, reasons })));
 }
 

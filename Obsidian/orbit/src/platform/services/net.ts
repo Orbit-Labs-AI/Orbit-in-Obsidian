@@ -1,5 +1,5 @@
 import { Refusal } from "../../kernel/index.ts";
-import type { Net, NetAnswer, NetRequest } from "../../contracts/services.ts";
+import type { Net, NetAnswer, NetOpening, NetRequest } from "../../contracts/services.ts";
 
 const DEFAULT_MAX_CONCURRENT = 6;
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
@@ -148,7 +148,7 @@ export function createNetController(options: {
     if (next) next();
   };
 
-  const start = async (request: NetRequest, stop: AbortSignal, follow: boolean): Promise<NetAnswer & { readonly bare: boolean }> => {
+  const start = async ({ body: given, ...request }: NetOpening, stop: AbortSignal, follow: boolean): Promise<NetAnswer & { readonly bare: boolean }> => {
     const off = AbortSignal.any([options.signal, switchStop.signal]);
     const limit = new AbortController();
     const scope = AbortSignal.any([off, stop, limit.signal]);
@@ -182,14 +182,15 @@ export function createNetController(options: {
       await acquire(scope);
       entered = true;
       scope.throwIfAborted();
+      const body = typeof given === "function" ? given() : given;
       scope.addEventListener("abort", end, { once: true });
       stats.starts++;
-      if (typeof request.body === "string") stats.bytesOut += new TextEncoder().encode(request.body).byteLength;
-      else if (request.body instanceof Uint8Array) stats.bytesOut += request.body.byteLength;
+      if (typeof body === "string") stats.bytesOut += new TextEncoder().encode(body).byteLength;
+      else if (body instanceof Uint8Array) stats.bytesOut += body.byteLength;
       whole = setTimeout(() => limit.abort(endlessRefusal()), WHOLE_MS);
       listen();
       begun = true;
-      const { status, headers, out } = await options.transport({ ...request, most }, scope, follow);
+      const { status, headers, out } = await options.transport({ ...request, ...(body !== undefined && { body }), most }, scope, follow);
       scope.throwIfAborted();
       const declared = Number(headers["content-length"] || NaN);
       const bare = BARE_CODES.has(status) || request.method?.toUpperCase() === "HEAD" || declared === 0;
@@ -316,7 +317,6 @@ export async function createObsidianNet(options: {
   }
   return createNetController({
     transport,
-    streams: options.desktop,
     signal: options.signal,
     ...(options.isOnline ? { isOnline: options.isOnline } : {}),
     ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),

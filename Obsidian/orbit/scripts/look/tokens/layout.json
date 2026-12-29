@@ -1,0 +1,49 @@
+{
+  "$description": "Orbit Labs sizes and shapes as design tokens ($type, $value, $description). icon: the geometry of the finalized app icon, Dock icon and menu-bar images. web: the homepage layout as Orbit Labs Page 0.14.0 ships it.",
+  "icon": {
+    "$description": "Source: identity/kits/2026-10-28/source/orbit-spec.json (tile, dock) and README.md. The app icon, the transparent mark, the Dock icon and the menu-bar images are uniform scales of one geometry. The app icon and the O icon come as a rounded square, a square and a circle; the marks are smaller where tile-mark crowds the shape: the spiral in the circle (tile-mark-spiral-circle), the O in the square and the circle (tile-mark-o-shaped).",
+    "tile-size": { "$type": "dimension", "$value": "1024px", "$description": "The app-icon canvas and tile." },
+    "tile-radius": { "$type": "dimension", "$value": "230px", "$description": "Corner radius of the 1024 px rounded tile. The square tile has none; the circle is 1024 px across." },
+    "tile-mark": { "$type": "number", "$value": 0.68, "$description": "Size of the mark as a share of the tile: the long side of its box (the ink plus 4 units), for the spiral in the rounded square, the square, the Dock icon and the favicon, and for the O in the rounded square, the Dock icon and the favicon." },
+    "tile-mark-spiral-circle": {
+      "$type": "number",
+      "$value": 0.6,
+      "$description": "Size of the spiral in the circle, as a share of the tile; at 0.68 its ends nearly touch the edge."
+    },
+    "tile-mark-o-shaped": {
+      "$type": "number",
+      "$value": 0.56,
+      "$description": "Size of the O in the square and the circle, as a share of the tile; at 0.68 the ring fills those shapes and leaves the centre empty."
+    },
+    "dock-tile": {
+      "$type": "dimension",
+      "$value": "824px",
+      "$description": "The Dock tile on a 1024 px canvas, with a shadow (offset 10 px down, blur 10 px, opacity 0.3)."
+    },
+    "menu-bar-sizes": {
+      "$type": "dimension",
+      "$value": ["16px", "18px", "20px", "22px", "24px", "32px"],
+      "$description": "Menu-bar image sizes in points, each at @1x, @2x and @3x."
+    },
+    "social-image": {
+      "$type": "dimension",
+      "$value": ["1280px", "640px"],
+      "$description": "Share images, width and height."
+    }
+  },
+  "web": {
+    "$description": "Source: Orbit-Labs-AI/Orbit-Labs-Page 6ceb099, apps/web/src/styles/01-foundation/tokens-and-base.css and responsive.css.",
+    "max-width": { "$type": "dimension", "$value": "1200px", "$description": "Widest content column (--max)." },
+    "nav-height": {
+      "$type": "dimension",
+      "$value": "68px",
+      "$description": "Height of the top bar (--nav-h); 60 px at 640 px wide and less."
+    },
+    "radius": { "$type": "dimension", "$value": "16px", "$description": "Corner radius of panels and cards (--radius)." },
+    "breakpoints": {
+      "$type": "dimension",
+      "$value": ["820px", "640px"],
+      "$description": "Widths below which the page switches to its tablet and phone rules."
+    }
+  }
+}

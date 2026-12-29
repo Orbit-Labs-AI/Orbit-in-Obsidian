@@ -15,7 +15,7 @@ export function random(seed: number) {
 
 export function* generated(seed: number, count: number) {
   const next = random(seed)
-  const pick = (values: string[]) => values[next(values.length)]!
+  const pick = <T>(values: readonly T[]): T => values[next(values.length)]!
   const words = () =>
     pick([
       "中文 𠮷",
@@ -45,7 +45,7 @@ export function* generated(seed: number, count: number) {
   const blockId = () => "^id-" + (1 + next(4))
   function part(depth: number): string[] {
     const more = depth < 3
-    switch (next(more ? 22 : 14)) {
+    switch (next(more ? 24 : 16)) {
       case 0:
         return ["#".repeat(1 + next(6)) + " " + pick([words(), "# #", "# ##", "a # #", "H " + blockId() + " ###"])]
       case 1:
@@ -78,26 +78,38 @@ export function* generated(seed: number, count: number) {
         ]
       case 13:
         return [">  [!note] " + words(), "> " + words()]
-      case 14:
-        return quoted(part(depth + 1))
+      case 14: {
+        const pair = pick([["<!--", "-->"], ["%%", "%%"]])
+        return [words() + " " + pair[0]!, "- [ ] hidden", pair[1]!, "- [ ] visible"]
+      }
       case 15:
+        return pick([
+          ["%% 50%", "- [ ] hidden", "%%", "- [ ] visible"],
+          ["%%%", "- [ ] hidden", "%%", "- [ ] visible"],
+          ["$$ 5$", "- [ ] hidden", "$$", "- [ ] visible"],
+          ["$$$", "- [ ] hidden", "$$", "- [ ] visible"],
+          ["$$$", "- [ ] hidden", "$$$", "- [ ] visible"],
+        ])
+      case 16:
+        return quoted(part(depth + 1))
+      case 17:
         return quoted(["[!note]- " + words(), ...part(depth + 1)])
-      case 16: {
+      case 18: {
         const mark = bullet(),
           indent = mark.includes("\t") ? "\t" : " ".repeat(mark.length)
         return [mark + task() + words(), ...part(depth + 1).map((row) => indent + row), mark + task() + words()]
       }
-      case 17:
+      case 19:
         return quoted(["[!tip]+ " + words(), "> - " + task() + words(), "> \t- " + task() + words()])
-      case 18: {
+      case 20: {
         const pad = pick(["\t", "  "])
         return ["- a", pad + "$$", pad + "x [[inside]]", "$$", pick(["[[after]]", "- [[next]]"])]
       }
-      case 19: {
+      case 21: {
         const pad = pick(["\t", "  "])
         return ["- a", pad + "```js", pad + "x [[inside]]", "```", "[[after]]"]
       }
-      case 20: {
+      case 22: {
         const pad = pick(["\t", "  "])
         return ["- a", pad + "<pre>", pad + "x [[inside]]", "</pre>", "[[after]]"]
       }

@@ -15,7 +15,7 @@ English | [简体中文](README.zh-CN.md)
   2. A change of the file is first joined into all editors. If it clashes with unsaved words, the turn answers `null` and changes nothing.
   3. `now.raw` holds the unsaved words, in the line endings of the file. A byte order mark isn't part of it, as in Obsidian's own reading; every write puts it back. The change goes into the editors as small transactions that stay out of the person's undo history.
   4. The file is replaced only if it still is what the turn began with. Otherwise it stays, the change remains in the editors, and `then(false)` runs.
-  5. If the turn is cancelled, the write fails or `work` throws, only Orbit's own change is taken back. What the person typed meanwhile stays.
+  5. If the turn is cancelled, the write fails or `work` throws, only Orbit's own change is taken back, as soon as no character is being composed. What the person typed meanwhile stays, and undo and redo of the editor know nothing of the turn.
 - Saving and closing never refuse because of a clash. The person's text is saved with every line that joins. Before that, the other version of the passage is kept on this device as one record, in the form of the earlier conflict records. The person is told once for as long as the note is open. The operation “Show both versions of a passage” shows them; the later module `conflict` reads the same records. They follow the note when it is renamed.
 - Properties join by themselves only if a key holds one plain value or a list of plain values, or two valid times on days that exist. Quotes, block text, comments, anchors and nesting are a clash that keeps both blocks as they are.
 - If a note is deleted under unsaved words, or can't be written when it closes, its last text is kept in the same place. After a deletion the person is told once. The note isn't made again, and a new note at the same path never receives the text.
@@ -34,7 +34,7 @@ English | [简体中文](README.zh-CN.md)
 | `rest.ts` | `pageChanged` with an honest origin |
 | `adapter.ts` | Facts from Obsidian and its guarded methods |
 
-Records of clashes lie in the storage of the device under `private/conflicts/<id>.json`, never in the vault, because the passage may come from a page that isn't shared. The interface in `clash.ts` lets the kernel's private storage take over later.
+Records of clashes lie in the storage of the device under `private/conflicts/<id>.json`, never in the vault, because the passage may come from a page that isn't shared. The [guard](../../modules/guard/README.md) keeps whole files in the same device database before replacement and handles the space limit independently of passage resolution.
 
 The adapter guards `save`, `writeData` and `loadFileInternal` of `MarkdownView`, `writeData` and `loadFileInternal` of an embedded note, and the maker of embedded notes in `app.embedRegistry`. `close()` finishes the saves under way and puts everything back.
 

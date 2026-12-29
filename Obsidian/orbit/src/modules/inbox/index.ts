@@ -1,4 +1,4 @@
-import { clock, inboxModule, inboxView, kinds, limits, markOf, marks, theClock, updateEntries } from "../../contracts/inbox.ts";
+import { clock, countForBoard, inboxModule, inboxView, kinds, limits, markOf, marks, SNAPSHOT_VERSION, snapshotOf, snapshots, theClock, updateEntries } from "../../contracts/inbox.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { Entries, inOrder, searched } from "./entries.ts";
@@ -21,6 +21,10 @@ export default implement(inboxModule, context => {
         const { here } = await entries.read(eye);
         return { count: here.reduce((sum, one) => sum + Number(kinds[one.kind].calls), 0) };
       },
+      async countPanels(_, eye) {
+        const { here } = await entries.read(eye);
+        return countForBoard(here);
+      },
       updateEntries(tx, { entries: which, set, private: personal }) {
         if ("until" in set) {
           const ahead = Date.parse(set.until) - context.now();
@@ -37,6 +41,13 @@ export default implement(inboxModule, context => {
           if (!kept) tx.create(marks, { person: alone ? "" : person, ...patch }, { key: mark, ...(isPrivate && { private: true }) });
           else tx.change(marks, mark, patch);
         }
+      },
+      saveSnapshot(tx, { of, entries: rows, all, counts }) {
+        const workspace = context.workspace.kind, person = workspace === "solo" ? "" : tx.by.person;
+        const key = snapshotOf(workspace, tx.by.person, of);
+        const values = { version: SNAPSHOT_VERSION, person, workspace, savedAt: tx.now, entries: rows, all, counts };
+        if (tx.get(snapshots, key)) tx.change(snapshots, key, values);
+        else tx.create(snapshots, values, { key });
       },
       ring(tx, { at }) {
         if (tx.get(clock, theClock)) tx.change(clock, theClock, { rang: at });

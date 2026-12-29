@@ -26,7 +26,7 @@ export const READY_BUILD = process.env.ORBIT_E2E_BUILD || '';
 export const DEFAULT_DEVICES = [{ name: 'maint', login: MAINTAINER }, { name: 'bob1', login: 'bob' }, { name: 'bob2', login: 'bob' }];
 
 export function gitEnv(home) {
-  return { ...environmentWithoutGit(), HOME: home, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
+  return { ...environmentWithoutGit(), HOME: home, USERPROFILE: home, GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'gc.auto', GIT_CONFIG_VALUE_1: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'), GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
 }
 export async function git(cwd, args, home, extraEnv = {}) {
   const { stdout } = await run('git', args, { cwd, env: { ...gitEnv(home), ...extraEnv }, maxBuffer: 64 * 1024 * 1024 });
@@ -52,7 +52,7 @@ export async function isolationProblem(folder) {
   const real = await resolvedPath(folder), existing = await realpath(await existingAncestor(folder));
   const checkout = await realpath(path.resolve(OBSIDIAN_SRC, '..')).catch(() => path.resolve(OBSIDIAN_SRC, '..'));
   if (isInside(real, checkout)) return `it is inside the Orbit Tools checkout ${checkout}`;
-  if (/Orbit Labs\/TeamHub(\/|$)/.test(real)) return 'it is inside TeamHub';
+  if (/Orbit Labs[\\/]TeamHub([\\/]|$)/.test(real)) return 'it is inside TeamHub';
   for (let current = real; ; current = path.dirname(current)) {
     if (await present(path.join(current, '.obsidian'))) return `it is inside the vault ${current}`;
     if (await present(path.join(current, 'TeamHub')) && await present(path.join(current, 'AGENTS.md'))) return `it is inside the Orbit Labs workspace ${current}`;

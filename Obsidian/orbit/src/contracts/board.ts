@@ -1,9 +1,10 @@
 import { collection, command, contract, either, flag, give, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
 import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
+import { GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
-import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
+import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskFields, taskModule, tasks, updateTask } from "./task.ts"
 
 export interface Name {
   readonly zh: string
@@ -164,7 +165,7 @@ export interface LayoutData {
  * so both sides name them: `Rows` is `Live<Entries<…>>`, `Read` is `Live<TaskIndex<Task, DeletedPlace>>`.
  */
 export interface LayoutSeat<Rows, Read> {
-  /** What the view shows, as List, Table and Columns get it. */
+  /** What the view shows, as List, Table and Columns get it. The `id` of a row is the key of its record, as in `read`. */
   readonly rows: Rows
   /** The one reading of all tasks, also of those that the view leaves out. */
   readonly read: Read
@@ -174,7 +175,7 @@ export interface LayoutSeat<Rows, Read> {
 export const boardLayouts = point<LayoutData, Draw>({ id: "board.layouts", feature: "board.layouts", name: { zh: "看板的其他布局", en: "Other layouts of the board" } })
 
 export const todayParts = {
-  "for-me": { zh: "等我处理", en: "Waiting for you" }, overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可开始", en: "Ready" },
+  overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可开始", en: "Ready" },
   waiting: { zh: "在等待", en: "Waiting" }, later: { zh: "待规划", en: "Backlog" },
 } as const satisfies Record<string, Name>
 export type TodayPart = keyof typeof todayParts
@@ -251,7 +252,7 @@ export const taskKind = {
     acceptor: { name: said("验收人", "Acceptor"), for: "team", none: said("没有验收人", "No acceptor"), can: ["column", "group", "order", "filter"], width: 124 },
     parents: { name: said("父任务", "Parent task"), none: said("没有父任务", "No parent task"), can: ["column", "group", "order", "filter"], width: 180 },
     start: { name: said("开始日期", "Start date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 136, rare: true },
-    estimate: { name: said("预计工作日", "Estimate (working days)"), none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 136, rare: true },
+    estimate: { name: taskFields.estimate, none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 136, rare: true },
     askedBy: { name: said("提出人", "Asked by"), for: "team", none: said("不详", "Unknown"), can: ["column", "group", "order", "filter"], width: 124, rare: true },
     created: { name: said("新建时间", "Created"), can: ["column", "order", "filter"], width: 136, rare: true },
     changed: { name: said("修改时间", "Changed"), can: ["column", "order", "filter"], width: 136, rare: true },
@@ -275,7 +276,7 @@ export const taskKind = {
   },
   views: {
     today: { layout: "today" },
-    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["priority", "assignees", "status", "due"], levels: true, done: 0 },
+    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "due"], levels: true, done: 0 },
     table: { layout: "table", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "assignees", "due", "priority", "project", "waits"], levels: true, done: 0 },
     columns: { layout: "columns", group: "status", order: [{ field: "due" }, { field: "rank" }], fields: ["waits", "assignees", "priority", "due"], levels: true, done: "all", showCanceled: true },
   },
@@ -302,7 +303,16 @@ export const moveCard = operation({
       to.status && statuses[to.status][language], to.priority && priorities[to.priority][language],
       to.project !== undefined && (to.project === null ? taskKind.fields.project.none[language] : nameOf(to.project)),
       to.parent !== undefined && (to.parent === null ? noParent[language] : nameOf(to.parent)),
-      ...(to.assignees?.add ?? []).map(one => `+ ${nameOf(one.to === "agent" ? one.agent : one.person)}`), ...(to.assignees?.remove ?? []).map(one => `− ${nameOf(one.to === "agent" ? one.agent : one.person)}`),
+      ...(to.assignees?.add ?? []).map(one => {
+        if (one.to === "agent") return `+ ${one.agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent"}`
+        const who = nameOf(one.person)
+        return `+ ${who !== one.person ? who : (language === "zh" ? "一位成员" : "a person")}`
+      }),
+      ...(to.assignees?.remove ?? []).map(one => {
+        if (one.to === "agent") return `− ${one.agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent"}`
+        const who = nameOf(one.person)
+        return `− ${who !== one.person ? who : (language === "zh" ? "一位成员" : "a person")}`
+      }),
       to.rank !== undefined && taskKind.fields.rank.name[language],
     ].filter(Boolean)
     return language === "zh" ? `移动“${nameOf(task)}”：${parts.join("，")}` : `Move ${nameOf(task)}: ${parts.join(", ")}`
@@ -455,12 +465,6 @@ export const listViews = operation({
   example: { input: {} },
 })
 
-export const countWaiting = operation({
-  id: "board.count-waiting", feature: "board.waiting", does: "read", agent: "may",
-  name: { zh: "统计等我处理的条目", en: "Count what waits for you" }, what: { zh: "等本人验收的任务数，不必打开看板。", en: "How many tasks wait for this person to accept, without opening the board." },
-  input: shape({}), output: shape({ count: whole(0, 100_000) }), example: { input: {} },
-})
-
 export const copyViewLink = operation({
   id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "never", uses: [clipboard],
   name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "链接打开这个视图；没有保存过的样子写在链接里。", en: "The link opens this view; how it looks stands in the link if it isn't saved." },
@@ -478,14 +482,35 @@ export const toBuild = {
   "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
 
+const oldBoardKeys = new Set(["task", "decision", "choice", "review", "member", "panel", "tab"])
+const oldUnsafe = /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\u00AD\u180E\u200B\u2060-\u2064\u206A-\u206F\uFEFF\uFFF9-\uFFFB\uFFFD<>\\]/u
+export const boardLink = way("link", openBoard, {
+  id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"],
+  readOld(p: Readonly<Record<string, string>>, workspace: "solo" | "team"): Readonly<Record<string, string>> | null {
+    const keys = Object.keys(p)
+    if (keys.some(key => !oldBoardKeys.has(key) || !p[key] || oldUnsafe.test(p[key]!))) return null
+    if (p.task) return { open: "item", item: `task:${p.task}` }
+    if (p.decision) return { open: "item", item: `decision:${p.decision}` }
+    if (p.choice) return { open: "item", item: `decision:${p.choice}` }
+    if (p.review) return { open: "review", path: p.review }
+    if (p.member !== undefined && !GITHUB_LOGIN.test(p.member.trim().replace(/^@/, "").toLowerCase())) return null
+    const panel = p.panel ?? p.tab ?? "tasks"
+    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", view: JSON.stringify({ filters: { concerns: [personOfLogin(p.member)] } }) } : { open: "board" }
+    if (panel === "decisions" || panel === "choices") return { open: "decision" }
+    if (panel === "reviews") return { open: "review" }
+    if (["mentions", "posts", "notices", "comments", "discussions"].includes(panel)) return { open: "inbox" }
+    return null
+  },
+})
+
 export const boardModule = contract({
   id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表、表格和分列。", en: "Tasks as Today, list, table and columns." },
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [boardLayouts],
-  operations: { countWaiting, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
+  operations: { createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
-    way("link", openBoard, { id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"] }),
+    boardLink,
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),

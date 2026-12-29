@@ -1,7 +1,8 @@
-import { createProject, noPerson, noProject, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
+import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities, people } from "../../shared/held.ts";
+import { oldProjects } from "./old/import.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
@@ -58,7 +59,8 @@ export default implement(projectModule, context => {
     return row;
   }
 
-  return { operations: {
+  return { gives: { "project.old": oldProjects(context) }, operations: {
+    importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
     createProject(tx, { name, again, about, note, files }) {
       checkName(tx, name, undefined, again);
       return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], archived: false, ...(!solo && { lead: tx.by.person }) }) };

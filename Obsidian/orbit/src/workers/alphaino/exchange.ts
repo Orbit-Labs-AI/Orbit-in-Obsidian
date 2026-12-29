@@ -127,6 +127,10 @@ export class Exchange {
     dispatch(call);
   }
 
+  failActiveStream(reason: RouteFailureReason): void {
+    if (this.pending?.mode === "stream") this.pending.bridge.fail(reason);
+  }
+
   receive(reply: Reply): "ok" | "stale" | "invalid" {
     const { call, pending } = this;
     if (!call || !pending || pending.exchangeId !== reply.exchangeId) return "stale";
@@ -251,12 +255,13 @@ export class Exchange {
       onFailureReason: reason => {
         this.failureReason ??= reason;
       },
+      isCancelling: () => this.cancelling,
     });
 
     void (async () => {
       try {
         for await (const event of routed.piStream) {
-          if (event.type === "text_delta" && event.delta.length > 0) {
+          if (event.type === "text_delta" && event.delta.length > 0 && !this.cancelling) {
             this.send({ kind: "draft", callId: call.callId, exchangeId, text: event.delta });
           }
           if (event.type === "done") {

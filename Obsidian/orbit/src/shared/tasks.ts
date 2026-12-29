@@ -1,7 +1,9 @@
-import type { Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
+import type { DeletedPlace, Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
 import type { ProjectKey as Project } from "../contracts/project.ts";
+import type { Day as CalendarDay } from "./day.ts";
+import { workingDayStepper } from "./days/index.ts";
 import { rankKey } from "./rank.ts";
-import { readGraph, type GraphRead, type GraphTask, type WorkingDay } from "./graph/read.ts";
+import { readGraph, type GraphRead, type GraphTask, type MissingYears, type WorkingDay } from "./graph/read.ts";
 
 type Tie = Prerequisite;
 type Day = NonNullable<Task["start"]>;
@@ -12,10 +14,18 @@ const state = {
   todo: "open", backlog: "open", "in-progress": "running", "in-review": "running", done: "done", canceled: "dropped",
 } as const satisfies Record<Task["status"], GraphTask["state"]>;
 
+export function workingDays(): { readonly workingDay: WorkingDay; readonly missingYears: MissingYears } {
+  const step = workingDayStepper();
+  return {
+    workingDay: (day, by) => step(day as CalendarDay, by).day,
+    missingYears: (day, by) => step(day as CalendarDay, by).missingYears,
+  };
+}
+
 interface Options<P extends Place = Place> {
   readonly today: string;
-  /** Without it the longest open chain counts in steps, never in days. */
   readonly workingDay?: WorkingDay;
+  readonly missingYears?: MissingYears;
   readonly deleted?: (key: Key) => P | undefined;
   readonly other?: (key: string) => Other | undefined;
 }
@@ -184,19 +194,32 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
         if (tie) nodes.push({ id: key, state: tie.state === "open" ? "open" : tie.state === "finished" ? "done" : "dropped", planned: false });
       }
     }
+    const liveCycleParent = (row: T): Key | undefined => {
+      let at: Key | null | undefined = row.parent;
+      const seen = new Set<Key>();
+      while (at && !this.rows.has(at) && !seen.has(at)) {
+        seen.add(at);
+        at = this.#deleted(at)?.parent ?? null;
+      }
+      return at && this.rows.has(at) ? at : undefined;
+    };
     for (const row of this.rows.values()) {
       const { key, status, start, due, rank, prerequisites, related, estimate } = row;
-      const parent = this.#parent.get(key) ?? this.missing.get(key);
-      nodes.push({
+      const parent = this.#parent.get(key) ?? (this.circles.has(key) ? liveCycleParent(row) : undefined) ?? this.missing.get(key);
+      const damaged = !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable");
+      const node: GraphTask = {
         id: key, rank: rankKey(rank, key), prerequisites, related,
         state: row.archived ? "dropped" : state[status],
         planned: status === "todo",
-        conflicted: this.#conflicts.has(key) || this.circles.has(key) || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable"),
+        ...(status === "in-review" && { accept: true }),
+        conflicted: this.#conflicts.has(key) || damaged,
         ...(start && { start }), ...(due && { due }), ...(parent && { parent }), ...(estimate && { estimate }),
-      });
+      };
+      nodes.push(node);
+      if (this.#conflicts.has(key)) nodes.push({ id: key, state: "open", conflicted: true });
     }
-    const { today, workingDay } = this.#options;
-    return this.#read = readGraph(nodes, { today, deleted, ...workingDay && { calendar: workingDay } });
+    const { today, workingDay, missingYears } = this.#options;
+    return this.#read = readGraph(nodes, { today, deleted, ...workingDay && { calendar: workingDay }, ...missingYears && { missingYears } });
   }
 
   get ready(): ReadonlySet<string> { return this.#ready ??= new Set(this.graph.ready); }
@@ -220,4 +243,27 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
     if (start) result.push({ on: "start", day: start.day as Day, through: (start.inheritedFrom ?? null) as Key | null });
     return result;
   }
+}
+
+export function taskReading<T extends Row, P extends Place = DeletedPlace>(
+  rows: Iterable<T>,
+  options: {
+    readonly today: string;
+    readonly deleted?: ReadonlyMap<string, P> | undefined;
+    readonly isDeleted?: ((key: Key) => boolean) | undefined;
+    readonly other?: ((key: string) => Other | undefined) | undefined;
+    readonly workingDay?: WorkingDay | undefined;
+    readonly missingYears?: MissingYears | undefined;
+  },
+): TaskIndex<T, P> {
+  const { today, deleted, isDeleted, other } = options;
+  const calendar = options.workingDay
+    ? { workingDay: options.workingDay, ...(options.missingYears && { missingYears: options.missingYears }) }
+    : workingDays();
+  return new TaskIndex(rows, {
+    today,
+    ...calendar,
+    ...(deleted && { deleted: key => (!isDeleted || isDeleted(key)) ? deleted.get(key) : undefined }),
+    ...(other && { other }),
+  });
 }

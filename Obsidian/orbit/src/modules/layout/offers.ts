@@ -1,152 +1,185 @@
 import {
-  applyTeamLayout, deleteTeamLayout, deviceState, dismissTeamLayout, openDeviceTabs,
-  restorePreviousSidebars, tabHandoff, teamTemplate,
-  type DeviceLayoutRec, type TabHandoffRec, type TeamTemplateRec,
+  applyTeamLayout, deleteTeamLayout, deviceState, dismissTeamLayout, openDeviceTabs, restorePreviousSidebars,
+  saveDeviceState, tabHandoff, teamTemplate, type DeviceLayoutRec, type LayoutHost, type TabHandoffRec, type TeamTemplateRec,
 } from "../../contracts/layout.ts";
-import type { Screen, Stay } from "../../kernel/index.ts";
+import { views, type Draw, type Item, type Operation, type Stay, type ViewData } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Chip, confirm, Disclosure, EmptyState, FootLine,
-  h, mount, PropertyList, state, toast, type Child, type Property, type State, type Words,
+  ActionRow, asWritten, Button, confirm, counted, derived, EmptyState, fill, h, menu, mount, PersonMark, sentence, state, Time, toast,
+  UnfoldingAction, WindowSketch, type From, type Line, type SketchPanel, type SketchSide, type Words,
 } from "../../ui/index.ts";
+import { changes, notesOf, sideTabs, sketchOf, typesOf, withStartup, type Naming } from "./panels.ts";
+import { applyTeamToLayout } from "./workspace.ts";
 
 const w = {
-  undoBar: ["已应用团队推荐侧边栏；可一键撤销并恢复你原本的布置。", "A team sidebar arrangement was applied; undo to restore your exact prior layout."],
-  undoBtn: ["撤销并恢复原布置", "Undo and restore prior layout"],
-  undoDone: ["已恢复之前的侧边栏布置。", "Restored your previous sidebar layout."],
-  teamIntro: ["团队仅提供可选方案；未经你确认，窗口布置不会改变。", "Team layouts are offers only; nothing in your window changes without your press."],
-  multipleNote: ["当前有多个并列方案，请对比后再决定，系统不会替你选定。", "Multiple offers stand side by side; compare them and choose — none is marked latest."],
-  offerTitle: ["团队方案", "Team offer"],
-  applyBtn: ["应用（保留我的栏宽）", "Apply keeping my sizes"],
-  keepMineBtn: ["保留我的", "Keep mine"],
-  deleteBtn: ["删除方案", "Delete offer"],
-  deleteConfirmTitle: ["删除这个团队布局方案？", "Delete this team layout offer?"],
-  deleteConfirmSay: ["系统会核对该方案的内容摘要未变化后再删除。", "Orbit checks that this offer has not changed before deleting it."],
-  deleteConfirmBtn: ["确认删除", "Delete"],
-  appliedToast: ["已应用团队推荐侧边栏布局。", "Applied team sidebar layout."],
-  dismissedToast: ["已保留你当前的侧边栏布局。", "Kept your current sidebar layout."],
-  deletedToast: ["已删除该团队布局方案。", "Deleted that team layout offer."],
-  previewTitle: ["预览内容", "Preview details"],
-  publisher: ["发布者", "Published by"],
-  digestLabel: ["内容摘要", "Digest"],
-  startupLabel: ["附带启动条目", "Startup entries"],
-  tabsSection: ["其他设备打开的标签页", "Open tabs from other devices"],
-  tabsOpenAppend: ["在旁边打开", "Open alongside"],
-  tabsOpenReplace: ["替换当前标签页", "Replace open tabs"],
-  tabsOpenDone: ["已打开其他设备的标签页。", "Opened tabs from the other device."],
-  tabsMissing: ["部分文件已不存在，已跳过。", "Some files no longer exist and were skipped."],
-  emptySolo: ["当前没有待接续的其他设备标签页。", "No pending tabs from your other devices right now."],
-  emptyTeam: ["团队现在没有新的窗口布局。", "Your team has no new window layout right now."],
-  footTeam: ["在团队仓库里，打开的标签页还不会带到你的其他设备。", "In a team vault, your open tabs aren't carried to your other devices yet."],
-  footSolo: ["离开设备时会记录非私有标签页，供你的其他设备接续。", "Non-private open tabs are handed off when leaving a device."],
+  offer: ["团队的窗口布局", "Your team's window layout"],
+  former: ["你原来的窗口布局", "Your former window layout"],
+  tabs: ["{device}上开着的笔记", "Notes open on {device}"],
+  tabsNone: ["其他设备上开着的笔记", "Notes open on your other devices"],
+  layoutNone: ["窗口布局", "Window layout"],
+  computer: ["另一台电脑", "another computer"],
+  phone: ["手机", "your phone"],
+  unknown: ["有位成员", "somebody"],
+  mine: ["{when}，你给了团队这个窗口布局。", "You offered this window layout to the team, {when}."],
+  mineUndated: ["你给了团队这个窗口布局。", "You offered this window layout to the team."],
+  theirs: ["{when}，{who}给了团队这个窗口布局。你原来的会留着，随时能换回来。", "Offered to the team by {who}, {when}. Yours is kept, and you can go back to it."],
+  theirsUndated: ["{who}给了团队这个窗口布局。你原来的会留着，随时能换回来。", "Offered to the team by {who}. Yours is kept, and you can go back to it."],
+  same: ["你的窗口现在就是这样。", "Your window looks like this already."],
+  formerSays: ["换布局之前，你的窗口是这样的。", "Your window looked like this before you changed its layout."],
+  tabsSay: ["{when}你离开那里时，开着 {notes}。", "You left it with {notes} open, {when}."],
+  tabsSayUndated: ["你离开那里时，开着 {notes}。", "You left it with {notes} open."],
+  openHere: ["你开着的笔记", "Your open notes"],
+  apply: ["应用这个布局", "Apply this layout"],
+  keep: ["保留我的", "Keep mine"],
+  back: ["换回这个布局", "Go back to it"],
+  beside: ["在旁边打开", "Open alongside"],
+  instead: ["替换当前标签页", "Replace open tabs"],
+  anotherOffer: ["另一个布局：{name}", "Another layout: {name}"],
+  others: ["另外 {n} 个", "{n} others"],
+  more: ["更多", "More"],
+  remove: ["删除这个布局", "Delete this layout"],
+  removeAsk: ["不再向团队提供“{name}”？", "Stop offering “{name}” to the team?"],
+  removeSay: ["谁都不会再看到它。已经用上它的人，窗口不变。", "Nobody sees it any more. The windows of those who use it stay as they are."],
+  removed: ["团队不再有“{name}”这个布局。", "“{name}” is no longer offered to the team."],
+  applied: ["窗口换成了“{name}”。", "Your window now has the layout “{name}”."],
+  kept: ["你的窗口布局没有变。", "Your window layout stays as it is."],
+  restored: ["换回了你原来的窗口布局。", "Your former window layout is back."],
+  opened: ["打开了 {notes}。", "Opened {notes}."],
+  openedSome: ["打开了 {notes}，另有 {missing} 篇这台设备上没有。", "Opened {notes}; {missing} more are not on this device."],
+  undo: ["撤销", "Undo"],
+  emptySolo: ["你在另一台设备上关掉 Obsidian，或者离开它十分钟后，那里开着的笔记会列在这里；私密文件夹里的除外。", "When you close Obsidian on another device, or leave it for ten minutes, the notes open there are listed here, except those in a private folder."],
+  emptyTeam: ["团队里有人给出窗口布局后，它会出现在这里，用不用由你决定。在团队仓库里，打开的标签页还不会带到你的其他设备。", "When somebody offers your team a window layout, it stands here, and you decide whether to use it. In a team vault, your open tabs aren't carried to your other devices yet."],
+  emptyPhone: ["团队的窗口布局只用在电脑上。在团队仓库里，打开的标签页还不会带到你的其他设备。", "Your team's window layouts are for computers only. In a team vault, your open tabs aren't carried to your other devices yet."],
 } satisfies Record<string, Words>;
 
-export function drawLayoutOffers(deviceId: string) {
-  return (screen: Screen, stay: Stay) => {
-    const host = screen.host;
-    if (!host) return;
-    const deviceRows = state<readonly DeviceLayoutRec[]>([]);
-    const teamRows = state<readonly TeamTemplateRec[]>([]);
-    const tabRows = state<readonly TabHandoffRec[]>([]);
-    const openStates = new Map<string, State<boolean>>();
-    const openFor = (key: string) => {
-      let flag = openStates.get(key);
-      if (!flag) openStates.set(key, flag = state(true));
-      return flag;
-    };
-    const stopDevice = stay.live(deviceState, {}, rows => { deviceRows.value = rows; });
-    const stopTeam = stay.live(teamTemplate, {}, rows => { teamRows.value = rows; });
-    const stopTabs = stay.live(tabHandoff, {}, rows => { tabRows.value = rows; });
+const notesIn = (count: number) => counted(count, "篇笔记", "note", "notes");
+export const offerName = (offer: Pick<TeamTemplateRec, "note">): Words => offer.note ? asWritten(offer.note) : w.offer;
+export const anotherOfferLabel = (offer: Pick<TeamTemplateRec, "note">): Words => fill(w.anotherOffer, { name: offerName(offer) });
+/** A device whose name nobody has told is called by what it is, never by its key. */
+export const deviceCalled = ({ device, deviceName, form }: Pick<TabHandoffRec, "device" | "deviceName" | "form">): Words =>
+  deviceName && deviceName !== device ? asWritten(deviceName) : form === "phone" ? w.phone : w.computer;
+export const tabsName = (tab: TabHandoffRec): Words => fill(w.tabs, { device: deviceCalled(tab) });
 
-    const mounted = mount(host, screen.el, () => {
-      const isTeam = stay.workspace.kind === "team";
-      const dev = deviceRows.value.find(row => row.device === deviceId);
-      const dismissed = new Set(dev?.dismissedTeamTemplates ?? []);
-      const offers = isTeam ? teamRows.value.filter(row => !dismissed.has(row.id)) : [];
-      const lastApplied = dev?.lastAppliedTabsAt ?? "";
-      const tabs = isTeam ? [] : tabRows.value.filter(row =>
-        row.person === stay.me && row.device !== deviceId && row.paths.length > 0 && (!lastApplied || (row.savedAt ?? "") > lastApplied),
-      );
-      const canDelete = isTeam && stay.may(deleteTeamLayout, { id: "check", expectedDigest: "check" }).yes;
-      const blocks: Child[] = [];
+const latest = (a: string | null | undefined, b: string | null | undefined) => (b ?? "").localeCompare(a ?? "");
+/** What the person has not decided yet: the layouts of the team on a computer, and alone the notes open on his other devices. */
+export function waiting(stay: Pick<Stay, "me" | "workspace">, device: string, desktop: boolean, own: DeviceLayoutRec | undefined, offers: readonly TeamTemplateRec[], tabs: readonly TabHandoffRec[]) {
+  const inTeam = stay.workspace.kind === "team", seen = new Set(own?.dismissedTeamTemplates ?? []), applied = own?.lastAppliedTabsAt ?? "";
+  return {
+    offers: inTeam && desktop ? offers.filter(one => !seen.has(one.id)).sort((a, b) => latest(a.publishedAt, b.publishedAt)) : [],
+    tabs: inTeam ? [] : tabs.filter(one => one.person === stay.me && one.device !== device && one.paths.length > 0 && (!applied || (one.savedAt ?? "") > applied)).sort((a, b) => latest(a.savedAt, b.savedAt)),
+  };
+}
 
-      if (dev?.priorSidebars) {
-        blocks.push(h(AlertBar, {
-          key: "undo-bar", tone: "warn", icon: "undo-2", text: w.undoBar,
-          exits: [{
-            label: w.undoBtn,
-            onPress: async from => {
-              await stay.call(restorePreviousSidebars, {}, { press: screen.pressed(from.event) });
-              toast(from.ground, { key: "layout-undo", text: w.undoDone });
-            },
-          }],
-        }));
-      }
+type Matter = { readonly key: string; readonly name: Words; readonly icon: string } & (
+  | { readonly is: "offer"; readonly offer: TeamTemplateRec }
+  | { readonly is: "former"; readonly sidebars: NonNullable<DeviceLayoutRec["priorSidebars"]> }
+  | { readonly is: "tabs"; readonly tab: TabHandoffRec }
+);
 
-      if (isTeam && offers.length > 0) {
-        blocks.push(h(AlertBar, { key: "team-info", tone: "ink", icon: "layout-panel-left", text: offers.length > 1 ? w.multipleNote : w.teamIntro }));
-        for (const offer of offers) {
-          const title: Words = offer.note ? [offer.note, offer.note] : [`${w.offerTitle[0]} · ${offer.id}`, `${w.offerTitle[1]} · ${offer.id}`];
-          const props: Property[] = [
-            ...(offer.publishedBy ? [{ id: "by", name: w.publisher, draw: [offer.publishedBy, offer.publishedBy] as Words }] : []),
-            { id: "digest", name: w.digestLabel, draw: [offer.digest, offer.digest] as Words },
-            { id: "startup", name: w.startupLabel, draw: [`${offer.startupViews.length} 项`, `${offer.startupViews.length} items`] as Words },
-          ];
-          const actions: Child[] = [
-            h(Button, {
-              key: "apply", tone: "main", icon: "check", label: w.applyBtn,
-              onPress: async from => {
-                await stay.call(applyTeamLayout, { templateId: offer.id, preserveOwnSizes: true, preserveKeptCoreTabs: true, openTeamStartup: offer.startupViews.length > 0 }, { press: screen.pressed(from.event) });
-                toast(from.ground, { key: `apply-${offer.id}`, text: w.appliedToast });
-              },
-            }),
-            h(Button, {
-              key: "keep", tone: "quiet", label: w.keepMineBtn,
-              onPress: async from => {
-                await stay.call(dismissTeamLayout, { templateId: offer.id }, { press: screen.pressed(from.event) });
-                toast(from.ground, { key: `keep-${offer.id}`, text: w.dismissedToast });
-              },
-            }),
-            ...(canDelete ? [h(Button, {
-              key: "delete", tone: "quiet", icon: "trash-2", label: w.deleteBtn,
-              onPress: confirm({
-                title: w.deleteConfirmTitle, says: w.deleteConfirmSay, tone: "danger",
-                act: {
-                  label: w.deleteConfirmBtn,
-                  onPress: async from => {
-                    await stay.call(deleteTeamLayout, { id: offer.id, expectedDigest: offer.digest }, { press: screen.pressed(from.event), expect: [offer.$.revision] });
-                    toast(from.ground, { key: `del-${offer.id}`, text: w.deletedToast });
-                  },
-                },
-              }),
-            })] : []),
-          ];
-          blocks.push(h(Disclosure, { key: `offer-${offer.id}`, title, summary: [`${offer.startupViews.length} 启动项`, `${offer.startupViews.length} startup`], open: openFor(`offer-${offer.id}`) },
-            h(PropertyList, { key: "props", label: w.previewTitle, properties: props }),
-            h(ActionRow, { key: "acts", label: title }, ...actions)));
-        }
-      }
+/** `act` calls an operation for the person after the dialog has closed, as the Undo of a message does. */
+export function drawLayoutOffers({ device, host, act }: { readonly device: string; readonly host: LayoutHost | undefined; readonly act: <I>(operation: Operation<I, any, any>, input: I, from: From) => Promise<unknown> }): Draw {
+  return (screen, stay) => {
+    mount(screen, stay, surface => {
+      const { ground } = surface, inTeam = stay.workspace.kind === "team", desktop = host?.desktop ?? true;
+      const devices = surface.live<DeviceLayoutRec>(deviceState), layouts = surface.live<TeamTemplateRec>(teamTemplate), handed = surface.live<TabHandoffRec>(tabHandoff);
+      const shownViews = surface.items<Item<ViewData, Draw>>(views), chosen = state<string | null>(null);
+      const own = derived(() => devices.value.find(row => row.device === device));
+      const naming = derived((): Naming => ({
+        own: new Map(shownViews.value.flatMap(view => typesOf(view).map(type => [type, { name: [view.data.name.zh, view.data.name.en] as Words, icon: view.data.icon }] as const))),
+        called: type => host?.viewName?.(type) ?? null, has: path => host?.hasNote?.(path) ?? true,
+      }));
+      const matters = derived((): readonly Matter[] => {
+        const { offers, tabs } = waiting(stay, device, desktop, own.value, layouts.value, handed.value), sidebars = desktop ? own.value?.priorSidebars : undefined;
+        return [
+          ...offers.map((offer): Matter => ({ key: `offer:${offer.id}`, name: offerName(offer), icon: "layout-panel-left", is: "offer", offer })),
+          ...tabs.map((tab): Matter => ({ key: `tabs:${tab.key}`, name: tabsName(tab), icon: tab.form === "phone" ? "smartphone" : "monitor", is: "tabs", tab })),
+          ...(sidebars ? [{ key: "former", name: w.former, icon: "undo-2", is: "former", sidebars } as const] : []),
+        ];
+      });
+      const shown = derived(() => matters.value.find(one => one.key === chosen.value) ?? matters.value[0]);
+      surface.title(derived(() => shown.value?.name ?? (inTeam ? w.layoutNone : w.tabsNone)));
 
-      for (const tab of tabs) {
-        const label: Words = [`${tab.deviceName || tab.device}（${tab.paths.length} 个标签页）`, `${tab.deviceName || tab.device} (${tab.paths.length} tabs)`];
-        const openTabs = (mode: "append" | "replace") => async (from: { event: Event; ground: Parameters<typeof toast>[0] }) => {
-          const res = await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode }, { press: screen.pressed(from.event) });
-          toast(from.ground, { key: `${mode}-${tab.key}`, text: res.out.skippedMissing > 0 ? w.tabsMissing : w.tabsOpenDone });
+      const pressed = (from: From) => ({ press: screen.pressed(from.event) });
+      const home = (from: From) => ({ ...ground.host.home, win: from.ground.win });
+      const sideways = (sides: { readonly left: SketchSide; readonly right: SketchSide }) => {
+        const open = new Set(host?.getOpenMarkdownTabs?.().paths ?? []);
+        return { open, middle: open.size ? [{ name: w.openHere, icon: "files" }] : [] as readonly SketchPanel[], ...sides };
+      };
+      const windowNow = () => { own.value; const now = host?.getWorkspaceLayout?.() ?? null; return now && { layout: now, left: now.left, right: now.right }; };
+
+      const offerDrawn = (matter: Matter & { readonly is: "offer" }) => {
+        const { offer } = matter, now = windowNow(), then = now && offer.sidebars
+          ? applyTeamToLayout(now.layout, offer.sidebars, { keptCoreTabs: own.value?.keptCoreTabs ?? [], ownTabs: sideTabs(shownViews.value) }) : offer.sidebars ?? now?.layout ?? {};
+        const before = now ?? { left: then.left, right: then.right }, { open, middle, left, right } = sideways(sketchOf(before, { left: then.left, right: then.right }, naming.value));
+        const all = withStartup({ left, right }, middle, offer.startupViews, open, naming.value), differs = changes(all.left, all.middle, all.right);
+        const { publishedBy, publishedAt } = offer, name = publishedBy ? stay.nameOf(publishedBy) : "", when = publishedAt && h(Time, { at: publishedAt });
+        const who = h(PersonMark, { name: name && !/^[0-9a-f]{16,}$/.test(name) ? name : ground.host.language.value === "zh" ? w.unknown[0] : w.unknown[1] });
+        const says = !differs ? sentence(w.same, {})
+          : publishedBy === stay.me ? when ? sentence(w.mine, { when }) : sentence(w.mineUndated, {})
+          : when ? sentence(w.theirs, { who, when }) : sentence(w.theirsUndated, { who });
+        const apply = async (from: From) => {
+          await stay.call(applyTeamLayout, { templateId: offer.id, preserveOwnSizes: true, preserveKeptCoreTabs: true, openTeamStartup: offer.startupViews.length > 0 }, pressed(from));
+          screen.close();
+          toast(home(from), { key: "layout.offer", text: fill(w.applied, { name: matter.name }), action: { label: w.undo, onPress: again => act(restorePreviousSidebars, {}, again) } });
         };
-        blocks.push(h(Disclosure, { key: `tabs-${tab.key}`, title: label, summary: w.tabsSection, open: openFor(`tabs-${tab.key}`) },
-          h(PropertyList, { key: "list", label, properties: tab.paths.slice(0, 8).map((p, i): Property => ({ id: `p-${i}`, name: [`标签 ${i + 1}`, `Tab ${i + 1}`], draw: [p, p] as Words })) }),
-          h(ActionRow, { key: "acts", label },
-            h(Button, { key: "append", tone: "main", label: w.tabsOpenAppend, onPress: openTabs("append") }),
-            h(Button, { key: "replace", tone: "quiet", label: w.tabsOpenReplace, onPress: openTabs("replace") }))));
-      }
+        const keep = async (from: From) => {
+          const seen = [...own.peek()?.dismissedTeamTemplates ?? []], last = matters.peek().length === 1;
+          await stay.call(dismissTeamLayout, { templateId: offer.id }, pressed(from));
+          if (last) screen.close();
+          toast(home(from), { key: "layout.offer", text: w.kept, action: { label: w.undo, onPress: again => act(saveDeviceState, { dismissedTeamTemplates: seen }, again) } });
+        };
+        const remove = confirm(() => ({
+          title: fill(w.removeAsk, { name: matter.name }), says: w.removeSay, tone: "danger",
+          act: { label: w.remove, onPress: async from => {
+            await stay.call(deleteTeamLayout, { id: offer.id, expectedDigest: offer.digest }, { ...pressed(from), expect: [offer.$.revision] });
+            toast(from.ground, { key: "layout.offer", text: fill(w.removed, { name: matter.name }) });
+          } },
+        }));
+        const may = stay.may(deleteTeamLayout, { id: offer.id, expectedDigest: offer.digest }).yes;
+        return {
+          says, sketch: h(WindowSketch, { key: matter.key, label: matter.name, ...all }), acts: [
+            differs && h(Button, { key: "apply", tone: "main", label: w.apply, onPress: apply }),
+            h(Button, { key: "keep", label: w.keep, onPress: keep }),
+            may && h(UnfoldingAction, { key: "more", icon: "ellipsis", label: w.more, words: "icon", onPress: menu([{ id: "layout.delete", label: w.remove, icon: "trash-2", section: "danger", onPress: remove }]) }),
+          ],
+        };
+      };
 
-      if (!blocks.length) blocks.push(h(EmptyState, { key: "empty", icon: "layout-panel-left", density: "inline", reason: isTeam ? w.emptyTeam : w.emptySolo }));
-      blocks.push(h(FootLine, { key: "foot" }, h(Chip, { icon: "layout-panel-left", label: isTeam ? w.footTeam : w.footSolo })));
-      return blocks;
+      const formerDrawn = (matter: Matter & { readonly is: "former" }) => {
+        const now = windowNow() ?? matter.sidebars, { middle, left, right } = sideways(sketchOf(now, matter.sidebars, naming.value));
+        const back = async (from: From) => {
+          await stay.call(restorePreviousSidebars, {}, pressed(from));
+          screen.close();
+          toast(home(from), { key: "layout.offer", text: w.restored });
+        };
+        return { says: sentence(w.formerSays, {}), sketch: h(WindowSketch, { key: matter.key, label: matter.name, left, right, middle: { groups: [middle] } }), acts: [h(Button, { key: "back", tone: "main", label: w.back, onPress: back })] };
+      };
+
+      const tabsDrawn = (matter: Matter & { readonly is: "tabs" }) => {
+        const { tab } = matter, { open, middle } = sideways({ left: { groups: [] }, right: { groups: [] } }), notes = notesIn(tab.paths.length);
+        const go = (mode: "append" | "replace") => async (from: From) => {
+          const { opened, skippedMissing: missing } = (await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode }, pressed(from))).out;
+          screen.close();
+          toast(home(from), { key: "layout.offer", text: missing ? fill(w.openedSome, { notes: notesIn(opened), missing }) : fill(w.opened, { notes: notesIn(opened) }) });
+        };
+        return {
+          says: tab.savedAt ? sentence(w.tabsSay, { when: h(Time, { at: tab.savedAt }), notes }) : sentence(w.tabsSayUndated, { notes }),
+          sketch: h(WindowSketch, { key: matter.key, label: matter.name, middle: { groups: [[...middle, ...notesOf(tab.paths, open, naming.value)]] } }),
+          acts: [h(Button, { key: "beside", tone: "main", label: w.beside, onPress: go("append") }), h(Button, { key: "instead", label: w.instead, onPress: go("replace") })],
+        };
+      };
+
+      const choose = (one: Matter) => () => { chosen.value = one.key; };
+      return () => {
+        const matter = shown.value;
+        if (!matter) return h(EmptyState, { density: "inline", reason: !inTeam ? w.emptySolo : desktop ? w.emptyTeam : w.emptyPhone });
+        const { says, sketch, acts } = matter.is === "offer" ? offerDrawn(matter) : matter.is === "former" ? formerDrawn(matter) : tabsDrawn(matter);
+        const others = matters.value.filter(one => one !== matter);
+        const endLabel = (one: Matter): Words => one.is === "offer" ? anotherOfferLabel(one.offer) : one.name;
+        const end = others.length > 2
+          ? h(Button, { label: fill(w.others, { n: others.length }), onPress: menu(() => others.map((one): Line => ({ id: `layout.${one.key}`, label: one.name, icon: one.icon, onPress: choose(one) }))) })
+          : others.map(one => h(Button, { key: one.key, icon: one.icon, label: endLabel(one), onPress: choose(one) }));
+        return [says, sketch, h(ActionRow, { key: "acts", label: matter.name, ...(others.length ? { end } : {}) }, ...acts)];
+      };
     });
-
-    let ended = false;
-    const cleanup = () => { if (ended) return; ended = true; stopDevice(); stopTeam(); stopTabs(); mounted.end(); };
-    host.life.on(screen.signal, "abort", cleanup, { once: true });
-    stay.leaving(cleanup);
   };
 }

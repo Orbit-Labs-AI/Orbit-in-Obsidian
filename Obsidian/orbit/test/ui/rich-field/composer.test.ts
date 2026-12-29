@@ -1403,3 +1403,28 @@ test("Send without asking (question=skipped) sends empty lapsed alongside empty 
   assert.equal(dragSent[0]?.lapsed[0]?.id, "p3");
   reopened.unload();
 });
+
+test("a key reads the whole text only for a trigger that looks at it, and then once", { tags: ["editor.composer"] }, async () => {
+  const typed = async (triggers: readonly Trigger[]): Promise<number> => {
+    const clock = new FakeClock();
+    const composer = new HeadlessComposer(
+      makeHost(),
+      new FakeDomElement("div", "en") as unknown as HTMLElement,
+      { label: "Reply", draft: ["atk", "whole-text"], send: async () => ({ done: true }) },
+      { triggers, writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock },
+    );
+    composer.load();
+    await composer.ready;
+    const field = composer.headlessField, whole = Object.getOwnPropertyDescriptor(HeadlessField.prototype, "text")!.get!;
+    let reads = 0;
+    Object.defineProperty(field, "text", { configurable: true, get: () => { reads++; return whole.call(field); } });
+    field.append("a");
+    composer.unload();
+    return reads;
+  };
+  const seen: string[] = [], looks = (id: string): Trigger => makeMentionTrigger({ id, going: now => { seen.push(now.text, now.text); return ""; } });
+  const none = await typed([]);
+  assert.equal(await typed([makeMentionTrigger()]), none, "a trigger that only wants its picks costs no look at the text");
+  assert.equal(await typed([looks("one"), looks("two")]), none + 1, "all triggers together read it once");
+  assert.deepEqual(seen.slice(-4), ["a", "a", "a", "a"]);
+});

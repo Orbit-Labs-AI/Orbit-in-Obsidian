@@ -119,14 +119,17 @@ test("what comes next is ordered and explained once, then filtered for a person 
     task("soon", { due: "2027-01-05", assignees: ["agent:a"] }),
     task("plain", { assignees: ["person:b"] }),
     task("running", { state: "running", assignees: ["person:a"] }),
+    task("review", { state: "running", accept: true, assignees: ["person:b"] }),
   ], { today, calendar });
   assert.deepEqual(graph.next(), [
     { id: "late", reasons: [{ code: "late" }] },
     { id: "soon", reasons: [{ code: "dueSoon" }] },
     { id: "A", reasons: [{ code: "deciding" }, { code: "unlocks", count: 4 }] },
+    { id: "running", reasons: [{ code: "going" }] },
+    { id: "review", reasons: [{ code: "accept" }] },
     { id: "plain", reasons: [{ code: "ready" }] },
   ]);
-  assert.deepEqual(graph.next("person:a").map(x => x.id), ["late", "A"]);
+  assert.deepEqual(graph.next("person:a").map(x => x.id), ["late", "A", "running"]);
   assert.deepEqual(graph.next("agent:a").map(x => x.id), ["soon", "A"]);
   assert.deepEqual(graph.next("unknown"), []);
 });
@@ -257,4 +260,22 @@ test("next() breaks ties by earlier due date within the same urgency band and by
     graph.next().map(x => x.id),
     ["z-late-earlier", "a-late-later", "z-soon-earlier", "a-soon-later", "long1", "z-many", "a-few"],
   );
+});
+
+test("reaching a year without holiday tables says so and calls no calendar day certain", () => {
+  const graph = readGraph([
+    task("a", { estimate: 2 }),
+    task("b", { prerequisites: ["a"], estimate: 2 }),
+  ], {
+    today: "2027-12-30",
+    calendar: (day, offset) => new Date(Date.parse(day + "T00:00:00Z") + offset * 86_400_000).toISOString().slice(0, 10),
+    missingYears: (_, offset) => offset >= 2 ? [2028] : [],
+  });
+  const plan = graph.plan();
+  assert.equal(plan.kind, "longestOpenChain");
+  assert.equal(plan.expectedEnd, undefined);
+  assert.equal(plan.margin, undefined);
+  assert.equal(plan.timing.size, 0);
+  assert.deepEqual(plan.missing, [{ code: "holidays", years: [2028] }]);
+  assert.deepEqual(graph.chain(), { tasks: ["a", "b"], days: 4 });
 });

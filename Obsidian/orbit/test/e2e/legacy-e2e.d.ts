@@ -73,4 +73,14 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
 
   export function profileProcesses(userdata: string): Promise<ProcessRow[]>;
   export function onInterrupt(handler: (signal: string) => void): () => void;
+  export function stopProcess(pid: number, options?: { force?: boolean; tree?: boolean; platform?: NodeJS.Platform }): Promise<void>;
+}
+
+declare module "*windows-app.mjs" {
+  export const OBSIDIAN_VERSION: string;
+  export const OBSIDIAN_WINDOWS_URL: string;
+  export const OBSIDIAN_WINDOWS_SHA256: string;
+  export function verifySha256(filePath: string, expectedHex: string): Promise<string>;
+  export function downloadVerifiedInstaller(options: { url?: string; sha256?: string; destFile: string }): Promise<{ file: string; sha256: string; bytes: number; cached: boolean; ms: number }>;
+  export function selectWindowsArchive(listing: string, arch?: string): string | null;
 }

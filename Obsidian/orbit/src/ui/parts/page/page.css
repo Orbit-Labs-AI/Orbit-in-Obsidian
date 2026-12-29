@@ -5,11 +5,12 @@
 
   .orbit-page {
     --orbit-page-edge: 64px;
+    --orbit-page-bottom: var(--view-bottom-spacing, 0px);
     display: grid;
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
     block-size: 100%;
-    /* What Obsidian's own views leave free for its floating bar on a phone. */
-    padding-block-end: var(--view-bottom-spacing, 0px);
+    /* What Obsidian's own views leave free for its floating bar on a phone, or the measured bar obstruction. */
+    padding-block-end: var(--orbit-page-bottom);
   }
 
   .orbit-page:has(> .orbit-alert-bar) {
@@ -129,8 +130,15 @@
 
   .orbit-page-seek,
   .orbit-page-close,
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding]) .orbit-page-field {
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding], [data-typing]) .orbit-page-field {
     display: none;
+  }
+
+  /* While the steps are tried, a field that somebody types in stays on the page and takes no room. */
+  .orbit-page-top[data-typing]:is([data-fold="2"], [data-fold="3"]) .orbit-page-field {
+    position: absolute;
+    inline-size: 0;
+    min-inline-size: 0;
   }
 
   .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding]) .orbit-page-seek,

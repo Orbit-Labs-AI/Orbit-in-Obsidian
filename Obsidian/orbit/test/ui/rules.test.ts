@@ -25,10 +25,8 @@ const allowed: Record<string, readonly string[]> = {
   "src/ui/shell/press.ts": ["Event"],
   "src/ui/rich-field/plain.ts": ["addEventListener"],
   "src/modules/docmodel/draft.ts": ["addEventListener"],
-  "src/modules/export/pdf/dialog.ts": ["addEventListener", "aria-label"],
   "src/modules/export/pdf/engine.ts": ["window", "globalThis", "setTimeout", "document", "innerHTML", "MutationObserver", "addEventListener"],
-  "src/modules/export/pdf/layout.ts": ["navigator", "document"],
-  "src/modules/export/pdf/preview.ts": ["window", "globalThis", "aria-label", "addEventListener", "IntersectionObserver"],
+  "src/modules/export/pdf/layout.ts": ["document"],
 };
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */
@@ -169,7 +167,7 @@ test("every variable of Obsidian that we read exists in Obsidian and in all reco
   const used = new Set([...styles().matchAll(/var\((--(?!orbit-)[a-z0-9-]+)/g)].map(match => match[1]!));
   for (const [theme, values] of Object.entries(themes)) assert.deepEqual([...used].filter(name => !(name in values)), [], theme);
   assert.ok(Object.keys(themes).length >= 12 && used.size > 10);
-  const own = new Set([...styles().matchAll(/(--orbit-[a-z-]+):/g)].map(match => match[1]!)), inline = new Set(["--orbit-columns", "--orbit-level"]);
+  const own = new Set([...styles().matchAll(/(--orbit-[a-z-]+):/g)].map(match => match[1]!)), inline = new Set(["--orbit-columns", "--orbit-level", "--orbit-port", "--orbit-share"]);
   assert.deepEqual([...styles().matchAll(/var\((--orbit-[a-z-]+)/g)].map(match => match[1]!).filter(name => !own.has(name) && !inline.has(name)), []);
 });
 

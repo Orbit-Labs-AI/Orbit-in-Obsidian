@@ -56,14 +56,14 @@ async function tunnel(socket: net.Socket, { address, proxy }: Hop) {
   }
 }
 
-function decode(response: http.IncomingMessage) {
+export function decodeBody(response: http.IncomingMessage) {
   const encoding = (response.headers["content-encoding"] ?? "").trim().toLowerCase();
   if (!encoding || /^(?:identity|none|utf-?8)$/.test(encoding)) return response;
   const decoder = encoding === "br" ? createBrotliDecompress()
     : encoding === "deflate" ? createInflate()
     : encoding === "gzip" || encoding === "x-gzip" ? createGunzip() : null;
   if (!decoder) throw new Error("Unsupported content encoding");
-  return compose(response, decoder);
+  return compose(response, decoder).on("error", () => response.destroy());
 }
 
 function secure(socket: net.Socket, host: string) {
@@ -107,14 +107,14 @@ export function socketTransport(sockets: {
         const req = http.request({
           host, path: url.pathname + url.search, createConnection: () => socket, signal,
           headers: { ...headers, Host: url.host, Connection: "close" }, maxHeaderSize: 32768,
-        }, resolve);
+        }, response => resolve(response.on("error", stop)));
         req.on("error", reject);
         req.on("upgrade", () => reject(new Error("Unexpected protocol upgrade")));
         req.end();
       });
       const fields: Record<string, string> = {};
       for (const [k, v] of Object.entries(response.headers)) if (typeof v === "string") fields[k] = v;
-      const out = (async function* () { yield* decode(response); })();
+      const out = (async function* () { yield* decodeBody(response); })();
       return { status: response.statusCode ?? 0, headers: fields, out };
     } catch (error) {
       stop();

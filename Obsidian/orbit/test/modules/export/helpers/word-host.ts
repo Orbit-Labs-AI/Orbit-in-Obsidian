@@ -1,4 +1,4 @@
-import type { WordDesktopBackend, WordHostAdapter } from "../../../../src/platform/word-adapter.ts";
+import type { WordHostAdapter } from "../../../../src/platform/word-adapter.ts";
 
 export function tinyPng(): Uint8Array {
   return new Uint8Array([
@@ -14,54 +14,11 @@ export function tinyPng(): Uint8Array {
 export function createMockWordAdapter(options?: {
   isMobile?: boolean;
   assets?: Record<string, Uint8Array>;
-  savePath?: string | null;
-  folderPath?: string | null;
-  existingFiles?: Record<string, Uint8Array>;
   pictureToPng?: NonNullable<WordHostAdapter["pictureToPng"]>;
 }) {
-  const isMobile = Boolean(options?.isMobile);
-  const written = new Map<string, Uint8Array>(Object.entries(options?.existingFiles ?? {}));
   const vaultWritten = new Map<string, Uint8Array>();
-  const opened: string[] = [];
-  let desktopLoads = 0;
-
-  const backend: WordDesktopBackend = {
-    async pickWordSavePath(defaultName) {
-      if (options?.savePath !== undefined) return options.savePath;
-      return "/out/" + defaultName + ".docx";
-    },
-    async pickWordFolder() {
-      if (options?.folderPath !== undefined) return options.folderPath;
-      return "/out";
-    },
-    openWordPath(target) {
-      opened.push(target);
-    },
-    async writeWordFile(target, bytes) {
-      written.set(target, new Uint8Array(bytes));
-    },
-    async listDirNames(dir) {
-      const prefix = dir.endsWith("/") ? dir : dir + "/";
-      return Array.from(written.keys())
-        .filter(p => p.startsWith(prefix) && !p.slice(prefix.length).includes("/"))
-        .map(p => p.slice(prefix.length));
-    },
-    isAbsolutePath: p => p.startsWith("/"),
-    normalizePath: p => p.replace(/\/+/g, "/").replace(/\/$/, "") || "/",
-    joinPath: (...parts) => parts.join("/").replace(/\/+/g, "/"),
-    dirnamePath: p => {
-      const i = p.lastIndexOf("/");
-      return i > 0 ? p.slice(0, i) : "/";
-    },
-  };
-
   const adapter: WordHostAdapter = {
-    isMobile,
-    async desktop() {
-      if (isMobile) return null;
-      desktopLoads++;
-      return backend;
-    },
+    isMobile: Boolean(options?.isMobile),
     async readBinaryAsset(assetPath) {
       return options?.assets?.[assetPath] ?? null;
     },
@@ -77,5 +34,5 @@ export function createMockWordAdapter(options?: {
     },
   };
 
-  return { adapter, written, vaultWritten, opened, getDesktopLoads: () => desktopLoads };
+  return { adapter, vaultWritten };
 }

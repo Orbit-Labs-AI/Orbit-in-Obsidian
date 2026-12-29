@@ -1,5 +1,6 @@
 import { layouts, taskKind, type BoardView, type ViewField } from "../../../contracts/board.ts"
 import { Refusal } from "../../../kernel/index.ts"
+import { authorLabel, authorOf } from "../../../shared/author.ts"
 import {
   ActionRow, AlertBar, asWritten, Button, Checkbox, component, confirm, fill, h, menu, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Opens, type Words,
 } from "../../../ui/index.ts"
@@ -22,6 +23,7 @@ const words = {
   gone: ["这个视图已不在这里，现在显示全部任务。", "This view isn’t here any more; All tasks is shown."], draft: ["把我的修改存为新视图…", "Save my changes as a new view…"],
   clash: ["{who}也刚改了：{what}", "{who} has just changed this too: {what}"], clashHere: ["别处刚改过：{what}", "Just changed elsewhere: {what}"], theirs: ["用对方的", "Take theirs"], saveds: ["用保存的", "Use the saved one"], mine: ["保留我的", "Keep mine"],
   unsupported: ["此版本暂不支持：{parts}，已按默认方式显示", "Not available yet: {parts}; shown without it"], on: ["显示", "shown"], off: ["不显示", "not shown"], usual: ["默认", "as usual"], onlyTitle: ["只有标题", "only the title"],
+  inbox: ["收件箱", "Inbox"], oneWaits: ["1 项等你处理", "1 waits for you"], manyWait: ["{n} 项等你处理", "{n} wait for you"],
 } as const satisfies Record<string, Words>
 const CHOICES: Readonly<Record<Exclude<ViewField, "filters">, Words>> = {
   layout: ["布局", "Layout"], search: ["搜索", "Search"], group: ["分组", "Group by"], swimlane: ["泳道", "Swimlanes"], order: ["排序", "Order by"], fields: ["字段", "Fields"], levels: ["子任务缩进", "Subtask levels"],
@@ -67,11 +69,14 @@ const NameForm = component({
       if (shown) {
         const now = [...board.opened.all.peek().own, ...board.opened.all.peek().shared].find(one => one.view === shown!.view) ?? shown
         if (now.$.revision !== shown.$.revision) { problem.value = now.name !== shown.name ? fill(words.renamedMeanwhile, { name: now.name }) : words.changedToo; shown = now; return }
-        board.did(KEY, fill(words.renamed, { name: typed }), await board.opened.rename(shown, typed, event))
+        const back = await board.opened.rename(shown, typed, event)
+        close()
+        board.did(KEY, fill(words.renamed, { name: typed }), back)
       } else {
-        board.did(KEY, fill(words.saved, { name: typed }), await board.opened.create(typed, view, shared.peek(), event))
+        const back = await board.opened.create(typed, view, shared.peek(), event)
+        close()
+        board.did(KEY, fill(words.saved, { name: typed }), back)
       }
-      close()
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
       problem.value = pair(error.says)
@@ -122,9 +127,14 @@ export const ViewNews = component({
 }, () => ({ board }) => {
   const { opened } = board, gone = opened.gone.value, clash = opened.clash.value, row = opened.saved.value, close: Exit = { label: words.dismiss, onPress: () => { opened.gone.value = null } }
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
-  if (!row || opened.today.value) return null
+  if (opened.today.value) {
+    const waiting = board.inboxWaiting.value
+    if (waiting <= 0) return null
+    return h(ActionRow, { label: words.inbox }, h(Button, { key: "inbox", label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }), onPress: () => board.openInbox() }))
+  }
+  if (!row) return null
   if (!opened.changed.value) return h(ActionRow, { label: words.actions }, sentence(board.alone ? words.asSaved : "shared" in row && row.shared ? words.shared : words.onlyMe, {}))
-  const by = clash?.by, who = !by || by.person === board.stay.me && !by.agent ? null : asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent.id } : { to: "person", person: by.person }))
+  const stamp = clash?.wrote ?? (clash?.by ? { by: clash.by } : null), by = authorOf(stamp), named = stamp && by ? board.author(stamp) : null, who = named && !named.you ? authorLabel(named) : null
   return [
     clash && h(AlertBar, { tone: "warn", text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
     h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keepShort, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.resetShort, onPress: () => opened.reset() })),

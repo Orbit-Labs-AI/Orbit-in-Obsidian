@@ -5,6 +5,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    gap: 4px 12px;
     box-sizing: content-box;
     min-block-size: var(--orbit-target);
     padding-block: 6px 32px;

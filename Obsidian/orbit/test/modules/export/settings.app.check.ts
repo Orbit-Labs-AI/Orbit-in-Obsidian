@@ -11,7 +11,7 @@ const session = await openOrbitApp({
   seedFiles: { "Alpha.md": "# Alpha\n\nA note.\n", ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ replaceBuiltin: false, customCss: oldCss, pageSize: "A5" }) },
 });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, ""));
-const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportPdf && (window as any).app.commands.commands["orbit:export.run"]);
+const ready = () => hand.until("the export runs", () => (window as any).app?.plugins?.plugins?.orbit?.exportPdf && (window as any).app.commands.commands["orbit:export.run-word"]);
 const said = (words: string) => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
 const found = (words: string) => (document.querySelector<HTMLElement>(".orbit-setting-find-results")?.innerText ?? "").replace(/\s+/g, " ").includes(words);
 const close = () => hand.run(() => { (window as any).app.setting.close(); });
@@ -22,34 +22,36 @@ const search = async (words: string) => {
   await hand.run(() => { const field = document.querySelector<HTMLInputElement>(".orbit-setting-find input")!; field.focus(); field.select(); });
   await hand.type(words);
 };
+/** A choice in the slip carries a line of its own when it is the default. */
 const menu = async () => {
   await hand.run(async () => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Alpha.md")); });
   await hand.until("the note stands", () => document.querySelector(".workspace-leaf.mod-active .view-action[aria-label='More options'], .workspace-leaf.mod-active .view-action[aria-label='更多选项']"));
   await hand.run(() => { document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-action[aria-label='More options'], .workspace-leaf.mod-active .view-action[aria-label='更多选项']")!.click(); });
   await hand.until("the menu stands", () => document.querySelector(".menu .menu-item"));
-  return hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].map(one => one.innerText.trim()).filter(words => words.includes("PDF")));
+  return hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].map(one => one.innerText.trim()).filter(words => words.includes("PDF") || /^(Export|导出)…$/.test(words)));
 };
-const dialogs = () => hand.run(() => ({ orbit: document.querySelectorAll(".orbit-pdf-dialog").length, all: document.querySelectorAll(".modal-container .modal").length }));
-const leave = async () => { await hand.key("Escape", "Escape", 27); await hand.until("the dialog is gone", () => !document.querySelector(".modal-container .modal")); };
+const dialogs = () => hand.run(() => ({ orbit: document.querySelectorAll(".orbit-dialog").length, own: document.querySelectorAll(".modal-container .modal").length }));
+const leave = async () => { await hand.key("Escape", "Escape", 27); await hand.until("the dialog is gone", () => !document.querySelector(".modal-container .modal, .orbit-dialog")); };
 const chooses = async (picture: string, entry: string, orbit: boolean) => {
   await hand.press("the entry", entry);
-  await hand.until("a dialog stands", () => document.querySelector(".modal-container .modal"));
+  await hand.until("a dialog stands", () => document.querySelector(".modal-container .modal, .orbit-dialog"));
   await new Promise(done => setTimeout(done, 1200));
   await hand.picture(picture);
-  assert.deepEqual(await dialogs(), { orbit: orbit ? 1 : 0, all: 1 });
+  assert.deepEqual(await dialogs(), { orbit: orbit ? 1 : 0, own: orbit ? 0 : 1 });
   await leave();
 };
 const builtin = async (orbit: boolean) => {
   await hand.run(() => { (window as any).app.commands.executeCommandById("workspace:export-pdf"); });
-  await hand.until("a dialog stands", () => document.querySelector(".modal-container .modal"));
-  assert.deepEqual(await dialogs(), { orbit: orbit ? 1 : 0, all: 1 });
+  await hand.until("a dialog stands", () => document.querySelector(".modal-container .modal, .orbit-dialog"));
+  assert.deepEqual(await dialogs(), { orbit: orbit ? 1 : 0, own: orbit ? 0 : 1 });
   await leave();
 };
 
 await walk(session, hand, "export-settings", ready, [
-  ["what orbit-pdf had stored is taken over", async () => {
+  ["starts with Orbit's own defaults and reads only the dialog's last options from orbit-pdf", async () => {
     await hand.run(() => { const { vault } = (window as any).app; vault.setConfig("settingsPopoutWindow", false); vault.setConfig("nativeMenus", false); });
-    assert.deepEqual(await values(), [false, oldCss, "A5"]);
+    await hand.until("the last options are read", () => (window as any).app.plugins.plugins.orbit.exportPdf.settings.pageSize === "A5");
+    assert.deepEqual(await values(), [true, "", "A5"]);
   }],
   ["Orbit has one entry under Community plugins", async () => {
     await open();
@@ -60,40 +62,49 @@ await walk(session, hand, "export-settings", ready, [
   }],
   ["both settings are found in English", async () => {
     await search("pdf export uses obsidian default");
-    await hand.until("the first is found", found, "“Export to PDF” opens Obsidian's own export.");
+    await hand.until("the first is found", found, "“Export to PDF” opens Orbit's export.");
     await hand.picture("2-find-replace-en");
     await search("css for pdf");
-    await hand.until("the second is found", found, "Exported PDFs add the CSS you wrote.");
+    await hand.until("the second is found", found, "Exported PDFs use no CSS of your own.");
     await hand.picture("3-find-css-en");
     await close();
   }],
-  ["off: the menu and the command of Obsidian open its own export, and Orbit has an entry beside it", async () => {
-    assert.deepEqual((await menu()).sort(), ["Export to PDF with Orbit…", "Export to PDF..."].sort());
-    await hand.picture("4-menu-off-en");
-    await chooses("5-dialog-off-en", "Export to PDF...", false);
-    await builtin(false);
+  ["on: the menu and the command of Obsidian open Orbit's export, and Orbit has an entry beside it", async () => {
+    assert.deepEqual((await menu()).sort(), ["Export to PDF...", "Export…"].sort());
+    await hand.picture("4-menu-on-en");
+    await chooses("5-dialog-on-en", "Export to PDF...", true);
+    await builtin(true);
   }],
-  ["switched on the page, without a restart: both open Orbit's export", async () => {
+  ["switched off and back on on the page, without a restart: both follow at once", async () => {
     await open("writing");
-    await hand.until("the sentence stands", said, "“Export to PDF” opens Obsidian's own export.");
+    await hand.until("the sentence stands", said, "“Export to PDF” opens Orbit's export.");
+    await hand.press("the word", "Orbit's export");
+    await choose("Obsidian's own export");
+    await hand.until("the sentence follows", said, "“Export to PDF” opens Obsidian's own export.");
+    await hand.picture("6-page-off-en");
+    await close();
+    assert.equal((await menu()).length, 2);
+    await chooses("7-dialog-off-en", "Export to PDF...", false);
+    await builtin(false);
+    await open("writing");
+    await hand.until("the sentence stands off", said, "“Export to PDF” opens Obsidian's own export.");
     await hand.press("the word", "Obsidian's own export");
     await choose("Orbit's export");
-    await hand.until("the sentence follows", said, "“Export to PDF” opens Orbit's export.");
-    await hand.picture("6-page-on-en");
+    await hand.until("the sentence follows on", said, "“Export to PDF” opens Orbit's export.");
     await close();
-    assert.deepEqual(await menu(), ["Export to PDF..."]);
-    await chooses("7-dialog-on-en", "Export to PDF...", true);
+    assert.equal((await menu()).length, 2);
+    await chooses("7b-dialog-on-en", "Export to PDF...", true);
     await builtin(true);
   }],
   ["the CSS is changed in its field and counts at once", async () => {
     await open();
     await search("css for pdf");
-    await hand.press("the word", "add the CSS you wrote");
+    await hand.press("the word", "use no CSS of your own");
     await hand.until("the field stands", () => document.querySelector(".orbit-layer textarea, .orbit-layer [contenteditable=true], .orbit-layer .cm-content"));
     await hand.picture("8-css-field-en");
     await hand.run(() => { const field = document.querySelector<HTMLElement>(".orbit-layer textarea, .orbit-layer [contenteditable=true], .orbit-layer .cm-content")!; field.focus(); if (field instanceof HTMLTextAreaElement) field.select(); else getSelection()!.selectAllChildren(field); });
     await hand.type(css);
-    await hand.key("Enter", "Enter", 13, 4);
+    await hand.run(() => { (document.activeElement as HTMLElement).blur(); });
     await hand.until("the export has it", (css: string) => (window as any).app.plugins.plugins.orbit.exportPdf.settings.customCss === css, css);
     await close();
   }],
@@ -120,9 +131,9 @@ await walk(session, hand, "export-settings", ready, [
     await close();
     const entries = await menu();
     assert.equal(entries.length, 2, entries.join());
-    assert.ok(entries.includes("用 Orbit 导出为 PDF…"));
+    assert.ok(entries.includes("导出…"));
     await hand.picture("11-menu-off-zh");
-    await chooses("12-dialog-off-zh", entries.find(words => !words.includes("Orbit"))!, false);
+    await chooses("12-dialog-off-zh", entries.find(words => words !== "导出…")!, false);
   }],
   ["the old file is as it was", async () => {
     const { readFile } = await import("node:fs/promises");

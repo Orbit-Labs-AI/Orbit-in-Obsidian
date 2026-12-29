@@ -17,6 +17,8 @@ export const ItemLink = component({
     number: s.optional(s.text()),
     /** A status in place of the sign. */
     sign: s.optional(s.slot()),
+    /** In the middle of a sentence that says already what it is: the name alone, in the color of a link. */
+    bare: s.preset(s.flag(), false),
     /** In a list: the lines of a long name hang under its first word, not under the sign. */
     hang: s.preset(s.flag(), false),
     /** With the command key or the middle button it opens beside what is there. */
@@ -42,13 +44,13 @@ export const ItemLink = component({
     told = true;
     hint(ui.ground, ui.life, link.current, { text: () => { const { missing } = ui.props.peek(); return missing ? ui.say(missing) : null; } });
   });
-  return ({ title, to, number, sign, hang, missing }) => createElement("span", {
-    ...ui.at(undefined, { to, hang, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-labelledby": `${ui.id("kind")} ${ui.id("text")} ${ui.id("sign")}`, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
+  return ({ title, to, number, sign, bare, hang, missing }) => createElement("span", {
+    ...ui.at(undefined, { to, bare, hang, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-labelledby": `${ui.id("kind")} ${ui.id("text")} ${ui.id("sign")}`, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
     onClick: (event: MouseEvent) => open(event.metaKey || event.ctrlKey), onAuxClick: (event: MouseEvent) => { if (event.button === 1) open(true); },
     onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); open(event.metaKey || event.ctrlKey); } },
   },
   createElement("span", { class: "orbit", id: ui.id("kind"), hidden: true }, `${ui.say(to)}${ui.say(["：", ":"])}`),
-  createElement("span", { ...ui.at("sign"), id: ui.id("sign") }, sign ?? createElement(Icon, { name: SIGNS[to] })),
+  !bare && createElement("span", { ...ui.at("sign"), id: ui.id("sign") }, sign ?? createElement(Icon, { name: SIGNS[to] })),
   createElement("span", { ...ui.at("text"), id: ui.id("text") },
     createElement("span", ui.at("title"), to === "note" ? ui.say([`《${title}》`, title]) : title),
     number && createElement("span", ui.at("number"), " ", number)),

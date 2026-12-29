@@ -11,11 +11,11 @@
 node Obsidian/orbit/test/e2e/touch.app.check.ts phone
 node Obsidian/orbit/test/e2e/touch.app.check.ts tablet
 node Obsidian/orbit/test/e2e/touch.app.check.ts split
-node Obsidian/orbit/test/e2e/touch.app.check.ts kill
-node Obsidian/orbit/test/e2e/touch.app.check.ts immediate
+node Obsidian/orbit/test/modules/editor/kill.app.check.ts phone
+node Obsidian/orbit/test/modules/editor/kill.app.check.ts tablet
 ```
 
-手机初始宽 390、高 844，平板初始宽 820、高 1180。两者都会在任务打开时旋转屏幕。分屏检查将平板窗口缩窄到 507 像素。两项恢复检查都分两次输入一条评论，强制终止渲染进程，再检查草稿列表和重新打开的输入框。`kill` 的目标是最后一次输入后 300 毫秒终止，`immediate` 不加延时。两项检查都打印实际间隔，都不等待保存完成。
+手机初始宽 390、高 844，平板初始宽 820、高 1180。两者都会在任务打开时旋转屏幕。分屏检查将平板窗口缩窄到 507 像素。[终止检查](../modules/editor/kill.app.check.ts)（英文）在每个保留草稿的输入框中输入两次，相隔 40 毫秒，在最后一次输入后 0、50 和 300 毫秒强制终止渲染进程（平板不测 50 毫秒），再重新打开输入框。检查还涵盖输入法尚未完成的词、设备拒绝保存的文字，以及同一时刻的两次输入。后一种情况下，第二次输入可能丢失，因为每次写入都要等上一次返回结果。
 
 这些检查模拟触摸操作和 Obsidian 上报的屏幕边距。它们不能证明真机软键盘遮住了哪些内容、iOS 结束应用后还保留了什么，也不能反映真机的响应速度。
 
@@ -27,4 +27,4 @@ node Obsidian/orbit/test/e2e/touch.app.check.ts immediate
 
 [Touch](touch.ts)（英文）继承 [Hand](hand.ts)（英文）。用 `tap`、`longPress`、`swipe(selector, dx, dy)` 和 `turn()` 模拟手势。`write` 轻触输入框，上报高度为 336 像素的键盘，直到调用 `keyboard(0)`。`visible` 检查内容，`target` 检查实际可点的区域，例如包住输入框的标签。两者都检查屏幕边缘、键盘和其他元素是否挡住了内容。`target` 还检查宽高是否都达到 44 像素；`action` 会再轻触并验证结果。所有布局问题最后一起报告。设置 `ORBIT_APP_PICTURES` 可保留截图。
 
-添加恢复检查时，参考[评论步骤](../modules/comment/touch.ts)（英文）：输入后记录 `performance.now()`，确认文字已出现才调用 `killAndReturn(typed, 300)`，然后重新打开同一条目，再次核对文字。
+新增保留草稿的输入框时，在[终止检查](../modules/editor/kill.app.check.ts)（英文）中加入它的位置：如何打开，以及文字显示在哪里。

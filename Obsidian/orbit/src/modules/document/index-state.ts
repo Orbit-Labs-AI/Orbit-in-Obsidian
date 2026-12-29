@@ -112,8 +112,12 @@ export class RegisterIndex {
     return this.#byKey.get(key);
   }
 
-  cloneRows(): Map<FileKey, FileRecord> {
-    return new Map(this.#byKey);
+  rows(): Iterable<FileRecord> {
+    return this.#byKey.values();
+  }
+
+  get hasLinkedPaths(): boolean {
+    return this.#privateLinks.size > 0 || this.#collidingPaths.size > 0;
   }
 
   rebuild(rows: Iterable<FileRecord>): void {

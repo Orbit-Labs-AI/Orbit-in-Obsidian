@@ -1,3 +1,4 @@
+import { bookmarked } from "./bookmarks.ts";
 import type * as DocxModule from "docx";
 import type * as DocxMathModule from "docx/math";
 import type { StillImageData } from "../../../shared/still.ts";
@@ -227,9 +228,7 @@ export function buildDisplayMath(
       alignment: "center",
       children: [new mathMod.Math({ children: [...components] })],
     });
-    const paraChildren: DocxModule.ParagraphChild[] = bookmarkId
-      ? [new docx.Bookmark({ id: bookmarkId, children: [mathPara] })]
-      : [mathPara];
+    const paraChildren = bookmarked(docx, bookmarkId, [mathPara]);
     centerChild = new docx.Paragraph({
       style: "Equation",
       ...(pageBreakBefore && !equationNumber ? { pageBreakBefore: true } : {}),
@@ -244,9 +243,7 @@ export function buildDisplayMath(
       const maxH = Math.round(twipToPx(maxHeightTwip) * 0.45);
       const clamped = clampPictureSize(input.fallback.widthPx, input.fallback.heightPx, maxW, maxH);
       const run = makeImageRunForMath(docx, input.fallback.data, clamped.widthPx, clamped.heightPx, stripped, onSvgWithoutFallback);
-      const paraChildren: DocxModule.ParagraphChild[] = bookmarkId
-        ? [new docx.Bookmark({ id: bookmarkId, children: [run] })]
-        : [run];
+      const paraChildren = bookmarked(docx, bookmarkId, [run]);
       centerChild = new docx.Paragraph({
         style: "Equation",
         ...(pageBreakBefore && !equationNumber ? { pageBreakBefore: true } : {}),
@@ -254,9 +251,7 @@ export function buildDisplayMath(
       });
     } else {
       const codeRun = new docx.TextRun({ text: stripped || "(empty formula)" });
-      const paraChildren: DocxModule.ParagraphChild[] = bookmarkId
-        ? [new docx.Bookmark({ id: bookmarkId, children: [codeRun] })]
-        : [codeRun];
+      const paraChildren = bookmarked(docx, bookmarkId, [codeRun]);
       centerChild = new docx.Paragraph({
         style: "CodeBlock",
         alignment: docx.AlignmentType.CENTER,

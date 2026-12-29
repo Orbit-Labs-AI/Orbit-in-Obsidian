@@ -250,7 +250,7 @@ export const modules: readonly Module[] = [
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
-  { of: exportModule, load: () => import("../../../src/modules/export/settings.ts") },
+  { of: exportModule, load: () => import("../../../src/modules/export/index.ts") },
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
   { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
   probeModule,

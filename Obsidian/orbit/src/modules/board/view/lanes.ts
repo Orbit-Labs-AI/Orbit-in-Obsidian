@@ -31,6 +31,6 @@ export class Lanes {
 
   draw(entries: Entries<Row>): Child {
     const { rows, by } = this
-    return columns<Row>({ ...entries, lanes: this.all(), lane: this.of, by, part: this.when, parts: WHEN, ...by !== "project" && { group: rows.project, groups: rows.projects.value }, widths: rows.board.widths, means: this.means, onMove: this.move })
+    return columns<Row>({ ...entries, key: entries.place, lanes: this.all(), lane: this.of, by, part: this.when, parts: WHEN, ...by !== "project" && { group: rows.project, groups: rows.projects.value }, widths: rows.board.widths, means: this.means, onMove: this.move } as never)
   }
 }

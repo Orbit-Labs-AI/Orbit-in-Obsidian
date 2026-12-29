@@ -1,6 +1,6 @@
 import { match, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { termsOf, withheld } from "../../../src/modules/model/consent.ts";
+import { readOf, termsOf, withheld } from "../../../src/modules/model/consent.ts";
 import { selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
 import { catalogue, facts, opus, own, work } from "./pi.ts";
 
@@ -66,13 +66,92 @@ test("without room in the month, or without knowing it, nothing is released", { 
   strictEqual(at(20, 19_999_999), null);
   strictEqual(at(20, 20_000_000), "month-limit");
   strictEqual(at(20, null), "usage-off");
+  strictEqual(at(20, Number.NaN), "usage-off");
+  strictEqual(at(20, -1), "usage-off");
+  strictEqual(at(20, Number.POSITIVE_INFINITY), "usage-off");
   strictEqual(at(0, null), null);
+});
+
+test("changing destination, route api, cached read price or tier step invalidates consent even when disclosure text is unchanged", { tags: ["model.disclosure"] }, () => {
+  const basePlan = selection(facts()).plan({});
+  if ("why" in basePlan) throw new Error(basePlan.says.en);
+  const base = termsOf(basePlan, month);
+  const sameTextScheme = termsOf({ ...basePlan, destination: basePlan.destination.replace("https://", "") }, month);
+  strictEqual(sameTextScheme.disclosure.en, base.disclosure.en);
+  notStrictEqual(sameTextScheme.notice, base.notice);
+  strictEqual(withheld(sameTextScheme, yes(base))?.why, "consent");
+
+  const otherHost = termsOf({ ...basePlan, destination: "https://other.example/v1/messages" }, month);
+  notStrictEqual(otherHost.notice, base.notice);
+  strictEqual(withheld(otherHost, yes(base))?.why, "consent");
+
+  const otherApi = termsOf({ ...basePlan, handle: { ...basePlan.handle, api: "openai-responses" } }, month);
+  strictEqual(otherApi.disclosure.en, base.disclosure.en);
+  notStrictEqual(otherApi.notice, base.notice);
+  strictEqual(withheld(otherApi, yes(base))?.why, "consent");
+
+  const otherCacheRead = termsOf({ ...basePlan, handle: { ...basePlan.handle, cost: { ...basePlan.handle.cost, cacheRead: basePlan.handle.cost.cacheRead + 0.5 } } }, month);
+  strictEqual(otherCacheRead.disclosure.en, base.disclosure.en);
+  notStrictEqual(otherCacheRead.notice, base.notice);
+  strictEqual(withheld(otherCacheRead, yes(base))?.why, "consent");
+
+  const tieredModel = catalogue.providers.flatMap(p => p.models.map(m => ({ p, m }))).find(({ m }) => m.type === "chat" && m.cost.tiers?.length)!;
+  const tieredAccount = { ...work, provider: tieredModel.p.id };
+  const tieredPlan = selection(facts({ accounts: [tieredAccount], payers: [{ provider: tieredModel.p.id, account: tieredAccount.account, label: tieredAccount.label }] })).plan({ model: `${tieredModel.p.id}/${tieredModel.m.id}`, level: tieredModel.m.type === "chat" ? tieredModel.m.supportedThinkingLevels[0] : undefined });
+  if ("why" in tieredPlan) throw new Error(tieredPlan.says.en);
+  const tieredBase = termsOf(tieredPlan, month);
+  const movedStep = termsOf({
+    ...tieredPlan,
+    handle: {
+      ...tieredPlan.handle,
+      cost: {
+        ...tieredPlan.handle.cost,
+        tiers: tieredPlan.handle.cost.tiers!.map((tier, index) => index === 0 ? { ...tier, inputTokensAbove: tier.inputTokensAbove + 10_000 } : tier),
+      },
+    },
+  }, month);
+  strictEqual(movedStep.disclosure.en, tieredBase.disclosure.en);
+  notStrictEqual(movedStep.notice, tieredBase.notice);
+  strictEqual(withheld(movedStep, yes(tieredBase))?.why, "consent");
 });
 
 test("the words name recipient, address, payer and the highest price in both languages", { tags: ["model.disclosure"] }, () => {
   const { disclosure, dearest } = terms();
   for (const text of [disclosure.zh, disclosure.en]) for (const part of ["Anthropic", "api.anthropic.com/v1/messages", "Claude Opus 5.6", "Work key", String(dearest.written)]) ok(text.includes(part), part);
+  match(disclosure.en, /Each token is a small piece of text\..*\$/);
+  match(disclosure.zh, /每个 Token 是一小段文字。.*美元/);
   const google = { accounts: [{ ...work, provider: "google" }], payers: [{ provider: "google", account: work.account, label: work.label }] };
   match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /knows no price/);
   match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /improve its products/);
+});
+
+test("changed and unreadable usage messages give plain next steps in both languages", { tags: ["model.disclosure", "model.cost-limit"] }, () => {
+  const changed = withheld(terms(), yes(), "old-seal");
+  strictEqual(changed?.why, "changed");
+  match(changed!.says.en, /review the new terms/i);
+  strictEqual(/look at what holds now/i.test(changed!.says.en), false);
+  match(changed!.says.zh, /查看新的条件/);
+
+  const unreadable = withheld(terms({}, {}, { limit: 20, used: null }), yes());
+  strictEqual(unreadable?.why, "usage-off");
+  match(unreadable!.says.en, /try again/i);
+  strictEqual(/what this month has used/i.test(unreadable!.says.en), false);
+  strictEqual(/this version/i.test(unreadable!.says.en), false);
+  match(unreadable!.says.zh, /再试/);
+  strictEqual(/这个版本/.test(unreadable!.says.zh), false);
+
+  const absent = withheld(terms({}, {}, { limit: 20, used: null }), yes(), undefined, "absent");
+  strictEqual(absent?.why, "usage-off");
+  match(absent!.says.en, /this version/i);
+  match(absent!.says.zh, /这个版本/);
+});
+
+test("whoever agreed before and is asked again reads what has changed since", { tags: ["model.disclosure"] }, () => {
+  const had = terms(), given = [{ ...yes()[0]!, read: readOf(had) }], asks = (now: typeof had, before = given) => withheld(now, before)!.says.en;
+  match(asks(terms(priced({ output: 999 }))), /You agreed before, but since then the price is another one/);
+  match(asks(terms({ accounts: [{ ...work, revision: 2 }] })), /has another key/);
+  match(asks({ ...had, notice: "other", disclosure: { zh: "新", en: "New" } }), /the wording has changed/);
+  match(asks({ ...had, notice: "other", destination: "https://example.org/v1" }), /text now goes to example\.org/);
+  match(asks({ ...had, notice: "other" }, [yes()[0]!] as never), /the address, the price, the key or the wording is another one/);
+  match(asks(had, [{ ...given[0]!, notice: "" }]), /You have to agree first/);
 });

@@ -9,7 +9,7 @@ import { freeze } from "./store/table.ts";
 export type Feature = `${string}.${string}`;
 export interface Stamp {
   readonly act: ActId; readonly n: number; readonly at?: string; readonly by?: By; readonly device: string | null;
-  readonly old?: { readonly from: string; readonly place: string; readonly broughtBy?: By };
+  readonly old?: { readonly from: string; readonly bound?: string; readonly edition?: "team" | "personal"; readonly place: string; readonly broughtBy?: By };
 }
 
 export interface Property<T = any> {
@@ -57,7 +57,7 @@ interface Base<I, O, P> {
   readonly example?: { readonly input: I; readonly output?: O };
 }
 type ActionSays<I> = (input: I, language: keyof Words, nameOf: (key: string) => string) => string;
-interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true }
+interface Action<I> { readonly says: ActionSays<I>; readonly inNotes?: true; readonly imports?: true }
 export type ReadSpec<I, O, P> = Base<I, O, P> & { readonly does: "read"; readonly properties?: never };
 export type WriteSpec<I, O, P> = Base<I, O, P> & Action<I> & { readonly does: "write"; readonly writes: readonly Writes[]; readonly silent?: never; readonly properties?: never };
 export type SilentWriteSpec<I, O, P> = Base<I, O, P> & {
@@ -164,13 +164,20 @@ export interface ViewData extends Surface { readonly place: "main" | "side"; rea
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
 export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
 export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });
+/** What a window with this choice looks like: colors by their names in Obsidian. `now` is the window as it stands. */
+export type Sample = "now" | Readonly<Record<`--${string}`, string>>;
 export type LineWord =
   | { readonly words: Words; readonly act?: Press }
-  | { readonly now: string; readonly name: Words; readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press }[] };
+  | {
+      readonly now: string; readonly name: Words;
+      /** Marked beforehand on the first page, and done by the button that ends it. Until then nothing has changed. */
+      readonly offer?: string;
+      readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press; readonly sample?: Sample }[];
+    };
 export type Line =
   | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
   | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press; readonly or?: readonly Press[] }
   | { readonly kind: "act"; readonly id: string; readonly act: Press };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
@@ -181,6 +188,9 @@ export interface Way {
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
   readonly needs?: "note";
+  readonly readOld?: (params: Readonly<Record<string, string>>, workspace: "solo" | "team") => Readonly<Record<string, string>> | null;
+  /** In the menu of a file or of several: offered only if one of them is such a thing. */
+  readonly only?: readonly ("note" | "folder" | "other")[];
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
   readonly hotkey?: string;
 }
@@ -212,6 +222,7 @@ export function command<const O extends Operation>(invokes: O, more?: CommandSam
 export function way<const K extends Exclude<Way["kind"], "command">, const O extends Operation, const M extends WayMore = {}>(
   kind: K, invokes: O, more?: M,
 ): Given<never, K> & { readonly id: WayId<O, M>; readonly feature: O["feature"]; readonly name?: Words; readonly data: Way & { readonly kind: K; readonly invokes: O } } {
+  if (kind === "link" && invokes.does !== "read") throw new Error("A link can only open a read operation");
   const id = (more?.id ?? invokes.id) as WayId<O, M>;
   const { order, when, replaces, name } = more ?? {};
   const data = { kind, invokes, ...more } as Way & { readonly kind: K; readonly invokes: O };
@@ -275,7 +286,7 @@ export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesCh
 
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
-interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature }
+interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature; readonly agent?: "may" | "asks" }
 export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Words | undefined>>
   : [T] extends [boolean] ? { readonly on: Words; readonly off: Words }
@@ -288,6 +299,7 @@ export interface Setting<T = any> extends Meta {
   readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
   readonly for: "team" | "person" | "device"; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
+  readonly agent?: "may" | "asks";
 }
 export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type"> & { type: Type<T>; normal: NoInfer<T> } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
 export function options(of: Contract): [string, Option | Setting][] {
@@ -301,7 +313,7 @@ export interface Contract {
   readonly what?: Words;
   readonly when?: When;
   readonly fixed?: true;
-  readonly guards?: true;
+  readonly guards?: true | "shared";
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];

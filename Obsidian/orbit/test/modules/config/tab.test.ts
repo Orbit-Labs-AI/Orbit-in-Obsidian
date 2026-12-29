@@ -10,6 +10,7 @@ import { keepOwnAppearance } from "../../../src/contracts/config.ts";
 import {
   canReset,
   equalValue,
+  foreignEditWords,
   isChanged,
   lineOf,
   lockWords,
@@ -47,6 +48,15 @@ function fakeHost(lang: "zh" | "en" = "zh"): Host {
 }
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
+
+test("the sync page can introduce protection without a sync module", { tags: ["guard.private-folder", "guard.mass-deletion"] }, () => {
+  const sync = PAGES.find(page => page.id === "sync")!;
+  for (const id of ["guard.private-folder", "guard.deletion-limit"]) {
+    const intro = lineOf(sync.what, [id]);
+    assert.match(intro.zh, /私有/);
+    assert.match(intro.en, /private/);
+  }
+});
 
 test("pages.ts matches pages.jsonl verbatim", () => {
   const file = path.resolve(import.meta.dirname, "../../../scripts/settings/pages.jsonl");
@@ -139,7 +149,7 @@ test("sentence formatting handles every placeholder, plural, list length, and va
   assert.equal(keepOwnAppearance.replaces[0].read(false), false);
 });
 
-test("only pages whose modules are installed appear, Agents stays out for noon, and team-only pages stay hidden alone", { tags: ["runtime.solo-workspace-mode"] }, () => {
+test("only pages whose modules are installed appear, and team-only pages stay hidden alone", { tags: ["runtime.solo-workspace-mode"] }, () => {
   const settings = loadRegisterSettings([
     "ui.language",
     "layout.text-width-default",
@@ -168,7 +178,7 @@ test("only pages whose modules are installed appear, Agents stays out for noon, 
   const solo = createStandinStay({ workspace: { kind: "solo" }, modules: installed });
   const soloGroups = buildTabGroups({ host: fakeHost("zh"), stay: solo.stay, modules: installed });
   const soloPages = (soloGroups[0]?.rows ?? []).filter(isPage);
-  assert.deepEqual(soloPages.map(p => p.id), ["general", "features", "writing"]);
+  assert.deepEqual(soloPages.map(p => p.id), ["general", "features", "writing", "agents"]);
 
   const generalSolo = soloPages.find(p => p.id === "general")!;
   assert.ok(generalSolo.groups.some(g => g.id === "general.advanced-inline" && g.heading === "高级"));
@@ -185,7 +195,7 @@ test("only pages whose modules are installed appear, Agents stays out for noon, 
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
   const teamPages = (teamGroups[0]?.rows ?? []).filter(isPage);
-  assert.deepEqual(teamPages.map(p => p.id), ["general", "features", "writing", "team"]);
+  assert.deepEqual(teamPages.map(p => p.id), ["general", "features", "writing", "agents", "team"]);
   const generalTeam = teamPages.find(p => p.id === "general")!;
   assert.ok(generalTeam.groups.some(g => g.id === "general.advanced-entry"));
   assert.equal(matchesWhen({ workspace: "team" }, { workspace: { kind: "solo" }, form: "computer" }), false);
@@ -232,7 +242,6 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
     stay: standin.stay,
     modules,
     parts,
-    hiddenPages: new Set(),
   });
   const elapsed = performance.now() - t0;
 
@@ -345,5 +354,70 @@ test("the line below the name of a page speaks only of what stands on it", () =>
   const settings = loadRegisterSettings(), ids = settings.map(({ id }) => id), writing = PAGES.find(({ id }) => id === "writing")!;
   assert.deepEqual(lineOf(writing.what, ["comment.show-in-margin", "export.pdf-custom-css"]), { zh: "评论和导出。", en: "Comments and export." });
   assert.deepEqual(lineOf(writing.what, ids), { zh: "评论、链接卡片、示意图和导出。", en: "Comments, link cards, diagrams and export." });
+  assert.equal(lineOf([{ zh: "评论", en: "comments" }, { zh: "Agent 做什么", en: "what agents do" }], []).zh, "评论和 Agent 做什么。");
   assert.deepEqual(lineOf(writing.what, ["card.show-in"]), { zh: "链接卡片。", en: "Link cards." });
+});
+
+test("lockWords formats the lock date in local time rather than UTC (ui-42)", () => {
+  const localMorning = new Date(2026, 11, 29, 0, 30, 0).getTime();
+  const words = lockWords({
+    value: true,
+    from: "team",
+    locked: true,
+    wrote: { act: "a1", at: localMorning, by: { kind: "person", id: "u1", name: "Ada" }, device: "d1" },
+  });
+  assert.ok(words);
+  assert.match(words[0], /12 月 29 日/);
+  assert.match(words[1], /29 Dec/);
+});
+
+test("foreignEditWords distinguishes changes by the same person elsewhere from another person (ui-44)", () => {
+  const setting = loadRegisterSettings().find(s => s.id === "ui.language")!;
+  const samePerson = foreignEditWords(setting, {
+    value: "en",
+    from: "person",
+    locked: false,
+    wrote: { act: "a2", at: Date.now(), by: { kind: "person", id: "me-1", name: "Lin" }, device: "other-mac" },
+  }, "⌘", "me-1");
+  assert.match(samePerson[0], /^你在别处刚改成了：/);
+  assert.match(samePerson[1], /^You just changed this elsewhere to: /);
+  assert.doesNotMatch(samePerson[0], /Lin/);
+  const otherPerson = foreignEditWords(setting, {
+    value: "en",
+    from: "team",
+    locked: false,
+    wrote: { act: "a3", at: Date.now(), by: { kind: "person", id: "other-2", name: "Ada" }, device: "other-mac" },
+  }, "⌘", "me-1");
+  assert.match(otherPerson[0], /^Ada刚改成了：/);
+  assert.match(otherPerson[1], /^Ada just changed this to: /);
+});
+
+test("connectSettingsTab refreshes open page list when a tells setting changes elsewhere and General falls back to ui.language (ui-44, #9020)", () => {
+  const lang = loadRegisterSettings().find(s => s.id === "ui.language")!;
+  const uiMod: ModuleState = { id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: [lang] };
+  const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [uiMod] });
+  let refreshes = 0;
+  let lastGroups: readonly TabGroup[] = [];
+  const fakeTab: SettingsTab = {
+    device: { form: "computer", carrier: null },
+    fill(groups) { lastGroups = groups; },
+    refresh() { refreshes += 1; },
+    settle() {},
+    close() {},
+    async open() {},
+  };
+  const host = fakeHost();
+  const stop = connectSettingsTab({ host, stay: stand.stay, tab: fakeTab });
+  try {
+    const pagesRow = lastGroups.find(g => g.id === "orbit.pages")?.rows as readonly TabPage[] | undefined;
+    const general = pagesRow?.find(p => p.id === "general");
+    assert.ok(general, "General page present");
+    assert.equal(general.value(), "与 Obsidian 相同");
+    const before = refreshes;
+    stand.setRemote("ui.language", "en", "person");
+    assert.ok(refreshes > before, "tab refreshed on remote tells change");
+    assert.equal(general.value(), "English");
+  } finally {
+    stop();
+  }
 });

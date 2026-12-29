@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { exportModule, pdfCustomCss, replaceBuiltinPdf } from "../../../src/contracts/export.ts";
-import { Orbit, updateSettings, type Json, type Setting } from "../../../src/kernel/index.ts";
+import { signal } from "@preact/signals";
+import { startsWithOrbit } from "../../../src/contracts/config.ts";
+import { exportHost, exportModule, openExport, pdfCustomCss, replaceBuiltinPdf } from "../../../src/contracts/export.ts";
+import { deviceSettings, offer, Orbit, settings, updateSettings, type Json, type Setting } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { followChoices, takeOverChoices } from "../../../src/modules/export/choices.ts";
+import { followChoices } from "../../../src/modules/export/choices.ts";
+import type { ExportModule } from "../../../src/modules/export/module.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { createMockPdfWorld, type MockPdfHostOptions } from "./helpers/pdf-host.ts";
 
@@ -18,20 +22,51 @@ async function kernel() {
   return {
     get orbit() { return orbit; },
     settle: () => world.finish(orbit.still()),
-    finish: <T>(work: Promise<T>) => world.finish(work),
     set: async (of: Setting, value: Json) => { await world.finish(orbit.me.call(updateSettings, { set: { [of.id]: value }, for: of.for })); await world.finish(orbit.still()); },
     values: () => [orbit.me.setting(replaceBuiltinPdf), orbit.me.setting(pdfCustomCss)],
-    async restart() { await world.finish(orbit.close()); orbit = await open(); },
+    close: () => world.finish(orbit.close()),
   };
 }
 
 async function running(options: MockPdfHostOptions = {}) {
   const home = await kernel(), host = await createMockPdfWorld({ files: { [NOTE]: "# One\n" }, ...options });
-  await home.finish(takeOverChoices(home.orbit.me, host.adapter));
   const stop = followChoices(home.orbit.me, next => host.module.choose(next));
   await home.settle();
-  await host.module.start();
-  return { home, host, end: () => { stop(); host.dispose(); } };
+  await host.module.load();
+  return { home, host, end: async () => { stop(); await home.close(); host.dispose(); } };
+}
+
+async function startExport(
+  world: World,
+  mac: Device,
+  options: MockPdfHostOptions = {},
+  overrideRead?: () => Promise<Record<string, unknown>>,
+) {
+  const pdf = await createMockPdfWorld({ files: { [NOTE]: "# One\n" }, ...options });
+  const reported: unknown[] = [];
+  let module: ExportModule | undefined;
+  const host = { ...pdf.exports.ui.host, report: (error: unknown) => { reported.push(error); } };
+  const adapter = overrideRead ? { ...pdf.adapter, readOldChoices: overrideRead } : pdf.adapter;
+  const orbit: Orbit = await world.finish(Orbit.open(mac.host(), modules, {
+    ...mac.setup(),
+    services: [
+      offer(screens, { for: () => ({ host, here: null, note: signal(null), stay: (until: AbortSignal) => orbit.stay(orbit.me, until) }) as unknown as Screens }),
+      offer(exportHost, { for: () => ({ open: async () => ({ adapter, word: pdf.word.adapter }), runs: found => {
+        module = found as ExportModule | undefined;
+        if (module) { module.open = () => {}; module.say = () => {}; }
+      } }) }),
+    ],
+  }));
+  await world.finish(orbit.caughtUp());
+  const stop = orbit.me.items(startsWithOrbit, () => {});
+  await world.finish(orbit.still());
+  return {
+    orbit, pdf, reported,
+    get module() { return module; },
+    values: () => [orbit.me.setting(replaceBuiltinPdf), orbit.me.setting(pdfCustomCss)],
+    set: async (of: Setting, value: Json) => { await world.finish(orbit.me.call(updateSettings, { set: { [of.id]: value }, for: of.for })); await world.finish(orbit.still()); },
+    end: async () => { stop(); await world.finish(orbit.close()); pdf.dispose(); },
+  };
 }
 
 describe("the two settings of the export", () => {
@@ -47,21 +82,6 @@ describe("the two settings of the export", () => {
     }
   });
 
-  it("give Obsidian's own export back and replace it again while the plugin runs", async () => {
-    const { home, host, end } = await running();
-    try {
-      const menu = () => host.triggerFileMenu(host.note(NOTE), "more-options", true).map(({ title }) => title);
-      host.builtinState.proto.printToPdf(host.note(NOTE));
-      assert.deepEqual([host.builtinState.calls, host.module.dialogs.size, menu()], [0, 1, []]);
-      await home.set(replaceBuiltinPdf, false);
-      host.builtinState.proto.printToPdf(host.note(NOTE));
-      assert.deepEqual([host.builtinState.calls, host.module.dialogs.size, menu()], [1, 1, ["用 Orbit 导出为 PDF…"]]);
-      await home.set(replaceBuiltinPdf, true);
-      host.builtinState.proto.printToPdf(host.note(NOTE));
-      assert.deepEqual([host.builtinState.calls, host.module.dialogs.size, menu()], [1, 2, []]);
-    } finally { end(); }
-  });
-
   it("put a changed CSS into the next export and never into the file of the dialog", async () => {
     const { home, host, end } = await running();
     try {
@@ -70,36 +90,76 @@ describe("the two settings of the export", () => {
       await host.module.rememberSettings({ ...host.module.settings, pageSize: "A5" });
       assert.equal(host.storedOwnData?.pageSize, "A5");
       assert.deepEqual(Object.keys(host.storedOwnData!).filter(key => key === "customCss" || key === "replaceBuiltin"), []);
-      await host.module.onExternalSettingsChange();
+      await host.module.load();
       assert.equal(host.module.settings.customCss, "h1 { color: teal }");
-    } finally { end(); }
+    } finally { await end(); }
   });
 
-  for (const from of ["settings", "legacySettings"] as const) it(`are taken over from ${from === "settings" ? "this plugin's file" : "orbit-pdf"} and the old values stay where they are`, async () => {
+  it("do not import old orbit-pdf choices at start, reading only the dialog's last options and avoiding cross-device conflicts", async () => {
     const old = { replaceBuiltin: false, customCss: "p { color: red }", pageSize: "A3" };
-    const { home, host, end } = await running({ [from]: old });
+    const world = new World(9), macA = new Device(world, modules, "lin-a"), macB = new Device(world, modules, "lin-b");
+    const copy = (from: Device, to: Device) => { for (const path of from.disk.names()) { const data = from.disk.peek(path); if (data !== undefined) to.disk.put(path, data); } };
+    let a = await startExport(world, macA, { legacySettings: old });
+    let b = await startExport(world, macB, { legacySettings: old });
     try {
-      assert.deepEqual(home.values(), [false, "p { color: red }"]);
-      assert.deepEqual([host.module.settings.replaceBuiltin, host.module.settings.customCss, host.module.settings.pageSize], [false, "p { color: red }", "A3"]);
-      if (from === "settings") assert.deepEqual(host.storedOwnData, old);
-    } finally { end(); }
+      assert.deepEqual(a.values(), [true, ""]);
+      assert.deepEqual([a.module!.settings.replaceBuiltin, a.module!.settings.customCss, a.module!.settings.pageSize], [true, "", "A3"]);
+      assert.equal(a.orbit.me.get(settings, "export@me"), undefined);
+      assert.equal(a.orbit.me.get(deviceSettings, "export"), undefined);
+
+      await a.set(pdfCustomCss, "p { color: red }");
+      await a.set(pdfCustomCss, null);
+      copy(macA, macB);
+      copy(macB, macA);
+      await world.finish(a.orbit.still());
+      await world.finish(b.orbit.still());
+      assert.deepEqual(a.values(), [true, ""]);
+      assert.deepEqual(b.values(), [true, ""]);
+
+      await a.end();
+      await b.end();
+      a = await startExport(world, macA, { legacySettings: old });
+      b = await startExport(world, macB, { legacySettings: old });
+      assert.deepEqual(a.orbit.me.get(settings, "export@me")?.$.open ?? [], []);
+      assert.deepEqual(b.orbit.me.get(settings, "export@me")?.$.open ?? [], []);
+      await b.set(pdfCustomCss, "p { color: blue }");
+      copy(macB, macA);
+      await world.finish(a.orbit.still());
+      assert.deepEqual(a.values(), [true, "p { color: blue }"]);
+      assert.deepEqual(b.values(), [true, "p { color: blue }"]);
+    } finally {
+      await a.end();
+      await b.end();
+    }
   });
 
-  it("are taken over once: what was changed or put back to normal afterwards stays so after a restart", async () => {
-    const { home, host, end } = await running({ legacySettings: { replaceBuiltin: false, customCss: "p { color: red }" } });
-    try {
-      await home.set(replaceBuiltinPdf, null);
-      await home.set(pdfCustomCss, "p { color: blue }");
-      await home.restart();
-      await home.finish(takeOverChoices(home.orbit.me, host.adapter));
-      assert.deepEqual(home.values(), [true, "p { color: blue }"]);
-    } finally { end(); }
+  it("skip an old value of the wrong kind and shorten CSS that is too long in their replaces readers", () => {
+    assert.equal(replaceBuiltinPdf.replaces[0].read("no"), undefined);
+    assert.equal(replaceBuiltinPdf.replaces[0].read(false), false);
+    assert.equal(pdfCustomCss.replaces[0].read(false), undefined);
+    assert.equal(pdfCustomCss.replaces[0].read("x".repeat(20_001)), "x".repeat(20_000));
   });
 
-  it("skip an old value of the wrong kind and shorten CSS that is too long", async () => {
-    const { home, end } = await running({ settings: { replaceBuiltin: "no", customCss: "x".repeat(20_001) } });
+  it("retry reading the device's old dialog options after a temporary read failure on start", async () => {
+    const busy = Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    let reads = 0;
+    const world = new World(11), mac = new Device(world, modules, "lin");
+    const run = await startExport(world, mac, {}, async () => {
+      reads++;
+      if (reads === 1) throw busy;
+      return { pageSize: "A3" };
+    });
     try {
-      assert.deepEqual(home.values(), [true, "x".repeat(20_000)]);
-    } finally { end(); }
+      assert.equal(reads, 1);
+      assert.equal(run.reported.length, 1);
+      assert.equal(run.reported[0], busy);
+      assert.equal(run.module!.settings.pageSize, "A4");
+
+      await world.finish(run.orbit.me.call(openExport, { path: NOTE }));
+      assert.equal(reads, 2);
+      assert.equal(run.module!.settings.pageSize, "A3");
+    } finally {
+      await run.end();
+    }
   });
 });

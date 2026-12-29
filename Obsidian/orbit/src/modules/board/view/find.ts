@@ -17,13 +17,13 @@ export const Toggle = component({
   return ({ label, count, digits, tone }) => h(FilterChip, { label, count, digits, on, tone: tone ?? "ink" })
 })
 
-type Counted = { readonly id: string; readonly count: number }
-/** While somebody types in the search, what stood in the line stays there in its order and with room for its number. */
+type Counted = { readonly id: string; readonly count: number; readonly on: boolean }
+/** While somebody types in the search, the line stands still: what stood there stays, in its order and with room for its number. Only what is chosen meanwhile joins it, so that no filter works unseen. */
 function standing(board: Board) {
   let place = "", held: ReadonlyMap<string, number> = new Map()
   return (now: readonly Counted[]): readonly (readonly [id: string, digits: number])[] => {
-    const at = `${board.opened.start.value}/${board.layout.value}`, wide = now.map(({ id, count }) => [id, String(count).length] as const)
-    held = new Map(board.view.value.search && at === place ? [...held, ...wide.filter(([id]) => !held.has(id))] : wide)
+    const at = `${board.opened.start.value}/${board.layout.value}`, still = board.view.value.search && at === place
+    held = new Map([...still ? held : [], ...now.filter(({ id, on }) => !still || on && !held.has(id)).map(({ id, count }) => [id, String(count).length] as const)])
     place = at
     return [...held]
   }
@@ -43,7 +43,7 @@ export function controls(board: Board) {
   const faces = (): Gathers | undefined => {
     if (!board.people) return undefined
     const counts = new Map(board.counts.value.values["assignees"]?.map(one => [one.value, one.count])), all = new Map(board.known.value.map(one => [valueOf(one), one]))
-    const stand = facesStand([...all.keys()].map(id => ({ id, count: counts.get(id) ?? 0 })).filter(({ id, count }) => count > 0 || board.has("assignees", id)).sort((a, b) => b.count - a.count).slice(0, FACES)).filter(([id]) => all.has(id))
+    const stand = facesStand([...all.keys()].map(id => ({ id, count: counts.get(id) ?? 0, on: board.has("assignees", id) })).filter(({ count, on }) => count > 0 || on).sort((a, b) => b.count - a.count).filter(({ on }, at) => at < FACES || on)).filter(([id]) => all.has(id))
     if (!stand.length) return undefined
     const chosen = stand.filter(([id]) => board.has("assignees", id)).map(([id]) => board.person(all.get(id)!))
     return {

@@ -9,6 +9,8 @@ const words = {
   label: say("订购标签", "Order the labels"), print: say("把书送去印刷", "Send the book to the printer"),
   fee: say("第二张表里的费用还是去年的，要按新的价目改吗？", "The fees in the second table are last year’s. Shall I take the new price list?"),
   tide: say("潮汐表缺了三月", "The tide table lacks March"), answer: say("是的，用新的", "Yes, take the new one"),
+  dueWord: say("到期", "Due"), acceptWord: say("验收", "Accept"), replyWord: say("回复", "Reply"),
+  tomorrow: say("明天", "Tomorrow"),
 };
 const session = await openOrbitApp({ name: "inbox", deadlineMs: 55_000, seedFiles: { "Harbour guide.md": "# Harbour guide\n\nThe fees.\n" } });
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input);
@@ -16,7 +18,7 @@ const hand = new Hand(send, shots && join(shots, language + "-"));
 const ready = () => hand.until("kernel and commands", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && !!(window as any).app.commands.commands["orbit:inbox.open"]);
 const call = (who: "me" | "agent", id: string, input: object, expect?: string) => hand.run(async (who, id, input, expect) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-  const speaker = who === "me" ? orbit.me : orbit.as({ person: orbit.me.me, agent: { id: "AlphainO" } }, "agent");
+  const speaker = who === "me" ? orbit.me : orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent");
   return (await speaker.call(orbit.named(id), input, expect ? { expect } : {})).out;
 }, who, id, input, expect ?? "");
 const view = ".workspace-leaf-content[data-type='orbit-inbox.main']", row = view + " [role=row][data-id*='/']";
@@ -29,7 +31,7 @@ const focusOn = async (title: string) => { await hand.until("focus on " + title,
 const theme = (dark: boolean) => hand.run(dark => { document.body.classList.toggle("theme-dark", dark); document.body.classList.toggle("theme-light", !dark); }, dark);
 const side = (px: number) => hand.run(px => { (window as any).app.workspace.rightSplit.setSize(px); }, px);
 
-await walk(session, hand, "inbox", ready, [["open by command, open an item, answer and put away by keyboard, find it all again after a restart", async () => {
+await walk(session, hand, "inbox", ready, [["open by command, open an item, set deadline, answer and put away by keyboard, find it all again after a restart", async () => {
   if (language === "zh") { await hand.run(() => localStorage.setItem("language", "zh")); await session.relaunch(); await ready(); }
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
   await hand.run(() => { const { app } = window as any; app.workspace.leftSplit.collapse(); return app.workspace.openLinkText("Harbour guide.md", ""); });
@@ -39,14 +41,18 @@ await walk(session, hand, "inbox", ready, [["open by command, open an item, answ
   const { file } = await call("me", "document.ensure-key", { path: "Harbour guide.md" });
   await call("agent", "comment.create", { on: { item: file }, text: words.fee });
   await call("agent", "comment.create", { on: { item: file }, text: words.tide });
-  const today = new Date(), day = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+  const date = (when: Date) => [when.getFullYear(), String(when.getMonth() + 1).padStart(2, "0"), String(when.getDate()).padStart(2, "0")].join("-");
+  const today = new Date(), day = date(today), tomorrow = date(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1));
   await call("me", "task.create", { title: words.print, due: day });
   const { tasks: [task] } = await call("agent", "task.create", { title: words.label });
   await call("agent", "task.submit", { tasks: [task], report: "Ordered" });
   await rows(4);
+  const groupCount = await hand.run(selector => document.querySelectorAll(selector).length, view + " [role=row][data-kind='group']");
+  assert.equal(groupCount, 0, "one flat list with no kind headings");
   const shown = await texts();
-  assert.ok(shown[0]!.includes(words.label) && shown[3]!.includes(words.print), shown.join("\n"));
-  assert.ok(shown.some(text => text.includes(words.fee) && text.includes("Harbour guide") && text.includes("AlphainO")), shown.join("\n"));
+  assert.ok(shown[0]!.includes(words.print) && shown[0]!.includes(words.dueWord), shown.join("\n"));
+  assert.ok(shown[1]!.includes(words.label) && shown[1]!.includes(words.acceptWord), shown.join("\n"));
+  assert.ok(shown.some(text => text.includes(words.fee) && text.includes(words.replyWord) && text.includes("Harbour guide") && text.includes("AlphainO")), shown.join("\n"));
   assert.doesNotMatch(shown.join(), /同事|成员|\b(colleague|member)\b/i);
   for (const dark of [false, true]) { await theme(dark); for (const px of [300, 420]) { await side(px); await hand.picture("list-" + (dark ? "dark" : "light") + "-" + px); } }
   await theme(false);
@@ -58,6 +64,17 @@ await walk(session, hand, "inbox", ready, [["open by command, open an item, answ
     return [getComputedStyle(document.querySelector(row)!).backgroundColor, getComputedStyle(el).backgroundColor];
   }, row, view + " .view-content");
   assert.equal(bed, ground, "the list stands on the ground of the sidebar");
+
+  await focusOn(words.label);
+  await hand.key("d", "KeyD", 68);
+  await hand.until("the due date picker popover", words => document.querySelector<HTMLElement>(".orbit-layer[data-kind='popover']")?.innerText.includes(words) ?? false, words.tomorrow);
+  await hand.picture("deadline");
+  await hand.press("pick tomorrow", words.tomorrow);
+  await hand.until("task due date updated to tomorrow", async (taskKey: string, expected: string) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const got = (await orbit.me.call(orbit.named("task.get"), { task: taskKey })).out;
+    return got?.fields?.due === expected;
+  }, task, tomorrow);
 
   await focusOn(words.tide);
   await hand.key("r", "KeyR", 82);

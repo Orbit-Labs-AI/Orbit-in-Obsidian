@@ -5,7 +5,7 @@ import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assign
 import type { Look } from "../../kernel/index.ts"
 import { addDays, localDay } from "../../shared/day.ts"
 import { accepted, acceptorOf, concerns, heldOf, identities, type Acceptance } from "../../shared/held.ts"
-import { closed, TaskIndex } from "../../shared/tasks.ts"
+import { closed, taskReading, type TaskIndex } from "../../shared/tasks.ts"
 import { partsOfToday } from "./today.ts"
 
 export interface Item {
@@ -53,7 +53,7 @@ export class Tasks {
   readonly byKey: ReadonlyMap<string, Item>
 
   constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted, ties }: Asking, before?: Tasks) {
-    const index = this.index = new TaskIndex(rows, { today, deleted: key => look.fate(taskRecords, key) === "deleted" ? deleted?.get(key) : undefined, ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
+    const index = this.index = taskReading(rows, { today, deleted, isDeleted: key => look.fate(taskRecords, key) === "deleted", ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
     const sees = new Map<ProjectKey, boolean>(), projectOf = (key: TaskKey) => {
       const project = index.project(key)
       if (project && !sees.has(project)) sees.set(project, look.get(projectRecords, project) !== undefined)
@@ -177,6 +177,9 @@ export function knownIn(items: readonly Item[], me: string, workspace: "solo" | 
   return [...found.values()]
 }
 
+/** When it was closed, one way or the other, also in the archive; the field Finished tells only of what is done. */
+export const closedAt = ({ finished, canceled }: Item): string | null => finished ?? canceled
+
 const WEEK = 7
 export function dueTimeOf({ row, due, overdue }: Pick<Item, "row" | "due" | "overdue">, today: string): DueTime | null {
   if (closed(row)) return null
@@ -184,6 +187,7 @@ export function dueTimeOf({ row, due, overdue }: Pick<Item, "row" | "due" | "ove
 }
 /** Today is one of the seven days on either side, as in a filter by the last or the next seven. */
 export function whenOf(item: Item, today: string): "overdue" | "week" | "later" | "none" | "just" | "before" {
-  if (item.status === "done" || item.status === "canceled") return item.finished && localDay(item.finished) >= addDays(today, 1 - WEEK) ? "just" : "before"
-  return !item.due ? "none" : item.due < today ? "overdue" : item.due <= addDays(today, WEEK - 1) ? "week" : "later"
+  const at = closedAt(item)
+  if (closed(item.row)) return at && localDay(at) >= addDays(today, 1 - WEEK) ? "just" : "before"
+  return !item.due ? "none" : item.overdue ? "overdue" : item.due < today ? "before" : item.due <= addDays(today, WEEK - 1) ? "week" : "later"
 }

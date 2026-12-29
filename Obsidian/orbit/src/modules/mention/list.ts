@@ -1,0 +1,97 @@
+import type { TriggerAsking, TriggerCode } from "../../contracts/editor.ts";
+import { addressKey, CJK, noWish, sameAddress, type Address, type Choice, type Taken } from "../../contracts/mention.ts";
+import { isOpaqueId } from "../../shared/author.ts";
+import { createMatchIndex } from "../../shared/match/index.ts";
+import { asWritten, fill, type Host, type Words } from "../../ui/index.ts";
+import { fold, written, type Names } from "./names.ts";
+import { goesOn, type HeadingRow, type NoteRow, type Notes } from "./notes.ts";
+import { words } from "./words.ts";
+
+export interface AgentRow { readonly is: "agent"; readonly agent: Extract<Address, { to: "agent" }>; readonly name: string; readonly can: boolean; readonly owner?: string; readonly device?: string }
+export interface SaysRow { readonly is: "says"; readonly says: Words }
+export type Row = AgentRow | NoteRow | HeadingRow | SaysRow;
+
+export interface Known {
+  readonly host: Host;
+  readonly notes: Notes | null;
+  agents(): readonly AgentRow[];
+  names(): Names;
+  fileOf(path: string): Taken;
+}
+
+const CALLED = ["agent", "ai", "助手", "智能体"];
+const ICONS = { agent: "orbit", note: "file-text", heading: "heading", says: "info" } as const;
+
+export function agentsFor(agents: readonly AgentRow[], query: string): readonly AgentRow[] {
+  if (!query) return agents;
+  const index = createMatchIndex(agents.map(one => ({ id: addressKey(one.agent), name: titleOf(one), oldNames: [one.agent.agent], symptoms: CALLED, data: one })));
+  return index.search(query).flatMap(({ entry }) => entry.data && goesOn(entry.name, query) ? [entry.data] : []);
+}
+
+export function listOf({ host, notes, agents, names, fileOf }: Known): Pick<TriggerCode<Row>, "notAfter" | "show" | "into" | "text" | "value"> & { find(asking: TriggerAsking<Row>): readonly Row[] | Promise<readonly Row[]> } {
+  const say = (text: Words): string => text[host.language.value === "zh" ? 0 : 1];
+  const says = (text: Words): readonly SaysRow[] => [{ is: "says", says: text }];
+  const within = (note: NoteRow, query: string): readonly Row[] | Promise<readonly Row[]> => {
+    const told = (rows: readonly HeadingRow[]): readonly Row[] => rows.length || query ? rows : says(words.noHeadings);
+    const found = notes?.headings(note, query) ?? [];
+    return found instanceof Promise ? found.then(told, () => says(words.unread)) : told(found);
+  };
+  return {
+    notAfter: new RegExp(`(?!${CJK})[\\p{L}\\p{N}_@/\\\\.+-]`, "u"),
+    find({ query, inside }) {
+      const [note] = inside;
+      if (note?.is === "note") return within(note, query);
+      const mine = agents();
+      return [...agentsFor(mine, query), ...query || mine.length ? [] : says(words.noAgent), ...notes?.find(query) ?? []];
+    },
+    show(row, line) {
+      const view = line.ownerDocument, add = (parent: HTMLElement, name: string, text = ""): HTMLElement => {
+        const made = view.createElement("div");
+        made.className = name;
+        made.textContent = text;
+        parent.append(made);
+        return made;
+      };
+      line.classList.add("mod-complex");
+      const sign = host.icon(ICONS[row.is]);
+      if (sign) add(add(line, "suggestion-icon"), "suggestion-flair").append(sign);
+      const content = add(line, "suggestion-content");
+      add(content, "suggestion-title", row.is === "says" ? say(row.says) : row.is === "heading" ? row.title : row.is === "agent" ? titleOf(row) : row.name);
+      const note = row.is === "agent" ? [detailOf(agents(), row), say(row.can ? words.agent : words.cannot)].filter(Boolean).join(" · ") : row.is === "heading" ? say(fill(words.heading, { level: row.level })) : row.is === "note" ? row.folder : "";
+      if (note) add(content, "suggestion-note", note);
+    },
+    into: row => row.is === "note",
+    text(row, { query }: TriggerAsking<Row>) {
+      if (row.is === "says") return `@${query}`;
+      if (row.is === "agent") return `${written(row.agent, names())} `;
+      return row.is === "note" ? notes!.linkTo(row) : notes!.linkTo(row.note, row.way);
+    },
+    value(row) {
+      if (row.is === "says") return undefined;
+      const choice: Choice = row.is === "agent" ? { target: row.agent, wish: noWish, ask: row.can }
+        : { target: fileOf(row.is === "note" ? row.path : row.note.path), wish: noWish, ask: false };
+      return JSON.stringify(choice);
+    },
+  };
+}
+const titleOf = (row: AgentRow): string => isOpaqueId(row.name) ? words.agent[1] : row.name;
+
+function detailOf(agents: readonly AgentRow[], row: AgentRow): string {
+  const peers = agents.filter(other => fold(titleOf(other)) === fold(titleOf(row)));
+  if (peers.length < 2) return "";
+  const label = (one: AgentRow, value?: string): string => value && !isOpaqueId(value, [one.agent.person, one.agent.agent]) ? value.trim() : "";
+  const owner = label(row, row.owner), device = label(row, row.device);
+  const sameOwner = peers.filter(other => fold(label(other, other.owner)) === fold(owner));
+  if (owner && sameOwner.length === 1) return owner;
+  const sameDevice = sameOwner.filter(other => fold(label(other, other.device)) === fold(device));
+  const detail = owner && sameDevice.length === sameOwner.length ? owner : [owner, device].filter(Boolean).join(" · ");
+  const order = sameDevice.findIndex(other => sameAddress(other.agent, row.agent));
+  return sameDevice.length < 2 || order < 0 ? detail : `${detail} ${order + 1}`.trim();
+}
+
+export function nameOf(agents: readonly AgentRow[], { person, agent }: { readonly person: string; readonly agent: string }): Words {
+  const row = agents.find(one => one.agent.person === person && one.agent.agent === agent);
+  if (!row) return words.agent;
+  const name = titleOf(row), detail = detailOf(agents, row);
+  return detail ? [`${name}（${detail}）`, `${name} (${detail})`] : asWritten(name);
+}

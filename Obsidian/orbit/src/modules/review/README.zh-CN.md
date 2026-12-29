@@ -2,12 +2,14 @@
 
 [English](README.md) | 简体中文
 
-按 [`document`](../document/README.zh-CN.md) 提供的持久文件编号跟踪一篇笔记某个版本的审阅状态：改名与互换文件名各自保留原审阅，复制或原路径新建的笔记不会继承通过结论。
+说明谁对一篇笔记的哪个版本给出了意见、现在轮到谁，以及之后有什么变化。审阅记录绑定在 [`document`](../document/README.zh-CN.md) 提供的笔记持久编号上，因此改名和互换名称后仍然跟着原来的笔记，复制出来的笔记重新开始。
 
-## 阶段 1（个人工作区）
+- 状态： `waiting`、`sent-back`（“要求修改”）、`revised`、`approved`、`changed`（“已通过，之后有修改”）、`withdrawn`。状态由 `review.reviews` 中的步骤和答复推算（`evaluateReview`），每台设备结果相同。只有发起请求才开始新的一轮。
+- 不依赖 Git 的版本： 每次答复都会保存当时的全文（`review.texts`）。一个版本是整篇笔记连同属性，不包括换行符、字节顺序标记，以及早先版本留在笔记里的那一行彩色提示（`countedText`）。之后的任何修改都会自动显示，在 Obsidian 之外的修改也一样。
+- 只有一种读法： 笔记上方的提示行、弹窗、列表、收件箱、统计和 Agent 都通过 `read.ts` 中的 `Reviews` 读取；谁可以做什么，只看合约中的 `reviewRights` 一张表。
+- 最终由本人决定： `review.approve`、`review.send-back` 和 `review.reopen` 都是 `agent: "never"`，无论点按、回车还是 `Mod+Enter`，都需要本人操作。Agent 可以提交审阅、标为已修改、查询和核验。
+- 两台设备： 两份答复都会保留。针对较新版本的答复有效，另一份同时显示；针对同一版本时，要求修改优先于通过。同一篇笔记有两份记录时，以更严格的规则和更早的日期为准。
+- 笔记上方的提示行（`line.ts`）：为当前查看的人写的一句话（`told.ts`）、现在等他做的一件事，其余操作收在一个图标后面。它随 Orbit 启动，高度始终不变；早先版本的那一行如果只有它自己的固定文字，就不再重复显示。弹窗使用同样的步骤（`steps.ts`）。
+- 弹窗： 中间显示请求的说明、需要改什么，或自本人上次答复以来的变化；审阅人、评论和历史各自收成一行。
 
-- 状态：`waiting`（待审阅）、`sent-back`（已退回）、`revised`（已修改，待复审）、`approved`（已通过）、`changed`（已通过，之后有修改）。
-- 无 Git 版本核验：`review.approve` 会保存通过时的笔记全文快照（`review.reviews.snapshot`）；之后无论在 Obsidian 内外修改正文，都会自动标为 `changed`，并可一键打开 `ui` 的 `Diff` 对比组件（`reviewDiff` 调用 `h(Diff, { before, after, names })`）查看改动并再次通过。
-- 结论归本人：`review.approve`、`review.send-back` 和 `review.reopen` 为 `agent: "never"`，点击、回车与 `Mod+Enter` 均携带本人按键；Agent 可以调用 `review.submit`、`review.revise`、`review.list` 和 `review.check`。
-- 双设备并发：两台设备同时作出的结论都会保留在 `decisions` 中；以较新版本的结论为准，另一条同时显示且不丢失；若针对完全相同的版本，退回优先于通过。
-- 界面：笔记顶部显示一行无边框细线审阅条（通过 `Screens.noteTop` 挂载），`review` 条目详情在 `detail` 弹窗中打开，并将等待处理的审阅贡献给 `inbox.waiting`。
+在团队中保护审阅意见的部分完成之前，本模块只对个人工作区开启（`when: { workspace: "solo" }`）。尚待完成的内容列在 `src/contracts/review.ts` 的 `toBuild` 中。

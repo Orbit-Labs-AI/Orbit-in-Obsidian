@@ -3,7 +3,7 @@ import { estimateWords, priorities, type Priority } from "../../../contracts/tas
 import { daysBetween, localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
 import { fill, formatDay, type Words } from "../../../ui/index.ts"
-import type { Item } from "../tasks.ts"
+import { closedAt, type Item } from "../tasks.ts"
 import { namesOf, pair, type Board } from "./board.ts"
 
 const words = {
@@ -27,7 +27,7 @@ export function dayWords(day: string, today: string): Words {
   const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = Math.abs(away) > FAR && day.slice(0, 4) !== today.slice(0, 4)
   if (Math.abs(away) < 2) return [formatDay(day, "zh", { base: today }), formatDay(day, "en", { base: today })]
   const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at)
-  return [say("zh-CN"), say("en")]
+  return [say("zh-CN"), say("en-GB")]
 }
 
 const LONG = 60
@@ -47,9 +47,8 @@ export function lineOf(board: Board, item: Item): { readonly state: "in-review" 
 export function dueOf(item: Item, today: string, dense = false): { readonly said: Words | undefined; readonly late: boolean } {
   if (closed(item.row)) {
     if (dense) return { said: item.due ? dayWords(item.due, today) : undefined, late: false }
-    const at = item.status === "done" ? item.finished : item.canceled
-    const day = at ? dayWords(localDay(at), today) : undefined
-    return { said: day && fill(item.status === "done" ? words.finishedOn : words.canceledOn, { day }), late: false }
+    const at = closedAt(item), day = at ? dayWords(localDay(at), today) : undefined
+    return { said: day && fill(item.row.status === "done" ? words.finishedOn : words.canceledOn, { day }), late: false }
   }
   if (!item.due) return { said: undefined, late: false }
   const late = item.overdue ? daysBetween(item.due, today) : 0

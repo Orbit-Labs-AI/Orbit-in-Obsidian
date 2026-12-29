@@ -1,5 +1,7 @@
-import { BEFORE_NAME, CJK, linkTo, MORE_OF_NAME, sameAddress, type Address, type Name, type Reference, type Span, type Target } from "../../contracts/mention.ts";
-import type { Key } from "../../kernel/index.ts";
+import { BEFORE_NAME, CJK, mentionLink, MORE_OF_NAME, sameAddress, type Address, type Name, type Reference, type Span, type Target } from "../../contracts/mention.ts";
+import { linkAddress, readLink } from "../../contracts/links.ts";
+import { Refusal, type Key } from "../../kernel/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 
 export type Why = "several" | "unknown" | "gone" | "coming" | "broken";
@@ -11,7 +13,7 @@ export interface Listed {
   readonly was?: readonly string[];
 }
 
-const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
+export const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
 const EVERYONE = ["all", "everyone", "所有人"];
 const HAS_CJK = new RegExp(CJK, "u");
 const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
@@ -19,9 +21,11 @@ const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
 export class Names {
   readonly known: readonly Listed[];
   readonly team: boolean;
+  readonly here: { readonly vault: string; readonly person: string } | undefined;
   readonly longest: number;
   readonly #by = new Map<string, Listed[]>();
-  constructor(known: readonly Listed[], team: boolean) {
+  constructor(known: readonly Listed[], team: boolean, here?: Names["here"]) {
+    this.here = here;
     this.known = known;
     this.team = team;
     for (const one of known) for (const key of new Set(one.names.map(fold))) this.#by.set(key, [...(this.#by.get(key) ?? []), one]);
@@ -90,6 +94,8 @@ const LINK = /^obsidian:\/\/orbit\?(person|agent|group|task|decision|project|thr
 function decoded(text: string): string | null { try { return decodeURIComponent(text); } catch (error) { if (error instanceof URIError) return null; throw error; } }
 
 export function linked(link: string, names: Names, look: Look): Target | Why | null {
+  const current = readLink(mentionLink, link);
+  if (current) return names.byId(current.target) ?? "unknown";
   const hit = LINK.exec(link);
   if (!hit) return null;
   const [, kind, raw] = hit, id = decoded(raw!);
@@ -136,22 +142,30 @@ export function read(tree: MarkdownTree, names: Names, look: Look): { readonly n
 }
 
 const MARKUP = /[\\`$%<>[\]*~=#^|]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])|(?<=www)\.|:(?=\/\/)|(?<=mailto):/giu;
-const link = (label: string, target: Exclude<Address, { to: "everyone" }>): string => `[${label.replace(MARKUP, "\\$&")}](${linkTo(target)})`;
 
 export function written(target: Address, names: Names, everyone = "所有人"): string {
   if (target.to === "everyone") return `@${everyone}`;
   const mine = names.known.find(({ address }) => sameAddress(address, target)), own = mine?.names ?? [];
   const plain = (name: string): string => (/^[\p{L}\p{N}_-]+$/u.test(name) ? `@${name}` : `@{${name}}`);
   const owners = target.to === "agent" ? names.known.find(({ address }) => address.to === "person" && address.person === target.person)?.names ?? [] : [];
-  const id = target.to === "agent" ? String(target.agent) : "", spelled = own.find(name => fold(name) === fold(id)) ?? id;
-  const tries = target.to === "agent" ? (names.team ? owners.map(owner => `@{${owner}@${spelled}}`) : [plain(spelled)]) : own.map(plain);
+  const id = target.to === "agent" ? String(target.agent) : "", spelled = own.find(name => fold(name) === fold(id) && !isOpaqueId(name)) ?? own[0] ?? "";
+  const tries = target.to === "agent" ? (names.team && owners.length ? owners.map(owner => `@{${owner}@${spelled}}`) : [plain(spelled)]) : own.map(plain);
   const good = tries.find(text => { if (text.search(MARKUP) >= 0) return false; const { names: back } = namesIn(`${text} `, [], names); return back.length === 1 && back[0]!.to === text.length && sameAddress(back[0]!.target as Address, target); });
   if (good) return good;
   return linkOf(target, names);
 }
-function linkOf(target: Address, names: Names): string {
-  const first = (address: Address): string => names.known.find(one => sameAddress(one.address, address))?.names[0] ?? "?";
-  if (target.to === "everyone") return "@所有人";
-  const label = `@${target.to === "agent" && names.team ? `${first({ to: "person", person: target.person })}@${first(target)}` : first(target)}`;
-  return link(label, target);
+function linkOf(target: Exclude<Address, { to: "everyone" }>, names: Names): string {
+  const first = (address: Address): string | undefined => names.known.find(one => sameAddress(one.address, address))?.names[0];
+  const owner = target.to === "agent" && names.team ? first({ to: "person", person: target.person }) : undefined;
+  const label = `@${owner ? owner + "@" : ""}${first(target) ?? "?"}`.replace(MARKUP, "\\$&");
+  const here = names.here;
+  if (here?.vault && target.to !== "group" && target.person === here.person && names.byId(target)) {
+    try {
+      const link = linkAddress(mentionLink, { target }, here.vault).replaceAll("(", "%28").replaceAll(")", "%29");
+      return `[${label}](${link})`;
+    } catch (error) {
+      if (!(error instanceof Refusal && error.code === "invalid") && !(error instanceof URIError)) throw error;
+    }
+  }
+  return label.replaceAll("@", "\\@");
 }

@@ -68,7 +68,9 @@
   .orbit-picker-add {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 4px;
+    min-inline-size: 24px;
     min-block-size: var(--orbit-target);
     padding-inline: 8px;
     border-radius: var(--orbit-round);
@@ -84,6 +86,12 @@
   .orbit-picker-add[aria-disabled="true"] {
     color: var(--orbit-soft);
     cursor: default;
+  }
+
+  @media (hover: none) {
+    .orbit-picker-add {
+      min-inline-size: var(--orbit-target);
+    }
   }
 
   .orbit-picker-slip {

@@ -9,11 +9,21 @@ import type { Json } from "../../kernel/index.ts";
 const WIDTH_VARS = ["--file-line-width", "--line-width"] as const;
 const normVaultPath = (path: string) => path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").replace(/\/+/g, "/");
 const LEGACY_KEYS = ["orbit-text-width", "orbit-sidebar-tabs", "orbit-sync-team-layout", "orbit-sync-workspace-applied", "orbit-board-view"] as const;
+const OBSIDIAN_VIEW_KEYS: Readonly<Record<string, string>> = {
+  "all-properties": "plugins.properties.name-global",
+  "file-properties": "plugins.properties.name-local",
+  graph: "plugins.graph.name",
+  localgraph: "plugins.graph.local-name",
+  tag: "plugins.tag-pane.short-name",
+  footnotes: "plugins.footnotes-pane.short-name",
+  "webviewer-history": "plugins.webviewer.history-name",
+};
 const IDLE_BLUR_MS = 10 * 60_000;
 
 interface ObsidianInternals {
   dragManager?: { draggable?: unknown };
   loadLocalStorage?(key: string): unknown;
+  internalPlugins?: { plugins?: Record<string, { instance?: { name?: string }; views?: Record<string, unknown> }> };
   viewRegistry?: { viewByType?: Record<string, unknown>; getViewCreatorByType?(type: string): unknown };
   workspace: App["workspace"] & {
     getLayout?(): Record<string, unknown>;
@@ -81,16 +91,17 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
         role: "button", tabindex: "0", "data-source": resolved.source,
         "aria-label": language === "zh" ? `恢复默认正文宽度（当前 ${resolved.pixels} 像素）` : `Reset text width to default (now ${resolved.pixels} px)`,
       },
-      text: resolved.source === "note" ? `${resolved.value} · ${language === "zh" ? "笔记" : "note"}` : String(resolved.value),
+      text: entry.words,
     });
     let rafId = 0;
     const win = input.ownerDocument.defaultView;
     input.addEventListener("input", () => {
-      badge.setText(String(Number(input.value)));
+      item.dataset.dragging = "";
+      badge.setText(slider.words(Number(input.value)));
       if (rafId || !win) return;
       rafId = win.requestAnimationFrame(() => { rafId = 0; slider.onPreview(Number(input.value)); });
     });
-    input.addEventListener("change", () => { if (rafId && win) { win.cancelAnimationFrame(rafId); rafId = 0; } slider.onCommit(Number(input.value)); });
+    input.addEventListener("change", () => { if (rafId && win) { win.cancelAnimationFrame(rafId); rafId = 0; } delete item.dataset.dragging; slider.onCommit(Number(input.value)); });
     input.addEventListener("dblclick", () => slider.onReset());
     bindPress(badge, () => slider.onReset());
   };
@@ -244,6 +255,17 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     ws.ensureSideLeaf = wrapper;
     return () => { if (ws.ensureSideLeaf === wrapper) { if (own) ws.ensureSideLeaf = original; else delete ws.ensureSideLeaf; } };
   };
+  /** Asks Obsidian for its localized panel name: first via i18next for multi-view core plugins, then single-view internal plugins. */
+  const viewName = (type: string): string | null => {
+    const key = OBSIDIAN_VIEW_KEYS[type];
+    const i18n = (globalThis as { i18next?: { exists?(k: string): boolean; t?(k: string): unknown } }).i18next;
+    if (key && i18n?.t && (!i18n.exists || i18n.exists(key))) {
+      const translated = i18n.t(key);
+      if (typeof translated === "string" && translated && translated !== key) return translated;
+    }
+    const plugin = Object.values(internal.internalPlugins?.plugins ?? {}).find(one => Object.keys(one.views ?? {}).join() === type);
+    return plugin?.instance?.name || null;
+  };
   const applyRibbonPrefs = (order: readonly string[], hidden: Readonly<Record<string, boolean>>) => {
     const ribbon = internal.workspace.leftRibbon;
     if (!ribbon) return;
@@ -316,7 +338,8 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     },
     getWorkspaceLayout: () => { try { return internal.workspace.getLayout?.() ?? null; } catch { return null; } },
     changeWorkspaceLayout: async next => { await internal.workspace.changeLayout?.(next); },
-    getOpenMarkdownTabs, openMarkdownTabs, openStartupEntry,
+    getOpenMarkdownTabs, openMarkdownTabs, openStartupEntry, viewName,
+    hasNote: path => app.vault.getAbstractFileByPath(normVaultPath(path)) instanceof TFile,
     registeredViews: () => Object.keys(internal.viewRegistry?.viewByType ?? {}),
     rightSidebarTypes, otherLeafTypes, closeRightLeaves, seedRightLeaf, guardSideLeaf,
     applyRibbonPrefs, bindContextMenus, watchWorkspace,

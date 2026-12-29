@@ -1,13 +1,13 @@
 import { createView, deleteOwnView, deleteView, looks, ownViews, updateLook, updateView, views, type BoardView } from "../../../contracts/board.ts"
 import { act, type Send } from "../../../contracts/detail.ts"
-import type { ActId, By, Revision, Stay } from "../../../kernel/index.ts"
+import type { ActId, By, Revision, Stamp, Stay } from "../../../kernel/index.ts"
 import { derived, state, type Life, type Live, type State } from "../../../ui/index.ts"
 import { lookOf } from "../looks.ts"
 import { changedBetween, mayChange, patchBetween, rebase, savedView, savedViews, startOf, taking, viewOf, type Saved, type ViewContext } from "../views.ts"
 
 const SAVE_MS = 250, ALL: BoardView = { layout: "list" }
 /** What both have changed; `base` is the view before either did, and stays until the person has decided, also over a restart. */
-export interface Clash { readonly paths: ReadonlySet<string>; readonly by: By | undefined; readonly base: BoardView }
+export interface Clash { readonly paths: ReadonlySet<string>; readonly by: By | undefined; readonly wrote?: Stamp | undefined; readonly base: BoardView }
 /** How a change of a view is taken back: by its act, or on this device, where the kernel keeps none, by the opposite change. */
 export type Back = ({ readonly act: ActId } | { readonly run: (event: Event) => PromiseLike<unknown> }) & { readonly after?: () => void }
 
@@ -86,7 +86,7 @@ export class Opened {
   }
   #over(base: BoardView, mine: BoardView, row: Saved): BoardView {
     const now = viewOf(row), { view, clash } = rebase(base, mine, now), before = this.clash.peek(), paths = new Set([...before?.paths ?? [], ...clash].filter(path => changedBetween(view, now).has(path)))
-    this.clash.value = paths.size ? { paths, by: clash.size ? row.$.last.by : before?.by, base: taking(now, paths, before ? taking(base, before.paths, before.base) : base) } : null
+    this.clash.value = paths.size ? { paths, by: clash.size ? row.$.last.by : before?.by, wrote: clash.size ? row.$.last : before?.wrote, base: taking(now, paths, before ? taking(base, before.paths, before.base) : base) } : null
     this.#seen = { view: now, revision: row.$.revision }
     return view
   }
@@ -128,6 +128,7 @@ export class Opened {
     this.clash.value = null
     if (row) this.view.value = viewOf(row)
   }
+  get visit(): boolean { return this.#visit }
   /** The saved view as this board has last seen it. */
   seen(): BoardView { return this.#seen?.view ?? ALL }
   /** Settles what both have changed: theirs is taken over, or mine stays and is written when the person keeps the view. */

@@ -1,9 +1,12 @@
 import {
-  decisionModule, decisionRefusals, decisions, plain, standing, updateDecision, wordingOf,
-  type Decision, type DecisionKey, type Option, type Point,
+  CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, plain, standing, updateDecision, wordingOf,
+  type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
-import { updateTask } from "../../contracts/task.ts";
-import { digest, Refusal, type By, type May, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
+import { digest, Refusal, type By, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
+import { checkEarlyCloseClock } from "./count/index.ts";
+import { answerId, blocked, breakerOf, eligible, known, ownerOf, poll, settled } from "./poll.ts";
+import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
@@ -12,36 +15,75 @@ const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refus
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
 
-type Earlier = (of: typeof decisions, key: DecisionKey) => { before: Decision } | "new" | null;
-type DecisionChange =
-  | { is: "delete" | "restore" }
-  | { is: "create"; set: { replaces?: readonly DecisionKey[] }; other: Earlier }
-  | { is: "change"; before: Decision; field: keyof typeof decisions.fields; new?: unknown; other: Earlier };
-
-export function mayChangeDecision(change: DecisionChange, by: By): May {
-  const no = { yes: false, code: "decided", says: decisionRefusals.decided } as const;
-  if (!by.agent || change.is !== "change" && change.is !== "create") return { yes: true };
-  if (change.is === "change" && change.field !== "archived" && (change.field === "same" || change.field === "outcome" || change.before.outcome)) return no;
-  const earlier = change.is === "create" ? change.set.replaces : change.field === "replaces" ? change.new : undefined;
-  if (Array.isArray(earlier)) for (const key of earlier) {
-    const row = change.other(decisions, key);
-    if (row && row !== "new" && row.before.outcome) return no;
-  }
-  return { yes: true };
+/** What the caller may not see doesn't exist for him: no other refusal comes before this one. */
+function read(tx: Tx, key: DecisionKey): Decision {
+  if (!tx.visible.get(decisions, key)) throw new Refusal("missing", getDecision.refuses!.missing!);
+  return tx.need(decisions, key);
 }
 
-function authorize(tx: Tx, row: Decision, edit?: { before: Decision; patch: object }) {
-  if (!tx.by.agent) return;
-  const other: Earlier = (of, key) => {
-    const before = tx.get(of, key);
-    return before ? { before } : null;
-  };
-  const check = (change: DecisionChange) => {
-    const may = mayChangeDecision(change, tx.by);
-    if (!may.yes) throw new Refusal(may.code, may.says);
-  };
-  if (!edit) return check({ is: "create", set: row, other });
-  for (const field of Object.keys(edit.patch) as (keyof typeof decisions.fields)[]) check({ is: "change", before: edit.before, field, new: row[field], other });
+type Earlier = (of: typeof decisions, key: DecisionKey) => { before: Decision } | "new" | null;
+type Known = { before: Decision; wrote: (field: FieldOf<typeof decisions>, member?: string) => Stamp | null };
+type DecisionChange =
+  | Known & { is: "delete" | "restore" }
+  | { is: "create"; set: Partial<Pick<Decision, "replaces" | "asked" | "ballots" | "objections" | "applied" | "outcome" | "same">>; other: Earlier }
+  | Known & { is: "change"; field: FieldOf<typeof decisions>; new?: unknown; other: Earlier };
+/** `restores`: an undo or the choice of a version, which puts an earlier value back and which no operation of this module has checked. */
+type Actor = By & { readonly solo: boolean; readonly maintains: boolean; readonly now: number; readonly restores: boolean };
+/** What the count goes by, with its answer and the reason for it. */
+const counted: readonly string[] = ["asked", "closes", "question", "options", "several", "own", "same", "voters", "quorum", "majority", "tieBreaker", "outcome", "reason"];
+const added = (before: readonly Cast[] = [], next: readonly Cast[] = []) =>
+  next.length > 0 && JSON.stringify(next.slice(0, -1)) === JSON.stringify(before.slice(1 - CASTS_KEPT));
+/** What an agent prepares while people vote. */
+const prepared: readonly string[] = ["points", "background", "related", "follows", "priority"];
+
+export function mayChangeDecision(change: DecisionChange, by: Actor): May {
+  const denied = (code: keyof typeof decisionRefusals) => ({ yes: false, code, says: decisionRefusals[code] } as const);
+  const yes = { yes: true } as const;
+  if (!by.solo && !known(by.person)) return denied("unknown-person");
+  if (change.is === "create") {
+    const { set } = change;
+    if (set.asked || set.applied || set.outcome || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
+  } else {
+    const row = change.before, field = change.is === "change" ? change.field : "archived";
+    const personal = field === "ballots" || field === "objections";
+    const count = { wrote: (_: unknown, _key: unknown, field: FieldOf<typeof decisions>, member?: string) => change.wrote(field, member) };
+    if (by.agent && field !== "archived" && (personal || field === "applied" || field === "same" || field === "outcome" || row.outcome ||
+      row.asked && !prepared.includes(field) || settled(row, count, by.now, !by.solo))) return denied("decided");
+    if (personal) {
+      if (field === "ballots" && !eligible(row, by.person)) return denied("not-a-voter");
+      const next = (change.is === "change" && change.new || {}) as Record<string, unknown>, before = row[field];
+      for (const id of new Set([...Object.keys(before), ...Object.keys(next)])) {
+        if (id !== by.person && JSON.stringify(before[id]) !== JSON.stringify(next[id])) return denied("not-a-voter");
+      }
+      return field === "objections" || added(row.ballots[by.person], next[by.person] as readonly Cast[]) ? yes : denied("ballot-stays");
+    }
+    if (!by.solo) {
+      const owns = ownerOf(row) === by.person, breaks = breakerOf(row) === by.person, value = change.is === "change" ? change.new : undefined;
+      const mine = authorOf(change.wrote(field))?.person === by.person, noted = ["reason", "again", "applied"].includes(field);
+      if (field === "outcome" && value && typeof value === "object" && "tie" in value && value.tie) return breaks ? yes : denied("tied");
+      const apart = !!row.outcome && row.applied === answerId(row, row.outcome) && change.wrote("applied")?.act !== change.wrote("outcome")?.act;
+      if (by.restores && mine && (noted || field === "outcome" && !apart && (row.outcome?.tie ? breaks : owns))) return yes;
+      if (!owns && !(by.maintains && field !== "tieBreaker" && !(field === "outcome" && !value)) &&
+        !(noted && breaks && !by.restores && !settled(row, count, by.now, true))) return denied("not-owner");
+      if (by.restores && counted.includes(field)) {
+        const { state, outcome } = poll(row, count, by.now);
+        if (outcome) return denied("decided");
+        const goesOn = state === "counting" && field === "closes" && (typeof value !== "string" || Date.parse(value) > by.now);
+        if (!goesOn && (state === "incomplete" ? !row.$.open.some(one => "field" in one && one.field.split("/")[0] === field) : state !== "draft" && state !== "open")) return denied("over");
+        if (field === "closes" && typeof value === "string" && Object.values(row.ballots).some(casts => Date.parse(casts.at(-1)!.at) > Date.parse(value))) return denied("past");
+      }
+    }
+  }
+  if (change.is === "change" || change.is === "create") {
+    const earlier = change.is === "create" ? change.set.replaces : change.field === "replaces" ? change.new : undefined;
+    if (Array.isArray(earlier)) for (const key of earlier) {
+      const row = change.other(decisions, key);
+      if (!row || row === "new") continue;
+      if (by.agent && (row.before.outcome || row.before.asked)) return denied("decided");
+      if (!by.solo && !by.maintains && ownerOf(row.before) !== by.person) return denied("not-owner");
+    }
+  }
+  return yes;
 }
 
 function clean(tx: Tx, row: Decision) {
@@ -49,9 +91,10 @@ function clean(tx: Tx, row: Decision) {
   if (remove.length) tx.change(decisions, row.key, { points: { remove } });
 }
 
-function editable(tx: Tx, key: DecisionKey) {
-  const row = tx.need(decisions, key);
+function editable(tx: Tx, key: DecisionKey, team = false) {
+  const row = read(tx, key);
   if (row.archived) refuse("archived");
+  if (team && blocked(row)) refuse("competing");
   if (row.$.open.some(one => !("field" in one) || ["question", "options", "outcome", "same"].includes(one.field.split("/")[0]!))) refuse("competing");
   clean(tx, row);
   return tx.need(decisions, key);
@@ -91,73 +134,242 @@ function alternatives(device: string, { options = {}, points = {} }: Pick<Change
   };
 }
 
-export function writes(device: string): Writes {
+function checkRules(row: Decision, team: boolean) {
+  if (!team && (row.several || row.own || row.majority || row.voters.length || row.quorum || row.tieBreaker)) refuse("not-voting");
+  const ids = [...row.voters, ...row.tieBreaker !== null ? [row.tieBreaker] : []];
+  if (ids.some(id => !id.trim() || id !== id.trim() || id.includes("/")) || row.majority && row.several ||
+    row.voters.length && row.quorum && row.quorum > row.voters.length) refuse("voting-rules");
+}
+
+function ruleChanges(row: Decision, { voters, ...config }: Change["rules"] = {}) {
+  return { ...config, ...voters && { voters: { remove: row.voters, add: voters } } };
+}
+
+const ahead = ({ closes }: Decision, now: string) => !!closes && Date.parse(closes) > Date.parse(now);
+
+function ready(row: Decision, now: string) {
+  if (row.options.length < 2) refuse("two-options");
+  if (row.closes && !ahead(row, now)) refuse("past");
+  checkRules(row, true);
+}
+
+function active(tx: Tx, key: DecisionKey, wording?: string) {
+  const row = read(tx, key);
+  if (!known(tx.by.person)) refuse("unknown-person");
+  if (row.archived) refuse("archived");
+  if (blocked(row)) refuse("competing");
+  if (wording !== undefined && wordingOf(row) !== wording) refuse("reworded");
+  for (const other of tx.visible.all(decisions)) if (other.replaces.includes(key)) refuse("replaced");
+  return row;
+}
+
+function cast(tx: Tx, key: DecisionKey, wording: string, options: readonly string[], words?: string) {
+  const row = active(tx, key, wording), person = tx.by.person;
+  if (!eligible(row, person)) refuse("not-a-voter");
+  const current = poll(row, tx, Date.parse(tx.now));
+  if (current.state !== "open") refuse("not-voting");
+  if (words && !row.own) refuse("no-own-words");
+  if (!row.several && options.length + Number(!!words) > 1) refuse("one-answer");
+  if (new Set(options).size !== options.length) refuse("same-option");
+  const labels = options.map(id => row.options.find(one => one.id === id)?.words ?? refuse("no-option"));
+  const { count } = current;
+  const extension = count.extensions && row.asked && row.closes ? { since: row.asked, base: row.closes, deadline: count.deadline, count: count.extensions } : null;
+  const history = Object.hasOwn(row.ballots, person) ? row.ballots[person]! : [];
+  tx.change(decisions, key, { ballots: [...history.slice(1 - CASTS_KEPT), {
+    at: tx.now, options, labels, wording, ...words && { words }, ...extension && { extension },
+  }] });
+  return said(key);
+}
+
+/** What follows from an outcome is written with it, by the operations of the tasks and with their rights. */
+function carryOut(tx: Tx, row: Decision, { start = [], cancel = [], assign = [], create = [] }: NonNullable<Of<typeof conclude.input>["apply"]>) {
+  const keys = [...start, ...cancel, ...assign.map(one => one.task)];
+  if (!keys.length && !create.length || start.some(key => cancel.includes(key))) refuse("unrelated");
+  for (const key of new Set(keys)) {
+    const task = tx.visible.get(tasks, key);
+    if (!task || task.$.private || !(row.related.includes(key) || task.prerequisites.includes(row.key) || task.related.includes(row.key))) refuse("unrelated");
+  }
+  if (start.length) tx.do(updateTask, { tasks: start, status: "in-progress" });
+  if (cancel.length) tx.do(cancelTask, { tasks: cancel });
+  for (const { task, add } of assign) tx.do(assignTask, { tasks: [task], add });
+  for (const title of create) tx.do(createTask, { title, related: [row.key] });
+}
+
+export function writes(device: string, team: boolean): Writes {
+  const owned = (tx: Tx, row: Decision) => {
+    if (team && ownerOf(row) !== tx.by.person) refuse("not-owner");
+    return row;
+  };
+  const undecided = (tx: Tx, row: Decision) => {
+    if (settled(row, tx, Date.parse(tx.now), team)) refuse("decided");
+    return row;
+  };
   return {
+    vote(tx, { decision, wording, options, words }) {
+      if (!options.length && !words?.trim()) refuse("nothing-chosen");
+      return cast(tx, decision, wording, options, words?.trim());
+    },
+    withdraw(tx, { decision, wording }) {
+      return cast(tx, decision, wording, []);
+    },
+    objectToDecision(tx, { decision, wording, words, review }) {
+      const row = active(tx, decision, wording), current = poll(row, tx, Date.parse(tx.now));
+      if (row.$.revision !== review) refuse("changed");
+      if (!current.outcome) return refuse("not-voting");
+      tx.change(decisions, decision, { objections: words.trim() ? { words: words.trim(), answer: answerId(row, current.outcome) } : null });
+      return said(decision);
+    },
+    startVote(tx, { decision, closes, rules, review }) {
+      const row = owned(tx, active(tx, decision));
+      if (row.asked || row.outcome) refuse("not-voting");
+      if (review !== undefined && row.$.revision !== review) refuse("changed");
+      tx.change(decisions, decision, { ...ruleChanges(row, rules), asked: tx.now, ...closes !== undefined && { closes: until(closes) } });
+      ready(tx.need(decisions, decision), tx.now);
+      return said(decision);
+    },
+    correctWording(tx, { decision, wording, question, options }) {
+      const row = undecided(tx, owned(tx, active(tx, decision, wording)));
+      const change = alternatives(device, { options: { words: options ?? [] } }, row);
+      tx.change(decisions, decision, { options: change.options, ...question !== undefined && { question: question.trim() } });
+      const updated = tx.need(decisions, decision), to = wordingOf(updated);
+      check(updated, change);
+      if (wording !== to) tx.change(decisions, decision, { same: { add: [correctionBetween(row, updated, wording, to)] } });
+      return said(decision);
+    },
+    reword(tx, { decision, wording, question, options, add, remove, several, own, closes }) {
+      const row = undecided(tx, owned(tx, active(tx, decision, wording)));
+      if (!row.asked) refuse("not-voting");
+      const change = alternatives(device, { options: { words: options ?? [], add: add?.map(words => ({ words })) ?? [], remove: remove ?? [] } }, row);
+      tx.change(decisions, decision, { ...change, asked: tx.now, outcome: null, several: several ?? row.several, own: own ?? row.own,
+        ...question !== undefined && { question: question.trim() }, ...closes !== undefined && { closes: until(closes) } });
+      const next = tx.need(decisions, decision);
+      check(next, change);
+      ready(next, tx.now);
+      if (wordingOf(next) === wording) refuse("reworded");
+      return said(decision);
+    },
     createDecision(tx, { question, options, waiting, closes, priority, ...rest }) {
+      for (const earlier of rest.replaces ?? []) read(tx, earlier);
       const added = alternatives(device, options ? { options: { add: options } } : {});
-      const key = tx.create(decisions, { ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
+      const key = tx.create(decisions, { several: false, own: false, majority: false, ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
       const row = tx.need(decisions, key);
-      authorize(tx, row);
+      checkRules(row, team);
       check(row, added);
       if (waiting?.length) tx.do(updateTask, { tasks: waiting, set: { prerequisites: { add: [key] } } });
       return said(key);
     },
-    updateDecision(tx, { decision: key, set, closes, options, points }) {
-      const row = editable(tx, key);
+    updateDecision(tx, { decision: key, set, closes, options, points, rules }) {
+      const row = owned(tx, editable(tx, key, team));
+      for (const earlier of set?.replaces?.add ?? []) read(tx, earlier);
+      const fixed = set?.question !== undefined || set?.reason !== undefined || options || rules;
+      if (team && (fixed || closes !== undefined) && undecided(tx, row).asked && (fixed || poll(row, tx, Date.parse(tx.now)).state !== "open")) refuse("not-voting");
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
-      const patch = { ...set, ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
+      const patch = { ...set, ...ruleChanges(row, rules), ...options && { options: change.options }, ...(options || points) && { points: change.points }, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
       tx.change(decisions, key, patch);
       const next = tx.need(decisions, key);
-      authorize(tx, next, { before: row, patch });
+      checkRules(next, team);
       check(next, change);
+      if (row.asked && closes && !ahead(next, tx.now)) refuse("past");
       if (set?.replaces?.add) {
         const seen = new Set(next.replaces);
         for (const id of seen) {
           if (id === key) refuse("circle");
-          for (const earlier of tx.get(decisions, id)?.replaces ?? []) seen.add(earlier);
+          for (const earlier of tx.visible.get(decisions, id)?.replaces ?? []) seen.add(earlier);
         }
       }
       if (row.outcome && (options || set?.question !== undefined)) {
         const from = wordingOf(row), to = wordingOf(next);
         if (standing(row) && from !== to) {
           if (!row.outcome.options.every(id => next.options.some(one => one.id === id))) refuse("decided");
-          tx.change(decisions, key, { same: { add: [{ from, to }] } });
+          tx.change(decisions, key, { same: { add: [correctionBetween(row, next, from, to)] } });
         }
       }
       return said(key);
     },
-    conclude(tx, { decision, wording, outcome = [], words, reason, again }) {
-      const row = editable(tx, decision);
-      if (wording !== wordingOf(row)) refuse("reworded");
-      if (standing(row)) refuse("decided");
-      for (const other of tx.all(decisions)) if (other.replaces.includes(decision)) refuse("replaced");
+    conclude(tx, { decision, wording, outcome = [], words, reason, again, review, apply }) {
+      const row = active(tx, decision, wording);
+      let tie = false;
+      if (team) {
+        if (review !== row.$.revision) refuse("changed");
+        const current = poll(row, tx, Date.parse(tx.now));
+        if (current.state === "tie") {
+          if (current.tieBreaker !== tx.by.person) refuse("tied");
+          tie = true;
+          const { tied, otherText } = current.count.result;
+          if (words?.trim() ? !tied?.includes("other") || words.trim() !== otherText : outcome.length !== 1 || !tied?.includes(outcome[0]!)) refuse("not-tied");
+        } else {
+          owned(tx, row);
+          if (current.state === "open") {
+            if (outcome.length || words?.trim() || apply) refuse("not-voting");
+            if (!current.count.tally.quorumMet || !current.count.tally.voters) refuse("too-few");
+            const clock = checkEarlyCloseClock(current.ballots, tx.now);
+            if (!clock.ok) refuse("clock-ahead");
+            tx.change(decisions, decision, { closes: clock.closeAt, reason: reason ?? "", ...again !== undefined && { again } });
+            return said(decision);
+          }
+          if (current.state === "decided" && current.count.decidedBy === "votes" && current.outcome) {
+            if ((current.outcome.words ?? "") !== (words?.trim() ?? "") || current.outcome.options.length !== outcome.length ||
+              current.outcome.options.some((id, i) => outcome[i] !== id)) refuse("decided");
+            tx.change(decisions, decision, { ...reason !== undefined && { reason }, ...again !== undefined && { again }, ...apply && { applied: answerId(row, current.outcome) } });
+            if (apply) carryOut(tx, row, apply);
+            return said(decision);
+          }
+          if (current.state !== "unanswered") refuse("not-voting");
+        }
+      } else {
+        if (standing(row)) refuse("decided");
+        clean(tx, row);
+      }
       if (!!outcome.length === !!words?.trim()) refuse("nothing-chosen");
       if (new Set(outcome).size !== outcome.length) refuse("no-option");
       const chosen = outcome.map(id => row.options.find(one => one.id === id)?.words ?? refuse("no-option"));
-      tx.change(decisions, decision, { outcome: { options: outcome, wording, chosen, ...words?.trim() && { words: words.trim() } }, reason: reason ?? "", ...again !== undefined && { again } });
+      const result: Outcome = { options: outcome, wording, chosen, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
+      tx.change(decisions, decision, { outcome: result, reason: reason ?? "", ...team && { applied: apply ? answerId(row, result) : null }, ...again !== undefined && { again } });
+      if (apply) carryOut(tx, row, apply);
       return said(decision);
     },
-    reopenDecision(tx, { decision }) {
-      editable(tx, decision);
-      tx.change(decisions, decision, { outcome: null });
+    applyDecision(tx, { decision, review, ...steps }) {
+      const row = owned(tx, active(tx, decision));
+      if (row.$.revision !== review) refuse("changed");
+      const current = poll(row, tx, Date.parse(tx.now));
+      if (current.state === "applied") refuse("decided");
+      if (!current.outcome) return refuse("not-voting");
+      tx.change(decisions, decision, { applied: answerId(row, current.outcome) });
+      carryOut(tx, row, steps);
+      return said(decision);
+    },
+    reopenDecision(tx, { decision, closes }) {
+      const row = owned(tx, editable(tx, decision, team));
+      if (team) {
+        const { state } = poll(active(tx, decision), tx, Date.parse(tx.now));
+        if (!["tie", "unanswered", "decided", "applied"].includes(state)) refuse("not-voting");
+        if (row.asked && closes === undefined && !ahead(row, tx.now)) refuse("deadline");
+      }
+      tx.change(decisions, decision, { outcome: null, ...row.asked && { asked: tx.now }, ...closes !== undefined && { closes: until(closes) } });
+      const next = tx.need(decisions, decision);
+      if (row.asked) ready(next, tx.now);
+      else if (closes && !ahead(next, tx.now)) refuse("past");
       return said(decision);
     },
     archiveDecision(tx, input) {
       for (const key of input.decisions) {
-        clean(tx, tx.need(decisions, key));
+        clean(tx, owned(tx, read(tx, key)));
         tx.change(decisions, key, { archived: true });
       }
       return input;
     },
     deleteDecision(tx, input) {
-      for (const key of input.decisions) tx.delete(decisions, key);
+      for (const key of input.decisions) tx.delete(decisions, owned(tx, read(tx, key)).key);
       return input;
     },
     restoreDecision(tx, input) {
       for (const key of input.decisions) {
-        if (tx.fate(decisions, key) === "deleted") tx.restore(decisions, key);
+        if (tx.visible.fate(decisions, key) === "deleted") {
+          if (team) owned(tx, tx.visible.deleted(decisions, key) ?? refuse("not-owner"));
+          tx.restore(decisions, key);
+        }
         else {
-          clean(tx, tx.need(decisions, key));
+          clean(tx, owned(tx, read(tx, key)));
           tx.change(decisions, key, { archived: false });
         }
       }

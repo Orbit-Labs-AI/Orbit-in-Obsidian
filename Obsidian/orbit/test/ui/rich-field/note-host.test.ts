@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { history, undo } from "@codemirror/commands";
 import { Compartment, EditorState, Text, type Extension, type StateField, type TransactionSpec } from "@codemirror/state";
@@ -187,18 +188,22 @@ class MiniEl extends MiniNode {
   }
 
   matches(selector: string): boolean {
-    const classMatches = [...selector.matchAll(/\.([a-zA-Z0-9_-]+)/g)];
-    const attrMatches = [...selector.matchAll(/\[([a-zA-Z0-9_-]+)(?:=['"]([^'"]*)['"])?\]/g)];
-    if (!classMatches.length && !attrMatches.length) return false;
-    for (const m of classMatches) {
-      if (!this.classes.has(m[1]!)) return false;
+    for (const part of selector.split(",").map(s => s.trim()).filter(Boolean)) {
+      const withoutAttrs = part.replace(/\[[^\]]*\]/g, "");
+      const tagMatch = /^([a-zA-Z][a-zA-Z0-9-]*)/.exec(withoutAttrs);
+      const classMatches = [...withoutAttrs.matchAll(/\.([a-zA-Z0-9_-]+)/g)];
+      const attrMatches = [...part.matchAll(/\[([a-zA-Z0-9_-]+)(?:=['"]([^'"]*)['"])?\]/g)];
+      if (!tagMatch && !classMatches.length && !attrMatches.length) continue;
+      if (tagMatch && this.tagName !== tagMatch[1]!.toUpperCase()) continue;
+      if (classMatches.some(m => !this.classes.has(m[1]!))) continue;
+      if (attrMatches.some(m => {
+        const name = m[1]!;
+        if (!this.attrs.has(name)) return true;
+        return m[2] !== undefined && this.attrs.get(name) !== m[2];
+      })) continue;
+      return true;
     }
-    for (const m of attrMatches) {
-      const name = m[1]!;
-      if (!this.attrs.has(name)) return false;
-      if (m[2] !== undefined && this.attrs.get(name) !== m[2]) return false;
-    }
-    return true;
+    return false;
   }
 
   closest(selector: string): MiniEl | null {
@@ -234,6 +239,9 @@ class MiniEl extends MiniNode {
   getBoundingClientRect(): DOMRect {
     return this.rect;
   }
+  focus(): void {
+    this.ownerDocument.activeElement = this;
+  }
   scrollIntoView(): void {}
 }
 
@@ -268,6 +276,7 @@ class MiniEvent {
 
 class MiniDoc {
   readonly name: string;
+  activeElement: MiniEl | null = null;
   readonly defaultView = {
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
@@ -346,6 +355,12 @@ class NotePaneHarness {
       },
       get visibleRanges() {
         return [{ from: 0, to: self.state.doc.length }];
+      },
+      get hasFocus() {
+        return self.doc.activeElement === self.scrollDOM;
+      },
+      focus() {
+        self.doc.activeElement = self.scrollDOM;
       },
       coordsAtPos(pos: number) {
         return { left: 10 + pos, right: 20 + pos, top: 30, bottom: 50 };
@@ -465,7 +480,7 @@ class NotePaneHarness {
     this.#mountedWidgets.length = 0;
 
     for (const el of [...this.scrollDOM.childNodes]) {
-      if (el instanceof MiniEl && (el.attrs.has("data-orbit-mark-owner") || el.attrs.has("data-orbit-mark-rendered"))) {
+      if (el instanceof MiniEl && el.attrs.has("data-orbit-mark-rendered")) {
         el.remove();
       }
     }
@@ -1579,6 +1594,295 @@ test(
     assert.equal(chipMarks.length, 1, "active pick must carry shared .orbit-pick-chip Decoration.mark");
 
     pane.destroy();
+    host.deactivate();
+  },
+);
+
+test(
+  "resolved note marks stay solid while muted possible places stay dotted",
+  { tags: ["editor.live-field"] },
+  () => {
+    const css = readFileSync(new URL("../../../src/ui/rich-field/field.css", import.meta.url), "utf8");
+    const ruleFor = (tone: string): string => {
+      const re = new RegExp(`\\.orbit-note-mark\\[data-orbit-tone="${tone}"\\][^{]*\\{([^}]*)\\}`);
+      const match = re.exec(css);
+      assert.ok(match, `missing rule for tone ${tone}`);
+      return match[1]!;
+    };
+    const resolvedRule = ruleFor("resolved");
+    const mutedRule = ruleFor("muted");
+    assert.match(resolvedRule, /text-decoration-style:\s*solid\s*;/);
+    assert.doesNotMatch(resolvedRule, /text-decoration-style:\s*dotted\s*;/);
+    assert.match(mutedRule, /text-decoration-style:\s*dotted\s*;/);
+  },
+);
+
+test(
+  "Live Preview marks replaced table, cell, formula, and callout widgets without taxing notes without marks",
+  { tags: ["editor.live-field"] },
+  async () => {
+    const body = [
+      "| Boat | Fee |",
+      "| --- | --- |",
+      "| Anna | 40 |",
+      "| Bera | 45 |",
+      "",
+      "$$",
+      "a^2+b^2=c^2",
+      "$$",
+      "",
+      "> [!note] Ropes",
+      "> Every rope is counted twice.",
+      "",
+      "Plain paragraph.",
+    ].join("\n");
+    const tableFrom = 0;
+    const tableTo = body.indexOf("\n\n$$");
+    const annaFrom = body.indexOf("Anna");
+    const annaTo = annaFrom + "Anna".length;
+    const formulaFrom = body.indexOf("$$");
+    const formulaTo = body.indexOf("$$", formulaFrom + 2) + 2;
+    const calloutFrom = body.indexOf("> [!note]");
+    const calloutTo = body.indexOf("\n\nPlain");
+    const plainFrom = body.indexOf("Plain");
+    const plainTo = plainFrom + "Plain".length;
+
+    const clicks: NoteMarkClick[] = [];
+    const markState: { host: NoteMarkHost | null } = { host: null };
+    const owner: ContributedNoteMarks = {
+      id: "comment.marks",
+      data: { order: 1 },
+      code: {
+        watch(h) {
+          markState.host = h;
+          return () => { markState.host = null; };
+        },
+        onClick(click) {
+          clicks.push(click);
+        },
+      },
+    };
+    const host = createNoteHost();
+    host.activate({
+      triggers: () => [],
+      noteMarks: () => [owner],
+      notePanels: () => [],
+      isSuggestOpen: () => false,
+    });
+
+    const pane = new NotePaneHarness(body, host.extension, { note: "Harbour.md", live: true });
+
+    const mkCell = (tag: string, text: string) => {
+      const cell = pane.doc.createElement(tag);
+      cell.textContent = text;
+      return cell;
+    };
+    const mkRow = (tag: string, values: string[]) => {
+      const tr = pane.doc.createElement("tr");
+      for (const value of values) tr.appendChild(mkCell(tag, value));
+      return tr;
+    };
+    const tableWidget = pane.doc.createElement("div");
+    tableWidget.className = "cm-embed-block cm-table-widget markdown-rendered";
+    const tableEl = pane.doc.createElement("table");
+    tableEl.appendChild(mkRow("th", ["Boat", "Fee"]));
+    tableEl.appendChild(mkRow("td", ["Anna", "40"]));
+    tableEl.appendChild(mkRow("td", ["Bera", "45"]));
+    tableWidget.appendChild(tableEl);
+
+    const formulaWidget = pane.doc.createElement("div");
+    formulaWidget.className = "math math-block cm-embed-block";
+    formulaWidget.textContent = "a^2+b^2=c^2";
+
+    const calloutWidget = pane.doc.createElement("div");
+    calloutWidget.className = "cm-embed-block cm-callout";
+    const calloutBody = pane.doc.createElement("p");
+    calloutBody.textContent = "Every rope is counted twice.";
+    calloutWidget.appendChild(calloutBody);
+
+    pane.scrollDOM.appendChild(tableWidget);
+    pane.scrollDOM.appendChild(formulaWidget);
+    pane.scrollDOM.appendChild(calloutWidget);
+
+    const widgetStarts = new Map<unknown, number>([
+      [tableWidget, tableFrom],
+      [formulaWidget, formulaFrom],
+      [calloutWidget, calloutFrom],
+    ]);
+    let posAtDomCalls = 0;
+    const viewAny = pane.view as unknown as Record<string, unknown>;
+    viewAny["posAtDOM"] = (node: unknown) => {
+      posAtDomCalls++;
+      return widgetStarts.get(node) ?? -1;
+    };
+    viewAny["viewportLineBlocks"] = [
+      { from: tableFrom, to: tableTo, type: 3 },
+      { from: formulaFrom, to: formulaTo, type: 3 },
+      { from: calloutFrom, to: calloutTo, type: 3 },
+      { from: plainFrom, to: body.length, type: 0 },
+    ];
+
+    pane.dispatch({ selection: { anchor: plainFrom } });
+    assert.equal(posAtDomCalls, 0, "a note without marks must not inspect widget DOM");
+
+    assert.ok(markState.host);
+    const activeMarkHost = markState.host;
+    activeMarkHost.set(
+      [
+        { id: "m-table", from: tableFrom, to: tableTo, kind: "block", tone: "accent", title: "Whole table" },
+        { id: "m-cell", from: annaFrom, to: annaTo, kind: "block", tone: "accent", title: "Anna cell" },
+        { id: "m-formula", from: formulaFrom, to: formulaTo, kind: "block", tone: "resolved", title: "Formula" },
+        { id: "m-callout", from: calloutFrom, to: calloutTo, kind: "block", tone: "muted", title: "Callout" },
+        { id: "m-plain", from: plainFrom, to: plainTo, kind: "inline", tone: "accent" },
+      ],
+      activeMarkHost.version,
+    );
+    await flushMicrotasks();
+
+    const annaCell = tableEl.querySelectorAll("td")[0]!;
+    assert.equal(tableWidget.getAttribute("data-orbit-mark-owner"), "comment.marks");
+    assert.equal(tableWidget.getAttribute("data-orbit-mark-id"), "m-table");
+    assert.equal(tableWidget.getAttribute("data-orbit-tone"), "accent");
+    assert.ok(tableWidget.classList.contains("orbit-note-mark-widget"));
+    assert.equal(annaCell.getAttribute("data-orbit-mark-owner"), "comment.marks");
+    assert.equal(annaCell.getAttribute("data-orbit-mark-id"), "m-cell");
+    assert.ok(annaCell.classList.contains("orbit-note-mark"));
+    assert.equal(formulaWidget.getAttribute("data-orbit-mark-id"), "m-formula");
+    assert.equal(formulaWidget.getAttribute("data-orbit-tone"), "resolved");
+    assert.equal(calloutWidget.getAttribute("data-orbit-mark-id"), "m-callout");
+    assert.equal(calloutWidget.getAttribute("data-orbit-tone"), "muted");
+
+    pane.fireDom("click", new MiniEvent("click", { target: annaCell }));
+    pane.fireDom("click", new MiniEvent("click", { target: formulaWidget }));
+    pane.fireDom("click", new MiniEvent("click", { target: calloutWidget }));
+    assert.deepEqual(clicks.map(c => c.mark.id), ["m-cell", "m-formula", "m-callout"]);
+
+    const plainMark = pane.collectDecorations().marks.find(m => m.spec.attributes?.["data-orbit-mark-id"] === "m-plain");
+    assert.ok(plainMark, "normal inline marks outside replaced widgets must remain unchanged");
+
+    activeMarkHost.set([], activeMarkHost.version);
+    await flushMicrotasks();
+    assert.equal(tableWidget.getAttribute("data-orbit-mark-owner"), null, "clearing marks strips widget attributes cleanly");
+    assert.equal(annaCell.getAttribute("data-orbit-mark-owner"), null);
+    assert.equal(formulaWidget.getAttribute("data-orbit-mark-owner"), null);
+    assert.equal(calloutWidget.getAttribute("data-orbit-mark-owner"), null);
+    assert.ok(tableWidget.classList.contains("cm-table-widget"), "Obsidian widget classes must survive cleanup");
+
+    pane.destroy();
+    host.deactivate();
+  },
+);
+
+test(
+  "F6 enters a panel without changing Tab; Escape and close return focus, but closing the note never refocuses a dying view",
+  { tags: ["editor.submit-keys", "editor.live-field"] },
+  async () => {
+    const body = "First paragraph.\n\nSecond paragraph.";
+    const panelState: { host: NotePanelHost | null } = { host: null };
+    let stopBtn: MiniEl | null = null;
+    let undoBtn: MiniEl | null = null;
+    let secondBtn: MiniEl | null = null;
+    let panelClose: (() => void) | null = null;
+
+    const contributor: ContributedNotePanels = {
+      id: "mention.panel",
+      data: { order: 1 },
+      code: {
+        watch(h) {
+          panelState.host = h;
+          return () => { panelState.host = null; };
+        },
+      },
+    };
+    const host = createNoteHost();
+    host.activate({
+      triggers: () => [],
+      noteMarks: () => [],
+      notePanels: () => [contributor],
+      isSuggestOpen: () => false,
+    });
+
+    const pane = new NotePaneHarness(body, host.extension, { note: "Harbour.md" });
+    pane.view.focus();
+    pane.dispatch({ selection: { anchor: 5 } });
+
+    const f6NoPanel = new MiniEvent("keydown", { key: "F6", target: pane.scrollDOM });
+    assert.equal(pane.fireDom("keydown", f6NoPanel), false, "F6 must not consume key when no panel is open");
+    assert.equal(f6NoPanel.defaultPrevented, false);
+
+    assert.ok(panelState.host);
+    panelState.host.set([
+      {
+        id: "p-1",
+        at: 5,
+        label: "Agent answer",
+        render(el, ctx) {
+          panelClose = ctx.close;
+          const doc = el.ownerDocument as unknown as MiniDoc;
+          stopBtn = doc.createElement("button");
+          stopBtn.textContent = "Stop";
+          undoBtn = doc.createElement("button");
+          undoBtn.textContent = "Undo";
+          el.appendChild(stopBtn as unknown as Node);
+          el.appendChild(undoBtn as unknown as Node);
+        },
+      },
+      {
+        id: "p-2",
+        at: body.indexOf("Second") + 2,
+        label: "Second answer",
+        render(el) {
+          const doc = el.ownerDocument as unknown as MiniDoc;
+          secondBtn = doc.createElement("button");
+          secondBtn.textContent = "Stop 2";
+          el.appendChild(secondBtn as unknown as Node);
+        },
+      },
+    ]);
+    await flushMicrotasks();
+
+    const tabEvent = new MiniEvent("keydown", { key: "Tab", target: pane.scrollDOM });
+    assert.equal(pane.fireDom("keydown", tabEvent), false, "Tab must stay ordinary Tab in editor text");
+    assert.equal(tabEvent.defaultPrevented, false);
+    assert.equal(pane.state.doc.toString(), body);
+
+    const f6Enter = new MiniEvent("keydown", { key: "F6", target: pane.scrollDOM });
+    assert.equal(pane.fireDom("keydown", f6Enter), true, "F6 enters the current paragraph panel");
+    assert.equal(f6Enter.defaultPrevented, true);
+    assert.ok(pane.doc.activeElement === stopBtn, "focus must land on Stop in the current paragraph panel");
+    assert.equal(pane.state.doc.toString(), body, "entering panel must never edit the note");
+
+    const f6Next = new MiniEvent("keydown", { key: "F6", target: stopBtn! });
+    stopBtn!.dispatchEvent(f6Next);
+    assert.equal(f6Next.defaultPrevented, true);
+    assert.ok(pane.doc.activeElement === secondBtn, "F6 inside a panel cycles to the next panel");
+
+    const escEvent = new MiniEvent("keydown", { key: "Escape", target: secondBtn! });
+    secondBtn!.dispatchEvent(escEvent);
+    assert.equal(escEvent.defaultPrevented, true);
+    assert.ok(pane.doc.activeElement === pane.scrollDOM, "Escape inside a panel returns focus to the editor");
+    assert.equal(pane.state.selection.main.head, 5, "cursor position must be preserved");
+
+    assert.equal((host as unknown as { focusPanel(): boolean }).focusPanel(), true, "command focusPanel enters panel");
+    assert.ok(pane.doc.activeElement === stopBtn);
+
+    panelClose!();
+    await flushMicrotasks();
+    assert.ok(pane.doc.activeElement === pane.scrollDOM, "closing a focused panel returns focus to the editor");
+
+    const prevMobile = Platform.isMobile;
+    (Platform as { isMobile: boolean }).isMobile = true;
+    try {
+      const f6Mobile = new MiniEvent("keydown", { key: "F6", target: pane.scrollDOM });
+      assert.equal(pane.fireDom("keydown", f6Mobile), false, "mobile leaves F6 alone");
+    } finally {
+      (Platform as { isMobile: boolean }).isMobile = prevMobile;
+    }
+
+    secondBtn!.focus();
+    pane.destroy();
+    await flushMicrotasks();
+    assert.equal(pane.view.hasFocus, false, "a focused panel must not focus an editor being destroyed");
     host.deactivate();
   },
 );

@@ -1,7 +1,8 @@
 import { Transaction, type Extension, type StateField } from "@codemirror/state";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { App, EventRef, MarkdownView, TAbstractFile, TFile, WorkspaceLeaf } from "obsidian";
-import type { Clock } from "../../kernel/index.ts";
+import type { Protection } from "../host/protection.ts";
+import { Refusal, type Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
 import type { ClashStore } from "./clash.ts";
 import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
@@ -167,6 +168,7 @@ export function createObsidianPages(options: {
   readonly signal: AbortSignal;
   readonly origins: OriginTracker;
   readonly clashes: ClashStore;
+  readonly protection: Pick<Protection, "excluded" | "check" | "keep">;
   readonly keptAside: (path: string, others: readonly string[]) => void;
   readonly outlived: (path: string) => void;
   readonly join?: JoinFn;
@@ -185,6 +187,8 @@ export function createObsidianPages(options: {
   const departing = new Set<InternalMarkdownView>();
   let ending: TFile | undefined;
   const cards = new Set<Card>();
+  /** A view of Obsidian has an `editMode` as well. */
+  const isCard = (owner: Saves): owner is Card => cards.has(owner as Card);
   let focusTick = 0;
   let active = true;
 
@@ -235,7 +239,7 @@ export function createObsidianPages(options: {
     text,
     base: () => owner.lastSavedData ?? undefined,
     holds: path => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === path && typeof owner.lastSavedData === "string"
-      && ("editMode" in owner ? (owner as Card).editMode?.cm : (owner as InternalMarkdownView).editor?.cm) === cm,
+      && (isCard(owner) ? owner.editMode?.cm : (owner as InternalMarkdownView).editor?.cm) === cm,
     isComposing: () => cm.composing === true,
     apply: (next, opts) => {
       if (cm.composing) return false;
@@ -246,6 +250,13 @@ export function createObsidianPages(options: {
       } catch {
         return false;
       }
+    },
+    withdraw: written => {
+      const steps = cm.composing ? null : written.withdraw(cm.state, [cm.scrollSnapshot()]);
+      if (!steps) return false;
+      cm.dispatch(steps);
+      bring(cm.state.doc.toString());
+      return true;
     },
     markSaved: (raw, plainText) => {
       owner.lastSavedData = bare(raw);
@@ -290,6 +301,7 @@ export function createObsidianPages(options: {
     clock,
     signal: AbortSignal.any([signal, stopping.signal]),
     clashes: options.clashes,
+    protection: options.protection,
     ...(options.join ? { join: options.join } : {}),
     ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
     ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
@@ -310,14 +322,22 @@ export function createObsidianPages(options: {
         await adapter.writeBinary(path, new Uint8Array(bytes).buffer);
       }
     },
-    process: async (path, origin, work) => {
+    process: async (path, origin, work, ownBase) => {
       const file = findFile(path);
       if (!file) throw new Error("There is no file at " + path);
+      options.protection.check(path);
+      const before = new Uint8Array(await app.vault.readBinary(file));
+      const saved = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(before);
+      if (ownBase === undefined || plain(ownBase) !== plain(saved)) await options.protection.keep(path, before, origin.is === "orbit" ? "module" : "merge");
       let retire: (() => void) | undefined;
       try {
         await app.vault.process(file, found => {
+          options.protection.check(path);
+          if (file.path !== path || origin.is !== "orbit" && saved !== found)
+            throw new Refusal("changed", { en: "This note changed. Save it again.", zh: "笔记已变化，请重新保存。" });
           const wanted = work(found);
           if (wanted === null) return found;
+          if (saved !== found) throw new Refusal("changed", { en: "This note changed. Save it again.", zh: "笔记已变化，请重新保存。" });
           if (origin.is === "orbit") retire = origins.markOrbit(file.path, origin.by, origin.module);
           return wanted;
         });
@@ -325,7 +345,7 @@ export function createObsidianPages(options: {
         retire?.();
       }
     },
-    panesOf: path => collectOpen(path).map(({ owner, cm }) => "editMode" in owner ? cardPane(owner, cm) : viewPane(owner as InternalMarkdownView, cm)),
+    panesOf: path => collectOpen(path).map(({ owner, cm }) => isCard(owner) ? cardPane(owner, cm) : viewPane(owner, cm)),
     looseOf,
     departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ base: plain(view.lastSavedData!), text: shownIn(view) })),
     carries: path => origins.carries(path),
@@ -386,6 +406,7 @@ export function createObsidianPages(options: {
     const at = pageOwner(view);
     if (!at) return;
     const { owner, file: { path } } = at;
+    engine.onPaneChanged(path, view, update);
     if (engine.isInTurn(path)) return;
     const docText = state.doc.toString();
     if (!pending && !update.startState.doc.length && typeof owner.data === "string" && docText === plain(owner.data)) {
@@ -486,6 +507,7 @@ export function createObsidianPages(options: {
   const saveThroughPages = (textOf: (owner: Saves) => string) => async (owner: Saves, native: Native, args: unknown[]) => {
     const [file, data, before] = args as [TFile | undefined, string, string];
     if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
+    if (options.protection.excluded(file.path)) return await native.apply(owner, args);
     owner.lastSavedData = before;
     const modify = async () => {
       if (isGone(file)) return;
@@ -533,6 +555,7 @@ export function createObsidianPages(options: {
     wrap<InternalMarkdownView>(proto, "loadFileInternal", async (view, native, args) => {
       const [file, clear] = args as [TFile | undefined, boolean];
       if (!isVaultFile(file) || !isMarkdownPath(file.path)) return await native.apply(view, args);
+      if (options.protection.excluded(file.path)) return await native.apply(view, args);
       if (!clear) return view.file === file ? await noticed(file.path) : await native.apply(view, args);
       leaving.add(view);
       try {

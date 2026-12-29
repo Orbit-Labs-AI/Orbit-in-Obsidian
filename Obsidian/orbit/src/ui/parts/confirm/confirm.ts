@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, h, state, type Child } from "../../component.ts";
-import { claimKeys, focusDialog, openLayer, type Layer } from "../../layers.ts";
+import { claimKeys, focusDialog, inFront, openLayer, type Layer } from "../../layers.ts";
 import type { From, Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
@@ -52,11 +52,13 @@ export const Confirm = component({
     element.setAttribute("aria-describedby", ui.id("says"));
     focusDialog(layer, [slip.current], { target: spec().tone === "main" ? undefined : buttons[0] });
   });
-  claimKeys(ui.ground, ui.life, event => event.key === "Escape" && busy.peek());
+  claimKeys(ui.ground, ui.life, event => event.key === "Escape" && busy.peek() && inFront(ui.ground).at(-1) === layer.element);
   const act = async ({ event }: From) => {
+    const { act: { blocked, onPress } } = spec();
+    if (blocked || busy.peek()) return;
     busy.value = true;
     failure.value = null;
-    try { if (await spec().act.onPress({ ...from, event }) !== false) layer.close("done"); } catch (error) {
+    try { if (await onPress({ ...from, event }) !== false) layer.close("done"); } catch (error) {
       ui.host.report(error);
       const text = fill(ui.words("failed"), { reason: error instanceof Error ? error.message : String(error) });
       if (layer.open) failure.value = text; else toast(ui.host.home, { tone: "crit", text });

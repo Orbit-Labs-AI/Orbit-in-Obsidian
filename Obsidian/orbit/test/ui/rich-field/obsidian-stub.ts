@@ -137,7 +137,7 @@ export function parseLinktext(linktext) {
   if (hash < 0) return { path: String(linktext), subpath: "" };
   return { path: String(linktext).slice(0, hash), subpath: String(linktext).slice(hash) };
 }
-export const Platform = { isMacOS: process.platform === "darwin", isMobile: false };
+export const Platform = { isMacOS: process.platform === "darwin", isIosApp: false, isMobile: false, isPhone: false, isTablet: false };
 export const Keymap = {
   isModifier(event, mod) {
     if (mod === "Mod") return Boolean(event.metaKey || event.ctrlKey);
@@ -160,6 +160,7 @@ export const MarkdownPreviewRenderer = {
 };
 export function htmlToMarkdown(html) { return String(html); }
 export function setIcon() {}
+export function getIcon() { return null; }
 export function prepareFuzzySearch(query) {
   const needle = String(query).toLowerCase();
   return text => {

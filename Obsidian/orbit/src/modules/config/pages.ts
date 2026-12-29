@@ -1,5 +1,7 @@
 import type { Page, PageId } from "../../contracts/config.ts";
 
+declare const ORBIT_USAGE: unknown;
+
 export const PAGES: readonly Page[] = [
   {
     "id": "general",
@@ -20,8 +22,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "ui.look"
         ],
-        "zh": "外观",
-        "en": "its look"
+        "zh": "窗口的外观",
+        "en": "the look of the window"
       },
       {
         "of": [
@@ -121,6 +123,14 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "这台设备怎样与其他设备保持一致",
         "en": "how this device stays in step with your others"
+      },
+      {
+        "of": [
+          "guard.",
+          "sync.state"
+        ],
+        "zh": "哪些文件保持私有、何时确认删除",
+        "en": "which files stay private and when to confirm deletions"
       }
     ],
     "tells": "sync.method",
@@ -674,7 +684,13 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "团队的约定",
           "en": "Arrangements of the team"
-        }
+        },
+        "parts": [
+          {
+            "part": "guard.trust",
+            "after": "system.guide-note"
+          }
+        ]
       }
     ],
     "advanced": [
@@ -731,29 +747,22 @@ export const PAGES: readonly Page[] = [
         "zh": "Orbit 的版本和修复",
         "en": "Orbit's version and repair"
       },
-      {
-        "of": [
-          "telemetry."
-        ],
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
+        "of": ["telemetry."],
         "zh": "是否发送使用数据",
         "en": "whether usage data is sent"
-      }
+      }] : [])
     ],
     "parts": [
       "system.state"
     ],
     "tells": "system.state",
     "groups": [
-      {
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "id": "usage",
         "level": "main",
-        "parts": [
-          {
-            "part": "telemetry.sent",
-            "after": "telemetry.send"
-          }
-        ]
-      }
+        "parts": [{ "part": "telemetry.sent", "after": "telemetry.send" }]
+      }] as const : [])
     ]
   }
 ] as const;

@@ -1,94 +1,77 @@
 import type { RelationKind, RelationStep } from "./relations.ts";
 
-/** How much is said of each task: a line for each project, a line for each goal, parents collapsed, every task. */
-export const depths = ["projects", "goals", "parts", "tasks"] as const;
-export type Depth = typeof depths[number];
-
 export interface Tie { readonly kind: RelationKind; readonly from: string; readonly to: string }
 
-/**
- * The tasks from beginning to end without a single pixel. A column is a step, and step 1 can be done now; rows are counted from 0.
- * The page gives columns their width and rows their height, so text decides how high a card is and never gets smaller.
- */
-export interface CausesMap {
-  /** The last step of all that is shown. */
-  readonly steps: number;
-  readonly projects: readonly MapProject[];
-  readonly lines: readonly MapLine[];
-  /** Loops and damaged records lie on no way and in no step: they stand here, each with what repairs it. */
-  readonly faults: readonly MapFault[];
+export interface GoalsAsk {
+  readonly shown: readonly string[] | null;
+  readonly project: (id: string) => string | null;
+  readonly due: (id: string) => string | null;
 }
 
-export interface MapProject {
-  readonly project: string | null;
-  /** What is connected stays together, under the project of its goal; the goal that is due first stands on top. */
-  readonly groups: readonly MapGroup[];
-  /** Tasks without relations and without parts. A parent is a group of its own, since it has an end. */
-  readonly anyTime: readonly MapBranch[];
-  readonly closed: readonly string[];
-}
-
-/** Open work without relations, in its levels: any step is right for it. */
-export interface MapBranch {
-  readonly task: string;
-  readonly collapsed: boolean;
-  readonly parts: readonly MapBranch[];
-  readonly closed: readonly string[];
-}
-
-export interface MapGroup {
-  /** The same from one reading to the next: what is open and where one was hang on it. */
-  readonly key: string;
-  readonly goals: readonly MapGoal[];
-  readonly flow: MapFlow;
+export interface MapAsk extends GoalsAsk {
+  readonly goal: string;
+  readonly before?: CausesMap;
 }
 
 export interface MapGoal {
   readonly task: string;
-  /** Its line ends in this row of the group. */
-  readonly row: number;
+  readonly project: string | null;
+  readonly due: string | null;
+  /** Open steps to it, as `read.steps` counts them. */
+  readonly steps: number;
+  /** What can be done now on its way. */
+  readonly now: number;
   readonly parts: { readonly done: number; readonly all: number };
-  /** The longest open way to it (`GraphRead.chain`), from what can be done now to its last task. */
-  readonly chain: readonly string[];
   readonly days: number | null;
+  /** Something on its way contradicts a day, its own included. */
+  readonly late: boolean;
 }
 
-export interface MapFlow {
-  readonly rows: number;
+/**
+ * The way to one goal without a single pixel. A column holds one non-empty step, from 0 at the left to the goal at the right;
+ * rows are counted from 0. The page gives columns their width and rows their height, so text decides how high a card is.
+ */
+export interface CausesMap {
+  readonly goal: MapGoal;
   readonly items: readonly MapItem[];
-  /** Parts without relations, in a band below the rows. */
-  readonly anyTime: readonly MapBranch[];
+  /** Between two items; the last ones end in the goal. */
+  readonly lines: readonly MapLine[];
+  /** `read.chain(goal)`. */
+  readonly chain: readonly string[];
+  readonly closed: readonly string[];
+  /** Those that touch this way; a loop lies on none. */
+  readonly faults: readonly MapFault[];
 }
 
 interface MapPlace {
   readonly key: string;
-  /** First and last step. */
-  readonly from: number;
-  readonly to: number;
+  /** Of a parent: the last step it holds. */
+  readonly step: number;
+  /** From 0; a step where nothing stands takes no column. */
+  readonly column: number;
   readonly row: number;
-  readonly rows: number;
+  /** Left out by the filter of the board: quiet. */
+  readonly outside: boolean;
+  /** Its own day contradicts something it waits for, or one of its own open parts (`parent-early`). */
+  readonly late: boolean;
 }
+
 export type MapItem = MapPlace & (
   | { readonly is: "task"; readonly task: string }
-  /** Three or more parts that wait for the same and hold up nothing share one line. */
-  | { readonly is: "bundle"; readonly tasks: readonly string[] }
-  /** The tasks of one step where they aren't drawn one by one: in a collapsed parent, on the line of a goal or of a project. */
-  | { readonly is: "marks"; readonly tasks: readonly string[] }
-  /** A parent around its parts, never a step of its own. Collapsed, its flow holds marks. */
-  | { readonly is: "frame"; readonly task: string; readonly collapsed: boolean; readonly flow: MapFlow; readonly closed: readonly string[] }
-  /** Outside of what the view shows, but in front of or behind a task that it shows. */
-  | { readonly is: "outside"; readonly task: string; readonly side: "before" | "after" }
+  | { readonly is: "parent"; readonly task: string; readonly parts: { readonly done: number; readonly all: number } }
+  | { readonly is: "more"; readonly tasks: readonly string[] }
+  | { readonly is: "goal"; readonly task: string }
 );
 
-/** `to` waits for `from`. The line joins two items: a collapsed parent stands for what it hides. */
+/** `to` waits for `from`. The line joins two items; the last ones end in the goal. */
 export interface MapLine {
   readonly from: string;
   readonly to: string;
   readonly source: string;
   readonly target: string;
-  /** Between two tasks of the chain of a goal. */
+  /** Between two tasks of the chain of the goal, or from its last task to the goal. */
   readonly deciding: boolean;
-  /** `to` is due before `from`. */
+  /** `to` is due before `from`, or a part is due after its parent. */
   readonly late: boolean;
 }
 
