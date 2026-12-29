@@ -14,7 +14,7 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/package.json": readFileSync(new URL("../../package.json", import.meta.url)),
     "Obsidian/orbit/tsconfig.json": readFileSync(new URL("../../tsconfig.json", import.meta.url)),
     "Obsidian/orbit/tsconfig.mobile.json": readFileSync(new URL("../../tsconfig.mobile.json", import.meta.url)),
-    "Obsidian/orbit/manifest.json": "{}",
+    "Obsidian/orbit/manifest.json": pluginManifest,
     "Obsidian/orbit/src/main.ts": 'export default "桌面"',
     "Obsidian/orbit/src/modules/index.ts": "export declare const modules: readonly unknown[];",
     "Obsidian/orbit/src/modules/usage.ts": "export declare function usageBuild(parts: readonly unknown[], version: string): { version: string };",

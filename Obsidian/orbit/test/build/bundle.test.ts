@@ -9,7 +9,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { compressedBytes } from "../../src/shared/compressed-bytes.ts";
 import { buildPlugin, buildWorkers, compileBundle, measureParts, packWorker, workerShims, writePlugin } from "../../scripts/build.ts";
 import { packGuide } from "../../scripts/guide-pack.ts";
-import { fixture, linkDependencies } from "./fixture.ts";
+import { fixture, linkDependencies, pluginManifest } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
 
 const workerFiles = {
@@ -19,7 +19,7 @@ const workerFiles = {
 
 test("the bundled page helpers preserve note text and byte-order marks across saves", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/platform/pages/text.ts": readFileSync(new URL("../../src/platform/pages/text.ts", import.meta.url), "utf8"),
     "src/shared/diff.ts": readFileSync(new URL("../../src/shared/diff.ts", import.meta.url), "utf8"),
     "src/main.ts": 'export { bare, plain, inStyle, styleOf } from "./platform/pages/text.ts";',
@@ -104,7 +104,7 @@ test("bundling the shared matcher carries verbatim third-party licence notices",
     if (name.endsWith(".ts")) matchFiles[`src/shared/match/${name}`] = readFileSync(new URL(name, matchDir), "utf8");
   }
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "THIRD_PARTY_NOTICES.txt": readFileSync(new URL("../../THIRD_PARTY_NOTICES.txt", import.meta.url), "utf8"),
     "src/main.ts": 'export { createMatchIndex } from "./shared/match/index.ts";',
     ...matchFiles,
@@ -119,7 +119,7 @@ test("bundling the shared matcher carries verbatim third-party licence notices",
 
 test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": `export { startWorker } from "./platform/worker.ts";
       export { desktop } from "./platform/host.ts";`,
     ...workerFiles,
@@ -180,7 +180,7 @@ test("a desktop adapter and a worker that imports shared code need no extra file
 
 test("desktop imports use the host loader only when requested, not native import() in the plugin window", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'export { desktop } from "./platform/host.ts"',
     "src/platform/host.ts": 'export const desktop = () => import("./desktop/os.ts")',
     "src/platform/desktop/os.ts": 'export const os = async () => (await import("node:os")).platform()',
@@ -198,7 +198,7 @@ test("desktop imports use the host loader only when requested, not native import
 
 test("the editor uses the host copies of CodeMirror and Lezer, not bundled copies", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'import "@codemirror/view"; import "@lezer/common"',
     "node_modules/@codemirror/view/index.js": 'throw new Error("duplicate view")',
     "node_modules/@lezer/common/index.js": 'throw new Error("duplicate parser")',
@@ -211,7 +211,7 @@ test("the editor uses the host copies of CodeMirror and Lezer, not bundled copie
 
 test("an optional UI stylesheet and its local imports become one syncable stylesheet", async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": 'export default class Plugin {}',
     "src/ui/styles.css": '@import "./parts/button.css"; .orbit-tab { padding: 4px; }',
     "src/ui/parts/button.css": ".orbit-button { color: red; }",
@@ -227,7 +227,7 @@ test("an optional UI stylesheet and its local imports become one syncable styles
 test("an npm dependency cannot smuggle a Node or Electron import into the phone bundle", async t => {
   for (const name of ["node:fs", "fs/promises", "electron"]) {
     const root = fixture(t, {
-      "manifest.json": "{}",
+      "manifest.json": pluginManifest,
       "src/main.ts": 'import "outer";',
       "node_modules/outer/index.js": 'require("inner");',
       "node_modules/inner/index.js": `require("${name}");`,
@@ -244,7 +244,7 @@ test("worker shims verify pinned package versions and fail closed on missing fil
   }
 
   const baseFixture = (files: Record<string, string>) => fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/main.ts": "export default class {}",
     ...files,
   });

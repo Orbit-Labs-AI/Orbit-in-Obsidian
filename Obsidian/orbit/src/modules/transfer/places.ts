@@ -73,6 +73,7 @@ export const oldPlaces: readonly OldPlace[] = [
   read("tabs", "其他设备上打开的标签页", "Tabs that were open on another device", "vault", /^Collaboration\/state\/accounts\/[^/]+\/workspace--/, "transfer.retry"),
   read("widths", "正文宽度", "Text width", "storage", /^orbit-(?:identity-)?text-width/, "layout"),
   read("cards", "已下载的链接卡片", "Link cards that were loaded", "plugins", /^orbit-tweet-card\/cache\.json$/, "card.take-over"),
+  read("tidyings", "整理属性的记录", "Runs that tidied properties", "plugins", /^orbit-personal\/properties\/last-run\.json$/, "property.take-over"),
   read("github-key", "GitHub 登录", "The sign-in at GitHub", "secret", /^orbit-projects-(?:github-|token$)/, "forge"),
   read("first-events", "最早版本的隐藏记录", "Hidden records of the first builds", "vault", /^\.orbit-collab\/events\//, "transfer.start"),
 

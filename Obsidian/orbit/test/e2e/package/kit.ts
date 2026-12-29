@@ -112,8 +112,8 @@ export async function person(name: string, seedFiles: Record<string, string | Bu
     },
     async threadOf(path: string) {
       await it.comments(path);
-      if (await hand.run(() => !!document.querySelector(".orbit-dialog .orbit-item-link"))) {
-        await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-item-link"));
+      if (await hand.run(() => !document.querySelector(".orbit-dialog [data-entry]") && !!(document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']") ?? document.querySelector(".orbit-dialog .orbit-item-link")))) {
+        await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']") ?? document.querySelector(".orbit-dialog .orbit-item-link"));
         await hand.until("its entries", () => document.querySelector(".orbit-dialog [data-entry]"));
       }
     },

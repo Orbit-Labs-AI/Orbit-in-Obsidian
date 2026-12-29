@@ -57,7 +57,7 @@ node --test scripts/release-draft.test.mjs scripts/public-readiness.test.mjs scr
 
 手动工作流 [.github/workflows/draft-release.yml](../.github/workflows/draft-release.yml) 仅在维护者针对已有 `orbit-v<version>` 标签手动触发时运行；它不会在合并时自动执行，也不会创建或移动标签。默认分支和目标标签提交上都必须包含该工作流文件。
 
-本地构建会检查插件 ID、名称和版本号格式。发布草稿的版本号还必须高于当前提交历史中最新的 Orbit 发布版本。首次发布统一插件时，以团队版最后一个开发版本为基准。同一版本的正式版高于所有开发版。两个旧版套件的清单须保持不变；`Obsidian/orbit-collab-core/CHANGELOG.md` 和 `Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md` 都要为该版本写明更新内容并标注相同的日期。标为“准备中”时可以在本地构建，但不能生成发布草稿。在本地用 `node scripts/release-draft.mjs source "$TAG"` 和 `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"` 预先执行相同的保护检查。
+本地构建会检查插件 ID、名称和版本号格式。打包前，`scripts/release-draft.mjs` 还会核验 `Obsidian/orbit/manifest.json` 与标签一致、版本号高于当前提交历史中最新的 Orbit 发布版本（首次发布统一插件前以团队版最后一个开发版本为基准，同一版本的正式版高于所有开发版）、两个旧版套件清单未改动，以及根目录的 `CHANGELOG.md` 与 `CHANGELOG.zh-CN.md` 均包含相同日期且非空的 `## [<version>] — <YYYY-MM-DD>` 段落（拒绝“准备中”）。在本地用 `node scripts/release-draft.mjs source "$TAG"` 和 `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"` 预先执行相同的保护检查。
 
 推送核验后的标签后，执行：
 

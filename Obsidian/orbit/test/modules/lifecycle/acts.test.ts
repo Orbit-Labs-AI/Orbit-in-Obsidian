@@ -177,3 +177,24 @@ test("deleting a parent task follows the task operation's open-subtask rule", { 
   await world.run();
   assert.equal(me.fate(tasks, child.key), "deleted");
 });
+
+test("Undo after a failed archive move of a renamed note keeps its bytes and adds no entry", { tags: ["lifecycle.archive", "lifecycle.restore"] }, async t => {
+  const world = new World(824), device = new VaultDevice(world, [...taskModules, lifecycle]);
+  const { vault } = device;
+  const original = "Scratch/Disposable.md", renamed = "Scratch/Renamed.md";
+  const body = "Exact bytes of a disposable synthetic note.\nSecond line.\n";
+  vault.seed(original, body, 1000);
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const { me } = orbit;
+  vault.rename(original, renamed);
+  await world.finish(orbit.still());
+  const preview = (await world.finish(me.call(impact, { action: "archive", path: renamed }))).out;
+  vault.service.move = async () => { throw new Error("locked"); };
+  const { act } = await world.finish(me.call(archiveNote, { path: renamed, stamp: preview.stamp }, { expect: preview.expect }));
+  await world.run();
+  await world.finish(me.call(undo, { act }, { press: orbit.press() }));
+  await world.run();
+  assert.equal(vault.textOf(renamed), body);
+  assert.deepEqual([...vault.service.all()].filter(file => !file.folder).map(file => file.path), [renamed]);
+});

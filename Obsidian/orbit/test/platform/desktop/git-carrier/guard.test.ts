@@ -375,3 +375,21 @@ test("a guard re-entering configure cannot restart before the previous loop has 
   await a.now();
   assert.equal(a.carrier.state.phase, "settled");
 });
+
+test("switching Git sync on or swapping guards does not overflow when ignoresChanged calls use again", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" }), a = await s.add("A");
+  await a.now();
+  a.carrier.use(false, null);
+  let calls = 0;
+  let active: Guard = simpleGuard;
+  const first: Guard = { ...simpleGuard, ignoresChanged(read) { if (read) { calls++; a.carrier.use(true, active); } } };
+  const second: Guard = { ...simpleGuard, ignoresChanged(read) { if (read) { calls++; a.carrier.use(true, active); } } };
+  active = first;
+  a.carrier.use(true, first);
+  assert.equal(calls, 1);
+  active = second;
+  a.carrier.use(true, second);
+  assert.equal(calls, 2);
+  await a.now();
+  assert.equal(a.carrier.state.phase, "settled");
+});
