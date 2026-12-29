@@ -39,8 +39,10 @@ test("only a press turns it on, and other words turn it off", async () => {
   const automation = await enable(bench), row = bench.orbit.me.get(automations, automation)!;
   ok(row.agreed);
   await rejects(bench.soon(bench.orbit.me.call(turnOn, { ...input, ask: "  " }, { press: bench.orbit.press() })), code("empty"));
-  await rejects(bench.soon(bench.orbit.me.call(turnOff, { automation })), code("unseen"));
-  await bench.soon(bench.orbit.me.call(turnOff, { automation }, { expect: row.$.revision }));
+  await rejects(bench.soon(bench.orbit.me.call(turnOn, { ...input, automation, ask: "Other words" }, { press: bench.orbit.press() })), code("unseen"));
+  await bench.soon(bench.orbit.me.call(turnOn, { ...input, automation, ask: "Other words" }, { press: bench.orbit.press(), expect: row.$.revision }));
+  strictEqual(bench.orbit.me.get(automations, automation)?.ask, "Other words");
+  await bench.soon(bench.orbit.me.call(turnOff, { automation }));
   await newTask(bench, "After it was turned off");
   await bench.pass();
   deepStrictEqual([bench.program.runs.length, ran(bench).length], [0, 0]);

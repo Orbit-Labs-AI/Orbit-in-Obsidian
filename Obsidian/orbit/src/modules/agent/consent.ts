@@ -1,8 +1,8 @@
 import { cannot, consents, startRequest, type Agreed, type Terms } from "../../contracts/agent.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
-import { Refusal, type By, type Context, type Eye, type Item, type Key, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Context, type Eye, type Item, type Key, type Look, type Tx } from "../../kernel/index.ts";
 
-type Rule = (consent: Key, request: NewRequest) => Agreed;
+type Rule = (consent: Key, request: NewRequest, look: Pick<Look, "get">) => Agreed;
 interface Create<Seen> { look(request: NewRequest, eye: Eye): Promise<Seen>; do(tx: Tx, request: NewRequest, seen: Seen): unknown }
 interface Input extends NewRequest { readonly consent: Key }
 
@@ -18,24 +18,24 @@ export function starting<Seen extends { readonly terms: Terms }>(context: Contex
     if (!one || more) throw notAgreed();
     return one;
   };
-  const check = ({ consent, ask, until }: Input, { terms, rule, by }: { readonly terms: Terms; readonly rule: Rule; readonly by: By }) => {
+  const check = ({ consent, ask, until }: Input, { terms, rule }: { readonly terms: Terms; readonly rule: Rule }, look: Pick<Look, "by" | "get">) => {
     itemOf(consent);
-    if (by.agent) throw cannot("not-trusted");
-    if (!isSame(rule(consent, { ask, until }), terms)) throw notAgreed();
+    if (look.by.agent) throw cannot("not-trusted");
+    if (!isSame(rule(consent, { ask, until }, look), terms)) throw notAgreed();
   };
   return {
     async look(input: unknown, eye: Eye) {
       const asked = input as Input, { consent, ask, until } = asked;
       if (eye.by.agent) throw cannot("not-trusted");
       const rule = await itemOf(consent).load();
-      rule(consent, { ask, until });
+      rule(consent, { ask, until }, eye);
       const seen = await create.look({ ask, until }, eye);
-      check(asked, { terms: seen.terms, rule, by: eye.by });
+      check(asked, { terms: seen.terms, rule }, eye);
       return { seen, rule };
     },
     do(tx: Tx, input: unknown, { seen, rule }: { readonly seen: Seen; readonly rule: Rule }) {
       const asked = input as Input, { ask, until } = asked;
-      check(asked, { terms: seen.terms, rule, by: tx.by });
+      check(asked, { terms: seen.terms, rule }, tx);
       create.do(tx, { ask, until }, seen);
     },
   };

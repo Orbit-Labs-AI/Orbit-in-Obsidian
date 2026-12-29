@@ -2891,7 +2891,11 @@
             "logs"
           ],
           "owns": [
-            "agent.activity-credit"
+            "agent.activity-credit",
+            "logs.acts",
+            "logs.report",
+            "logs.runs",
+            "logs.state"
           ]
         }
       ]
@@ -3099,9 +3103,12 @@
           "zh": "在合适的位置新建笔记",
           "for": "everybody",
           "from": [
+            "document",
             "split"
           ],
           "owns": [
+            "document.agent-create-update",
+            "document.create-attributed",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -4787,6 +4794,7 @@
         "comment.agent-write",
         "editor.find-drafts",
         "genui.skill",
+        "logs.agent-read",
         "mention.places",
         "review.list",
         "search.agent-find",
