@@ -81,6 +81,7 @@ export const words = {
   deletedSection: both(labels.deleted),
   deletedCommentToast: ["评论已删除。" + labels["delete-says"].zh, "Comment deleted. " + labels["delete-says"].en],
   deletedThreadToast: ["讨论已删除。" + labels["delete-says"].zh, "Thread deleted. " + labels["delete-says"].en],
+  nothingToUndo: ["无需撤销，内容已重新显示。", "Already visible. There’s nothing to undo."],
   undoUnavailable: ["笔记已变为私密或已移动，未恢复。", "The note became private or moved; nothing was restored."],
   confirmDeleteThread: ["删除这段讨论和 {n} 条评论？", "Delete this thread and its {n} comments?"],
   confirmDeleteOneThread: ["删除这段讨论和 1 条评论？", "Delete this thread and its 1 comment?"],

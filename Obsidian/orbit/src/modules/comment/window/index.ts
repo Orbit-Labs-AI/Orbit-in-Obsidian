@@ -145,9 +145,10 @@ function windowOf(
 
   const views = () => {
     void trashTick.value;
+    const byId = new Map(all.value.map(row => [row.thread, row]));
     const live = Map.groupBy(said.value, row => row.thread);
     const gone = Map.groupBy(trash?.comments() ?? [], row => row.thread);
-    return (id: ThreadKey) => projectThread(stay, stay.get(threads, id), live.get(id) ?? [], gone.get(id) ?? []);
+    return (id: ThreadKey) => projectThread(stay, byId.get(id), live.get(id) ?? [], gone.get(id) ?? []);
   };
 
   const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string } => {
@@ -191,7 +192,10 @@ function windowOf(
         return;
       }
       const gone = kind === "comment" ? trash?.comments().find(one => one.comment === id) : views()(id as ThreadKey).deletedThread;
-      if (!gone) return;
+      if (!gone) {
+        toast(ground, { key: "comment-undo-finished:" + id, text: words.nothingToUndo });
+        return;
+      }
       const gesture = screen.pressed(from.event) as Gesture | undefined;
       if (act && gesture) {
         const liveThread = kind === "comment" && (gone as CommentRow).thread ? stay.get(threads, (gone as CommentRow).thread!) : undefined;
@@ -314,9 +318,11 @@ function windowOf(
       !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : words.unknown }),
       h(Thread, {
         key: selection, label: fill(words.passages, { name: name.value }), entries: [],
-        empty: reads.length ? { reason: words.pointed } : {
-          reason: words.dropped,
-          starters: allowed ? [{ label: words.choose, onPick: () => away(() => choose({ on: about, selection })) }] : [],
+        empty: {
+          reason: reads.length ? words.pointed : words.dropped,
+          starters: allowed && reads.length < mostPassages
+            ? [{ label: reads.length ? words.another : words.choose, onPick: () => away(() => choose({ on: about, selection })) }]
+            : [],
         },
         passages: reads.map((read, index) => {
           const now = writingAt.value.get(read);
@@ -328,7 +334,6 @@ function windowOf(
         }),
         composer: { key: `${selection} ${host.language.value}`, mount: writer(startOnPassages(stay, selection, show), words.placeholder, words.send, 0) },
       }),
-      allowed && reads.length > 0 && reads.length < mostPassages && h(ActionRow, { key: "more", label: words.doable }, h(Button, { icon: "plus", label: words.another, onPress: () => away(() => choose({ on: about, selection })) })),
     ];
   };
 

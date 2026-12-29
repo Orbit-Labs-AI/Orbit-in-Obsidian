@@ -71,15 +71,29 @@ async function picture(session: OrbitAppSession, name: string): Promise<void> {
   if (!shots) return;
   await mkdir(shots, { recursive: true });
   const { cdp } = session.host;
-  for (const width of [1100, 360]) for (const look of ["light", "dark"]) {
-    await cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  const draft = name === "1-writing";
+  const sizes = [[1100, 800], [360, 800], ...draft ? [[390, 844], [620, 800], [820, 1180], [1180, 820]] : []] as const;
+  for (const [width, height] of sizes) for (const look of ["light", "dark"]) {
+    const touch = width === 390 || width === 820 || width === 1180;
+    await cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: touch });
+    await cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: touch });
     await session.host.eval((dark: boolean) => { document.body.classList.toggle("theme-dark", dark); document.body.classList.toggle("theme-light", !dark); }, look === "dark");
     await sleep(250);
-    if (width === 360) assert.equal((await seen(session)).sideways, 0, `${name}: nothing stands outside of 360 px`);
+    if (draft) {
+      const reachable = await session.host.eval((labels: readonly string[]) => {
+        const add = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(el => labels.includes(el.innerText.trim()));
+        if (!add) return false;
+        const r = add.getBoundingClientRect();
+        return add.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }, ADD);
+      assert.ok(reachable, `Add another passage must be reachable at ${width} px`);
+    }
+    if (draft || width === 360) assert.equal((await seen(session)).sideways, 0, `${name}: nothing stands outside of ${width} px`);
     const { data } = await cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
     await writeFile(join(shots, `${name}-${width}-${look}.png`), Buffer.from(data, "base64"));
   }
   await session.host.eval(() => { document.body.classList.replace("theme-dark", "theme-light"); });
+  await cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await cdp!.send("Emulation.clearDeviceMetricsOverride");
   await sleep(150);
 }
