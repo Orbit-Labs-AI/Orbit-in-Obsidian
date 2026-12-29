@@ -1,10 +1,11 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { decideDeletions, deletionLimit, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
+import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
+import { keptVersions, listKept, restoreKept, showKept, type KeptVersions } from "../../../src/contracts/guard.ts";
 import { explained } from "../../../src/modules/config/stay.ts";
 import { problemOf } from "../../../src/modules/config/value.ts";
 import { splitSentence } from "../../../src/modules/config/sentence.ts";
-import { updateSettings, type Json } from "../../../src/kernel/index.ts";
+import { offer, updateSettings, type Json } from "../../../src/kernel/index.ts";
 import { decode, encode } from "../../kernel/store/adapter.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -15,9 +16,9 @@ const signal = new AbortController().signal;
 const file = (path: string, more: Partial<Moving> = {}): Moving =>
   ({ path, tracked: false, ignored: false, gone: false, ...more });
 
-async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean) {
+async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean, person = kind === "solo" ? "me" : "ada", versions?: KeptVersions) {
   const device = new Device(world, modules.filter(m => m.of.id === "guard"), "me", sent ? { carrier: carrier(sent) } : {});
-  device.setup = () => ({ person: kind === "solo" ? "me" : "ada", workspace: { kind, name: "Vault" } });
+  device.setup = () => ({ person, services: versions ? [offer(keptVersions, versions)] : [], workspace: { kind, name: "Vault" } });
   const orbit = await device.open();
   t.after(() => device.close());
   let guard: Guard | undefined;
@@ -31,6 +32,48 @@ async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new 
     world.finish(orbit.me.call(decideDeletions, { batch, action }, { press: orbit.press() }));
   return { guard, device, orbit, set, world, status, decide };
 }
+
+test("hidden, private, archived and chosen paths are read-only for Orbit, not excluded from receipt", { tags: ["guard.excluded-folders"] }, async t => {
+  const world = new World(), device = new Device(world, modules.filter(m => ["guard", "document"].includes(m.of.id)));
+  const orbit = await device.open();
+  t.after(() => device.close());
+  let guard: Guard | undefined;
+  orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(orbit.still());
+  ok(guard);
+  for (const path of ["A/.meta/Q.md", "A/ARCHIVED/Q.md", "A/Archives/Q.md", "归档/Q.md", "Private/Q.md", "A/私有/Q.md", "Templates/Q.md"])
+    strictEqual(guard.excluded(path), true, path);
+  strictEqual(guard.excluded("A/Archive report.md"), false);
+  const set = (layer: "device" | "team", names: string[]) => world.finish(orbit.me.call(updateSettings, {
+    for: layer, set: { "document.excluded-folders": names },
+  }));
+  await set("team", ["Work/Été"]);
+  await set("device", ["旧稿"]);
+  strictEqual(guard.excluded("WORK\\e\u0301te\u0301\\X.MD"), true);
+  strictEqual(guard.excluded("Work/Été 2/X.md"), false);
+  strictEqual(guard.excluded("旧稿/X.md"), true);
+  strictEqual(guard.excluded("Templates/Q.md"), false);
+  strictEqual((await guard.coming([file("旧稿/X.md"), file("Archive/Q.md")], signal)).size, 0);
+  await rejects(set("team", ["../outside"]));
+});
+
+test("incoming files ignore note exclusions but wait for a durable copy; reading one and returning it use the same service", { tags: ["guard.kept-versions"] }, async t => {
+  const world = new World(), path = "Archive/旧.md", calls: string[] = [];
+  const info = { id: "sample", at: new Date(world.now).toISOString(), bytes: 1, path, reason: "carrier" as const };
+  const { guard, orbit } = await open(t, "solo", world, undefined, "me", {
+    async keep(file, bytes, why) { calls.push([file, bytes[0], why].join(":")); },
+    async list() { return { count: 1, used: 1, limit: 9, versions: [info] }; },
+    async show(id, offset) { calls.push(id); return { info, offset, base64: "YQ==", text: "a" }; },
+    async restore(id) { calls.push(id); return info; },
+  });
+  await guard.beforeWrite(path, Uint8Array.of(97), "carrier");
+  deepStrictEqual((await world.finish(orbit.me.call(listKept, {}, { press: orbit.press() }))).out.versions, [info]);
+  strictEqual((await world.finish(orbit.me.call(showKept, { id: info.id }, { press: orbit.press() }))).out.base64, "YQ==");
+  await world.finish(orbit.me.call(restoreKept, { id: info.id }, { press: orbit.press() }));
+  deepStrictEqual(calls, [path + ":97:carrier", info.id, info.id]);
+  const other = await open(t);
+  await rejects(other.guard.beforeWrite(path, Uint8Array.of(97), "carrier"), { code: "off" });
+});
 
 test("only shareable paths cross between devices; Git exclusions still apply to tracked files", { tags: ["guard.private-folder"] }, async t => {
   const { guard } = await open(t);
@@ -134,6 +177,28 @@ test("a hidden layer can protect more folders or lower the limit and triggers a 
   strictEqual(guard.privacy("public.md", null), "unknown");
 });
 
+test("a named solo owner keeps personal protection on joining a team, not a stale guard", { tags: ["guard.private-folder"] }, async t => {
+  const world = new World();
+  const { guard, device, set } = await open(t, "solo", world, undefined, "ada");
+  await set({ [privateFolder.id]: "MyDiary", [deletionLimit.id]: 5 }, "person");
+  await set({ [privateFolder.id]: "Laptop", [deletionLimit.id]: 45 }, "device");
+  await device.close();
+  strictEqual(guard.privacy("old.md", false), "unknown");
+  device.setup = () => ({ person: "ada", workspace: { kind: "team", name: "Vault" } });
+  const orbit = await device.open();
+  let joined: Guard | undefined, changes = 0;
+  orbit.me.on(policyChanged, () => { changes++; });
+  orbit.me.items(transferGuard, items => { joined = items[0]?.code; });
+  await world.finish(orbit.still());
+  ok(joined);
+  strictEqual(changes, 1);
+  strictEqual(explained(orbit.me, privateFolder, true).value, null);
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Secret" } }));
+  strictEqual(explained(orbit.me, privateFolder, true).value, "Secret");
+  strictEqual((await world.finish(orbit.me.call(guardStatus, {}))).out.limit, 5);
+  for (const name of ["MyDiary", "Laptop", "Secret"]) strictEqual(joined.privacy(name + "/a.md", false), "private");
+});
+
 test("both choices in a solo settings conflict stay private", { tags: ["guard.private-folder"] }, async t => {
   const world = new World(), hub = new Hub(world);
   const a = await open(t, "solo", world), b = await open(t, "solo", world);
@@ -216,6 +281,7 @@ test("a person can review both directions, confirm only one batch and restore th
   ok(obsidianSync.en.includes("cannot"));
   const out = waiting.find(b => b.direction === "going")!, into = waiting.find(b => b.direction === "coming")!;
   strictEqual(out.count, 101);
+  strictEqual(out.files[0]?.device, null);
   strictEqual(out.files.length, 100);
   strictEqual((await status(100)).waiting.find(b => b.batch === out.batch)?.files[0]?.path, "Archive/100.md");
   strictEqual(into.files[0]?.device, "another");
@@ -229,13 +295,46 @@ test("a person can review both directions, confirm only one batch and restore th
   await decide(into.batch, "restore");
   strictEqual((await guard.going(many, signal)).size, 0);
   strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "restore");
-  strictEqual((await status()).waiting.length, 0);
+  ok((await status()).waiting.every(review => review.decided));
   strictEqual((await guard.going(many, signal)).size, 0);
   strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "restore");
   guard.delivered("going");
   guard.delivered("coming");
+  strictEqual((await status()).waiting.length, 0);
   strictEqual((await guard.going(many, signal)).size, 101);
   strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "unexpected");
+});
+
+test("one local list explains all holds, says each once and remembers when it began", { tags: ["guard.private-folder", "guard.mass-deletion"] }, async t => {
+  const { guard, orbit, world, set, status } = await open(t);
+  const announced: string[] = [];
+  orbit.me.on(filesHeld, items => { for (const item of items) announced.push(item.path); });
+  await set({ [privateFolder.id]: "Vault", [deletionLimit.id]: 0 }, "person");
+  const files = [file("Vault/a.md", { tracked: true }), file("B", { ignored: null }),
+    file("C", { ignored: true }), file("private/d", { ignored: true }), gone("E")];
+  const reasons = await guard.going(files, signal);
+  const since = (await status()).held[0]!.since;
+  world.now += 5_000;
+  await guard.going(files, signal);
+  await guard.coming([file("Vault/in.md", { tracked: true }), file("bad", { ignored: null })], signal);
+  const { held, waiting, setup } = await status();
+  strictEqual(since, held[0]!.since);
+  strictEqual(held.length, 7);
+  strictEqual(waiting.length, 1);
+  strictEqual(setup, null);
+  for (const item of held) {
+    ok(item.says.en && item.says.zh);
+    ok(!/team|maintainer|团队|维护者/i.test(item.says.zh + item.says.en));
+    strictEqual(item.role, "person");
+    if (item.direction === "going") strictEqual(item.why, reasons.get(item.path));
+  }
+  strictEqual(reasons.get("private/d"), "private");
+  strictEqual(announced.length, 7);
+  await guard.going([], signal);
+  strictEqual((await status()).held.length, 2);
+  await guard.going(files.slice(0, 1), signal);
+  strictEqual(announced.length, 8);
+  ok((await status()).held.some(row => row.path === "Vault/a.md" && row.since !== since));
 });
 
 test("ten minutes of distinct deletions count together without double counting a retry", { tags: ["guard.mass-deletion"] }, async t => {
