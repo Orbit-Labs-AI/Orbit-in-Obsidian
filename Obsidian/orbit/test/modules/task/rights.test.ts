@@ -180,10 +180,14 @@ test("mayChangeTask treats closed-to-review and clearing accepted as reopen, and
     }
   });
 
-  await t.test("clearing accepted counts as reopen so an agent with edits may reopen", () => {
+  await t.test("only a person with edit rights can withdraw acceptance, including through Undo", () => {
     const acceptedRow = mkTask("task:a" as TaskKey, { status: "done", accepted: true });
-    assert.equal(mayChangeTask({ key: acceptedRow.key, is: "change", field: "accepted", old: true, new: null, before: acceptedRow, wrote, other }, aliceAgent).yes, true);
-    assert.equal(mayChangeTask({ key: acceptedRow.key, is: "change", field: "accepted", old: true, new: null, before: acceptedRow, wrote, other }, bob).yes, false);
+    const withdraw = { key: acceptedRow.key, is: "change", field: "accepted", old: true, new: null, before: acceptedRow, wrote, other } as const;
+    assert.equal(mayChangeTask(withdraw, alice).yes, true);
+    for (const by of [aliceAgent, bob, bobAgent]) {
+      assert.equal(mayChangeTask(withdraw, by).yes, false);
+      assert.equal(mayChangeTask(withdraw, { ...by, restores: true }).yes, false);
+    }
     assert.equal(mayChangeTask({ key: acceptedRow.key, is: "change", field: "accepted", old: null, new: true, before: acceptedRow, wrote, other }, aliceAgent).yes, false);
   });
 
