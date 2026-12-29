@@ -56,8 +56,8 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "ui.look",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot switch themes automatically in this version of Obsidian. Open Settings -> Appearance to choose the theme yourself.",
-      zh: "Orbit 无法在此版本的 Obsidian 中自动切换主题。请打开设置 → 外观手动选择主题。",
+      en: "This version of Obsidian doesn't let Orbit change the theme. Open Settings -> Appearance and choose it there; Orbit's own look is the theme called Orbit.",
+      zh: "这个版本的 Obsidian 不让 Orbit 更换主题。请打开设置 → 外观，在那里选择；Orbit 的外观就是名为 Orbit 的主题。",
     },
     read(app) {
       const css = asRecord(asRecord(app)?.["customCss"]);

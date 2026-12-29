@@ -125,9 +125,9 @@ export interface Themes {
   has(theme: string): Promise<boolean>;
   /** Null where there is no such file, or only the beginning of what was being written when Obsidian ended. */
   read(theme: string): Promise<Readonly<Record<ThemeFile, string | null>>>;
-  /** All of them or none. */
-  write(theme: string, files: Readonly<Partial<Record<ThemeFile, string>>>): Promise<void>;
-  /** Answers when the window wears it. If it doesn't, the one before is back and this is refused. */
+  /** All of them or none. What it answers with puts back what was there before. */
+  write(theme: string, files: Readonly<Partial<Record<ThemeFile, string>>>): Promise<() => Promise<void>>;
+  /** Ends when the window wears it. If it doesn't, the one before is back and this is refused. */
   wear(theme: string): Promise<void>;
 }
 

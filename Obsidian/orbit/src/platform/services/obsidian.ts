@@ -14,6 +14,7 @@ import {
   saveAs,
   secrets,
   surroundings,
+  themes,
   workers,
   type Clipboard,
   type Net,
@@ -22,6 +23,7 @@ import {
   type SaveAs,
   type Secrets,
   type Surroundings,
+  type Themes,
   type Workers,
 } from "../../contracts/services.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
@@ -32,6 +34,7 @@ import { createObsidianProcesses, type ProcessesController } from "./processes.t
 import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
+import { createObsidianThemes } from "./themes.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
 
 export interface HostServicesRuntime {
@@ -209,6 +212,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
+    offer<Themes>(themes, createObsidianThemes({ app, borrowed, clock: time, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
     offer<Net>(net, netCtrl.service),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));

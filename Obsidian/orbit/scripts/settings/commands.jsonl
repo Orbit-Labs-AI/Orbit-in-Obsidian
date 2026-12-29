@@ -39,6 +39,8 @@
 {"id":"sync.run","name":{"zh":"立即同步","en":"Sync now"},"when":"this device syncs with Git","replaces":["team/orbit-sync/command/sync-now"]}
 {"id":"system.open-guide","name":{"zh":"打开指南","en":"Open the guide"},"replaces":["team/orbit-identity/command/open-guide","team/orbit-identity/command/start-tour","personal/orbit-personal/command/open-guide"]}
 {"id":"task.new","name":{"zh":"新建任务","en":"New task"},"replaces":["team/orbit-board/command/new-task","personal/orbit-board/command/new-task"]}
+{"id":"ui.use-orbit-look","name":{"zh":"使用 Orbit 的外观","en":"Use Orbit's own look"}}
+{"id":"ui.use-own-theme","name":{"zh":"换回我自己的主题","en":"Go back to my own theme"}}
 {"old":"team/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
 {"old":"personal/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
 {"old":"team/orbit-split-explorer/command/show-history","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}
