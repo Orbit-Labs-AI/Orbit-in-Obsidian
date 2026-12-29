@@ -33,7 +33,12 @@
     align-items: center;
   }
 
-  .orbit-action-row[data-orbit-form-submit] {
+  .orbit-block[data-orbit-form] > *,
+  .orbit-root[data-orbit-form] > * {
+    scroll-margin-block-end: calc(var(--orbit-kb, 0px) + 5rem);
+  }
+
+  .orbit-action-row[data-orbit-form-submit][data-kb-open] {
     position: sticky;
     inset-block-end: max(var(--orbit-kb), env(safe-area-inset-bottom, 0px));
     z-index: 2;

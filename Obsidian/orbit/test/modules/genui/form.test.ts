@@ -139,6 +139,28 @@ test("genui.button binds operation inputs, refuses missing required fields, and 
     acts: () => ["task.create"],
   }, false);
   assert.ok(aloneTeamLine.findings.some(f => f.code === "alone"));
+
+  const teamWorld = makeWorld({
+    names: {
+      person: [
+        { id: "bob", words: words("Bob", "小博") },
+        { id: "bob/writer", words: words("Bob's Writer", "小博的写作助手") },
+      ],
+    },
+  });
+  const agentBtnRead = read("button: 请助手整理\ndoes: task.create\ntitle: 整理观测记录\nassignee: 小博的写作助手", {
+    kinds: allKinds,
+    workspace: "team",
+    act: id => teamWorld.act(id),
+    acts: () => ["task.create"],
+  }, false);
+  const agentBtnPlaced = place(agentBtnRead, makeHere({ workspace: "team" }), teamWorld);
+  assert.deepEqual(agentBtnPlaced.findings.filter(f => f.level === "wrong"), []);
+  assert.equal(agentBtnPlaced.bound?.act.agent, true);
+  const agentShown = buttonKindFull.shows(agentBtnPlaced.values, { answer: undefined, table: null, bound: agentBtnPlaced.bound! }, makeHere({ workspace: "team" }), agentBtnPlaced.title);
+  assert.equal(agentShown.parts[0]?.part, "button");
+  assert.match((agentShown.parts[0] as ButtonPart).says, /整理观测记录/);
+  assert.match((agentShown.parts[0] as ButtonPart).says, /bob\/writer/);
 });
 
 test("genui.form binds table columns, says what is missing without a table, refuses into+does, and omits colleagues alone", { tags: ["genui.form"] }, () => {
@@ -194,6 +216,16 @@ test("genui.form binds table columns, says what is missing without a table, refu
   }, false);
   const bothPlaced = place(bothRead, here, worldWithTable);
   assert.ok(bothPlaced.findings.some(f => f.level === "wrong" && /只写一个|not both/.test(f.says.zh)));
+
+  const aloneFormRead = read("form: 新任务\ndoes: task.create\nask: title, due", {
+    kinds: allKinds,
+    workspace: "alone",
+    act: id => worldWithTable.act(id),
+    acts: () => ["task.create"],
+  }, false);
+  const aloneFormPlaced = place(aloneFormRead, here, worldWithTable);
+  assert.deepEqual(aloneFormPlaced.findings.filter(f => f.level === "wrong"), []);
+  assert.equal(aloneFormPlaced.bound?.asked.some(f => f.name === "assignee"), false);
 });
 
 test("genuiModule registers button and form kinds with componentModule in the kernel", { tags: ["genui.button", "genui.form"] }, async () => {
@@ -530,8 +562,55 @@ describe("button and form drawing in Chrome at 390 px", () => {
     assert.ok(layout.inputFontSize >= 16, `expected >= 16px, got ${layout.inputFontSize}`);
     assert.ok(layout.inputHeight >= 44, `expected >= 44px, got ${layout.inputHeight}`);
     assert.ok(layout.submitHeight >= 44, `expected >= 44px, got ${layout.submitHeight}`);
-    assert.equal(layout.submitPosition, "sticky");
+    assert.equal(layout.submitPosition, "static", "submit row must not be sticky when keyboard is closed so it never covers fields");
     assert.equal(layout.submitDescribed, true);
+
+    const kbCheck = await screen.run(() => {
+      const box = document.querySelector<HTMLElement>("#form-demo")!;
+      const submitRow = box.querySelector<HTMLElement>("[data-orbit-form-submit]")!;
+      const fields = [...box.querySelectorAll<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox, .orbit-block-long")];
+      const lastFieldRect = fields.at(-1)!.getBoundingClientRect();
+      const submitRect = submitRow.getBoundingClientRect();
+      const noOverlapClosed = submitRect.top >= lastFieldRect.bottom - 1;
+
+      const listeners = new Map<string, Set<EventListener>>();
+      const fakeVv = {
+        height: 520,
+        offsetTop: 0,
+        addEventListener(type: string, fn: EventListener) {
+          if (!listeners.has(type)) listeners.set(type, new Set());
+          listeners.get(type)!.add(fn);
+        },
+        removeEventListener(type: string, fn: EventListener) { listeners.get(type)?.delete(fn); },
+      };
+      const origDesc = Object.getOwnPropertyDescriptor(window, "visualViewport");
+      Object.defineProperty(window, "visualViewport", { configurable: true, get: () => fakeVv });
+      window.dispatchEvent(new Event("resize"));
+      const formHost = box.matches("[data-orbit-form]") ? box : box.querySelector<HTMLElement>("[data-orbit-form]")!;
+      const openState = {
+        kbOpenAttr: submitRow.hasAttribute("data-kb-open"),
+        position: getComputedStyle(submitRow).position,
+        kbVar: getComputedStyle(formHost).getPropertyValue("--orbit-kb").trim(),
+        scrollMarginEnd: parseFloat(getComputedStyle(fields[0]!).scrollMarginBlockEnd),
+      };
+      fakeVv.height = window.innerHeight;
+      window.dispatchEvent(new Event("resize"));
+      const closedAgain = {
+        kbOpenAttr: submitRow.hasAttribute("data-kb-open"),
+        position: getComputedStyle(submitRow).position,
+      };
+      if (origDesc) Object.defineProperty(window, "visualViewport", origDesc);
+      else delete (window as any).visualViewport;
+      window.dispatchEvent(new Event("resize"));
+      return { noOverlapClosed, openState, closedAgain };
+    });
+    assert.equal(kbCheck.noOverlapClosed, true, "submit row must not overlap form fields when keyboard is closed");
+    assert.equal(kbCheck.openState.kbOpenAttr, true);
+    assert.equal(kbCheck.openState.position, "sticky");
+    assert.equal(kbCheck.openState.kbVar, "324px");
+    assert.ok(kbCheck.openState.scrollMarginEnd >= 324, `expected scroll-margin-block-end >= 324, got ${kbCheck.openState.scrollMarginEnd}`);
+    assert.equal(kbCheck.closedAgain.kbOpenAttr, false);
+    assert.equal(kbCheck.closedAgain.position, "static");
     assert.equal(layout.saysText, "在“东滩”下面的表末尾加一行");
     assert.equal(layout.speciesValueAtRest, "", "lost draft must never auto-fill");
     assert.equal(layout.hasLostOffer, true);

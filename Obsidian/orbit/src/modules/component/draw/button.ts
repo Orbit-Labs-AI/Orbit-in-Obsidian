@@ -6,16 +6,16 @@ export type OutcomeHandler = (says: string, undo?: (event: unknown) => Promise<u
 const asPair = (text: string): Words => [text, text];
 let buttonSaysSeq = 0;
 
-function wireButtonDescribedBy(row: Element | null): void {
+export function wireActionDescribedBy(row: Element | null, prefix: string): void {
   if (!row) return;
   const btn = row.querySelector<HTMLElement>(".orbit-button");
   const says = row.querySelector<HTMLElement>(".orbit-block-says");
   if (!btn || !says?.id) return;
-  const existing = (btn.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
-  if (!existing.includes(says.id)) {
-    existing.push(says.id);
-    btn.setAttribute("aria-describedby", existing.join(" "));
-  }
+  const existing = (btn.getAttribute("aria-describedby") ?? "")
+    .split(/\s+/)
+    .filter(id => Boolean(id) && !id.startsWith(prefix));
+  existing.push(says.id);
+  btn.setAttribute("aria-describedby", existing.join(" "));
 }
 
 export function drawButton(
@@ -38,8 +38,8 @@ export function drawButton(
       onPress: async (from: From) => {
         const row = from.at.closest(".orbit-action-row");
         const sync = () => {
-          wireButtonDescribedBy(row);
-          void Promise.resolve().then(() => wireButtonDescribedBy(row));
+          wireActionDescribedBy(row, "orbit-block-btn-says-");
+          void Promise.resolve().then(() => wireActionDescribedBy(row, "orbit-block-btn-says-"));
         };
         sync();
         try {
@@ -54,10 +54,9 @@ export function drawButton(
       key: `button-says:${placeKey}:${saysText}:${blockedWords ? 1 : 0}`,
       mount(root: HTMLElement, life: Life) {
         const doc = root.ownerDocument;
-        const saysId = `orbit-block-btn-says-${++buttonSaysSeq}`;
         root.className = "orbit orbit-block-says-slot";
         const p = doc.createElement("p");
-        p.id = saysId;
+        p.id = `orbit-block-btn-says-${++buttonSaysSeq}`;
         p.className = "orbit orbit-block-says";
         p.textContent = saysText;
         root.replaceChildren(p);
@@ -67,8 +66,7 @@ export function drawButton(
           row.setAttribute("data-orbit-button", "");
           life.own(() => row.removeAttribute("data-orbit-button"));
         }
-
-        const wire = () => wireButtonDescribedBy(row);
+        const wire = () => wireActionDescribedBy(row, "orbit-block-btn-says-");
         wire();
         life.frame(wire);
         if (row) life.on(row, "focusin", wire);
