@@ -368,12 +368,6 @@ export const notifySenders = property({
   replaces: ["team/orbit-identity/property/orbit_notify_senders"],
 });
 
-const words = text(1_000_000), offset = whole(0, 10_000_000), id = text(200);
-const toFile = shape({ to: one(["file"]), file: key("file") }), toPlace = shape({ to: one(["place"]), place: text(4_000) });
-const toItem = shape({ to: one(["item"]), item: text<Key>(400) }), toTool = shape({ to: one(["tool"]), tool: text(400) });
-const target = either(
-  toFile, toPlace, toItem, toTool, toAgent, toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) }),
-);
 const addressShape = either(
   shape({ to: one(["person"]), person: id }),
   toAgent,
