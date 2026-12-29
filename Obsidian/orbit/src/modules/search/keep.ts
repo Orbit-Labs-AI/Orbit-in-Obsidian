@@ -291,7 +291,7 @@ export class SearchKeep {
   }
 }
 
-export function keepSearch(context: Context) {
+export async function keepSearch(context: Context) {
   const keep = new SearchKeep({
     vault: context.use(files), workers: context.use(workers),
     mobile: !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer",
@@ -301,6 +301,14 @@ export function keepSearch(context: Context) {
   keep.folders(context.setting(closedFolders));
   context.hear(filesChanged, change => keep.changed(change));
   context.defer(context.settings([closedFolders], () => keep.folders(context.setting(closedFolders))));
-  context.defer(context.items(noteScope, items => keep.scope(items.length === 1 ? items[0]?.code : undefined)));
+  const first = Promise.withResolvers<void>();
+  const ready = () => first.resolve();
+  context.signal.addEventListener("abort", ready, { once: true });
+  context.defer(context.items(noteScope, items => {
+    keep.scope(items.length === 1 ? items[0]?.code : undefined);
+    ready();
+  }));
+  await first.promise;
+  context.signal.removeEventListener("abort", ready);
   return keep;
 }

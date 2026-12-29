@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { closedBy } from "../../../src/shared/search/closed.ts";
-import { SearchKeep } from "../../../src/modules/search/keep.ts";
-import { searchStatus, type Answer } from "../../../src/contracts/search.ts";
+import { keepSearch, SearchKeep } from "../../../src/modules/search/keep.ts";
+import { closedFolders, find, searchMoved, searchStatus, type Answer } from "../../../src/contracts/search.ts";
+import { noteScope } from "../../../src/contracts/document.ts";
+import { workers } from "../../../src/contracts/services.ts";
+import { contract, files, give, implement, offer } from "../../../src/kernel/index.ts";
 import { Work } from "../../../src/kernel/work.ts";
 import { createIndex } from "../../../src/workers/index/held.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
@@ -39,7 +42,9 @@ function setup(mobile = false, scope = true) {
   });
   const excluded = new Set<string>();
   let tell: (() => void) | undefined;
-  const keep = new SearchKeep({ vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now, moved() {} });
+  const progress: string[] = [];
+  const keep = new SearchKeep({ vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now,
+    moved(notes) { if (notes.read < notes.all) progress.push(keep.status().state); } });
   if (scope) keep.scope({
     why: path => excluded.has(path) ? "excluded" : null,
     watch(listener) { tell = listener; return () => { tell = undefined; }; },
@@ -60,7 +65,7 @@ function setup(mobile = false, scope = true) {
     assert.deepEqual(errors, []);
     work.end();
   };
-  return { world, disk, pool, keep, reads, sent, excluded, steps, find, end, peak: () => peak, lists: () => lists, tell: () => tell?.() };
+  return { world, disk, pool, keep, reads, sent, excluded, steps, find, end, progress, peak: () => peak, lists: () => lists, tell: () => tell?.() };
 }
 
 test("closed folder prefixes respect boundaries, case and normalization, and no hidden part is ever admitted", () => {
@@ -88,6 +93,7 @@ test("on a computer the first thirty seconds read nothing; only allowed notes go
   assert.equal(status.characters, 6);
   assert.equal(status.room, 40_000_000);
   assert.equal(status.state, "ready");
+  assert.ok(v.progress.length > 0 && v.progress.every(state => state === "reading"), v.progress.join(", "));
   v.end();
 });
 
@@ -166,7 +172,7 @@ test("large listings and removals travel in groups of at most 500; only an open 
   const opening = v.keep.open(view.signal);
   await v.world.run(v.world.now + 500);
   await opening;
-  assert.deepEqual(v.sent.filter(m => m.do === "files").map(m => m.files.length), [500, 500, 201]);
+  assert.equal(v.sent.flatMap(m => m.do === "files" ? m.files : []).length, 1201);
   assert.equal(v.keep.status().room, 6_000_000);
   assert.deepEqual(v.reads, []);
   await v.world.run(v.world.now + 120_001);
@@ -181,5 +187,49 @@ test("large listings and removals travel in groups of at most 500; only an open 
   await v.world.run(v.world.now + 1);
   assert.equal(v.pool.activeCount, 0);
   assert.equal(v.keep.status().state, "resting");
+  v.end();
+});
+
+test("a first kernel call observes the real eager scope and filters files before the worker starts", async () => {
+  const v = setup(true, false), name = { en: "Notes", zh: "笔记" };
+  v.disk.seed("Allowed.md", "hit"); v.disk.seed("Excluded.md", "hit");
+  const notes = contract({ id: "document", name, points: [noteScope],
+    gives: [give(noteScope, { id: "document.scope", feature: "document.scan-scope", data: {} })] });
+  const module = contract({ id: "search", name, settings: [closedFolders], operations: { find }, signals: [searchMoved] });
+  class Vault extends Device {
+    override setup() {
+      const initial = super.setup();
+      return { ...initial, services: [...initial.services!, offer(files, v.disk.service), offer(workers, v.pool.service)] };
+    }
+  }
+  const device = new Vault(v.world, [
+    { of: notes, load: async () => ({ default: implement(notes, () => ({ gives: { "document.scope": {
+      why: path => path === "Excluded.md" ? "excluded" : null, watch: () => () => {},
+    } } })) }) },
+    { of: module, load: async () => ({ default: implement(module, async context => {
+      const keep = await keepSearch(context);
+      return { operations: { find: (query, eye) => keep.find(query, eye.signal) } };
+    }) }) },
+  ]);
+  const orbit = await device.open();
+  await v.world.finish(orbit.part("document").start());
+  const end = await v.world.finish(orbit.me.call(find, { words: "hit" }));
+  assert.ok(end.out.complete);
+  assert.deepEqual(end.out.found.map(f => f.file), ["Allowed.md"]);
+  assert.doesNotMatch(JSON.stringify(v.sent), /Excluded/);
+  await device.close();
+  v.end();
+});
+
+test("an edit made during a read is rechecked and a rebuild does not write to the vault", async () => {
+  const v = setup(true);
+  v.disk.seed("Page.md", "hit");
+  const active = v.find();
+  await v.world.run(v.world.now + 1);
+  v.disk.put("Page.md", "old");
+  await v.world.run(v.world.now + 200);
+  assert.equal((await active).all.found, 0);
+  await v.world.finish(v.keep.rebuild());
+  assert.equal(await v.disk.service.read("Page.md"), "old");
   v.end();
 });

@@ -78,4 +78,4 @@ export type FromIndex =
   | { readonly is: "refused"; readonly ask: number; readonly code: "bad-words"; readonly wrong: Wrong }
   /** Words that are needed, the most urgent first. Whoever reads sends `text` for each. */
   | { readonly is: "wants"; readonly paths: readonly string[] }
-  | { readonly is: "holds"; readonly notes: { readonly read: number; readonly all: number }; readonly characters: number };
+  | { readonly is: "holds"; readonly readingAhead: boolean; readonly notes: { readonly read: number; readonly all: number }; readonly characters: number };

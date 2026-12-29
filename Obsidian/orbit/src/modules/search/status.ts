@@ -33,7 +33,7 @@ export class IndexStatus {
     if (!available) left.push(...unavailable().left);
     else if (this.unread.size) left.push({ why: "unread", what: null, count: this.unread.size });
     return {
-      state: !available ? "failed" : !active ? "resting" : busy ? "reading" : "ready",
+      state: !available ? "failed" : !active ? "resting" : busy || this.#report?.readingAhead ? "reading" : "ready",
       notes: this.#report?.notes ?? { read: 0, all: 0 }, characters: this.#report?.characters ?? 0, room: this.room, left,
     };
   }
