@@ -24,7 +24,7 @@ export type Sort = { readonly id: string; readonly down: boolean } | null;
 type Look = { readonly widths: Readonly<Record<string, number>>; readonly order: readonly string[] };
 const isLook = (value: unknown): value is Look => typeof value === "object" && value !== null && "widths" in value && typeof value.widths === "object" && "order" in value && Array.isArray(value.order);
 
-const NARROW = 37, HIGH = 2.2857, GUTTER_PX = 18, LEAST_HIGH = 18, LEAST = 4.5714, READABLE = 7.4286, MOST = 90, FIT_MOST = 45, STEP = 1.1429, TITLE = "";
+const NARROW = 37, HIGH = 2.2857, GUTTER_PX = 32, LEAST_HIGH = 18, LEAST = 4.5714, READABLE = 7.4286, MOST = 90, FIT_MOST = 45, STEP = 1.1429, TITLE = "";
 const WORDS = entryWords;
 
 /** What stands in a row. It reads the language, so it is drawn again only when that or one of its properties is another. */
