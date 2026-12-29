@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import {
   createTask, editDescription, getDescription, getTask, limits, taskModule, tasks, updateTask,
   type TaskKey,
@@ -187,7 +188,7 @@ test("work-36: a person in the detail dialog edits a 60,000-char task seamlessly
   const world = new World(11);
   const device = new Device(world, [
     { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-    { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+    { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
     { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
     { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   ], "ada");

@@ -3,8 +3,10 @@ import {
   privateMoves, protectedRules, teamGuardStatus, updateProtectedPaths,
   type GitTeamFileVerdict, type GuardTeamReason, type HeldConfigReason, type Maintainers,
 } from "../../contracts/guard-team.ts";
+import type { PlaceRule } from "../../contracts/access-touches.ts";
 import type { Moving } from "../../contracts/guard.ts";
-import { Refusal, type By, type Context, type Eye, type Key, type Of, type Tx } from "../../kernel/index.ts";
+import { files, Refusal, type Context, type Eye, type Key, type Of, type Tx } from "../../kernel/index.ts";
+import { cleaned, destinationIn } from "../../shared/home.ts";
 import { evaluatePlaceRule, type PlaceAction } from "./place-rule.ts";
 import { compileProtection, effectiveProtection, topLevelSegment, validateProtectionPatch } from "./protected.ts";
 import { classifyConfigPath, validateApprovedBuildInput, verifyTeamPluginBuild } from "./plugins.ts";
@@ -12,7 +14,6 @@ import { HeldConfigTracker, normalizeBlobOid, type PulledConfigTarget } from "./
 import type { MaintainersPart } from "./maintainers.ts";
 import { GUARD_PROTECTED_KEY } from "./old.ts";
 
-type Touch = { readonly does: PlaceAction | "hand-over"; readonly path: string; readonly into?: string } | { readonly does: "look-after" };
 type Remember = (apply: (tx: Tx) => void) => Promise<void>;
 type Hook = Of<typeof teamGuardStatus.output>["hookStatus"];
 
@@ -25,7 +26,8 @@ function replace(before: readonly string[], after: readonly string[]) {
   return { add: order.filter(p => !before.includes(p)), remove: before.filter(p => !order.includes(p)), order };
 }
 
-export function teamProtection(context: Context, part: MaintainersPart, remember: Remember, hook: () => Hook) {
+export function teamProtection(context: Context, part: MaintainersPart, remember: Remember, hook: () => Hook, privateFolders: () => readonly string[]) {
+  const vault = context.has(files) ? context.use(files) : undefined;
   const roles = part.maintainers, team = context.workspace.kind === "team";
   const policy = () => context.get(protectedRules, GUARD_PROTECTED_KEY);
   const git = team && context.has(guardGit) ? context.use(guardGit) : null;
@@ -41,15 +43,20 @@ export function teamProtection(context: Context, part: MaintainersPart, remember
     const actor = {
       workspace: context.workspace.kind, byAgent: agent, verified: roster.verified,
       maintains: !arriving && roles.maintains(person) === true, maintainers: roles.people(),
-      ...(!arriving && { person, ...(login && { login }) }), rules,
+      ...(!arriving && { person, ...(login && { login }) }), rules, privateFolders: privateFolders(),
     };
-    return (path: string, action: PlaceAction, to?: string, isFolder = false) =>
-      evaluatePlaceRule({ ...actor, path, action, isFolder, ...(to && { to }) }, compiled);
+    return (path: string, action: PlaceAction, to?: string, isFolder = false, existingTopLevels?: ReadonlySet<string>) =>
+      evaluatePlaceRule({ ...actor, path, action, isFolder, ...(to && { to }), ...(existingTopLevels && { existingTopLevels }) }, compiled);
   }
 
-  const place = (touch: Touch, by: By) => {
+  const place: PlaceRule = (touch, by) => {
     if (touch.does === "look-after") return null;
-    const verdict = decide(by.person, !!by.agent)(touch.path, touch.does === "hand-over" ? "manage" : touch.does, touch.into);
+    if (by.maintains && !by.agent && by.person === context.me && context.role() === "maintainer"
+      && roles.maintains(by.person) === null && !part.snapshot().diverged) return null;
+    const path = cleaned(touch.path), to = "into" in touch ? destinationIn(path, touch.into) : undefined;
+    const root = (to ?? (touch.does === "create" ? path : "")).split("/")[0];
+    const existing = root && vault ? new Set(vault.get(root)?.folder ? [root] : []) : undefined;
+    const verdict = decide(by.person, !!by.agent)(path, touch.does === "hand-over" ? "manage" : touch.does, to, false, existing);
     return verdict.allowed ? null : { yes: false, code: "protected", from: verdict.path, says: verdict.says, ask: verdict.ask } as const;
   };
 

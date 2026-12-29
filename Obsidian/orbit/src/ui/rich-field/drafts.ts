@@ -98,6 +98,8 @@ export class Writing {
   onItsWay = false;
   settled = 0;
 
+  #release: (() => void) | undefined;
+  readonly #hold: (() => () => void) | undefined;
   #due = false;
   #edit = 0;
   #saved = 0;
@@ -118,7 +120,8 @@ export class Writing {
   #pending = false;
   #composing = false;
 
-  constructor(store: DraftStore, key: DraftKey, clock: FieldClock, checkpoint?: Checkpoint) {
+  constructor(store: DraftStore, key: DraftKey, clock: FieldClock, checkpoint?: Checkpoint, hold?: () => () => void) {
+    this.#hold = hold;
     this.#checkpoints = checkpoint && new Checkpoints(checkpoint);
     this.#store = store;
     this.key = key;
@@ -286,6 +289,7 @@ export class Writing {
 
   save(): void {
     if (this.#edit === this.#saved && this.kept !== "only here") return;
+    this.#release ??= this.#hold?.();
     this.#due = true;
     this.#writingLoop ??= this.#writeLoop();
   }
@@ -335,6 +339,8 @@ export class Writing {
       this.#confirmed = kept === "kept" ? draft : undefined;
       if (kept !== "only here") {
         this.#saved = edit;
+        this.#release?.();
+        this.#release = undefined;
         this.#clear();
       }
       if (kept !== this.kept) {
@@ -405,10 +411,12 @@ export class Writings {
   readonly store: DraftStore;
   readonly clock: FieldClock;
   readonly #open = new Map<string, { writing: Writing; users: number }>();
+  readonly #hold: (() => () => void) | undefined;
 
   readonly #checkpoint: Checkpoint | undefined;
 
-  constructor(store: DraftStore, clock: FieldClock, checkpoint?: Checkpoint) {
+  constructor(store: DraftStore, clock: FieldClock, checkpoint?: Checkpoint, hold?: () => () => void) {
+    this.#hold = hold;
     this.#checkpoint = checkpoint;
     if (checkpoint) store.attachCheckpoints?.(new Checkpoints(checkpoint));
     this.store = store;
@@ -427,7 +435,7 @@ export class Writings {
 
   take(key: DraftKey): { readonly writing: Writing; readonly first: boolean; readonly leave: () => Promise<void> } {
     const name = JSON.stringify(key);
-    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.clock, this.#checkpoint), users: 0 };
+    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.clock, this.#checkpoint, this.#hold), users: 0 };
     const first = known.users === 0;
     this.#open.set(name, known);
     known.users++;

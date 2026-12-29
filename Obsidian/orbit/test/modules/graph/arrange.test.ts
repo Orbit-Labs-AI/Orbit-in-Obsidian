@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { test } from "node:test";
 import { arrangeMap, faultsOf, goalsOf, type CausesMap, type GoalsAsk, type MapAsk, type MapGoal } from "../../../src/modules/graph/map/arrange.ts";
 import { readGraph, type GraphRead, type GraphTask } from "../../../src/shared/graph/read.ts";
@@ -487,14 +488,13 @@ test("a thousand random graphs keep every line rightward, zero overlaps, full op
   }
 });
 
-test("reading and arranging fits within 12 ms for 200 tasks and 90 ms for 2,000 tasks", { tags: ["graph.collapse"] }, () => {
+test("reading and arranging grows with the tasks, not with their pairs: 200 and 2,000 of them", { tags: ["graph.collapse"] }, t => {
   const { today, tasks, ask } = loadFixture("ugly");
-  const t0 = performance.now();
+  const steps = countSteps();
   const read200 = readGraph(tasks, { today });
   const map200 = arrangeMap(read200, { ...ask, goal: "U-001" });
-  const elapsed200 = performance.now() - t0;
+  assertSteps(t, steps() / tasks.length, 450, "reading and arranging 200 tasks, for each task");
   assert.equal(map200.items.length, 12);
-  assert.ok(elapsed200 <= 12, `200 tasks read+arrange took ${elapsed200.toFixed(2)} ms (> 12 ms)`);
 
   let seed = 20261229;
   const rand = () => {
@@ -532,16 +532,13 @@ test("reading and arranging fits within 12 ms for 200 tasks and 90 ms for 2,000 
     largeTasks.push({ id, state: "open" });
   }
   const largeAsk: GoalsAsk = { shown: null, project: id => projById.get(id) ?? null, due: id => dueById.get(id) ?? null };
-  const t1 = performance.now();
+  steps();
   const read2000 = readGraph(largeTasks, { today: "2026-12-29" });
   const goals2000 = goalsOf(read2000, largeAsk);
-  const elapsedGoals = performance.now() - t1;
+  assertSteps(t, steps() / largeTasks.length, 500, "the goals of 2,000 tasks, for each task");
   assert.equal(goals2000.length, groups);
-  assert.ok(elapsedGoals <= 90, `2,000 tasks read+goalsOf took ${elapsedGoals.toFixed(2)} ms (> 90 ms)`);
 
-  const t2 = performance.now();
   const mapLarge = arrangeMap(read2000, { ...largeAsk, goal: goals2000[0]!.task });
-  const elapsedOne = performance.now() - t2;
+  assertSteps(t, steps(), 25_000, "one goal among 2,000 tasks");
   assertMapInvariants(read2000, mapLarge, "large-first-goal");
-  assert.ok(elapsedOne <= 12, `one goal in 2,000 tasks took ${elapsedOne.toFixed(2)} ms (> 12 ms)`);
 });

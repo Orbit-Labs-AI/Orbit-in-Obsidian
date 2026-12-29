@@ -13,9 +13,7 @@ import { words } from "../../shared/block/words.ts";
 type DecisionRead = Of<typeof getDecision.output>;
 type DecisionList = Of<typeof listDecisions.output>;
 
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const DECISION_KEY = /^decision:[A-Za-z0-9][A-Za-z0-9._-]{0,180}$/;
-const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+import { decisionKey, DECISION_KEY } from "../../shared/decision-key.ts";
 
 const decisionIdValue: ValueType<DecisionKey> = {
   name: "decision-id",
@@ -23,9 +21,8 @@ const decisionIdValue: ValueType<DecisionKey> = {
   schema: { type: "string", pattern: DECISION_KEY.source },
   read(raw) {
     const value = unquote(bare(raw));
-    if (UUID.test(value)) return { value: `decision:${value.toLowerCase()}` };
-    if (DECISION_KEY.test(value)) return { value: value as DecisionKey };
-    if (PLAIN_ID.test(value)) return { value: `decision:${value}` };
+    const key = decisionKey(value);
+    if (key) return { value: key };
     return { wrong: words("This is no decision ID. Copy it from the decision.", "这不是决策编号，可以从决策里复制。") };
   },
   write: value => value,

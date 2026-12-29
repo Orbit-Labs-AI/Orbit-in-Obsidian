@@ -134,7 +134,7 @@ export class Follows {
   }
 }
 
-function matches(event: Event<any>, change: Act["do"][number]): boolean {
+export function matches(event: Event<any>, change: Act["do"][number]): boolean {
   if (change.in !== event.of.id) return false;
   const what = change.made ? "created" : !("$gone" in change.set) ? "changed" : change.set.$gone ? "deleted" : "restored";
   const paths = Object.keys(change.set);

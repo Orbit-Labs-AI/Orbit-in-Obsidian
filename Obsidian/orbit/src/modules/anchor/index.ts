@@ -2,7 +2,7 @@ import { watchPoint } from "../../shared/points.ts";
 import { oldPassages } from "./old.ts";
 import { oldPassagesWriter } from "../../contracts/anchor.ts";
 import {
-  anchorModule, createAnchor, moveAnchor, notSelected, passages, seen, versionHistory,
+  anchorModule, createAnchor, moveAnchor, notSelected, passages, removeAnchor, seen, versionHistory,
   type AnchorKey, type Anchors, type Evidence, type FileKey, type PassageNow, type PassageReport,
   type PassageRow, type Place, type Selection, type Version, type VersionsNeed,
 } from "../../contracts/anchor.ts";
@@ -10,6 +10,7 @@ import { implement, Refusal, type Context, type Eye, type Look, type Moment } fr
 import { parse } from "../../shared/markdown/parser.ts";
 import type { MarkdownTree } from "../../shared/markdown/tree.ts";
 import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/index.ts";
+import { anchorMoves } from "./follow-move.ts";
 import { createNoteManager, type NoteState } from "./notes.ts";
 import {
   choicesOf, fileOfPlace, normalizeText, pick, projectNow, projectWas, sameEvidence, shownOf,
@@ -64,7 +65,9 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       keeper.providerChanged();
     });
 
+    const moving = anchorMoves();
     const anchorsApi: Anchors = {
+      follow: moving.follow,
       async read(at: Place, since: Version, span?: Selection["span"]): Promise<{ readonly file: FileKey; readonly read: Evidence }> {
         const file = fileOfPlace(at);
         if (!file || !file.startsWith("file:")) throw new Refusal("unproven", notSelected.unproven);
@@ -228,6 +231,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
 
     return {
       operations: {
+        followAnchor: moving.write,
         importTeamPassages: oldPassagesWriter.take, importSoloPassages: oldPassagesWriter.take,
         createAnchor(tx, { file, read, anchor }) {
           const scope = scopeOf(notes, file, tx.visible, createAnchor.refuses.private);
@@ -260,6 +264,12 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           return { anchor: tx.create(passages, { file, read }, { private: scope.private }) };
         },
         getPassage: async ({ anchors: list }, eye) => ({ passages: await resolveBatch(list, eye) }),
+        removeAnchor(tx, { anchor }) {
+          const row = tx.need(passages, anchor);
+          scopeOf(notes, row.file, tx.visible, removeAnchor.refuses.private, row);
+          tx.delete(passages, anchor);
+          return { anchor };
+        },
         moveAnchor: {
           async look({ anchor, to }, eye): Promise<MovePlan> {
             const row = eye.get(passages, anchor);

@@ -20,7 +20,7 @@ function edited(input: string, ...ops: YamlOperation[]) {
 
 it("the only write API consumes a note, not a properties slice", () => {
   assert.deepEqual(Object.keys(yaml).filter(k => typeof yaml[k as keyof typeof yaml] === "function").sort(),
-    ["editYaml", "parseYamlValue", "readYaml"]);
+    ["editYaml", "parseYamlValue", "readFrontmatter", "readYaml"]);
   const body = "looks: like properties\nbut: this is body text";
   assert.equal(edited(body, { kind: "set", key: "date", value: "2026-09-24" }).text, "---\ndate: 2026-09-24\n---\n" + body);
 });

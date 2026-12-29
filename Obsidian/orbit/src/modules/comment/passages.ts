@@ -1,16 +1,7 @@
-import { drafts } from "../../contracts/editor.ts";
-import { comments, projectThread, threads, type NotePassage, type SelectionRow, type Thread } from "../../contracts/comment.ts";
-import type { AnchorKey, Anchors, Evidence, Shown } from "../../contracts/anchor.ts";
+import { comments, projectThread, threads, type NotePassage, type Thread } from "../../contracts/comment.ts";
+import type { AnchorKey, Anchors, Shown } from "../../contracts/anchor.ts";
 import type { FileKey } from "../../contracts/document.ts";
-import type { By, Key, Look, Stop, Watch } from "../../kernel/index.ts";
-
-export const chosenIn = (row: SelectionRow | undefined, by: By): { readonly file: FileKey; readonly reads: readonly Evidence[] } | null =>
-  !by.agent && row?.file && row.reads.length > 0 && row.$.made.by?.person === by.person ? { file: row.file, reads: row.reads } : null;
-
-export function draftSelections(eye: Pick<Look, "all">, person: string) {
-  return new Set([...eye.all(drafts)].flatMap(({ parts: [module, owner, kind, id] }) =>
-    module === "comment" && owner === person && kind === "new" && id ? [id] : []));
-}
+import type { Key, Stop, Watch } from "../../kernel/index.ts";
 
 export type Same = (one: Key, other: Key) => boolean;
 

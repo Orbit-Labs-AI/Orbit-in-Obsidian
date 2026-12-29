@@ -97,6 +97,7 @@ export default implement(editorModule, context => {
   };
   if (context.has(editorHost)) {
     mounted = context.use(editorHost).mount({
+      holdDraft: () => context.work.hold("draft"),
       store,
       clock,
       moduleOf: id => owners.get(id),
