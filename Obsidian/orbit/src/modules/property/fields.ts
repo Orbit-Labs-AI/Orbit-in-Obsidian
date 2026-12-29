@@ -116,7 +116,7 @@ const People = component({
   return () => {
     const why = locked(), shared = { label: field.label, placeholder: field.choose, kind: "people", workspace: stay.workspace.kind === "team" ? "team" : "personal", place: bar ? "bar" : "cell", options, ...why && { locked: why } } as const;
     return which === "owner" ? h(Picker, { ...shared, value: one, onPick: give })
-      : h(Picker, { ...shared, multiple: true, selected: chosen, onClose: write, ...which === "agents" && { searchable: true, onCreate: (typed: string) => typed.trim() } });
+      : h(Picker, { ...shared, multiple: true, selected: chosen, onClose: write, ...which === "agents" && { searchable: true, similar: false, onCreate: (typed: string) => typed.trim() } });
   };
 });
 

@@ -98,6 +98,7 @@ type ListProps = {
   readonly showSearch: boolean;
   readonly inline: boolean;
   readonly recentKey?: string | undefined;
+  readonly similar?: boolean | undefined;
   readonly index?: MatchIndex<PickerOption> | undefined;
   readonly thinking?: State<string> | undefined;
   /** With the press or the key itself: an operation that only a person may start looks at it. */
@@ -165,19 +166,20 @@ export const PickerList = component({
   });
 
   const matched = derived(() => {
-    const { query, recentKey } = ui.props.value.spec;
+    const { query, recentKey, similar = true } = ui.props.value.spec;
     const q = query.value;
     const opts = allOptions.value;
     const byId = new Map(opts.map(o => [o.id, o]));
     const recentIds = readRecent(ui.host.keep, recentKey);
     const res = matcher.value.searchDetailed(q, { limit: MAX_ROWS + 1, recentIds });
-    const rows: PickerOption[] = [];
+    const rows: PickerOption[] = [], folded = foldText(q).trim();
     for (const hit of res.hits) {
+      if (!similar && hit.reason !== "reading" && !foldText(hit.matchedText).includes(folded)) continue;
       const opt = hit.entry.data ?? byId.get(hit.id);
       if (opt) rows.push(opt);
     }
     const capped = rows.length > MAX_ROWS;
-    return { rows: capped ? rows.slice(0, MAX_ROWS) : rows, total: res.total, capped };
+    return { rows: capped ? rows.slice(0, MAX_ROWS) : rows, total: similar ? res.total : rows.length, capped };
   });
 
   const effectiveRefused = (option: PickerOption): Words | undefined => {
@@ -487,6 +489,8 @@ export const Picker = component({
     scope: s.optional(s.choice("team", "person", "device")),
     clearable: s.preset(s.flag(), false),
     searchable: s.preset(s.flag(), false),
+    /** Whether a word that is only similar is found too. Off where anybody may write a name of his own: a new one is never taken for another. */
+    similar: s.preset(s.flag(), true),
     recentKey: s.optional(s.text()),
     index: s.optional(s.own<MatchIndex<PickerOption>>()),
     thinking: s.optional(s.bound(s.text())),
@@ -634,6 +638,7 @@ export const Picker = component({
               showSearch: p.searchable,
               inline: false,
               recentKey: p.recentKey,
+              similar: p.similar,
               index: p.index,
               thinking: p.thinking,
               onCreate: p.onCreate ? handleCreate : undefined,

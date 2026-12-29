@@ -101,19 +101,21 @@ describe("people and agents in the properties of a note", { concurrency: 3 }, ()
     strictEqual(await screen.run(() => document.querySelectorAll("[role=alertdialog]").length), 0);
   }));
 
-  test("alone there are agents only, a name that nobody knows yet can be typed, and no word is about colleagues", { tags: ["property.people-fields"] }, t => on(t, "lang=zh", async page => {
+  test("alone there are agents only, a new name can be typed and is never taken for a similar one, and no word is about colleagues", { tags: ["property.people-fields"] }, t => on(t, "lang=zh", async page => {
     const { screen, until, press } = page;
-    await open(page, DELTA, { Agent: ["Codex"], Author: ["ada"], Owner: "ada" });
+    await open(page, DELTA, { Agent: ["Claude Code · Opus 5.6"], Author: ["ada"], Owner: "ada" });
     strictEqual(await screen.run(() => document.querySelectorAll(".metadata-container .orbit-property-place").length), 1);
-    await press("Codex");
+    await press("Claude Code");
     ok(!/作者|审阅|所有者|成员|同事/.test(await screen.run(() => document.querySelector<HTMLElement>(".orbit-layer")!.innerText)));
     await picture(page, "solo-list");
+    await screen.type("Codex");
+    await screen.key("Enter");
     await screen.type("Gemini CLI");
     await screen.key("Enter");
     await press("AlphainO");
     await screen.key("Escape");
-    await until("the note says so", () => property.app.notes[0]!.data.includes("Agent: [Codex, Gemini CLI, AlphainO]"));
-    deepStrictEqual((await calls(page)).map(({ by, input }) => [by, input]), [["property.update", { path: DELTA, agents: { add: ["Gemini CLI", "AlphainO"] } }]]);
+    await until("the note says so", () => property.app.notes[0]!.data.includes("Agent: [Claude Code · Opus 5.6, Codex, Gemini CLI, AlphainO]"));
+    deepStrictEqual((await calls(page)).map(({ by, input }) => [by, input]), [["property.update", { path: DELTA, agents: { add: ["Codex", "Gemini CLI", "AlphainO"] } }]]);
   }));
 
   test("who may not change it reads the names, and a press opens nothing; the moment he may, it does", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
