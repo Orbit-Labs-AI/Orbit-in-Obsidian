@@ -18,7 +18,7 @@ const HOW: Name = JSON.parse(readFileSync(new URL("../../../../../../docs/guide/
 const OF_A_TEAM = /\b(?:colleague|teammate|team space|sign in|everybody vote)\b|同事|团队|登录|投票/i;
 const TASK = "Count the terns 清点燕鸥", COMMENT = "Which tide was it? 当时是什么潮位？", ESCAPE = ["Escape", "Escape", 27] as const;
 
-const session = await openOrbitApp({ name: "guide-" + form, deadlineMs: 230_000, seedFiles: { "Terns.md": "# Terns\n\nThey came at high tide.\n" } });
+const session = await openOrbitApp({ name: "guide-" + form, deadlineMs: 230_000, guide: true, seedFiles: { "Terns.md": "# Terns\n\nThey came at high tide.\n" } });
 const hand = new Touch(session), folder = process.env.ORBIT_GATE_OUT ?? process.env.ORBIT_APP_PICTURES;
 const picture = async (name: string) => {
   await new Promise(done => setTimeout(done, 350));
@@ -57,13 +57,11 @@ const closeAll = async () => {
 
 await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   await hand.until("Obsidian and Orbit run", running);
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   if (language === "zh") await hand.run(() => { localStorage.setItem("language", "zh"); });
   if (form !== "computer") await hand.emulate(form);
   else if (language === "zh") await reloaded(() => hand.run(() => { setTimeout(() => location.reload(), 0); }));
   await hand.run(theme => { (window as any).app.changeTheme(theme); }, form === "phone" ? "obsidian" : "moonstone");
   await hand.until("Orbit and its settings are ready", () => Boolean((window as any).app?.commands?.commands?.["orbit:config.open"]) && Boolean((window as any).app?.setting) && Boolean((window as any).app?.plugins?.plugins?.orbit?.running));
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.still();
