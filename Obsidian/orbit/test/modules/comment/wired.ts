@@ -6,6 +6,8 @@ import { guardModule } from "../../../src/contracts/guard.ts";
 import { offer, type Json, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
+import { selectionsFor } from "../../../src/modules/comment/selections.ts";
+import { fakeKeep } from "../../ui/fakes.ts";
 import { screens, type Host, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -107,8 +109,9 @@ export async function createHarness(options: HarnessOptions = {}) {
     show: () => ({ unload() {}, async update() {} }),
   });
 
+  const keep = options.drawnIn?.host.keep ?? fakeKeep();
   const makeScreens = (): Screens => ({
-    host: options.drawnIn?.host ?? {} as Screens["host"],
+    host: options.drawnIn?.host ?? { keep } as Screens["host"],
     here: options.drawnIn?.host.home ?? {} as Screens["here"],
     get note() {
       return activeNote;
@@ -169,6 +172,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     world,
     device,
     services: servicesKit,
+    picks: () => selectionsFor(keep, device.orbit.me, () => "shared", (a, b) => a === b),
     activeNote,
     picked,
     openedDialogs,

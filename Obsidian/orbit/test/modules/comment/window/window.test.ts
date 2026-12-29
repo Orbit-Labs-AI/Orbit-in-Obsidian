@@ -9,6 +9,7 @@ import { createTask, deleteTask, tasks } from "../../../../src/contracts/task.ts
 import { Refusal, type Key, type Module } from "../../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
 import { readThread, type CommentIdentity } from "../../../../src/modules/comment/rules.ts";
+import { selectionsFor } from "../../../../src/modules/comment/selections.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
 import type { TargetPrivacy } from "../../../../src/shared/privacy.ts";
 import { state } from "../../../../src/ui/component.ts";
@@ -97,6 +98,7 @@ function mountWindow(
     choose: async () => {},
     show: async () => {},
     release: () => {},
+    picks: selectionsFor(host.keep, stay, () => "shared", (a, b) => a === b),
     snapshot: async () => null,
     versionOf: async () => null,
     ...overrides,

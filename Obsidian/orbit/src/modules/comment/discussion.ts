@@ -1,7 +1,7 @@
 import { passages, type AnchorKey, type PassageRow } from "../../contracts/anchor.ts";
 import {
-  comments, projectThread, selections, threads,
-  type Comment, type CommentKey, type SelectionKey, type SelectionRow, type Thread, type ThreadKey,
+  comments, projectThread, threads,
+  type Comment, type CommentKey, type SelectionKey, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
 import { drafts } from "../../contracts/editor.ts";
 import type { Key, Rec, Stay } from "../../kernel/index.ts";
@@ -71,7 +71,7 @@ export function discussionOf(around: Around, surface: Surface<any, Stay>, input:
     return { where: (row: Comment) => row.thread !== null && mine.has(row.thread) };
   });
   const saved = live<Rec<typeof drafts>>(drafts, { where: (row: Rec<typeof drafts>) => row.module === "comment" });
-  const picked = live<SelectionRow>(selections, { where: (row: SelectionRow) => row.$.made.by?.person === stay.me });
+  const picked = around.picks.rows;
   const pointed = live<PassageRow>(passages, () => {
     const mine = new Set(all.value.flatMap(row => row.anchors));
     return { where: (row: PassageRow) => mine.has(row.key) };

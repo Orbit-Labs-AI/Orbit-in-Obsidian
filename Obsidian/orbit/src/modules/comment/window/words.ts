@@ -52,7 +52,6 @@ export const words = {
   select: ["在笔记里选中原文，再点“就是这处”。", "Select the passage in the note, then press “It’s this one”."],
   nothing: ["还没有选中文字", "Nothing is selected yet"],
   choose: both(passage.choose),
-  unknown: both(commentRefusals.private),
   privatePassage: both(commentRefusals.privatePassage),
   privateHere: ["这段讨论和你的私密笔记保存在一起。", "This discussion is kept with your private notes."],
   privateStart: ["新讨论会和你的私密笔记保存在一起。", "New discussions are kept with your private notes."],

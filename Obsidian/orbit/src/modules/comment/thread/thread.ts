@@ -179,7 +179,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
         ...(canDeleteThread ? { onDelete: () => removal.remove("thread", row) } : {}),
       }),
       !barrier.value && !writable && (scope === "unknown"
-        ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
+        ? h(AlertBar, { key: "unknown", tone: "warn", text: env.closedReason(row)! })
         : h(AlertBar, {
             key: "changed",
             text: env.closedReason(row)!,

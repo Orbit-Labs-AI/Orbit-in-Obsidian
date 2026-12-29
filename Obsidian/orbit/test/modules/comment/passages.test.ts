@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { moveAnchor, passages } from "../../../src/contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentOf, comments, createComment, deleteComment, deleteThread, replyTo, restoreThread, resolveThread, selections, setSelection, threads,
+  addPassage, commentModule, commentOf, comments, createComment, deleteComment, deleteThread, replyTo, restoreThread, resolveThread, threads,
   type NotePassage, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
+import { selectionsFor, type Selections } from "../../../src/modules/comment/selections.ts";
+import { fakeKeep } from "../../ui/fakes.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { waitingThreads } from "../../../src/modules/comment/waiting.ts";
 import { watchPassages } from "../../../src/modules/comment/passages.ts";
@@ -22,15 +24,17 @@ async function start(count = 1, withAnchors = true, reader = engine) {
   const world = new World(11), hub = new Hub(world);
   const all = await Promise.all(Array.from({ length: count }, async () => {
     const same = (one: Key, other: Key) => one === other || [one, other].every(key => key === NOTE || key === ALIAS);
+    const keep = fakeKeep(), privacy = (target: Key) => target === PRIVATE ? "private" as const : "shared" as const;
+    let picks: Selections;
     const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({
-      privacy: target => target === PRIVATE ? "private" : "shared", same, ...withAnchors ? { anchors: () => reader } : {},
+      privacy, chosen: selection => picks.get(selection), same, ...withAnchors ? { anchors: () => reader } : {},
     }) }) };
     const modules = withAnchors ? [anchorStand, comment] : [comment], device = new Harbour(world, modules, "me");
-    const open = async () => { await device.open(); for (const { of } of modules) await world.finish(device.orbit.part(of.id).start()); };
+    const open = async () => { await device.open(); picks = selectionsFor(keep, device.orbit.me, privacy, same); for (const { of } of modules) await world.finish(device.orbit.part(of.id).start()); };
     await open();
     const call = <I, O>(operation: Operation<I, O, any>, input: I, options: Options = {}) => world.finish(device.orbit.me.call(operation, input, options));
     const asAgent = <I, O>(operation: Operation<I, O, any>, input: I, options: Options = {}) => world.finish(device.orbit.as(AGENT, "agent").call(operation, input, options));
-    return { device, open, call, asAgent, same, thread: (key: ThreadKey) => device.orbit.me.get(threads, key)!, words: (key: ThreadKey) => device.orbit.me.get(threads, key)!.anchors.map(anchor => device.orbit.me.get(passages, anchor)?.read?.words) };
+    return { device, open, call, asAgent, same, keep, get picks() { return picks; }, thread: (key: ThreadKey) => device.orbit.me.get(threads, key)!, words: (key: ThreadKey) => device.orbit.me.get(threads, key)!.anchors.map(anchor => device.orbit.me.get(passages, anchor)?.read?.words) };
   }));
   const meet = async () => { for (let round = 0; round < 2; round++) for (const { device } of all) { await world.finish(hub.meet(device, "git")); await world.run(); } };
   return { world, all, meet, one: all[0]!, two: all[1]! };
@@ -40,14 +44,14 @@ const place = (from: number, at: string = NOTE) => ({ at, since: SINCE, span: { 
 
 test("a comment on three passages is one act, keeps their order, and stands the same after a restart", { tags: ["comment.exact-selection"] }, async () => {
   const { one } = await start();
-  const { selection } = (await one.call(setSelection, { file: NOTE, reads: [read("zebra", 40), read("fee", 9), read("mast", 70)] })).out;
+  const selection = one.picks.set({ file: NOTE, reads: [read("zebra", 40), read("fee", 9), read("mast", 70)] });
   const { thread, comment } = (await one.call(createComment, { on: { selection }, text: "These three", comment: commentOf("s1") }, { key: "s1" })).out;
   assert.deepEqual(one.words(thread), ["zebra", "fee", "mast"]);
   assert.equal(one.thread(thread).on, NOTE);
   assert.equal(one.device.orbit.me.get(comments, comment)!.$.made.act, one.device.orbit.me.get(passages, one.thread(thread).anchors[0]!)!.$.made.act);
   await one.open();
   assert.deepEqual(one.words(thread), ["zebra", "fee", "mast"]);
-  assert.equal(one.device.orbit.me.get(selections, selection)!.reads.length, 3);
+  assert.equal(one.picks.get(selection)!.reads.length, 3);
 });
 
 test("private passages are refused before reading any text, checking a version or keeping evidence", { tags: ["comment.write", "comment.drafts"] }, async () => {
@@ -62,30 +66,36 @@ test("private passages are refused before reading any text, checking a version o
     await assert.rejects(one.call(addPassage, { thread, on: { passages } }), refused("private"));
   }
   assert.deepEqual(seen, []);
-  await assert.rejects(one.call(setSelection, { file: PRIVATE, reads: [read("Not for the record")] }), refused("private"));
-  assert.equal([...one.device.orbit.me.all(selections)].length, 0);
+  assert.throws(() => one.picks.set({ file: PRIVATE, reads: [read("Not for the record")] }), refused("private"));
+  assert.equal(one.picks.rows.peek().length, 0);
   assert.equal([...one.device.orbit.me.all(passages)].length, 0);
 });
 
 test("a selection grows and shrinks while one writes, and never takes a passage of another note", async () => {
   const { one } = await start();
-  const { selection } = (await one.call(setSelection, { file: NOTE, reads: [read("fee")] })).out;
-  assert.equal((await one.call(setSelection, { selection, file: ALIAS, reads: [read("fee"), read("mast", 9)] })).out.selection, selection);
-  await assert.rejects(one.call(setSelection, { selection, file: OTHER, reads: [read("fee")] }), refused("other-note"));
-  await assert.rejects(one.asAgent(setSelection, { selection, file: NOTE, reads: [read("mast")] }), refused("person-only"));
-  assert.deepEqual(one.device.orbit.me.get(selections, selection)!.reads.map(({ words }) => words), ["fee", "mast"]);
-  assert.equal(one.device.orbit.me.get(selections, selection)!.file, NOTE);
+  const selection = one.picks.set({ file: NOTE, reads: [read("fee")] });
+  assert.equal(one.picks.set({ selection, file: ALIAS, reads: [read("fee"), read("mast", 9)] }), selection);
+  assert.throws(() => one.picks.set({ selection, file: OTHER, reads: [read("fee")] }), refused("other-note"));
+  await assert.rejects(one.asAgent(createComment, { on: { selection }, text: "Not my choice" }), refused("no-passage"));
+  assert.deepEqual(one.picks.get(selection)!.reads.map(({ words }) => words), ["fee", "mast"]);
+  assert.equal(one.picks.get(selection)!.file, NOTE);
+  one.picks.set({ selection, file: NOTE, reads: [read("fee")] });
+  assert.equal(one.picks.get(selection)!.reads.length, 1);
+  one.picks.release(selection);
+  assert.equal(one.keep.size, 0);
 });
 
 test("only the person who made a selection may change it and it always has words", async () => {
   const { one, world } = await start();
   const wanted = { file: NOTE, reads: [read("fee")] };
-  const { selection } = (await one.call(setSelection, wanted)).out;
+  const selection = one.picks.set(wanted);
   const other = one.device.orbit.as({ person: "someone-else" }, "window");
-  await assert.rejects(world.finish(other.call(setSelection, { ...wanted, selection, reads: [read("other")] })), refused("no-passage"));
-  await assert.rejects(one.call(setSelection, { file: NOTE, reads: [] }), refused("no-passage"));
-  await assert.rejects(one.call(setSelection, { selection, file: NOTE, reads: [] }), refused("no-passage"));
-  assert.equal(one.device.orbit.me.get(selections, selection)!.reads[0]!.words, "fee");
+  await assert.rejects(world.finish(other.call(createComment, { on: { selection }, text: "Not theirs" })), refused("no-passage"));
+  assert.throws(() => one.picks.set({ file: NOTE, reads: [] }), refused("no-passage"));
+  assert.throws(() => one.picks.set({ selection, file: NOTE, reads: [] }), refused("no-passage"));
+  one.keep.full = true;
+  assert.throws(() => one.picks.set({ selection, file: NOTE, reads: [read("other")] }), refused("failed"));
+  assert.equal(one.picks.get(selection)!.reads[0]!.words, "fee");
 });
 
 test("several passages added together stay in the order in which they were picked", async () => {

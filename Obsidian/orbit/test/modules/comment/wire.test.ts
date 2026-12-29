@@ -4,9 +4,7 @@ import { noteNameOf } from "../../../src/modules/comment/read/scope.ts";
 import {
   commentModule,
   commentPassages,
-  setSelection,
   commentOf,
-  commentRefusals,
   comments,
   commentWindowDialog,
   createComment,
@@ -20,7 +18,6 @@ import {
   resolveThread,
   restoreComment,
   restoreThread,
-  selections,
   threads,
   type SelectionKey,
   type ThreadKey,
@@ -87,6 +84,10 @@ test("selected words become a selection that is fixed as the command runs, sever
   try {
     await h.open();
     const { me } = h.device.orbit, spans = [{ from: 2, to: 9 }, { from: 11, to: 19 }];
+    const publicPicks = (rows: readonly { id: string }[]) => rows.map(row => row.id).filter(id => /^comment\.(?:set-selection|forget-selection|selections)$/.test(id));
+    assert.deepEqual(publicPicks(h.device.orbit.offered({ person: me.me, agent: { id: "alphaino" } }, "agent")), []);
+    assert.deepEqual(publicPicks(h.device.orbit.operations()), []);
+    assert.deepEqual(publicPicks(commentModule.collections), []);
     const press = async (now: Picked["spans"]) => {
       h.picked.now = now;
       const { shown } = (await h.world.finish(me.call(openNew, {}))).out;
@@ -94,7 +95,7 @@ test("selected words become a selection that is fixed as the command runs, sever
       return h.openedDialogs.at(-1)!.input as { readonly on: Key<"file">; readonly selection?: SelectionKey; readonly selected?: boolean };
     };
     const first = await press(spans);
-    assert.deepEqual(me.get(selections, first.selection!)!.reads.map(({ span }) => span), spans.map(({ from }) => ({ from, to: from + `words ${from}`.length })));
+    assert.deepEqual(h.picks().get(first.selection!)!.reads.map(({ span }) => span), spans.map(({ from }) => ({ from, to: from + `words ${from}`.length })));
     assert.notEqual((await press(spans)).selection, first.selection, "nothing was written there, so nothing is taken up");
     await h.world.finish(me.call(setDraft, { draft: JSON.stringify(draftOf(me.me, { new: first.selection! })), module: "comment", parts: [...draftOf(me.me, { new: first.selection! })], preview: "Half", text: "Half", sending: "k1" }));
     assert.equal((await press(spans)).selection, first.selection);
@@ -106,7 +107,7 @@ test("selected words become a selection that is fixed as the command runs, sever
     await h.world.finish(me.call(switchModule, { module: "anchor", on: false, for: "device" }, { press: h.device.orbit.press() }));
     assert.deepEqual(await press(spans), { on: first.on, selected: true }, "without anchor the words are not kept, and nothing is widened silently");
     await assert.rejects(h.world.finish(me.call(createComment, { on: { selection: kept }, text: "Now" })), (error: unknown) => error instanceof Refusal && error.reason === "off");
-    assert.equal(me.get(selections, kept)!.reads.length, 1, "what was chosen waits for anchor");
+    assert.equal(h.picks().get(kept)!.reads.length, 1, "what was chosen waits for anchor");
     await h.world.finish(me.call(createComment, { on: { item: first.on }, text: "On the whole note" }));
     await h.world.finish(me.call(switchModule, { module: "anchor", on: true, for: "device" }, { press: h.device.orbit.press() }));
     assert.equal(me.get(threads, (await h.world.finish(me.call(createComment, { on: { selection: kept }, text: "Now" }))).out.thread)!.anchors.length, 1);
@@ -125,19 +126,19 @@ test("a live draft keeps its passage through other selections and a missing pass
     h.services.files.flush();
     const { out: { file } } = await h.world.finish(me.call(ensureFile, { path: NOTE_A }));
     const input = { file, reads: [{ ...read("fee"), place: `${file}/p/abc` }] };
-    const first = (await h.world.finish(me.call(setSelection, input))).out.selection;
+    const picks = h.picks(), first = picks.set(input);
     const missing = "selection:lost123456";
     for (const selection of [first, missing] as const) {
       const parts = [...draftOf(me.me, { new: selection })];
       await h.world.finish(me.call(setDraft, { draft: JSON.stringify(parts), module: "comment", parts, preview: "Half", text: "Half" }));
     }
-    for (let i = 0; i < 200; i++) await h.world.finish(me.call(setSelection, input));
+    for (let i = 0; i < 200; i++) picks.set(input);
     await h.world.run();
-    assert.equal(me.get(selections, first)?.reads[0]?.words, "fee");
-    assert.ok([...me.all(selections)].length <= 200);
-    const other = h.device.orbit.as({ person: "someone-else" }, "window");
-    await assert.rejects(h.world.finish(other.call(setSelection, { ...input, selection: missing })), { code: "no-passage" });
-    assert.equal((await h.world.finish(me.call(setSelection, { ...input, selection: missing }))).out.selection, missing);
+    picks.release(first);
+    assert.equal(h.picks().get(first)?.reads[0]?.words, "fee");
+    assert.ok(picks.rows.peek().length <= 200);
+    assert.throws(() => picks.set({ ...input, selection: "selection:not-mine" }), { code: "no-passage" });
+    assert.equal(picks.set({ ...input, selection: missing }), missing);
   } finally { await h.dispose(); }
 });
 
@@ -244,7 +245,7 @@ for (const kind of ["solo", "team"] as const) test(`in ${kind} opening an unregi
   h.picked.now = [{ from: 0, to: 4 }];
   await h.world.finish(me.call(openNew, {}));
   assert.equal((h.openedDialogs.at(-1)?.input as { selected?: boolean }).selected, true);
-  assert.equal([...me.all(selections)].length, 0);
+  assert.equal(h.picks().rows.peek().length, 0);
   const { out: { thread, comment } } = await h.world.finish(me.call(createComment, { on: { item }, text: "Private words" }));
   const reply = await h.world.finish(me.call(replyTo, { thread, after: comment, text: "Private answer" }));
   assert.equal(me.get(comments, reply.out.comment)?.$.private, true);
@@ -564,7 +565,8 @@ test("team workspace, unknown key, deleted file, and nonlocal file refuse privat
 const isPrivate = (error: unknown) => {
   assert.ok(error instanceof Refusal);
   assert.equal(error.reason, "private");
-  assert.deepEqual(error.says, commentRefusals.private);
+  assert.match(error.says.en, /private folder.*Git.*draft.*device/i);
+  assert.match(error.says.zh, /私密文件夹.*Git.*草稿.*本机/);
   return true;
 };
 const operationsIn = (log: Record<string, string | undefined>) => Object.values(log)
@@ -581,7 +583,21 @@ test("a team can start a discussion only after the register classifies the path 
   t.after(() => h.dispose());
   const { me } = h.device.orbit, register = await h.getRegister();
   const choose = (folder: string | null) => h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));
-  await assert.rejects(h.world.finish(me.call(openNew, {})), { reason: "private" });
+  await assert.rejects(h.world.finish(me.call(openNew, {})), (error: unknown) => {
+    assert.ok(error instanceof Refusal && error.reason === "private");
+    for (const line of [error.says.en, error.says.zh]) assert.ok(line.includes(NOTE_A), line);
+    assert.match(error.says.en, /private folder/i);
+    assert.match(error.says.en, /Git/);
+    assert.match(error.says.en, /draft.*device/i);
+    assert.match(error.says.zh, /私密文件夹.*Git.*草稿.*本机/);
+    return true;
+  });
+  const agent = h.device.orbit.as({ person: me.me, agent: { id: "alphaino" } }, "agent");
+  await assert.rejects(h.world.finish(agent.call(openNew, {})), (error: unknown) => {
+    assert.ok(error instanceof Refusal && error.reason === "private");
+    assert.ok(!JSON.stringify(error.says).includes(NOTE_A));
+    return true;
+  });
   assert.equal(register.keyOf(NOTE_A, me), undefined);
   await choose("");
   assert.equal(register.privacy(NOTE_A, me), "shared");

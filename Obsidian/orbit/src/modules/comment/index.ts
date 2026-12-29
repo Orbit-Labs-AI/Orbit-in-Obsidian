@@ -1,7 +1,7 @@
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, toggleMargin, visibleThread,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads, toggleMargin, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
@@ -14,7 +14,7 @@ import { changesToComments, checkedWording, onComment, settleOwnWords } from "./
 import { commentRules } from "./access.ts";
 import { oldComments, oldThreads } from "./old.ts";
 import { countedComments } from "./counted.ts";
-import { chosenIn, draftSelections } from "./passages.ts";
+import { filesOf, type Selections } from "./selections.ts";
 import { readOneThread } from "./read/get.ts";
 import { readThreadList } from "./read/list.ts";
 import { formerPaths, type ReadEnv } from "./read/match.ts";
@@ -49,6 +49,7 @@ export interface CommentOptions {
   readonly identity?: IdentitySource | undefined;
   readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
   readonly passages?: CommentPassages;
+  readonly chosen?: Selections["get"];
   readonly marks?: NoteMarksCode;
   readonly nameOf?: NameOfTarget;
   readonly register?: () => FileRegister | undefined | Promise<FileRegister | undefined>;
@@ -116,14 +117,11 @@ export function createCommentModule(options: CommentOptions = {}) {
       return first;
     };
 
-    const filesOf = (file: FileKey, reads: readonly Evidence[]) =>
-      [file, ...reads.flatMap(read => read.around ? [fileOfPlace(read.place), fileOfPlace(read.around)] : [fileOfPlace(read.place)])];
-
     const readChosen = async (chosen: Chosen, eye: Eye, row?: Thread): Promise<About> => {
       const anchors = await options.anchors?.();
       if (!anchors) throw new Refusal("off", anchorsOff);
       if ("selection" in chosen) {
-        const found = chosenIn(eye.get(selections, chosen.selection), eye.by);
+        const found = !eye.by.agent && eye.by.person === context.me && options.chosen?.(chosen.selection);
         if (!found) throw new Refusal("no-passage", commentRefusals["no-passage"]);
         const place = await checkPassages(filesOf(found.file, found.reads), eye, row);
         return { ...place, reads: found.reads };
@@ -326,27 +324,6 @@ export function createCommentModule(options: CommentOptions = {}) {
           tx.change(threads, thread, { anchors: { add: anchors, order: [...row.anchors, ...anchors] } });
           return { anchors };
         },
-      },
-      setSelection: {
-        look({ file, reads }: Of<typeof setSelection.input>, eye: Eye) {
-          if (eye.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
-          return checkPassages(filesOf(file, reads), eye);
-        },
-        do(tx, { selection, file, reads }, place: Destination) {
-          verify(place, file, tx.visible);
-          const row = selection ? tx.get(selections, selection) : undefined;
-          const mine = row ? chosenIn(row, tx.by) : !selection || draftSelections(tx, tx.by.person).has(selection);
-          if (!reads.length || !mine) throw new Refusal("no-passage", commentRefusals["no-passage"]);
-          if (row?.file && !same(row.file, file, tx.visible)) throw new Refusal("other-note", commentRefusals["other-note"]);
-          if (!row) return { selection: tx.create(selections, { file, reads }, selection ? { key: selection } : {}) };
-          tx.change(selections, row.selection, { reads });
-          return { selection: row.selection };
-        },
-      },
-      forgetSelection(tx, { selection }) {
-        if (tx.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
-        const row = tx.get(selections, selection);
-        if (row?.$.made.by?.person === tx.by.person && !draftSelections(tx, tx.by.person).has(selection)) tx.delete(selections, selection);
       },
       getThread: (input, eye) => readOneThread(input, eye, readEnv),
       listThreads: (input, eye) => readThreadList(input, eye, readEnv),

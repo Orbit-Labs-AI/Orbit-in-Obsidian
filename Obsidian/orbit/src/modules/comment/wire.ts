@@ -1,10 +1,10 @@
 import { noteTitle as noteNameOf } from "../../shared/path.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { anchors as anchorsPoint, type Anchors, type Evidence, type Span } from "../../contracts/anchor.ts";
-import { commentRefusals, comments, commentSideView, commentWindowDialog, forgetSelection, mostPassages, openNew, openOnBlock, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
+import { commentRefusals, comments, commentSideView, commentWindowDialog, discussionPrivacy, mostPassages, openNew, openOnBlock, openThread, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
-import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
+import { fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Host, type Picked, type Screens } from "../../ui/host.ts";
@@ -15,11 +15,12 @@ import { chooseBlock } from "./block/index.ts";
 import { createCommentModule } from "./index.ts";
 import { noteMarksOf } from "./marks/index.ts";
 import type { CommentIdentity } from "./rules.ts";
-import { draftSelections, watchPassages } from "./passages.ts";
+import { watchPassages } from "./passages.ts";
 import { placesBefore } from "./places.ts";
 import { Margins } from "./margin/index.ts";
 import { drawSide, type SidePlace } from "./side/index.ts";
 import { commentWindow, drawWindow, type Around, type Meant, type WindowInput } from "./window/index.ts";
+import { selectionsFor, type Selections } from "./selections.ts";
 import { unsentOn } from "./window/sending.ts";
 import { words } from "./window/words.ts";
 
@@ -80,7 +81,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const keyFor = async (path: string, ui: Screens, eye: Look): Promise<FileKey> => {
     await register.ready;
-    if (!register.now || register.now.privacy(path, eye) === "unknown") throw new Refusal("private", commentRefusals.private);
+    if (!register.now || register.now.privacy(path, eye) === "unknown") throw new Refusal("private", discussionPrivacy(eye.by.agent || eye.by.person !== context.me ? undefined : path));
     const existing = register.now.keyOf(path, eye);
     if (existing) return existing;
     if (eye.by.agent) throw new Refusal("needs-key", openNew.refuses["needs-key"]);
@@ -144,31 +145,25 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     open: thread => void getStay(getScreens()).call(openThread, { thread }),
   });
 
+  let local: Selections | undefined;
+  const choices = () => local ??= selectionsFor(getScreens().host.keep, context, currentPrivacy, same);
   const release = (selection: SelectionKey) => {
     if (context.signal.aborted || meant && "selection" in meant && meant.selection === selection) return;
-    const row = context.get(selections, selection);
-    if (row && !draftSelections(context, context.me).has(selection)) {
-      void getStay(getScreens()).call(forgetSelection, { selection }, { expect: row.$.revision });
-    }
+    choices().release(selection);
   };
-  context.live(selections, { where: row => row.$.made.by?.person === context.me }, (rows, _, run) => {
-    if (rows.length <= DRAFTS_KEPT) return;
-    const writing = draftSelections(context, context.me);
-    const unused = rows.slice(0, -1).find(row => !writing.has(row.selection));
-    if (unused) void run.call(forgetSelection, { selection: unused.selection }, { expect: unused.$.revision });
-  });
 
   /** What was selected becomes what the person said it was for; otherwise a comment of its own, or the draft that he has begun on just this passage. */
-  const placed = async (on: FileKey, reads: readonly Evidence[], stay: Stay, wanted: Meant | null): Promise<WindowInput> => {
-    const keep = async (all: readonly Evidence[], selection?: SelectionKey) =>
-      (await stay.call(setSelection, { file: on, reads: all.slice(0, mostPassages), ...selection ? { selection } : {} })).out.selection;
-    if (wanted && "thread" in wanted) return { on: wanted.on, thread: wanted.thread, selection: await keep(reads), ...wanted.anchor ? { anchor: wanted.anchor } : {} };
+  const placed = (on: FileKey, reads: readonly Evidence[], stay: Stay, wanted: Meant | null): WindowInput => {
+    const picks = choices();
+    const keep = (all: readonly Evidence[], selection?: SelectionKey) =>
+      picks.set({ file: on, reads: all.slice(0, mostPassages), ...selection ? { selection } : {} });
+    if (wanted && "thread" in wanted) return { on: wanted.on, thread: wanted.thread, selection: keep(reads), ...wanted.anchor ? { anchor: wanted.anchor } : {} };
     if (wanted) {
-      const previous = stay.get(selections, wanted.selection)?.reads ?? [];
-      return { on: wanted.on, selection: await keep([...previous, ...reads.filter(read => !previous.some(one => alike(one, read)))], wanted.selection) };
+      const previous = picks.get(wanted.selection)?.reads ?? [];
+      return { on: wanted.on, selection: keep([...previous, ...reads.filter(read => !previous.some(one => alike(one, read)))], wanted.selection) };
     }
-    const begun = unsentOn(stay, on, same).find(({ row }) => row?.reads.length === reads.length && row.reads.every((read, at) => alike(read, reads[at]!)));
-    return { on, selection: begun?.selection ?? await keep(reads) };
+    const begun = unsentOn(stay, picks, on, same).find(({ row }) => row?.reads.length === reads.length && row.reads.every((read, at) => alike(read, reads[at]!)));
+    return { on, selection: begun?.selection ?? keep(reads) };
   };
 
   /** The list may be asked for before it is drawn: whoever is drawn next begins with it. */
@@ -250,7 +245,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     await getScreens().notes.show(path, span ?? undefined, text => !!version && anchors.now?.versionOf(text) === version, quiet);
   };
   const choose = async (next: Meant) => {
-    if (currentPrivacy(next.on) !== "shared") throw new Refusal("private", commentRefusals.private);
+    if (currentPrivacy(next.on) !== "shared") throw new Refusal("private", discussionPrivacy(about(next.on)?.path));
     await show(next.on, null);
     stopMeaning();
     meant = next;
@@ -281,6 +276,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       privacy: currentPrivacy,
       fileOf: path => keyFor(path, ui, stay),
       release,
+      picks: choices(),
       versionOf: async file => {
         const text = await textOf(file);
         return text === null ? null : anchors.now?.versionOf(text) ?? null;
@@ -319,7 +315,12 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return made;
   })();
 
-  return createCommentModule({ window: pane, draw, side, privacy, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
+  const mayComment: PrivacyCheck = async (target, eye, change) => {
+    const scope = await privacy(target, eye, change);
+    if (scope === "unknown" && !eye.by.agent && eye.by.person === context.me && target.startsWith("file:")) throw new Refusal("private", discussionPrivacy(about(target, eye)?.path));
+    return scope;
+  };
+  return createCommentModule({ window: pane, draw, side, chosen: selection => context.has(screens) ? choices().get(selection) : undefined, privacy: mayComment, currentPrivacy, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

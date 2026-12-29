@@ -1,7 +1,7 @@
 import { moveAnchor, quoteOf, type AnchorKey, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
-  addPassage, commentRefusals, mostPassages, setSelection,
-  type NotePassage, type SelectionKey, type SelectionRow, type Thread, type ThreadKey,
+  addPassage, discussionPrivacy, mostPassages,
+  type NotePassage, type SelectionKey, type Thread, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { Refusal, type Key } from "../../../kernel/index.ts";
@@ -9,6 +9,7 @@ import {
   AlertBar, derived, fill, h, state, Thread as ThreadPart,
   type Child, type Live, type ThreadPassage,
 } from "../../../ui/index.ts";
+import type { SelectionRow } from "../selections.ts";
 import { startOnPassages } from "../window/sending.ts";
 import { drawnQuote, passageView } from "../window/standing.ts";
 import { words } from "../window/words.ts";
@@ -115,7 +116,7 @@ export function createPassages(
     if (!selection || !row || !first) return false;
     const { version: since, span } = first;
     const take = () => env.attempt(async () => {
-      if (!row.file || privacy(row.file) !== "shared") throw new Refusal("private", commentRefusals.private);
+      if (privacy(row.file) !== "shared") throw new Refusal("private", discussionPrivacy(around.about(row.file)?.path));
       if (anchor) await stay.call(moveAnchor, { anchor, to: { at: row.file, since, ...(span ? { span } : {}) } });
       else await stay.call(addPassage, { thread, on: { selection } });
       offered.value = null;
@@ -141,7 +142,7 @@ export function createPassages(
     const allowed = scope === "shared";
     return [
       env.trouble(),
-      !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : words.unknown }),
+      !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : env.unknown() }),
       h(ThreadPart, {
         key: selection,
         label: fill(words.passages, { name: env.name.value }),
@@ -160,13 +161,13 @@ export function createPassages(
             ...(now?.changed ? { says: words.whileWriting } : {}),
             ...(now?.span ? { onJump: () => env.away(() => goTo(about, now.span, now.version)) } : {}),
             ...(row && reads.length > 1
-              ? { onRemove: () => env.attempt(() => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) }
+              ? { onRemove: () => env.attempt(async () => around.picks.set({ selection, file: row.file, reads: row.reads.filter((_, at) => at !== index) })) }
               : {}),
           };
         }),
         composer: {
           key: `${selection} ${host.language.value}`,
-          mount: env.writer(asks => startOnPassages(stay, selection, onStarted, asks), words.placeholder, words.send, 0),
+          mount: env.writer(asks => startOnPassages(stay, around.picks, selection, onStarted, asks), words.placeholder, words.send, 0),
         },
       }),
     ];

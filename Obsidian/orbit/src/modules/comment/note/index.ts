@@ -1,4 +1,5 @@
-import { resolveThread, type Comment, type SelectionKey, type SelectionRow, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
+import { resolveThread, type Comment, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
+import type { SelectionRow } from "../selections.ts";
 import type { drafts } from "../../../contracts/editor.ts";
 import type { Key, Rec } from "../../../kernel/index.ts";
 import {
@@ -60,7 +61,7 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
   const unsent = (aboutKey: Key) => {
     void saved.value;
     void picked.value;
-    const kept = unsentOn(stay, aboutKey, same);
+    const kept = unsentOn(stay, env.around.picks, aboutKey, same);
     return fold("unsent", words.unsent, kept.length, true, () =>
       kept.map(({ selection, preview }) =>
         h(ItemLink, {
@@ -131,7 +132,7 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
       readOnly()
         ? null
         : scope === "unknown" && !barrier.value
-          ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
+          ? h(AlertBar, { key: "unknown", tone: "warn", text: env.unknown() })
           : selected.value
             ? h(AlertBar, {
                 key: "selected",

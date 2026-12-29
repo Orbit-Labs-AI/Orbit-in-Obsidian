@@ -1,7 +1,7 @@
 import { localRights } from "../../../contracts/access.ts";
 import type { Anchors, Evidence } from "../../../contracts/anchor.ts";
 import type { ItemTalk } from "../../../contracts/comment-items.ts";
-import { comments, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
+import { comments, discussionPrivacy, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { cardFor, identityChanged, identityReads, openCard, type IdentityReads } from "../../../contracts/identity.ts";
@@ -20,6 +20,7 @@ import {
   canRestoreComment, creditFor, resolveIdentity,
   type AuthorCredit, type IdentitySource,
 } from "../rules.ts";
+import type { Selections } from "../selections.ts";
 import { firstWords } from "../window/preview.ts";
 import type { Asks, Writes } from "../window/sending.ts";
 import { unaskedIn, type Unasked } from "../window/unasked.ts";
@@ -29,6 +30,7 @@ import type { ThreadGround, TrashReads } from "./part.ts";
 export type Meant = { readonly on: Key } & ({ readonly selection: SelectionKey } | { readonly thread: ThreadKey; readonly anchor?: import("../../../contracts/anchor.ts").AnchorKey });
 
 export interface Around {
+  readonly picks: Selections;
   readonly passages: CommentPassages;
   choose(meant: Meant): Promise<void>;
   /** `quiet`: the keyboard stays where it is. */
@@ -87,6 +89,7 @@ export interface CommentEnv {
   readonly unasked: Unasked;
   say(text: Words): string;
   path(): string;
+  unknown(): Words;
   previewOf(text: string): string;
   readOnly(): boolean;
   canWrite(row: Thread, change?: DiscussionChange): boolean;
@@ -161,7 +164,7 @@ export function createCommentEnv(
     if (barrier.value) return both(barrier.value);
     if (canWrite(row)) return null;
     const scope = about(row.on)?.scope ?? privacy(row.on);
-    if (scope === "unknown") return words.unknown;
+    if (scope === "unknown") return both(discussionPrivacy(about(row.on)?.path));
     if (row.$.private) return words.formerlyPrivate;
     if (scope !== "private") return words.earlierLocation;
     return stay.workspace.kind === "team" ? onDevice.formerlyShared : words.formerlyShared;
@@ -308,6 +311,7 @@ export function createCommentEnv(
   return {
     around: { ...around, privacy }, stay, life, host, ground, fields, embedded, on, item, itemTitle, barrier, credit, name, problem, trashTick, unasked,
     say, path, previewOf, readOnly, canWrite, canRestore, closedReason, whoOf,
+    unknown: () => both(discussionPrivacy(note.value?.path)),
     pressed: byPerson,
     markPressed: () => { pressedFlag = true; },
     clearPressed: () => { pressedFlag = false; },

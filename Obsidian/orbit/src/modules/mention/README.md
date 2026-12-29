@@ -52,6 +52,8 @@ A picked name shows Ask. Nothing starts before a click on it or Mod+Enter in its
 
 A request that was sent doesn't hang on its name. If the paragraph or the name is cut, one box stays in the note where the question stood. It repeats the question and says why the answer wasn't written, and the answer can be read and copied there; nothing is written at a guessed place. When the note is opened again, also after a restart, the box stands at its top. It stays until the answer is put in a place or thrown away, or until Hide, which holds on this device (`mention.put-away`). Hide while the agent works lasts only until the request ends without an answer in its place.
 
+Hiding a finished request keeps its answer. Undo shows the request again without sending it again. An agent can keep or clear a pending sending on this device. Neither action asks anyone or starts work. Sending still requires the original press and the terms shown for it.
+
 What waits is known only to the window in which it was picked. It is kept while other notes are open, but after a restart the name is plain text. In a team, a note without a lasting key is refused, because Orbit can't tell yet whether it is private.
 
 ## Asking from another box

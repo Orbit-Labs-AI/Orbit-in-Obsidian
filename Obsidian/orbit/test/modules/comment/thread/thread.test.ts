@@ -14,6 +14,7 @@ import type { ThreadGround } from "../../../../src/modules/comment/thread/part.t
 import { displayModel } from "../../../../src/modules/comment/thread/ground.ts";
 import { commentParts, partsOf } from "../../../../src/modules/comment/thread/parts.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
+import { selectionsFor } from "../../../../src/modules/comment/selections.ts";
 import { state } from "../../../../src/ui/component.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 import { domHost } from "../../../ui/dom-host.ts";
@@ -98,6 +99,7 @@ function mountView(
     choose: async () => {},
     show: async () => {},
     release: () => {},
+    picks: selectionsFor(host.keep, stay, () => "shared", (a, b) => a === b),
     snapshot: async () => null,
     versionOf: async () => null,
     ...overrides,

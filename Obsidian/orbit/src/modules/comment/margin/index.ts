@@ -1,5 +1,5 @@
 import {
-  collapseMargin, commentModule, comments, marginWidth, openList, openNew, selections, showInMargin, showResolved, threads,
+  collapseMargin, commentModule, comments, marginWidth, openList, openNew, showInMargin, showResolved, threads,
   type Comment, type NotePassage, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
@@ -168,7 +168,7 @@ export class Margins {
       together(() => {
         if (!thread && isCollapsed) wants.value = true;
         begun.value = thread ? null : wanted;
-        beginsAt.value = (wanted.selection && stay.get(selections, wanted.selection)?.reads[0]?.span?.from) ?? ui.notes.picked()?.spans[0]?.from ?? null;
+        beginsAt.value = (wanted.selection && around.picks.get(wanted.selection)?.reads[0]?.span?.from) ?? ui.notes.picked()?.spans[0]?.from ?? null;
         card.value = thread ?? NEW;
       });
       if (thread) margin.scrollTo(thread);
