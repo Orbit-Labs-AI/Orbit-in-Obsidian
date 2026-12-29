@@ -63,7 +63,19 @@ export function decodeBody(response: http.IncomingMessage) {
     : encoding === "deflate" ? createInflate()
     : encoding === "gzip" || encoding === "x-gzip" ? createGunzip() : null;
   if (!decoder) throw new Error("Unsupported content encoding");
-  return compose(response, decoder).on("error", () => response.destroy());
+  const body = compose(response, decoder);
+  const fail = (error: Error) => {
+    if (!body.destroyed) body.destroy(error);
+    if (!response.destroyed) response.destroy();
+  };
+  decoder.on("error", fail);
+  response.on("error", fail);
+  body.on("error", () => response.destroy());
+  body.on("close", () => {
+    decoder.destroy();
+    response.destroy();
+  });
+  return body;
 }
 
 function secure(socket: net.Socket, host: string) {
