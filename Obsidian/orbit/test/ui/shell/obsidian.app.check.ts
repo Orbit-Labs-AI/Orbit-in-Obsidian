@@ -394,7 +394,7 @@ if (scenario === "detail") {
     const alone = await tabs(), early = await hand.run(() => (window as any).orbitEdges.early);
     await hand.picture("restarted");
     assert.deepEqual(alone.map(({ deferred }) => deferred), [false, true]);
-    assert.deepEqual(alone.map(({ title, icon, head }) => [title, icon, head]), [["Orbit", "orbit", "Orbit"], ["Orbit", "orbit", "Orbit"]]);
+    assert.deepEqual(alone.map(({ title, icon, head }) => [title, icon, head]), [["Orbit", "orbit-mark", "Orbit"], ["Orbit", "orbit-mark", "Orbit"]]);
     assert.deepEqual(alone.map(({ type, state }) => [type, state]), before.map(({ type, state }) => [type, state]));
     assert.ok(early.includes(NOTHING) && early.includes("Orbit"), JSON.stringify(early));
     assert.deepEqual(early.filter((one: string) => ours.test(one)), []);
