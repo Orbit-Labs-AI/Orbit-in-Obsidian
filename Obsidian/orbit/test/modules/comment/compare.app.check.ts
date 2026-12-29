@@ -1,5 +1,6 @@
 import { walk } from "../../e2e/hand.ts";
 import { sideWalk, VIEW } from "./side-walk.ts";
+import { pressCommentAction } from "./surfaces.ts";
 
 const FEES = "Notes/Fees.md";
 const BODY = [
@@ -8,16 +9,20 @@ const BODY = [
 ].join("\n\n") + "\n";
 const { session, hand, size, note, command, until, shows, row, comment, same, mobile } = await sideWalk("comment-compare", { [FEES]: BODY });
 
-const change = (old: string, now: string) => hand.run(async (old, now) => {
-  const { view } = (window as any).app.workspace.getLeavesOfType("markdown")[0], { editor } = view, at = editor.getValue().indexOf(old);
-  if (at < 0) throw new Error("not in the note: " + old);
-  editor.replaceRange(now, editor.offsetToPos(at), editor.offsetToPos(at + old.length));
-  await view.save();
-}, old, now);
 const select = (words: string) => hand.run(words => {
-  const { editor } = (window as any).app.workspace.getLeavesOfType("markdown")[0].view, at = editor.getValue().indexOf(words);
+  const { editor } = (window as any).app.workspace.getLeavesOfType("markdown")[0].view, text = editor.getValue(), at = text.indexOf(words);
+  if (at < 0) throw new Error("not in the note: " + words);
+  editor.focus();
   editor.setSelection(editor.offsetToPos(at), editor.offsetToPos(at + words.length));
+  return text as string;
 }, words);
+const change = async (old: string, now: string) => {
+  const before = await select(old);
+  if (now) await hand.type(now);
+  else await hand.key("Backspace", "Backspace", 8);
+  await until("the edit in the note", text => (window as any).app.workspace.getLeavesOfType("markdown")[0].view.editor.getValue() === text, before.replace(old, now));
+  await hand.run(async () => { await (window as any).app.workspace.getLeavesOfType("markdown")[0].view.save(); });
+};
 const pressed = (label: string, words: string) => hand.reach(label, (view, words) => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].includes(words as string)), VIEW, words);
 const back = async () => { await pressed("the way back", "All threads"); await shows("the list", "Is 40 right?"); };
 /** What the comparison marks in the words of then and in those of now, as far as a person sees it. */
@@ -98,8 +103,7 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
     await until("its mark is back", () => [...document.querySelectorAll<HTMLElement>('[data-orbit-mark-owner="comment.marks"]')].some(one => one.innerText.includes("last paragraph")));
   }],
   ["a passage is chosen anew, says who chose it, and leads back to the original", async () => {
-    await hand.reach("what else can be done with the thread", view => [...document.querySelectorAll<HTMLElement>(view + " .orbit-thread-foot button")].filter(one => one.getClientRects().length && one.getAttribute("aria-label") === "More actions" || one.textContent!.trim() === "More actions").at(-1), VIEW);
-    await hand.press("choose", "Choose the passage again");
+    await pressCommentAction(session, ["Choose the passage again"], VIEW + " .orbit-thread-foot .orbit-action-row");
     await select("Somewhere else");
     await command("comment.open-new");
     await shows("the offer", "Somewhere else");
