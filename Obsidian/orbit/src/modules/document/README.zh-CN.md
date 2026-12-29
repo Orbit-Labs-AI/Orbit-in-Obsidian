@@ -4,6 +4,8 @@
 
 文件共享范围已知时，登记模块会为其分配持久编号（`file:<10 base36>`）。编号保存在对应的 [Orbit 日志](../../kernel/store/README.zh-CN.md)中，不写入笔记。Markdown 笔记、白板、PDF、图片及其他附件均适用。
 
+查询仓库时，正斜杠和反斜杠等价，连续的分隔符合并为一个。写入时仍拒绝空路径段；隐私检查将含义不明的路径视为未知。笔记标题省略末尾的 `.md`，不区分大小写。
+
 ## 契约
 
 声明位于 `Obsidian/orbit/src/contracts/document.ts`：

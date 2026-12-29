@@ -1,7 +1,8 @@
+import { normalizeVaultPath } from "../../shared/path.ts";
 import type { Protection } from "../host/protection.ts";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
 import { Refusal, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
-import { assertVaultPath, isProtectedVaultPath, nameKey, normalizeVaultPath } from "../host/names.ts";
+import { assertVaultPath, isProtectedVaultPath, nameKey } from "../host/names.ts";
 
 export { normalizeVaultPath };
 

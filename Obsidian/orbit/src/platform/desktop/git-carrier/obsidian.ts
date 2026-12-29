@@ -5,6 +5,7 @@ import type { Clock } from "../../../kernel/index.ts";
 import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
 import { fileIssue } from "./folder.ts";
+import { importGitTimers as bringTimers } from "../git-backup/automation.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
 
@@ -22,6 +23,10 @@ async function deviceDir(): Promise<string> {
   const folder = join(remote.app.getPath("userData"), "orbit");
   await mkdir(folder, { recursive: true, mode: 0o700 });
   return folder;
+}
+
+export function importGitTimers(root: string, configDir: string, signal: AbortSignal) {
+  return bringTimers({ root, configDir, deviceDir }, signal);
 }
 
 const sameVersion = (seen: string | null) => (now: Uint8Array | null) => now === null ? seen === null :
@@ -66,8 +71,22 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
     });
     return found;
   }
+  const plugins = (app as App & {
+    plugins?: {
+      plugins?: Record<string, import("../git-backup/automation.ts").RunningGit>;
+      disablePlugin?(id: string): Promise<void>;
+      enablePlugin?(id: string): Promise<void>;
+    };
+  }).plugins;
   const options: GitCarrierOptions = {
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
+    runningGit: () => plugins?.plugins?.["obsidian-git"] ?? null,
+    ...((plugins?.disablePlugin && plugins.enablePlugin) && {
+      async reloadGit() {
+        await plugins.disablePlugin!("obsidian-git");
+        await plugins.enablePlugin!("obsidian-git");
+      },
+    }),
     ...incomingNotes(pages, blocked),
     ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
       pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,

@@ -1,6 +1,6 @@
 import {
   collection, command, event, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting, settingsPart, shape, signal,
-  text, view, whole, writes, type Contract, type Json, type Name, type Of, type Type, type Values, type When,
+  text, view, whole, writes, type Contract, type Json, type Name, type Of, type Type, type Values,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import type { Guard } from "./guard.ts";
@@ -70,6 +70,20 @@ export const askGitHubFirst = setting({
     off: { en: "Orbit {fetches without asking GitHub first}.", zh: "Orbit {直接拉取，不先问 GitHub}。" },
   },
   replaces: [{ key: "team/orbit-sync/setting/remoteHeadProbe" }],
+});
+
+export const gitTeamDestination = setting({
+  ...advanced, id: "git.team-destination", agent: "asks", feature: "git.live-backup", type: text(64), normal: "", for: "team", order: 25,
+  when: { ...computer, workspace: "team", role: "maintainer" },
+  name: { en: "Team Git destination", zh: "团队 Git 备份位置" },
+  says: {
+    none: { en: "The team has not yet {approved a backup repository}.", zh: "团队尚未{批准备份仓库}。" },
+    some: { en: "The team backup repository fingerprint is {<text>}.", zh: "团队备份仓库的指纹是 {<text>}。" },
+  },
+  what: {
+    en: "Approving the repository in Git setup shares only its fingerprint; clearing it stops team backups.",
+    zh: "在 Git 设置中批准团队仓库后只会共享仓库指纹，清空指纹将暂停团队备份。",
+  },
 });
 
 export const gitBranch = setting({
@@ -195,6 +209,7 @@ export interface GitChoice {
   readonly interval: number;
   readonly probe: ((repository: string, branch: string, signal: AbortSignal) => Promise<string | null>) | null;
   readonly runner: keyof typeof runners;
+  readonly team?: string;
 }
 
 export interface GitDesk {
@@ -202,8 +217,9 @@ export interface GitDesk {
   status(): Recording;
   now(signal: AbortSignal): Promise<Recording>;
   latest(): SignedReceipt | null;
-  review(signal: AbortSignal): Promise<Of<typeof checks>>;
-  confirm(action: keyof Of<typeof checks>, version: string, signal: AbortSignal): Promise<boolean>;
+  review(signal: AbortSignal, maintainer?: boolean): Promise<Of<typeof checks>>;
+  confirm(action: keyof Of<typeof checks>, version: string, signal: AbortSignal,
+    authorize?: (team: string) => Promise<void>, handback?: () => Promise<void>): Promise<boolean>;
   worktrees(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof worktrees>>;
   saves(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof saves>>;
   excluded(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof excluded>>;
@@ -235,25 +251,37 @@ export const reviewGit = operation({
   input: shape({}), output: checks, example: { input: {} },
 });
 
-function approve<const ID extends string, const F extends `git.${string}`>(id: ID, feature: F, name: Name, what: Name, when: When = computer) {
-  return operation({
-    id, feature, name, what, does: "reach", agent: "never", when, uses: [gitDesk],
-    input: confirmation, output: accepted, says: (_, language) => name[language],
-  });
+function approval(name: Name) {
+  return {
+    name, does: "reach" as const, when: computer, uses: [gitDesk],
+    input: confirmation, output: accepted, says: (_: unknown, language: keyof Name) => name[language],
+  };
 }
 
-export const confirmBackup = approve("git.confirm-backup", "git.live-backup",
-  { en: "Use this destination for backup", zh: "在这里保存备份" },
-  { en: "Approves only the reviewed repository and branch policy on this computer.", zh: "只授权这台电脑使用刚核对的仓库和分支规则。" });
-export const clearGitLock = approve("git.clear-lock", "git.stale-lock",
-  { en: "Remove stale Git lock", zh: "移除残留的 Git 锁" },
-  { en: "Removes the same lock only after ten minutes with no Git process running.", zh: "锁已存在十分钟且没有 Git 进程运行时，复核后移除同一个锁。" });
-export const restoreGitTimers = approve("git.restore-timers", "git.obsidian-git-handover",
-  { en: "Restore Obsidian Git timers", zh: "恢复 Obsidian Git 定时设置" },
-  { en: "Hands Git back to Obsidian Git using the settings kept on this computer.", zh: "按这台电脑保留的原设置交回 Obsidian Git。" });
-export const updateIgnoreBlock = approve("git.update-ignore", "git.gitignore-block",
-  { en: "Update the Orbit rules in .gitignore", zh: "更新 .gitignore 中的 Orbit 规则" },
-  { en: "After review, update only the rules that Orbit manages.", zh: "核对文件后，只更新 Orbit 管理的规则。" }, { ...computer, role: "maintainer" });
+export const confirmBackup = operation({
+  id: "git.confirm-backup", feature: "git.live-backup", agent: "never",
+  ...approval({ en: "Use this destination for backup", zh: "在这里保存备份" }),
+  what: { en: "Approves only the reviewed repository and branch policy on this computer.", zh: "只授权这台电脑使用刚核对的仓库和分支规则。" },
+});
+
+export const clearGitLock = operation({
+  id: "git.clear-lock", feature: "git.stale-lock", agent: "never",
+  ...approval({ en: "Remove stale Git lock", zh: "移除残留的 Git 锁" }),
+  what: { en: "Removes the same lock only after ten minutes with no Git process running.", zh: "锁已存在十分钟且没有 Git 进程运行时，复核后移除同一个锁。" },
+});
+
+export const restoreGitTimers = operation({
+  id: "git.restore-timers", feature: "git.obsidian-git-handover", agent: "never",
+  ...approval({ en: "Restore Obsidian Git timers", zh: "恢复 Obsidian Git 定时设置" }),
+  what: { en: "Hands Git back to Obsidian Git using the settings kept on this computer.", zh: "按这台电脑保留的原设置交回 Obsidian Git。" },
+});
+
+export const updateIgnoreBlock = operation({
+  id: "git.update-ignore", feature: "git.gitignore-block", agent: "never",
+  ...approval({ en: "Update the Orbit rules in .gitignore", zh: "更新 .gitignore 中的 Orbit 规则" }),
+  when: { ...computer, role: "maintainer" },
+  what: { en: "After review, update only the rules that Orbit manages.", zh: "核对文件后，只更新 Orbit 管理的规则。" },
+});
 
 export const recordReceipt = operation({
   id: "git.record-receipt", feature: "git.live-backup", does: "write", agent: "may", when: computer, uses: [gitDesk],
@@ -298,7 +326,7 @@ export const gitParts = {
   name: { en: "Git", zh: "Git" },
   what: { en: "Uses Git to sync or to keep a separate backup and shows saved states and worktrees.", zh: "用 Git 同步或单独备份，查看保存的版本与工作树。" },
   collections: [backupReceipts],
-  settings: [askGitHubFirst, gitBackup, gitBranch, gitInterval, gitProgram, gitRunner],
+  settings: [askGitHubFirst, gitBackup, gitBranch, gitInterval, gitProgram, gitRunner, gitTeamDestination],
   operations: {
     backUpNow, backupStatus, clearGitLock, confirmBackup, listBackupHolds, listSavedStates, listWorktrees, openBackups,
     recordReceipt, restoreGitTimers, reviewGit, updateIgnoreBlock,

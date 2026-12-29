@@ -74,6 +74,7 @@ export abstract class Recorder {
   readonly #objects: string;
   readonly #device: string | undefined;
   readonly #running = new Set<Promise<string>>();
+  readonly #reviewed = new Map<string, { fetch: string; push: string }>();
 
   constructor(git: GitProcess, format: "sha1" | "sha256", commonDir: string, deviceDir?: string) {
     this.#device = deviceDir;
@@ -261,8 +262,36 @@ export abstract class Recorder {
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
 
+  async #addresses(remote: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
+    const rules = Object.entries(env).filter(([name, key]) => name.startsWith("GIT_CONFIG_KEY_") && /^url\./i.test(key ?? ""));
+    if (!rules.length) return { fetch: remote, push: remote };
+    const address = async (settings: NodeJS.ProcessEnv) =>
+      remoteUrl(await this.#run(["ls-remote", "--get-url", "orbit"], { env: settings, signal }));
+    const fetch = await address(env);
+    const outgoing = { ...env };
+    let rewritten = false;
+    for (const [name, key] of rules) {
+      if (/\.pushinsteadof$/i.test(key!)) {
+        rewritten ||= remote.startsWith(env[name.replace("_KEY_", "_VALUE_")]!);
+        outgoing[name] = key!.replace(/\.pushinsteadof$/i, ".insteadof");
+      } else if (/\.insteadof$/i.test(key!)) outgoing[name] = "orbit.ignored";
+    }
+    return { fetch, push: rewritten ? await address(outgoing) : fetch };
+  }
+
+  async effective(remote: string, signal: AbortSignal) {
+    const addresses = await this.#addresses(remote, await transport(this.#git, remoteUrl(remote), signal), signal);
+    this.#reviewed.set(remote, addresses);
+    return addresses;
+  }
+
   async #transfer(remote: string, args: string[], { signal, progress }: Transfer, objects?: NodeJS.ProcessEnv) {
     const env = { ...await transport(this.#git, remoteUrl(remote), signal), ...objects };
+    const reviewed = this.#reviewed.get(remote);
+    if (reviewed) {
+      const now = await this.#addresses(remote, env, signal);
+      if (now.fetch !== reviewed.fetch || now.push !== reviewed.push) throw new GitError("forbidden");
+    }
     const run = () => this.#run(args, { env, signal, progress, timeout: 900_000, idleTimeout: 120_000 });
     try { return await run(); }
     catch (error) {
