@@ -16,6 +16,6 @@ export const examples: readonly Example[] = [
     createElement(Button, { icon: "send", label: ["发送评论", "Send the comment"], onPress: () => { toast(ground, { tone: "crit", text: ["评论没有发出去，因为没有网络。内容还在输入框里。", "The comment was not sent, because there is no network. It is still in its field."], action: { label: ["再试一次", "Try again"], onPress: () => {} } }); } }) },
   { name: ["不处理就会丢的内容", "What would be lost otherwise"], shows: ["lasting"], press: true, draw: ground =>
     createElement(Button, { label: ["关掉没有保存的弹窗", "Close a dialog that is not saved"], onPress: () => { toast(ground, { lasting: true, tone: "warn", text: ["这台设备存不下输入的内容，关闭程序后它就没有了。", "This device has no room for what you typed; it is gone when the program closes."], action: { label: ["重新打开", "Open again"], onPress: () => {} } }); } }) },
-  { name: ["一下子归档四项任务，每一项都能撤销", "Four tasks archived at once, and each can be undone"], shows: ["many"], press: true, draw: ground =>
+  { name: ["归档四项任务，只显示最新一条提示", "Four tasks archived, only the latest notice shown"], shows: ["many"], press: true, draw: ground =>
     createElement(Button, { icon: "archive", label: ["归档完成的", "Archive what is done"], onPress: () => { for (const title of done) toast(ground, { text: fill(["已归档“{title}”。", "Archived {title}."], { title: asWritten(title) }), action: undo }); } }) },
 ];

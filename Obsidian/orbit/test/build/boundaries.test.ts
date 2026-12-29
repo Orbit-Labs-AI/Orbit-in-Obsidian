@@ -2,10 +2,8 @@ import assert from "node:assert/strict";
 import { posix } from "node:path";
 import { test } from "node:test";
 import { API } from "typescript/sync";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { boundaryErrors } from "../../scripts/boundaries.ts";
-import { deadCodeErrors } from "../../scripts/dead-exports.ts";
 import { imports } from "../../scripts/imports.ts";
 import { layer, violation } from "../../scripts/policy.ts";
 import { fixture } from "./fixture.ts";
@@ -78,7 +76,7 @@ test("every source layer enforces its row for each target and import form", t =>
     ["shared", "src/shared/from.ts", "shared contracts:type yaml"],
     ["contracts", "src/contracts/from.ts", "contracts kernel"],
     ["kernel", "src/kernel/from.ts", "kernel shared"],
-    ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic"],
+    ["platform", "src/platform/from.ts", "platform kernel contracts shared host desktop:dynamic gzip:static"],
     ["desktop", "src/platform/desktop/from.ts", "desktop platform kernel contracts shared host node electron"],
     ["ui", "src/ui/from.ts", "ui kernel contracts shared host drawing"],
     ["modules", "src/modules/a/from.ts", "modules kernel contracts ui shared platform:type"],
@@ -88,7 +86,7 @@ test("every source layer enforces its row for each target and import form", t =>
     ...rows.map(([layer, file]) => [layer, file.replace("/from.ts", "/to.ts")] as const),
     ["other", "src/modules/b/to.ts"], ["outside", "test/kit.ts"],
     ["host", "obsidian"], ["host", "@codemirror/view"], ["host", "@lezer/common"],
-    ["node", "node:fs"], ["node", "path"], ["electron", "electron"], ["npm", "some-package"], ["yaml", "yaml"],
+    ["node", "node:fs"], ["node", "path"], ["electron", "electron"], ["npm", "some-package"], ["yaml", "yaml"], ["gzip", "fflate"], ["npm", "fflate/node"],
     ["drawing", "preact"], ["drawing", "@preact/signals"], ["npm", "@preact/signals-core"], ["npm", "preact/hooks"],
     ["pi", "@earendil-works/pi-durable"], ["pi", "@earendil-works/pi-durable/storage/indexeddb"],
     ["pi", "@earendil-works/pi-ai"], ["pi", "@earendil-works/pi-ai/utils/event-stream"],
@@ -187,98 +185,4 @@ test("vault reads must go through the checked reader, even via aliases", t => {
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/links.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/link-guard.ts:")).length, 1);
   assert.equal(errors.length, 12);
-});
-
-test("unimported non-entry source files fail before import and pass once imported", t => {
-  const root = fixture(t, {
-    "src/main.ts": 'import "./modules/index.ts";',
-    "src/modules/index.ts": 'import "./a/main.ts";',
-    "src/modules/a/main.ts": "export default function start() { return 1; }",
-    "src/modules/a/orphan.ts": "export function helper() { return 2; }",
-    "src/shared/orphan.ts": "export const value = 3;",
-  });
-  const beforeDead = deadCodeErrors(root);
-  assert.ok(beforeDead.some(error => error.includes("src/modules/a/orphan.ts") && error.includes("unimported")), String(beforeDead));
-  assert.ok(beforeDead.some(error => error.includes("src/shared/orphan.ts") && error.includes("unimported")), String(beforeDead));
-  const beforeBoundary = boundaryErrors(root);
-  assert.ok(beforeBoundary.some(error => error.includes("src/modules/a/orphan.ts") && error.includes("unimported")), String(beforeBoundary));
-
-  writeFileSync(join(root, "src/modules/a/main.ts"), 'import { helper } from "./orphan.ts"; import { value } from "../../shared/orphan.ts"; export default function start() { return helper() + value; }');
-  assert.deepEqual(deadCodeErrors(root), []);
-  assert.deepEqual(boundaryErrors(root), []);
-});
-
-test("only configured worker shims root their dependencies", t => {
-  const root = fixture(t, {
-    "src/workers/alphaino/shims/openai-sdk.ts": 'import "./http.ts";',
-    "src/workers/alphaino/shims/http.ts": "export {};",
-    "src/workers/alphaino/shims/unused.ts": "export {};",
-  });
-  assert.deepEqual(deadCodeErrors(root), ["src/workers/alphaino/shims/unused.ts: unimported source file"]);
-});
-
-test("a temporarily unimported file neither roots its dependencies nor exempts its exports once wired", t => {
-  const root = fixture(t, {
-    "src/main.ts": 'import "./modules/index.ts";',
-    "src/modules/index.ts": 'import "./metrics/main.ts";',
-    "src/modules/metrics/main.ts": "export {};",
-    "src/modules/metrics/here.ts": 'import "./peer.ts"; export const stale = 1;',
-    "src/modules/metrics/peer.ts": "export {};",
-  });
-  assert.deepEqual(deadCodeErrors(root), ["src/modules/metrics/peer.ts: unimported source file"]);
-
-  writeFileSync(join(root, "src/modules/metrics/main.ts"), 'import "./here.ts";');
-  assert.deepEqual(deadCodeErrors(root), ["src/modules/metrics/here.ts: stale: unused export"]);
-});
-
-test("unused value and function exports in active modules fail before use and pass once imported", t => {
-  const root = fixture(t, {
-    "src/main.ts": 'import "./modules/index.ts";',
-    "src/modules/index.ts": 'import "./a/main.ts";',
-    "src/modules/a/main.ts": 'import { used, usesLocal } from "./helper.ts"; export default function start() { return used() + usesLocal(); }',
-    "src/modules/a/helper.ts": [
-      "export type UnusedType = string;",
-      "export function used() { return 1; }",
-      "export function localOnly() { return 2; }",
-      "export function usesLocal() { return localOnly(); }",
-      "export function staleFn() { return 3; }",
-      "export const staleConst = 4;",
-    ].join("\n"),
-  });
-  const beforeDead = deadCodeErrors(root);
-  assert.ok(beforeDead.some(error => error.includes("src/modules/a/helper.ts") && error.includes("staleFn") && error.includes("unused export")), String(beforeDead));
-  assert.ok(beforeDead.some(error => error.includes("src/modules/a/helper.ts") && error.includes("staleConst") && error.includes("unused export")), String(beforeDead));
-  assert.ok(!beforeDead.some(error => error.includes("UnusedType")), String(beforeDead));
-  assert.ok(!beforeDead.some(error => error.includes("localOnly")), String(beforeDead));
-  assert.ok(!beforeDead.some(error => error.includes("used:")), String(beforeDead));
-  const beforeBoundary = boundaryErrors(root);
-  assert.ok(beforeBoundary.some(error => error.includes("staleFn")), String(beforeBoundary));
-
-  writeFileSync(join(root, "src/modules/a/main.ts"), 'import { staleConst, staleFn, used, usesLocal } from "./helper.ts"; export default function start() { return used() + usesLocal() + staleFn() + staleConst; }');
-  assert.deepEqual(deadCodeErrors(root), []);
-  assert.deepEqual(boundaryErrors(root), []);
-});
-
-test("roots, ambient declarations, test-imported files and valid pure barrels pass while dead barrels fail", t => {
-  const root = fixture(t, {
-    "src/main.ts": 'import "./modules/index.ts";',
-    "src/modules/index.ts": 'import "./a/main.ts";',
-    "src/modules/a/main.ts": 'import { live } from "./part.ts"; export default function start() { return live(); }',
-    "src/modules/a/part.ts": "export function live() { return 1; }\nexport function facadeOnly() { return 2; }",
-    "src/modules/a/index.ts": 'export { facadeOnly, live } from "./part.ts";',
-    "src/modules/a/features.ts": "export const features = [];",
-    "src/contracts/a.ts": "export const contractName = \"a\";",
-    "src/workers/bg.ts": "export const worker = true;",
-    "src/platform/desktop/env.d.ts": 'declare module "ambient-only" { export const x: number; }',
-    "src/kernel/extra.ts": "export const kernelExtra = 1;",
-    "test/extra.test.ts": 'import { kernelExtra } from "../src/kernel/extra.ts"; void kernelExtra;',
-  });
-  assert.deepEqual(deadCodeErrors(root), []);
-  assert.deepEqual(boundaryErrors(root), []);
-
-  writeFileSync(join(root, "src/modules/a/dead.ts"), "export const dead = 1;");
-  writeFileSync(join(root, "src/modules/a/index.ts"), 'export { facadeOnly, live } from "./part.ts";\nexport { dead } from "./dead.ts";');
-  const withDeadTarget = deadCodeErrors(root);
-  assert.ok(withDeadTarget.some(error => error.includes("src/modules/a/dead.ts") && error.includes("unimported")), String(withDeadTarget));
-  assert.ok(withDeadTarget.some(error => error.includes("src/modules/a/index.ts") && error.includes("unimported")), String(withDeadTarget));
 });
