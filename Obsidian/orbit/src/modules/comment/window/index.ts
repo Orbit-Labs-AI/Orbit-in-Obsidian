@@ -9,10 +9,11 @@ import { words } from "./words.ts";
 export type { Around, Meant, TrashReads, WindowInput };
 
 function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInput): () => Child {
-  const { env, on, note, page } = discussionOf(around, surface, input, { backLabel: () => on.value && words.back });
+  const { env, on, shown, note, page } = discussionOf(around, surface, input, { backLabel: () => on.value && words.back });
   surface.title(derived(() => env.name.value ? asWritten(env.name.value) : words.bare));
   return () => [
     env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(env.barrier.value) }),
+    input.missingComment && !shown.value && h(AlertBar, { key: "missing-comment", text: words.missingComment }),
     page() ?? (on.value && note.page(on.value)),
   ];
 }

@@ -20,7 +20,7 @@ const WORDS = {
   under: ["标题下：{names}", "Below the title: {names}"], title: ["标题", "Title"], unread: ["未读", "Unread"], more: ["更多", "More"],
 } as const satisfies Record<string, Words>;
 
-type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "actions"> & { readonly beside: number; readonly slim: boolean; readonly picks: boolean; };
+type How = Pick<Entries<Row>, "name" | "title" | "sign" | "after" | "more" | "belongs" | "facts" | "unread" | "actions"> & { readonly beside: number; readonly slim: boolean; readonly picks: boolean; /** Nothing points at a row here, so what one can do stays in sight. */ readonly finger: boolean };
 type Doing = {
   readonly at: Ui<{}, {}>["at"];
   readonly language: Live<Language>;
@@ -38,7 +38,7 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
   const begin = stem(line, { fold: doing.fold, picks: how.picks, chosen, sign: how.sign });
   if (kind === "group") return cell("name", begin, createElement("span", at("heading"), say(line.group!.name)), createElement("span", at("counts"), line.group!.more !== undefined ? drawCell(say, line.group!.more) : say(fill(line.done ? WORDS.counts : WORDS.count, { count: line.count, done: line.done }))), doing.heading(line));
   if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
-  const { facts, beside, slim } = how, below = facts.length - beside, drawn = facts.map(fact => fact.draw(row));
+  const { facts, beside, slim, finger } = how, below = facts.length - beside, drawn = facts.map(fact => fact.draw(row));
   const after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [], single = actions.length === 1 ? actions[0] : undefined;
   const act = (words: "unfold" | "shown") => single && createElement(UnfoldingAction, { icon: single.icon, label: single.label, onPress: single.onPress, tone: single.tone, pressed: single.pressed, blocked: single.blocked, words, toward: "start" });
   const limit = 2 - Number(!isNothing(after)) - Number(!isNothing(belongs));
@@ -51,10 +51,10 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
       const value = drawn[below + place];
       return createElement("div", { ...at("cell", { end: fact.end === true, extra: !visible.has(below + place) }), key: fact.id, role: "gridcell", "data-fact": fact.id }, isNothing(value) ? null : drawCell(say, value));
     }),
-    how.actions && !(slim && actions.length < 2) && createElement("div", { ...at("actions"), role: "gridcell" }, actions.length > 1 ? createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }) : act("unfold")),
-    (slim && !isNothing(after) || !isNothing(belongs) || under.length > 0 || slim && single) && cell("under",
+    how.actions && !(slim && finger && actions.length < 2) && createElement("div", { ...at("actions"), role: "gridcell" }, actions.length > 1 ? createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }) : act("unfold")),
+    (slim && !isNothing(after) || !isNothing(belongs) || under.length > 0 || slim && finger && single) && cell("under",
       slim && !isNothing(after) && createElement("span", at("after"), drawCell(say, after)),
-      !isNothing(belongs) && createElement("span", at("fact"), drawCell(say, belongs)), under, slim && act("shown")),
+      !isNothing(belongs) && createElement("span", at("fact"), drawCell(say, belongs)), under, slim && finger && act("shown")),
     !isNothing(more) && cell("more", drawCell(say, more)),
   ];
 }
@@ -106,7 +106,7 @@ export const List = component({
   const how = steady<How>(() => {
     const { name, title, sign, after, more, belongs, facts, unread, actions, chosen } = ui.props.value;
     const least = LEAST_NAME + (actions ? 2 + GAP : 0) + (chosen ? 1.75 : 0);
-    return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
+    return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, finger: ground.win.value.matchMedia("(hover: none)").matches, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const doing: Doing = { at: ui.at, language: host.language, fold: set.fold, actions: set.actions, heading: set.heading };
   let begun = false;

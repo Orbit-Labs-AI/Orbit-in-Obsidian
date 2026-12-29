@@ -144,7 +144,9 @@ export const Thread = component({
     announce: s.optional(s.words()),
     composer: s.optional(s.own<ThreadComposer>()),
     footer: s.optional(s.slot()),
-    /** The way to what stands around this discussion, at the end of the line that says what it is about. */
+    /** What there is to know about the whole discussion, in the line that says what it is about. */
+    says: s.optional(s.slot()),
+    /** The way to what stands around this discussion, at the end of that line. */
     aside: s.optional(s.slot()),
   },
   words: {
@@ -518,7 +520,7 @@ export const Thread = component({
   const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
     createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
 
-  return ({ label, entries, firstUnread, passages, passageSummary, status, place, empty, onResolve, onReopen, onStop, composer, footer, aside }) => {
+  return ({ label, entries, firstUnread, passages, passageSummary, status, place, empty, onResolve, onReopen, onStop, composer, footer, says, aside }) => {
     const lang = ui.host.language.value;
     const drawStream = () => {
       const { above, below } = rows.span.value;
@@ -568,14 +570,14 @@ export const Thread = component({
       label: ui.words("passages"), place: "thread.passages",
       folds: [{ id: "passages", says: passageSummary, draw: () => drawPassages(passages) }],
     }) : drawPassages(passages);
-    const hasHeader = passages.length > 0 || Boolean(aside) || status === "working" || status === "waiting" || Boolean(onResolve);
+    const hasHeader = passages.length > 0 || Boolean(says) || Boolean(aside) || status === "working" || status === "waiting" || Boolean(onResolve);
     const composerKey = composer ? (composer.key ?? place ?? "") : "";
     const hasFoot = footer || composer || showLatest.value;
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
     hasHeader && createElement("header", ui.at("head"),
-      passages.length > 0 && shownPassages(),
+      createElement("div", ui.at("about"), passages.length > 0 && shownPassages(), says),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),

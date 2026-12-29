@@ -20,6 +20,7 @@
     margin-block-end: 6px;
     padding-block-end: 6px;
     background: var(--orbit-ground);
+    box-shadow: 0 -4px 0 var(--orbit-ground);
   }
 
   .orbit-thread-head-tools {
@@ -27,8 +28,13 @@
     margin-inline-start: auto;
   }
 
-  .orbit-thread-passages {
+  .orbit-thread-about {
     flex: 1 1 200px;
+    align-self: center;
+    min-inline-size: 0;
+  }
+
+  .orbit-thread-passages {
     display: flex;
     flex-direction: column;
     gap: 4px;

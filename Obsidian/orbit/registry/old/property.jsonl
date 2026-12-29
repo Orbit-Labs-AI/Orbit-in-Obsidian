@@ -1,0 +1,22 @@
+{"old":"content/property.edit-credit","to":"property.edit-credit"}
+{"old":"content/property.model","to":"property.model","why":"Chooses the property profile per workspace kind and note section instead of maintaining separate Team and Personal schemas."}
+{"old":"content/property.normalize-all","to":"property.normalize-all","why":"Combines Personal's preview, tag cleanup and undo UX with Team's maintainer guard and audit log."}
+{"old":"content/property.normalize-note","to":"property.normalize-note","why":"Unifies Team and Personal single-note property tidying and the agent operation into one engine."}
+{"old":"content/property.people-fields","to":"property.people-fields"}
+{"old":"content/property.safe-edit","to":"property.safe-edit"}
+{"old":"content/property.tidy-choices","to":"property.tidy-choices"}
+{"old":"content/property.transfer-owner","to":"property.transfer-owner"}
+{"old":"content/property.type-names","to":"property.type-names"}
+{"old":"content/property.undo","to":"property.undo"}
+{"old":"identity/property.change-authors","to":"property.change-authors"}
+{"old":"identity/property.change-reviewers","to":"property.change-reviewers"}
+{"old":"identity/property.net-author","to":"property.edit-credit"}
+{"old":"identity/property.normalize-current","to":"property.normalize-note","why":"Unifies Team and Personal single-note property tidying and the agent operation into one engine."}
+{"old":"identity/property.normalize-many","to":"property.normalize-all","why":"Combines Personal's preview, tag cleanup and undo UX with Team's maintainer guard and audit log."}
+{"old":"identity/property.owner-transfer","to":"property.transfer-owner"}
+{"old":"identity/property.people-circles","to":"property.people-fields"}
+{"old":"identity/property.people-model","to":"property.model","why":"Chooses the property profile per workspace kind and note section instead of maintaining separate Team and Personal schemas."}
+{"old":"identity/property.solo-credits","to":"property.model","why":"Chooses the property profile per workspace kind and note section instead of maintaining separate Team and Personal schemas."}
+{"old":"kernel/property.bridge-normalize","to":"property.normalize-note","why":"Unifies Team and Personal single-note property tidying and the agent operation into one engine."}
+{"old":"kernel/property.bridge-undo","to":"property.undo"}
+{"old":"settings/property.personal-normalize-commands","to":"property.normalize-all","why":"Combines Personal's preview, tag cleanup and undo UX with Team's maintainer guard and audit log."}
