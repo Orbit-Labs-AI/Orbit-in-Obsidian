@@ -67,9 +67,9 @@
     white-space: nowrap;
   }
 
-  /* As wide as its value; it gives way only when the line is full. */
-  .orbit-export-window .orbit-action-row .orbit-picker-val {
-    flex: 0 1 auto;
+  /* In a row of tools nothing stands above its left edge to align with, and the width of the value is its own. */
+  .orbit-export-window .orbit-action-row .orbit-picker-trigger {
+    margin-inline: 0;
   }
 
   .orbit-export-window .orbit-picker-val {
