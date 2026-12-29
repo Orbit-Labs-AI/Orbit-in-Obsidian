@@ -123,7 +123,7 @@ try {
       const shot = [edition, phase, dark ? "dark" : "light", width].join("-");
       assert.ok(await host.screenshot(shot), shot);
       if (phase === "back") assert.ok(await host.eval(() => {
-        const b = [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].find(b => /^(Switch back|切换回旧版)$/.test(b.innerText));
+        const b = [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].find(b => /^(Switch back|切回旧版)$/.test(b.innerText));
         const box = b?.getBoundingClientRect();
         return !!box && box.bottom <= innerHeight && box.right <= innerWidth && box.left >= 0 && box.top >= 0;
       }));
@@ -271,7 +271,7 @@ try {
     } else {
       await open();
       if (scenario.endsWith("week")) await screen("back");
-      await press("^(Switch back|切换回旧版)$");
+      await press("^(Switch back|切回旧版)$");
       await host.waitFor((ids: string[]) => {
         const a = (window as any).app;
         return ids.every(id => a?.plugins?.plugins?.[id]?._loaded) && !a.plugins.plugins.orbit;

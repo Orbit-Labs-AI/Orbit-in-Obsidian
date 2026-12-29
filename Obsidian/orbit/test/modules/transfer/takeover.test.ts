@@ -38,7 +38,7 @@ function setup(ids: readonly string[] = team) {
 
 describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeover", "transfer.handoff-journal"] }, () => {
   for (const [name, ids] of [["Team", team], ["Personal", personal], ["both", [...new Set([...team, ...personal])]], ["partial", ["orbit-board"]]] as const) {
-    it(name + ": installation leaves the old plugins alone, one whole replacement goes each way", async () => {
+    it(name + ": installation leaves the legacy plugins alone, one whole replacement goes each way", async () => {
       const d = setup(ids), old = d.start();
       assert.equal(await old.sleep(), true);
       assert.deepEqual(d.puts, []);

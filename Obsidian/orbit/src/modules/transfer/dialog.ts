@@ -18,15 +18,15 @@ const editions: Record<LegacyEdition, Words> = {
 const says = {
   asleep: {
     title: ["切换到新版 Orbit", "Switch to the new Orbit"], act: ["切换", "Switch"], leave: ["稍后", "Later"],
-    now: ["旧版插件目前照常运行。确认切换之前，不会有任何更改。", "Your old plugins keep running. Nothing changes until you switch."],
-    then: ["切换后，旧版插件将停用但保留安装，Obsidian 会重新加载一次。旧版文件和快捷键保持不变，可以随时切换回旧版。", "Switching turns the old plugins off but keeps them installed, and reloads Obsidian once. Old files and shortcuts stay as they are, and you can switch back at any time."],
+    now: ["旧版插件目前照常运行。确认切换之前，不会有任何更改。", "Your legacy plugins keep running. Nothing changes until you switch."],
+    then: ["切换后，旧版插件将停用但保留安装，Obsidian 会重新加载一次。旧版文件和快捷键保持不变，可以随时切回旧版。", "Switching turns the legacy plugins off but keeps them installed, and reloads Obsidian once. Old files and shortcuts stay as they are, and you can switch back at any time."],
     settings: ["新版首次运行时会读取旧版的设置和草稿，暂不支持的设置保留在原处。", "On its first start the new Orbit reads the old settings and drafts. Settings it does not support yet stay where they are."],
   },
   awake: {
-    title: ["切换回旧版插件", "Switch back to the old plugins"], act: ["切换回旧版", "Switch back"], leave: ["继续使用新版", "Keep the new Orbit"],
-    now: ["当前使用的是新版 Orbit。旧版插件已停用，仍保留安装。", "You are using the new Orbit. The old plugins are turned off and still installed."],
-    then: ["切换后，新版将停用，旧版插件重新启用，Obsidian 会重新加载一次。新版中的内容会保留，再次切换时仍可使用。", "Switching back turns the new Orbit off and the old plugins on, and reloads Obsidian once. What you created in the new Orbit is kept for when you return."],
-    settings: ["旧版的设置和草稿仍在原处，切换回旧版后可以继续使用。", "The old settings and drafts are still in place and work again after you switch back."],
+    title: ["切回旧版插件", "Switch back to legacy plugins"], act: ["切回旧版", "Switch back"], leave: ["继续使用新版", "Keep the new Orbit"],
+    now: ["当前使用的是新版 Orbit。旧版插件已停用，仍保留安装。", "You are using the new Orbit. The legacy plugins are turned off and still installed."],
+    then: ["切换后，新版将停用，旧版插件重新启用，Obsidian 会重新加载一次。新版中的内容会保留，再次切换时仍可使用。", "Switching back turns the new Orbit off and the legacy plugins on, and reloads Obsidian once. What you created in the new Orbit is kept for when you return."],
+    settings: ["旧版的设置和草稿仍在原处，切回旧版后可以继续使用。", "The old settings and drafts are still in place and work again after you switch back."],
   },
 } as const satisfies Record<string, Record<string, Words>>;
 const words = {
@@ -36,7 +36,7 @@ const words = {
   retired: ["不支持从 0.0.1 版迁移。", "Version 0.0.1 cannot be migrated."],
   moved: ["插件列表已变化，请重新加载 Obsidian。", "The plugin list has changed. Reload Obsidian."],
   details: ["切换说明", "About switching"], shortcuts: ["{count}需要重新设置", "{count} to set again"],
-  switches: ["旧版插件可在 Obsidian 设置的“第三方插件”中启用或停用。", "The old plugins can be turned on and off under Community plugins in Obsidian's settings."],
+  switches: ["旧版插件可在 Obsidian 设置的“第三方插件”中启用或停用。", "The legacy plugins can be turned on and off under Community plugins in Obsidian's settings."],
   travels: ["其他设备会同时切换", "Other devices switch too"],
   list: [
     "已启用插件的列表会通过 {ways} 同步到其他设备，其他设备也会随之切换。如果只切换此设备，请勿将插件列表提交到团队仓库，并在 Obsidian Sync 中关闭“已启用的社区插件列表”。",
@@ -66,7 +66,7 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
       unsynced.value = !sleeping && !channels.sync && !device.support.carrierRunning?.();
       folds.value = [
         await shortcuts(),
-        { id: "plugins", says: fill(editions[edition(installed, channels.team)], { count: counted(installed.length, "个旧插件", "old plugin", "old plugins") }), draw: () => [sentence(say.settings, {}, "side"), sentence(words.switches, {}, "side")] },
+        { id: "plugins", says: fill(editions[edition(installed, channels.team)], { count: counted(installed.length, "个旧版插件", "legacy plugin", "legacy plugins") }), draw: () => [sentence(say.settings, {}, "side"), sentence(words.switches, {}, "side")] },
         ways.length > 0 && { id: "list", says: words.travels, draw: () => sentence(words.list, { ways: [ways.join("、"), ways.join(" and ")] }, "side") },
       ].filter(fold => fold !== null && fold !== false);
       if (!sleeping) return;
