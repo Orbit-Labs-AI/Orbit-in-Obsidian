@@ -1,7 +1,19 @@
 import { createElement, createRef } from "preact";
-import { buildCalendar, clamp, formatValue, heatScale, round1, xTickIndices, type ChartTone, type ValueFormat } from "../../charts.ts";
+import {
+  buildCalendar,
+  clamp,
+  createTextMeasurer,
+  formatValue,
+  heatScale,
+  readChartFont,
+  round1,
+  truncateText,
+  type ChartFont,
+  type ValueFormat,
+} from "../../charts.ts";
 import { component, state } from "../../component.ts";
 import { composing } from "../../layers.ts";
+import { px } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { inLanguage, type Words } from "../../words.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
@@ -31,12 +43,16 @@ const WORDS = {
   later: ["更近", "Later"],
   date: ["日期", "Date"],
   value: ["数值", "Value"],
+  unmeasured: ["未记录", "Not measured"],
+  instead: ["替代指标", "instead"],
+  badDates: ["日期格式无效，请使用 YYYY-MM-DD。", "Invalid date format; expected YYYY-MM-DD."],
+  missingAxes: ["矩阵热力图缺少行或列定义。", "Matrix heatmap is missing rows or columns."],
 } as const satisfies Record<string, Words>;
 
 export const Heatmap = component({
   id: "heatmap",
   name: ["热力图", "Heatmap"],
-  purpose: ["用单色深浅展示日历活跃度、星期×时段分布或二维矩阵，带数值图例与键盘逐格查看。", "Two-dimensional monotonic intensity matrix for calendar activity, punch cards, or pair matrices."],
+  purpose: ["用单色深浅展示日历活跃度、星期×时段分布或二维矩阵，带数值图例、完整数据表与键盘逐格查看。", "Two-dimensional monotonic intensity matrix for calendar activity, punch cards, or pair matrices, with complete tables and keyboard navigation."],
   props: {
     title: s.words(),
     unit: s.optional(s.words()),
@@ -73,54 +89,95 @@ export const Heatmap = component({
 }, ui => {
   const root = createRef<HTMLElement>();
   const width = state(540);
+  const font = state<ChartFont>({ px: 13, family: "sans-serif" });
   const focus = state<{ row: number; col: number } | null>(null);
   const offset = state(0);
   const tableMode = state(false);
   let watching: Element | null = null;
   let stopSize: (() => void) | null = null;
 
+  const syncFont = (el: Element) => {
+    const next = readChartFont(el);
+    const cur = font.peek();
+    if (Math.abs(next.px - cur.px) > 0.05 || next.family !== cur.family) font.value = next;
+  };
+
   ui.drawn(() => {
     const el = root.current;
-    if (!el || el === watching) return;
+    if (!el) return;
+    syncFont(el);
+    if (el === watching) return;
     stopSize?.();
     watching = el;
     const measured = Math.round(el.getBoundingClientRect().width);
     if (measured > 0) width.value = measured;
     stopSize = ui.life.size(el, size => {
+      syncFont(el);
       const next = Math.round(size.width);
       if (next > 0 && Math.abs(next - width.peek()) > 2) width.value = next;
     });
   });
 
-  return ({ title, unit, mode, days = [], rows = [], columns = [], cells = [], tone, loading, frozen, empty, onPick }) => {
+  return ({ title, unit, format, mode, days = [], rows = [], columns = [], cells = [], selected, tone, loading, frozen, empty, onPick }) => {
     const lang = ui.host.language.value;
-    const boxW = clamp(width.value, 260, 960);
+    const curFont = font.value;
+    const fontPx = curFont.px;
+    const measure = createTextMeasurer(root.current, curFont);
+    const boxW = Math.max(160, Math.min(width.value, 960));
     const compact = boxW < 440;
+    const fmtOpts = format ? { format } : {};
+    const fmtVal = (v: number | null | undefined) => formatValue(v, lang, fmtOpts);
 
     if (mode === "calendar") {
       const cal = buildCalendar(days);
+      const badDatesOnly = !loading && days.length > 0 && cal.weeks === 0 && cal.invalidCount > 0;
       const totalWeeks = cal.weeks;
       const allVals = cal.cells.map(c => c.value).filter((v): v is number => v !== null);
-      const anyPos = allVals.some(v => v > 0);
+      const insteadVals = cal.cells.filter(c => c.value === null && c.instead).map(c => c.instead!.value);
+      const anyActive = allVals.some(v => v !== 0) || insteadVals.some(v => v !== 0);
       const scale = heatScale(allVals);
-      const leftPad = 32, topPad = 20, gap = 2;
-      const maxVisible = Math.max(8, Math.floor((boxW - leftPad - 4) / 13));
+      const insteadScale = heatScale(insteadVals);
+
+      const dayLabels = WEEKDAYS.map(w => inLanguage(w, lang));
+      const leftPad = Math.ceil(Math.max(measure(dayLabels[0]!, fontPx, 400), measure(dayLabels[2]!, fontPx, 400), measure(dayLabels[4]!, fontPx, 400))) + 8;
+      const topPad = Math.ceil(fontPx * 1.35) + 4;
+      const gap = 2;
+      const minCell = Math.max(11, Math.ceil(fontPx * 0.85));
+      const maxVisible = Math.max(8, Math.floor((boxW - leftPad - 4) / (minCell + gap)));
       const shownWeeks = totalWeeks > 0 ? Math.min(totalWeeks, maxVisible) : 12;
       const maxOff = Math.max(0, totalWeeks - shownWeeks);
       const back = clamp(offset.value, 0, maxOff);
       const startWeek = Math.max(0, totalWeeks - shownWeeks - back);
-      const cellSize = clamp(Math.floor((boxW - leftPad - 4) / Math.max(1, shownWeeks)) - gap, 10, 16);
+      const cellSize = clamp(Math.floor((boxW - leftPad - 4) / Math.max(1, shownWeeks)) - gap, minCell, 16);
       const step = cellSize + gap;
       const svgW = leftPad + shownWeeks * step + 4;
       const svgH = topPad + 7 * step + 4;
       const byCoord = new Map(cal.cells.map(c => [`${c.week}:${c.day}`, c]));
+      const selectedDate = typeof selected === "string" ? selected : null;
+      const selectedCoord = selectedDate ? cal.cells.find(c => c.date === selectedDate) ?? null : null;
+
+      const describeCell = (cell: typeof cal.cells[number]): string => {
+        if (cell.value === null) {
+          if (cell.instead) return `${fmtVal(cell.instead.value)} ${inLanguage(cell.instead.unit, lang)} (${ui.say("instead")})`;
+          return ui.say("unmeasured");
+        }
+        return `${fmtVal(cell.value)}${unit ? ` ${ui.say(unit)}` : ""}`;
+      };
 
       const active = focus.value;
       const activeCell = active ? byCoord.get(`${active.col}:${active.row}`) ?? null : null;
+      const activeCellId = active && activeCell ? ui.id(`c-${active.col}-${active.row}`) : undefined;
+
+      const startFocus = () => {
+        if (selectedCoord && selectedCoord.week >= startWeek && selectedCoord.week < startWeek + shownWeeks) {
+          return { row: selectedCoord.day, col: selectedCoord.week };
+        }
+        return { row: 0, col: startWeek + shownWeeks - 1 };
+      };
 
       const onKey = (event: KeyboardEvent) => {
-        if (composing(event) || frozen || totalWeeks === 0) return;
-        const cur = focus.peek() ?? { row: 0, col: startWeek + shownWeeks - 1 };
+        if (composing(event) || event.altKey || event.ctrlKey || event.metaKey || frozen || totalWeeks === 0) return;
+        const cur = focus.peek() ?? startFocus();
         let { row, col } = cur;
         if (event.key === "ArrowLeft") col = clamp(col - 1, 0, totalWeeks - 1);
         else if (event.key === "ArrowRight") col = clamp(col + 1, 0, totalWeeks - 1);
@@ -130,8 +187,9 @@ export const Heatmap = component({
         else if (event.key === "End") col = startWeek + shownWeeks - 1;
         else if (event.key === "Enter") {
           event.preventDefault();
+          focus.value = cur;
           const cell = byCoord.get(`${col}:${row}`);
-          if (cell && onPick) onPick({ row, col, key: cell.date, label: [cell.date, cell.date], value: cell.value });
+          if (cell && onPick) onPick({ row, col, key: cell.date, label: [cell.date, cell.date], value: cell.value, ...(cell.instead ? { instead: cell.instead } : {}) });
           return;
         } else return;
         event.preventDefault();
@@ -140,18 +198,29 @@ export const Heatmap = component({
         else if (col >= startWeek + shownWeeks) offset.value = clamp(totalWeeks - col - 1, 0, maxOff);
       };
 
+      const onGridFocus = () => {
+        if (frozen || totalWeeks === 0) return;
+        if (focus.peek() === null) focus.value = startFocus();
+      };
+
       const visibleMonths = cal.monthStarts.filter(m => m.week >= startWeek && m.week < startWeek + shownWeeks);
-      const filteredMonths: typeof visibleMonths = [];
+      const filteredMonths: { week: number; month: number; x: number; text: string }[] = [];
+      let prevMonthRight = -Infinity;
       for (const m of visibleMonths) {
-        const prev = filteredMonths.at(-1);
-        if (!prev || (m.week - prev.week) * step >= 34) filteredMonths.push(m);
+        const text = inLanguage(MONTHS[m.month]!, lang);
+        const w = measure(text, fontPx, 400);
+        const x = round1(leftPad + (m.week - startWeek) * step);
+        if (x >= prevMonthRight + 8 && x + w <= svgW - 2) {
+          filteredMonths.push({ week: m.week, month: m.month, x, text });
+          prevMonthRight = x + w;
+        }
       }
 
       const swatchStops = [0, scale.stops[0], scale.stops[1], scale.stops[2], scale.stops[3]];
-      const nonZero = cal.cells.filter(c => c.value !== null && c.value > 0);
+      const inputDays = cal.cells.filter(c => c.inInput).reverse();
 
       return createElement("section", {
-        ...ui.at(undefined, { mode: "calendar", tone, loading, empty: !loading && !anyPos, frozen }),
+        ...ui.at(undefined, { mode: "calendar", tone, loading, empty: !loading && !badDatesOnly && !anyActive, frozen }),
         ref: root,
         role: "group",
         "aria-labelledby": ui.id("title"),
@@ -159,14 +228,14 @@ export const Heatmap = component({
         createElement("header", ui.at("head"),
           createElement("div", ui.at("titles"),
             createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-            createElement("div", ui.at("scale"),
+            !badDatesOnly && createElement("div", ui.at("scale"),
               createElement("span", ui.at("scale-label"), ui.say("less")),
               ...swatchStops.map((stop, lv) => createElement("span", {
                 key: `s-${lv}`,
                 ...ui.at("swatch", { level: lv, tone }),
-                title: lv === 0 ? "0" : `≤ ${formatValue(stop, lang)}`,
+                title: lv === 0 ? "0" : `≤ ${fmtVal(stop)}`,
               })),
-              createElement("span", ui.at("scale-label"), ui.say("more"), anyPos ? ` (0–${formatValue(scale.stops[3], lang)}${unit ? ` ${ui.say(unit)}` : ""})` : ""))),
+              createElement("span", ui.at("scale-label"), ui.say("more"), anyActive ? ` (0–${fmtVal(scale.stops[3])}${unit ? ` ${ui.say(unit)}` : ""})` : ""))),
           !frozen && !loading && totalWeeks > 0 && createElement("div", ui.at("tools"),
             maxOff > 0 && !tableMode.value && createElement("span", ui.at("nav"),
               createElement("button", {
@@ -189,98 +258,161 @@ export const Heatmap = component({
             }))),
         loading
           ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
-          : tableMode.value && !frozen
-            ? createElement("table", ui.at("table"),
-                createElement("thead", null,
-                  createElement("tr", null,
-                    createElement("th", { scope: "col" }, ui.say("date")),
-                    createElement("th", { scope: "col", "data-num": "" }, unit ? ui.say(unit) : ui.say("value")))),
-                createElement("tbody", null,
-                  ...(nonZero.length ? nonZero.slice(-24).reverse() : cal.cells.slice(-7)).map(cell => createElement("tr", { key: cell.date },
-                    createElement("th", { scope: "row" }, cell.date),
-                    createElement("td", { "data-num": "" }, formatValue(cell.value, lang))))))
-            : [
-                !frozen && createElement("div", { ...ui.at("readout"), "aria-live": "polite" },
-                  activeCell && createElement("span", ui.at("readout-date"), activeCell.date),
-                  activeCell && createElement("strong", ui.at("readout-val"), formatValue(activeCell.value, lang), unit ? ` ${ui.say(unit)}` : "")),
-                createElement("div", {
-                  ...ui.at("grid"),
-                  role: "grid",
-                  tabIndex: frozen ? undefined : 0,
-                  "aria-labelledby": ui.id("title"),
-                  onKeyDown: onKey,
-                  onPointerLeave: frozen ? undefined : () => { focus.value = null; },
-                  onBlur: frozen ? undefined : () => { focus.value = null; },
-                },
-                createElement("svg", { ...ui.at("svg"), width: svgW, height: svgH, viewBox: `0 0 ${svgW} ${svgH}`, "aria-hidden": "true" },
-                  ...filteredMonths.map(m => createElement("text", {
-                    key: `m-${m.week}`,
-                    x: round1(leftPad + (m.week - startWeek) * step),
-                    y: 14,
-                    fill: "var(--orbit-soft)",
-                    "font-size": 13,
-                    class: "orbit-heatmap-tick",
-                  }, inLanguage(MONTHS[m.month]!, lang))),
-                  ...[0, 2, 4].map(d => createElement("text", {
-                    key: `d-${d}`,
-                    x: leftPad - 6,
-                    y: round1(topPad + d * step + cellSize * 0.8),
-                    "text-anchor": "end",
-                    fill: "var(--orbit-soft)",
-                    "font-size": 13,
-                    class: "orbit-heatmap-tick",
-                  }, inLanguage(WEEKDAYS[d]!, lang))),
-                  ...Array.from({ length: shownWeeks }, (_, wi) => {
-                    const week = startWeek + wi;
-                    return Array.from({ length: 7 }, (_, day) => {
-                      const cell = byCoord.get(`${week}:${day}`);
-                      const value = cell ? cell.value : 0;
-                      const lv = value === null ? 0 : scale.level(value);
-                      const isFocus = active?.col === week && active?.row === day;
-                      const x = round1(leftPad + wi * step);
-                      const y = round1(topPad + day * step);
-                      return createElement("rect", {
-                        key: `${week}-${day}`,
-                        x,
-                        y,
-                        width: cellSize,
-                        height: cellSize,
-                        rx: 2,
-                        class: "orbit-heatmap-cell",
-                        "data-level": lv,
-                        "data-tone": tone,
-                        "data-focus": isFocus ? "" : undefined,
-                        onPointerEnter: frozen || !cell ? undefined : () => { focus.value = { row: day, col: week }; },
-                        onPointerDown: frozen || !cell ? undefined : () => { focus.value = { row: day, col: week }; },
-                        onClick: frozen || !cell || !onPick ? undefined : () => { onPick({ row: day, col: week, key: cell.date, label: [cell.date, cell.date], value }); },
-                      });
-                    });
-                  }).flat())),
-                !anyPos && createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty)),
-              ]);
+          : badDatesOnly
+            ? createElement("p", { ...ui.at("error"), role: "alert" }, ui.say("badDates"))
+            : tableMode.value && !frozen
+              ? createElement("div", ui.at("table-wrap"),
+                  createElement("table", ui.at("table"),
+                    createElement("thead", null,
+                      createElement("tr", null,
+                        createElement("th", { scope: "col" }, ui.say("date")),
+                        createElement("th", { scope: "col", "data-num": "" }, unit ? ui.say(unit) : ui.say("value")))),
+                    createElement("tbody", null,
+                      ...inputDays.map(cell => createElement("tr", {
+                        key: cell.date,
+                        "data-selected": selectedDate === cell.date ? "" : undefined,
+                        "aria-current": selectedDate === cell.date ? "true" : undefined,
+                      },
+                        createElement("th", { scope: "row" }, cell.date),
+                        createElement("td", { "data-num": "" }, describeCell(cell)))))))
+              : [
+                  !frozen && createElement("div", { ...ui.at("readout"), "aria-live": "polite" },
+                    activeCell && createElement("span", ui.at("readout-date"), activeCell.date),
+                    activeCell && createElement("strong", ui.at("readout-val"), describeCell(activeCell))),
+                  createElement("div", {
+                    ...ui.at("grid"),
+                    role: "grid",
+                    tabIndex: frozen ? undefined : 0,
+                    "aria-labelledby": ui.id("title"),
+                    "aria-activedescendant": activeCellId,
+                    onKeyDown: onKey,
+                    onFocus: onGridFocus,
+                    onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") focus.value = null; },
+                    onBlur: frozen ? undefined : () => { focus.value = null; },
+                  },
+                  createElement("svg", { ...ui.at("svg"), role: "presentation", width: svgW, height: svgH, viewBox: `0 0 ${svgW} ${svgH}` },
+                    ...filteredMonths.map(m => createElement("text", {
+                      key: `m-${m.week}`,
+                      x: m.x,
+                      y: Math.ceil(fontPx),
+                      fill: "var(--orbit-soft)",
+                      class: "orbit-heatmap-tick",
+                      "aria-hidden": "true",
+                    }, m.text)),
+                    ...[0, 2, 4].map(d => createElement("text", {
+                      key: `d-${d}`,
+                      x: leftPad - 6,
+                      y: round1(topPad + d * step + cellSize / 2),
+                      "text-anchor": "end",
+                      "dominant-baseline": "central",
+                      fill: "var(--orbit-soft)",
+                      class: "orbit-heatmap-tick",
+                      "aria-hidden": "true",
+                    }, dayLabels[d])),
+                    ...Array.from({ length: 7 }, (_, day) => createElement("g", {
+                      key: `row-${day}`,
+                      role: "row",
+                    },
+                      createElement("title", null, dayLabels[day]),
+                      ...Array.from({ length: shownWeeks }, (_, wi) => {
+                        const week = startWeek + wi;
+                        const cell = byCoord.get(`${week}:${day}`);
+                        const value = cell ? cell.value : 0;
+                        const isInstead = value === null && Boolean(cell?.instead);
+                        const isUnmeasured = value === null && !isInstead;
+                        const isNeg = value !== null && value < 0;
+                        const lv = isInstead ? insteadScale.level(cell!.instead!.value) : value === null ? 0 : scale.level(value);
+                        const isFocus = active?.col === week && active?.row === day;
+                        const isSel = Boolean(selectedDate && cell?.date === selectedDate);
+                        const x = round1(leftPad + wi * step);
+                        const y = round1(topPad + day * step);
+                        const label = cell ? `${cell.date}: ${describeCell(cell)}` : "";
+                        return createElement("rect", {
+                          key: `${week}-${day}`,
+                          id: cell ? ui.id(`c-${week}-${day}`) : undefined,
+                          role: "gridcell",
+                          "aria-selected": isSel ? "true" : "false",
+                          x,
+                          y,
+                          width: cellSize,
+                          height: cellSize,
+                          rx: 2,
+                          class: "orbit-heatmap-cell",
+                          "data-level": lv,
+                          "data-tone": tone,
+                          "data-state": isUnmeasured ? "unmeasured" : undefined,
+                          "data-instead": isInstead ? "" : undefined,
+                          "data-negative": isNeg ? "" : undefined,
+                          "data-focus": isFocus ? "" : undefined,
+                          "data-selected": isSel ? "" : undefined,
+                          onPointerEnter: frozen || !cell ? undefined : () => { focus.value = { row: day, col: week }; },
+                          onPointerDown: frozen || !cell ? undefined : () => { focus.value = { row: day, col: week }; },
+                          onClick: frozen || !cell ? undefined : () => {
+                            focus.value = { row: day, col: week };
+                            if (onPick) onPick({ row: day, col: week, key: cell.date, label: [cell.date, cell.date], value, ...(cell.instead ? { instead: cell.instead } : {}) });
+                          },
+                        }, label ? createElement("title", null, label) : null);
+                      }))))),
+                  !anyActive && createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty)),
+                ]);
     }
 
     const nRows = rows.length, nCols = columns.length;
-    const byKey = new Map<string, number | null>(cells.map(c => [`${c.row}:${c.col}`, c.value === null ? null : Number.isFinite(c.value) ? Math.max(0, c.value) : 0]));
-    const allVals = cells.map(c => c.value).filter((v): v is number => v !== null);
-    const anyPos = allVals.some(v => Number.isFinite(v) && v > 0);
+    const missingAxes = !loading && (nRows === 0 || nCols === 0) && (days.length > 0 || cells.length > 0);
+    const byKey = new Map<string, number | null>(cells.map(c => [`${c.row}:${c.col}`, c.value === null ? null : Number.isFinite(c.value) ? c.value : null]));
+    const allVals = cells.map(c => c.value).filter((v): v is number => v !== null && Number.isFinite(v));
+    const anyActive = allVals.some(v => v !== 0);
     const scale = heatScale(allVals);
-    const labelW = clamp(Math.round(boxW * (compact ? 0.22 : 0.18)), 52, 112);
-    const topPad = 24, gap = 2;
-    const cellW = nCols > 0 ? clamp(Math.floor((boxW - labelW - 6) / nCols) - gap, 10, 24) : 16;
-    const cellH = clamp(cellW, 14, 24);
+
+    const rowTexts = rows.map(r => inLanguage(compact ? (r.short ?? r.label) : r.label, lang));
+    const colTexts = columns.map(c => inLanguage(compact ? (c.short ?? c.label) : c.label, lang));
+    const maxRowW = Math.max(0, ...rowTexts.map(t => measure(t, fontPx, 400)));
+    const rowColW = clamp(Math.ceil(maxRowW) + 12, 48, Math.min(168, Math.round(boxW * 0.36)));
+    const shownRowTexts = rowTexts.map(t => truncateText(measure, t, rowColW - 10, fontPx, 400));
+
+    const maxColW = Math.max(0, ...colTexts.map(t => measure(t, fontPx, 400)));
+    const availW = Math.max(100, boxW - rowColW);
+    const gap = 2;
+    const fitCellW = nCols > 0 ? Math.floor((availW - 8) / nCols) - gap : 18;
+    const useVerticalCols = maxColW > 34;
+    const minVertStep = Math.ceil(fontPx * 1.4) + 6;
+    const cellW = useVerticalCols
+      ? clamp(fitCellW, Math.max(16, minVertStep - gap), 32)
+      : clamp(fitCellW, Math.max(14, Math.ceil(maxColW) + 4), 28);
+    const cellH = Math.max(Math.ceil(fontPx * 1.25), clamp(cellW, 18, 26));
     const stepX = cellW + gap, stepY = cellH + gap;
-    const svgW = labelW + Math.max(1, nCols) * stepX + 4;
+    const maxHeaderLen = useVerticalCols ? Math.min(116, Math.max(44, Math.ceil(maxColW) + 2)) : 0;
+    const shownColTexts = useVerticalCols ? colTexts.map(t => truncateText(measure, t, maxHeaderLen, fontPx, 400)) : colTexts;
+    const topPad = useVerticalCols ? maxHeaderLen + 10 : Math.ceil(fontPx * 1.45) + 6;
+    const firstColHalf = nCols > 0 ? (useVerticalCols ? fontPx / 2 : measure(shownColTexts[0]!, fontPx, 400) / 2) : 0;
+    const lastColHalf = nCols > 0 ? (useVerticalCols ? fontPx / 2 : measure(shownColTexts[nCols - 1]!, fontPx, 400) / 2) : 0;
+    const gridLeft = Math.ceil(Math.max(2, firstColHalf - cellW / 2 + 2));
+    const rightNeed = nCols > 0 ? gridLeft + (nCols - 1) * stepX + cellW / 2 + lastColHalf + 4 : 4;
+    const svgW = Math.ceil(Math.max(gridLeft + Math.max(1, nCols) * stepX + 4, rightNeed));
     const svgH = topPad + Math.max(1, nRows) * stepY + 4;
-    const colTicks = xTickIndices(nCols, Math.max(1, nCols) * stepX, compact ? 38 : 44);
+
+    const isSelectedCell = (rIdx: number, cIdx: number): boolean => {
+      if (!selected) return false;
+      if (typeof selected === "string") return `${rows[rIdx]?.id}:${columns[cIdx]?.id}` === selected;
+      return selected.row === rIdx && selected.col === cIdx;
+    };
+
+    const describeVal = (val: number | null): string => (val === null ? ui.say("unmeasured") : `${fmtVal(val)}${unit ? ` ${ui.say(unit)}` : ""}`);
+
     const active = focus.value;
     const activeRow = active && active.row < nRows ? rows[active.row] : null;
     const activeCol = active && active.col < nCols ? columns[active.col] : null;
-    const activeVal = active ? (byKey.get(`${active.row}:${active.col}`) ?? 0) : null;
+    const activeVal = active ? (byKey.has(`${active.row}:${active.col}`) ? byKey.get(`${active.row}:${active.col}`)! : 0) : null;
+    const activeCellId = active && activeRow && activeCol ? ui.id(`m-${active.row}-${active.col}`) : undefined;
+
+    const startMatrixFocus = () => {
+      if (selected && typeof selected !== "string" && selected.row < nRows && selected.col < nCols) return selected;
+      return { row: 0, col: 0 };
+    };
 
     const onMatrixKey = (event: KeyboardEvent) => {
-      if (composing(event) || frozen || nRows === 0 || nCols === 0) return;
-      const cur = focus.peek() ?? { row: 0, col: 0 };
+      if (composing(event) || event.altKey || event.ctrlKey || event.metaKey || frozen || nRows === 0 || nCols === 0) return;
+      const cur = focus.peek() ?? startMatrixFocus();
       let { row, col } = cur;
       if (event.key === "ArrowLeft") col = clamp(col - 1, 0, nCols - 1);
       else if (event.key === "ArrowRight") col = clamp(col + 1, 0, nCols - 1);
@@ -290,18 +422,25 @@ export const Heatmap = component({
       else if (event.key === "End") col = nCols - 1;
       else if (event.key === "Enter") {
         event.preventDefault();
+        focus.value = cur;
         const rItem = rows[row], cItem = columns[col];
-        if (rItem && cItem && onPick) onPick({ row, col, key: `${rItem.id}:${cItem.id}`, label: [`${rItem.label[0]} · ${cItem.label[0]}`, `${rItem.label[1]} · ${cItem.label[1]}`], value: byKey.get(`${row}:${col}`) ?? 0 });
+        const v = byKey.has(`${row}:${col}`) ? byKey.get(`${row}:${col}`)! : 0;
+        if (rItem && cItem && onPick) onPick({ row, col, key: `${rItem.id}:${cItem.id}`, label: [`${rItem.label[0]} · ${cItem.label[0]}`, `${rItem.label[1]} · ${cItem.label[1]}`], value: v });
         return;
       } else return;
       event.preventDefault();
       focus.value = { row, col };
     };
 
+    const onMatrixFocus = () => {
+      if (frozen || nRows === 0 || nCols === 0) return;
+      if (focus.peek() === null) focus.value = startMatrixFocus();
+    };
+
     const swatchStops = [0, scale.stops[0], scale.stops[1], scale.stops[2], scale.stops[3]];
 
     return createElement("section", {
-      ...ui.at(undefined, { mode: "matrix", tone, loading, empty: !loading && !anyPos, frozen }),
+      ...ui.at(undefined, { mode: "matrix", tone, loading, empty: !loading && !missingAxes && !anyActive, frozen }),
       ref: root,
       role: "group",
       "aria-labelledby": ui.id("title"),
@@ -309,14 +448,14 @@ export const Heatmap = component({
       createElement("header", ui.at("head"),
         createElement("div", ui.at("titles"),
           createElement("h3", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-          createElement("div", ui.at("scale"),
+          !missingAxes && createElement("div", ui.at("scale"),
             createElement("span", ui.at("scale-label"), ui.say("less")),
             ...swatchStops.map((stop, lv) => createElement("span", {
               key: `s-${lv}`,
               ...ui.at("swatch", { level: lv, tone }),
-              title: lv === 0 ? "0" : `≤ ${formatValue(stop, lang)}`,
+              title: lv === 0 ? "0" : `≤ ${fmtVal(stop)}`,
             })),
-            createElement("span", ui.at("scale-label"), ui.say("more"), anyPos ? ` (0–${formatValue(scale.stops[3], lang)}${unit ? ` ${ui.say(unit)}` : ""})` : ""))),
+            createElement("span", ui.at("scale-label"), ui.say("more"), anyActive ? ` (0–${fmtVal(scale.stops[3])}${unit ? ` ${ui.say(unit)}` : ""})` : ""))),
         !frozen && !loading && nRows > 0 && nCols > 0 && createElement("div", ui.at("tools"),
           createElement(UnfoldingAction, {
             icon: "table-2",
@@ -326,74 +465,111 @@ export const Heatmap = component({
           }))),
       loading
         ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
-        : tableMode.value && !frozen
-          ? createElement("table", ui.at("table"),
-              createElement("thead", null,
-                createElement("tr", null,
-                  createElement("th", { scope: "col" }, "—"),
-                  ...columns.slice(0, compact ? 6 : 12).map(col => createElement("th", { key: col.id, scope: "col", "data-num": "" }, inLanguage(col.short ?? col.label, lang))))),
-              createElement("tbody", null,
-                ...rows.map((row, rIdx) => createElement("tr", { key: row.id },
-                  createElement("th", { scope: "row" }, inLanguage(row.short ?? row.label, lang)),
-                  ...columns.slice(0, compact ? 6 : 12).map((col, cIdx) => createElement("td", { key: col.id, "data-num": "" }, formatValue(byKey.get(`${rIdx}:${cIdx}`) ?? 0, lang)))))))
-          : [
-              !frozen && createElement("div", { ...ui.at("readout"), "aria-live": "polite" },
-                activeRow && activeCol && createElement("span", ui.at("readout-date"), `${inLanguage(activeRow.label, lang)} · ${inLanguage(activeCol.label, lang)}`),
-                activeRow && activeCol && createElement("strong", ui.at("readout-val"), formatValue(activeVal, lang), unit ? ` ${ui.say(unit)}` : "")),
-              createElement("div", {
-                ...ui.at("grid"),
-                role: "grid",
-                tabIndex: frozen ? undefined : 0,
-                "aria-labelledby": ui.id("title"),
-                onKeyDown: onMatrixKey,
-                onPointerLeave: frozen ? undefined : () => { focus.value = null; },
-                onBlur: frozen ? undefined : () => { focus.value = null; },
-              },
-              createElement("svg", { ...ui.at("svg"), width: svgW, height: svgH, viewBox: `0 0 ${svgW} ${svgH}`, "aria-hidden": "true" },
-                ...colTicks.map(ci => {
-                  const col = columns[ci]!;
-                  return createElement("text", {
-                    key: `c-${col.id}`,
-                    x: round1(labelW + ci * stepX + cellW / 2),
-                    y: 15,
-                    "text-anchor": "middle",
-                    fill: "var(--orbit-soft)",
-                    "font-size": 13,
-                    class: "orbit-heatmap-tick",
-                  }, inLanguage(compact ? (col.short ?? col.label) : col.label, lang));
-                }),
-                ...rows.map((row, rIdx) => [
-                  createElement("text", {
-                    key: `r-${row.id}`,
-                    x: labelW - 8,
-                    y: round1(topPad + rIdx * stepY + cellH * 0.74),
-                    "text-anchor": "end",
-                    fill: "var(--orbit-soft)",
-                    "font-size": 13,
-                    class: "orbit-heatmap-tick",
-                  }, inLanguage(compact ? (row.short ?? row.label) : row.label, lang)),
-                  ...columns.map((col, cIdx) => {
-                    const value = byKey.has(`${rIdx}:${cIdx}`) ? byKey.get(`${rIdx}:${cIdx}`)! : 0;
-                    const lv = value === null ? 0 : scale.level(value);
-                    const isFocus = active?.row === rIdx && active?.col === cIdx;
-                    return createElement("rect", {
-                      key: `${rIdx}-${cIdx}`,
-                      x: round1(labelW + cIdx * stepX),
-                      y: round1(topPad + rIdx * stepY),
-                      width: cellW,
-                      height: cellH,
-                      rx: 2,
-                      class: "orbit-heatmap-cell",
-                      "data-level": lv,
-                      "data-tone": tone,
-                      "data-focus": isFocus ? "" : undefined,
-                      onPointerEnter: frozen ? undefined : () => { focus.value = { row: rIdx, col: cIdx }; },
-                      onPointerDown: frozen ? undefined : () => { focus.value = { row: rIdx, col: cIdx }; },
-                      onClick: frozen || !onPick ? undefined : () => { onPick({ row: rIdx, col: cIdx, key: `${row.id}:${col.id}`, label: [`${row.label[0]} · ${col.label[0]}`, `${row.label[1]} · ${col.label[1]}`], value }); },
-                    });
-                  }),
-                ]).flat())),
-              !anyPos && createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty)),
-            ]);
+        : missingAxes
+          ? createElement("p", { ...ui.at("error"), role: "alert" }, ui.say("missingAxes"))
+          : tableMode.value && !frozen
+            ? createElement("div", ui.at("table-wrap"),
+                createElement("table", ui.at("table"),
+                  createElement("thead", null,
+                    createElement("tr", null,
+                      createElement("th", { scope: "col" }, "—"),
+                      ...columns.map(col => createElement("th", { key: col.id, scope: "col", "data-num": "" }, inLanguage(col.short ?? col.label, lang))))),
+                  createElement("tbody", null,
+                    ...rows.map((row, rIdx) => createElement("tr", { key: row.id },
+                      createElement("th", { scope: "row" }, inLanguage(row.label, lang)),
+                      ...columns.map((col, cIdx) => {
+                        const v = byKey.has(`${rIdx}:${cIdx}`) ? byKey.get(`${rIdx}:${cIdx}`)! : 0;
+                        return createElement("td", {
+                          key: col.id,
+                          "data-num": "",
+                          "data-selected": isSelectedCell(rIdx, cIdx) ? "" : undefined,
+                        }, v === null ? ui.say("unmeasured") : fmtVal(v));
+                      }))))))
+            : [
+                !frozen && createElement("div", { ...ui.at("readout"), "aria-live": "polite" },
+                  activeRow && activeCol && createElement("span", ui.at("readout-date"), `${inLanguage(activeRow.label, lang)} · ${inLanguage(activeCol.label, lang)}`),
+                  activeRow && activeCol && createElement("strong", ui.at("readout-val"), describeVal(activeVal))),
+                nRows > 0 && nCols > 0 && createElement("div", {
+                  ...ui.at("grid"),
+                  role: "grid",
+                  tabIndex: frozen ? undefined : 0,
+                  "aria-labelledby": ui.id("title"),
+                  "aria-activedescendant": activeCellId,
+                  onKeyDown: onMatrixKey,
+                  onFocus: onMatrixFocus,
+                  onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") focus.value = null; },
+                  onBlur: frozen ? undefined : () => { focus.value = null; },
+                },
+                createElement("div", ui.at("matrix-wrap"),
+                  createElement("div", {
+                    ...ui.at("rows"),
+                    "aria-hidden": "true",
+                    style: { inlineSize: px(rowColW), paddingBlockStart: px(topPad) },
+                  },
+                    ...rows.map((row, rIdx) => createElement("span", {
+                      key: row.id,
+                      ...ui.at("row-label"),
+                      title: inLanguage(row.label, lang),
+                      style: { blockSize: px(cellH), marginBlockEnd: px(gap) },
+                    }, shownRowTexts[rIdx]))),
+                  createElement("div", ui.at("scroll"),
+                    createElement("svg", { ...ui.at("svg"), role: "presentation", width: svgW, height: svgH, viewBox: `0 0 ${svgW} ${svgH}` },
+                      ...columns.map((col, cIdx) => {
+                        const cx = round1(gridLeft + cIdx * stepX + cellW / 2);
+                        const ty = useVerticalCols ? topPad - 6 : Math.ceil(fontPx * 1.1);
+                        return createElement("text", {
+                          key: `c-${col.id}`,
+                          x: cx,
+                          y: ty,
+                          "text-anchor": useVerticalCols ? "start" : "middle",
+                          "dominant-baseline": useVerticalCols ? "central" : undefined,
+                          transform: useVerticalCols ? `rotate(-90 ${cx} ${ty})` : undefined,
+                          fill: "var(--orbit-soft)",
+                          class: "orbit-heatmap-tick",
+                          "aria-hidden": "true",
+                        },
+                          createElement("title", null, inLanguage(col.label, lang)),
+                          shownColTexts[cIdx]);
+                      }),
+                      ...rows.map((row, rIdx) => createElement("g", {
+                        key: `r-${row.id}`,
+                        role: "row",
+                      },
+                        createElement("title", null, inLanguage(row.label, lang)),
+                        ...columns.map((col, cIdx) => {
+                          const value = byKey.has(`${rIdx}:${cIdx}`) ? byKey.get(`${rIdx}:${cIdx}`)! : 0;
+                          const isUnmeasured = value === null;
+                          const isNeg = value !== null && value < 0;
+                          const lv = value === null ? 0 : scale.level(value);
+                          const isFocus = active?.row === rIdx && active?.col === cIdx;
+                          const isSel = isSelectedCell(rIdx, cIdx);
+                          const cellLabel = `${inLanguage(row.label, lang)} · ${inLanguage(col.label, lang)}: ${describeVal(value)}`;
+                          return createElement("rect", {
+                            key: `${rIdx}-${cIdx}`,
+                            id: ui.id(`m-${rIdx}-${cIdx}`),
+                            role: "gridcell",
+                            "aria-selected": isSel ? "true" : "false",
+                            x: round1(gridLeft + cIdx * stepX),
+                            y: round1(topPad + rIdx * stepY),
+                            width: cellW,
+                            height: cellH,
+                            rx: 2,
+                            class: "orbit-heatmap-cell",
+                            "data-level": lv,
+                            "data-tone": tone,
+                            "data-state": isUnmeasured ? "unmeasured" : undefined,
+                            "data-negative": isNeg ? "" : undefined,
+                            "data-focus": isFocus ? "" : undefined,
+                            "data-selected": isSel ? "" : undefined,
+                            onPointerEnter: frozen ? undefined : () => { focus.value = { row: rIdx, col: cIdx }; },
+                            onPointerDown: frozen ? undefined : () => { focus.value = { row: rIdx, col: cIdx }; },
+                            onClick: frozen ? undefined : () => {
+                              focus.value = { row: rIdx, col: cIdx };
+                              if (onPick) onPick({ row: rIdx, col: cIdx, key: `${row.id}:${col.id}`, label: [`${row.label[0]} · ${col.label[0]}`, `${row.label[1]} · ${col.label[1]}`], value });
+                            },
+                          }, createElement("title", null, cellLabel));
+                        }))))))),
+                !anyActive && createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty)),
+              ]);
   };
 });
