@@ -12,6 +12,11 @@ import { scan, type Entry } from "./scan.ts";
 type Query = Of<typeof listPlaces.input>;
 interface Page { readonly changed: number; readonly roster: Names; readonly entries: readonly Entry[] }
 
+export function linkedTask(eye: Pick<EyeOf, "get">, source: string, person: string) {
+  const task = eye.get(mentionLinks, mentionLinkKey(source, person))?.task;
+  return task && eye.get(tasks, task) ? task : null;
+}
+
 export class Places {
   readonly #files: Files;
   readonly #notes: Screens["notes"] | undefined;
@@ -103,8 +108,7 @@ export class Places {
       for (const row of page.entries) {
         const direct = row.names.some(({ target }) => !who || sameAddress(who, target as Address));
         if (!direct && !row.inherited.some(one => !who || sameAddress(who, one))) continue;
-        const link = eye.get(mentionLinks, mentionLinkKey(row.id, person));
-        const task = link?.task && eye.get(tasks, link.task) ? link.task : null;
+        const task = linkedTask(eye, row.id, person);
         if (unconverted && task) continue;
         places.push({ id: row.id, file: key, path, at: row.at, words: row.words, direct, names: row.names, by: null, since: null, task });
         if (places.length === limit) break;

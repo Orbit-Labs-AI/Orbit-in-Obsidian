@@ -82,7 +82,7 @@
 {"old":"team/orbit-notify/command/send-test-banner","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
 {"old":"team/orbit-notify/command/retry-banners","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
 {"old":"personal/orbit-notify/command/send-test-banner","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
-{"old":"team/orbit-notify/command/resend-mentions","fate":"place","says":{"zh":"在笔记的菜单里：再通知一次被提到的人。","en":"In the menu of the note: Tell the people named here again."}}
+{"id":"mention.resend","name":{"zh":"重新发送本页提及","en":"Send mentions again"},"when":"a note is open; team","replaces":["team/orbit-notify/command/resend-mentions"]}
 {"old":"team/orbit-projects/command/connect","fate":"place","says":{"zh":"设置，GitHub。","en":"Settings, GitHub."}}
 {"old":"team/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}
 {"old":"personal/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}
