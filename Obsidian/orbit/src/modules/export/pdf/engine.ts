@@ -552,7 +552,7 @@ export class PrintDocument {
 
     if (this.pageS) {
       this.pageS.textContent = buildPageRuleCss(
-        settings,
+        { ...settings, pageBackground: settings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
         geom,
         this.title,
         this.host,

@@ -65,7 +65,7 @@ export class ExportModule {
   }
 
   inspect(files: readonly ExportNoteRef[], title: string): Promise<WordInspectionResult> {
-    return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { renderDiagrams: false });
+    return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { isLook: true });
   }
 
   async run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
