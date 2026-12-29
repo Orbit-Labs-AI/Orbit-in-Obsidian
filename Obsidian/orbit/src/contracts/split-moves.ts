@@ -2,6 +2,7 @@ import {
   collection, flag, key, list, maybe, one, operation, orNull, service, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Of } from "../kernel/index.ts";
+import { changedLinks, lostLink, noteLinks } from "./links.ts";
 
 export const vaultPath = text(1_000, { zh: "仓库内的相对路径，空白表示仓库根目录", en: "Path inside the vault; empty means its top" });
 export const fileSection = one({ human: { zh: "人工分区", en: "Human section" }, agent: { zh: "Agent 分区", en: "Agent section" } }, { zh: "目标分区", en: "Target file section" });
@@ -19,22 +20,6 @@ export const moveStep = shape({
   proof: text(80, { zh: "移动前这里是什么，用来在中断后认出它", en: "What lay there before, so that it is recognized after an interruption" }),
 });
 export type MoveStep = Of<typeof moveStep>;
-
-export const keptLink = shape({
-  n: whole(-100_000, 100_000, { zh: "笔记中的第几个链接：Markdown 链接从 0 数起，双链从 -1 往下数", en: "Which link of the note: Markdown links count from 0 up, wiki links from -1 down" }),
-  raw: text(2_000, { zh: "链接目标的原文", en: "The target as it is written" }),
-  leads: vaultPath,
-});
-export type KeptLink = Of<typeof keptLink>;
-export const noteLinks = shape({ note: vaultPath, links: list(keptLink, MOST) });
-export type NoteLinks = Of<typeof noteLinks>;
-export const changedLinks = shape({
-  note: vaultPath,
-  links: list(shape({ n: whole(-100_000, 100_000), before: text(2_000), after: text(2_000) }), MOST),
-});
-export type ChangedLinks = Of<typeof changedLinks>;
-const lostLink = shape({ note: vaultPath, raw: text(2_000), leads: vaultPath });
-export type LostLink = Of<typeof lostLink>;
 
 export const moves = collection({
   id: "split.moves", feature: "split.section-history", place: "device", most: 2_000,
@@ -71,35 +56,14 @@ export const movedLinks = collection({
 
 export interface MoveHost {
   save(paths: readonly string[]): Promise<void>;
-  rename(from: string, to: string): Promise<boolean>;
   make(folder: string): Promise<boolean>;
   clear(emptyFolder: string): Promise<boolean>;
   copy(from: string, to: string): Promise<boolean>;
-}
-export interface LinkChange { readonly n: number; readonly before: string; readonly after: string }
-export interface LinkHost {
-  readonly updatesByItself: boolean;
-  linkers(paths: readonly string[]): readonly string[];
-  linksIn(note: string): Promise<readonly KeptLink[]>;
-  leads(note: string, target: string): string | null;
-  rewrite(note: string, changes: readonly LinkChange[]): Promise<readonly LinkChange[]>;
 }
 export const moveHost = service<MoveHost>("split.move-host", {
   zh: "这台设备上现在无法移动文件。",
   en: "Files can't be moved on this device now.",
 });
-
-export const linkHost = service<LinkHost>("split.link-host", {
-  zh: "这台设备上现在无法检查链接。",
-  en: "Links can't be checked on this device now.",
-});
-
-export interface LinkKeeper {
-  remember(notes: readonly string[]): Promise<readonly NoteLinks[]>;
-  settle(kept: readonly NoteLinks[], isNow: (path: string) => string, whose: "moved" | "all"): Promise<SettledLinks>;
-  restore(changed: readonly ChangedLinks[], isNow: (path: string) => string): Promise<SettledLinks>;
-}
-export interface SettledLinks { readonly changed: readonly ChangedLinks[]; readonly lost: readonly LostLink[] }
 
 const paths = list(vaultPath, MOST, { zh: "要处理的文件和文件夹", en: "The files and folders" });
 const into = text(1_000, { zh: "放进哪个文件夹，空白表示仓库根目录", en: "Into which folder; empty means the top of the vault" });
