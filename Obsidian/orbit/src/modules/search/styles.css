@@ -24,7 +24,8 @@
     display: flex;
     flex: 1;
     inline-size: auto;
-    min-inline-size: 0;
+    /* Words that are searched for have room before the word of any tool. */
+    min-inline-size: 160px;
   }
 
   .orbit-search .orbit-page-top {
