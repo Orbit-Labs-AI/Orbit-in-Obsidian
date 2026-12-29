@@ -7,6 +7,7 @@ import { vaultHistory, workers, type VaultHistory } from "../../../src/contracts
 import { contract, files, filesChanged, give, implement, offer, updateSettings, type Context, type Files, type Setup } from "../../../src/kernel/index.ts";
 import { program } from "../../../src/workers/metrics/protocol.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { Device } from "../task/fixture.ts";
 
@@ -140,4 +141,22 @@ test("later Git backfill cannot publish a day of opted-out writing even after sh
   const { out } = await world.finish(orbit.me.call(listMetrics, { who: "me", days: 1, metrics: ["metrics.words"] }));
   assert.equal(out.figures[0]?.value, 2);
   await close();
+});
+
+test("the same 300 typed words cross Git, Sync and a plain folder once, even on a second delivery", { tags: ["metrics.words"] }, async () => {
+  for (const transport of ["git", "sync", "cloud"] as const) {
+    const { world, device, orbit, write, close } = await desk(), hub = new Hub(world);
+    const peer = new Device(world, [module], "ann", { privacy: { tell() {} } });
+    await peer.open();
+    await write({ "Paper.md": "hello ".repeat(300) });
+    await world.finish(orbit.leaving());
+    for (const side of [device, peer, device, peer]) {
+      await world.finish(hub.meet(side, transport));
+      await world.run(world.now + 500);
+    }
+    const { out } = await world.finish(peer.orbit.me.call(listMetrics, { days: 1, who: "me", metrics: ["metrics.words", "metrics.notes"] }));
+    assert.deepEqual(out.figures.map(item => item.value), [300, 1], transport);
+    await peer.close();
+    await close();
+  }
 });
