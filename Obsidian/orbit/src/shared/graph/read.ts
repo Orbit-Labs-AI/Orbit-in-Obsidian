@@ -1,10 +1,10 @@
 import { at, Relations, type GraphTask } from "./relations.ts";
-import { Network, type Issue, type TaskRead } from "./network.ts";
-import { planFor, type GraphOptions, type Plan } from "./plan.ts";
+import { Network, type Issue, type Steps, type TaskRead } from "./network.ts";
+import { chainFor, planFor, type Chain, type GraphOptions, type Plan } from "./plan.ts";
 
 export type { Cycle, Edge, GraphTask, Refusal, RelationKind, RelationStep, Relations } from "./relations.ts";
-export type { Issue, TaskRead, Wait, WaitingUntil } from "./network.ts";
-export type { GraphOptions, Plan, PlanMissing, Timing, WorkingDay } from "./plan.ts";
+export type { Issue, Steps, TaskRead, Wait, WaitingUntil } from "./network.ts";
+export type { Chain, GraphOptions, Plan, PlanMissing, Timing, WorkingDay } from "./plan.ts";
 
 export type Reason =
   | { readonly code: "late" | "dueSoon" | "deciding" | "ready" }
@@ -18,6 +18,10 @@ export type GraphRead = {
   readonly ready: readonly string[];
   readonly waiting: readonly string[];
   readonly task: (id: string) => TaskRead | undefined;
+  /** In which steps it is worked on; undefined for what has ended and for what lies on a loop. */
+  readonly steps: (id: string) => Steps | undefined;
+  /** The way that is drawn thick and read step by step; without a goal, the longest of all. */
+  readonly chain: (goal?: string) => Chain;
   readonly plan: (goal?: string) => Plan;
   readonly next: (assignee?: string) => readonly NextTask[];
 };
@@ -61,6 +65,8 @@ export function readGraph(tasks: readonly GraphTask[], options: GraphOptions): G
     ready: network.ready,
     waiting: network.waiting,
     task: (id: string) => network.task(id),
+    steps: (id: string) => network.steps(id),
+    chain: (goal?: string) => chainFor(network, goal),
     plan: (goal?: string) => goal === undefined ? plan : planFor(network, settings, goal),
     next: (assignee?: string) => assignee === undefined ? next
       : Object.freeze(next.filter(({ id }) => at(relations.tasks, relations.index.get(id)!).assignees?.includes(assignee))),

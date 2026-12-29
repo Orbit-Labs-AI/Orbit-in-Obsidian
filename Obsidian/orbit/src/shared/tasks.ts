@@ -1,19 +1,21 @@
 import type { Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
 import type { ProjectKey as Project } from "../contracts/project.ts";
 import { rankKey } from "./rank.ts";
-import { readGraph, type GraphRead, type GraphTask } from "./graph/read.ts";
+import { readGraph, type GraphRead, type GraphTask, type WorkingDay } from "./graph/read.ts";
 
 type Tie = Prerequisite;
 type Day = NonNullable<Task["start"]>;
 type Other = { readonly title: string; readonly state: "open" | "finished" | "canceled" };
 type Row = Place & Pick<Task, "title" | "status" | "rank" | "start" | "due" | "prerequisites" | "related">
-  & Partial<Pick<Task, "$" | "archived">>;
+  & Partial<Pick<Task, "$" | "archived" | "estimate">>;
 const state = {
   todo: "open", backlog: "open", "in-progress": "running", "in-review": "running", done: "done", canceled: "dropped",
 } as const satisfies Record<Task["status"], GraphTask["state"]>;
 
 interface Options<P extends Place = Place> {
   readonly today: string;
+  /** Without it the longest open chain counts in steps, never in days. */
+  readonly workingDay?: WorkingDay;
   readonly deleted?: (key: Key) => P | undefined;
   readonly other?: (key: string) => Other | undefined;
 }
@@ -55,6 +57,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
   readonly related = new Map<Tie, Set<Tie>>();
   readonly circles = new Map<Key, Key[]>();
   readonly missing = new Map<Key, Key>();
+  readonly today: string;
   readonly #parent = new Map<Key, Key>();
   readonly #project = new Map<Key, Project>();
   readonly #gone = new Map<Key, P | undefined>();
@@ -67,6 +70,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
 
   constructor(rows: Iterable<T>, options: Options<P>) {
     this.#options = options;
+    this.today = options.today;
     for (const row of rows) {
       const prior = this.rows.get(row.key);
       if (prior) {
@@ -152,6 +156,8 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
     return path.reverse();
   }
 
+  /** Of a task, or of what a task waits for in another module. */
+  title(key: string): string | undefined { return (this.rows.get(key as Key) ?? this.#options.other?.(key))?.title; }
   project(key: Key) { return this.#project.get(key) ?? null; }
   openBelow(key: Key) { return this.#openBelow.has(key); }
 
@@ -179,17 +185,18 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
       }
     }
     for (const row of this.rows.values()) {
-      const { key, status, start, due, rank, prerequisites } = row;
+      const { key, status, start, due, rank, prerequisites, related, estimate } = row;
       const parent = this.#parent.get(key) ?? this.missing.get(key);
       nodes.push({
-        id: key, rank: rankKey(rank, key), prerequisites,
+        id: key, rank: rankKey(rank, key), prerequisites, related,
         state: row.archived ? "dropped" : state[status],
         planned: status === "todo",
         conflicted: this.#conflicts.has(key) || this.circles.has(key) || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable"),
-        ...(start && { start }), ...(due && { due }), ...(parent && { parent }),
+        ...(start && { start }), ...(due && { due }), ...(parent && { parent }), ...(estimate && { estimate }),
       });
     }
-    return this.#read = readGraph(nodes, { today: this.#options.today, deleted });
+    const { today, workingDay } = this.#options;
+    return this.#read = readGraph(nodes, { today, deleted, ...workingDay && { calendar: workingDay } });
   }
 
   get ready(): ReadonlySet<string> { return this.#ready ??= new Set(this.graph.ready); }
