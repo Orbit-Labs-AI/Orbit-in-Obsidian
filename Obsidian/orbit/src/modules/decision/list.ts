@@ -111,7 +111,7 @@ export const listView = (context: Context): Draw => (screen, stay) => {
       const error = result.error.value ? why(result.error.value) : failure.value;
       const draftBanner = pendingDraft && h(AlertBar, {
         key: `draft:${pendingDraft.draft}`,
-        text: fill(["“{title}”写到一半，还没有保存。", "“{title}” has unsaved words."], { title: pendingDraft.question ? asWritten(pendingDraft.question) : ["未命名决策", "Untitled decision"] }),
+        text: fill(["“{title}”有尚未保存的内容。", "“{title}” has unsaved changes."], { title: pendingDraft.question ? asWritten(pendingDraft.question) : ["未命名决策", "Untitled decision"] }),
         exits: [
           { label: ["接着写", "Continue"], onPress: ({ event }: From) => { void resumeDraft(pendingDraft, event); } },
           { label: ["丢弃", "Discard"], onPress: ({ event }: From) => { void discardDraft(pendingDraft, event); } },

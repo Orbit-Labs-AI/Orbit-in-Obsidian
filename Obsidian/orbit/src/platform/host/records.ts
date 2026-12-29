@@ -1,3 +1,4 @@
+import { orbitFolder } from "../../shared/orbit-root.ts";
 import type { Host } from "../../kernel/index.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
@@ -27,8 +28,8 @@ export function forRecords(carrier: RecordCarrier, sync?: ObsidianSyncRuntime): 
   return {
     get kind() { return sync?.active ? "obsidian-sync" : carrier.kind ?? "folder"; },
     get most() { return carrier.most; },
-    carries: (path, bytes) => current().carries("Orbit/" + path, bytes),
-    arrived: ({ path, ...piece }) => current().arrived({ ...piece, path: "Orbit/" + path }),
+    carries: (path, bytes) => current().carries(orbitFolder + path, bytes),
+    arrived: ({ path, ...piece }) => current().arrived({ ...piece, path: orbitFolder + path }),
     nudge: () => carrier.nudge(),
   };
 }

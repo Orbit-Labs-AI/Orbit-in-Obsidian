@@ -35,7 +35,7 @@ test("a new receipt or an appended receipt is not another edit, but a real edit 
   const repo = await openLocalGit(root);
   t.after(() => repo.dispose());
   const source = { repo, folder: new Folder(root, repo.objectFormat, repo.folder, repo.common), guard: simpleGuard };
-  const log = "Orbit/log/device/";
+  const log = "Orbit-Ob/log/device/";
   const segment = (n: number, receipt = false) => JSON.stringify({
     v: 1, act: "abcdefghijkl." + n, n, at: new Date(info.at).toISOString(), by: { person: "writer" }, device: "device",
     via: "ui", op: receipt ? "git.record-receipt" : "tasks.add",

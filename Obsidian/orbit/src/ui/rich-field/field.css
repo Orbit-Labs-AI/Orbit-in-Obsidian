@@ -256,6 +256,12 @@
     flex-direction: column;
     min-width: 0;
   }
+  .orbit-composer > .orbit-field {
+    border: 0;
+    border-block-end: 1px solid var(--orbit-line-below);
+    border-radius: 0;
+    background: none;
+  }
   .orbit-composer:has(> .orbit-field[data-shape="long"]) {
     flex: 1 1 auto;
     min-height: 0;
@@ -293,7 +299,7 @@
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled,
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled:is(:hover, :active) {
     opacity: 1 !important;
-    background: var(--orbit-near, var(--background-modifier-hover)) !important;
+    background: transparent !important;
     color: var(--orbit-soft, var(--text-muted)) !important;
     box-shadow: none !important;
     cursor: default !important;
