@@ -86,7 +86,11 @@ class Live {
   }
 }
 
+const asideLines = (reason: string) => /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
+
 export class Store {
+  declare onAside: ((count: number) => void) | undefined;
+  #aside = 0;
   readonly #host: Host;
   readonly #work: Work;
   readonly #news: News;
@@ -237,6 +241,8 @@ export class Store {
       if (this.#late || this.#retry.size) await this.#rebuild();
       this.#began = this.ready = true;
       this.#tell();
+      const count = this.onAside && [...this.log.unread].reduce((total, [, reason]) => total + asideLines(reason).length, 0);
+      if (count !== undefined && this.#aside !== count) this.onAside?.(this.#aside = count);
       if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
     });
   }
@@ -564,8 +570,7 @@ export class Store {
     const { unread, missing, unwritten } = await this.check();
     const aside: Health["aside"] = unread.flatMap(([path, reason]) => {
       const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
-      const lines = /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
-      return lines.map(line => ({ path, ...(line && { line }), why, says: { en: reason, zh: "记录无法读取，已单独保留。" } }));
+      return asideLines(reason).map(line => ({ path, ...(line && { line }), why, says: { en: reason, zh: "记录无法读取，已单独保留。" } }));
     });
     const absent = [...new Set(missing)].map(act => {
       const waiting = this.#order.waiting.get(act);

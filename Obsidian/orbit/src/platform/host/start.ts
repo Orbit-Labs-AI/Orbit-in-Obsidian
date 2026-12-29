@@ -1,5 +1,6 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
-import { Orbit, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { recordHealth } from "../../contracts/system.ts";
+import { offer as provide, Orbit, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
@@ -148,7 +149,21 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    orbit = await Orbit.open(kernel(host), modules, { ...setup, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
+    let aside = 0, changedAside: ((count: number) => void) | undefined;
+    const health = provide(recordHealth, { watch(show) {
+      changedAside = show;
+      show(aside);
+      return () => { changedAside = undefined; };
+    } });
+    orbit = await Orbit.open(kernel(host), modules, {
+      ...setup, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form },
+      services: [...setup.services ?? [], health],
+      onAside(count) {
+        aside = count;
+        changedAside?.(count);
+        setup.onAside?.(count);
+      },
+    });
     await orbit.settled;
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {

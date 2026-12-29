@@ -29,9 +29,9 @@ export default implement(systemModule, context => {
         stay.signal.addEventListener("abort", stop, { once: true });
       },
       "system.state": (_, show) => log.watch(() => show(log.aside ? [{
-        kind: "item", id: "system.unread", icon: "activity", name: { zh: "有些记录暂时读不了", en: "Some records could not be read" }, opens: { opens: problems },
+        kind: "item", id: "system.unread", icon: "activity", name: { zh: "有些记录暂时读不了", en: "Some records could not be read" }, acts: [{ opens: problems, name: { zh: "查看原因", en: "Review problem" } }],
       }] : [])),
-      "system.log": (_, show) => show([{ kind: "item", id: "system.show-log", icon: logDialog.icon, name: logDialog.name, opens: { opens: logDialog } }]),
+      "system.log": (_, show) => show([{ kind: "item", id: "system.show-log", icon: logDialog.icon, name: logDialog.name, acts: [{ opens: logDialog, name: { zh: "打开日志", en: "Open log" } }] }]),
       "system.problems": async (screen, stay) => { (await import("./screen.ts")).showProblems(screen, stay, log); },
       "system.device-report": async (screen, stay) => { (await import("./screen.ts")).showLog(screen, stay, log); },
     },

@@ -107,6 +107,8 @@ test("system.health-indicator one sign and the same settings entry disappear on 
   await world.run();
   match(words, /Orbit/);
   equal(lines.length, 1);
+  const review = lines[0]?.kind === "item" && lines[0].acts?.[0];
+  equal(review && "opens" in review && review.opens.id, "system.problems");
   doesNotMatch(JSON.stringify(lines), /team|member|团队|成员/i);
   count()!(0);
   await world.run();
