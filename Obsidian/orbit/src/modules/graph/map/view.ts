@@ -8,6 +8,7 @@ import {
   component, dependencyGraph, derived, h, mount, s, state, StateMark, stepRows,
   type Beside, type Child, type Keep, type State,
 } from "../../../ui/index.ts";
+import { makeTies } from "../link.ts";
 import { seatOf, type Seat } from "../seat.ts";
 import { untied } from "../ties.ts";
 import { arrangeMap, faultsOf, goalsOf } from "./arrange.ts";
@@ -38,6 +39,7 @@ const GraphView = component({
   states: { rest: ["依赖图", "Dependency graph"] },
 }, ui => {
   const { seat, stay, keep } = ui.props.peek();
+  const ties = makeTies(seat, stay);
   const initialPlace = seat.rows.peek().place;
   const initialKept = readKept(keep, initialPlace);
 
@@ -211,6 +213,7 @@ const GraphView = component({
       onInto: onGoal,
       onCut,
       mayCut,
+      ties,
     });
   };
 
@@ -225,6 +228,7 @@ const GraphView = component({
       steps,
       other,
       chosen,
+      ties,
     });
   };
 
@@ -248,6 +252,7 @@ const GraphView = component({
       other,
       explains,
       narrow,
+      ties,
       empty: emptyGraph({ loose: looseTotal, faults: allFaults, onList: openList }),
       onGoal,
       onBack,
