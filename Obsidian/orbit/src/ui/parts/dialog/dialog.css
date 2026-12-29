@@ -28,25 +28,6 @@
     container: orbit / inline-size;
   }
 
-  .orbit-dialog[data-page] {
-    border: 0;
-    border-radius: 0;
-  }
-
-  /* Below the clock of a phone it stands like the sheets of Obsidian. */
-  .orbit-dialog[data-sheet] {
-    border-radius: var(--modal-radius) var(--modal-radius) 0 0;
-  }
-
-  /* Its ground goes on behind what Obsidian or the keyboard keeps for itself below. */
-  .orbit-dialog[data-page]::after {
-    content: "";
-    position: absolute;
-    inset: 100% 0 auto;
-    block-size: 100vh;
-    background: inherit;
-  }
-
   .orbit-dialog-inside {
     flex: 1 1 auto;
     min-block-size: 0;
@@ -60,7 +41,7 @@
     grid-template: "title tools controls" auto / minmax(0, auto) minmax(var(--orbit-target), 1fr) auto;
     align-items: start;
     column-gap: 12px;
-    padding: 18px calc(24px + var(--orbit-hang)) 4px 24px;
+    padding: 18px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2)) 4px 24px;
     touch-action: none;
     user-select: none;
     cursor: grab;
@@ -76,20 +57,9 @@
 
   .orbit-dialog[data-page] .orbit-dialog-head {
     grid-template: "title controls" auto "tools tools" auto / minmax(0, 1fr) auto;
-    padding-inline: 20px calc(20px + var(--orbit-hang));
+    padding-inline: 20px max(4px, calc(20px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
     touch-action: auto;
     cursor: default;
-  }
-
-  /* Under a finger Close has its word, and the word ends at the edge. */
-  @media (hover: none) {
-    .orbit-dialog-head {
-      padding-inline-end: 14px;
-    }
-
-    .orbit-dialog[data-page] .orbit-dialog-head {
-      padding-inline-end: 10px;
-    }
   }
 
   .orbit-dialog[data-page] .orbit-dialog-head[data-leads] {
@@ -161,13 +131,6 @@
 
   .orbit-dialog-move > .orbit-unfolding-action {
     cursor: grab;
-  }
-
-  /* A finger takes the window by its head. */
-  @media (hover: none) {
-    .orbit-dialog-move {
-      display: none;
-    }
   }
 
   .orbit-dialog-pages {
@@ -295,18 +258,13 @@
     z-index: 1;
     align-items: center;
     block-size: calc(var(--orbit-target) + 8px);
-    padding: 4px calc(24px + var(--orbit-hang));
+    padding: 4px max(4px, calc(24px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
     border-radius: var(--orbit-round) var(--orbit-round) 0 0;
     background: var(--orbit-ground);
   }
 
   .orbit-dialog[data-short][data-page] .orbit-dialog-controls {
-    padding-inline-end: 10px;
-    border-radius: 0;
-  }
-
-  .orbit-dialog[data-short][data-sheet] .orbit-dialog-controls {
-    border-radius: var(--modal-radius) var(--modal-radius) 0 0;
+    padding-inline-end: max(4px, calc(20px - (var(--orbit-target) - var(--orbit-text) * 1.125) / 2));
   }
 
   .orbit-dialog[data-short] .orbit-dialog-pages,
@@ -392,4 +350,16 @@
   .orbit-dialog[data-tablet] > .orbit-dialog-edge:is([data-edge="se"], [data-edge="sw"]) { block-size: 44px; inline-size: 44px; bottom: -24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"] { right: -24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"] { left: -24px; }
+
+  /* Where a finger changes the size, as on the windows of a tablet. The other corner does the same. */
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"]::after {
+    content: "";
+    position: absolute;
+    inset: 2px auto auto 2px;
+    inline-size: 13px;
+    block-size: 13px;
+    border: solid var(--text-faint);
+    border-width: 0 2.5px 2.5px 0;
+    border-end-end-radius: 10px;
+  }
 }

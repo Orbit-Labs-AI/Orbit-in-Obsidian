@@ -62,8 +62,8 @@ export const windows: readonly Proof[] = [
     await screen.run(() => { document.body.classList.add("is-mobile"); for (const [name, value] of [["top", "59px"], ["bottom", "34px"]]) document.body.style.setProperty("--safe-area-inset-" + name, value!); });
     try {
       await (await late(screen))(60);
-      const seen = await screen.run(() => { const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { top, bottom } = dialog.getBoundingClientRect(); return { top, bottom, below: document.elementFromPoint(180, 776) === dialog, sheet: "sheet" in dialog.dataset }; });
-      assert.deepEqual(seen, { top: 59, bottom: 746, below: true, sheet: true });
+      const seen = await screen.run(() => { const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, { top, bottom } = dialog.getBoundingClientRect(); return { top, bottom, below: document.elementFromPoint(180, 776) === dialog, stands: dialog.closest<HTMLElement>(".orbit-layer")!.dataset.stands }; });
+      assert.deepEqual(seen, { top: 59, bottom: 746, below: true, stands: "sheet" });
       await screen.key("Escape");
     } finally {
       await screen.run(() => { document.body.classList.remove("is-mobile"); for (const name of ["top", "bottom"]) document.body.style.removeProperty("--safe-area-inset-" + name); });
@@ -359,7 +359,9 @@ export const windows: readonly Proof[] = [
       assert.deepEqual(await stretch(), [55, 40], `turn ${turn}`);
       await screen.size(360, 780, true);
       await screen.rest(60);
-      assert.deepEqual([await frame(screen), await count(screen, ".orbit-dialog-edge")], [[0, 0, 360, 780], 0]);
+      const phone = await frame(screen);
+      assert.ok(phone[1] > 0 && phone[1] < 780, JSON.stringify(phone));
+      assert.deepEqual([phone[0], phone[2], phone[1] + phone[3], await count(screen, ".orbit-dialog-edge")], [0, 360, 780, 0]);
       await screen.size(1100, 780, false);
       await screen.rest(60);
     }
