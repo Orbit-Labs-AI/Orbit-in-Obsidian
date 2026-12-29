@@ -9,6 +9,8 @@ import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS } from "../../../src/modul
 import { World, Device as TestDevice } from "../../kit/world/world.ts";
 
 const conf = ".obsidian/", pluginsDir = conf + "plugins/";
+const obsidianLocal = (entries: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(Object.entries(entries).map(([key, value]) => [key, JSON.stringify(value)]));
 const teamIds = [...TEAM_LEGACY_PLUGINS], personalIds = [...PERSONAL_LEGACY_PLUGINS];
 
 function setup(ids: readonly string[]) {
@@ -207,7 +209,7 @@ test("AU-13: full team awake migrates settings across modules in one pass, keeps
   d.files.set("Tools/obsidian/protection.json", JSON.stringify({ schema: 1, privateFolder: "Private" }));
   d.files.set("Collaboration/team/scope.json", JSON.stringify({ version: 1, rosterSource: "Team/Roster.md", watchedFolders: ["Docs"], excludedFolders: ["Private"] }));
   d.files.set("Collaboration/team/team.json", JSON.stringify({ schema: 1, tieBreaker: "linwei" }));
-  d.storage["orbit-tweet-card-offline"] = '"1"';
+  Object.assign(d.storage, obsidianLocal({ "orbit-tweet-card-offline": "true" }));
   const k = await openKernel(modules, "team", "gh-ada");
   t.after(() => k.close());
   await d.machine.save({});
@@ -272,8 +274,7 @@ test("AU-13: personal PDF and Personal settings and localStorage overrides are c
   d.files.set(pluginsDir + "orbit-pdf/data.json", JSON.stringify({ replaceBuiltin: false, customCss: "h1 { color: red }" }));
   d.files.set(pluginsDir + "orbit-personal/data.json", JSON.stringify({ comments: { marginWidth: 360, margin: false }, remindersEnabled: false, textWidthSlider: false, language: "en" }));
   d.files.set(pluginsDir + "orbit-tweet-card/data.json", JSON.stringify({ settings: { width: 720 } }));
-  d.storage["orbit-text-width"] = "60";
-  d.storage["orbit-cards-offline"] = "true";
+  Object.assign(d.storage, obsidianLocal({ "orbit-text-width": 60, "orbit-cards-offline": true }));
   const k = await openKernel(modules, "solo", "me");
   t.after(() => k.close());
   await d.machine.save({});
