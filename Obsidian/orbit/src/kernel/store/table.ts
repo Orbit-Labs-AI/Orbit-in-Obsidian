@@ -1,4 +1,4 @@
-import { canonical, digest, namedAuthor, parents, type AboutPaths, type Act, type ActId, type Change, type Origin } from "./act.ts";
+import { canonical, digest, namedAuthor, parents, type AboutPaths, type Act, type Change, type Origin } from "./act.ts";
 import type { Stamp } from "../declare.ts";
 import type { AnyCollection, Open, Rec, Revision } from "./record.ts";
 import type { Fields, Json, Solid, Type } from "./schema.ts";
