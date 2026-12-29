@@ -1,7 +1,7 @@
 import type { Name, Place, RowSource, Value } from "../../../contracts/board.ts"
 import { fieldOf, first, positionOf } from "./fields.ts"
 import type { RowView } from "./rows.ts"
-import { rankBetween, validGap } from "../../../shared/rank.ts"
+import { rankBetween } from "../../../shared/rank.ts"
 
 export type DropTarget =
   | { kind: "group" | "swimlane"; value: Value }
@@ -68,10 +68,9 @@ export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: Row
     const reverse = view.order[0].direction === "desc"
     const low = position(reverse ? before : after)
     const high = position(reverse ? after : before)
-    if ((low !== null && high !== null && low === high) || !validGap(low, high)) {
-      return { ok: false, reason: "no-gap" }
-    }
-    requested.set("rank", rankBetween(low, high, changeId))
+    const place = rankBetween(low, high, changeId)
+    if (place === null) return { ok: false, reason: "no-gap" }
+    requested.set("rank", place)
   } else if (target.kind === "onto") requested.set("parent", target.id)
   else {
     for (const axis of axes) {

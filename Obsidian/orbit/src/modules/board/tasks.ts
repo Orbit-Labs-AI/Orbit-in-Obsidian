@@ -1,4 +1,4 @@
-import { taskKind, todayParts, type BoardField, type Field, type FilterContext, type Name, type RowSource, type TodayPart, type Value } from "../../contracts/board.ts"
+import { dueTimes, taskKind, todayParts, type BoardField, type DueTime, type Field, type FilterContext, type Name, type RowSource, type TodayPart, type Value } from "../../contracts/board.ts"
 import type { Seen } from "../../contracts/detail.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../contracts/project.ts"
 import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assignee, type DeletedPlace, type Status, type Task, type TaskKey, type TieSources, type Waiting } from "../../contracts/task.ts"
@@ -63,7 +63,7 @@ export class Tasks {
       const held = heldOf(row, who, (field, member) => look.wrote(taskRecords, row.key, field, member), nameOfAssignee)
       const acceptance = accepted(row, index.openBelow(row.key)), waiting = closed(row) || row.archived ? [] : index.waiting(row.key)
       const status: Item["status"] = row.archived ? "archived" : row.status, path = index.parents(row.key).map(key => ({ key, title: index.rows.get(key)!.title, project: projectOf(key) }))
-      const kids = (index.children.get(row.key) ?? []).map(key => index.rows.get(key)!).filter(child => !child.archived)
+      const kids = (index.children.get(row.key) ?? []).map(key => index.rows.get(key)!).filter(child => !child.archived && child.status !== "canceled")
       return {
         key: row.key, title: row.title, row, status, parent: path.at(-1)?.key ?? null, path, project: projectOf(row.key), due: row.due,
         finished: row.status === "done" ? look.wrote(taskRecords, row.key, "status")?.at ?? null : null,
@@ -133,7 +133,7 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     title: plain(item => item.title),
     status: plain(item => item.status, { writable: true, values: [...words(statuses), { value: "archived", label: say(archived) }], none: none("status") }),
     due: plain(item => item.due, { none: none("due") }),
-    assignees: plain(item => item.who, { multiple: true, none: say(taskKind.fields.assignees[workspace === "solo" ? "noneAlone" : "none"]), values: known.map(one => ({ value: valueOf(one), label: person(one) })) }),
+    assignees: plain(item => item.who, { writable: true, multiple: true, none: say(taskKind.fields.assignees[workspace === "solo" ? "noneAlone" : "none"]), values: known.map(one => ({ value: valueOf(one), label: person(one) })) }),
     project: plain(item => item.project, { writable: true, none: none("project"), values: projects.map(one => ({ value: one.key, label: one.name })) }),
     priority: plain(item => item.row.priority, { writable: true, values: words(priorities).reverse() }),
     waits: plain(item => item.waits),
@@ -151,6 +151,8 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     rank: plain(item => item.row.rank, { writable: true }),
     ready: plain(item => item.ready),
     overdue: plain(item => item.overdue),
+    when: plain(item => dueTimeOf(item, today), { values: words(dueTimes) }),
+    repeat: plain(item => !!item.row.repeat),
     concerns: plain(item => item.concerns, { multiple: true }),
     today: plain(item => item.today, { values: words(todayParts) }),
   }
@@ -175,9 +177,17 @@ export function knownIn(items: readonly Item[], me: string, workspace: "solo" | 
   return [...found.values()]
 }
 
+/** When it was closed, one way or the other, also in the archive; the field Finished tells only of what is done. */
+export const closedAt = ({ finished, canceled }: Item): string | null => finished ?? canceled
+
 const WEEK = 7
+export function dueTimeOf({ row, due, overdue }: Pick<Item, "row" | "due" | "overdue">, today: string): DueTime | null {
+  if (closed(row)) return null
+  return !due ? "none" : overdue ? "overdue" : due === today ? "today" : due <= addDays(today, WEEK - 1) ? "week" : "later"
+}
 /** Today is one of the seven days on either side, as in a filter by the last or the next seven. */
 export function whenOf(item: Item, today: string): "overdue" | "week" | "later" | "none" | "just" | "before" {
-  if (item.status === "done" || item.status === "canceled") return item.finished && localDay(item.finished) >= addDays(today, 1 - WEEK) ? "just" : "before"
-  return !item.due ? "none" : item.due < today ? "overdue" : item.due <= addDays(today, WEEK - 1) ? "week" : "later"
+  const at = closedAt(item)
+  if (closed(item.row)) return at && localDay(at) >= addDays(today, 1 - WEEK) ? "just" : "before"
+  return !item.due ? "none" : item.overdue ? "overdue" : item.due < today ? "before" : item.due <= addDays(today, WEEK - 1) ? "week" : "later"
 }
