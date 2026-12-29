@@ -235,7 +235,7 @@ test("inbox.excerpts renders metadata and expands and collapses long excerpts in
   assert.ok(!mounted.el.textContent?.includes("for spring review."), "long excerpt starts folded");
 
   const openRowMenu = async () => {
-    const moreBtn = [...mounted.el.querySelectorAll("button")].find(b => /More|更多/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
+    const moreBtn = [...mounted.el.querySelectorAll("[data-id] button")].find(b => /More|更多/i.test(b.getAttribute("aria-label") ?? b.textContent ?? ""));
     assert.ok(moreBtn, "row More menu button is rendered");
     moreBtn.click();
     await settle(world, dom);

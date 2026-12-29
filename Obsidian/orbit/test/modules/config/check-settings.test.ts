@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
 import { FINDS } from "../../../src/modules/config/finds.ts";
 import { allSettings } from "../../../scripts/settings/all.ts";
 import { checkSettings, type RegisterSetting } from "../../../scripts/check-settings.ts";
 
-const dataDir = path.resolve(import.meta.dirname, "../../../scripts/settings");
 const loadRegister = (): { data: RegisterSetting; num: number }[] =>
-  fs.readFileSync(path.join(dataDir, "register.jsonl"), "utf8")
-    .trim().split(/\r?\n/).map((line, i) => ({ data: JSON.parse(line) as RegisterSetting, num: i + 1 }));
+  allSettings().map((data, i) => ({ data: structuredClone(data), num: i + 1 }));
 const loadFinds = (): any[] => structuredClone([...FINDS]);
 
 test("the settings register passes every rule with zero errors", () => {
@@ -23,14 +19,14 @@ test("the settings register passes every rule with zero errors", () => {
 test("a search word cannot name a team for someone working alone", () => {
   const register = loadRegister(), row = register.find(({ data }) => data.id === "split.default-move-scope")!;
   row.data = { ...row.data, words: [{ zh: "文件", en: "team files" }] };
-  assert.ok(checkSettings({ overrides: { register }, checkSources: false }).errors.some(e => e.includes("somebody who works alone")));
+  assert.ok(checkSettings({ overrides: { register, declared: [], tested: new Set() }, checkSources: false }).errors.some(e => e.includes("somebody who works alone")));
 });
 
 test("ten planted faults in the settings register are each caught", () => {
   const mutateRegister = (edit: (rows: { data: RegisterSetting; num: number }[]) => void) => {
     const rows = loadRegister();
     edit(rows);
-    return checkSettings({ overrides: { register: rows }, checkSources: false }).errors;
+    return checkSettings({ overrides: { register: rows, declared: [], tested: new Set() }, checkSources: false }).errors;
   };
 
   const f1 = mutateRegister(rows => {
