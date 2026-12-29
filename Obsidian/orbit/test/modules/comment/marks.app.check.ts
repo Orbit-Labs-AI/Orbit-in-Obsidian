@@ -42,6 +42,12 @@ const comment = (session: OrbitAppSession, words: string, nth = 0): Promise<stri
   const { file } = (await me.call(orbit.named("document.ensure-key"), { path: app.workspace.getActiveFile().path })).out, { version: since } = engine.see(file, text);
   return (await me.call(orbit.named("comment.create"), { on: { passages: [{ at: file, since, span: { from, to: from + wanted.length } }] }, text: "On " + wanted.slice(0, 20) })).out.thread;
 }, words, nth);
+/** Obsidian writes the note about two seconds after a key; what follows needs that to have happened. */
+async function saved(session: OrbitAppSession, words: string): Promise<void> {
+  const there = () => session.host.eval(async (path: string, wanted: string) => (await (globalThis as any).app.vault.adapter.read(path) as string).includes(wanted), NOTE, words);
+  for (const end = Date.now() + 8_000; Date.now() < end; await sleep(50)) if (await there()) return;
+  throw new Error("not saved: " + words);
+}
 const cursor = (session: OrbitAppSession, before: string, pane = 0) => session.host.eval((words: string, which: number) => {
   const { workspace } = (globalThis as any).app, leaf = workspace.getLeavesOfType("markdown")[which], { editor } = leaf.view;
   workspace.setActiveLeaf(leaf, { focus: true });
@@ -109,7 +115,7 @@ async function run(): Promise<void> {
     await cursor(session, "Pay 40");
     for (const words of ["From now on ", "please "]) {
       await session.host.type(words);
-      await sleep(2_300);
+      await saved(session, words.trim());
       await until(session, "typing on after an autosave: " + words, same(...all), 300);
     }
 
@@ -132,11 +138,13 @@ async function run(): Promise<void> {
     await session.host.type("Here ");
     const mirrored = await session.host.eval(() => (globalThis as any).app.workspace.getLeavesOfType("markdown")[1].view.editor.getValue().includes("Here Since May") as boolean);
     console.log("the other pane has the text", mirrored ? "at once" : "when it is saved");
-    await sleep(3_000);
+    await saved(session, "Here Since May");
+    await sleep(700);
     await until(session, "both panes after typing in one and saving", same(...twice), 300);
     await cursor(session, "Since May", 1);
     await session.host.type("and there ");
-    await sleep(3_000);
+    await saved(session, "and there Since May");
+    await sleep(700);
     await until(session, "and after typing in the other", same(...twice), 300);
     await picture(session, "3-two-panes");
     await session.host.eval(() => { (globalThis as any).app.workspace.getLeavesOfType("markdown")[1].detach(); });
@@ -161,13 +169,16 @@ async function run(): Promise<void> {
     await picture(session, "5-blocks");
     await press(session, "Tide");
     await sleep(600);
-    console.log("a press on a link that is discussed", JSON.stringify(await session.host.eval(() => ({ file: (globalThis as any).app.workspace.getActiveFile().path, dialog: Boolean(document.querySelector('[role="dialog"]')) }))));
-    if (await session.host.eval(() => Boolean(document.querySelector('[role="dialog"]')))) await escape(session);
+    assert.deepEqual(await session.host.eval(() => [(globalThis as any).app.workspace.getActiveFile().path, Boolean(document.querySelector('[role="dialog"]'))]), ["Notes/Tide.md", false], "a press on a link that is discussed follows the link and does nothing else");
+
+    await openNote(session);
+    await session.host.eval(async () => { const leaf = (globalThis as any).app.workspace.getLeavesOfType("markdown")[0], state = leaf.getViewState(); await leaf.setViewState({ ...state, state: { ...state.state, mode: "source", source: true } }, { focus: true }); });
+    await until(session, "source mode shows every one of them, also those that Live Preview draws itself", now => ["| Bera | 45 |", "Anna", "a^2+b^2=c^2", "Every rope", "[[Tide]] says"].every(text => now.some(one => one.tone === "accent" && one.text.includes(text))));
+    await picture(session, "6-source");
 
     await openNote(session, "Notes/Marked.md");
     await comment(session, "first words");
-    const marked = await until(session, "a file with a byte order mark", now => now.some(one => one.text === "first words"));
-    console.log("byte order mark in the editor:", await session.host.eval(() => (globalThis as any).app.workspace.getLeavesOfType("markdown")[0].view.editor.getValue().charCodeAt(0) === 0xfeff), JSON.stringify(texts(marked)));
+    await until(session, "a byte order mark in the file moves nothing", now => now.some(one => one.text === "first words"));
   } catch (error) {
     await picture(session, "failed").catch(() => {});
     throw error;
@@ -175,5 +186,52 @@ async function run(): Promise<void> {
     await session.close();
   }
 }
-await run();
+/** 200 passages in 1 MB: what a key costs with them and without, and what runs once the typing rests. */
+async function large(): Promise<void> {
+  const line = (n: number) => `Paragraph ${n} speaks of berth ${n * 7} and of the ${["ropes", "sails", "lamps", "crates"][n % 4]} that were counted there in the week before the storm.`;
+  const body = "# Harbour book\n\n" + Array.from({ length: 9_500 }, (_, n) => line(n)).join("\n\n") + "\n";
+  const session = await openOrbitApp({ name: "comment-marks-large", deadlineMs: 170_000, seedFiles: { [NOTE]: body } });
+  try {
+    await session.launch({ enableOrbit: true });
+    await pastFirstPage(session);
+    await openNote(session);
+    const keys = () => session.host.eval(async () => {
+      const { editor } = (globalThis as any).app.workspace.getLeavesOfType("markdown")[0].view, took: number[] = [], long: number[] = [];
+      const watch = new PerformanceObserver(list => { for (const one of list.getEntries()) long.push(Math.round(one.duration)); });
+      editor.setCursor({ line: 2, ch: 0 });
+      await new Promise(done => setTimeout(done, 1_500));
+      watch.observe({ entryTypes: ["longtask"] });
+      for (let n = 0; n < 60; n++) {
+        const from = performance.now();
+        editor.replaceSelection("x");
+        void document.body.offsetHeight;
+        took.push(performance.now() - from);
+        await new Promise(done => setTimeout(done, 16));
+      }
+      const typing = long.splice(0);
+      await new Promise(done => setTimeout(done, 1_200));
+      watch.disconnect();
+      took.sort((a, b) => a - b);
+      return { median: +took[30]!.toFixed(2), slowest: +took[59]!.toFixed(2), longWhileTyping: typing, longAtRest: long };
+    });
+    const without = await keys();
+    await session.host.eval(async () => {
+      const { app } = globalThis as any, { orbit } = app.plugins.plugins.orbit.running, { me } = orbit, text = app.workspace.getLeavesOfType("markdown")[0].view.editor.getValue() as string;
+      const point = orbit.part("anchor").of.points.find((one: any) => one.id === "anchor.anchors");
+      const engine: any = await new Promise(resolve => { me.items(point, (items: any[]) => { if (items[0]?.code) resolve(items[0].code); }); });
+      const { file } = (await me.call(orbit.named("document.ensure-key"), { path: app.workspace.getActiveFile().path })).out, { version: since } = engine.see(file, text);
+      const spans = Array.from({ length: 200 }, (_, n) => { const from = text.indexOf(`berth ${(n * 47 + 1) * 7} and`); return { from, to: from + 9 }; });
+      for (let n = 0; n < 200; n += 5) await me.call(orbit.named("comment.create"), { on: { passages: spans.slice(n, n + 5).map(span => ({ at: file, since, span })) }, text: "On five berths" });
+    });
+    await until(session, "the first of them is on the screen", now => now.length > 0, 20_000);
+    const drawn = await session.host.eval(() => document.querySelectorAll('[data-orbit-mark-owner="comment.marks"]').length);
+    const withThem = await keys();
+    await until(session, "and stays there", now => now.length > 0 && now.every(({ tone }) => tone === "accent"));
+    console.log(JSON.stringify({ characters: body.length, drawnOnScreen: drawn, without, withThem }));
+  } finally {
+    await session.close();
+  }
+}
+if (process.argv.includes("--large")) await large();
+else await run();
 console.log("comment marks: ok");

@@ -22,25 +22,30 @@ const REST_MS = 500;
 interface Base { readonly text: string; readonly version: Version | null; readonly at: symbol }
 
 export function noteMarksOf(context: Context, need: MarksNeed): NoteMarksCode {
-  /** The version of each note that a pane has told last. The edits of another pane count only if they begin there. */
-  const told = new Map<FileKey, Version>();
+  /** The version of each note that a pane has told last, and where the certain ones stand in it. The edits of another pane count only if they begin there. */
+  const told = new Map<FileKey, { readonly version: Version; sure: ReadonlyMap<AnchorKey, Span> }>();
   let serial = 0;
 
   const tell = (file: FileKey, text: string, from: Base | null, edits: readonly EditStep[]): Version | null => {
-    const follows = from?.version != null && told.get(file) === from.version;
+    const last = told.get(file), follows = from?.version != null && last?.version === from.version;
     /** Somebody else may have told a later text meanwhile, for which these edits would be the wrong ones. */
     if (follows && edits.length) need.see(file, from.text);
     const version = need.see(file, text, follows ? edits : undefined);
-    if (version !== null) told.set(file, version);
+    if (version !== null && told.get(file)?.version !== version) told.set(file, { version, sure: new Map() });
     return version;
   };
 
   return {
-    onClick: ({ mark }) => need.open((mark as PassageMark).data.thread),
+    onClick({ mark, event }) {
+      /** Who presses a link that is discussed wants to go there. That is known once everybody has had the press. */
+      context.work.after(0, "marks:press", () => { if (!event.defaultPrevented) need.open((mark as PassageMark).data.thread); });
+    },
     watch(host: NoteMarkHost) {
       const resting = `marks:${++serial}`;
       let file: FileKey | undefined, stopPassages: Stop | undefined, stopTyping: Stop | undefined;
       let found: readonly NotePassage[] = [], base: Base | null = null, steps: EditStep[] = [];
+      /** Given before anchor was told this text. Of the same text it may say less, because it didn't know the edits. */
+      let stale: ReadonlySet<NotePassage["shown"]> = new Set();
       /** What stands in the note; null where nobody knows, because no step leads there from the text before. */
       let marks: readonly PassageMark[] | null = [], held: ReadonlyMap<AnchorKey, Span> = new Map();
 
@@ -48,9 +53,11 @@ export function noteMarksOf(context: Context, need: MarksNeed): NoteMarksCode {
         if (JSON.stringify(next) !== JSON.stringify(marks) && host.set(next, at)) marks = next;
       };
       const draw = () => {
-        if (!base || steps.length || found.some(({ shown }) => shown.version !== base!.version)) return;
-        const placed = placedOf(found, base.text, held, anchor => context.get(passages, anchor)), resolvedToo = context.setting(showResolved);
+        if (!file || !base || steps.length || found.some(({ shown }) => stale.has(shown) || shown.version !== base!.version)) return;
+        const last = told.get(file), known = last?.version === base.version ? last : null;
+        const placed = placedOf(found, base.text, new Map([...known?.sure ?? [], ...held]), anchor => context.get(passages, anchor)), resolvedToo = context.setting(showResolved);
         held = new Map(placed.flatMap(({ one, span, sure }) => sure ? [[one.anchor, span] as const] : []));
+        if (known) known.sure = held;
         set(marksOf(placed.filter(({ one }) => resolvedToo || !one.resolved), words => context.say(words)), base.at);
       };
       const look = () => {
@@ -59,9 +66,9 @@ export function noteMarksOf(context: Context, need: MarksNeed): NoteMarksCode {
         const text = host.slice(0, host.length), moves = new Moves(steps);
         marks = marks && marks.flatMap(mark => { const now = moves.span(mark); return now ? [{ ...mark, ...now }] : []; });
         held = new Map([...held].flatMap(([anchor, span]) => { const now = moves.span(span); return now ? [[anchor, now] as const] : []; }));
+        stale = new Set(found.map(({ shown }) => shown));
         base = { text, at: host.version, version: tell(file, text, base, steps) };
         steps = [];
-        draw();
       };
       const afresh = () => { base = null; steps = []; held = new Map(); };
       const typed = (changed: readonly NoteSpan[], step?: NoteEditStep) => {

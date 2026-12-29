@@ -863,6 +863,7 @@ export const commentModule = contract({
   settings: [showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
+    give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",
@@ -876,7 +877,6 @@ export const commentModule = contract({
         "personal/orbit-personal/command/comment-structure",
       ],
     }),
-    give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,

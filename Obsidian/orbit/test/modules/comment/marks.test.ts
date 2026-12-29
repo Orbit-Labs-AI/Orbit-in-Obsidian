@@ -108,6 +108,13 @@ async function start(t: TestContext, body = BODY) {
   return {
     world, me, orbit, opened, told, code,
     rests: () => world.run(),
+    /** `taken`: the program itself does something with this press once every listener has heard of it. */
+    async press(mark: NoteMark, taken = false) {
+      const event = { defaultPrevented: false };
+      code!.onClick!({ mark, event } as unknown as Parameters<NonNullable<NoteMarksCode["onClick"]>>[0]);
+      event.defaultPrevented = taken;
+      await world.run();
+    },
     async pane(text = body, options: ConstructorParameters<typeof Pane>[1] = {}) {
       const pane = new Pane(text, options), stop = code!.watch(pane);
       open.now.push(pane);
@@ -143,8 +150,9 @@ test("words and a block that are discussed are marked as soon as the comment is 
   const words = await h.comment(pane.text, "40 crowns"), block = await h.comment(pane.text, "Skippers report cargo before the northern gate opens.");
   assert.deepEqual(pane.seen, ["accent: 40 crowns", "accent: Skippers report cargo before the northern gate opens."]);
   assert.deepEqual(pane.marks.map(({ kind, title }) => [kind, title]), [["inline", undefined], ["block", undefined]]);
-  for (const mark of pane.marks) h.code.onClick!({ mark } as Parameters<NonNullable<NoteMarksCode["onClick"]>>[0]);
-  await h.rests();
+  await h.press(pane.marks[0]!, true);
+  assert.deepEqual(h.opened, [], "a press on a link that is discussed belongs to the link");
+  for (const mark of pane.marks) await h.press(mark);
   assert.deepEqual(h.opened, [{ thread: words }, { thread: block }]);
 });
 
@@ -181,6 +189,11 @@ test("typing goes on after an autosave, also after one in the middle of a word: 
     await h.save(pane);
     await h.rests();
     assert.deepEqual(pane.seen, marked, word);
+    pane.type(" now and", " (cash)");
+    await h.save(pane);
+    await h.world.run(h.world.now + 100);
+    await h.rests();
+    assert.deepEqual(pane.seen, marked, "what anchor said of the saved text before it knew the edits doesn't count");
   }
   assert.equal(pane.marks[1]!.from, pane.text.lastIndexOf("40"), "the second of two equal words is still the second");
 });
@@ -250,6 +263,9 @@ test("the second pane on a note never spoils what the first one followed", { tag
     await h.rests();
     for (const pane of [one, two]) assert.deepEqual([pane.seen, pane.marks[1]!.from], [["accent: 40 crowns", "accent: 40"], pane.text.lastIndexOf("40")]);
   }
+  const third = await h.pane(one.text, { pane: "three" });
+  assert.deepEqual(third.seen, ["accent: 40 crowns", "accent: 40"], "a pane that is opened now knows what the others are certain of");
+  third.close();
   await h.save(one);
   one.type("The fee", "Now: ");
   await h.rests();
@@ -287,7 +303,7 @@ test("resolved threads are marked only while the setting says so, a deleted one 
 test("several threads on the same words are one mark, which says so and leads to the oldest that is open", { tags: ["comment.marks"] }, async t => {
   const h = await start(t), pane = await h.pane();
   const [first, second] = [await h.comment(pane.text, "40 crowns"), await h.comment(pane.text, "40 crowns"), await h.comment(pane.text, "crowns")];
-  const press = async (nth: number) => { h.opened.length = 0; h.code.onClick!({ mark: pane.marks[nth]! } as Parameters<NonNullable<NoteMarksCode["onClick"]>>[0]); await h.rests(); return h.opened; };
+  const press = async (nth: number) => { h.opened.length = 0; await h.press(pane.marks[nth]!); return h.opened; };
   assert.deepEqual([pane.seen, pane.marks.map(({ title }) => title)], [["accent: 40 crowns", "accent: crowns"], [labels["several-here"].zh, undefined]]);
   assert.deepEqual(await press(0), [{ thread: first }]);
   await h.world.finish(h.me.call(resolveThread, { thread: first }, { expect: h.me.get(threads, first)!.$.revision }));
