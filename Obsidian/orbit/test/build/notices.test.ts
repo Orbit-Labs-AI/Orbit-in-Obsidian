@@ -308,10 +308,10 @@ test("the real Obsidian/orbit bundle notices match THIRD_PARTY_NOTICES.txt and i
   const packages = collectBundledPackages(orbitRoot, metafiles);
   const names = new Set(packages.map(pkg => pkg.name));
 
-  for (const bundled of ["@google/genai", "@earendil-works/pi-durable", "@earendil-works/pi-ai", "preact", "@preact/signals", "docx"]) {
+  for (const bundled of ["@earendil-works/pi-durable", "@earendil-works/pi-ai", "partial-json", "preact", "@preact/signals", "docx"]) {
     assert.ok(names.has(bundled), `Expected bundled package ${bundled}`);
   }
-  for (const excluded of ["obsidian", "@codemirror/view", "typescript", "esbuild", "@types/node", "partial-json"]) {
+  for (const excluded of ["obsidian", "@codemirror/view", "typescript", "esbuild", "@types/node", "@google/genai"]) {
     assert.ok(!names.has(excluded), `Expected excluded package ${excluded}`);
   }
 

@@ -1,0 +1,129 @@
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
+import { accountsPart, choose, choosing, createConsent, modelModule, reading, status } from "../../../src/contracts/model.ts";
+import { net, secrets, workers } from "../../../src/contracts/services.ts";
+import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
+import { modules as own } from "../../../src/modules/index.ts";
+import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { modelHost, listsModels } from "../../kit/models.ts";
+import { createFakeNet } from "../../kit/services/net.ts";
+import { createFakeWorkers } from "../../kit/services/workers.ts";
+import { Device, World } from "../../kit/world/world.ts";
+import { neon } from "./pi.ts";
+
+const real = own.filter(({ of }) => of === authModule || of === modelModule), google: string = sampleKeys.google, second = "AIza-sample-0002-not-a-key";
+
+/** The part as the page of the settings has it, on the real modules. */
+async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys = true) {
+  const device = form === "computer" ? "computer" : "phone";
+  const world = new World(11), here = new Device(world, real), end = new AbortController(), providers = new StandInProviders(), raw = new Map<string, string>();
+  providers.accepted.add(second);
+  const web = createFakeNet({ signal: end.signal, handler: (request, signal) => providers.answer(request, signal) }), fake = createFakeWorkers({ signal: end.signal });
+  fake.register("alphaino", listsModels);
+  const keychain = { get: async (name: string) => raw.get(name), set: async (name: string, value: string | null) => { if (value === null) raw.delete(name); else raw.set(name, value); } };
+  const orbit = here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, form)] }));
+  await world.finish(orbit.caughtUp());
+  let lines: readonly Line[] = [], entry: KeyEntry | undefined;
+  const settle = async () => { for (let turn = 0; turn < 20; turn++) { await world.run(); await new Promise(setImmediate); } };
+  const stay = orbit.stay(orbit.me, end.signal);
+  stay.items(keyEntry, ([item]) => { void item?.load().then(one => { entry = one; }); });
+  stay.items(settingsParts, items => { void items.find(one => one.id === accountsPart.id)?.load().then(draw => { draw(stay, next => { lines = next; }); }); });
+  await settle();
+  const press = async (operation: AnyOperation, input: unknown, more: object = {}) => { await world.finish(orbit.me.call(operation, input, { press: orbit.press(), ...more })); await settle(); };
+  const next = () => lines.find(one => one.kind === "todo"), ways = () => { const line = next(); return line?.kind === "todo" ? [...line.act ? [line.act] : [], ...line.or ?? []] : []; };
+  return {
+    world, orbit, web, providers, settle, press, next, ways,
+    lines: () => lines,
+    says: () => { const line = next(); return line?.kind === "todo" ? line.says.en : null; },
+    names: () => ways().map(({ name }) => name?.en),
+    sentences: () => lines.filter(one => one.kind === "says").map(({ id }) => id),
+    rows: () => lines.flatMap(one => one.kind === "item" ? [[one.name.en, one.beside?.en]] : []),
+    async take(way: Press) { if ("opens" in way) throw new Error("it opens a dialog"); await press(way.by, way.input); },
+    async connect(label: string, key = google) { const made = await world.finish(entry!.connect({ provider: "google", label, key }, { caller: orbit.me, press: orbit.press() })); await settle(); return made.account; },
+    remove: (account: AccountKey) => press(deleteAccount, { account }),
+    async agree() {
+      const { terms } = (await world.finish(orbit.me.call(status, {}))).out, input = { account: terms!.account, model: terms!.model, notice: terms!.notice };
+      const { plan } = await world.finish(orbit.me.call(createConsent, input, { dry: true }));
+      await press(createConsent, input, { plan: plan!.seal });
+    },
+  };
+}
+
+for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a ${form} leads from nothing to an answer, one thing to do at a time`, { tags: ["model.why-not", "model.choose"] }, async () => {
+  const it = await open(form);
+  match(it.says()!, /No model account is connected yet/);
+  const [first] = it.ways();
+  ok(first && "opens" in first && first.opens === connecting);
+  strictEqual(it.lines().some(one => one.kind === "act"), false);
+  await it.connect("Work");
+  deepStrictEqual([it.says(), it.names(), it.rows()], ["No model has been chosen yet.", ["Choose a model"], [["Work", "Google, ready"]]]);
+  await it.press(choose, { model: neon.model, level: neon.level });
+  deepStrictEqual([it.names(), it.sentences()], [["Pay with “Work”", "Choose a model"], ["model.answers"]]);
+  await it.take(it.ways()[0]!);
+  const [read] = it.ways();
+  ok(read && "opens" in read && read.opens === reading);
+  await it.agree();
+  deepStrictEqual([it.next(), it.sentences(), it.rows()], [undefined, ["model.answers", "model.pays", "model.receives"], [["Work", "Google, in use"]]]);
+});
+
+test("after the account in use is removed the others are offered by name, and none pays by itself", { tags: ["auth.remove-account", "model.account-in-use"] }, async () => {
+  const it = await open(), work = await it.connect("Work"), home = await it.connect("Home", second);
+  await it.press(choose, { model: neon.model, level: neon.level });
+  await it.take(it.ways()[0]!);
+  await it.agree();
+  await it.remove(work);
+  match(it.says()!, /“Work” was removed\. Choose which account to use at Google/);
+  deepStrictEqual([it.names(), it.rows()], [["Pay with “Home”", "Choose a model"], [["Home", "Google, ready"]]]);
+  await it.take(it.ways()[0]!);
+  match(it.says()!, /You have to agree first/);
+  await it.remove(home);
+  match(it.says()!, /“Home” was removed, and this device has no other account at Google/);
+  deepStrictEqual([it.names(), it.rows()], [["Connect an account"], []]);
+});
+
+test("a refused key and a check without a network each say what to do next", { tags: ["auth.key-check", "model.why-not"] }, async () => {
+  const it = await open(), work = await it.connect("Work");
+  await it.press(choose, { model: neon.model, level: neon.level });
+  await it.take(it.ways()[0]!);
+  it.providers.accepted.delete(google);
+  const row = it.lines().find(one => one.kind === "item"), check = row?.kind === "item" ? row.acts!.find(({ name }) => name?.en === "Check again") : undefined;
+  await it.take(check!);
+  match(it.says()!, /Google refuses the key of “Work”/);
+  const [again] = it.ways();
+  ok(again && "opens" in again && again.opens === newKey);
+  deepStrictEqual(again.input, { account: work });
+  const blind = await open();
+  blind.web.setOnline(false);
+  await blind.connect("Work");
+  await blind.press(choose, { model: neon.model, level: neon.level });
+  await blind.take(blind.ways()[0]!);
+  match(blind.says()!, /can't use the network now, so “Work” couldn't be checked/);
+  blind.web.setOnline(true);
+  strictEqual(blind.names()[0], "Check again");
+  await blind.take(blind.ways()[0]!);
+  match(blind.says()!, /You have to agree first/);
+});
+
+test("no line of the page holds a key, and without secure storage the only line explains why", { tags: ["auth.api-key"] }, async () => {
+  const it = await open();
+  await it.connect("Work");
+  strictEqual(it.orbit.me.all(accounts)[Symbol.iterator]().next().done, false);
+  ok(!JSON.stringify(it.lines()).includes(google));
+  const phone = await open("phone", false);
+  match(phone.says()!, /can't keep a key safely/);
+  deepStrictEqual([phone.lines().length, phone.names(), phone.providers.asked.length], [1, [], 0]);
+});
+
+test("the row of an account can be used by its name, and choosing a model opens its dialog", { tags: ["model.account-in-use"] }, async () => {
+  const it = await open();
+  await it.connect("Work");
+  await it.connect("Home", second);
+  await it.press(choose, { model: neon.model, level: neon.level });
+  const row = it.lines().find(one => one.kind === "item" && one.name.en === "Home"), way = row?.kind === "item" ? row.acts!.find(({ name }) => name?.en === "Pay with “Home”") : undefined;
+  await it.take(way!);
+  deepStrictEqual(it.rows().sort(), [["Home", "Google, in use"], ["Work", "Google, ready"]]);
+  const pays = it.lines().find(one => one.id === "model.pays"), answers = it.lines().find(one => one.id === "model.answers");
+  ok(pays?.kind === "says" && "choose" in pays.places.account! && pays.places.account.choose.length === 2);
+  ok(answers?.kind === "says" && !("choose" in answers.places.model!) && answers.places.model!.act && "opens" in answers.places.model!.act && answers.places.model!.act.opens === choosing);
+});

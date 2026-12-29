@@ -148,7 +148,7 @@ export const withdrawMessage = operation({
 });
 
 export const setDraft = operation({
-  id: "message.set-draft", feature: "message.write", does: "write", silent: true, agent: "asks",
+  id: "message.set-draft", feature: "message.write", does: "write", silent: true, agent: "never",
   name: { zh: "记住未发出消息的收件人", en: "Remember whom an unsent message is for" },
   what: { zh: "由写消息的弹窗自己调用，只留在这台设备上；不写 values 则清空。", en: "Called by the dialog itself and kept on this device; without values the entry is emptied." },
   input: shape({

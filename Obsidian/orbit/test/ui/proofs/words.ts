@@ -231,6 +231,26 @@ export const words: readonly Proof[] = [
     await screen.size(360, 800, true);
     assert.deepEqual(await small(44), []);
   } },
+  { name: "short buttons reach 24 px for a pointer and 44 px in both sides for a finger regardless of label width", async run({ screen }) {
+    const measure = () => screen.run(() => {
+      orbit.clear();
+      const { createElement: e, Button } = orbit;
+      orbit.stand("short", () => e("div", { class: "orbit", style: { display: "flex", gap: "8px", alignItems: "center" } },
+        e(Button, { label: ["i", "i"], onPress: () => {} }),
+        e(Button, { label: ["好", "OK"], onPress: () => {} }),
+        e(Button, { label: ["取消", "No"], onPress: () => {} }),
+        e(Button, { label: ["撤销", "Go"], tone: "main", onPress: () => {} }),
+        e("span", { class: "orbit", id: "after" }, "next")), "padding:20px");
+      return [...document.querySelectorAll<HTMLElement>("#short .orbit-button")].map(button => { const { width, height } = button.getBoundingClientRect(); return { text: button.textContent, width: Math.round(width), height: Math.round(height) }; });
+    });
+    await screen.size(1100, 800, false);
+    const desktop = await measure();
+    assert.deepEqual(desktop.filter(one => one.width < 24 || one.height < 24), []);
+    assert.ok(desktop[0]!.width < 44, "desktop keeps compact width for a one-letter button");
+    await screen.size(360, 800, true);
+    const touch = await measure();
+    assert.deepEqual(touch.filter(one => one.width < 44 || one.height < 44), []);
+  } },
   { name: "a finger opens the slip of a word, chooses in it, and closes it with a touch beside it", async run({ screen }) {
     await screen.size(360, 800, true);
     await shelf(screen, "editable-word", 0, "width:320px;padding:20px");
@@ -265,6 +285,39 @@ export const words: readonly Proof[] = [
       }
     }
     assert.deepEqual(moved, []);
+  } },
+  { name: "row segmented options stay at least 24 px wide on desktop and leave focus-ring air without moving the row", async run({ screen }) {
+    await screen.size(1100, 800, false);
+    const measured = await screen.run(() => {
+      orbit.clear();
+      const value = orbit.state("pdf");
+      orbit.stand("seg", () => orbit.createElement("div", { class: "orbit", style: { display: "grid", gap: "8px" } },
+        orbit.createElement("div", { class: "orbit", id: "ref" }, "PDF"),
+        orbit.createElement(orbit.Segmented, { label: ["格式", "Format"], value, options: [{ id: "pdf", label: ["PDF", "PDF"] }, { id: "word", label: ["Word", "Word"] }, { id: "one", label: ["i", "i"] }] })), "width:320px;padding:20px");
+      const refLeft = document.getElementById("ref")!.getBoundingClientRect().left;
+      const options = [...document.querySelectorAll<HTMLElement>("#seg [role=radio]")];
+      return options.map(option => {
+        const box = option.getBoundingClientRect();
+        const nameEl = option.querySelector<HTMLElement>(".orbit-segmented-name")!;
+        const name = nameEl.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(nameEl.firstChild!);
+        const glyphs = range.getBoundingClientRect();
+        return {
+          text: option.textContent,
+          width: Math.round(box.width),
+          height: Math.round(box.height),
+          padLeft: Math.round(glyphs.left - box.left),
+          padRight: Math.round(box.right - glyphs.right),
+          padTop: Math.round(glyphs.top - box.top),
+          padBottom: Math.round(box.bottom - glyphs.bottom),
+          alignDrift: Math.round(Math.abs(name.left - refLeft)),
+        };
+      });
+    });
+    assert.equal(measured[0]!.alignDrift, 0, "first option letters stay aligned with the row above");
+    assert.deepEqual(measured.filter(one => one.width < 24 || one.height < 24), []);
+    assert.deepEqual(measured.filter(one => one.padLeft < 6 || one.padRight < 6 || one.padTop < 4 || one.padBottom < 4), []);
   } },
   { name: "an option that cannot be chosen says why, stays reachable and is not chosen", async run({ screen }) {
     await shelf(screen, "segmented", 2);
