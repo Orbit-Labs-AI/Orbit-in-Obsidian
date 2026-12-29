@@ -19,6 +19,7 @@ export function openPasteStrip(
   const ground: Ground = { ...host.home, win: signal(win) };
 
   const composer = place.anchor.closest(".orbit-composer");
+  const label = `orbit-paste-label-${crypto.randomUUID()}`;
   const initial = Math.max(0, session.offers.findIndex(offer => offer.current));
   let current = initial;
   const focus = (toolbar: HTMLElement, index: number) => {
@@ -67,9 +68,10 @@ export function openPasteStrip(
         {
           className: "orbit orbit-paste-strip",
           role: "toolbar",
-          "aria-label": inLanguage(["粘贴为", "Paste as"], host.language.value),
+          "aria-labelledby": label,
           "aria-keyshortcuts": "Alt+ArrowDown",
         },
+        createElement("span", { id: label, hidden: true, className: "orbit" }, inLanguage(["粘贴为", "Paste as"], host.language.value)),
         ...session.offers.map((offer, index) =>
           createElement(
             "button",

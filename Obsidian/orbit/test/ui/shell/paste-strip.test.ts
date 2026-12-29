@@ -148,7 +148,9 @@ test("Alt+ArrowDown opens the current offer for keyboard selection, undo and Esc
         const card = ed.doc;
         assert.equal(enter(), true);
         assert.equal(doc.activeElement?.getAttribute("data-current"), "true");
-        assert.equal(doc.querySelector(".orbit-paste-strip")?.getAttribute("aria-label"), "Paste as");
+        const strip = doc.querySelector(".orbit-paste-strip")!;
+        assert.equal(doc.getElementById(strip.getAttribute("aria-labelledby")!)?.textContent, "Paste as");
+        assert.equal(strip.getAttribute("aria-keyshortcuts"), "Alt+ArrowDown");
         key("End");
         assert.equal(active(), "card.paste.plain");
         key("Home");
