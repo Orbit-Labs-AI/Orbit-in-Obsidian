@@ -94,6 +94,7 @@ step("menus: switching layout on adds no native menu entries; one folder action 
   await hand.until("folder menu", () => document.querySelector(".menu .menu-item"));
   const entries = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].map(one => one.innerText));
   assert.equal(entries.filter(text => text === "Export…").length, 1, entries.join(", "));
+  assert.ok(entries.indexOf("Export…") < entries.indexOf("Delete"), entries.join(", "));
   await hand.picture("folder-menu");
   await hand.press("export the folder", "Export…");
   await hand.until("one export dialog", () => document.querySelectorAll(".orbit-dialog").length === 1);

@@ -66,9 +66,9 @@ export const placesOf = (views: Iterable<Declared>, orbit?: Orbit) => [...views]
 /** A menu of Obsidian gets the same lines, in one group of its own. */
 export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Language, press: (line: Line, event: Event) => void) {
   for (const line of lines.flat()) menu.addItem(item => {
-    item.setSection("orbit").setTitle(inLanguage(line.label, language)).onClick(event => press(line, event));
+    item.setTitle(inLanguage(line.label, language)).onClick(event => press(line, event));
     if (line.icon) item.setIcon(line.icon);
-    if (line.section === "danger") item.setWarning(true);
+    if (line.section === "danger") item.setSection("danger").setWarning(true);
   });
 }
 
