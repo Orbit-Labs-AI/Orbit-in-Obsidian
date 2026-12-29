@@ -167,7 +167,6 @@ export const goes = [
   { kind: "operation", id: "layout.reset-sidebar-defaults", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
   { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
   { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.mounted.actions", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", instead: "Drop shown: true and per-call dry-run confirmation; start own agent on Send while model.create-consent and limits gate once." },
