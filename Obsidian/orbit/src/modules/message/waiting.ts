@@ -24,21 +24,21 @@ function whereOf(keys: readonly Key[], look: Eye, context: Context, reg: FileReg
       if (row?.$.private) continue;
       const info = reg?.about(fileKey, look);
       if (info?.is === "here" && !info.private && classifyTarget(context.workspace, reg, fileKey, undefined, look) === "shared") {
-        return clip(noteTitle(info.path), inboxLimits.where);
+        return clip(noteTitle(info.path), inboxLimits.title);
       }
       if (row && !row.gone && pagePrivacy(context.workspace, row.path) === "shared") {
-        return clip(noteTitle(row.path), inboxLimits.where);
+        return clip(noteTitle(row.path), inboxLimits.title);
       }
       continue;
     }
     if (item.startsWith("task:")) {
       const task = look.get(tasks, item as TaskKey);
-      if (task && !task.$.private) return clip(task.title, inboxLimits.where);
+      if (task && !task.$.private) return clip(task.title, inboxLimits.title);
       continue;
     }
     if (item.startsWith("decision:")) {
       const decision = look.get(decisions, item as DecisionKey);
-      if (decision && !decision.$.private) return clip(decision.question, inboxLimits.where);
+      if (decision && !decision.$.private) return clip(decision.question, inboxLimits.title);
     }
   }
   return null;

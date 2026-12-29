@@ -30,8 +30,8 @@ Agent 需要通知、提醒或告诉使用者一件事时，直接调用一次 `
 {
   "operation": "message.create",
   "input": {
-    "title": "港口链接检查完成",
-    "text": "214 条链接全部有效。",
+    "title": "Harbour links checked",
+    "text": "All 214 links resolve cleanly.",
     "notes": ["Docs/Harbour guide.md"]
   }
 }

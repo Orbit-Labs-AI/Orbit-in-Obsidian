@@ -31,7 +31,7 @@ class VaultDevice extends BaseVaultDevice {
   constructor(world: World, person = "ada") {
     super(world, extraModules, person);
   }
-  async register(): Promise<FileRegister> {
+  override async register(): Promise<FileRegister> {
     let found: FileRegister | undefined;
     const stop = this.orbit.me.items(fileRegister, items => { found = items[0]?.code; });
     await this.world.run();
@@ -150,7 +150,7 @@ test("message.recipients: agents-of pattern resolves at read time and reaches ag
     to: [{ to: "agents-of" as const, person: "bob" }],
     automatic: false,
     $: { made: { act: "a", n: 1, device: "d", at: "2026-12-29T00:00:00.000Z", by: { person: "ann" } } },
-  };
+  } as unknown as Message;
   assert.equal(concernOf(teamRow, { person: "bob", agent: { id: "new-bot" } }, teamMine), "to-me");
   assert.equal(concernOf(teamRow, { person: "bob" }, teamMine), "to-my-agents");
   assert.equal(concernOf(teamRow, { person: "cy", agent: { id: "other" } }, person => person === "cy"), null);

@@ -87,7 +87,7 @@ test("message.in-inbox & inbox.agent-report: agent report waits in Inbox until r
   await device.close();
 });
 
-test("message.in-inbox: old dev.23 messages wait in Inbox only when late and sure", { tags: ["message.in-inbox"] }, () => {
+test("message.in-inbox: old dev.23 messages wait in Inbox only when late and sure", { tags: ["message.in-inbox"] }, async () => {
   const now = Date.parse("2026-12-29T12:00:00.000Z");
   const makeOld = (id: string, late: boolean, sure: boolean): Message => ({
     message: `message:${id}` as MessageKey,
@@ -109,7 +109,7 @@ test("message.in-inbox: old dev.23 messages wait in Inbox only when late and sur
 
   const rows = [makeOld("pre-move", false, true), makeOld("late-unsure", true, false), makeOld("late-sure", true, true)];
   const src = waitingMessages({ context: { workspace: { kind: "solo" }, now: () => now } as unknown as Context, register: () => undefined, identity: () => undefined });
-  const result = src.read({
+  const result = await src.read({
     by: { person: "ada" },
     all: (of: unknown) => (of === messages ? rows : []),
     get: () => undefined,
