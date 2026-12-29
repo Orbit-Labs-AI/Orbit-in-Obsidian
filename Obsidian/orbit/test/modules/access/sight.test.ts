@@ -60,7 +60,7 @@ async function setup(...rules: See[]) {
   return { world, device, orbit, post: (count = 1) => world.finish(orbit.me.call(make, { count })) };
 }
 
-test("only the addressed person and agent can see a letter by key, name, live list, search, Inbox or undo", { tags: [feature] }, async t => {
+test("only the addressed person and agent can see a letter by key, name, live list, search, Inbox or undo", { tags: ["access.sight"] }, async t => {
   const { world, device, orbit, post } = await setup(addressed);
   t.after(() => device.close());
   const { act } = await post();
@@ -87,7 +87,7 @@ test("only the addressed person and agent can see a letter by key, name, live li
   assert.equal(orbit.me.get(letters, "letter:0")?.title, "Confidential 0");
 });
 
-test("visibility opens cold dependencies and updates a live list even when the letter itself did not change", { tags: [feature] }, async t => {
+test("visibility opens cold dependencies and updates a live list even when the letter itself did not change", { tags: ["access.sight"] }, async t => {
   const { device, orbit, world, post } = await setup(({ other }, by) => other(rooms, "room:first")?.before.person === by.person);
   await world.finish(orbit.me.call(enter, { person: "bob" }));
   await post();
@@ -106,7 +106,7 @@ test("visibility opens cold dependencies and updates a live list even when the l
   }
 });
 
-test("a device that opens an empty list before first sync sees the first permitted delivery without reopening", { tags: [feature] }, async t => {
+test("a device that opens an empty list before first sync sees the first permitted delivery without reopening", { tags: ["access.sight"] }, async t => {
   const { world, device, orbit, post } = await setup(({ other }, by) => other(rooms, "room:first")?.before.person === by.person);
   const hub = new Hub(world), second = new TeamDevice(world, device.modules, "bob", { carrier: carrier(() => true) });
   const next = await second.open();
@@ -126,7 +126,7 @@ test("a device that opens an empty list before first sync sees the first permitt
   assert.equal(sizes.at(-1), 1);
 });
 
-test("a sight rule does not turn an ordinary arrival into a global rights change", { tags: [feature] }, async t => {
+test("a sight rule does not turn an ordinary arrival into a global rights change", { tags: ["access.sight"] }, async t => {
   const { device, world, orbit, post } = await setup(addressed);
   t.after(() => device.close());
   const sizes: number[] = [];
@@ -140,7 +140,7 @@ test("a sight rule does not turn an ordinary arrival into a global rights change
   assert.equal(rights, 0);
 });
 
-test("no sight rule leaves records visible, duplicates and invalid decisions reveal nothing", { tags: [feature] }, async () => {
+test("no sight rule leaves records visible, duplicates and invalid decisions reveal nothing", { tags: ["access.sight"] }, async () => {
   const broken: See = () => { throw new Error("Confidential"); };
   for (const rules of [[], [addressed, addressed], [broken], [() => false], [() => "yes" as unknown as boolean]]) {
     const { orbit, device, post } = await setup(...rules);
@@ -152,7 +152,7 @@ test("no sight rule leaves records visible, duplicates and invalid decisions rev
   }
 });
 
-test("the person sees only the addressed half of ten thousand letters in under 50 ms", { tags: [feature] }, async t => {
+test("the person sees only the addressed half of ten thousand letters in under 50 ms", { tags: ["access.sight"] }, async t => {
   const { orbit, device, post } = await setup(addressed);
   t.after(() => device.close());
   await post(10_000);

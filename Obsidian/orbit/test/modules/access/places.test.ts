@@ -11,16 +11,16 @@ import { Home, home } from "./home.ts";
 const VAULT = { "Diary/Today.md": "Dear diary.\n", "Diary/2025/May.md": "Rain.\n", "Notes/Plan.md": "A plan.\n", ["Café/Menu.md".normalize("NFC")]: "Tea.\n" };
 const placesIn = (one: Home) => [...one.orbit.me.all(places)].filter(row => row.locked || row.agents).map(({ path, locked, agents, $ }) => ({ path, locked, agents, private: $.private }));
 
-test("a member folder cannot be renamed with a locked note inside, but its completed move can be cleared", { tags: ["access.check", "identity.member-folders"] }, async t => {
+test("a member folder cannot be renamed inside a locked parent, but its completed move can be cleared", { tags: ["access.check", "identity.member-folders"] }, async t => {
   const one = await home(VAULT, { team: true, only: ["access", "document", "docmodel", "guard", "identity"] });
   t.after(() => one.close());
   one.orbit.setRole("maintainer");
   await one.press(updateSettings, { for: "team", set: { [privateFolder.id]: "" } });
   await one.world.run();
   const mine = { person: one.person, which: "own" as const };
-  const plan = { ...mine, from: "Diary", to: "Renamed" };
+  const plan = { ...mine, from: "Diary/2025", to: "Diary/Renamed" };
   assert.equal(one.orbit.me.may(planFolder, plan).yes, true);
-  await one.protect("Diary/Today.md", { locked: true });
+  await one.protect("Diary", { locked: true });
   const answer = one.orbit.me.may(planFolder, plan);
   assert.equal(answer.yes ? "yes" : answer.code, "locked");
   assert.equal(one.orbit.me.may(planFolder, mine).yes, true);
