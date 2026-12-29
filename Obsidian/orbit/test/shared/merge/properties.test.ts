@@ -27,6 +27,8 @@ for (const [what, base, ours, theirs] of [
   ["status", "status: open", "status: local", "status: remote"],
   ["aliases", "aliases: []", 'aliases: ["Wang, Mei"]', 'aliases: ["Wang, Lin"]'],
   ["different parts of a name", 'aliases: ["Wang, Mei"]', 'aliases: ["Wang, Lin"]', 'aliases: ["Chen, Mei"]'],
+  ["invalid day", "updated: 2025-02-25", "updated: 2025-02-28", "updated: 2025-02-29"],
+  ["invalid UTC time", "updated: 2024-02-28", "updated: 2024-02-29T12:10:00Z", "updated: 2024-02-29T88:99:00Z"],
   ["not a timestamp", "updated: waiting", "updated: accepted", "updated: refused"],
   ["list block scalar", "sources: |\n  James", "sources: |\n  Diana", "sources: |\n  Nancy"]
 ] as const) test("properties keep both choices intact: " + what, () => {
@@ -35,6 +37,12 @@ for (const [what, base, ours, theirs] of [
   assert.equal(clashes[0]!.kind, "frontmatter")
   assert.equal(apply(text, clashes[0]!, "ours"), page(ours))
   assert.equal(apply(text, clashes[0]!, "theirs"), page(theirs))
+})
+
+test("UTC times compare by instant on leap day, including milliseconds", () => {
+  const result = join(page("updated: 2024-02-28"), page("updated: 2024-02-29T12:00:00Z"), page("updated: 2024-02-29T12:00:00.025Z"))
+  assert.equal(result.text, page("updated: 2024-02-29T12:00:00.025Z"))
+  assert.deepEqual(result.clashes, [])
 })
 
 test("plain tag lists combine both additions and retain a following comment", () => {

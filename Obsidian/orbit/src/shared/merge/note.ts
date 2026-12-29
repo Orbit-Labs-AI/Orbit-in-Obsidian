@@ -1,3 +1,4 @@
+import { isDay } from "../day.ts"
 import { banner, verdict } from "./old/review.ts"
 import { parse } from "../markdown/parser.ts"
 import { each, pick, newline, ordered, type Dispute, type Three } from "./types.ts"
@@ -5,11 +6,14 @@ import { each, pick, newline, ordered, type Dispute, type Three } from "./types.
 const sets = new Set("tags tag aliases alias cssclasses cssclass author agent reviewer types orbit_reviewers orbit_assignees orbit_editors orbit_notify_senders sources orbit_related".split(" "))
 const latest = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i
 const value = (s: string) => s.slice(s.indexOf(":") + 1).trim()
-const plain = (s: string) => s.replace(/^(["'])(.*)\1$/, "$2")
+function time(raw: string) {
+  const d = value(raw).replace(/^(["'])(.*)\1$/, "$2")
+  return isDay(d.slice(0, 10)) && /^(T[\d:.]+Z)?$/.test(d.slice(10)) ? Date.parse(d) : NaN
+}
 
 function items(raw = "") {
   const v = value(raw)
-  if (!v) return []
+  if (/["']/.test(v)) return null
   const flow = v.startsWith("[") && v.endsWith("]")
   const content = flow ? v.slice(1, -1).trim() : v
   if (!content) return []
@@ -69,8 +73,8 @@ export function header(input: Three<string>) {
     const [was, o, t] = v, side = pick(...v)
     let chosen: string | undefined | null = side ? v[side] : null
     if (o && t && latest.test(key)) {
-      const dates = [o, t].map(s => plain(value(s)))
-      if (dates.every(d => /^\d{4}-\d\d-\d\d(?:T[\d:.]+Z)?$/.test(d))) chosen = dates[0]! >= dates[1]! ? o : t
+      const x = time(o), y = time(t)
+      if (Number.isFinite(x + y)) chosen = x >= y ? o : t
     }
     if (chosen === null && sets.has(key.toLowerCase())) chosen = union(was, o, t)
     if (chosen === null) {
