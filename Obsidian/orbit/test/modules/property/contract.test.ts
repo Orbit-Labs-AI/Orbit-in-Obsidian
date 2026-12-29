@@ -17,7 +17,7 @@ const OLD = "---\ncreated: 2026-12-28\nproject: Estuary\n---\n", NEW = "---\nadd
 type Run = Values<typeof runs>;
 const run = (name: string) => `run:${name}` as RunKey;
 const tidying = (state: Run["state"], ...texts: readonly (readonly [string, string])[]): Run =>
-  ({ name: "2026-12-29 10:31 · Projects", state, steps: texts.map(([path, body]) => stepOf(path, OLD + body, { before: OLD, after: NEW })) });
+  ({ name: "2026-12-29 10:31 · Projects", state, stopped: false, steps: texts.map(([path, body]) => stepOf(path, OLD + body, { before: OLD, after: NEW })) });
 async function codeOf(desk: PropertyDesk, call: { readonly then: Promise<unknown>["then"] }): Promise<string | null> {
   const why = await desk.world.finish(call.then(() => null, (error: unknown) => error));
   assert.ok(why === null || why instanceof Refusal, String(why));
@@ -39,7 +39,7 @@ function keeping(world = new World()) {
         if (!kept) throw new Refusal("no-run", undoTidy.refuses["no-run"]);
         const door = await notes, left: { path: string; why: "changed" }[] = [];
         for (const step of kept.steps) if (await bringTo(door, step, "before", { operation: undoTidy, input, turn }) === null) left.push({ path: step.path, why: "changed" });
-        await given.own.call(saveRun, { run: input.run, name: kept.name, state: "undone", steps: kept.steps });
+        await given.own.call(saveRun, { run: input.run, name: kept.name, state: "undone", steps: kept.steps, stopped: false });
         answered.push(input.run);
         if (hold.answer) await new Promise(() => {});
         return { run: input.run, name: kept.name, at: kept.$.made.at!, state: "undone", notes: kept.steps.length, left: left.length, rows: left, next: null };

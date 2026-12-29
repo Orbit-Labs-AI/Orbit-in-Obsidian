@@ -1,0 +1,181 @@
+import { continueTidy, MOST, refusals, runs, saveRun, tidyAll, tidyNote, undoTidy } from "../../contracts/property.ts";
+import type { RunKey, Step, Tidied } from "../../contracts/property.ts";
+import { startsWithOrbit } from "../../contracts/config.ts";
+import type { ManagedWork } from "../../contracts/docmodel.ts";
+import { digest, files, Refusal } from "../../kernel/index.ts";
+import type { Rec, Values } from "../../kernel/index.ts";
+import { FileText } from "../../shared/markdown/text.ts";
+import { lookAgain, lookingAt, refusedIn, rowOf, type Progress } from "./look.ts";
+import { oldRuns } from "./old-runs.ts";
+import type { TidyPart } from "./parts.ts";
+import { bring, sideOf, stepOf, type Side } from "./steps.ts";
+
+type Run = Rec<typeof runs>;
+type Record = Values<typeof runs>;
+
+/** Why one note stays as it is. What has nothing to do with this note ends the run instead. */
+function whyLeft(error: unknown): NonNullable<Step["left"]> {
+  const code = (error as { readonly code?: unknown }).code;
+  if (code === "EBUSY" || code === "EPERM" || code === "EACCES") return "locked";
+  if (!(error instanceof Refusal)) throw error;
+  switch (error.code) {
+    case "no-note": return "gone";
+    case "busy": return "locked";
+    case "managed": case "broken": case "conflict": return "unclear";
+    case "stopped": case "over": case "off": case "cancelled": case "failed": throw error;
+    default: return "right";
+  }
+}
+
+export const tidy: TidyPart = desk => {
+  const { context, rules, notes } = desk, looks = lookingAt(desk), refuse = tidyAll.refuses;
+  let isBusy = false;
+
+  const nameOf = (place: string | undefined, at = context.now()) => {
+    const when = new Date(at), two = (part: number) => String(part).padStart(2, "0");
+    return [`${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}`, ...place === undefined ? [] : [place]].join(" · ");
+  };
+  const keep = async (run: RunKey, { name, state, steps, stopped }: Record) => { await context.own.call(saveRun, { run, name, state, steps, stopped }); };
+  function kept(run: RunKey): Run {
+    const found = context.own.get(runs, run);
+    if (!found) throw new Refusal("no-run", undoTidy.refuses["no-run"]);
+    return found;
+  }
+  function told({ key, $, name, state, steps }: Run, after = 0): Tidied {
+    const left = steps.flatMap(({ path, left }) => left ? [{ path, why: left }] : []), next = after + MOST;
+    return { run: key, name, at: $.made.at!, state, notes: steps.length, left: left.length, rows: left.slice(after, next), next: next < left.length ? next : null };
+  }
+
+  async function* alone(work: () => AsyncGenerator<Progress, Tidied>): AsyncGenerator<Progress, Tidied> {
+    if (isBusy) throw new Refusal("running", refuse.running);
+    isBusy = true;
+    try { return yield* work(); } finally { isBusy = false; }
+  }
+
+  /** The way back is on the disk before the first note is touched, or no note is. */
+  async function begin(run: RunKey, name: string, steps: readonly Step[]): Promise<void> {
+    try { await keep(run, { name, state: "writing", steps, stopped: false }); } catch { throw new Refusal("no-way-back", refuse["no-way-back"]); }
+    const mine = new Map(steps.map(step => [step.path, step]));
+    for (const older of [...context.own.all(runs)]) {
+      if (older.key === run || older.state === "undone") continue;
+      const now = older.steps.map(step => { const own = mine.get(step.path); return own && !step.left && own.before === step.before && own.below === step.below ? { ...step, left: "changed" as const } : step; });
+      if (now.some((step, at) => step !== older.steps[at])) await keep(older.key, { ...older, steps: now });
+      await context.work.breathe();
+    }
+  }
+
+  /** Where the notes are by now that somebody has moved or renamed: each is known by its whole text, and one that stands there twice is known by nothing. */
+  async function* whereabouts(gone: readonly Step[], side: Side, taken: ReadonlySet<string>): AsyncGenerator<Progress, ReadonlyMap<string, string>> {
+    const vault = context.use(files), all = [...vault.all()].filter(({ path, folder }) => !folder && /\.md$/i.test(path) && !taken.has(path)), found = new Map<string, string[]>();
+    for (const [at, { path }] of all.entries()) {
+      const text = await vault.read(path).then(raw => new FileText(raw).text, () => null);
+      if (text !== null) for (const step of gone) if (sideOf(step, text) === side) found.set(step.path, [...found.get(step.path) ?? [], path]);
+      await context.work.breathe();
+      if (at % 50 === 0) yield { done: at, of: all.length };
+    }
+    return new Map([...found].flatMap(([path, [now, ...more]]) => now === undefined || more.length ? [] : [[path, now] as const]));
+  }
+
+  /**
+   * Brings every note of a run to one side. Where a note stands is read from the note, so a run that broke off is simply done again.
+   * While it lasts, `left` marks the notes that this pass has nothing to do with; afterwards those that it couldn't bring there.
+   */
+  async function* bringAll(run: Run, to: Side, work: ManagedWork): AsyncGenerator<Progress, Tidied> {
+    const { key, name } = run, { turn } = work, again = run.state === "undone", stopped = turn.via === "automatic";
+    const steps = again ? run.steps.map(({ left, ...step }): Step => left ? step : { ...step, left: "changed" }) : run.steps;
+    const state = to === "after" ? "writing" : "undoing";
+    let isDone = false;
+    try {
+      const door = await notes, after: Step[] = [], from = to === "after" ? "before" : "after";
+      if (run.state !== state || run.stopped !== stopped) await keep(key, { name, state, steps, stopped });
+      const one = async (step: Step): Promise<Step["left"]> => {
+        turn.signal.throwIfAborted();
+        try { return await bring(door, step, to, work) === null ? "changed" : undefined; } catch (error) { turn.signal.throwIfAborted(); return whyLeft(error); }
+      };
+      for (const [at, { left, ...step }] of steps.entries()) {
+        const why = left ? to === "after" ? left : undefined : await one(step);
+        after.push(why ? { ...step, left: why } : step);
+        await context.work.breathe();
+        yield { done: at + 1, of: steps.length };
+      }
+      const gone = after.filter(({ left }) => left === "gone");
+      if (to === "before" && gone.length) {
+        const now = yield* whereabouts(gone, from, new Set(steps.map(({ path }) => path)));
+        for (const [at, { left, ...step }] of after.entries()) {
+          const path = left === "gone" ? now.get(step.path) : undefined;
+          if (path === undefined) continue;
+          const why = await one({ ...step, path });
+          after[at] = why ? { ...step, left: why } : step;
+        }
+      }
+      await keep(key, { name, state: to === "after" ? "done" : "undone", steps: after, stopped: false });
+      isDone = true;
+      return told(kept(key));
+    } finally {
+      if (!isDone && !context.signal.aborted) await keep(key, { name, state, steps, stopped: true });
+    }
+  }
+
+  /** What the end of the app has broken off is finished at the next start, once. What a person has stopped waits for him. */
+  let isStarted = false;
+  context.defer(context.items(startsWithOrbit, (_, caller) => {
+    if (isStarted) return;
+    isStarted = true;
+    context.work.once("broken off", "idle", async job => {
+      for (const { key, state, stopped } of [...context.own.all(runs)]) if (!stopped && (state === "writing" || state === "undoing")) await job.call(continueTidy, { run: key });
+    }, caller);
+  }));
+
+  return {
+    ...oldRuns(desk, nameOf, keep),
+    listChanges: looks.listChanges,
+    listRuns: () => ({ runs: [...context.own.all(runs)].reverse().map(run => { const { rows: _, next: __, ...ran } = told(run); return ran; }) }),
+    getRun: ({ run, after }) => told(kept(run), after),
+    saveRun(tx, { run, ...values }) {
+      const { state, steps, stopped } = values;
+      if (tx.get(runs, run)) tx.change(runs, run, { state, steps, stopped });
+      else tx.create(runs, values, { key: run });
+    },
+    tidyNote: { async run(input, turn) {
+      const { path: asked, removeTags = [], removeProperties = [], dryRun = false } = input, door = await notes;
+      const { path, text } = await door.read({ file: asked }, turn), scheme = desk.schemeOf(path), refused = (code: keyof typeof refusals) => new Refusal(code, refusals[code], { path });
+      if (scheme === "none") throw refused("no-properties");
+      if (desk.isLeftAlone(path)) throw refused("left");
+      const plan = rules.tidy({ path, text, scheme }, { tags: new Set(removeTags), properties: new Set(removeProperties) }), why = plan.refused === "drawing" ? null : refusedIn(plan, !text.slice(plan.before.length).trim());
+      if (plan.refused === "drawing") throw refused("left");
+      const row = rowOf(path, plan, why);
+      if (dryRun || why !== null || plan.before === plan.after) return row;
+      const step = stepOf(path, text, plan), run: RunKey = `run:${digest(JSON.stringify([context.device, context.now(), step]))}`, name = nameOf(path);
+      await begin(run, name, [step]);
+      const end = (left?: Step["left"]) => keep(run, { name, state: "done", steps: [left ? { ...step, left } : step], stopped: false });
+      let stood: Side | null;
+      try { stood = await bring(door, step, "after", { operation: tidyNote, input, turn }); } catch (error) { if (!context.signal.aborted) await end(whyLeft(error)); throw error; }
+      await end(stood === null ? "changed" : undefined);
+      if (stood === null) throw refused("changed");
+      return { ...row, run };
+    } },
+    tidyAll: { async *run(input, turn) {
+      const { look, notes: many, folder = null, removeTags, removeProperties } = input, run: RunKey = `run:${digest(JSON.stringify([look, many, folder, removeTags, removeProperties]))}`, before = context.own.get(runs, run);
+      if (context.workspace.kind === "team") throw new Refusal("not-yours", refuse["not-yours"]);
+      if (before?.state === "done") return told(before);
+      if (before && before.state !== "writing") throw lookAgain();
+      return yield* alone(async function* () {
+        if (!before) {
+          const shown = looks.of(input), name = nameOf(input.folder);
+          if (!shown) throw lookAgain();
+          if (!shown.steps.length) return { run, name, at: new Date(context.now()).toISOString() as Tidied["at"], state: "done", notes: 0, left: 0, rows: [], next: null };
+          await begin(run, name, shown.steps);
+        }
+        return yield* bringAll(kept(run), "after", { operation: tidyAll, input, turn });
+      });
+    } },
+    continueTidy: { async *run(input, turn) {
+      const run = kept(input.run), { state } = run;
+      return state === "writing" || state === "undoing" ? yield* alone(() => bringAll(run, state === "writing" ? "after" : "before", { operation: continueTidy, input, turn })) : told(run);
+    } },
+    undoTidy: { async *run(input, turn) {
+      const run = kept(input.run);
+      return run.state === "undone" && !run.steps.some(({ left }) => left) ? told(run) : yield* alone(() => bringAll(run, "before", { operation: undoTidy, input, turn }));
+    } },
+  };
+};

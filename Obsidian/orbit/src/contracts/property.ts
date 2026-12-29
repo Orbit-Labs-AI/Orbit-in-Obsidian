@@ -4,9 +4,11 @@ import {
 import type { Language, Of, Solid } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { docmodelModule, managedNotes, noteRegions } from "./docmodel.ts";
+import { deviceTakers, oldDevice, taken } from "./transfer.ts";
 
-const PATH = 1_100, HEAD = 200_000, MOST = 500, NOTES = 1_000_000;
-export const RUNS = 50;
+const PATH = 1_100, NOTES = 1_000_000;
+/** The longest head that a run can keep, the longest list, and how many runs stay. */
+export const HEAD = 200_000, MOST = 500, RUNS = 50;
 
 const notePath = text(PATH, { zh: "哪篇笔记：在仓库中的路径，如 Projects/Delta.md，或持久编号（file:…）", en: "The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…)" });
 const person = text(80), agentName = text(200), tag = text(200), propertyName = text(200);
@@ -199,7 +201,7 @@ const choice = shape({
 });
 export type Choice = Of<typeof choice>;
 const quoted = (names: readonly string[], language: Language) => names.map(name => language === "zh" ? `“${name}”` : `"${name}"`).join(language === "zh" ? "" : ", ");
-/** Names whatever goes, all of it: this sentence is what a person agrees to. */
+/** Names whatever goes, all of it: this sentence says what was done, and what Undo brings back. */
 function removing({ removeTags = [], removeProperties = [] }: Partial<Pick<Choice, keyof typeof removals>>, language: Language): string {
   const zh = language === "zh", parts = [
     ...(removeTags.length ? [`${zh ? "标签" : removeTags.length === 1 ? "the tag " : "the tags "}${quoted(removeTags, language)}`] : []),
@@ -247,13 +249,14 @@ export const runs = collection({
     name: text(PATH + 30, { zh: "何时、在哪里，如 2026-12-29 10:31 · Projects", en: "When and where, such as 2026-12-29 10:31 · Projects" }),
     state: one({ writing: { zh: "进行中或中途停下", en: "At work, or stopped halfway" }, done: { zh: "已完成", en: "Done" }, undoing: { zh: "正在撤销，或撤销中途停下", en: "Being taken back, or stopped at it" }, undone: { zh: "已撤销", en: "Taken back" } }),
     steps: list(step, NOTES),
+    stopped: flag({ zh: "由人停下，或自动继续过一次：不再自己继续", en: "Stopped by a person, or tried once by Orbit itself: it doesn't go on by itself" }),
   },
 });
 /** Only for `context.own`: no agent is offered it, and no tool, note or automatic step can call it. */
 export const saveRun = operation({
   id: "property.save-run", feature: "property.undo", does: "write", silent: true, agent: "never",
   name: { zh: "记下一次整理", en: "Keep a run" }, what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
-  input: shape({ run: runKey, ...runs.fields }), writes: [writes(runs, { create: true, fields: ["state", "steps"] })],
+  input: shape({ run: runKey, ...runs.fields }), writes: [writes(runs, { create: true, fields: ["state", "steps", "stopped"] })],
 });
 
 const ran = {
@@ -284,7 +287,11 @@ export const tidyNote = operation({
   id: "property.tidy", feature: "property.normalize-note", does: "reach", agent: "may", properties: seven,
   name: { zh: "整理这篇笔记的属性", en: "Tidy the properties of this note" },
   what: { zh: "把旧名称、顺序和写法改成 Orbit 的方案。不猜测缺少的值，看不明白的保持原样。", en: "Brings old names, order and form into the workspace's own scheme. Missing values are never guessed, and what isn't clear stays." },
-  input: shape({ path: notePath, removeTags: maybe(removals.removeTags), removeProperties: maybe(removals.removeProperties), dryRun }),
+  input: shape({
+    path: notePath, dryRun,
+    removeTags: maybe(list(tag, MOST, { zh: "去掉哪些标签；不写就都保留", en: "Tags that go; without it all stay" })),
+    removeProperties: maybe(list(propertyName, MOST, { zh: "去掉哪些自设属性；不写就都保留", en: "Properties of the person's own that go; without it all stay" })),
+  }),
   output: shape({ ...rowFields, run: maybe(key("run", { zh: "撤销时传给 property.undo-tidy；没有修改时不给出", en: "For property.undo-tidy; missing when nothing was changed" })) }), refuses: refusals,
   says: ({ path, ...more }, language) => (language === "zh" ? `整理“${path}”的属性` : `Tidy the properties of "${path}"`) + removing(more, language),
   replaces: ["team/orbit-identity/operation/document.normalize", "personal/orbit-personal/operation/document.normalize"],
@@ -295,7 +302,7 @@ const running = {
   "no-properties": refusals["no-properties"],
   "not-yours": { zh: "只有维护者可以整理所有笔记", en: "Only a maintainer can tidy all notes" },
 } as const;
-const ofMany = { does: "reach", agent: "asks", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
+const ofMany = { does: "reach", agent: "may", resumes: true, output: tidied, progress: listChanges.progress, properties: seven } as const;
 export const tidyAll = operation({
   id: "property.tidy-all", feature: "property.normalize-all", ...ofMany,
   name: { zh: "整理所有笔记的属性", en: "Tidy the properties of all notes" },
@@ -316,6 +323,13 @@ export const undoTidy = operation({
   what: { zh: `恢复一次整理之前的属性，最多可追溯最近 ${RUNS} 次。每次都要说明是哪一次；之后又有修改的笔记保持原样并列出。`, en: `Gives notes the properties that they had before one of the last ${RUNS} tidyings, which has to be named. A note that was changed since is left and named.` },
   says: ({ run }, language, nameOf) => language === "zh" ? `撤销笔记属性的整理（${nameOf(run)}）` : `Take back the tidying of ${nameOf(run)}`,
   replaces: ["personal/orbit-personal/operation/document.undoNormalize"],
+});
+/** Personal 0.0.12 kept its way back in a file of its own. A run comes over with the notes that still have the properties it gave them; it is read and never changed. */
+export const takeOver = operation({
+  id: "property.take-over", feature: "property.undo", does: "reach", agent: "may", uses: [oldDevice],
+  name: { zh: "接管旧版的整理记录", en: "Take over the tidying runs of the old version" },
+  what: { zh: "切换之后由 Orbit 调用一次：个人版最近的整理仍可撤销。之后改过的笔记会列出。", en: "Called by Orbit once after the switch: the last tidyings of Personal can still be taken back. Notes that were changed since are named." },
+  input: shape({}), output: taken, says: (_, language) => language === "zh" ? "接管旧版的属性整理记录" : "Take over the tidying runs of the old version",
 });
 export const openTidy = operation({
   id: "property.open", feature: "property.normalize-all", does: "read", agent: "may",
@@ -362,7 +376,7 @@ export const propertyModule = contract({
   what: { zh: "按工作空间自己的方案读写和整理笔记开头的属性。", en: "Reads, writes and tidies the properties at the head of a note after the workspace's own scheme." },
   needs: [docmodelModule], collections: [handovers, runs],
   operations: {
-    continueTidy, creditNote, getProperties, getRun, handOver, listChanges, listRuns, openTidy, saveHandover, saveRun, tidyNote, tidyAll, undoTidy, updateProperties, updatePeople,
+    continueTidy, creditNote, getProperties, getRun, handOver, listChanges, listRuns, openTidy, saveHandover, saveRun, takeOver, tidyNote, tidyAll, undoTidy, updateProperties, updatePeople,
   },
   events: [handedOver], signals: [changed],
   settings: [auto, ownScheme, teamScheme],
@@ -371,13 +385,14 @@ export const propertyModule = contract({
   gives: [
     give(startsWithOrbit, { id: "property.credit", feature: "property.edit-credit", data: null }),
     give(managedNotes, { id: "property.notes", feature: "property.safe-edit", data: {} }),
+    give(deviceTakers, { id: "property.take-over", feature: "property.undo", data: { name: runs.name!, take: takeOver } }),
     give(noteRegions, { id: "property.owner", feature: "property.transfer-owner", data: { use: handOver.id, sealed: true }, ...inTeam }),
     give(propertyReads, { id: "property.reads", feature: "property.model", data: {} }),
     command(tidyNote, { icon: "list-checks", needs: "note", replaces: ["team/orbit-identity/command/normalize-document-properties", "personal/orbit-personal/command/normalize-document-properties"] }),
     tidyDialog,
   ],
   skill: {
-    zh: "改属性用 property.update，不要用 docmodel.patch。整理多篇时先把 property.list-changes 的结果给使用者看，得到同意后把其中的 choice 原样传给 property.tidy-all。保持原样的笔记要逐一告诉他。撤销前先用 property.list-runs 确定是哪一次。",
-    en: "Change properties with property.update, not with docmodel.patch. For many notes show the person property.list-changes first, and only with his consent pass its choice to property.tidy-all as it is. Name the notes that were left. Before you take one back, find out with property.list-runs which one is meant.",
+    zh: "改属性用 property.update，不要用 docmodel.patch。整理多篇时先用 property.list-changes 查看，再把其中的 choice 原样传给 property.tidy-all，不必先问；做完用一句话说明改了几篇、可以撤销，并列出保持原样的笔记。他没有要求时，不要去掉建议之外的标签和属性。撤销前先用 property.list-runs 确定是哪一次。",
+    en: "Change properties with property.update, not with docmodel.patch. For many notes look with property.list-changes first and pass its choice to property.tidy-all as it is, without asking; then say in one sentence how many notes were changed and that it can be taken back, and name those that were left. Unless he asks for it, remove no tag or property that wasn't suggested. Before you take one back, find out with property.list-runs which one is meant.",
   },
 });
