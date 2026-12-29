@@ -201,6 +201,11 @@
     background: var(--orbit-ground);
   }
 
+  /* A part that brings its own row keeps the edge; the acts of the item wait at the end of the text. */
+  .orbit-dialog-text:has(.orbit-root > .orbit-action-row) > .orbit-action-row {
+    position: static;
+  }
+
   .orbit-dialog[data-page] :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-action-row > .orbit-button[data-tone="main"] {
     flex: 1 1 auto;
   }

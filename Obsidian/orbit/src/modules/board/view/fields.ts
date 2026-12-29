@@ -32,8 +32,8 @@ const says = {
 const EDITS: Partial<Record<BoardField, EditField>> = { due: "due", start: "start", estimate: "estimate", priority: "priority", project: "project", assignees: "assignees", acceptor: "acceptor", parents: "parent", tags: "tags" }
 const AT_END = new Set<BoardField>(["due", "start", "estimate", "subtasks", "created", "changed", "finished"])
 
-export function about(board: Board, item: Item): Child {
-  const line = lineOf(board, item)
+export function about(board: Board, item: Item, weekday = true): Child {
+  const line = lineOf(board, item, weekday)
   return line ? h(StateMark, line) : item.goneAbove !== null && !closed(item.row) && sentence(fill(words.goneAbove, { title: short(item.goneAbove) }), {}, "side")
 }
 

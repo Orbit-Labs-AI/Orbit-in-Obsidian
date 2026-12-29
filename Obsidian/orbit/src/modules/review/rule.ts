@@ -18,7 +18,7 @@ const immutableText = no("not-allowed", "审阅过的版本全文一经写入便
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-const actorWho = (by: AccessActor): Who => identities(by.solo ? "solo" : "team", by.person, by.device);
+const actorWho = (by: AccessActor): Who => identities(by.solo ? "solo" : "team", by.person, by.device, { old: true });
 
 function creditedTo(stamp: Stamp | null, by: AccessActor, who: Who, allowAgent = false): boolean {
   if (!stamp || stamp.old) return false;
@@ -38,7 +38,7 @@ function standingFor(before: Review, wrote: KnownRecord<typeof reviews>["wrote"]
   const team = by.solo ? undefined : teamOf(held);
   const evaluation = evaluateReview(held, null, team && { team });
   const actor = { person: by.person, solo: by.solo, maintains: by.maintains, writes: true, ...by.agent && { agent: by.agent } };
-  const asker = team ? team.asker : askerOf(held)?.by ?? null;
+  const asker = team ? team.asker : askerOf(held)?.by || null;
   const can = (version: ReviewRequest["version"] | null) => mayDo(actor, evaluateReview(held, version, team && { team }), asker);
   return { held, evaluation, asker, can };
 }

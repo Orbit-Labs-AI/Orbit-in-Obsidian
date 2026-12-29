@@ -1,0 +1,13 @@
+@layer orbit.parts {
+  .orbit-written,
+  .orbit-written > .orbit-shown.markdown-rendered,
+  .orbit-written > .orbit-shown.markdown-rendered > p {
+    display: inline;
+  }
+
+  .orbit-written > .orbit-shown.markdown-rendered {
+    font-size: inherit !important;
+    line-height: inherit !important;
+    overflow: visible;
+  }
+}

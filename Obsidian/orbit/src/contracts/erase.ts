@@ -1,8 +1,9 @@
 import {
-  Refusal, collection, flag, key, list, maybe, moment, one, operation, orNull, point, service, shape, signal, text, whole, writes,
-  type Context, type Speaker, type Act, type ActId, type By, type Key, type Language, type Moment, type Name, type Of, type Rec, type Revision, type Service, type Words,
+  Refusal, collection, flag, key, list, maybe, moment, one, operation, orNull, point, service, shape, signal, text, way, whole, writes,
+  type AnyCollection, type Context, type Speaker, type Act, type ActId, type By, type Json, type Key, type Language, type Look, type Moment, type Name, type Of, type Rec, type Revision, type Service, type Watch, type Words,
 } from "../kernel/index.ts";
 import type { KeptVersions } from "./guard.ts";
+import { maintainers } from "./maintainers.ts";
 
 export const eraseLimits = {
   maxTargets: 500,
@@ -14,6 +15,9 @@ export const eraseLimits = {
 
 export const eraseScopes = ["private", "shared"] as const;
 export type EraseScope = typeof eraseScopes[number];
+
+export const eraseSharedCollections = ["task.tasks", "comment.comments", "comment.threads"] as const;
+export const canEraseShared = (of: string): boolean => (eraseSharedCollections as readonly string[]).includes(of);
 
 export const erasePlatforms = {
   "store.erase-private": "all",
@@ -256,6 +260,28 @@ export const previewErase = operation({
   example: { input: { targets: [{ of: "memory.entries", key: "memory:k7m2q9xd4p" }] } },
 });
 
+export const openErase = operation({
+  id: "store.open-erase",
+  inNotes: false,
+  feature: "store.erase-dialog",
+  does: "read",
+  agent: "never",
+  name: { en: "Open the erase confirmation", zh: "打开彻底删除确认" },
+  what: {
+    en: "Shows what will be erased for good and the places Orbit cannot reach, then asks once for a person's press. Nothing is written before the person confirms.",
+    zh: "列出将被彻底删除的内容以及 Orbit 无法触及的位置，再由本人确认一次。本人确认前不会写入任何内容。",
+  },
+  input: shape({ item: text<Key>(400, { zh: "哪一条记录", en: "Which item" }) }),
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  refuses: {
+    "not-allowed": eraseRefusals["not-allowed"],
+    empty: eraseRefusals.empty,
+    "mixed-scope": eraseRefusals["mixed-scope"],
+    "too-many": eraseRefusals["too-many"],
+  },
+  example: { input: { item: "task:it12bhwxblp5xmmv" }, output: { shown: "here" } },
+});
+
 export const eraseNow = operation({
   id: "store.erase",
   inNotes: false,
@@ -292,6 +318,47 @@ export const eraseNow = operation({
     ? "彻底抹除 " + targets.length + " 项内容"
     : "Erase " + (targets.length === 1 ? "1 item" : targets.length + " items") + " for good",
   example: { input: { scope: "private", targets: [{ of: "memory.entries", key: "memory:k7m2q9xd4p", revision: "rev" }] } },
+});
+
+export function isWatch(look: Look): look is Look & Watch {
+  const watch: Partial<Watch> = look;
+  return typeof watch.modules === "function" && typeof watch.items === "function";
+}
+
+export function fitsErase(about: Json | undefined, look: Look): boolean {
+  if (!about || typeof about !== "object" || Array.isArray(about) || typeof (about as Record<string, unknown>).item !== "string") return false;
+  if (look.by.agent || !isWatch(look)) return false;
+  const item = (about as { readonly item: string }).item, at = item.indexOf(":");
+  if (at <= 0) return false;
+  const prefix = item.slice(0, at);
+  let collection: AnyCollection | undefined;
+  const stopModules = look.modules(all => {
+    for (const part of all) for (const of of part.of.collections ?? []) {
+      if (of.place === "device") continue;
+      if (Object.values(of.key ?? {}).some(field => field.prefix === prefix)) collection = of;
+    }
+  });
+  stopModules();
+  if (!collection) return false;
+  const row = look.get(collection as never, item as never) as { readonly $?: { readonly private?: boolean; readonly made?: { readonly by?: { readonly person?: string } } } } | undefined;
+  if (!row?.$) return false;
+  if (row.$.private === true) return look.readPrivate();
+  if (!canEraseShared(collection.id)) return false;
+  if (row.$.made?.by?.person === look.by.person) return true;
+  let maintains = false;
+  const stopRoster = look.items(maintainers, ([item]) => { maintains = item?.code?.maintains(look.by.person) === true; });
+  stopRoster();
+  return maintains;
+}
+
+export const eraseMenu = way("menu", openErase, {
+  id: "store.erase-menu",
+  at: ["item", "alphaino.chat"],
+  group: "danger",
+  order: -1,
+  icon: "trash-2",
+  name: { zh: "彻底删除…", en: "Erase for good…" },
+  fits: fitsErase,
 });
 
 export const scheduleErase = operation({
@@ -523,8 +590,8 @@ export function eraseDialogCopy(
     ? { en: "Erase this " + noun.singular.en + " for good?", zh: "彻底抹除这 1 " + noun.singular.zh + "？" }
     : { en: "Erase " + count + " " + noun.plural.en + " for good?", zh: "彻底抹除这 " + count + " " + noun.plural.zh + "？" };
   const base: Name = {
-    en: "Its words will be removed from Orbit’s own files on this device and cannot be undone.",
-    zh: "这些文字会从这台设备的 Orbit 文件中清除，且无法撤销。",
+    en: "Unlike Delete, which moves it to the trash and can be undone, erasing removes these words from Orbit’s own files on this device and cannot be undone.",
+    zh: "与“删除”不同：删除会把它移到回收站，之后还能恢复；彻底抹除会从这台设备的 Orbit 文件中清除这些文字，且无法撤销。",
   };
   const join = (lang: Language) => [base[lang], ...preview.limits.map(limit => limit.says[lang])].join(lang === "zh" ? "" : " ");
   return {

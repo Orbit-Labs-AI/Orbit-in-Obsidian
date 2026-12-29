@@ -20,7 +20,7 @@ import {
   type Revision,
   type Words,
 } from "../../../src/kernel/index.ts";
-import { createHostPrivacy } from "../../../src/platform/host/start.ts";
+import { vaultPrivacy } from "../../../src/platform/host/privacy.ts";
 import { encode, keysOf, newKeys } from "../../kernel/store/adapter.ts";
 import { Disk, hash, random, Time, turn } from "../../kernel/store/disk.ts";
 
@@ -707,69 +707,72 @@ test("erase preview names every unreachable copy across all five carrier and bac
       latest: () => ({ line: JSON.stringify({ vault: "0".repeat(64), commit: "a".repeat(40), at: "2026-12-30T00:00:00.000Z", partial: false }), key: "k", signature: "s" }),
     };
 
-    const cleanSolo = createHostPrivacy({
-      tell() {},
-      method: "obsidian-sync",
-      workspace: "solo",
-      hasGitDir: async () => false,
-      desk: () => offDesk,
-      privateFolderProof: async () => "history",
-      signal: stop.signal,
-    });
+    let liveMethod: string | undefined = "obsidian-sync";
+    const cleanSolo = vaultPrivacy(
+      { privateFolderProof: async () => "history" },
+      () => liveMethod,
+      stop.signal,
+      () => {},
+      { workspace: "solo", hasGitDir: async () => false, desk: () => offDesk },
+    );
+    equal(cleanSolo.sharedSync, true);
+    equal(cleanSolo.git, undefined);
     equal(typeof cleanSolo.gitBackup === "function" ? cleanSolo.gitBackup() : cleanSolo.gitBackup, false);
     equal(await cleanSolo.privateHistory?.(), "none");
 
-    const hybridWithHistory = createHostPrivacy({
-      tell() {},
-      method: "obsidian-sync",
-      workspace: "solo",
-      hasGitDir: async () => true,
-      desk: () => activeDesk,
-      privateFolderProof: async () => "history",
-      signal: stop.signal,
-    });
+    liveMethod = "git";
+    equal(cleanSolo.sharedSync, false);
+    equal(typeof cleanSolo.git, "function");
+    equal(typeof cleanSolo.gitBackup === "function" ? cleanSolo.gitBackup() : cleanSolo.gitBackup, true);
+    equal(await cleanSolo.privateHistory?.(), "history");
+
+    const hybridWithHistory = vaultPrivacy(
+      { privateFolderProof: async () => "history" },
+      () => "obsidian-sync",
+      stop.signal,
+      () => {},
+      { workspace: "solo", hasGitDir: async () => true, desk: () => activeDesk },
+    );
+    equal(hybridWithHistory.sharedSync, true);
     equal(typeof hybridWithHistory.gitBackup === "function" ? hybridWithHistory.gitBackup() : hybridWithHistory.gitBackup, true);
     equal(await hybridWithHistory.privateHistory?.(), "history");
 
-    const priorReceiptOnly = createHostPrivacy({
-      tell() {},
-      method: "obsidian-sync",
-      workspace: "solo",
-      hasGitDir: async () => false,
-      desk: () => receiptDesk,
-      privateFolderProof: async () => "excluded",
-      signal: stop.signal,
-    });
+    const priorReceiptOnly = vaultPrivacy(
+      { privateFolderProof: async () => "excluded" },
+      () => "obsidian-sync",
+      stop.signal,
+      () => {},
+      { workspace: "solo", hasGitDir: async () => false, desk: () => receiptDesk },
+    );
     equal(typeof priorReceiptOnly.gitBackup === "function" ? priorReceiptOnly.gitBackup() : priorReceiptOnly.gitBackup, true);
     equal(await priorReceiptOnly.privateHistory?.(), "excluded");
 
-    const mobileWithGit = createHostPrivacy({
-      tell() {},
-      method: "obsidian-sync",
-      workspace: "solo",
-      hasGitDir: async () => true,
-      signal: stop.signal,
-    });
+    const mobileWithGit = vaultPrivacy(
+      undefined,
+      () => "obsidian-sync",
+      stop.signal,
+      () => {},
+      { workspace: "solo", hasGitDir: async () => true },
+    );
     equal(await mobileWithGit.privateHistory?.(), "unknown");
 
-    const failingProbe = createHostPrivacy({
-      tell() {},
-      method: "git",
-      workspace: "team",
-      hasGitDir: async () => true,
-      privateFolderProof: async () => { throw new Error("git missing"); },
-      signal: stop.signal,
-    });
+    const failingProbe = vaultPrivacy(
+      { privateFolderProof: async () => { throw new Error("git missing"); } },
+      () => "git",
+      stop.signal,
+      () => {},
+      { workspace: "team", hasGitDir: async () => true },
+    );
     equal(typeof failingProbe.gitBackup === "function" ? failingProbe.gitBackup() : failingProbe.gitBackup, true);
     equal(await failingProbe.privateHistory?.(), "unknown");
 
-    const failingStat = createHostPrivacy({
-      tell() {},
-      method: "obsidian-sync",
-      workspace: "solo",
-      hasGitDir: async () => { throw new Error("stat failed"); },
-      signal: stop.signal,
-    });
+    const failingStat = vaultPrivacy(
+      undefined,
+      () => "obsidian-sync",
+      stop.signal,
+      () => {},
+      { workspace: "solo", hasGitDir: async () => { throw new Error("stat failed"); } },
+    );
     equal(await failingStat.privateHistory?.(), "unknown");
   });
 });

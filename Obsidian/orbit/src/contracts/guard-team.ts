@@ -1,6 +1,6 @@
 import {
   collection, dialog, each, flag, give, key, list, maybe, moment, named, one, operation, orNull, service, setting, settingsPart, shape, signal, text, whole, writes,
-  type Of, type Rec, type Words,
+  updateSettings, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
 import {
   guardTeamOldRights, heldConfigReasons, pinMethods, protectionLimits, signerStates,
@@ -32,6 +32,8 @@ const termEntry = shape({
   at: moment(),
   before: list(personId, MOST_MAINTAINERS),
   after: list(personId, MOST_MAINTAINERS),
+  pinned: maybe(list(text(32, { zh: "交接时已接受的团队记录摘要", en: "Digest of a team record accepted before the handover" }), 1_000)),
+  acts: maybe(named(whole(1, 1e9), 5_000, text(64), { zh: "交接时名单中变动的人的各台设备已到达这里的最后一次操作", en: "The last act that had arrived from each device run of the people who came or left" })),
   erased: maybe(list(acceptedErase, 10_000)),
 });
 
@@ -40,12 +42,13 @@ const termEntry = shape({
  * Authority and handover resolution live in one file (authority.ts) so the user's choice in identity/team.md #1 stays isolated.
  */
 export const maintainerRoster = collection({
-  id: "guard.maintainers", feature: "guard.hand-over-maintainers",
+  id: "guard.maintainers", teamRight: "roster", signed: ["administrator", "founding", "written"], feature: "guard.hand-over-maintainers",
   name: { zh: "团队维护者名单", en: "Team maintainer list" },
   oldRights: guardTeamOldRights["guard.maintainers"],
   key: { roster: key("roster") },
   fields: {
     administrator: maybe(personId),
+    founding: maybe(shape({ person: personId, folder: text(201) })),
     members: each(personId, MOST_MAINTAINERS, { zh: "当前维护者", en: "Current maintainers" }),
     written: list(personId, MOST_MAINTAINERS, { zh: "最近一次保存的维护者名单快照（用于发现并发分歧与防止双方互删后变空）", en: "Last saved maintainer list snapshot (detects concurrent divergence and prevents empty mutual removals)" }),
     terms: named(termEntry, 200, termId, { zh: "维护者名单历史变更记录（用于确认离任维护者在任时写下的规则）", en: "Historical maintainer list transitions (verifies rules written by former maintainers while in charge)" }),
@@ -63,7 +66,7 @@ export type MaintainerRoster = Rec<typeof maintainerRoster>;
 
 /** Protected paths, exceptions, top-level folder restriction and optional Git hook (replaces Tools/obsidian/protection.json). */
 export const protectedRules = collection({
-  id: "guard.protected", feature: "guard.protected-paths",
+  id: "guard.protected", teamRight: "maintainer", feature: "guard.protected-paths",
   name: { zh: "受保护路径规则", en: "Protected path rules" },
   oldRights: guardTeamOldRights["guard.protected"],
   key: { rule: key("rule") },
@@ -115,7 +118,7 @@ export type SignerPin = Rec<typeof signerPin>;
 
 /** Approved third-party or team plugin builds with SHA-256 hashes (imported once at switch from collaboration-plugins.json / team-plugins.json). */
 export const approvedBuilds = collection({
-  id: "guard.approved-builds", feature: "guard.unapproved-plugins",
+  id: "guard.approved-builds", teamRight: "maintainer", feature: "guard.unapproved-plugins",
   name: { zh: "批准的团队插件构建", en: "Approved team plugin builds" },
   oldRights: guardTeamOldRights["guard.approved-builds"],
   key: { plugin: key("plugin") },
@@ -370,6 +373,38 @@ export const installPreflightHost = service<InstallPreflightHost>("host.install-
 const teamOnly = { workspace: "team" } as const;
 const teamMaintainer = { workspace: "team", role: "maintainer" } as const;
 
+export interface TeamOrigin {
+  mayBegin(empty: (text: string) => boolean, signal: AbortSignal): Promise<boolean>;
+}
+
+export const teamOrigin = service<TeamOrigin>("host.team-origin", {
+  zh: "请在能读取仓库和 Git 历史的电脑上开始团队设置。",
+  en: "Start team setup on a computer that can read the vault and its Git history.",
+}, ["guard"]);
+
+export const beginTeam = operation({
+  id: "guard.begin-team", feature: "guard.hand-over-maintainers", does: "write", agent: "never",
+  when: teamOnly, uses: [teamOrigin], with: [updateSettings],
+  name: { zh: "开始团队设置", en: "Start team setup" },
+  what: {
+    zh: "我将成为这支团队的首位超级管理员，可以任命多位维护者，并确认下面的额外私有文件夹。",
+    en: "I will become this team's first super administrator, able to appoint maintainers, and confirm the additional private folder below.",
+  },
+  input: shape({ folder: text(201, { zh: "额外的私有文件夹，留空表示没有", en: "Additional private folder, blank for none" }), yieldTo: maybe(personId) }),
+  writes: [writes(maintainerRoster, { create: true, fields: ["administrator", "members", "written", "founding"] })],
+  refuses: {
+    existing: {
+      zh: "已有维护者名单或无法确认名单为空。请联系团队的超级管理员或原维护者核对名单和 Git 历史。",
+      en: "A maintainer list exists or could not be ruled out. Ask the team's administrator or previous maintainers to check the roster and Git history.",
+    },
+  },
+  says: ({ folder, yieldTo }, language) => yieldTo
+    ? language === "zh" ? `交由 ${yieldTo} 管理团队。` : `Leave team administration to ${yieldTo}.`
+    : language === "zh"
+    ? `成为首位超级管理员；额外的私有文件夹：${folder || "无"}。`
+    : `Become the first super administrator. Additional private folder: ${folder || "none"}.`,
+});
+
 export const teamGuardStatus = operation({
   id: "guard.team-status", feature: "guard.hand-over-maintainers", does: "read", agent: "may", when: teamOnly,
   name: { zh: "查看保护规则与验证状态", en: "Check protection and verification status" },
@@ -381,6 +416,8 @@ export const teamGuardStatus = operation({
   output: shape({
     verified: orNull(flag()),
     administrator: orNull(personId),
+    canBegin: maybe(flag()),
+    founders: maybe(list(personId, MOST_MAINTAINERS)),
     maintains: orNull(flag()),
     maintainers: list(personId, MOST_MAINTAINERS),
     diverged: flag(),
@@ -394,6 +431,7 @@ export const teamGuardStatus = operation({
     }),
     signerState: one(signerStates),
     signingUnavailable: flag(),
+    refusedWrites: maybe(list(shape({ author: text(200), target: text(300) }), 20)),
     heldConfigCount: count,
     heldConfig: list(shape({
       path: vaultPath, reason: one(heldConfigReasons), says: wordsShape, at: moment(),
@@ -443,7 +481,7 @@ export const keepErases = operation({
   },
   input: shape({}),
   output: shape({ count }),
-  writes: [writes(maintainerRoster, { create: true, fields: ["terms"] })],
+  writes: [writes(maintainerRoster, { create: true, fields: ["administrator", "members", "written", "terms", "logins", "genesis", "source"] })],
   refuses: {
     denied: { zh: "只有已验证的维护者可以续签已接受的抹除清单。", en: "Only a verified maintainer can sign accepted erases." },
   },
@@ -619,6 +657,11 @@ export const teamProtectionPart = settingsPart({
   when: teamOnly,
   name: { zh: "保护规则与签名", en: "Protection rules and signing" },
   icon: "shield-check",
+});
+
+export const beginTeamDialog = dialog({
+  id: "guard.begin-team-dialog", feature: "guard.hand-over-maintainers", when: teamOnly,
+  name: beginTeam.name, icon: "user-round-plus", size: "small", input: shape({}),
 });
 
 export const handOverDialog = dialog({

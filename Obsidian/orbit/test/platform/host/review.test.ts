@@ -516,7 +516,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     getMostRecentLeaf() { return null; },
     getLeavesOfType() { return []; },
     iterateAllLeaves() {},
-    containerEl: { ownerDocument: { defaultView: window } },
+    containerEl: { ownerDocument: { defaultView: window, querySelector: () => null } },
   };
   const registrations: string[] = [];
   Object.assign(globalThis, { __orbitTestNotices: messages });
@@ -702,9 +702,7 @@ test("a different target is never replaced and the conflict names both folders",
   const notes = { "Orbit/README.md": renderStoreReadme("team"), "Orbit-Ob/README.md": "already here" };
   const { files, open, notices } = await rootFixture(t, notes);
   await open();
-  for (const [name, bytes] of Object.entries(notes)) assert.equal(files.get(name), bytes);
-  assert.equal(files.size, Object.keys(notes).length + 1);
-  assert.equal(files.get("Orbit-Ob/migration/orbit-ob/1"), '{"schema":1}\n');
+  assert.deepEqual(Object.fromEntries(files), notes);
   assert.ok(notices.some(line => line.includes("Orbit/") && line.includes("Orbit-Ob/") && line.includes("README.md")));
 });
 
@@ -736,6 +734,9 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const { identityReads } = await import("../../../src/contracts/identity.ts");
   const { handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
   const { Hub } = await import("../../kit/world/carriers.ts");
+  const { SigningWorld } = await import("../../kit/world/platform/keys.ts");
+  const { verifiedGit } = await import("../../modules/guard/team-fixtures.ts");
+  const world = await SigningWorld.withPeople(243, ["alice", "bob"]), hub = new Hub(world), owners = new Map<string, string>();
   const idContract = contract({
     id: "identity", fixed: true, name: { en: "Identity", zh: "身份" }, what: { en: "Verified test devices", zh: "已验证测试设备" },
     points: [identityReads], gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })],
@@ -747,7 +748,10 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
         gives: {
           "identity.reads": {
             here: () => ({ called: context.me }) as never,
-            author: (wrote: Stamp) => (wrote.device === "device-" + wrote.by?.person ? wrote.by!.person : null),
+            author: (wrote: Stamp) => (owners.get(wrote.device!) === wrote.by?.person ? wrote.by!.person : null),
+            devicesOf: (person: string) => [...owners].flatMap(([device, owner]) => owner === person ? [device] : []),
+            vouches: (key: string, _: string, person: string) => world.vouches(key, person),
+            isHere: () => false,
             mine: () => [context.me],
           } as never,
         },
@@ -755,10 +759,9 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
     }),
   };
   const guard = [...modules.filter(m => m.of.id === "guard"), verifiedIdentity];
-  const world = new World(243), hub = new Hub(world);
   const open = async (person: string) => {
-    const dev = new Device(world, guard, person);
-    dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, ...(person === "alice" && { environment: { role: "maintainer" } }) });
+    const dev = new Device(world, guard, person, { keys: world.keys(person) });
+    dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, services: [verifiedGit("alice")], ...(person === "alice" && { environment: { role: "maintainer" } }) });
     await dev.open();
     t.after(() => dev.close());
     await world.finish(dev.orbit.part("identity").start());
@@ -772,7 +775,7 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const initial = {
     key: "roster:team",
     record: { from: "orbit-sync", edition: "team" as const, place: "Tools/obsidian/sync.json",
-      values: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } },
+      values: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: "a".repeat(40), source: "old" } },
   };
   for (const outcome of ["taken", "nothing-new"]) {
     const result = await world.finish(alice.orbit.me.call(importMaintainers.team, initial, { press: alice.orbit.press() }));
@@ -787,26 +790,31 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
       await world.finish(dev.orbit.still());
     }
   };
-  const stamp = (person: string): Stamp => ({ act: `act.${world.now}`, n: 1, at: new Date(world.now).toISOString(), device: "device-" + person, by: { person } });
-  const first = stamp("alice");
+  const stamp = async ({ orbit, person }: Device): Promise<Stamp> => {
+    const { act, n, at, by, device } = await world.finish(orbit.store.commit({ by: { person }, op: "test.wrote", via: "window", do: [] }));
+    owners.set(device, person);
+    return { act, n, at, by, device };
+  };
+  const first = await stamp(alice);
   world.now += 60000;
   await world.finish(alice.orbit.me.call(handOverMaintainers, { add: ["bob"] }, { press: alice.orbit.press() }));
   await share();
   assert.equal(bob.orbit.unmet({ role: "maintainer" }), undefined);
   world.now += 60000;
-  const middle = stamp("bob");
+  const middle = await stamp(bob);
   world.now += 60000;
   await world.finish(alice.orbit.me.call(handOverMaintainers, { remove: ["alice"] }, { press: alice.orbit.press() }));
   await share();
   assert.equal(alice.orbit.unmet({ role: "maintainer" }), "role");
   world.now += 60000;
-  const after = stamp("bob");
+  const after = await stamp(bob);
+  await share();
   const disk = phone(vault);
   for (const [path, text] of hub.files) await disk.write(path, text);
   const time = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock: time });
   t.after(() => sync.dispose());
   let restarts = 0;
-  const openHost = () => start(app, guard, {}, () => {}, { version: "0.1.0-dev.24", language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarts++; } });
+  const openHost = () => start(app, guard, { services: [verifiedGit("alice")] }, () => {}, { version: "0.1.0-dev.24", language: () => "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarts++; } });
   const initialHost = openHost();
   try {
     const { pendingIdentity } = await initialHost.ready;
@@ -1181,6 +1189,82 @@ test("a disk that does not answer keeps neither Obsidian from opening nor from q
   assert.equal(await within(2000, asked), "done", "startup reached the deliberately stalled adapter");
   const quit = await within(6_000, orbit.close());
   assert.deepEqual({ opened, quit }, { opened: "done", quit: "done" });
+});
+test("a team marker in the new root makes a vault a team, and a solo store never gets one", { tags: ["runtime.solo-workspace-mode", "store.locate-folder"] }, async () => {
+  const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Notes"), told: string[] = [];
+  await vault.mkdir("Orbit-Ob");
+  await vault.mkdir("Orbit-Ob/log");
+  await vault.mkdir("Orbit-Ob/log/me");
+  await vault.write("Orbit-Ob/log/me/2026-01-01.jsonl", "{}\n");
+  await vault.write("Orbit-Ob/README.md", "# Orbit");
+  assert.equal((await open()).kind, "solo");
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), true);
+  assert.equal(await vault.read("Orbit-Ob/team.json"), '{"schema":1}\n');
+  assert.equal((await open()).kind, "team");
+  await vault.write("Orbit-Ob/team.json", "kept by hand");
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), false);
+  assert.equal(await vault.read("Orbit-Ob/team.json"), "kept by hand");
+  assert.deepEqual(told, []);
+});
+
+test("a team marker left in the earlier root counts, and an unwritable new root says so", { tags: ["store.locate-folder"] }, async () => {
+  const earlier = obsidian();
+  await earlier.mkdir("Orbit");
+  await earlier.write("Orbit/team.json", '{"schema":1}\n');
+  assert.equal((await location.workspace(earlier, ".obsidian", "Notes")).kind, "team");
+
+  const vault = obsidian(), told: string[] = [];
+  vault.write = async () => { throw new Error("EROFS"); };
+  assert.equal(await location.markTeam(vault, words => told.push(words.en)), false);
+  assert.equal(told.length, 1);
+  assert.equal((await location.workspace(vault, ".obsidian", "Notes")).kind, "solo");
+});
+
+test("a team marker arriving in a solo vault pauses writes and restarts Orbit", { tags: ["store.locate-folder"] }, async () => {
+  const vault = obsidian();
+  let restarts = 0;
+  const state = location.monitor(vault, ".obsidian", "Notes", () => { restarts++; });
+  assert.equal((await state.open()).kind, "solo");
+  await vault.mkdir("Orbit-Ob");
+  await vault.write("Orbit-Ob/team.json", '{"schema":1}\n');
+  state.arrived("Orbit-Ob/team.json");
+  await new Promise(done => setTimeout(done, 20));
+  assert.equal(restarts, 1);
+  assert.equal(state.paused(), true);
+});
+test("a team marker arriving under Orbit-Ob reaches the monitor through the vault watch", { tags: ["store.locate-folder"] }, async t => {
+  await plugin(t);
+  const { watch } = await import("../../../src/platform/host/start.ts");
+  const handlers = new Map<string, (file: { path: string }) => void>(), arrived: (string | undefined)[] = [], reported: (string | undefined)[] = [];
+  const app = { vault: { on(name: string, fn: (file: { path: string }) => void) { handlers.set(name, fn); return fn; }, offref() {} } };
+  const life = new AbortController();
+  const { observe } = watch(app as never, { woke() {} } as never, life.signal, path => arrived.push(path), () => {}, () => {});
+  observe(path => reported.push(path), life.signal);
+  for (const path of ["Orbit-Ob/team.json", "Orbit-Ob/log/me/2026-01-01.jsonl"]) handlers.get("create")!({ path });
+  assert.deepEqual(arrived, ["Orbit-Ob/team.json", "Orbit-Ob/log/me/2026-01-01.jsonl"]);
+  assert.deepEqual(reported, ["team.json", "log/me/2026-01-01.jsonl"]);
+});
+
+test("the team marker is written into a vault that has no Orbit-Ob folder yet", { tags: ["store.locate-folder"] }, async () => {
+  const files = new Map<string, string>(), dirs = new Set<string>();
+  const dirOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const strict = {
+    async stat(path: string) {
+      if (!files.has(path) && !dirs.has(path)) return null;
+      return { type: files.has(path) ? "file" as const : "folder" as const, size: files.get(path)?.length ?? 0, mtime: 1, ctime: 1 };
+    },
+    async list(dir: string) { return { files: [...files.keys()].filter(path => dirOf(path) === dir), folders: [...dirs].filter(path => dirOf(path) === dir) }; },
+    async read(path: string) { return files.get(path)!; },
+    async mkdir(dir: string) { if (dirs.has(dir)) throw new Error("EEXIST"); dirs.add(dir); },
+    async write(path: string, text: string) { if (!dirs.has(dirOf(path))) throw new Error("ENOENT"); files.set(path, text); },
+  };
+  const told: string[] = [];
+  assert.equal(await location.markTeam(strict, words => told.push(words.en)), true);
+  assert.equal(told.length, 0);
+  assert.equal(files.get("Orbit-Ob/team.json"), '{"schema":1}\n');
+  assert.equal((await location.workspace(strict, ".obsidian", "Notes")).kind, "team");
+  assert.equal(await location.markTeam(strict, words => told.push(words.en)), false);
+  assert.equal(told.length, 0);
 });
 
 test("recordHealth.watch supports multiple concurrent aside observers without clobbering", async t => {
