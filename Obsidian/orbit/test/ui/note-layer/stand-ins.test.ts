@@ -372,7 +372,16 @@ test("switching path refreshes stand-ins for the new note", { tags: ["card.show"
   ed.destroy();
 });
 
-test("StandPlace type matches host contract", () => {
+test("StandPlace type matches host contract and lineHeight adjusts collapsed estimatedHeight", { tags: ["card.show"] }, () => {
   const check = (_place: StandPlace) => {};
   assert.equal(typeof check, "function");
+  const registry = new StandInRegistry();
+  registry.register({
+    where: "line",
+    of: link => link.title === "card" ? { key: link.to, height: 120, draw: () => () => createElement("div", null, link.to) } : null,
+  });
+  const ed = makeEditor('[One](https://example.com/1 "card")\nNext', registry);
+  const w = decorationsOf(ed.view.state).find(d => d.spec.block === true)?.spec.widget as WidgetType;
+  assert.equal(w.estimatedHeight, 120);
+  ed.destroy();
 });

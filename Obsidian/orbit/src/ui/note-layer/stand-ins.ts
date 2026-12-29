@@ -71,6 +71,7 @@ interface StandInState {
   readonly path: string;
   readonly live: boolean;
   readonly version: number;
+  readonly lineHeight: number;
   readonly candidates: readonly Candidate[];
   readonly entries: readonly StandInEntry[];
   readonly decorations: DecorationSet;
@@ -97,6 +98,7 @@ const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
 
 const refreshStandIns = StateEffect.define<number>();
 const setProtected = StateEffect.define<Uint8Array>();
+const setLineHeight = StateEffect.define<number>();
 
 const slots = new WeakMap<HTMLElement, MountedSlot>();
 const EMPTY_MARKS: readonly StandInMark[] = [];
@@ -209,20 +211,26 @@ class StandInWidget extends WidgetType {
   readonly #field: StateField<StandInState>;
   readonly #path: string;
   readonly #version: number;
+  readonly #lineHeight: number;
   readonly #entry: StandInEntry;
   readonly #markSig: string;
 
-  constructor(env: StandInEditorHost, field: StateField<StandInState>, path: string, version: number, entry: StandInEntry) {
+  constructor(env: StandInEditorHost, field: StateField<StandInState>, path: string, version: number, lineHeight: number, entry: StandInEntry) {
     super();
     this.#env = env;
     this.#field = field;
     this.#path = path;
     this.#version = version;
+    this.#lineHeight = lineHeight;
     this.#entry = entry;
     this.#markSig = markSig(entry.marks);
   }
 
   override get estimatedHeight(): number {
+    if (this.#entry.height <= 0) return -1;
+    if (!this.#entry.isEdited && !this.#entry.prefixed && this.#lineHeight > 0) {
+      return Math.max(1, this.#entry.height - this.#lineHeight);
+    }
     return this.#entry.height;
   }
 
@@ -329,8 +337,7 @@ class StandInWidget extends WidgetType {
       line: () => currentEntry()?.line ?? null,
     };
 
-    const mounted: Mounted = mount(host, bodyEl, this.#entry.standIn.draw(place, ground, widgetLife));
-
+    let mounted: Mounted | null = null;
     const slot: MountedSlot = {
       entry: this.#entry,
       path: this.#path,
@@ -341,11 +348,13 @@ class StandInWidget extends WidgetType {
       badgesEl,
       applyMarks,
       end: () => {
-        mounted.end();
+        mounted?.end();
+        mounted = null;
         widgetLife.end();
       },
     };
     slots.set(box, slot);
+    mounted = mount(host, bodyEl, this.#entry.standIn.draw(place, ground, widgetLife));
     applyMarks(this.#entry.marks, this.#entry.isEdited);
 
     widgetLife.size(box, ({ width, height }) => {
@@ -364,7 +373,8 @@ class StandInWidget extends WidgetType {
       const selection = win.getSelection?.();
       if (selection && !selection.isCollapsed && selection.toString().length > 0) return;
       const target = event.target as Element | null;
-      if (target?.closest(INTERACTIVE)) return;
+      const hit = target?.closest(INTERACTIVE);
+      if (hit && hit !== box && box.contains(hit)) return;
       const cur = currentEntry();
       if (!cur) return;
       view.dispatch({
@@ -409,6 +419,7 @@ function buildEntriesAndDecorations(
   state: EditorState,
   path: string,
   version: number,
+  lineHeight: number,
   candidates: readonly Candidate[],
 ): { readonly entries: readonly StandInEntry[]; readonly decorations: DecorationSet } {
   const visible = candidates.filter(c => !c.blocked);
@@ -444,7 +455,7 @@ function buildEntriesAndDecorations(
       if (cand.linkTo > cand.linkFrom) ranges.push(hide.range(cand.linkFrom, cand.linkTo));
     }
     const { at, side } = seatOf(doc, cand.lineFrom, cand.lineTo);
-    const widget = new StandInWidget(env, field, path, version, entry);
+    const widget = new StandInWidget(env, field, path, version, lineHeight, entry);
     ranges.push(Decoration.widget({ widget, block: true, side }).range(at));
   }
 
@@ -475,10 +486,11 @@ export function standInsIn(state: EditorState): readonly StandInEntry[] {
 export function createStandInsExtension(env: StandInEditorHost): Extension {
   const debounceMs = env.debounceMs ?? DEFAULT_DEBOUNCE_MS;
 
-  const emptyState = (path: string, live: boolean, version: number): StandInState => ({
+  const emptyState = (path: string, live: boolean, version: number, lineHeight: number): StandInState => ({
     path,
     live,
     version,
+    lineHeight,
     candidates: [],
     entries: [],
     decorations: Decoration.none,
@@ -491,16 +503,19 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
       const path = env.pathOf(state);
       const live = env.isLivePreview(state);
       const version = env.registry.version;
-      if (!env.registry.hasAny || !live || !path) return emptyState(path, live, version);
+      const lineHeight = 0;
+      if (!env.registry.hasAny || !live || !path) return emptyState(path, live, version, lineHeight);
       const { candidates, hasCandidateLines } = scanWholeDoc(env, state, path);
-      const { entries, decorations } = buildEntriesAndDecorations(env, standInField, state, path, version, candidates);
-      return { path, live, version, candidates, entries, decorations, needsProtect: false, hasCandidateLines };
+      const { entries, decorations } = buildEntriesAndDecorations(env, standInField, state, path, version, lineHeight, candidates);
+      return { path, live, version, lineHeight, candidates, entries, decorations, needsProtect: false, hasCandidateLines };
     },
     update(prev, tr) {
       const path = env.pathOf(tr.state);
       const live = env.isLivePreview(tr.state);
       let version = prev.version;
+      let lineHeight = prev.lineHeight;
       let refreshed = false;
+      let heightChanged = false;
       let nextProtected: Uint8Array | null = null;
       for (const effect of tr.effects) {
         if (effect.is(refreshStandIns)) {
@@ -508,19 +523,22 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
           refreshed = true;
         } else if (effect.is(setProtected)) {
           nextProtected = effect.value;
+        } else if (effect.is(setLineHeight) && effect.value > 0 && effect.value !== lineHeight) {
+          lineHeight = effect.value;
+          heightChanged = true;
         }
       }
 
       if (!env.registry.hasAny || !live || !path) {
-        return prev.entries.length || prev.candidates.length || prev.path !== path || prev.live !== live || prev.version !== version
-          ? emptyState(path, live, version)
+        return prev.entries.length || prev.candidates.length || prev.path !== path || prev.live !== live || prev.version !== version || heightChanged
+          ? emptyState(path, live, version, lineHeight)
           : prev;
       }
 
       if (refreshed || path !== prev.path || !prev.live) {
         const { candidates, hasCandidateLines } = scanWholeDoc(env, tr.state, path);
-        const { entries, decorations } = buildEntriesAndDecorations(env, standInField, tr.state, path, version, candidates);
-        return { path, live, version, candidates, entries, decorations, needsProtect: false, hasCandidateLines };
+        const { entries, decorations } = buildEntriesAndDecorations(env, standInField, tr.state, path, version, lineHeight, candidates);
+        return { path, live, version, lineHeight, candidates, entries, decorations, needsProtect: false, hasCandidateLines };
       }
 
       if (nextProtected) {
@@ -532,9 +550,9 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
           changed = true;
           return { ...cand, blocked };
         });
-        if (!changed) return prev.needsProtect ? { ...prev, needsProtect: false } : prev;
-        const { entries, decorations } = buildEntriesAndDecorations(env, standInField, tr.state, path, version, candidates);
-        return { ...prev, candidates, entries, decorations, needsProtect: false };
+        if (!changed && !heightChanged) return prev.needsProtect ? { ...prev, needsProtect: false } : prev;
+        const { entries, decorations } = buildEntriesAndDecorations(env, standInField, tr.state, path, version, lineHeight, candidates);
+        return { ...prev, lineHeight, candidates, entries, decorations, needsProtect: false };
       }
 
       if (tr.docChanged) {
@@ -590,11 +608,11 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
           : kept;
         const hasCandidateLines = prev.hasCandidateLines || sawNewCandidateLine || candidates.length > 0;
         const needsProtect = candidates.length > 0;
-        const { entries, decorations } = buildEntriesAndDecorations(env, standInField, tr.state, path, version, candidates);
-        return { path, live, version, candidates, entries, decorations, needsProtect, hasCandidateLines };
+        const { entries, decorations } = buildEntriesAndDecorations(env, standInField, tr.state, path, version, lineHeight, candidates);
+        return { path, live, version, lineHeight, candidates, entries, decorations, needsProtect, hasCandidateLines };
       }
 
-      if (!prev.candidates.length) return prev;
+      if (!prev.candidates.length) return heightChanged ? { ...prev, lineHeight } : prev;
 
       const allMarks = readMarks(tr.state);
       const nextEntries = prev.entries.map(entry => ({
@@ -602,9 +620,9 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
         isEdited: hitsLine(tr.state, entry.lineFrom, entry.lineTo),
         marks: marksOn(allMarks, entry.lineFrom, entry.lineTo),
       }));
-      if (sameViewEntries(prev.entries, nextEntries)) return prev;
-      const { entries, decorations } = buildEntriesAndDecorations(env, standInField, tr.state, path, version, prev.candidates);
-      return { ...prev, entries, decorations };
+      if (!heightChanged && sameViewEntries(prev.entries, nextEntries)) return prev;
+      const { entries, decorations } = buildEntriesAndDecorations(env, standInField, tr.state, path, version, lineHeight, prev.candidates);
+      return { ...prev, lineHeight, entries, decorations };
     },
     provide: field => [
       EditorView.decorations.from(field, value => value.decorations),
@@ -617,7 +635,16 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
       readonly #view: EditorView;
       readonly #stopWatch: End;
       #cancelProtect: End | null = null;
+      #cancelLineHeight: End | null = null;
       #destroyed = false;
+
+      #syncLineHeight() {
+        const lh = Math.round(this.#view.defaultLineHeight || 0);
+        const cur = this.#view.state.field(standInField, false);
+        if (lh > 0 && cur && cur.lineHeight !== lh) {
+          this.#view.dispatch({ effects: setLineHeight.of(lh) });
+        }
+      }
 
       constructor(view: EditorView) {
         this.#view = view;
@@ -626,6 +653,10 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
           this.#cancelProtect?.();
           this.#cancelProtect = null;
           this.#view.dispatch({ effects: refreshStandIns.of(env.registry.version) });
+        });
+        this.#cancelLineHeight = env.host.clock.after(0, () => {
+          this.#cancelLineHeight = null;
+          if (!this.#destroyed) this.#syncLineHeight();
         });
       }
 
@@ -657,6 +688,8 @@ export function createStandInsExtension(env: StandInEditorHost): Extension {
         this.#destroyed = true;
         this.#cancelProtect?.();
         this.#cancelProtect = null;
+        this.#cancelLineHeight?.();
+        this.#cancelLineHeight = null;
         this.#stopWatch();
       }
     },

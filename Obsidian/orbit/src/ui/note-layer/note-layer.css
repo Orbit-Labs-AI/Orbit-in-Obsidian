@@ -46,7 +46,7 @@
   .orbit-stand-in {
     display: block;
     block-size: auto;
-    padding-block: calc(var(--orbit-text) * 0.375);
+    padding-block: 0;
     font: inherit;
     line-height: inherit;
     white-space: normal;
