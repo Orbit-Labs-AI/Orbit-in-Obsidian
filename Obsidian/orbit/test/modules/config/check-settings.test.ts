@@ -20,6 +20,20 @@ test("the settings register passes every rule with zero errors", () => {
   assert.ok(result.summary.sentences >= result.summary.settings * 2);
 });
 
+test("only complete released or source keys may claim an old setting", () => {
+  const register = loadRegister();
+  const row = register.find(({ data }) => data.id === "notify.group-minutes")!;
+  row.data = { ...row.data, replaces: [
+    ...row.data.replaces,
+    { edition: "personal", plugin: "orbit-notify", key: "inventedMinutes" },
+    { edition: "team", plugin: "orbit-notify", key: "splitActive" },
+  ] };
+  const { errors } = checkSettings({ overrides: { register, declared: [], tested: new Set() } });
+  assert.deepEqual(errors.filter(e => e.startsWith("GHOST")).map(e => e.split(": ").at(-1)).sort(), [
+    "personal|orbit-notify|inventedMinutes", "team|orbit-notify|splitActive",
+  ]);
+});
+
 test("ui-19: the device trust record is never offered as a single text setting", () => {
   assert.equal(loadRegister().some(({ data }) => data.id === "guard.trusted-key"), false);
 });
