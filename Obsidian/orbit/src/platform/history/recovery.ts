@@ -1,5 +1,6 @@
-import type { NoteSource, SourceList, SourceState, VersionText } from "../../contracts/history.ts";
+import type { NoteSource, VersionText } from "../../contracts/history.ts";
 import { historyPath } from "./path.ts";
+import { abortError, emptyList, enabledPlugin } from "./shared.ts";
 import type { Moment } from "../../kernel/index.ts";
 
 const STORE = "backups";
@@ -56,10 +57,6 @@ export interface RecoveryNoteSource extends NoteSource {
   dispose(): void;
 }
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
-}
-
 function toMoment(ms: number): Moment {
   return Number.isFinite(ms) && ms >= MIN_MS && ms <= MAX_MS ? new Date(ms).toISOString() : EPOCH;
 }
@@ -105,30 +102,17 @@ function compareDesc(a: { readonly ts: number; readonly order: number }, b: { re
   return b.ts - a.ts || b.order - a.order;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
+function isRecoveryDb(value: object): value is RecoveryDb {
+  return "transaction" in value && typeof value.transaction === "function";
 }
 
 export function probeRecoveryPlugin(app: unknown): PluginProbe {
-  const plugins = asRecord(asRecord(app)?.["internalPlugins"]);
-  if (!plugins) return { state: "off" };
-  let recovery: Record<string, unknown> | undefined;
-  if (typeof plugins["getEnabledPluginById"] === "function") {
-    try {
-      recovery = asRecord((plugins["getEnabledPluginById"] as (id: string) => unknown).call(plugins, "file-recovery"));
-    } catch {
-      recovery = undefined;
-    }
-  }
-  if (!recovery) {
-    const entry = asRecord(asRecord(plugins["plugins"])?.["file-recovery"]);
-    if (entry?.["enabled"] === true) recovery = asRecord(entry["instance"]);
-  }
+  const recovery = enabledPlugin(app, "file-recovery");
   if (!recovery) return { state: "off" };
-  const db = asRecord(recovery["db"]);
-  if (!db) return { state: "unreadable" };
-  if (typeof db["transaction"] !== "function") return { state: "not-here" };
-  return { state: "ok", db: db as unknown as RecoveryDb };
+  const db = recovery["db"];
+  if (!db || typeof db !== "object") return { state: "unreadable" };
+  if (!isRecoveryDb(db)) return { state: "not-here" };
+  return { state: "ok", db };
 }
 
 class UnsupportedRecoveryError extends Error {}
@@ -140,10 +124,6 @@ function readIndex(db: RecoveryDb): { readonly store: RecoveryStore; readonly in
     throw new UnsupportedRecoveryError();
   }
   return { store, index };
-}
-
-function emptyList(state: SourceState, mark: string | null = null): SourceList {
-  return { state, versions: [], next: null, mark };
 }
 
 export function recoverySource(app: unknown): RecoveryNoteSource {

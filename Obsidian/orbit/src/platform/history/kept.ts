@@ -1,5 +1,6 @@
 import type { Version } from "../../contracts/guard.ts";
-import type { NoteSource, SourceList, SourceState, VersionText } from "../../contracts/history.ts";
+import type { NoteSource, VersionText } from "../../contracts/history.ts";
+import { abortError, decodeBytes, emptyList } from "./shared.ts";
 import { Refusal, type Moment } from "../../kernel/index.ts";
 import type { Local } from "../host/local.ts";
 import { readVersion } from "../host/versions.ts";
@@ -8,7 +9,6 @@ import { historyPath } from "./path.ts";
 const INDEX_PREFIX = "private/versions/";
 const TOTAL_KEY = "private/version-room";
 const LIFETIME = 30 * 86_400_000;
-const MAX_BYTES = 1_048_576;
 const PREFIX = "kept:";
 const MIN_MS = -62_167_219_200_000;
 const MAX_MS = 253_402_300_799_999;
@@ -25,32 +25,9 @@ export interface KeptNoteSource extends NoteSource {
   dispose(): void;
 }
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
-}
-
 function toMoment(at: string): Moment {
   const ms = Date.parse(at);
   return Number.isFinite(ms) && ms >= MIN_MS && ms <= MAX_MS ? new Date(ms).toISOString() : EPOCH;
-}
-
-function decodeBytes(bytes: Uint8Array): VersionText {
-  if (bytes.byteLength > MAX_BYTES) return { is: "too-large" };
-  if (bytes.includes(0)) return { is: "unreadable" };
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return { is: "unreadable" };
-  }
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  text = text.replace(/\r\n?/g, "\n");
-  if (text.length > MAX_BYTES) return { is: "too-large" };
-  return { is: "text", text };
-}
-
-function emptyList(state: SourceState, mark: string | null = null): SourceList {
-  return { state, versions: [], next: null, mark };
 }
 
 function compareVersionsDesc(a: Version, b: Version): number {

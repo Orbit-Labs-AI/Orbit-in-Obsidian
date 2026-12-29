@@ -1,8 +1,8 @@
 import type { NoteSource, SourceList, SourceState, VersionInfo, VersionText } from "../../contracts/history.ts";
+import { abortError, decodeBytes, emptyList, enabledPlugin } from "./shared.ts";
 import type { Moment } from "../../kernel/index.ts";
 import { historyPath } from "./path.ts";
 
-const MAX_BYTES = 1_048_576;
 const PAGES_MAX = 20;
 const MAX_CACHE_ENTRIES = 64;
 const MAX_CACHE_BYTES = 4 * 1024 * 1024;
@@ -57,10 +57,6 @@ export interface ObsidianSyncSource extends NoteSource {
   dispose(): void;
 }
 
-function abortError(signal: AbortSignal): Error {
-  return signal.reason instanceof Error ? signal.reason : new DOMException("Aborted", "AbortError");
-}
-
 function toMoment(ms: number): Moment {
   return Number.isFinite(ms) && ms >= MIN_MS && ms <= MAX_MS ? new Date(ms).toISOString() : EPOCH;
 }
@@ -89,54 +85,22 @@ function numericUid(value: SyncUid | string): number | null {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
 }
 
-function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
+function isSyncPlugin(value: Record<string, unknown>): value is Record<string, unknown> & SyncPluginInstance {
+  return METHODS.every(name => typeof value[name] === "function");
 }
 
 export function probeSyncPlugin(app: unknown): PluginProbe {
-  const plugins = asRecord(asRecord(app)?.["internalPlugins"]);
-  if (!plugins) return { state: "off" };
-  let sync: Record<string, unknown> | undefined;
-  if (typeof plugins["getEnabledPluginById"] === "function") {
-    try {
-      sync = asRecord((plugins["getEnabledPluginById"] as (id: string) => unknown).call(plugins, "sync"));
-    } catch {
-      sync = undefined;
-    }
-  }
-  if (!sync) {
-    const entry = asRecord(asRecord(plugins["plugins"])?.["sync"]);
-    if (entry?.["enabled"] === true) sync = asRecord(entry["instance"]);
-  }
+  const sync = enabledPlugin(app, "sync");
   if (!sync) return { state: "off" };
-  if (METHODS.some(name => typeof sync[name] !== "function")) return { state: "not-here" };
+  if (!isSyncPlugin(sync)) return { state: "not-here" };
   let remote: unknown = null;
   try {
-    remote = (sync["getRemoteVaultId"] as () => unknown).call(sync);
+    remote = sync.getRemoteVaultId();
   } catch {
     remote = null;
   }
   if (!remote || (typeof remote === "string" && !remote.trim())) return { state: "off" };
-  return { state: "ok", sync: sync as unknown as SyncPluginInstance };
-}
-
-function decodeBytes(bytes: Uint8Array): VersionText {
-  if (bytes.byteLength > MAX_BYTES) return { is: "too-large" };
-  if (bytes.includes(0)) return { is: "unreadable" };
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-  } catch {
-    return { is: "unreadable" };
-  }
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  text = text.replace(/\r\n?/g, "\n");
-  if (text.length > MAX_BYTES) return { is: "too-large" };
-  return { is: "text", text };
-}
-
-function emptyList(state: SourceState, mark: string | null = null): SourceList {
-  return { state, versions: [], next: null, mark };
+  return { state: "ok", sync };
 }
 
 export function obsidianSyncSource(app: unknown): ObsidianSyncSource {

@@ -29,8 +29,18 @@ test("subjects are conventional, including the original subject of a revert, but
   assert.throws(() => checkMessage(credential, true), /credential/);
 });
 
-test("scan the tracked tree and tolerate example URLs, not credentials or new generated output", () => {
-  checkTracked();
+test("tracked scans use the selected repository's index and blobs, not its working files", t => {
+  const { cwd, git, write } = fixture(t);
+  checkTracked(cwd);
+  write(credential);
+  git("add", "note");
+  write("safe again\n");
+  assert.throws(() => checkTracked(cwd), { message: "Possible credential: note" });
+});
+
+if (existsSync(".git")) test("scan the full checkout index", () => checkTracked());
+
+test("tolerate example URLs, not credentials or new generated output", () => {
   checkFile(".env.example", true, "TOKEN=");
   checkFile("plugin/main.js", false, "bundle");
   checkFile("test.js", false, "https://user:pass@example.invalid");

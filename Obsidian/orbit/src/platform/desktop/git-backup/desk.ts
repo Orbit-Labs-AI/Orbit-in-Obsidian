@@ -26,7 +26,7 @@ function stopped(error: unknown): Pick<Recording, "phase" | "cause" | "says"> {
   const code = error instanceof Trouble || error instanceof GitError ? error.kind : null;
   const cause = stopCauses.find(key => key === code) ?? "unknown";
   const says = cause === "moved" ? {
-    en: "Review this repository, branch and destination before backing up.",
+    en: "Check this repository, branch, and destination before backing up.",
     zh: "备份前，请核对当前仓库、分支和备份位置。",
   } : cause === "second" ? {
     en: "Choose either Git sync or Git backup, not both.",
@@ -171,7 +171,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
       signal.throwIfAborted();
       const start = cursor ? Number(cursor.split(":")[1]) : 0;
       if (cursor && (cursor !== revision + ":" + start || !Number.isSafeInteger(start) || start < 0 || start >= holds.size)) {
-        throw new Refusal("stale", { en: "The list of files has changed. Open it again.", zh: "文件列表已更改，请重新打开。" });
+        throw new Refusal("stale", { en: "The list of files has changed. Open it again.", zh: "文件列表已修改，请重新打开。" });
       }
       const entries: { path: string; why: HeldWhy }[] = [];
       let index = 0;

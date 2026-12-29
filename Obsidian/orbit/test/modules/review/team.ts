@@ -44,7 +44,7 @@ function answer(name: string, me: string, now: Omit<ReviewCheckOutput, "exists" 
 const keyOf = (name: string) => `review:case${Object.keys(cases).indexOf(name)}` as const, nameOf = (review: string) => Object.keys(cases).find(name => keyOf(name) === review);
 
 const notYet = () => { throw new Refusal("not-yet", { zh: "这一步还没有接上。", en: "This step isn’t connected yet." }); };
-const { when: _alone, ...rest } = reviewModule;
+const rest = reviewModule;
 /** Orbit as a team will have it when the protected pieces of the review are in: the line and the dialog are the real ones, how a review stands is given. */
 export const modules: readonly Module[] = [{
   of: { ...rest, collections: [...rest.collections, reviewSeen], operations: { ...rest.operations, giveBackReview, updateReview, withdrawReview, keepSeen } },

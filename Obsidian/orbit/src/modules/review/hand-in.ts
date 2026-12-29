@@ -7,6 +7,11 @@ import type { Reviews } from "./read.ts";
 type Ops = Implementation<typeof reviewModule>["operations"];
 
 const cut = (text: string, most: number): string => text.length <= most ? text : text.slice(0, most - 1) + "…";
+const hasReviewers = (value: object): value is { readonly reviewers: { people(ids: readonly string[]): string[] } } => {
+  if (!("reviewers" in value)) return false;
+  const candidate = value.reviewers;
+  return typeof candidate === "object" && candidate !== null && "people" in candidate && typeof candidate.people === "function";
+};
 
 /** review.hand-in: one hand-in of finished work; each note goes through review.submit, the rest goes on, and message.create posts it once. */
 export function handingIn(context: Context, reads: Reviews): Pick<Ops, "handIn"> {
@@ -26,9 +31,7 @@ export function handingIn(context: Context, reads: Reviews): Pick<Ops, "handIn">
         const taskKeys = [...new Set(input.tasks ?? [])], decisionKeys = [...new Set(input.decisions ?? [])];
         if (!summary || (!notes.length && !taskKeys.length && !decisionKeys.length)) throw new Refusal("empty", handIn.refuses!.empty!);
         const wanted = [...new Set(input.people ?? [])];
-        const people = wanted.length && "reviewers" in reads
-          ? (reads as unknown as { reviewers: { people(ids: readonly string[]): string[] } }).reviewers.people(wanted)
-          : wanted;
+        const people = wanted.length && hasReviewers(reads) ? reads.reviewers.people(wanted) : wanted;
 
         const reviewKeys: ReviewKey[] = [], skipped: { note: string; why: string }[] = [];
         for (const path of notes) {

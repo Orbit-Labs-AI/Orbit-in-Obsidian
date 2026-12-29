@@ -20,12 +20,16 @@ const DESCRIPTOR_KEYS = Object.freeze([
 ]);
 const FILE_RECORD_KEYS = Object.freeze(["sha256", "size"]);
 
+export function isOrbitVersion(version) {
+  return typeof version === "string" && VERSION_RE.test(version);
+}
+
 export function releaseVersion(tag) {
   if (typeof tag !== "string" || !tag.startsWith(ORBIT_TAG_PREFIX)) {
     throw new Error(`Expected a unified Orbit tag starting with ${ORBIT_TAG_PREFIX}`);
   }
   const version = tag.slice(ORBIT_TAG_PREFIX.length);
-  if (!VERSION_RE.test(version)) {
+  if (!isOrbitVersion(version)) {
     throw new Error(`Expected a unified Orbit version tag like ${ORBIT_TAG_PREFIX}0.1.0 or ${ORBIT_TAG_PREFIX}0.1.0-dev.24`);
   }
   return version;
