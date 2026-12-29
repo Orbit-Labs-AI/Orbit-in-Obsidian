@@ -76,7 +76,7 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
     protection: { check: guarded ? policy.check : () => {}, async keep(_path, bytes) { kept.push(new TextDecoder().decode(bytes)); } },
   });
   t.after(() => files.dispose());
-  return { root, calls, seed, onDisk, fault, kept, for: files.provider.for, ...files.service };
+  return { app, root, calls, seed, onDisk, fault, kept, for: files.provider.for, ...files.service };
 }
 
 test("normal notes remain readable but invalid and reserved names never reach vault I/O", async t => {
@@ -141,6 +141,56 @@ test("archive leaves other notes alone; an ordinary move still follows the perso
   assert.equal(await person.move("A.md", "B.md", { links: "stay" }), false);
   assert.equal(await v.read("B.md"), "theirs");
   await assert.rejects(person.move("A.md", ".obsidian/A.md", { links: "stay" }), { code: "forbidden" });
+});
+
+test("asked writes: a public rename must not rewrite an excluded backlink", async t => {
+  const v = await fixture(t, "desktop", undefined, true);
+  await mkdir(join(v.root, "Private"));
+  await v.seed("Source.md", "ours");
+  const ref = "Private/Reference.md";
+  await v.seed(ref, "[[Source]]");
+  const rename = v.app.fileManager.renameFile;
+  Object.assign(v.app.vault, { rename, getConfig: (key: string) => key === "alwaysUpdateLinks" });
+  v.app.fileManager.renameFile = async (source, target) => {
+    const from = source.path.slice(0, -3);
+    await rename(source, target);
+    const text = await v.read(ref);
+    await writeFile(join(v.root, ref), text.replace("[[" + from + "]]", "[[" + target.slice(0, -3) + "]]"));
+  };
+  const move = v.for({ by: { person: "ada" }, module: "lifecycle", signal: t.signal, via: "window" });
+  assert.equal(await move.move("Source.md", "Destination.md", { links: "stay" }), true);
+  assert.equal(await v.read("Destination.md"), "ours");
+  assert.equal(await v.read(ref), "[[Source]]");
+});
+
+test("asked writes: archiving and bringing a note back move its bytes without a redundant copy", async t => {
+  const v = await fixture(t, "desktop", undefined, true);
+  const by = { person: "ada" };
+  const archive = v.for({ by, module: "lifecycle", signal: t.signal, localOperation: "lifecycle.archive" });
+  const restore = v.for({ by, module: "lifecycle", signal: t.signal, via: "window" });
+  await v.seed("Plan.md", "plan");
+  assert.equal(await archive.move("Plan.md", "Archive/Plan.md", { links: "stay" }), true);
+  assert.equal(v.onDisk("Plan.md"), false);
+  assert.equal(await v.read("Archive/Plan.md"), "plan");
+  assert.equal(await restore.move("Archive/Plan.md", "Plan.md"), true);
+  assert.equal(v.onDisk("Archive/Plan.md"), false);
+  assert.equal(await v.read("Plan.md"), "plan");
+  assert.deepEqual(v.kept, []);
+});
+
+test("asked writes: a personal move still cannot enter hidden folders or a linked external archive", async t => {
+  const v = await fixture(t, "desktop", undefined, true);
+  const person = v.for({ by: { person: "ada" }, module: "lifecycle", signal: t.signal, via: "window" });
+  await v.seed("Plan.md", "ours");
+  const archive = join(v.root, "..", "archive");
+  await mkdir(archive);
+  await symlink(archive, join(v.root, "Linked"), "junction");
+  for (const folder of [".obsidian", ".Git", ".TRASH", ".Café".normalize("NFD"), "Linked"]) {
+    const target = folder + "/Plan.md";
+    await assert.rejects(person.move("Plan.md", target), { code: "forbidden" });
+    assert.equal(await v.read("Plan.md"), "ours");
+    assert.equal(v.onDisk(target), false);
+  }
 });
 
 test("a linked archive outside the desktop vault is not a destination for a note", async t => {

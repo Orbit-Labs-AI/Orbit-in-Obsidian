@@ -46,10 +46,10 @@ async function start(t: TestContext, texts: Readonly<Record<string, string>> = {
   const everything = () => JSON.stringify([...one.pages.files])
   return { ...desk, door, files, open, finish, begin, ways, read, everything }
 }
-async function protectedDesk(t: TestContext) {
+async function protectedDesk(t: TestContext, privateName = "Plan.md") {
   const assigned = "- [ ] send the report\n"
   const folders = ["Private", "Archive", "Templates", "Memory", "Guides", "Tools", "Ignored"]
-  const files = folders.map(folder => folder + "/Plan.md")
+  const files = folders.map(folder => folder + "/" + (folder === "Private" ? privateName : "Plan.md"))
   const kit = await start(t, Object.fromEntries(files.map(file => [file, assigned])), [
     { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
   ])
@@ -104,6 +104,54 @@ test("a quiet update, automatic caller and pulled edit cannot use a person's exe
     await assert.rejects(engine.host.service.turn(file, { is: "carrier" }, () => ({ write: "incoming", then() {} }), t.signal), { code: "forbidden" })
     assert.equal(one.pages.files.get(file), assigned)
   }
+})
+
+test("asked writes: a follower, a job, a remote act and upkeep leave every excluded folder alone", async t => {
+  const { one, door, finish, paths, assigned, engine } = await protectedDesk(t)
+  for (const file of paths) {
+    for (const via of ["follower", "job", "carrier", "automatic", "upkeep"]) {
+      const turn = via === "upkeep" ? one.orbit.me : one.orbit.as(one.orbit.me.by, via)
+      const undo = via === "upkeep" ? "none" : "own step"
+      await assert.rejects(finish(door.write({
+        file, undo, make: () => [{ from: 0, to: 0, insert: "updated" }],
+      }, { operation: list, input: {}, turn })), { code: "forbidden" })
+    }
+    await assert.rejects(engine.host.service.turn(file, { is: "carrier" },
+      () => ({ write: "received", then() {} }), t.signal), { code: "forbidden" })
+    assert.equal(one.pages.files.get(file), assigned)
+  }
+})
+
+test("asked writes: only the person's private run can finish an answer in the private plan", async t => {
+  const { one, open, begin, finish, paths, assigned } = await protectedDesk(t)
+  const file = paths[0]!
+  const shared = open("comment:shared").speaker
+  const other = one.orbit.as({ person: "bo", agent: { id: "other" } }, "agent")
+  for (const who of [shared, other]) {
+    await assert.rejects(one.finish(who.call(patchNote, {
+      file, key: "answer " + who.by.person, edits: [{ do: "insert", text: WORDS }],
+    })), Refusal)
+    assert.equal(one.pages.files.get(file), assigned)
+  }
+  const answer = await begin(open().speaker, file)
+  assert.ok("saved" in await finish(answer.finish()))
+  assert.equal(one.pages.files.get(file)!.split(WORDS).length - 1, 1)
+})
+
+test("asked writes: no title, text or entry count appears in the common log or a shared reply", async t => {
+  const { one, open, read, paths } = await protectedDesk(t, "OnlyMine-382.md")
+  const file = paths[0]!
+  const shared = () => one.disk.names("log/").map(key => [key, one.disk.peek(key)])
+  const before = shared()
+  await one.finish(one.orbit.me.call(patchNote, {
+    file, key: "private patch", edits: [{ do: "insert", text: "private-words-382" }],
+  }))
+  assert.ok(one.pages.files.get(file)?.includes("private-words-382"))
+  await assert.rejects(read(open("comment:shared").speaker, file), (why: Refusal) => {
+    assert.doesNotMatch(JSON.stringify([why.says, why.detail]), /OnlyMine-382|private-words-382|Private\//)
+    return why.code === "no-note"
+  })
+  assert.deepEqual(shared(), before)
 })
 
 const refusal = (code: string) => (why: unknown) => why instanceof Refusal && why.code === code
