@@ -117,7 +117,11 @@ export function moves(pieces: Piece[], note: boolean, work: Work) {
         continue
       }
       if (!rows.length) remove(block(target))
-      else edits.set(target, rows.slice(0, rows.findLastIndex(q => q.text.trim()) + 1).map(render).join(""))
+      else {
+        let end = rows.length
+        while (end && !rows[end - 1]!.text.trim()) end--
+        edits.set(target, rows.slice(0, end).map(render).join(""))
+      }
       for (const row of rows) {
         const copies = unchanged.get(row)
         if (copies) remove(copies)
