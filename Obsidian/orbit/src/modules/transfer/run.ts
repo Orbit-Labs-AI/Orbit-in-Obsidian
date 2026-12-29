@@ -133,7 +133,8 @@ export function migration(context: Context) {
         } finally {
           if (run && !turn.signal.aborted) {
             const extra = await attachmentListRemarks();
-            await keep(store, run, extra.length ? [...reports, { counts: [], remarks: extra, later: new Map<string, unknown>() }] : reports);
+            if (extra.length) reports.push({ counts: [], remarks: extra, later: new Map<string, unknown>() });
+            await keep(store, run, reports);
             await context.own.call(saveRun, { store, run, counts: reports.flatMap(one => one.counts), complete: completed });
           }
         }

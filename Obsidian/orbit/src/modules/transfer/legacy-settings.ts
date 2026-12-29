@@ -15,7 +15,7 @@ import { askGitHubFirst, gitBranch, gitInterval, gitProgram, gitRunner } from ".
 import { privateFolder } from "../../contracts/guard.ts";
 import { GITHUB_LOGIN, memberFolder, personOfLogin, rosterNote, weeklyFolder } from "../../contracts/identity.ts";
 import { parseNoteWidth, settingStatusBarEntries, settingTextWidthDefault } from "../../contracts/layout.ts";
-import { archiveFolder, archiveOf, attachmentLists } from "../../contracts/lifecycle.ts";
+import { archiveFolder, archiveOf, attachmentListPathAllowed, attachmentLists } from "../../contracts/lifecycle.ts";
 import { agents, comments, decisions, edits, groupMinutes, mentions, reviews, systemBanners, tasks } from "../../contracts/notify.ts";
 import { auto } from "../../contracts/property.ts";
 import {
@@ -70,13 +70,11 @@ export interface PlannedSetting { readonly option: Setting; readonly value: Json
 export interface LegacySettingsPlan {
   readonly settings: readonly PlannedSetting[];
   readonly localGuide?: string;
-  readonly attachmentProblems: readonly AttachmentListProblem[];
 }
 export interface AttachmentListProblem { readonly id: string; readonly why: Words }
 export const REGISTRIES_FILE = "Tools/obsidian/registries.json";
 
 const REG_ID = /^[a-z][a-z0-9-]{0,31}$/, CTL = /[\x00-\x1f\x7f]/, ENTRY_KEYS = new Set(["id", "path", "format", "files", "excluded"]);
-const PROTECTED_LIST_ROOT = /^(?:orbit|collaboration|private|私人|私有)$/i;
 const relOk = (p: unknown): p is string =>
   typeof p === "string" && p.length > 0 && p.length <= 1024 && !CTL.test(p) && p[0] !== "/" && !p.includes("\\")
   && p.split("/").every(s => s && s !== "." && s !== ".." && s[0] !== ".");
@@ -104,7 +102,7 @@ export function parseAttachmentListReport(raw: string | null | undefined): { rea
   if (ls.length > 8) {
     problems.push({ id: "too-many", why: { zh: "附件清单声明的条目超过上限，只核对前八项。", en: "More than eight registries are declared; only the first eight entries are considered." } });
   }
-  const ids = new Set<string>();
+  const ids = new Set<string>(), seenPaths = new Set<string>();
   for (const [index, entry] of ls.slice(0, 8).entries()) {
     const obj = plain(entry) ? entry : undefined;
     const label = obj && typeof obj.id === "string" && obj.id ? obj.id.slice(0, 60) : "entry-" + (index + 1);
@@ -115,12 +113,11 @@ export function parseAttachmentListReport(raw: string | null | undefined): { rea
     const bad = !obj
       || Object.keys(obj).some(key => !ENTRY_KEYS.has(key))
       || typeof obj.id !== "string" || !REG_ID.test(obj.id) || ids.has(obj.id)
-      || !relOk(obj.path) || obj.path.length > 1000 || !/\.json$/i.test(obj.path)
+      || !attachmentListPathAllowed(obj.path)
       || obj.format !== "teamhub-attachments"
       || (obj.files !== undefined && !relOk(obj.files))
       || !dp || typeof filesDir !== "string" || !within(obj.path, filesDir)
       || (obj.excluded !== undefined && (!Array.isArray(obj.excluded) || obj.excluded.length > 16 || obj.excluded.some(x => !relOk(x))))
-      || PROTECTED_LIST_ROOT.test(rawPath.split("/")[0] ?? "");
     if (!obj || bad || typeof obj.id !== "string" || typeof obj.path !== "string") {
       problems.push({
         id: index + ":" + label,
@@ -132,7 +129,8 @@ export function parseAttachmentListReport(raw: string | null | undefined): { rea
       continue;
     }
     ids.add(obj.id);
-    paths.push(obj.path);
+    const pathKey = obj.path.normalize("NFC").toLowerCase();
+    if (!seenPaths.has(pathKey)) { seenPaths.add(pathKey); paths.push(obj.path); }
   }
   return { paths, problems };
 }
@@ -395,6 +393,8 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
   const kept = settings.filter(item => item.option.id !== "guard.private-folder"
     && !(solo && (item.option.for === "team" || item.option.when?.workspace === "team")));
   const attachment = input.team ? parseAttachmentListReport(input.registriesRaw) : { paths: [] as string[], problems: [] as AttachmentListProblem[] };
-  if (attachment.paths.length) kept.push({ option: attachmentLists, value: checkedForLayer(attachmentLists, attachment.paths) });
-  return { settings: kept, ...(localGuide !== undefined && { localGuide }), attachmentProblems: attachment.problems };
+  if (attachment.paths.length && !hasBlockedSharedValue(attachmentLists.id, attachment.paths)) {
+    kept.push({ option: attachmentLists, value: attachment.paths });
+  }
+  return { settings: kept, ...(localGuide !== undefined && { localGuide }) };
 }
