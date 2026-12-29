@@ -14,16 +14,26 @@ const operationOf = (id: string) => operation({
   id: `${id}.update`, feature: `${id}.lines` as const, does: "reach", agent: "may", name: words(id), what: words("Writes lines."), says: (_, language) => words(id)[language],
   input: shape({ what: text(100, words("What")) }), output: shape({ done: flag(words("Done")) }), example: { input: { what: "x" } },
 })
+/** A button in a note starts it: it writes the word that it is given. */
+const pressed = operation({ ...operationOf("task"), id: "task.press", inNotes: true })
 const updates = { task: operationOf("task"), vote: operationOf("vote"), property: operationOf("property") }
 type Name = keyof typeof updates
 /** A module that keeps the lines between its marks by itself, and is given its notes. */
 function keeps(id: Name, given: (notes: ManagedNotes) => void): Module {
   const of = contract({
-    id, name: words(id), what: words("Keeps lines."), needs: [docmodelModule], operations: { update: updates[id] },
+    id, name: words(id), what: words("Keeps lines."), needs: [docmodelModule], operations: { update: updates[id], ...(id === "task" && { press: pressed }) },
     gives: [give(noteRegions, { id: `${id}.regions`, feature: `${id}.lines`, data: { use: `${id}.update` } }), give(managedNotes, { id: `${id}.notes`, feature: `${id}.lines`, data: {} })],
   })
   const regions = (text: string) => { const from = text.indexOf(`<${id}>`), to = text.indexOf(`</${id}>`); return from < 0 || to < 0 ? [] : [{ from, to: to + id.length + 3 }] }
-  return { of, load: async () => ({ default: implement(of, () => ({ operations: { update: { run: async () => ({ done: true }) } }, gives: { [`${id}.regions`]: regions, [`${id}.notes`]: given } }) as never) }) }
+  let notes: ManagedNotes | undefined
+  const press = { async run(input: { readonly what: string }, turn: Speaker) {
+    await notes!.write({ file: PAGE, undo: "own step", make: now => [...swap("old", input.what)(now), ...swap("Mine.", input.what)(now)] }, { operation: pressed, input, turn })
+    return { done: true }
+  } }
+  return { of, load: async () => ({ default: implement(of, () => ({
+    operations: { update: { run: async () => ({ done: true }) }, ...(id === "task" && { press }) },
+    gives: { [`${id}.regions`]: regions, [`${id}.notes`]: (own: ManagedNotes) => { notes = own; given(own) } },
+  }) as never) }) }
 }
 const PAGE = "Orbit/Tasks.md", KEPT = "# Tasks\n\n<task>\nold\n</task>\n\nMine.\n\n<vote>\n3\n</vote>\n"
 type Doors = Partial<Record<Name, ManagedNotes>>
@@ -300,4 +310,14 @@ test("a module that needs docmodel gets its notes when it starts, whoever starts
     assert.equal((await one.world.finish(doors.task!.read({ file: DELTA }, one.orbit.me))).text, TEXT, id)
     await one.close()
   }
+})
+
+test("what a person's press in a note may start may also write through the door, and nothing else may be started from there", { tags: ["docmodel.managed-regions"], todo: "the kernel asks at each further step where it began, not only at the entry (#6454)" }, async () => {
+  const { one } = await start({ [PAGE]: KEPT }), note = one.orbit.as({ person: "ada" }, "note"), input = { what: "pressed" }
+  const patch = one.world.finish(note.call(patchNote, { file: PAGE, edits: [{ do: "insert", text: "x" }] }, { press: one.orbit.press() }))
+  await assert.rejects(patch, { code: "not-allowed" })
+  const press = one.orbit.press(), { plan } = await one.world.finish(note.call(pressed, input, { press, dry: true }))
+  await one.world.finish(note.call(pressed, input, { press, plan: plan!.seal }))
+  assert.equal(one.pages.files.get(PAGE), KEPT.replace("old", "pressed").replace("Mine.", "pressed"))
+  await one.close()
 })
