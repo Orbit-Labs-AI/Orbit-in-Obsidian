@@ -1,4 +1,4 @@
-import { absentNote, incompleteRead, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
+import { absentNote, idRefusals, incompleteRead, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
 import { Refusal } from "../../kernel/index.ts"
 import { limitedTo, type Place } from "../../shared/markdown/place.ts"
 import type { Words } from "../../kernel/index.ts"
@@ -16,6 +16,7 @@ const block = ({ now }: NoteRefusal) => now ? quoted(now) : ""
 function reason(one: NoteRefusal, version: string | null): Words {
   const since = 'since "' + version + '"'
   switch (one.why) {
+    case "bad-id": case "duplicate-id": case "no-id-place": return idRefusals[one.why]
     case "cut": return incompleteRead
     case "changed": return {
       en: "the block was changed after you read it. It is now:" + block(one) + "\nDecide again with this text, then call once more with " + since + " and this place.",
@@ -73,8 +74,8 @@ export function refuse(refused: readonly NoteRefusal[], version: string | null, 
 }
 
 type Field = Exclude<keyof NoteEdit, "do">
-const NEEDS: Readonly<Record<NoteEdit["do"], readonly Field[]>> = { replace: ["at", "text"], remove: ["at"], words: ["at", "find", "text"], insert: ["text"], move: ["at", "to"] }
-const MAY: Readonly<Record<NoteEdit["do"], readonly Field[]>> = { replace: [], remove: [], words: [], insert: ["at", "where"], move: ["where"] }
+const NEEDS: Readonly<Record<NoteEdit["do"], readonly Field[]>> = { pin: ["at", "text"], unpin: ["at", "text"], replace: ["at", "text"], remove: ["at"], words: ["at", "find", "text"], insert: ["text"], move: ["at", "to"] }
+const MAY: Readonly<Record<NoteEdit["do"], readonly Field[]>> = { pin: [], unpin: [], replace: [], remove: [], words: [], insert: ["at", "where"], move: ["where"] }
 const FIELDS: readonly Field[] = ["at", "text", "find", "to", "where"]
 
 /** A field too many may mean another edit: "replace" with "find" would throw the rest of the block away. */
