@@ -73,6 +73,19 @@ test("dev.23 never takes a title, name, table, quoted list, description or comme
   assert.doesNotMatch(text, /@/);
 });
 
+test("a cut formula or comment cannot swallow the next task on the readable page", { tags: ["task.close-fence", "task.comments-copy"] }, async () => {
+  const { alice, world, key } = await two({ description: "First line\n\n$$" });
+  await alice.me(createTask, { title: "Still visible" });
+  const text = await world.finish(readable({
+    rows: alice.orbit.me.all(tasks), eye: alice.orbit.me, today: "2026-12-29", say: name => name.en,
+    comments: async () => new Map([[key, "<!-- Hidden"]]),
+  }));
+  const tree = parse(text);
+  assert.equal(tree.issues.some(issue => issue.kind.startsWith("unclosed")), false);
+  assert.ok([...tree.blocks()].some(block => block.kind === "item" && tree.source(block).startsWith("- **Still visible**")));
+  assert.match(text, /<!-- Hidden\n +-->/);
+});
+
 test("a solo page never lists a former colleague or another person's agent", { tags: ["task.readable-copy"] }, async () => {
   const { alice, world } = await two({ assignees: [
     { to: "person", person: "gh-bob" }, { to: "agent", person: "gh-bob", agent: "other" },

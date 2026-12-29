@@ -1,4 +1,4 @@
-import { closeFence } from "../../shared/markdown/close.ts";
+import { closing } from "../../shared/markdown/close.ts";
 import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
@@ -200,7 +200,7 @@ export function readable(
   rows: readonly { readonly name: string; readonly day: string; readonly text: string; readonly private: boolean }[],
 ): string {
   return rows.filter(row => !row.private).map(({ name, day, text }) => {
-    const closed = closeFence(text);
+    const closed = text + (closing(text) ?? "");
     return `- **${name}**, ${day}\n${closed.split("\n").map(line => line ? `  ${line}` : "").join("\n")}`;
   }).join("\n");
 }

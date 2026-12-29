@@ -3,7 +3,7 @@ import { statuses, tasks, type Task, type TaskKey } from "../../contracts/task.t
 import { digest, Refusal, type Eye, type Words } from "../../kernel/index.ts";
 import { writtenAt } from "../../shared/author.ts";
 import { daysBetween, localDay } from "../../shared/day.ts";
-import { closeFence } from "../../shared/markdown/close.ts";
+import { closing } from "../../shared/markdown/close.ts";
 import type { Change } from "../../shared/markdown/tree.ts";
 import { DECISION } from "../../shared/task-signs.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
@@ -84,7 +84,7 @@ export async function readable({ rows, eye, today, solo, say, comments }: Readin
     }
     groupRows.push("- **" + title + "** · " + details.join(" · "));
     for (const section of [descriptions.get(key)?.slice(0, 2_000).toWellFormed(), remarks.get(key)]) {
-      if (section) groupRows.push(closeFence(section).split(/\r?\n/).map(line => "  " + line).join("\n"));
+      if (section) groupRows.push((section + (closing(section) ?? "")).split(/\r?\n/).map(line => "  " + line).join("\n"));
     }
   }
   const parts: string[] = [];
