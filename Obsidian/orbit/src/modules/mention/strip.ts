@@ -170,7 +170,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
         const nowModel = modelWord(editable, choice.wish, nowOn, wish);
         if (!nowRuns || !nowSays) {
           const account: Words = nowNot ? [nowNot.zh, nowNot.en] : words.looking;
-          return sentence(words.runs, { agent: nowName, model: nowModel, account }, "side");
+          return sentence(words.runsOf, { agent: nowName, model: nowModel, account }, "side");
         }
         const levels = choices().find(one => one.model === nowRuns.model)?.levels ?? [];
         const level = nowSays.level ?? words.itsOwn;
@@ -179,7 +179,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
           level: editable && levels.length ? wordFor(words.level, choice.wish.thinking, level, levels.map(level => ({ id: level, label: thinking(level) })), id => wish({ thinking: id })) : level,
         }, "side");
         return [
-          sentence(words.runs, { agent: nowName, model: nowModel, account: nowSays.account }, "side"),
+          sentence(words.runsOf, { agent: nowName, model: nowModel, account: nowSays.account }, "side"),
           more,
           editable && levels.length > 0 && sentence(choiceWords.cost, {}, "side"),
         ];
