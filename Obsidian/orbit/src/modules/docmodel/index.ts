@@ -141,12 +141,18 @@ export default implement(docmodelModule, context => {
   }
   /** Whoever gives a function to the point is named by the kernel, not by himself. */
   let holders: readonly Item<Record<never, never>, (notes: ManagedNotes) => void>[] = []
+  const served = new WeakSet<typeof holders[number]>()
   context.defer(context.items(managedNotes, (items, caller) => {
-    const before = holders
     holders = items
-    for (const item of items) if (!before.includes(item)) {
-      const isHeld = () => holders.some(({ module, id }) => module === item.module && id === item.id)
-      context.work.once(`door:${item.id}`, "now", async () => { (item.code ?? await item.load())(doorFor(item.module, house, isHeld)) }, caller)
+    for (const item of items) {
+      const receive = item.code
+      if (!receive || served.has(item)) continue
+      const isHeld = () => !context.signal.aborted && holders.includes(item) && item.code === receive
+      context.work.once(`door:${item.id}`, "now", async () => {
+        if (!isHeld() || served.has(item)) return
+        receive(doorFor(item.module, house, isHeld))
+        served.add(item)
+      }, caller)
     }
   }))
 
