@@ -46,7 +46,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 外部操作 |
-| 权限 | 本人或智能体；依赖服务 `obsidianSync` |
+| 权限 | 本人或 Agent；依赖服务 `obsidianSync` |
 | 所属功能 | `obsidian-sync.settings-status` |
 
 #### 输入

@@ -6,6 +6,8 @@ export interface ObsidianSyncReport {
   readonly summary: Name;
   readonly otherTypesOff: boolean;
   readonly canEnableOtherTypes: boolean;
+  readonly conflictCopiesOff: boolean;
+  readonly canEnableConflictCopies: boolean;
   readonly canOpenSettings: boolean;
 }
 
@@ -13,13 +15,27 @@ export interface ObsidianSyncAdapter {
   inspect(): ObsidianSyncReport;
   openSettings(): boolean;
   enableOtherTypes(): boolean;
+  enableConflictCopies(): boolean;
   watch(listener: (report: ObsidianSyncReport) => void): () => void;
 }
 
 export const obsidianSync = service<ObsidianSyncAdapter>("obsidianSync", {
   en: "Obsidian Sync observation is not available on this device.",
   zh: "这台设备当前无法读取 Obsidian Sync 状态。",
-}, "named", ["inspect", "openSettings", "enableOtherTypes", "watch"]);
+}, "named", ["inspect", "openSettings", "enableOtherTypes", "enableConflictCopies", "watch"]);
+
+export const enableConflictCopies = operation({
+  id: "obsidian-sync.enable-conflict-copies",
+  feature: "obsidian-sync.settings-status",
+  does: "reach", agent: "never", uses: [obsidianSync],
+  name: { zh: "冲突时另存一份", en: "Save a separate copy on conflict" },
+  what: {
+    zh: "将本机 Obsidian Sync 的冲突处理从自动合并改为另存副本。已有笔记和副本不变。",
+    en: "Changes Obsidian Sync on this device from automatic merging to saving a separate conflict copy. Existing notes and copies stay as they are.",
+  },
+  says: (_, lang) => lang === "zh" ? "冲突时另存一份" : "Save a separate copy on conflict",
+  input: shape({}), example: { input: {} },
+});
 
 export const enableObsidianSyncOtherTypes = operation({
   id: "obsidian-sync.enable-other-types",
@@ -57,11 +73,11 @@ export const obsidianSyncState = settingsPart({
 });
 
 export const obsidianSyncModule = contract({
-  id: "obsidian-sync",
+  id: "obsidian-sync", when: { workspace: "solo" },
   name: { zh: "Obsidian Sync", en: "Obsidian Sync" },
   what: { zh: "查看这台设备的 Obsidian Sync 状态和记录同步限制。", en: "Shows Obsidian Sync status and limits on this device." },
   operations: {
-    enableOtherTypes: enableObsidianSyncOtherTypes,
+    enableConflictCopies, enableOtherTypes: enableObsidianSyncOtherTypes,
     openSettings: openObsidianSyncSettings,
   },
   gives: [obsidianSyncState],

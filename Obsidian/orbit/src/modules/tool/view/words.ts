@@ -28,9 +28,9 @@ export const words = {
   oneChangeDeclined: ["未同意 1 项修改", "Declined 1 change"],
   changesOver: ["请求已结束，未做修改", "Ended before you decided"],
   noSelectionHeadline: ["没有选中任何一项修改。", "No changes are selected."],
-  selectAtLeastOne: ["请先勾选至少一项修改", "Tick at least one change first"],
+  selectAtLeastOne: ["请先勾选至少一项修改", "Select at least one change first"],
   syncingQuestion: ["正在更新待确认内容…", "Updating what you are allowing…"],
-  changedSinceLooked: ["你看过之后内容有变化，请重新确认。", "Something has changed since you looked; please decide again."],
+  changedSinceLooked: ["你查看后内容已有修改，请重新确认。", "The content has changed since you checked it. Please decide again."],
   noPlan: ["这台设备上没有这组修改。", "These changes aren’t on this device."],
   priorDone: ["此前已直接完成 {n} 项可撤销修改。", "{n} reversible changes were already made."],
   priorDoneOne: ["此前已直接完成 1 项可撤销修改。", "1 reversible change was already made."],
@@ -47,7 +47,7 @@ export const words = {
   declinedWithNote: ["你说明：{said}", "You said: {said}"],
   withoutAsking: ["以后不再询问“{name}”", "Do “{name}” without asking from now on"],
   askFirstKind: ["以后“{name}”先问我", "Ask me first for “{name}”"],
-  savedPreference: ["已记住你的偏好。", "Preference saved."],
+  savedPreference: ["已保存你的设置。", "Setting saved."],
   takeBackAll: ["撤销全部 {n} 项", "Take back all {n}"],
   takeBackOne: ["撤销这项修改", "Take back this change"],
   bringBackAll: ["重新做回这 {n} 项", "Bring all {n} back"],
@@ -58,7 +58,7 @@ export const words = {
   broughtBackAll: ["已重新做回 {back} 项修改。", "Brought back {back} changes."],
   broughtBackOne: ["已重新做回这项修改。", "Brought that change back."],
   allStayed: ["没有可撤销的修改，以下内容保持现在的样子。", "Nothing could be taken back; these stayed as they are."],
-  seeNoteDiff: ["查看笔记改动", "See note changes"],
+  seeNoteDiff: ["查看笔记修改", "See note changes"],
   seeRewriteDiff: ["查看删改内容", "See what changed"],
   stepFields: ["修改内容", "Details"],
   yes: ["是", "Yes"],
@@ -71,7 +71,7 @@ export const words = {
   rewritePlain: ["大幅改写：原内容减少 {lost}%，保留 {kept}% 的行", "Substantial rewrite: {lost}% of text removed, {kept}% of lines kept"],
   failedGeneric: ["操作没有完成：{why}", "That did not work: {why}"],
   stayedNote: ["保留原样：{why}", "Stayed as it is: {why}"],
-  waitingOpen: ["查看修改", "Review changes"],
+  waitingOpen: ["查看修改", "Check changes"],
 } as const satisfies Record<string, Words>;
 
 const KNOWN_AGENTS: Readonly<Record<string, Words>> = {
