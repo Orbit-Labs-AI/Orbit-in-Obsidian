@@ -67,6 +67,26 @@ test("bundling the shared matcher stays within budget and carries verbatim third
   assert.ok(files.get("main.js")!.length > 90_000);
 });
 
+test("the shipped UI keeps localized words, props and nested keys, but leaves component guide metadata in source", async t => {
+  const root = fixture(t, {
+    "manifest.json": "{}",
+    "src/main.ts": 'export { Part } from "./ui/parts/sample.ts";',
+    "src/ui/parts/sample.ts": `
+      function component(data: object) { return data; }
+      export const Part = component({
+        id: "sample", name: ["名称", "Name"], purpose: ["用法", "Guide only"],
+        props: { keys: ["left", "right"] }, words: { click: ["打开", "Open"] },
+        keys: [{ press: "Enter" }], states: { rest: ["初始", "Rest"] },
+      });`,
+  });
+  const code = (await buildPlugin(root)).get("main.js")!.toString();
+  const module = { exports: {} as { Part?: object } };
+  runInNewContext(code, { module });
+  assert.deepEqual(JSON.parse(JSON.stringify(module.exports.Part)), {
+    id: "sample", name: ["名称", "Name"], props: { keys: ["left", "right"] }, words: { click: ["打开", "Open"] },
+  });
+});
+
 test("a desktop adapter and a worker that imports shared code need no extra files or Node on a phone", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
     "manifest.json": "{}",
