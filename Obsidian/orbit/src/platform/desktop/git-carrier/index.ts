@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitChoice } from "../../../contracts/git-backup.ts";
 import type { Guard } from "../../../contracts/guard.ts";
+import { automation, type RunningGit } from "../git-backup/automation.ts";
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
@@ -18,6 +19,7 @@ export type { Step } from "./exchange.ts";
 export interface GitCarrierOptions extends NoteHost {
   readonly root: string;
   readonly configDir: string;
+  readonly runningGit?: () => RunningGit | null;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
@@ -26,11 +28,13 @@ export interface GitCarrierOptions extends NoteHost {
   readonly passed?: (step: Step) => void | Promise<void>;
 }
 
-export async function withoutOldSync({ root, configDir }: GitCarrierOptions) {
+export async function withoutOldSync(options: GitCarrierOptions) {
+  const { root, configDir } = options;
   const plugins: unknown = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse)
     .catch(error => { if (error.code === "ENOENT") return []; throw new Trouble("plugins"); });
   if (!Array.isArray(plugins) || !plugins.every(value => typeof value === "string")) throw new Trouble("plugins");
   if (plugins.includes("orbit-sync")) throw new Trouble("old-sync");
+  if (plugins.includes("obsidian-git") && (await automation(options)).active) throw new Trouble("plugins");
 }
 
 export async function ownWorktree({ root, clock }: GitCarrierOptions, repo: GitRepository, signal: AbortSignal) {
@@ -377,7 +381,7 @@ export class GitCarrier implements Carrier, Transport {
 
   async #open(signal: AbortSignal): Promise<Opened> {
     const { root, clock, waits = () => null, passed = () => {} } = this.#is;
-    const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir });
+    const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir, gitPath: this.#choice?.program ?? "" });
     let release;
     try {
       release = await ownWorktree(this.#is, repo, signal);

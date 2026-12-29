@@ -47,6 +47,9 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
   }
   const options: GitCarrierOptions = {
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
+    runningGit: () => (app as App & {
+      plugins?: { plugins?: Record<string, import("../git-backup/automation.ts").RunningGit> };
+    }).plugins?.plugins?.["obsidian-git"] ?? null,
     ...incomingNotes(pages, blocked),
   };
   const carrier = new GitCarrier(options);

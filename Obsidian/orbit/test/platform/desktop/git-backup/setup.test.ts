@@ -1,0 +1,202 @@
+import assert from "node:assert/strict";
+import { readFile, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import type { GitChoice } from "../../../../src/contracts/git-backup.ts";
+import { setup } from "../../../../src/platform/desktop/git-backup/setup.ts";
+import type { GitCarrierOptions } from "../../../../src/platform/desktop/git-carrier/index.ts";
+import { lab, openLocalGit } from "../git/lab.ts";
+import { simpleGuard } from "../git-carrier/simple-guard.ts";
+import { clock } from "../git-carrier/two.ts";
+
+const signal = new AbortController().signal;
+const destination = "https://example.invalid/team/vault.git";
+const path = ".obsidian/plugins/obsidian-git/data.json";
+const timers = { autoSaveInterval: 17, autoPullInterval: 3, autoPushInterval: 9, autoPullOnBoot: true, autoBackupAfterFileChange: true };
+const paused = { autoSaveInterval: 0, autoPullInterval: 0, autoPushInterval: 0, autoPullOnBoot: false, autoBackupAfterFileChange: false };
+
+async function fixture(t: TestContext) {
+  const files = await lab(t);
+  const { root, home, git, write, commit } = files;
+  await write("note.md", "mine");
+  const head = await commit();
+  for (const [name, value] of Object.entries({
+    "remote.origin.url": destination, "branch.main.remote": "origin", "branch.main.merge": "refs/heads/main",
+    "user.name": "Ann", "user.email": "ann@example.invalid",
+  })) await git("config", name, value);
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  const choice: GitChoice = { backup: true, sync: false, interval: 10, runner: "orbit", program: "", branch: "", probe: null };
+  const guard = { ...simpleGuard };
+  const options: GitCarrierOptions = { root, configDir: ".obsidian", clock: clock(), deviceDir: async () => home };
+  const state = { choice, mixed: false, guard: true };
+  const fresh = () => setup({ ...options, obsidianSync: () => state.mixed }, () => state.choice, () => state.guard ? guard : null);
+  const read = (file: string) => readFile(join(root, file), "utf8");
+  return { ...files, read, head, guard, options, state, repo, fresh, desk: fresh() };
+}
+
+test("the destination is reviewed locally, confirmed once and invalidated by a changed upstream, branch policy or guard", { tags: ["git.live-backup", "git.program", "git.safe-stops"] }, async t => {
+  const { git, desk, fresh, repo, head, state } = await fixture(t);
+  const review = await desk.review(signal);
+  assert.ok(review.backup);
+  assert.match(review.backup.says.en, /example\.invalid\/team\/vault/);
+  assert.match(review.backup.says.zh, /orbit\/history/);
+  assert.equal(await desk.approved(repo, signal), null);
+  assert.equal(await desk.confirm("backup", "forged", signal), false);
+  assert.equal(await desk.confirm("backup", review.backup.version, signal), true);
+  assert.equal(await desk.confirm("backup", review.backup.version, signal), false);
+  const binding = await desk.approved(repo, signal);
+  assert.match(binding!, /^[0-9a-f]{64}$/);
+  assert.equal(await fresh().approved(repo, signal), binding);
+  state.mixed = true;
+  assert.equal(await desk.approved(repo, signal), null);
+  const mixed = (await desk.review(signal)).backup!;
+  assert.match(mixed.says.en, /orbit\/device/);
+  await git("config", "remote.origin.url", "https://example.invalid/elsewhere.git");
+  assert.equal(await desk.confirm("backup", mixed.version, signal), false);
+  state.mixed = false;
+  assert.equal(await desk.approved(repo, signal), null);
+  await git("config", "remote.origin.url", destination);
+  state.guard = false;
+  assert.equal(await desk.approved(repo, signal), null);
+  assert.equal(await git("rev-parse", "HEAD"), head);
+  assert.equal(await git("status", "--porcelain"), "");
+});
+
+test("the final address after Git rewriting is reviewed, credentials are hidden, and a split push address or a hook bars approval", { tags: ["git.live-backup", "git.safe-stops"] }, async t => {
+  const { home, git, desk, repo, write } = await fixture(t);
+  const prior = process.env["HOME"];
+  process.env["HOME"] = home;
+  t.after(() => { if (prior === undefined) delete process.env["HOME"]; else process.env["HOME"] = prior; });
+  await writeFile(join(home, ".gitconfig"), '[url "https://private-name@mirror.invalid/"]\n  insteadOf = https://example.invalid/\n');
+  const initial = (await desk.review(signal)).backup!;
+  assert.match(initial.says.en, /mirror\.invalid/);
+  assert.doesNotMatch(JSON.stringify(initial), /private-name/);
+  await writeFile(join(home, ".gitconfig"), '[url "https://other.invalid/"]\n  insteadOf = https://example.invalid/\n');
+  assert.equal(await desk.confirm("backup", initial.version, signal), false);
+  await git("config", "remote.origin.pushurl", "https://another.invalid/push.git");
+  assert.equal((await desk.review(signal)).backup, null);
+  await git("config", "--unset", "remote.origin.pushurl");
+  const changed = (await desk.review(signal)).backup!;
+  await write(".git/hooks/pre-push", "untrusted hook");
+  assert.equal(await desk.confirm("backup", changed.version, signal), false);
+  assert.equal(await desk.approved(repo, signal), null);
+});
+
+test("a member cannot substitute a remote or approve one until its maintainer pins the destination", { tags: ["git.live-backup", "git.safe-stops"] }, async t => {
+  const { state, desk, repo, git } = await fixture(t);
+  state.choice = { ...state.choice, team: "" };
+  await assert.rejects(desk.review(signal), { reason: "forbidden" });
+  const pin = (await desk.review(signal, true)).backup!;
+  assert.equal(await desk.confirm("backup", pin.version, signal), false);
+  const again = (await desk.review(signal, true)).backup!;
+  assert.equal(await desk.confirm("backup", again.version, signal, async team => {
+    assert.match(team, /^[a-f0-9]{64}$/);
+    state.choice = { ...state.choice, team };
+  }), true);
+  assert.ok(await desk.approved(repo, signal));
+  await git("config", "remote.origin.url", "https://example.invalid/user/copy.git");
+  assert.equal(await desk.approved(repo, signal), null);
+  await assert.rejects(desk.review(signal), { reason: "forbidden" });
+});
+
+test("a handback after restart restores just the five saved timers, never a later manual edit", { tags: ["git.obsidian-git-handover"] }, async t => {
+  const { desk, write, read, fresh, state } = await fixture(t);
+  await write(path, JSON.stringify({ ...timers, unknown: "keep" }));
+  const review = await desk.review(signal);
+  assert.deepEqual(JSON.parse(await read(path)), { ...timers, unknown: "keep" });
+  assert.equal(await desk.confirm("backup", review.backup!.version, signal), true);
+  assert.deepEqual(JSON.parse(await read(path)), { ...paused, unknown: "keep" });
+  state.choice = { ...state.choice, runner: "obsidian-git" };
+  const reopened = fresh(), restore = (await reopened.review(signal)).restore!;
+  await write(path, JSON.stringify({ ...paused, autoPullInterval: 8, unknown: "newer" }));
+  assert.equal(await reopened.confirm("restore", restore.version, signal), false);
+  assert.equal(JSON.parse(await read(path)).autoPullInterval, 8);
+  await write(path, JSON.stringify({ ...paused, unknown: "newer" }));
+  assert.equal(await reopened.confirm("restore", (await reopened.review(signal)).restore!.version, signal), true);
+  assert.deepEqual(JSON.parse(await read(path)), { ...timers, unknown: "newer" });
+  assert.equal((await reopened.review(signal)).restore, null);
+});
+
+test("a push-only rewrite cannot send the reviewed address to a different repository", { tags: ["git.live-backup"] }, async t => {
+  const { home, desk } = await fixture(t);
+  const prior = process.env["HOME"];
+  process.env["HOME"] = home;
+  t.after(() => { if (prior === undefined) delete process.env["HOME"]; else process.env["HOME"] = prior; });
+  await writeFile(join(home, ".gitconfig"), '[url "https://shadow.invalid/"]\n  pushInsteadOf = https://example.invalid/\n');
+  assert.equal((await desk.review(signal)).backup, null);
+});
+
+test("failure when stopping live Obsidian Git restores its five timers before leaving setup", { tags: ["git.obsidian-git-handover"] }, async t => {
+  const { options, write, read, state, guard } = await fixture(t);
+  await write(path, JSON.stringify({ ...timers, unknown: "keep" }));
+  let reloads = 0;
+  const running = {
+    settings: { ...timers, unknown: "live" },
+    automaticsManager: { reload() { if (++reloads === 1) throw new Error("startup failed"); } },
+  };
+  const desk = setup({ ...options, runningGit: () => running }, () => state.choice, () => guard);
+  const review = await desk.review(signal);
+  await assert.rejects(desk.confirm("backup", review.backup!.version, signal), /startup failed/);
+  assert.deepEqual(JSON.parse(await read(path)), { ...timers, unknown: "keep" });
+  assert.deepEqual(running.settings, { ...timers, unknown: "live" });
+  assert.equal(reloads, 2);
+});
+
+test("the platform checks the same stale lock again, not a replacement or a lock held by a new Git process", { tags: ["git.stale-lock"] }, async t => {
+  const { repo, desk } = await fixture(t);
+  const api = Object.getPrototypeOf(repo);
+  const old = Object.getOwnPropertyDescriptors(api);
+  let lock: string | null = "old", busy = false;
+  api.staleLock = async () => lock;
+  api.clearStaleLock = async (seen: string) => {
+    if (busy || lock !== seen) return false;
+    lock = null;
+    return true;
+  };
+  t.after(() => {
+    for (const method of ["staleLock", "clearStaleLock"]) {
+      if (old[method]) Object.defineProperty(api, method, old[method]);
+      else delete api[method];
+    }
+  });
+  const first = (await desk.review(signal)).lock!;
+  lock = "other";
+  assert.equal(await desk.confirm("lock", first.version, signal), false);
+  assert.equal(lock, "other");
+  const next = (await desk.review(signal)).lock!;
+  busy = true;
+  assert.equal(await desk.confirm("lock", next.version, signal), false);
+  assert.equal(lock, "other");
+  busy = false;
+  assert.equal(await desk.confirm("lock", (await desk.review(signal)).lock!.version, signal), true);
+  assert.equal(lock, null);
+});
+
+test("a guarded ignore update preserves surrounding rules, refuses a race, and never follows a link", { tags: ["git.gitignore-block"] }, async t => {
+  const { desk, guard, write, read, root, home } = await fixture(t);
+  const before = "private/\r\n# BEGIN Orbit Sync: shared Obsidian files (written by Orbit Sync on maintainer devices; edit outside this block)\r\nold\r\n# END Orbit Sync\r\n!important\r\n";
+  await write(".gitignore", before);
+  await write(".obsidian/community-plugins.json", '["orbit","obsidian-git"]');
+  await write(".obsidian/appearance.json", '{"cssTheme":"A [B]","enabledCssSnippets":["One"]}');
+  const review = (await desk.review(signal, true)).ignore!;
+  await write(".gitignore", before + "new/\r\n");
+  assert.equal(await desk.confirm("ignore", review.version, signal), false);
+  const next = (await desk.review(signal, true)).ignore!;
+  let kept = "";
+  guard.beforeWrite = async (_, bytes) => { kept = Buffer.from(bytes).toString(); };
+  assert.equal(await desk.confirm("ignore", next.version, signal), true);
+  const after = await read(".gitignore");
+  assert.equal(kept, before + "new/\r\n");
+  assert.ok(after.startsWith("private/\r\n"));
+  assert.ok(after.endsWith("\r\n!important\r\nnew/\r\n"));
+  assert.match(after, /!\.obsidian\/plugins\/orbit\/manifest\.json/);
+  assert.match(after, /!\.obsidian\/snippets\/One\.css/);
+  assert.doesNotMatch(after, /data\.json/);
+  assert.equal((await desk.review(signal, true)).ignore, null);
+  const file = join(home, "other");
+  await writeFile(file, "private");
+  await symlink(file, join(root, ".obsidian", "plugins"));
+  await assert.rejects(desk.review(signal, true));
+  assert.equal(await readFile(file, "utf8"), "private");
+});
