@@ -242,20 +242,32 @@ export class Folder {
     return true;
   }
 
-  async unchangedRules(paths: string[]) {
+  #ruleFiles(paths: string[]) {
     const files = new Set(this.#rules);
     for (const path of paths) for (let dir = dirname(join(this.#root, path)); ; dir = dirname(dir)) {
       files.add(join(dir, ".gitignore")).add(join(dir, ".gitattributes"));
       if (dir === this.#root || dir === dirname(dir)) break;
     }
-    for (const path of files) {
+    return files;
+  }
+
+  async rememberRules(paths: string[]) {
+    this.#marks.clear();
+    for (const path of this.#ruleFiles(paths)) {
+      const info = await stat(path);
+      if (info) this.#marks.set(path, stamp(info));
+    }
+  }
+
+  async unchangedRules(paths: string[]) {
+    for (const path of this.#ruleFiles(paths)) {
       const now = await stat(path);
       if ((now && stamp(now)) !== (this.#marks.get(path) ?? null)) return false;
     }
     return true;
   }
 
-  async inUse(paths: string[], displaced = false) {
+  async inUse(paths: string[], displaced = false, inodes?: ReadonlyMap<string, number>) {
     const held = new Set<string>();
     for (let i = 0; i < paths.length; i += 96) {
       const batch = paths.slice(i, i + 96), files = batch.map(path => displaced ? join(path, "prior") : join(this.#root, path));
@@ -279,7 +291,7 @@ export class Folder {
       }
       batch.forEach((path, n) => {
         const key = displaced ? this.#clean.get(path) : this.files.get(path);
-        if (ids.has("*") || ids.has(windows ? String(n) : "i" + key?.stamp.split(":")[1])) held.add(path);
+        if (ids.has("*") || ids.has(windows ? String(n) : "i" + (inodes?.get(path) ?? key?.stamp.split(":")[1]))) held.add(path);
       });
     }
     return held;

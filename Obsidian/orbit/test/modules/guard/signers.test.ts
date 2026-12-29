@@ -5,11 +5,14 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { lab, openLocalGit } from "../../platform/desktop/git/lab.ts";
+import { Orbit, offer } from "../../../src/kernel/index.ts";
+import { World, Device } from "../../kit/world/world.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { guardModule } from "../../../src/contracts/guard.ts";
 import { inspectTeam, type TrustInput } from "../../../src/modules/guard/signers.ts";
 import { DesktopGuard, SigningDelay } from "../../../src/platform/desktop/guard-git.ts";
 import { GitError } from "../../../src/platform/desktop/git/index.ts";
-import { signerStatusOp, pinSignersOp, type SignerLedger } from "../../../src/contracts/guard-team.ts";
+import { guardGit, signerPin, signerStatusOp, pinSignersOp, type GuardGit, type GitSignerStatus, type SignerLedger } from "../../../src/contracts/guard-team.ts";
 
 const signal = new AbortController().signal;
 const email = "101+alice@users.noreply.github.com";
@@ -47,7 +50,7 @@ test("Git reports one real SSH signature, not the unsigned parent, and binds the
   const mismatch = await repo.signing.verify([b], line.replace(email, "bob@users.noreply.github.com"), signal);
   assert.equal(mismatch.has(b), false);
   const guard = new DesktopGuard(root, { now: () => 1_800_000_000_000 }, () => repo);
-  guard.bind({ revision: 1, covers: path => path.startsWith(".obsidian/"), inspect: ledger => inspectTeam(ledger, people) }, signal);
+  guard.bind({ revision: 1, covers: path => path.startsWith(".obsidian/"), inspect: ledger => inspectTeam(ledger, { ...people, keys: line }) }, signal);
   const status = await guard.signerStatus(signal);
   assert.equal(status.state, "pinned");
   assert.equal(status.pinned?.commit, a);
@@ -67,12 +70,12 @@ test("Git reports one real SSH signature, not the unsigned parent, and binds the
   assert.equal(await git("rev-parse", "HEAD"), b);
 });
 
-const people: TrustInput = { pin: null, keys: "", maintainers: ["alice"], genesis: null, verified: true };
 const first = "a".repeat(40), second = "b".repeat(40), last = "c".repeat(40);
 const key = (byte: number) => email + " ssh-ed25519 " + Buffer.concat([
   Buffer.from([0, 0, 0, 11]), Buffer.from("ssh-ed25519"), Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, byte),
 ]).toString("base64") + "\n";
 const key1 = key(1), key2 = key(2);
+const people: TrustInput = { pin: null, keys: key1 + key2, maintainers: ["alice"], genesis: null, verified: true };
 
 function history(steps: [string, string[], string][], signed: readonly string[] = []): SignerLedger {
   return {
@@ -131,4 +134,57 @@ test("a slow key waits ten times its delay, bounded to one through five minutes;
     await assert.rejects(delay.attempt("key", async () => { throw new GitError("no-space"); }), { kind: "no-space" });
     assert.equal(delay.state("key").unavailable, false);
   }
+});
+
+test("a trusted root is chosen in the window and stored only on that device, never from an agent's claim", { tags: ["guard.maintainer-signatures"] }, async () => {
+  const world = new World(7), device = new Device(world, [], "alice");
+  const keys = ["SHA256:" + "a".repeat(43)];
+  const report: GitSignerStatus = {
+    state: "ambiguous", required: null, pinned: null, untrustedKeys: [],
+    candidates: [{ commit: first, fingerprints: keys, author: email, at: "2026-01-01T00:00:00.000Z" }],
+    signing: { key: "", retryAt: null, unavailable: true },
+  };
+  const service: GuardGit = {
+    signerStatus: async () => report,
+    replayMaintainers: async () => ({ verified: true, genesis: first, maintainers: ["alice"], diverged: false, terms: [] }),
+    syncPreCommitHook: async () => ({ status: "skipped" }),
+    checkBinaryAttributes: async () => [],
+    verifyTeamFile: async () => assert.fail("no team file was requested"),
+    sortPrivate: async () => assert.fail("no sort was requested"),
+  };
+  const orbit = await world.finish(Orbit.open(device.host(), modules.filter(m => m.of.id === "guard"), {
+    workspace: { kind: "team", name: "Studio" }, person: "alice", environment: { device: "computer", carrier: "git" },
+    services: [offer(guardGit, service)],
+  }));
+  try {
+    await world.finish(orbit.still());
+    const agent = orbit.as({ person: "alice", agent: { id: "helper" } }, "agent");
+    const choose = { action: "trust" as const, commit: first };
+    await assert.rejects(world.finish(agent.call(pinSignersOp, choose)), { code: "person-only" });
+    await assert.rejects(world.finish(orbit.me.call(pinSignersOp, { ...choose, commit: last }, { press: orbit.press() })), { code: "unknown-candidate" });
+    assert.equal([...orbit.me.all(signerPin)].length, 0);
+    await world.finish(orbit.me.call(pinSignersOp, choose, { press: orbit.press() }));
+    assert.deepEqual(orbit.me.get(signerPin, "pin:device")?.fingerprints, keys);
+    assert.equal(orbit.me.get(signerPin, "pin:device")?.how, "confirmed");
+  } finally { await world.finish(orbit.close()); }
+});
+
+test("the first Git history a carrier supplies cannot pin itself; another device uses the team's signed records", { tags: ["guard.maintainer-signatures"] }, async () => {
+  const ledger = history([[first, [], key1]]);
+  const fromGitOnly = await inspectTeam(ledger, { ...people, keys: "" });
+  assert.equal(fromGitOnly.status.pinned, null);
+  assert.equal(fromGitOnly.status.required, null);
+  const other = await inspectTeam(ledger, { ...people, keys: key1 });
+  assert.equal(other.status.pinned?.commit, first);
+  const mixed = await inspectTeam(history([[first, [], key1 + key2]]), { ...people, keys: key1 });
+  assert.equal(mixed.status.pinned, null);
+});
+
+test("a past maintainer does not regain authority by signing a handover with a later wall clock", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async () => {
+  const old = history([[first, [], key1], [second, [first], key2]], [second]);
+  const firstPin = await inspectTeam(history([[first, [], key1]]), { ...people, keys: key1 });
+  const stale = { ...old, rosters: new Map([[first, JSON.stringify({ schema: 1, maintainers: ["alice"] })]]) };
+  const next = await inspectTeam(stale, { ...people, keys: key1, maintainers: ["bob"], pin: firstPin.status.pinned });
+  assert.equal(next.status.pinned?.commit, first);
+  assert.notEqual(next.allows(second), true);
 });

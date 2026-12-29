@@ -60,7 +60,7 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
     ...(yes(values.get("core.ignorecase")) && { ignoreCase: true }),
     ...(yes(values.get("core.autocrlf")) && { crlf: true }), ...(excludes && { excludes }),
     branch, hooks, signs: yes(values.get("commit.gpgsign")),
-    ...(values.get("gpg.format")?.toLowerCase() === "ssh" && values.get("user.signingkey") && { sshKey: values.get("user.signingkey")! }),
+    ...(values.get("gpg.format")?.toLowerCase() === "ssh" && { sshKey: values.get("user.signingkey") ?? "" }),
     author: user && email ? { name: user, email } : null,
     remote: name && fetch && target?.startsWith("refs/heads/")
       ? { name, branch: target.slice(11), fetch, push: values.get("remote." + name + ".pushurl") ?? fetch } : null,

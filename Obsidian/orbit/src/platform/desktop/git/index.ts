@@ -290,8 +290,10 @@ class Repository extends Recorder {
 
   hooksConfigured(signal: AbortSignal) { return hooksConfigured(this.#git, this.#gitDir, signal); }
 
-  async strayFiles(signal: AbortSignal) {
-    const output = await this.#git.read(["-c", "core.excludesFile=", "ls-files", "--others", "--ignored", "--exclude-standard", "-z"], { signal });
+  async strayFiles(skip: string[], folder: string, signal: AbortSignal) {
+    const omit = skip.map(name => ":(exclude,icase,glob)**/" + name + "/**");
+    const output = await this.#git.read(["-c", "core.excludesFile=", "ls-files", "--others", "--ignored", "--exclude-standard", "-z",
+      "--", ":(exclude,icase,literal)" + pathOf(folder, true), ...omit], { signal });
     return output.toString().split("\0").filter(Boolean);
   }
 

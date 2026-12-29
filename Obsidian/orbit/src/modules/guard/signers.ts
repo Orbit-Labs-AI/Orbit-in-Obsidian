@@ -1,9 +1,10 @@
 import {
   fallbackProtection, gitLogin, guardGit, isGitattributes, maintainerRoster, pinSignersOp, protectedRules, rememberGit, signerPin,
-  signersChanged, teamSigners, type GitMaintainerSnapshot, type GitSignerStatus, type PinMethod, type SignerCandidate, type SignerLedger, type TrustedTeam,
+  signersChanged, teamSigners, type Maintainers, type GitMaintainerSnapshot, type GitSignerStatus, type PinMethod, type SignerCandidate, type SignerLedger, type TrustedTeam,
 } from "../../contracts/guard-team.ts";
 import { parseLegacyAllowedSigners, parseLegacySyncJson, type ParsedLegacySigner } from "./old-turn.ts";
 import { changesIn, replay, type MaintainerWrite } from "./replay.ts";
+import { gitCarries } from "../../contracts/sync.ts";
 import { Refusal, type Context, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { TEAM_ROSTER_KEY, resolveRoster } from "./authority.ts";
 import { GUARD_PROTECTED_KEY, GUARD_SIGNER_PIN_KEY } from "./old.ts";
@@ -66,7 +67,8 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
       return change ? { ...change, isSigned: valid(id) } : null;
     }) : null;
   const provisional = history(() => true);
-  const entitled = (id: string) => (provisional?.entitled.get(id) ?? input.maintainers).includes(login(id));
+  const current = (id: string) => input.verified && input.maintainers.includes(login(id));
+  const entitled = (id: string) => current(id) && (provisional?.entitled.get(id)?.includes(login(id)) ?? true);
   const changes: Version[] = [];
   for (const commit of order) {
     const text = ledger.signers.get(commit.id);
@@ -100,13 +102,15 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
         const proof = (await ledger.verify([item.id], item.text)).get(item.id);
         if (proof && pin.fingerprints.includes(proof.fingerprint)) proven.push(item);
       }
-      const selected = roots(proven.length ? proven : listed);
+      const selected = roots(proven.length ? proven : listed.filter(item => item.keys.every(key => pin.fingerprints.includes(key.fingerprint))));
       if (selected.length !== 1) return result(selected.length ? "ambiguous" : "unmatched", pin, "", selected.length ? selected : roots(changes));
       base = selected[0]!;
       how = "advance";
     } else {
-      const selected = roots(changes.filter(item => entitled(item.id)));
-      if (selected.length !== 1 || !input.verified && !provisional || possible.length > 1 && !input.genesis) {
+      const published = await version("", input.keys);
+      const selected = roots(changes.filter(item => entitled(item.id) && published && item.keys.every(key =>
+        published.keys.some(known => key.principal === known.principal && key.fingerprint === known.fingerprint))));
+      if (selected.length !== 1 || possible.length > 1 && !input.genesis) {
         return result(selected.length > 1 || possible.length > 1 ? "ambiguous" : "untrusted", pin, "", selected.length ? selected : roots(changes));
       }
       base = selected[0]!;
@@ -139,8 +143,8 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
     status, roster, keys,
     allows(id) {
       if (status.required === null || !records.has(id)) return null;
-      const members = final?.entitled.get(id) ?? (input.verified ? input.maintainers : undefined);
-      return members?.includes(login(id)) ?? null;
+      if (!input.verified) return null;
+      return current(id) && (final?.entitled.get(id)?.includes(login(id)) ?? true);
     },
   };
 }
@@ -161,7 +165,7 @@ function pinFromStatus(status: GitSignerStatus, choice: Of<typeof pinSignersOp.i
   return { root: commit, commit, fingerprints: candidate.fingerprints, how: "confirmed" };
 }
 
-export function createSignerPart(context: Context, caller: Speaker) {
+export function createSignerPart(context: Context, authority: () => Maintainers) {
   const receipts = new Map<string, (tx: Tx) => void>();
   const remember = async (apply: (tx: Tx) => void) => {
     const receipt = crypto.randomUUID();
@@ -171,12 +175,20 @@ export function createSignerPart(context: Context, caller: Speaker) {
   };
   const devicePin = () => context.get(signerPin, GUARD_SIGNER_PIN_KEY);
   const activeKeys = () => [...context.all(teamSigners)].filter(row => row.active);
+  const trusted = (row: ReturnType<typeof activeKeys>[number]) => {
+    if (row.$.open.length || /\s/.test(row.principal + row.keyType + row.publicKey)) return false;
+    for (const field of ["principal", "keyType", "publicKey", "fingerprint", "active"] as const) {
+      const wrote = context.wrote(teamSigners, row.signer, field);
+      if (!wrote || authority().maintained(wrote) !== true) return false;
+    }
+    return true;
+  };
   const input = (): TrustInput => {
     const roster = resolveRoster(context.get(maintainerRoster, TEAM_ROSTER_KEY));
     const pin = devicePin();
     return {
       pin: pin && (pin.commit || pin.fingerprints.length) ? pin : null,
-      keys: activeKeys().map(row => [row.principal, row.keyType, row.publicKey].join(" ") + "\n").join(""),
+      keys: activeKeys().map(row => trusted(row) ? [row.principal, row.keyType, row.publicKey].join(" ") + "\n" : "invalid\n").join(""),
       genesis: roster.genesis,
       maintainers: Object.keys(roster.logins).filter(login => roster.maintainers.includes(roster.logins[login]!)),
       verified: roster.verified === true && !roster.diverged,
@@ -197,13 +209,14 @@ export function createSignerPart(context: Context, caller: Speaker) {
         tx.change(signerPin, GUARD_SIGNER_PIN_KEY, fields);
       } else tx.create(signerPin, fields, { key: GUARD_SIGNER_PIN_KEY });
     });
-    if (!context.signal.aborted) context.emit(signersChanged, null, caller);
+    if (!context.signal.aborted) context.emit(signersChanged, null);
   };
   if (context.workspace.kind === "team" && context.has(guardGit)) {
     const service = context.use(guardGit);
     if (service.bind) {
       const refresh = () => {
         revision++;
+        if (!context.setting(gitCarries)) return;
         context.work.once("git-pins", "soon", async turn => {
           const version = revision;
           const { state, pinned } = await service.signerStatus(turn.signal);
@@ -212,6 +225,7 @@ export function createSignerPart(context: Context, caller: Speaker) {
       };
       service.bind({
         get revision() { return revision; },
+        get active() { return context.setting(gitCarries); },
         inspect: ledger => inspectTeam(ledger, input()),
         covers(path) {
           const p = path.normalize("NFC").toLowerCase();
@@ -224,6 +238,7 @@ export function createSignerPart(context: Context, caller: Speaker) {
           });
         },
       }, context.signal);
+      context.settings([gitCarries], refresh);
       context.live(teamSigners, {}, refresh);
       context.live(maintainerRoster, {}, refresh);
       context.live(signerPin, {}, () => { revision++; });
@@ -243,7 +258,7 @@ export function createSignerPart(context: Context, caller: Speaker) {
         const before = revision, service = context.use(guardGit, turn);
         const status = await service.signerStatus(turn.signal);
         turn.signal.throwIfAborted();
-        const target = pinFromStatus(status, choice, activeKeys().map(k => k.fingerprint));
+        const target = pinFromStatus(status, choice, activeKeys().filter(trusted).map(k => k.fingerprint));
         await keep(target, before);
         const next = await service.signerStatus(turn.signal);
         return { state: next.state, fingerprints: next.pinned?.fingerprints ?? [] };

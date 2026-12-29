@@ -382,7 +382,7 @@ export class GitCarrier implements Carrier, Transport {
         this.#show(this.#says(null));
         return;
       }
-      if (all || ask) await this.team.beforePass(signal);
+      if (all) await this.team.beforePass(signal);
       const before = exchange.tip;
       await exchange.round(all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
       if (signal.aborted) return;

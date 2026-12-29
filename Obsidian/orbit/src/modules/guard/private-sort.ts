@@ -1,5 +1,5 @@
 import {
-  autoSortPrivate, fallbackProtection, guardGit, maintainerRoster, maintainersChanged, privateMoves,
+  autoSortPrivate, fallbackProtection, guardGit, maintainerRoster, privateMoves,
   protectedRules, sortPrivateNow, type GuardGit, type Maintainers,
 } from "../../contracts/guard-team.ts";
 import { privateFolder, validFolder } from "../../contracts/guard.ts";
@@ -26,8 +26,11 @@ export function privateSorting(context: Context, roles: Maintainers, remember: R
     if (!dryRun && (result.moved.length || result.removed.length || result.failed)) {
       await remember(tx => {
         const prior = [...tx.all(privateMoves)].sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
-        if (prior.length >= 200) tx.delete(privateMoves, prior[0]!.pass);
-        tx.create(privateMoves, { folder: to, at: tx.now, ...result });
+        const fields = { folder: to, at: tx.now, ...result };
+        if (prior.length >= 200) {
+          tx.expect(prior[0]!.$.revision);
+          tx.change(privateMoves, prior[0]!.pass, fields);
+        } else tx.create(privateMoves, fields);
       });
     }
     return { dryRun, ...result };
@@ -51,7 +54,7 @@ export function privateSorting(context: Context, roles: Maintainers, remember: R
     };
     context.live(protectedRules, {}, hook);
     context.settings([gitCarries], hook);
-    context.hear(maintainersChanged, hook);
+    context.defer(roles.watch(hook));
     service.onPass?.(async signal => {
       if (context.setting(autoSortPrivate) && folder()) await sort(service, false, AbortSignal.any([signal, context.signal]));
     }, context.signal);

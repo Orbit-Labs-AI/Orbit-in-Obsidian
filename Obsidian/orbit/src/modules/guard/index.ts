@@ -160,7 +160,7 @@ function sameBatch(old: Review, files: ReadonlyMap<string, Loss>): boolean {
 }
 
 export default implement(guardModule, (context, caller) => {
-  const signing = createSignerPart(context, caller);
+  const signing = createSignerPart(context, () => maintainersPart.maintainers);
   const maintainersPart = createMaintainersPart(context, caller);
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[]; counts: Map<GuardReason, number> }>();

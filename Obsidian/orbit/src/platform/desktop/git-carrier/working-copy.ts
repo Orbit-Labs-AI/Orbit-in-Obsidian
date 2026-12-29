@@ -74,7 +74,7 @@ export class WorkingCopy {
     if (!head) throw new Trouble("no-branch");
     if (remote.fetch !== remote.push) throw new Trouble("addresses");
     if (!author) throw new Trouble("no-author");
-    if (signs && !sshKey) throw new Trouble("signs");
+    if (signs && sshKey === undefined) throw new Trouble("signs");
     if (hooks.length) throw new Trouble("hooks");
     if (crlf) throw new Trouble("conversion");
     const policy = key(excludes, ignoreCase, author, signs, sshKey);

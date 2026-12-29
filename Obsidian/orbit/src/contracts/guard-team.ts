@@ -299,10 +299,12 @@ export const autoSortPrivate = setting({
   id: "guard.private-sort", feature: "guard.private-sort", for: "device", level: "advanced", agent: "may",
   at: "sync/method", order: 40, when: teamComputerGit,
   type: flag(), normal: true,
-  name: { zh: "自动将忽略文件移入私有文件夹", en: "Move Git-ignored files into the private folder" },
+  name: { zh: "整理 Git 忽略文件", en: "Sort Git-ignored files" },
+  short: { zh: "整理私有文件", en: "Sort private files" },
+  words: [{ zh: "忽略文件 私有文件夹 自动整理", en: "Git ignored files private folder automatic sorting" }],
   what: {
-    zh: "同步时把留在外面的 Git 忽略文件按原路径移入私有文件夹；跳过打开中的文件、密钥文件和环境目录。",
-    en: "During sync, moves stray Git-ignored files into the private folder under the same relative path; skips open files, secret files and environment folders.",
+    zh: "同步时把留在外面的 Git 忽略文件按原路径移入私有文件夹，跳过打开中的文件、密钥文件和环境目录。",
+    en: "During sync, move stray Git-ignored files into the private folder under the same relative path, skipping open files, keys and environment folders.",
   },
   says: {
     on: { zh: "同步时{自动整理}外部的 Git 忽略文件到私有文件夹。", en: "Sync {automatically moves} stray Git-ignored files into the private folder." },
@@ -407,6 +409,7 @@ export interface TeamChecks {
   inspect(ledger: SignerLedger): Promise<TrustedTeam>;
   covers(path: string): boolean;
   readonly revision: number;
+  readonly active?: boolean;
 }
 
 export function gitLogin(mail: string): string {
@@ -583,8 +586,8 @@ export const rememberGit = operation({
   what: { en: "Remember a verified key or a completed private move on this device.", zh: "在本机记录已验证的密钥或已完成的私有文件移动。" },
   input: shape({ receipt: text(64) }),
   writes: [
-    writes(signerPin, { create: true, delete: true, fields: ["root", "commit", "fingerprints", "how", "at"] }),
-    writes(privateMoves, { create: true, delete: true }),
+    writes(signerPin, { create: true, fields: ["root", "commit", "fingerprints", "how", "at"] }),
+    writes(privateMoves, { create: true, fields: ["at", "folder", "moved", "removed", "secrets", "waiting", "failed"] }),
   ],
 });
 

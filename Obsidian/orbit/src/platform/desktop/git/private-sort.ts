@@ -5,6 +5,7 @@ import { portable, validFolder } from "../../../contracts/guard.ts";
 import { folderKey } from "../../../shared/home.ts";
 import type { GitRepository } from "./index.ts";
 import { GitError } from "./process.ts";
+import { Folder } from "../git-carrier/folder.ts";
 
 const dependencies = new Set("node_modules bower_components jspm_packages vendor venv virtualenv target dist build out pods carthage".split(" "));
 const markers = new Set([".git", "pyvenv.cfg", "cachedir.tag", "cargo.toml"]);
@@ -66,7 +67,8 @@ export async function sortIgnored(repo: GitRepository, root: string, folder: str
     }
     return true;
   };
-  for (const from of await repo.strayFiles(signal)) {
+  const candidates: { from: string; to: string; ino: number }[] = [];
+  for (const from of await repo.strayFiles([...dependencies, ".obsidian", "Orbit", "Collaboration"], folder, signal)) {
     signal.throwIfAborted();
     const parts = from.split("/");
     if (folderKey(parts[0]!) === folderKey(folder) || /^(?:orbit|collaboration)$/i.test(parts[0]!) || !parts.every(portable) || from.includes("\ufffd")) continue;
@@ -85,25 +87,42 @@ export async function sortIgnored(repo: GitRepository, root: string, folder: str
         if (i > 10_000) throw new GitError("failed");
         to = stem + " (" + i + ")" + ext;
       }
-      if ((await repo.ignored([from, to], { signal })).length !== 2) { failed++; continue; }
-      if (moved.length >= 200) { waiting++; continue; }
+      if (candidates.length >= 200) { waiting++; continue; }
+      planned.add(folderKey(to));
+      candidates.push({ from, to, ino: before.ino });
+    } catch (error) {
+      signal.throwIfAborted();
+      if (busy.has((error as NodeJS.ErrnoException).code ?? "")) waiting++; else failed++;
+    }
+  }
+  const files = new Folder(root, repo.objectFormat, repo.folder, repo.common);
+  const paths = candidates.flatMap(c => [c.from, c.to]);
+  await files.rememberRules(paths);
+  const verified = new Set(await repo.ignored(paths, { signal }));
+  const inodes = new Map(candidates.map(c => [c.from, c.ino]));
+  const inUse = await files.inUse([...inodes.keys()], false, inodes);
+  for (const { from, to, ino } of candidates) {
+    signal.throwIfAborted();
+    try {
+      if (inUse.has(from) || opened(from)) { waiting++; continue; }
+      if (!verified.has(from) || !verified.has(to)) { failed++; continue; }
       if (!options.dryRun) {
-        if (!await upstream(to, true) || !await upstream(from, false) || opened(from)) { waiting++; continue; }
+        const source = join(root, from), parts = from.split("/");
+        if (!await upstream(to, true) || !await upstream(from, false) || opened(from) || !await files.unchangedRules([from, to])) { waiting++; continue; }
         const current = await lstat(source);
-        if (current.ino !== before.ino || current.dev !== before.dev || current.nlink !== 1 || !current.isFile()) { waiting++; continue; }
+        if (current.ino !== ino || current.dev !== drive || current.nlink !== 1 || !current.isFile()) { waiting++; continue; }
         const target = join(root, to);
         signal.throwIfAborted();
         await link(source, target);
         const [a, b] = await Promise.all([lstat(source), lstat(target)]);
-        if (a.dev !== drive || a.ino !== before.ino || b.ino !== a.ino || b.dev !== a.dev || !b.isFile() || opened(from)) {
-          if (b.dev === drive && b.ino === before.ino) await unlink(target);
+        if (a.dev !== drive || a.ino !== ino || b.ino !== a.ino || b.dev !== a.dev || !b.isFile() || opened(from) || signal.aborted || !await files.unchangedRules([from, to])) {
+          if (b.dev === drive && b.ino === ino) await unlink(target);
           waiting++;
           continue;
         }
         await unlink(source);
         for (let i = 1; i < parts.length; i++) parents.add(parts.slice(0, i).join("/"));
       }
-      planned.add(folderKey(to));
       moved.push({ from, to });
     } catch (error) {
       signal.throwIfAborted();

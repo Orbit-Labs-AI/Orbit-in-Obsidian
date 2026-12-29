@@ -4,6 +4,7 @@ import { GitError, openGit, type GitRepository, type Settings } from "./git/inde
 import { sortIgnored } from "./git/private-sort.ts";
 import { syncHook } from "./git/hooks.ts";
 import { Folder } from "./git-carrier/folder.ts";
+import { Conversions } from "./git-carrier/outgoing.ts";
 
 type SignedDraft = (draft: string, env: NodeJS.ProcessEnv) => Promise<string | null>;
 
@@ -84,6 +85,7 @@ export class DesktopGuard implements GuardGit {
   }
 
   replayMaintainers(signal: AbortSignal) {
+    if (this.#source?.active === false) throw new GitError("not-repository");
     return this.withGit(signal, async repo => (await this.#trust(repo, signal)).team.roster);
   }
 
@@ -129,13 +131,13 @@ export class DesktopGuard implements GuardGit {
 
   checkBinaryAttributes(paths: readonly string[], signal: AbortSignal) {
     return this.withGit(signal, async repo => {
-      const endings = new Set<string>();
-      const unsafe = await repo.converted(paths, signal, undefined, endings);
+      const conversions = new Conversions();
+      const unsafe = await conversions.inspect(repo, [...paths], [], signal);
       const files = new Folder(this.root, repo.objectFormat, repo.folder, repo.common);
-      if (endings.size) await files.look(endings, signal);
-      for (const name of endings) {
-        const bytes = await files.frozen(name);
-        if (files.blocked.has(name) || bytes && await repo.normalizes(name, bytes, signal)) unsafe.add(name);
+      await files.look(paths, signal);
+      for (const path of paths) {
+        const bytes = await files.frozen(path);
+        if (files.blocked.has(path) || bytes && await conversions.changes(repo, path, bytes, signal)) unsafe.add(path);
       }
       return paths.filter(path => unsafe.has(path));
     });
