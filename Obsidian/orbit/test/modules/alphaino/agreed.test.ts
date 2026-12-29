@@ -11,7 +11,7 @@ import type { Handle, NewRequest } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
 import { answerOf, chats, createQuestion, deleteChat, getChat, readingOf, readings } from "../../../src/contracts/alphaino.ts";
 import { piece } from "./door.ts";
-import { about, aboutLine, harbour, here, LINE, NOTE, taskIn, type Harbour } from "./harbour.ts";
+import { about, aboutLine, harbour, here, LINE, NOTE, NOW, taskIn, type Harbour } from "./harbour.ts";
 
 const WORDS = "@AlphainO Which paint?", OLD = "The old paint peels.", DRY = "It has to dry for a day.", LATE = "LATE: take the green one", REST = "The rest is typed later.", PRIVATE = "Private/Offers.md";
 const SAYS = { zh: "这个 Agent 不能联系模型", en: "This agent may not reach a model" };
@@ -21,7 +21,7 @@ class Rules {
   denies: (asked: Parameters<Guard["may"]>[0]) => boolean = () => false;
   readonly part: Module;
   constructor() {
-    const of = contract({ id: "access", guards: true });
+    const of = contract({ id: "test-access", guards: true });
     this.part = { of, load: async () => ({ default: implement(of, () => ({ guard: { may: asked => this.denies(asked) ? { yes: false, code: "not-allowed", says: SAYS } : { yes: true }, sees: () => true } })) }) };
   }
 }
@@ -359,8 +359,7 @@ for (const [what, why, meanwhile] of [
 
 /** Has the model ask for a tool that isn't there, so that the worker sends a second time. `beside`: a private note that is chosen along with the question. */
 async function twice(rules: Rules, between: (lab: Harbour, type: Awaited<ReturnType<typeof aboutLine>>["type"]) => void, beside?: string) {
-  const judge = contract({ id: "judge", gives: [give(privacy, { id: "judge.privacy", feature: "context.privacy", data: {} })] }), judges: PrivacyClassifier = { classify: (_, path) => path === PRIVATE ? "private" : "shared" };
-  const lab = await harbour([rules.part, { of: judge, load: async () => ({ default: implement(judge, () => ({ gives: { "judge.privacy": judges } })) }) }]), { request: { ask }, type } = await aboutLine(lab, "twice"), more: Handle[] = [];
+  const lab = await harbour([rules.part]), { request: { ask }, type } = await aboutLine(lab, "twice"), more: Handle[] = [];
   if (beside) {
     lab.notes.files.set(PRIVATE, beside);
     more.push({ ...here({ to: "file", file: (await lab.soon(lab.orbit.me.call(ensureFile, { path: PRIVATE }))).out.file }), why: "chosen" });
@@ -456,10 +455,10 @@ for (const who of ["agent", "person"] as const) test(`a rule against the ${who} 
 });
 
 test("a private note can answer its owner's chat, never a comment, and Undo removes just that turn", { tags: ["alphaino.live-answer", "context.privacy"] }, async t => {
-  const of = contract({ id: "ownnote", gives: [give(privacy, { id: "ownnote.privacy", feature: "context.privacy", data: {} })] });
-  const lab = await harbour([{ of, load: async () => ({ default: implement(of, () => ({ gives: { "ownnote.privacy": { classify: () => "private" as const } } })) }) }]);
+  const lab = await harbour(), { me } = lab.orbit;
   t.after(() => lab.device.close());
-  const { me } = lab.orbit, { handle } = await wholeNote(lab), chosen = { ...handle, why: "chosen" as const };
+  lab.notes.files.set(PRIVATE, NOW);
+  const { handle } = await wholeNote(lab, PRIVATE), chosen = { ...handle, why: "chosen" as const };
   const { turn, chat } = (await lab.soon(me.call(createQuestion, { words: WORDS, about: [chosen] }))).out;
   const sent = await lab.send(lab.request({ key: turn, words: WORDS, about: [about(turn), chosen] }));
   await lab.ends(sent);

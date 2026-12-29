@@ -23,7 +23,7 @@ import { genuiModule } from "../../../src/contracts/genui.ts";
 import {
   blockBody, BlockRegistry, calledTable, headingsOf, locateBlockInTree, orbitBlocksOf, tableBlock, tableTarget,
 } from "../../../src/modules/component/world.ts";
-import { fakeClock, fakeKeep } from "../../ui/fakes.ts";
+import { fakeClock, fakeKeep, fakeFrame } from "../../ui/fakes.ts";
 import { World } from "../../kit/world/world.ts";
 import { Desk, desk } from "../docmodel/desk.ts";
 
@@ -76,6 +76,7 @@ function domHost() {
   const around = { win: preactSignal(win), clock, report: (error: unknown) => { errors.push(error); } };
   const life = new Life(around);
   const host: Host = {
+    ...fakeFrame(),
     get home() { return ground; },
     life,
     language,

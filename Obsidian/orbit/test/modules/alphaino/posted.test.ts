@@ -17,7 +17,7 @@ type Meanwhile = "a reply in the same thread" | "a reply in another thread" | "t
 /** Sends from the comment window, with the ports as they are. At the press, after the comment is posted, the terms are looked at once more: `meanwhile` happens just then. */
 async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
   let denies = false;
-  const of = contract({ id: "access", guards: true });
+  const of = contract({ id: "test-access", guards: true });
   const lab = await harbour([{ of, load: async () => ({ default: implement(of, () => ({ guard: { sees: () => true, may: ({ operation }) => denies && operation.id === readDiscussion.id ? { yes: false, code: "not-allowed", says: { zh: "不可读取", en: "Not readable" } } : { yes: true } } })) }) }]);
   const { me } = lab.orbit, task = await taskIn(lab), start = async (text: string) => (await lab.soon(me.call(createComment, { on: { item: task }, text }))).out.thread;
   const other = await start("Elsewhere"), thread = isFirst ? null : await start("Old paint");

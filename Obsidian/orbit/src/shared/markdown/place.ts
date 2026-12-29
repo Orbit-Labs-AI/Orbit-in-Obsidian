@@ -137,6 +137,10 @@ export function nameOf(tree: MarkdownTree, block: Block): Place {
   return `/${exact}${twins.length > 1 ? `~${twins.findIndex(twin => twin.block === block) + 1}` : ""}` as Place
 }
 
+export function placeFor(tree: MarkdownTree, block: Block): Place {
+  return isUnit(tree, block) ? nameOf(tree, block) : placeOf(tree, "" as FileKey, spotOf([block]))
+}
+
 const POINT = new RegExp(`^([${DIGITS}]{8})(~(\\d*))?(?:\\.([${DIGITS}])(.{4})(..)(.{4})(..)(?:(.)(.{${SLOTS}})|(.{${RUN}})(.{${RUN}})))?$`)
 function readPoint(text: string): Point | null {
   if (text.startsWith("^")) return { id: text.slice(1) }
