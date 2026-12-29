@@ -37,7 +37,7 @@ export function pullTransitions(prev: SeenStanding, cur: PullStanding): NewsKind
 interface RequestFields { readonly repository: string; readonly number: number; readonly title: string; readonly author: string; readonly at: string }
 interface NewsFields { readonly repository: string; readonly number: number; readonly title: string; readonly kind: NewsKind; readonly at: string }
 interface PullFields { readonly repository: string; readonly number: number; readonly state: string; readonly decision: string; readonly checks: string; readonly head: string; readonly looked: string }
-interface Candidate { readonly repository: string; readonly number: number; readonly title: string; readonly state: string; readonly decision?: string; readonly checks?: string; readonly head: string }
+interface Candidate { readonly repository: string; readonly number: number; readonly title: string; readonly state: string; readonly decision?: string | undefined; readonly checks?: string | undefined; readonly head: string }
 
 type RememberInput = Of<typeof rememberCheck.input>;
 type FullRemember = { connection: number; requests: NonNullable<RememberInput["requests"]>; news: NonNullable<RememberInput["news"]>; pulls: NonNullable<RememberInput["pulls"]> };

@@ -230,7 +230,7 @@ test("transitions are collab.js pullTransitions; first look is no news; activity
   assert.equal(gift.data.tells, tellNews);
   const source = gift.code ?? await h.settle(gift.load());
   const ask = { before: null, until: null, record: null, visit: null, most: 50 };
-  const page = source.read(h.orbit.me, ask) as { lines: import("../../../src/contracts/activity.ts").Happened[]; end: boolean };
+  const page = await source.read(h.orbit.me, ask);
   assert.deepEqual(page.lines.map(l => l.event), ["forge.merged", "forge.changes", "forge.approved"]);
   assert.ok(page.lines.every(l => l.concerns === true && l.by === null && l.from === "outside"));
 
@@ -245,10 +245,10 @@ test("transitions are collab.js pullTransitions; first look is no news; activity
   const conn = h.orbit.me.get(connection, "connection:github")!.revision;
   const expect = [...[...h.orbit.me.all(requests)], ...[...h.orbit.me.all(news)], ...[...h.orbit.me.all(pulls)]].map(r => r.$.revision).concat([requests, news, pulls].map(col => JSON.stringify([col.id, "", {}, ""])) as never);
   await h.settle(h.orbit.me.call(rememberCheck, { connection: conn, news: seed }, { press: h.orbit.press(), expect }));
-  const recent = source.read(h.orbit.me, ask);
+  const recent = await source.read(h.orbit.me, ask);
   assert.equal(recent.lines.length, 40, "news older than 14 days never appears");
-  const firstPage = source.read(h.orbit.me, { ...ask, most: 15 });
-  const secondPage = source.read(h.orbit.me, { ...ask, most: 15, before: { at: firstPage.lines[14]!.at, line: firstPage.lines[14]!.line } });
+  const firstPage = await source.read(h.orbit.me, { ...ask, most: 15 });
+  const secondPage = await source.read(h.orbit.me, { ...ask, most: 15, before: { at: firstPage.lines[14]!.at, line: firstPage.lines[14]!.line } });
   assert.equal(firstPage.lines.length, 15);
   assert.ok(secondPage.lines.length > 0 && secondPage.lines.every(l => !firstPage.lines.some(f => f.line === l.line)));
   stop();
@@ -265,7 +265,7 @@ test("point 14: 40 repositories with a limit in the middle keep what was read an
 
   for (let i = 0; i < 40; i++) Object.assign(h.searchRows[i]!, { title: `Updated ${i}`, updated_at: "2026-12-29T11:00:00Z" });
   const sorted = [...repos].sort(), completedSet = new Set(sorted.slice(0, 18));
-  h.limitWhen.value = "repo:" + sorted[18];
+  h.limitWhen.value = "repo:" + sorted[18]!;
 
   await h.run(301_000);
   const limited = (await h.settle(h.orbit.me.call(checkRequests, {}))).out;
@@ -276,7 +276,7 @@ test("point 14: 40 repositories with a limit in the middle keep what was read an
   assert.equal(stored.length, 40);
   for (let i = 0; i < 40; i++) {
     const row = stored.find(r => r.repository === repos[i]);
-    assert.equal(row?.title, completedSet.has(repos[i]) ? `Updated ${i}` : `Review ${i}`, `repo ${i} title reflects what was read`);
+    assert.equal(row?.title, completedSet.has(repos[i]!) ? `Updated ${i}` : `Review ${i}`, `repo ${i} title reflects what was read`);
   }
   assert.equal((await h.inboxEntries()).length, 40);
 
