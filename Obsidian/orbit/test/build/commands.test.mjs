@@ -14,9 +14,9 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/package.json": readFileSync(new URL("../../package.json", import.meta.url)),
     "Obsidian/orbit/tsconfig.json": readFileSync(new URL("../../tsconfig.json", import.meta.url)),
     "Obsidian/orbit/tsconfig.mobile.json": readFileSync(new URL("../../tsconfig.mobile.json", import.meta.url)),
-    "Obsidian/orbit/manifest.json": JSON.stringify({ name: "x".repeat(6000) }),
+    "Obsidian/orbit/manifest.json": "{}",
     "Obsidian/orbit/src/main.ts": 'export default "桌面"',
-    "Obsidian/orbit/src/ui/styles.css": ".orbit {color: red}",
+    "Obsidian/orbit/src/ui/styles.css": '@import "./missing.css";',
     "Obsidian/orbit/src/ui/probe.ts": 'import type { Port } from "../platform/port.ts"; export const bad = process.pid',
     "Obsidian/orbit/src/ui/builtin.ts": '(globalThis as any).process.getBuiltinModule("fs")',
     "Obsidian/orbit/src/platform/port.ts": "export type Port = string",
@@ -65,8 +65,8 @@ test("the npm commands fail on broken inputs and only a successful default build
   npm("typecheck", /Cannot find name 'process'/);
   const boundaries = npm("check:boundaries", /probe\.ts: .*port\.ts: ui permits/);
   assert.match(boundaries, /builtin\.ts: fs: use an ES module import/);
-  npm("check:budgets", /manifest\.json: .*exceed/);
-  npm("build", /manifest\.json: .*exceed/);
+  npm("check:budgets", /missing\.css/);
+  npm("build", /missing\.css/);
   assert.ok(!existsSync(join(dir, "dist")));
   npm("check:docs", /broken docs/);
   npm("measure", /No idle receipts/, "--mode", "combine");
@@ -84,7 +84,7 @@ test("the npm commands fail on broken inputs and only a successful default build
   const all = npm("test", /first batch failed/);
   assert.match(all, /ℹ tests 1\n[^]*ℹ 2 files in \d+ s: 1 red, 0 slow, 0 not judged/);
 
-  writeFileSync(join(dir, "manifest.json"), "{}");
+  writeFileSync(join(dir, "src/ui/styles.css"), ".orbit {color: red}");
   npm("build");
   const css = join(dir, "dist/styles.css");
   assert.match(readFileSync(css, "utf8"), /\.orbit/);

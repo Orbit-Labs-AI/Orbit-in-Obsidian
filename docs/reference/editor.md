@@ -190,6 +190,7 @@ Save unsent composer text, explicit picks and editing base on this device.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `draft` | `string (<= 240)` | Yes | Draft key |
+| `onlyNew` | `boolean` | No | Save only when there is no draft |
 | `replace` | `string (<= 240)` | No | Oldest closed draft to replace only at capacity |
 | `module` | `string (<= 60)` | Yes | Owning module |
 | `parts` | `array<string (<= 500)> (<= 16)` | No | — |

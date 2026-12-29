@@ -7,7 +7,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `forge` |
-| 依赖 | [`document`](document.zh-CN.md)、[`project`](project.zh-CN.md)、[`task`](task.zh-CN.md) |
+| 依赖 | [`auth`](auth.zh-CN.md)、[`document`](document.zh-CN.md)、[`identity`](identity.zh-CN.md)、[`project`](project.zh-CN.md)、[`task`](task.zh-CN.md) |
 | 适用范围 | 可开关 |
 | 平台 | 34 全平台，4 有差异（[详情](platforms.zh-CN.md)） |
 
@@ -16,6 +16,7 @@
 | 标识 | 名称 | 快捷键 | 对应操作 | 条件 |
 | --- | --- | --- | --- | --- |
 | `forge.open` | 打开 GitHub | — | `forge.open` | — |
+| `forge.open-connect` | 打开 GitHub 连接窗口 | — | `forge.open-connect` | — |
 | `forge.publish-note` | 把这篇笔记发布到 GitHub | — | `forge.open-publish` | 打开笔记时 |
 
 ## 设置
@@ -88,6 +89,53 @@
 
 ## 操作
 
+### 核对 GitHub 用户名 (`forge.account-match`)
+
+核对已连接的 GitHub 账号与预期用户名是否一致，并报告是否已确认使用其他账号或仍有待确认账号。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `auth.github-match` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `expected` | `string (<= 100) \| null` | 是 | — |
+| `connected` | `string (<= 100) \| null` | 是 | — |
+| `pending` | `string (<= 100) \| null` | 是 | — |
+| `matched` | `boolean` | 是 | — |
+| `alternate` | `boolean` | 是 | — |
+
+### 自动连接 GitHub (`forge.auto-connect`)
+
+使用已保存的令牌；使用本机登录工具须本人点按确认。主动断开或等待身份核验时不自动连接。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent；依赖服务 `net`、`secrets`、`processes` |
+| 所属功能 | `auth.github-auto` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `connected` | `boolean` | 是 | — |
+| `login` | `string (<= 100)` | 否 | — |
+| `problem` | `enum (10)` | 否 | — |
+| `waitingIdentity` | `boolean` | 是 | — |
+
 ### 更换 GitHub 连接 (`forge.change-account`)
 
 立即停用旧连接。新令牌只能在窗口里填写。
@@ -103,6 +151,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `old` | `boolean` | 否 | — |
+| `discover` | `integer (>= 1)` | 否 | — |
 
 #### 返回
 
@@ -300,15 +349,35 @@
 | `refused` | GitHub 拒绝了这项操作。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
+### 断开 GitHub 连接 (`forge.disconnect`)
+
+立即结束当前 GitHub 会话，删除本机保存的访问令牌并停止自动连接，直到重新连接。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人；依赖服务 `secrets` |
+| 所属功能 | `auth.github-disconnect` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `revision` | `integer (>= 1)` | 是 | — |
+
 ### 查看连接的 GitHub 账号 (`forge.get-account`)
 
-给出这台设备上连接的 GitHub 用户名、它的永久编号和确认时间；没有连接时返回 null。
+给出这台设备上连接的 GitHub 用户名、永久编号、确认时间和凭证来源，不含令牌；没有连接时返回 null。
 
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
 | 权限 | 本人或 Agent |
-| 所属功能 | `forge.account-pinned` |
+| 所属功能 | `auth.github-consumers` |
 
 #### 输入
 
@@ -409,6 +478,74 @@
 | `private` | `boolean` | 是 | — |
 | `writes` | `boolean` | 是 | — |
 
+### 查看 GitHub 身份就绪状态 (`forge.identity-gate`)
+
+说明当前仓库是否正在等待已核验的身份就绪后再启用 GitHub 连接与发布。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `auth.wait-identity` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `waiting` | `boolean` | 是 | — |
+| `reason` | `enum: ready \| unidentified \| stopped \| conflict` | 是 | — |
+| `workspace` | `enum: solo \| team` | 是 | — |
+
+### 从旧版存储接管：发布记录 (`forge.import-publications`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；团队空间；维护者 |
+| 所属功能 | `forge.published-list` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
+
+### 接管到此个人仓库：发布记录 (`forge.import-publications-solo`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；个人空间 |
+| 所属功能 | `forge.published-list` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
+
 ### 记下正在发往 GitHub 的操作 (`forge.keep-attempt`)
 
 发出之前在这台设备上记下当时的情况。
@@ -498,6 +635,29 @@
 | --- | --- | --- | --- |
 | `published` | `array<object> (<= 2000)` | 是 | — |
 
+### 查看 GitHub 成员隔离状态 (`forge.member-scope`)
+
+查看这台设备上当前成员独立的 GitHub 连接键、状态和本机副本数量，不含任何密钥。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `auth.per-member` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `isolated` | `boolean` | 是 | — |
+| `storageKey` | `string (<= 120)` | 是 | — |
+| `connected` | `boolean` | 是 | — |
+| `copyCount` | `integer (>= 0)` | 是 | — |
+
 ### 合并拉取请求 (`forge.merge-pull`)
 
 把屏幕上的那次提交合并到屏幕上的目标分支。两者之一有变化就停下。
@@ -555,6 +715,26 @@
 | `project` | `key(project)` | 否 | — |
 | `id` | `key(project)` | 否 | — |
 | `path` | `string (<= 1000)` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | 是 | — |
+
+### 打开 GitHub 连接窗口 (`forge.open-connect`)
+
+打开选择 GitHub 连接方式的窗口；Agent 调用时只提示本人打开。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `auth.github-connect` |
+
+#### 输入
+
+无输入参数。
 
 #### 返回
 
@@ -813,6 +993,31 @@
 | `refused` | GitHub 拒绝了这项操作。 |
 | `unsure` | GitHub 没有答复，无法确定是否已经完成。再试时会先核对。 |
 
+### 重试 GitHub 连接 (`forge.retry-connection`)
+
+查看 GitHub 连接失败原因、限流或下次重试时间；传入 now 时立即重试暂时性失败。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent；依赖服务 `net`、`secrets` |
+| 所属功能 | `auth.github-retry` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `now` | `boolean` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `status` | `enum (9)` | 是 | — |
+| `retryAt` | `integer (>= 0) \| null` | 是 | — |
+| `attempts` | `integer (>= 0)` | 是 | — |
+| `guidance` | `object` | 是 | — |
+
 ### 审阅拉取请求 (`forge.review-pull`)
 
 对屏幕上的那次提交给出结论。之后有新提交、换了目标分支或已关闭，就不发出。自己的拉取请求只能评论，不能给出结论。
@@ -923,6 +1128,6 @@
 
 | 功能 | 名称 | 声明项 | 说明 |
 | --- | --- | --- | --- |
-| `forge.account-pinned` | 更换账号时停止旧请求并清除副本 | `forge.change-account`、`forge.get-account` | 立即停用旧连接。新令牌只能在窗口里填写。 给出这台设备上连接的 GitHub 用户名、它的永久编号和确认时间；没有连接时返回 null。 |
+| `forge.account-pinned` | 更换账号时停止旧请求并清除副本 | `forge.change-account` | 立即停用旧连接。新令牌只能在窗口里填写。 |
 | `forge.publish-record` | 保存发布记录并跟随笔记改名 | `forge.record-publication` | 记下哪篇笔记发布成了哪个议题或拉取请求。发布时自动调用；同一处再次发布只更新原记录。 |
 | `forge.snapshots` | 打开时先读本机副本 | `forge.keep-copies` | 只在这台设备上保存当前连接读到的内容。 |

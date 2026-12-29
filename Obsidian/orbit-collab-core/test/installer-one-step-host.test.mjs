@@ -5,7 +5,50 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { BASH, TEAM, createInstaller, installerDir, run, shellInstaller, teamInstaller } from "./helpers/one-step-installer.mjs";
+import { packageRelease } from "../../installer/package-release.mjs";
+import { BASH, TEAM, createInstaller, installerDir, run, shellInstaller, teamInstaller, tree } from "./helpers/one-step-installer.mjs";
+
+const ODD_VAULT = "Vault 测试 $HOME $(touch pwned) 'q' \"d\" &; `tick` [b] *? %s \\ end";
+
+function orbitRelease(root) {
+  const build = path.join(root, "build");
+  mkdirSync(build, { recursive: true });
+  writeFileSync(path.join(build, "manifest.json"), JSON.stringify({ id: "orbit", name: "Orbit in Obsidian", version: "0.1.0-dev.24", minAppVersion: "1.15.0" }));
+  writeFileSync(path.join(build, "main.js"), "// orbit 0.1.0-dev.24\n");
+  writeFileSync(path.join(build, "styles.css"), "/* orbit */\n");
+  return packageRelease({ out: path.join(root, "release"), from: build, edition: "orbit", label: "0.1.0-dev.24" }).out;
+}
+
+async function answerInTerminal(argv, answer, { cwd, env }) {
+  const driver = [
+    "import fcntl, os, pty, select, signal, subprocess, sys, termios, time",
+    "master, slave = pty.openpty()",
+    "def attach():",
+    "    os.setsid()",
+    "    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)",
+    "p = subprocess.Popen(sys.argv[1:], stdin=slave, stdout=slave, stderr=slave, preexec_fn=attach, close_fds=True)",
+    "os.close(slave)",
+    "out = bytearray(); sent = False; end = time.time() + 25",
+    "while time.time() < end:",
+    "    r, _, _ = select.select([master], [], [], 0.1)",
+    "    if r:",
+    "        try: chunk = os.read(master, 4096)",
+    "        except OSError: break",
+    "        if not chunk: break",
+    "        out.extend(chunk)",
+    "        if not sent and b'Install into this vault?' in out:",
+    "            time.sleep(0.05)",
+    "            os.write(master, (os.environ['ORBIT_TTY_ANSWER'] + chr(10)).encode())",
+    "            sent = True",
+    "    if p.poll() is not None and not r: break",
+    "if p.poll() is None:",
+    "    try: os.killpg(p.pid, signal.SIGKILL)",
+    "    except OSError: p.kill()",
+    "rc = p.wait(); os.close(master); sys.stdout.buffer.write(out); sys.exit(rc)",
+  ].join("\n");
+  return run("python3", ["-c", driver, ...argv], { cwd, env: { ...env, ORBIT_TTY_ANSWER: answer, PYTHONDONTWRITEBYTECODE: "1" }, encoding: "utf8", timeout: 30000 })
+    .then(done => ({ code: 0, out: done.stdout + done.stderr }), error => ({ code: error.code, out: (error.stdout || "") + (error.stderr || "") }));
+}
 
 shellInstaller(() => {
   it("a matching open vault wins over closed aliases both for --vault and for the automatic choice", async t => {
@@ -144,5 +187,79 @@ shellInstaller(() => {
     const result = await install(["--offline", release, "--vault", target, "--yes"], { env: { PATH: bin } });
     assert.equal(result.code, 0, result.out);
     assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), TEAM.plugins);
+  });
+
+  it("an open vault whose path has spaces, non-ASCII text and shell metacharacters stays the exact target", async t => {
+    const { home, install, root, vault } = createInstaller(t);
+    const release = orbitRelease(root);
+    const target = vault(ODD_VAULT, { plugins: ["other-plugin"], files: { "Notes/keep.md": "keep\n" } });
+    const sibling = vault(ODD_VAULT + " 2", { plugins: ["other-plugin"] });
+    const homeDir = home("home-weird", { weird: { path: target, open: true }, sibling: { path: sibling, open: false } });
+    const quiet = path.join(root, "quiet-bin");
+    const running = path.join(root, "running-bin");
+    for (const [bin, status] of [[quiet, 1], [running, 0]]) {
+      mkdirSync(bin);
+      writeFileSync(path.join(bin, "pgrep"), "#!/bin/sh\nexit " + status + "\n", { mode: 0o755 });
+    }
+    const script = path.join(release, "install.sh");
+    const beforeTarget = tree(target);
+    const beforeSibling = tree(sibling);
+    const blocked = await install(["--offline", release, "--vault", target, "--yes"], { script, homeDir, env: { PATH: running + path.delimiter + process.env.PATH } });
+    assert.equal(blocked.code, 3, blocked.out);
+    assert.match(blocked.out, /Obsidian is running with this vault open/);
+    assert.deepEqual(tree(target), beforeTarget, blocked.out);
+    assert.deepEqual(tree(sibling), beforeSibling, blocked.out);
+
+    const installed = await install(["--offline", release, "--vault", target, "--yes"], { script, homeDir, env: { PATH: quiet + path.delimiter + process.env.PATH } });
+    assert.equal(installed.code, 0, installed.out);
+    assert.ok(installed.out.includes("into " + target + ":"), installed.out);
+    assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), "// orbit 0.1.0-dev.24\n");
+    assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+    assert.deepEqual(tree(sibling), beforeSibling, installed.out);
+    assert.equal(existsSync(path.join(root, "pwned")), false);
+    assert.equal(JSON.parse(readFileSync(path.join(homeDir, "Library", "Application Support", "obsidian", "obsidian.json"), "utf8")).vaults.weird.path, target);
+
+    const afterInstall = tree(target);
+    const automaticHome = home("home-weird-auto", { weird: { path: target, open: true } });
+    const automatic = await install(["--offline", release, "--yes"], { script, homeDir: automaticHome, env: { PATH: running + path.delimiter + process.env.PATH } });
+    assert.equal(automatic.code, 3, automatic.out);
+    assert.match(automatic.out, /Obsidian is running with this vault open/);
+    assert.deepEqual(tree(target), afterInstall, automatic.out);
+  });
+
+  it("declining the vault question for a metacharacter path leaves nothing, and accepting installs there exactly", async t => {
+    const pty = await run("python3", ["-c", "import fcntl, os, pty, select, subprocess, sys, termios"]).then(() => true, () => false);
+    if (!pty) { t.skip("python3 with pty is unavailable"); return; }
+    const { home, root, vault } = createInstaller(t);
+    const release = orbitRelease(root);
+    const target = vault(ODD_VAULT, { plugins: ["other-plugin"], files: { "Notes/keep.md": "keep\n" } });
+    const homeDir = home("home-tty", { weird: { path: target, open: true } });
+    const quiet = path.join(root, "tty-bin");
+    mkdirSync(quiet);
+    writeFileSync(path.join(quiet, "pgrep"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const env = { PATH: quiet + path.delimiter + process.env.PATH, HOME: homeDir, TMPDIR: root };
+    const script = path.join(release, "install.sh");
+    const beforeVault = tree(target);
+    const registries = () => [tree(path.join(homeDir, "Library", "Application Support", "obsidian")), tree(path.join(homeDir, ".config", "obsidian"))];
+    const beforeRegistries = registries();
+    const leftovers = () => readdirSync(root).filter(name => name.startsWith("orbit-install."));
+
+    const declined = await answerInTerminal([BASH, script, "--offline", release], "n", { cwd: root, env });
+    assert.notEqual(declined.code, 0, declined.out);
+    assert.ok(declined.out.includes(target), declined.out);
+    assert.match(declined.out, /Install into this vault\?/);
+    assert.match(declined.out, /nothing was changed/);
+    assert.deepEqual(tree(target), beforeVault, declined.out);
+    assert.deepEqual(registries(), beforeRegistries, declined.out);
+    assert.deepEqual(leftovers(), []);
+    assert.equal(existsSync(path.join(root, "pwned")), false);
+
+    const accepted = await answerInTerminal([BASH, script, "--offline", release], "y", { cwd: root, env });
+    assert.equal(accepted.code, 0, accepted.out);
+    assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), "// orbit 0.1.0-dev.24\n");
+    assert.deepEqual(JSON.parse(readFileSync(path.join(target, ".obsidian", "community-plugins.json"), "utf8")), ["other-plugin", "orbit"]);
+    assert.deepEqual(registries(), beforeRegistries, accepted.out);
+    assert.deepEqual(leftovers(), []);
+    assert.equal(existsSync(path.join(root, "pwned")), false);
   });
 });
