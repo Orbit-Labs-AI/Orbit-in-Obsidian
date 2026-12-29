@@ -93,7 +93,7 @@ const demoContract = contract({
   ],
 });
 
-function harness(seed: number, existing?: { disk?: Disk; local?: Disk; clock?: Time; carrier?: Host["carrier"] }) {
+function harness(seed: number, existing?: { disk?: Disk; local?: Disk; clock?: Time; carrier?: Host["carrier"]; beforeScrub?: () => void }) {
   const disk = existing?.disk ?? new Disk();
   const local = existing?.local ?? new Disk();
   const clock = existing?.clock ?? new Time();
@@ -140,6 +140,7 @@ function harness(seed: number, existing?: { disk?: Disk; local?: Disk; clock?: T
             count: targets => targets.length,
             async scrub(targets, signal) {
               signal.throwIfAborted();
+              existing?.beforeScrub?.();
               scrubbed.push([...targets]);
               return { scrubbed: targets.length, projectionPaths: targets.map(t => "Orbit/Notes/" + t.id + ".md") };
             },
@@ -352,6 +353,70 @@ test("cancel-erase asks for agents, works for person, and onNextStart erases on 
   } finally {
     await next.close();
   }
+});
+
+test("offline erase scrubs this device after startup and does not repeat after a clean restart", async () => {
+  const source = harness(371), sender = await source.openOrbit();
+  try {
+    await sender.me.call(createMemory, { id: "mem:offline", title: secret, body: "offline", summaryId: "", private: true });
+    const targets = [{ of: memories.id, key: "mem:offline", revision: sender.store.table(memories).revision("mem:offline") }];
+    await sender.me.call(eraseNow, { scope: "private", targets }, { press: sender.press() });
+  } finally { await sender.close(); }
+  const other = harness(372, { disk: source.disk.fork() });
+  const received = await other.openOrbit();
+  try {
+    assert.ok(received.store.isErased(memories.id, "mem:offline"));
+    assert.deepEqual(other.scrubbed, [[{ in: memories.id, id: "mem:offline" }]]);
+    assert.equal(other.purged.length, 1);
+  } finally { await received.close(); }
+  const again = await other.openOrbit();
+  try { assert.equal(other.scrubbed.length, 1); } finally { await again.close(); }
+});
+
+test("a failed erase scrub is retried at wake and acknowledged only after success", async () => {
+  let fail = true;
+  const env = harness(373, { beforeScrub: () => { if (fail) throw new Error("scrub interrupted"); } });
+  const orbit = await env.openOrbit();
+  try {
+    await orbit.me.call(createMemory, { id: "mem:scrub", title: secret, body: "retry", summaryId: "", private: true });
+    const targets = [{ of: memories.id, key: "mem:scrub", revision: orbit.store.table(memories).revision("mem:scrub") }];
+    await assert.rejects(Promise.resolve(orbit.me.call(eraseNow, { scope: "private", targets }, { press: orbit.press() })));
+    assert.ok(orbit.store.isErased(memories.id, "mem:scrub"));
+    assert.equal(env.scrubbed.length, 0);
+    fail = false;
+    env.clock.advance(1);
+    await orbit.still();
+    assert.deepEqual(env.scrubbed, [[{ in: memories.id, id: "mem:scrub" }]]);
+    env.clock.advance(1);
+    await orbit.still();
+    assert.equal(env.scrubbed.length, 1);
+  } finally { await orbit.close(); }
+});
+
+for (const when of ["erase", "schedule", "due"] as const) test(`a dependent added after review prevents erasure at ${when}`, async () => {
+  const env = harness(374), orbit = await env.openOrbit();
+  try {
+    const id = "mem:parent";
+    await orbit.me.call(createMemory, { id, title: secret, body: "parent", summaryId: "", private: true });
+    const { out } = await orbit.me.call(previewErase, { targets: [{ of: memories.id, key: id }] });
+    const targets = out.items.map(({ of, key, revision }) => ({ of, key, revision }));
+    const schedule = () => Promise.resolve(orbit.me.call(scheduleErase, {
+      scope: "private", targets, deleteActs: [], delayMs: 60_000, label: "Parent",
+    }, { press: orbit.press() }));
+    if (when === "due") await schedule();
+    const table = orbit.store.table(summaries);
+    await orbit.store.commit({ by: orbit.me.by, via: "window", op: "demo.summary",
+      do: [table.change("sum:late", { parent: id, text: "New summary" }, true)],
+    }, undefined, undefined, true);
+    assert.equal(orbit.store.table(memories).revision(id), targets[0]!.revision);
+    if (when === "erase") {
+      await assert.rejects(Promise.resolve(orbit.me.call(eraseNow, { scope: "private", targets }, { press: orbit.press() })), { code: "stale" });
+    } else if (when === "schedule") await assert.rejects(schedule(), { code: "stale" });
+    else { env.clock.advance(60_001); await orbit.still(); }
+    assert.equal(orbit.store.isErased(memories.id, id), false);
+    assert.equal(orbit.me.get(summaries, "sum:late")?.text, "New summary");
+    assert.equal([...orbit.me.all(pendingErases)].length, 0);
+  } finally { await orbit.close(); }
 });
 
 test("store.erase refuses a reach retry when the record changed after preview", { tags: ["store.erase-private"] }, async () => {

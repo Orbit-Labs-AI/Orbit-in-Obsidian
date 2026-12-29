@@ -12,6 +12,7 @@ import {
   type EraseDependentData,
   type EraseDependentResolver,
   type EraseRecordTarget,
+  type ErasedNotice,
   type EraseScope,
   type ReviewedTarget,
   type eraseNow,
@@ -47,7 +48,7 @@ export function createStoreErase(
   const kernel = context.use(kernelErase);
   let copyItems: readonly Item<EraseCopyData, EraseCopyScrubber>[] = [];
   let dependentItems: readonly Item<EraseDependentData, EraseDependentResolver>[] = [];
-  const handledActs = new Set<ActId>();
+  const scrubbing = new Set<ActId>();
 
   const stopCopies = context.items(eraseCopies, items => { copyItems = items; });
   const stopDependents = context.items(eraseDependents, items => { dependentItems = items; });
@@ -76,6 +77,29 @@ export function createStoreErase(
     return { scrubbedCopies, purgedVersions };
   });
 
+  const scrub = async (act: ActId, targets: readonly EraseRecordTarget[], signal: AbortSignal) => {
+    const result = await runScrubbers(context, targets, signal);
+    signal.throwIfAborted();
+    await kernel.copiesScrubbed(act);
+    return result;
+  };
+
+  const queueScrub = (act: ActId, targets: readonly EraseRecordTarget[], notice?: ErasedNotice) => {
+    if (scrubbing.has(act)) return;
+    scrubbing.add(act);
+    context.work.once("erase-copies:" + act, "soon", async () => {
+      try {
+        await scrub(act, targets, context.signal);
+        if (notice) context.emit(erased, notice);
+        context.emit(eraseStatusChanged, null);
+      } finally { scrubbing.delete(act); }
+    });
+  };
+
+  const resumeScrubs = () => {
+    for (const [act, targets] of kernel.pendingCopyScrubs()) queueScrub(act, targets);
+  };
+
   const resolveAttachments = async (targets: readonly { readonly of: string; readonly key: string }[]): Promise<string[]> => {
     const attachments = new Set<string>();
     const byCollection = new Map<string, string[]>();
@@ -94,7 +118,7 @@ export function createStoreErase(
     return [...attachments];
   };
 
-  const expandTargets = async (initial: readonly { readonly of: string; readonly key: string }[]) => {
+  const expandTargets = async (initial: readonly { readonly of: string; readonly key: string }[], reviewed = false) => {
     const ordered: { readonly of: string; readonly key: string; readonly dependent: boolean }[] = [];
     const seen = new Set<string>();
     const queue: { readonly of: string; readonly key: string }[] = [];
@@ -121,6 +145,7 @@ export function createStoreErase(
         for (const dep of found) {
           const id = dep.of + "/" + dep.key;
           if (seen.has(id)) continue;
+          if (reviewed) throw new Refusal("stale", eraseRefusals.stale);
           seen.add(id);
           if (ordered.length >= eraseLimits.maxTargets) throw new Refusal("too-many", eraseRefusals["too-many"]);
           ordered.push({ of: dep.of, key: dep.key, dependent: true });
@@ -128,8 +153,7 @@ export function createStoreErase(
         }
       }
     }
-    const extraAttachments = await resolveAttachments(ordered);
-    return { targets: ordered, extraAttachments };
+    return ordered;
   };
 
   const executeErase = async (
@@ -149,39 +173,45 @@ export function createStoreErase(
       eraseTargets.push({ in: target.of, id: target.key });
     }
     const attachments = await resolveAttachments(input.targets);
-    const result = await kernel.erase({
-      scope: input.scope,
-      targets: eraseTargets,
-      by: input.by,
-      revisions,
-      attachments,
-      onCommitted: act => handledActs.add(act),
-    }, fromSpeaker, signal);
-    handledActs.add(result.act);
-    const { scrubbedCopies, purgedVersions } = await runScrubbers(context, eraseTargets, signal);
-    const notice = {
-      act: result.act,
-      scope: input.scope,
-      targets: eraseTargets,
-      at: new Date(context.now()).toISOString(),
-    };
-    context.emit(erased, notice, fromSpeaker);
-    context.emit(eraseStatusChanged, null, fromSpeaker);
-    return {
-      act: result.act,
-      erased: eraseTargets.length,
-      rewrittenFiles: result.rewrittenFiles,
-      pendingRemovals: result.pendingRemovals,
-      scrubbedCopies,
-      purgedVersions,
-      removedAttachments: result.removedAttachments,
-    };
+    await expandTargets(input.targets, true);
+    let local: ActId | undefined;
+    try {
+      const result = await kernel.erase({
+        scope: input.scope,
+        targets: eraseTargets,
+        by: input.by,
+        revisions,
+        attachments,
+        onCommitted: act => { local = act; scrubbing.add(act); },
+      }, fromSpeaker, signal);
+      const { scrubbedCopies, purgedVersions } = await scrub(result.act, eraseTargets, signal);
+      const notice = {
+        act: result.act,
+        scope: input.scope,
+        targets: eraseTargets,
+        at: new Date(context.now()).toISOString(),
+      };
+      context.emit(erased, notice, fromSpeaker);
+      context.emit(eraseStatusChanged, null, fromSpeaker);
+      return {
+        act: result.act,
+        erased: eraseTargets.length,
+        rewrittenFiles: result.rewrittenFiles,
+        pendingRemovals: result.pendingRemovals,
+        scrubbedCopies,
+        purgedVersions,
+        removedAttachments: result.removedAttachments,
+      };
+    } finally {
+      if (local) scrubbing.delete(local);
+    }
   };
 
   const previewOperation: Read<Of<typeof previewErase.input>, Of<typeof previewErase.output>, never> = async (input, eye) => {
     if (!input.targets.length) throw new Refusal("empty", eraseRefusals.empty);
     if (input.targets.length > eraseLimits.maxTargets) throw new Refusal("too-many", eraseRefusals["too-many"]);
-    const { targets, extraAttachments } = await expandTargets(input.targets);
+    const targets = await expandTargets(input.targets);
+    const extraAttachments = await resolveAttachments(targets);
     const inspected = await kernel.inspect(
       targets.map(({ of, key }) => ({ of, key })),
       eye.by,
@@ -228,24 +258,19 @@ export function createStoreErase(
     },
   };
 
-  const scheduler = createEraseScheduler(context, kernel, (input, caller, signal) => executeErase(input, undefined, signal));
+  const scheduler = createEraseScheduler(context, kernel,
+    (input, _caller, signal) => executeErase(input, undefined, signal),
+    targets => expandTargets(targets, true),
+  );
 
-  kernel.onErased(notice => {
-    if (handledActs.has(notice.act)) return;
-    context.work.once("erase-remote:" + notice.act, "soon", async () => {
-      if (handledActs.has(notice.act)) return;
-      handledActs.add(notice.act);
-      await runScrubbers(context, notice.targets, context.signal);
-      context.emit(erased, notice);
-      context.emit(eraseStatusChanged, null);
-    });
-  }, context.signal);
+  kernel.onErased(notice => queueScrub(notice.act, notice.targets, notice), context.signal);
 
   kernel.onRewriteStatus(() => {
     context.emit(eraseStatusChanged, null);
   }, context.signal);
 
   context.hear(syncChanged, () => {
+    resumeScrubs();
     if (!kernel.erasedTargets().size) return;
     context.work.once("erase-sync-retry", "soon", async () => {
       const res = await kernel.redactOwn(context.signal);
@@ -254,7 +279,7 @@ export function createStoreErase(
   });
 
   return {
-    alarms: scheduler.alarms,
+    alarms() { resumeScrubs(); scheduler.alarms(); },
     operations: {
       previewErase: previewOperation,
       eraseNow: eraseOperation,

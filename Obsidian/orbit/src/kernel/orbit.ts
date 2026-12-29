@@ -46,6 +46,8 @@ export interface KernelErase {
   readonly device: string;
   isErased(collection: string, id: string): boolean;
   erasedTargets(): ReadonlySet<string>;
+  pendingCopyScrubs(): ReadonlyMap<ActId, readonly EraseTarget[]>;
+  copiesScrubbed(act: ActId): Promise<void>;
   erase(input: Omit<ErasePlan, "req" | "sum">, from?: Speaker, signal?: AbortSignal): Promise<EraseResult>;
   redactOwn(signal?: AbortSignal): Promise<RedactResult>;
   validRedaction(original: Act, candidate: Act, rule: RedactRule): boolean;
@@ -1084,6 +1086,8 @@ export class Orbit {
           device: this.store.device,
           isErased: (col, id) => this.store.isErased(col, id),
           erasedTargets: () => this.store.erasedTargets(),
+          pendingCopyScrubs: () => this.store.pendingCopyScrubs(),
+          copiesScrubbed: act => this.store.copiesScrubbed(act),
           erase: (input, fromSpeaker, stop) => {
             const turn = fromSpeaker ? this.#callers.get(fromSpeaker) : undefined;
             const request = turn ? this.#gate.reachRequest(turn) : undefined;
