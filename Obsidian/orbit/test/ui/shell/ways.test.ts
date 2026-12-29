@@ -6,6 +6,7 @@ import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
 import { isQuiet, isUnsaid } from "../../../src/ui/shell/refusal.ts";
 import { taken } from "../../../src/ui/shell/stage.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { ask, frontOf, goes, hotkeysOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -94,6 +95,10 @@ test("ribbon and commands stand for what is offered now, and a press that comes 
   assert.deepEqual(stand(), [[], []]);
 });
 
+test("the ribbon has three signs and no module adds a fourth: the board, the inbox and AlphainO", () => {
+  const signs = modules.flatMap(({ of }) => (of.gives ?? []).flatMap(({ id, data }) => (data as { readonly kind?: string } | null)?.kind === "ribbon" ? [id] : []));
+  assert.deepEqual(signs.sort(), ["alphaino.ribbon", "board.ribbon", "inbox.ribbon"]);
+});
 test("the way back is the one sign that only shows something, and none where several could be it or it is not offered", async () => {
   const { offers, all, named } = await open(), sign = named("t.plain-sign");
   assert.equal(frontOf(offers, all, "t"), undefined);

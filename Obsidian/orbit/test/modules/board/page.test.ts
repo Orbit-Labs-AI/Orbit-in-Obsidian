@@ -120,6 +120,8 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const rows = () => Number(document.querySelector(".orbit-list")!.getAttribute("aria-rowcount"))
     const before = await page.screen.run(rows)
     const count = await page.screen.run(() => Number([...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip")].find(one => one.innerText.startsWith("Overdue"))!.innerText.match(/\d+/)![0]))
+    const line = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip")].map(one => one.innerText.replace(/\s*\d+$/, "")))
+    ok(line.length <= 4 && !line.some(name => ["Ready", "Repeats", "No project"].includes(name)), `the line holds what presses, the filter the rest: ${line.join(", ")}`)
     await page.press("Overdue", ".orbit-page-counts")
     await page.until("only those", (count: number) => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, count)
     strictEqual(await page.screen.run(() => document.querySelector(".orbit-page-counts [aria-pressed=true]")?.textContent?.startsWith("Overdue")), true)
