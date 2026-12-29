@@ -1,4 +1,5 @@
-import { state, type Live } from "./component.ts";
+import { signal } from "@preact/signals";
+import { derived, type Live } from "./component.ts";
 import type { Host } from "./host.ts";
 import { groupKey, type Folds } from "./outline.ts";
 
@@ -10,7 +11,7 @@ export type Folding = { readonly folds: Live<Folds>; set(ids: string | readonly 
 const everywhere = new WeakMap<Host, Map<string, Folding>>();
 
 function begin(host: Host, key: string | null): Folding {
-  const found = key && host.keep.read(key), folds = state<Folds>(new Map(isChoices(found) ? found : []));
+  const found = key && host.keep.read(key), folds = signal<Folds>(new Map(isChoices(found) ? found : []));
   return {
     folds,
     set(ids, open) {
@@ -27,6 +28,11 @@ export function folding(host: Host, place: string): Folding {
   const places = everywhere.get(host) ?? new Map<string, Folding>(), found = places.get(place) ?? begin(host, `rows:${place}`);
   everywhere.set(host, places.set(place, found));
   return found;
+}
+/** The same for a part whose place may change while it stands, such as a list that is grouped anew: it takes up what was collapsed there. */
+export function foldingAt(host: Host, where: () => string): Folding {
+  const place = derived(where), kept = derived(() => folding(host, place.value));
+  return { folds: derived(() => kept.value.folds.value), set: (ids, open) => { kept.peek().set(ids, open); } };
 }
 /** For the More of a page: all its headings at once. They are `shut` while every one of them is collapsed. */
 export function headings(host: Host, place: string, groups: readonly string[]): { readonly shut: boolean; turn(open: boolean): void } {

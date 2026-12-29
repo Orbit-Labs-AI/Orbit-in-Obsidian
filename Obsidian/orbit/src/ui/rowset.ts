@@ -2,7 +2,7 @@ import { createElement } from "preact";
 import type { From } from "./press.ts";
 import { derived, state, type Child, type Ground, type Live, type State } from "./component.ts";
 import type { Entries, Row } from "./entries.ts";
-import { folding } from "./folds.ts";
+import { foldingAt } from "./folds.ts";
 import type { Host } from "./host.ts";
 import { openLayer } from "./layers.ts";
 import type { Life } from "./life.ts";
@@ -57,7 +57,7 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
   readonly up?: () => void;
   readonly stay?: RowStay;
 }): Rowset {
-  const { folds, set } = folding(host, props.peek().place), asked = state<string | null>(null), news = state(0);
+  const { folds, set } = foldingAt(host, () => props.value.place), asked = state<string | null>(null), news = state(0);
   const shape = steady(() => { const { rows, id, parent, shut, group, groups, done } = props.value; return { rows, id, parent, shut, group, groups, done }; });
   let before = new Map<string, Line<Row>>();
   const lines = derived(() => { const list = outline(shape.value, folds.value, before); before = new Map(list.map(line => [line.id, line])); return list; });

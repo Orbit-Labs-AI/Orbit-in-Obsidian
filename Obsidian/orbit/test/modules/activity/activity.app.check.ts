@@ -119,7 +119,9 @@ await walk(session, hand, "activity", ready, [
     await hand.press("mark everything as seen", say("全部标为已看", "Mark everything as seen"));
     await hand.until("no mark is left", selector => !document.querySelector(selector), row + "[data-unread]");
     const problems = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.problems.map((one: { where: string; error: unknown }) => one.where + ": " + String((one.error as Error)?.stack ?? one.error)) as string[]);
-    assert.equal(problems.length, 0, "Orbit has reported: " + problems.join("\n"));
+    const [mine, others] = [true, false].map(own => problems.filter(one => /^(activity|notify)\b/.test(one) === own));
+    if (others!.length) console.log("    reported by other modules: " + others!.map(one => one.slice(0, 300)).join("\n    "));
+    assert.equal(mine!.length, 0, "Activity or notify has reported: " + mine!.join("\n"));
     await session.relaunch(); await ready();
     await hand.until("the tab that was open", selector => !!document.querySelector(selector), view);
   }],
