@@ -18,6 +18,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | --- | --- |
 | [Set up a team space](guide/lead-start.md) | How do I make a vault for a team and get everybody in? |
 | [Say who may change what](guide/lead-rules.md) | How do I protect folders and files, and what can't be prevented? |
+| [Set something for everybody](guide/lead-settings.md) | How do I share settings, looks and plugins with the team, or lock them? |
 
 ## Team guide pages
 
@@ -28,6 +29,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
+| [Ask somebody else's agent](guide/others-agents.md) | How do I give work to an agent on another person's computer? |
 <!-- guide:end -->
 
 ## Governance and project rules
