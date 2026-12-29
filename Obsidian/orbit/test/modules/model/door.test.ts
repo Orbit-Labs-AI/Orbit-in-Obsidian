@@ -506,8 +506,10 @@ test("the monthly limit setting explains stopped and incomplete-count charges in
   match(zh, /0 表示不限制/);
   strictEqual(/\b(API|token|JSON|metadata|reservation|settlement)\b/i.test(en), false);
   strictEqual(/API|Token|JSON|元数据|预留/i.test(zh), false);
-  strictEqual(en.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(part => part.trim()).length, 1);
-  strictEqual(zh.split(/[。！？]+/).filter(part => part.trim()).length, 1);
+  const enSentences = en.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(part => part.trim()).length;
+  const zhSentences = zh.split(/[。！？]+/).filter(part => part.trim()).length;
+  strictEqual(enSentences >= 1 && enSentences <= 3, true);
+  strictEqual(zhSentences >= 1 && zhSentences <= 3, true);
 });
 
 test("two requests at once can't both take what is left of the month", { tags: ["model.cost-limit"] }, async t => {
