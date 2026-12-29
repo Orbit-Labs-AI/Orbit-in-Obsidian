@@ -144,8 +144,11 @@ test("only what the rights of the owner allow is offered, in every state, and wh
 test("alone nobody is asked to accept, three agents are three, and nobody else is offered", async () => {
   const { open, make, code } = await desk(), agents = ["writer", "critic", "translator"].map(agent => ({ to: "agent" as const, person: "ada", agent }));
   const [key] = await make({ title: "One", status: "in-progress", assignees: agents }), page = await open(key!);
-  deepStrictEqual(code.choices("assignees", key!, page.stay).map(one => one.title).toSorted(), ["critic", "translator", "writer"]);
-  deepStrictEqual((page.here.values["assignees"] as { agent: string }[]).map(one => code.nameOf("assignees", one, page.stay)), ["writer", "critic", "translator"]);
+  const choices = code.choices("assignees", key!, page.stay);
+  deepStrictEqual(choices.map(one => (one.value as { to: string; agent: string }).agent).toSorted(), ["critic", "translator", "writer"]);
+  deepStrictEqual(choices.map(one => one.title), ["Agent", "Agent", "Agent"]);
+  deepStrictEqual((page.here.values["assignees"] as { agent: string }[]).map(one => code.nameOf("assignees", one, page.stay)), ["Agent", "Agent", "Agent"]);
+  strictEqual(code.nameOf("assignees", { to: "agent", person: "ada", agent: "alphaino" }, page.stay), "AlphainO");
   ok(!page.here.steps.some(step => step.id === "submit") && page.here.next === undefined);
   const [own] = await make({ title: "Mine", status: "in-progress" });
   strictEqual((await open(own!)).here.next, "finish");
