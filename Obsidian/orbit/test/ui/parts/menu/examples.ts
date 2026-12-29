@@ -16,11 +16,25 @@ export const taskLines: readonly Line[] = [
   { id: "tasks.move", icon: "folder", label: ["移到另一个项目", "Move to another project"], note: ["现在在“崇明东滩候鸟图鉴”里", "Now in 崇明东滩候鸟图鉴"], section: "change", onPress: nothing },
   { id: "agent.ask", icon: "send", label: ["交给 Agent", "Hand over to an agent"], section: "talk", onPress: nothing },
 ];
+const pages: readonly Line[] = ([["calendar-days", "日历", "Calendar"], ["scale", "决策", "Decisions"], ["messages-square", "消息板", "Message board"], ["activity", "动态", "Activity"], ["chart-column", "统计", "Statistics"], ["brain", "记忆", "Memory"], ["scroll-text", "日志与状态", "Logs and status"], ["refresh-cw", "同步", "Sync"], ["orbit-agent", "AlphainO", "AlphainO"], ["settings", "Orbit 的设置", "Settings of Orbit"]] as const).map(([icon, zh, en], order) => ({ id: `places.${en}`, icon, label: [zh, en], section: "places", order, onPress: nothing }));
+/** The menu at the title of the board. */
+export const titleLines: readonly Line[] = [
+  { id: "view.today", icon: "sun", label: ["今天", "Today"], section: "open", onPress: nothing },
+  { id: "view.all", icon: "layers", label: ["全部任务", "All tasks"], section: "open", current: true, onPress: nothing },
+  { id: "view.agents", icon: "orbit-agent", label: ["交给了 Agent", "With my agents"], section: "open", onPress: nothing },
+  { id: "view.week", icon: "bookmark", label: ["本周待办", "This week"], note: ["仅自己可见", "Only for me"], section: "open", onPress: nothing },
+  { id: "kind.review", icon: "file-check", label: ["审阅", "Reviews"], section: "change", onPress: nothing },
+  { id: "at.birds", icon: "folder", label: asWritten("崇明东滩候鸟图鉴"), note: ["5 项未完成，1 项逾期", "5 open, 1 overdue"], section: "belongs", onPress: nothing },
+  { id: "at.map", icon: "folder", label: asWritten("潮沟地图重绘"), note: ["2 项未完成", "2 open"], section: "belongs", onPress: nothing },
+  ...pages,
+];
 const projects = ["崇明东滩候鸟图鉴", "潮沟地图重绘", "志愿者手册第三版", "鸻鹬类年度计数", "观鸟小屋改造", "湿地学校课程", "春季环志站排班", "数据整理与归档", "图鉴英文版", "展览：一条海岸线"];
 
 export const examples: readonly Example[] = [
   { name: ["一项任务的菜单，命令来自三个模块", "The menu of a task, with commands of three modules"], shows: ["rest"], press: true, draw: () =>
     createElement(UnfoldingAction, { icon: "ellipsis", label: ["更多操作", "More actions"], onPress: menu(taskLines) }) },
+  { name: ["看板标题的菜单", "The menu at the title of the board"], shows: ["chosen"], press: true, draw: () =>
+    createElement(Button, { label: ["全部任务", "All tasks"], icon: "chevron-down", onPress: menu(titleLines) }) },
   { name: ["打开和关闭几列", "Columns to switch on and off"], shows: ["checked"], press: true, draw: () =>
     createElement(Button, { label: ["显示哪些列", "Columns"], icon: "columns-3", onPress: menu(() => [
       { id: "priority", label: ["优先级", "Priority"], checked: priority.value, onPress: () => { priority.value = !priority.peek(); } },

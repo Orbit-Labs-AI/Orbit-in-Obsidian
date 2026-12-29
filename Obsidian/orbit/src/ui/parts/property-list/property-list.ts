@@ -32,6 +32,8 @@ export const PropertyList = component({
     properties: s.own<readonly Property[]>(),
     /** Column puts name at the left and value beside it; row puts controls side by side with signs and shows each name on pointing. */
     along: s.preset(s.choice("column", "row"), "column"),
+    /** What adds one more, after the last control of a row. */
+    end: s.optional(s.slot()),
   },
   words: {},
   role: "list",
@@ -61,7 +63,7 @@ export const PropertyList = component({
     });
   });
 
-  return ({ label, properties, along }) => {
+  return ({ label, properties, along, end }) => {
     if (along === "row") {
       return createElement("div", { ...ui.at(undefined, { along }), ref: root, role: "group", "aria-labelledby": ui.id("label") },
         createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
@@ -74,7 +76,7 @@ export const PropertyList = component({
                 icon && createElement(Icon, { name: icon }),
                 Array.isArray(shown) && !isWords(shown) ? shown : drawCell(ui.say, shown)),
             action && createElement(UnfoldingAction, { icon: action.icon, label: action.label, words: "icon", onPress: action.onPress, tone: action.tone, pressed: action.pressed, blocked: action.blocked }));
-        })));
+        }), end));
     }
     return createElement("div", { ...ui.at(), ref: root, role: "group", "aria-labelledby": ui.id("label") },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),

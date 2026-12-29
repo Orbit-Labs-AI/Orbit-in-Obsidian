@@ -183,7 +183,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       const input = (id: string, label: Words, change: (text: string) => Changes, drop?: Changes) => {
         if (!entries.has(id)) entries.set(id, state(""));
         return h(WritingField, {
-          key: id, label, place: "cell", first: id === (row.options[0]?.id ?? "new"), lines: "one", ...!drop && { placeholder: label }, value: entries.get(id)!, keep: keep(id), clears: !drop,
+          key: id, label, place: "slip", first: id === (row.options[0]?.id ?? "new"), lines: "one", ...!drop && { placeholder: label }, value: entries.get(id)!, keep: keep(id), clears: !drop,
           validate: (text: string) => !text.trim() && drop ? ["请写下内容", "Enter some text"] : undefined,
           onCommit: async (text: string) => { if (text.trim()) await update(change(text)); },
         });

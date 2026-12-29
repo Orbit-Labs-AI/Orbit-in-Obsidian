@@ -99,11 +99,12 @@ export const page: Draw = (screen, stay) => {
       const off = result?.left.some(one => one.why === "off" && !one.what) && !result.found.length;
       const loading = !failed && !off && hasTerms(current) && !result?.complete;
       const exits = [{ label: exitLabel, onPress: exit }];
-      const { tool, counts } = filters(current, names.value, apply, kept.buttons);
+      const { tool, counts } = filters(current, names.value, apply);
       return h(Page, {
         title, tools: [tool], counts: counts.length ? counts : undefined,
         find: { label: title, value: words, stays: true },
-        foot: result && !off && foot(result, exit, next, back, status.value),
+        more: () => [...kept.lines(ask.peek()), { id: "search.obsidian", icon: "arrow-up-right", label: exitLabel, section: "other", onPress: exit }],
+        foot: result && !off && foot(result, next, back, status.value),
       },
       failed || off ? h(FailedState, {
         cause: failed ?? ["目前无法搜索。", "Search is unavailable."], exits,

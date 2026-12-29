@@ -32,3 +32,28 @@ test("columns refuse a fact, a lane or part name and a saved width that are not 
   assert.deepEqual(take(board({ parts: [{ id: "late", name: blank }] })), { said: ["columns.parts.late: words must not be empty in either language"], laid: false });
   assert.deepEqual(take(board({ widths: state<Widths>({ todo: Number.NaN }) })), { said: ["columns.widths.todo: width must be a number above zero, got NaN"], laid: false });
 });
+
+test("on a phone a card with facts leaves its path to the detail, and a card without facts keeps it in the one line below its title", t => {
+  const env = domHost();
+  t.after(env.dispose);
+  const root = env.win.document.createElement("div");
+  env.win.document.body.append(root);
+  const lane: Lane = { id: "todo", name: ["待处理", "Planned"] };
+  const finger = (on: boolean) => { Object.assign(env.win, { matchMedia: (query: string) => ({ matches: on && query === "(hover: none)" }) }); };
+  const paths = (props: ColumnsProps<Task>) => {
+    root.replaceChildren();
+    const mounted = mount(env.host, root, () => columns<Task>(props));
+    const found = root.querySelectorAll('.orbit-columns-entry[data-id="root"] .orbit-path-step').length;
+    mounted.end();
+    return found;
+  };
+  const rows: readonly Task[] = [{ id: "root", title: "交付候鸟手册第一版给印厂", state: "todo", project: "guide", who: "林澈", due: "2027-01-29" }, { id: "child", title: "向保护区申请 2026 年的航拍底图", state: "todo", project: "guide", parent: "root" }];
+  const withFacts = { ...entries("columns-facts", rows), lanes: [lane], lane: () => "todo" }, bare = { ...withFacts, facts: [] };
+
+  finger(false);
+  assert.ok(paths(withFacts) > 0, "with a mouse a card with facts shows its path");
+  assert.ok(paths(bare) > 0, "with a mouse a card without facts shows its path");
+  finger(true);
+  assert.equal(paths(withFacts), 0, "on a phone a card with facts has no path");
+  assert.ok(paths(bare) > 0, "on a phone a card without facts keeps its path");
+});
