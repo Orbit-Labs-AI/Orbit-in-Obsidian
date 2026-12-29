@@ -239,6 +239,7 @@ await walk(session, hand, "diagram-app-check", ready, [
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await hand.run(() => { (window as any).app.changeTheme("moonstone"); });
     await hand.until("light theme applies on phone", () => !document.body.classList.contains("theme-dark"));
+    await hand.run(() => { (window as any).app.plugins.plugins.orbit.shell.host.hands.value = { form: "phone", keyboard: "screen" }; });
 
     await hand.run(() => {
       const btn = document.querySelector<HTMLButtonElement>('.markdown-preview-view [data-action="full"]');
@@ -299,6 +300,7 @@ await walk(session, hand, "diagram-app-check", ready, [
 
     await hand.key("Escape", "Escape", 27);
     await hand.until("phone full view closes", () => !document.querySelector(".orbit-dialog"));
+    await hand.run(() => { (window as any).app.plugins.plugins.orbit.shell.host.hands.value = { form: "computer", keyboard: "keys" }; });
     await cdp("Emulation.setTouchEmulationEnabled", { enabled: false });
     await cdp("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
   }],
