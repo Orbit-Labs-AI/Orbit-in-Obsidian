@@ -334,7 +334,7 @@ export class Touch extends Hand {
     const cdp = this.#app.host.cdp!, before = await this.run(() => performance.timeOrigin);
     await cdp.send("Inspector.enable");
     const crashed = Promise.withResolvers<void>();
-    cdp.on("Inspector.targetCrashed", crashed.resolve);
+    cdp.on("Inspector.targetCrashed", () => crashed.resolve());
     const remaining = age - (performance.now() - typed);
     if (remaining > 0) await delay(remaining);
     console.log("Page.crash after typing (ms):", Math.round(performance.now() - typed));

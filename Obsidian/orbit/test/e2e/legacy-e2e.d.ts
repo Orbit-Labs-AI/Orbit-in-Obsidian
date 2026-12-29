@@ -41,7 +41,7 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
 
   export interface CdpClient {
     closed: boolean;
-    on(method: string, listener: () => void): void;
+    on(method: string, receive: (message: Record<string, unknown>) => void): void;
     send(method: string, params?: Record<string, unknown>, timeout?: number): Promise<Record<string, unknown>>;
     close(): void;
   }
@@ -74,6 +74,10 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
   export function profileProcesses(userdata: string): Promise<ProcessRow[]>;
   export function onInterrupt(handler: (signal: string) => void): () => void;
   export function stopProcess(pid: number, options?: { force?: boolean; tree?: boolean; platform?: NodeJS.Platform }): Promise<void>;
+}
+
+declare module "*orbit-collab-core/plugins.mjs" {
+  export const PLUGIN_FOLDERS: Readonly<Record<string, string>>;
 }
 
 declare module "*windows-app.mjs" {
