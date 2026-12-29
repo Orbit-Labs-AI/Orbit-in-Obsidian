@@ -77,9 +77,11 @@ export const outcomes = collection({
   fields: {
     state: states, destination: path,
     left: list(path, limits.files, { en: "Files of the folder that stayed", zh: "文件夹中留下的文件" }),
+    routes: maybe(list(shape({ path, to: path }), limits.files)),
+    returning: maybe(list(path, limits.files)),
     back: each(path, limits.files, { en: "What has come back since, by its former path", zh: "之后恢复的文件，按原路径" }),
   },
-  quiet: ["state", "destination", "left", "back"],
+  quiet: ["state", "destination", "left", "back", "routes", "returning"],
 });
 
 const linked = shape({
@@ -140,7 +142,7 @@ export const receipt = operation({
   id: "lifecycle.receipt", feature: "lifecycle.crash-safe", does: "write", agent: "may",
   name: { en: "Record what became of the file", zh: "记录文件操作结果" },
   what: { en: "Only the device that handled the file can report the result.", zh: "只有处理文件的设备能记录结果。" },
-  input: shape({ ticket }), writes: [writes(outcomes, { create: true, fields: ["state", "destination", "left", "back"] })],
+  input: shape({ ticket }), writes: [writes(outcomes, { create: true, fields: ["state", "destination", "left", "back", "routes", "returning"] })],
   says: (_, language) => language === "zh" ? "记录文件操作结果" : "Record what became of the file",
 });
 export const result = operation({
@@ -190,7 +192,7 @@ export const restoreNote = operation({
   id: "lifecycle.restore", feature: "lifecycle.restore", does: "write", agent: "asks", uses: [files], name: actions.options.restore,
   what: { en: "Brings archived or deleted files back to where they were, with the records that went with them. Preview with lifecycle.impact and action restore.", zh: "把归档或删除的文件放回原处，连同当时随行的关联内容。先用 lifecycle.impact 以 restore 预览。" },
   input: shape(confirmed), output: tickets, with: [ensureFile, restoreTask, restoreDecision, restoreProject, restoreThread],
-  writes: [writes(moves, { delete: true }), writes(outcomes, { create: true, fields: ["state", "destination", "back"] })], refuses: { outdated },
+  writes: [writes(moves, { delete: true }), writes(outcomes, { create: true, fields: ["state", "destination", "back", "returning"] })], refuses: { outdated },
   says: (input, language) => language === "zh" ? `恢复${named(input, language)}及随行的关联内容` : `Restore ${named(input, language)} and what went along`,
   replaces: ["team/orbit-identity/operation/document.restore", "personal/orbit-personal/operation/document.restore", "personal/orbit-personal/operation/lifecycle.restore"],
 });

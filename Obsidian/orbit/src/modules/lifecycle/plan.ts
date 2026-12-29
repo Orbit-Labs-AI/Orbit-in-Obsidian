@@ -8,6 +8,7 @@ import { surroundings } from "../../contracts/services.ts";
 import {
   digest, files, Refusal, type Context, type Eye, type FileInfo, type Files, type Item, type Look, type Rec, type Revision, type Words,
 } from "../../kernel/index.ts";
+import { resolvedMembers } from "./members.ts";
 import { localDay } from "../../shared/day.ts";
 import { normalizeVaultPath, pathKey, planAttachments, type PlannedAttachment, type PrivacyState } from "./attachments.ts";
 
@@ -274,7 +275,7 @@ function findMoveForRestore(
       if ((actualDest && pathKey(actualDest) === key) || pathKey(row.path) === key) {
         return { move: row, outcome, partial: false };
       }
-      const member = row.along.find(item => (item.to && pathKey(item.to) === key) || pathKey(item.path) === key);
+      const member = resolvedMembers(row, outcome).find(item => (item.to && pathKey(item.to) === key) || pathKey(item.path) === key);
       if (member) {
         return { move: row, outcome, member, partial: true };
       }
@@ -309,9 +310,10 @@ async function planRestore(
       const children = [...vault.all()]
         .filter(info => !info.folder && pathKey(info.path).startsWith(prefix))
         .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-      const memberMap = new Map((match?.move.along ?? []).map(item => [pathKey(item.to), item.path]));
+      const memberMap = new Map((match ? resolvedMembers(match.move, match.outcome) : []).map(item => [pathKey(item.to), item.path]));
       const plannedFiles: PlannedFile[] = [];
       for (const child of children) {
+        if (match && !memberMap.has(pathKey(child.path))) continue;
         const orig = memberMap.get(pathKey(child.path))
           ?? (inArchive(child.path, archive) ? child.path.slice(archive.length + 1) : child.path);
         const ev = await deps.proof(vault, child.path);
@@ -376,7 +378,7 @@ async function planRestore(
           partialRestore: true,
         });
       } else if (move.folder) {
-        const plannedFiles: PlannedFile[] = move.along.map(item => {
+        const plannedFiles: PlannedFile[] = resolvedMembers(move, match.outcome).filter(item => !match.outcome?.back.includes(item.path)).map(item => {
           const k = deps.register.keyOf(item.path, eye);
           for (const fk of deps.register.keysOf(item.path, eye)) allKeys.add(fk);
           privacyPaths.push(item.path);
@@ -403,7 +405,7 @@ async function planRestore(
           path: move.destination || orig,
           destination: orig,
           folder: false,
-          files: [{ path: move.destination || orig, destination: orig, evidence: move.evidence, key }],
+          files: [{ path: match.outcome?.destination || move.destination || orig, destination: orig, evidence: move.evidence, key }],
           evidence: move.evidence,
           moveTicket: move.ticket,
           partialRestore: false,

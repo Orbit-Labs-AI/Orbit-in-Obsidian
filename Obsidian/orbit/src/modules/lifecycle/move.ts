@@ -1,18 +1,20 @@
 import type { FileKey, FileRegister } from "../../contracts/document.ts";
 import {
-  archiveFolder, archiveOf, copies, moves, noteCopies, noteLinks, outcomes, receipt,
+  archiveFolder, archiveOf, copied, copies, moves, noteCopies, noteLinks, outcomes, receipt,
   type MoveState,
 } from "../../contracts/lifecycle.ts";
-import { files, Refusal, type Context, type Files, type Rec, type Speaker } from "../../kernel/index.ts";
+import { digest, files, Refusal, type Context, type Files, type Rec, type Speaker } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { isAttachmentExclusiveNow, pathKey, uniqueArchivePath } from "./attachments.ts";
-import { datedArchivePath, indexVaultByKey, nextDatedCandidate, type ProofFn } from "./plan.ts";
+import { changed, datedArchivePath, indexVaultByKey, nextDatedCandidate, type ProofFn } from "./plan.ts";
 
 export interface OutcomeEntry {
   readonly state: MoveState;
   readonly destination: string;
   readonly left: readonly string[];
   readonly back?: readonly string[];
+  readonly routes?: readonly { readonly path: string; readonly to: string }[];
+  readonly returning?: readonly string[];
 }
 
 export interface MoveDeps {
@@ -87,18 +89,20 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
   const archive = archiveOf(context.setting(archiveFolder));
   const day = localDay(context.now());
 
+  const routes = new Map(before?.routes?.map(item => [item.path, item.to]));
   const save = async (nextState: MoveState, destination: string, left: readonly string[] = []) => {
     if (!isStillApproved(context, row)) return;
-    results.set(ticket, { state: nextState, destination, left });
+    const result = { state: nextState, destination, left, routes: [...routes].map(([path, to]) => ({ path, to })) };
+    results.set(ticket, result);
     try {
-      await caller.call(receipt, { ticket }, { key: JSON.stringify([nextState, destination, left]) });
+      await caller.call(receipt, { ticket }, { key: digest(JSON.stringify([ticket, result])) });
     } finally {
       results.delete(ticket);
     }
   };
 
   const leftFiles: string[] = [];
-  const keptCopies: { readonly path: string; readonly copy: string | null }[] = [];
+  const keptCopies = new Map(context.get(copied, ticket)?.files.map(item => [item.path, item.copy]));
   const movedLinks: { readonly from: string; readonly to: string }[] = [];
   const movedNotes: string[] = [];
   const takenKeys = new Set<string>();
@@ -110,10 +114,23 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
     ? await links.remember(rememberSources).catch(() => undefined)
     : undefined;
 
-  const keepBeforeDelete = async (filePath: string) => {
-    if (!copyStore) return;
-    const id = await copyStore.keep(filePath).catch(() => null);
-    keptCopies.push({ path: filePath, copy: id });
+  const route = async (from: string, to: string) => {
+    if (routes.get(from) === to) return;
+    routes.set(from, to);
+    await save(state, where(), leftFiles);
+  };
+
+  const trash = async (filePath: string, expected: string, attachment = false) => {
+    if (copyStore && !keptCopies.has(filePath)) {
+      const copy = await copyStore.keep(filePath);
+      await caller.call(noteCopies, { ticket, files: [{ path: filePath, copy }] }, {
+        key: digest(JSON.stringify([ticket, filePath, copy])),
+      });
+      keptCopies.set(filePath, copy);
+    }
+    if (!isStillApproved(context, row)) return;
+    if (await proof(vault, filePath, attachment ? "attachment" : "auto") !== expected) throw changed();
+    await vault.trash(filePath);
   };
 
   const attempt = async (): Promise<MoveState> => {
@@ -138,9 +155,7 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
       } else {
         if (await proof(vault, path) !== evidence) return "changed";
         if (action === "delete") {
-          await keepBeforeDelete(path);
-          if (!isStillApproved(context, row)) return "applied";
-          await vault.trash(path);
+          await trash(path, evidence);
           if (!vault.get(path)) noteDone = true;
         } else {
           const existingByKey = indexVaultByKey(vault);
@@ -176,13 +191,14 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
             continue;
           }
           if (action === "delete") {
-            await keepBeforeDelete(att.path);
-            await vault.trash(att.path);
+            await trash(att.path, att.evidence, true);
             if (vault.get(att.path)) leftFiles.push(att.path);
           } else {
-            const targetDest = att.to && !vault.get(att.to) && !takenKeys.has(pathKey(att.to))
-              ? att.to
+            const approvedDest = routes.get(att.path) ?? att.to;
+            const targetDest = approvedDest && !vault.get(approvedDest) && !takenKeys.has(pathKey(approvedDest))
+              ? approvedDest
               : uniqueArchivePath(att.path, archive, vault, takenKeys);
+            if (targetDest !== att.to) await route(att.path, targetDest);
             takenKeys.add(pathKey(targetDest));
             const moved = await vault.move(att.path, targetDest, { links: "stay" });
             if (!moved) leftFiles.push(att.path);
@@ -204,13 +220,13 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
     for (const member of along) {
       if (!isStillApproved(context, row)) return "applied";
       const memberPath = member.path;
-      const memberDest = member.to;
+      const memberDest = routes.get(memberPath) ?? member.to;
       const memberEv = member.evidence ?? "";
       const memberKey = register.keyOf(memberPath, context);
       const isAttachment = !pathKey(memberPath).startsWith(folderPrefix);
 
       if (!vault.get(memberPath)) {
-        if (action === "archive" && memberDest && vault.get(memberDest)) {
+        if (action === "archive" && memberDest && vault.get(memberDest) && memberEv && await proof(vault, memberDest) === memberEv) {
           continue;
         }
         if (action === "delete") {
@@ -237,9 +253,7 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
           continue;
         }
         if (action === "delete") {
-          await keepBeforeDelete(memberPath);
-          if (!isStillApproved(context, row)) return "applied";
-          await vault.trash(memberPath);
+          await trash(memberPath, currentEv, isAttachment);
           if (vault.get(memberPath)) {
             if (isAttachment) leftFiles.push(memberPath);
             else hadBusy = true;
@@ -249,7 +263,9 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
           const initialDest = memberDest && !vault.get(memberDest) && !takenKeys.has(pathKey(memberDest))
             ? memberDest
             : datedArchivePath(memberDest || `${archive}/${memberPath}`, existingByKey, takenKeys, day, vault);
-          const res = await moveFileWithRetry(vault, proof, memberPath, initialDest, currentEv, day, takenKeys);
+          if (initialDest !== member.to) await route(memberPath, initialDest);
+          const res = await moveFileWithRetry(vault, proof, memberPath, initialDest, currentEv, day, takenKeys,
+            next => route(memberPath, next));
           if (res.changed) {
             leftFiles.push(memberPath);
             if (!isAttachment) hadChanged = true;
@@ -297,10 +313,6 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
   }
 
   if (!isStillApproved(context, row)) return;
-
-  if (keptCopies.length) {
-    try { await caller.call(noteCopies, { ticket, files: keptCopies }, { key: `copies:${ticket}:${keptCopies.length}` }); } catch {}
-  }
 
   if (remembered !== undefined && movedLinks.length && movedNotes.length && links?.repair) {
     await links.repair(movedLinks, remembered, movedNotes, caller.signal).catch(() => {});

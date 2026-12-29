@@ -3,7 +3,7 @@ import test from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  archiveNote, copied, copies, deleteNote, impact, lifecycleModule, outcomes, ownWays, restoreNote,
+  archiveNote, copied, copies, deleteNote, impact, lifecycleModule, moves, outcomes, ownWays, restoreNote, retryMove,
   type Copies, type OwnWay, type OwnWays,
 } from "../../../src/contracts/lifecycle.ts";
 import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
@@ -91,6 +91,117 @@ test("undo brings back deleted file from 30-day copy and records together, after
   assert.equal(a.vault.textOf(path), "hello world");
   assert.equal(orbitA.me.fate(tasks, task!), "here");
   assert.equal(orbitA.me.get(outcomes, ticket!)?.state, "returned");
+});
+
+test("undo follows a folder member’s dated destination and never brings back the late occupant", { tags: ["lifecycle.archive", "lifecycle.restore"] }, async t => {
+  const world = new World(909);
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);
+  t.after(() => dev.close());
+  const { vault } = dev;
+  const path = "Plans/One.md";
+  const occupied = "Archive/" + path;
+  vault.seedFolder("Plans");
+  vault.seed(path, "approved");
+  const orbit = await dev.open();
+  const { me } = orbit;
+  const move = vault.service.move;
+  vault.service.move = async (from, to, options) => {
+    if (to === occupied) vault.seed(to, "late occupant");
+    return move(from, to, options);
+  };
+  const preview = (await world.finish(me.call(impact, { action: "archive", path: "Plans" }))).out;
+  const { act } = await world.finish(me.call(archiveNote, { path: "Plans", stamp: preview.stamp }, { expect: preview.expect }));
+  await world.run();
+  assert.equal(vault.has(path), false);
+  assert.equal(vault.textOf(occupied), "late occupant");
+  dev.cut("killed");
+  const after = await dev.open();
+  await world.finish(after.part("lifecycle").start());
+  await world.finish(after.me.call(undo, { act }, { press: after.press() }));
+  await world.run();
+  assert.equal(vault.textOf(path), "approved");
+  assert.equal(vault.textOf(occupied), "late occupant");
+});
+
+test("undo refuses a replacement at the archived path and does not mark it returned", { tags: ["lifecycle.restore", "lifecycle.crash-safe"] }, async t => {
+  const world = new World(910);
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);
+  t.after(() => dev.close());
+  const path = "Plan.md";
+  dev.vault.seed(path, "approved");
+  const orbit = await dev.open();
+  const { me } = orbit;
+  const preview = (await world.finish(me.call(impact, { action: "archive", path }))).out;
+  const { act, out: { tickets: [ticket] } } = await world.finish(me.call(archiveNote, { path, stamp: preview.stamp }, { expect: preview.expect }));
+  await world.run();
+  dev.vault.seed("Archive/" + path, "stranger");
+  await world.finish(me.call(undo, { act }, { press: orbit.press() }));
+  await world.run();
+  assert.equal(dev.vault.has(path), false);
+  assert.equal(dev.vault.textOf("Archive/" + path), "stranger");
+  assert.equal(me.get(outcomes, ticket!)?.state, "not-returned");
+  assert.deepEqual(me.get(outcomes, ticket!)?.back, []);
+});
+
+test("partial restore groups siblings, records only successful moves and retries the rest on reopen", { tags: ["lifecycle.restore", "lifecycle.crash-safe"] }, async t => {
+  const world = new World(911);
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);
+  t.after(() => dev.close());
+  const { vault } = dev;
+  vault.seedFolder("Plans");
+  for (const name of ["One", "Two", "Three"]) vault.seed("Plans/" + name + ".md", name);
+  const { me } = await dev.open();
+  const page = (await world.finish(me.call(impact, { action: "archive", path: "Plans" }))).out;
+  const { out: { tickets: [ticket] } } = await world.finish(me.call(archiveNote, { path: "Plans", stamp: page.stamp }, { expect: page.expect }));
+  await world.run();
+  const paths = ["Archive/Plans/One.md", "Archive/Plans/Two.md"];
+  const preview = (await world.finish(me.call(impact, { action: "restore", paths }))).out;
+  const move = vault.service.move;
+  vault.service.move = async (from, to, options) => to === "Plans/Two.md" ? false : move(from, to, options);
+  const response = await world.finish(me.call(restoreNote, { paths, stamp: preview.stamp }, { expect: preview.expect }));
+  await world.run();
+  assert.equal(vault.textOf("Plans/One.md"), "One");
+  assert.equal(vault.has("Plans/Two.md"), false);
+  assert.deepEqual(response.out.tickets, [ticket]);
+  assert.deepEqual(me.get(outcomes, ticket!)?.back, ["Plans/One.md"]);
+  dev.cut("killed");
+  vault.service.move = move;
+  const after = await dev.open();
+  await world.finish(after.part("lifecycle").start());
+  await world.run();
+  await world.finish(after.me.call(retryMove, { ticket: ticket! }));
+  await world.run();
+  assert.equal(vault.textOf("Plans/Two.md"), "Two");
+  assert.equal(vault.textOf("Archive/Plans/Three.md"), "Three");
+  assert.deepEqual([...after.me.get(outcomes, ticket!)!.back].sort(), ["Plans/One.md", "Plans/Two.md"]);
+});
+
+test("a delete receipt exists before trash and retries merge copies without saving a member twice", { tags: ["lifecycle.restore", "lifecycle.delete", "lifecycle.crash-safe"] }, async t => {
+  const world = new World(912);
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);
+  t.after(() => dev.close());
+  const { vault } = dev;
+  vault.seedFolder("Plans");
+  for (const name of ["One", "Two"]) vault.seed("Plans/" + name + ".md", name);
+  const orbit = await dev.open();
+  const { me } = orbit;
+  const page = (await world.finish(me.call(impact, { action: "delete", path: "Plans" }))).out;
+  const trash = vault.service.trash;
+  const receipts: (string | null | undefined)[] = [];
+  vault.service.trash = async path => {
+    const ticket = [...me.all(moves)][0]!.ticket;
+    receipts.push(me.get(copied, ticket)?.files.find(item => item.path === path)?.copy);
+    if (receipts.length === 2) throw new Error("busy");
+    return trash(path);
+  };
+  const { act, out: { tickets: [ticket] } } = await world.finish(me.call(deleteNote, { path: "Plans", stamp: page.stamp }, { expect: page.expect }));
+  await world.run();
+  assert.deepEqual(receipts, ["copy-1", "copy-2", "copy-2"]);
+  assert.equal(me.get(copied, ticket!)?.files.length, 2);
+  await world.finish(me.call(undo, { act }, { press: orbit.press() }));
+  await world.run();
+  assert.equal(vault.textOf("Plans/One.md"), "One");
+  assert.equal(vault.textOf("Plans/Two.md"), "Two");
 });
 
 test("manual restore brings back one note out of an archived folder with its task, and refuses when destination is occupied", { tags: ["lifecycle.restore", "lifecycle.archive"] }, async t => {
