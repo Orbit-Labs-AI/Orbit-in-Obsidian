@@ -21,5 +21,5 @@ export const BoardTable = component({
   ui.life.effect(() => { const next = sort.value; if (!sameSort(next, sortOf(board.asked.peek().order))) board.set({ order: orderOf(next) }) })
   ui.life.effect(() => { board.fields.value; const next = chosen(board.view.value); if (!sameList(next, order.peek())) order.value = next })
   ui.life.effect(() => { const next = order.value; if (!sameList(next, chosen(board.view.peek()))) board.set({ fields: next }) })
-  return ({ entries }) => table<Row>({ ...entries, sort, order })
+  return ({ entries }) => table<Row>({ ...entries, sort, order, chosen: board.chosen })
 })

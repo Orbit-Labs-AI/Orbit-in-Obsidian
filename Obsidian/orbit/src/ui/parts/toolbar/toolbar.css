@@ -22,10 +22,6 @@
     flex: none;
   }
 
-  .orbit-toolbar[data-along="column"] {
-    flex: none;
-  }
-
   .orbit-toolbar[data-along="column"] > .orbit-toolbar-group {
     display: grid;
     inline-size: max-content;

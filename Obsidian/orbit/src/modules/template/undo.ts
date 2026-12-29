@@ -39,6 +39,8 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
       noteOutcome = "gone";
     } else if (current.version === row.version) {
       if (row.isNew) {
+        const may = turn.may(undoTemplate, { run: input.run, path: row.path }, "permission");
+        if (!may.yes) throw new Refusal(may.code, may.says);
         const store = context.use(files);
         await store.trash(row.path);
         noteOutcome = "gone";
