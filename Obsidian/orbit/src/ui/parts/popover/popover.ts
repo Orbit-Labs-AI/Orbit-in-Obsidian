@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, type Child } from "../../component.ts";
-import { composing, openLayer, tabbable, type Layer, type LayerOptions } from "../../layers.ts";
-import type { From, Opens } from "../../press.ts";
+import { composing, openLayer, tabbable, type Layer, type LayerOptions, type Reason } from "../../layers.ts";
+import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
@@ -18,6 +18,8 @@ export const Popover = component({
     /** Whether the title stands there or is only read aloud, because the word that opened it already says it. */
     head: s.preset(s.choice("shown", "heard"), "shown"),
     layer: s.own<Layer>(),
+    /** Tab goes on past the last stop, out of the slip, which stays. */
+    stays: s.preset(s.flag(), false),
     children: s.optional(s.slot()),
   },
   words: { close: ["关闭", "Close"] },
@@ -30,6 +32,7 @@ export const Popover = component({
     rest: ["几个控件，带标题", "A few controls below a title"],
     heard: ["没有标题，因为按钮已经说了", "Without a title, because the button has said it"],
     long: ["内容比窗口长时在里面滚动", "What does not fit scrolls inside"],
+    stays: ["介绍旁边的位置，在那里操作时仍然开着", "Speaks of the place beside it and stays while one tries that place"],
   },
 }, ui => {
   const { layer } = ui.props.peek(), body = createRef<HTMLElement>(), slip = createRef<HTMLElement>();
@@ -43,7 +46,7 @@ export const Popover = component({
     (keyboard ? layer.element : first ?? layer.element).focus({ preventScroll: true });
   });
   const byKey = (event: KeyboardEvent) => {
-    if (event.key !== "Tab" || composing(event)) return;
+    if (event.key !== "Tab" || composing(event) || ui.props.peek().stays) return;
     const stops = tabbable(slip.current!), at = stops.indexOf(event.target as HTMLElement);
     if (at !== (event.shiftKey ? 0 : stops.length - 1)) return;
     if (event.shiftKey) event.preventDefault();
@@ -57,20 +60,27 @@ export const Popover = component({
 
 type Hold = NonNullable<LayerOptions["holds"]>;
 export type CloseSlip = (() => void) & { readonly hold?: (check: Hold) => () => void };
-type Slip = { readonly title: Words; readonly head?: "shown" | "heard"; readonly draw: (close: CloseSlip) => Child };
+type Slip = {
+  readonly title: Words; readonly head?: "shown" | "heard"; readonly draw: (close: CloseSlip) => Child;
+  /** It speaks of the place beside it: a press elsewhere leaves it open, so that one can try that place. */
+  readonly stays?: true;
+  readonly onClose?: (reason: Reason) => void;
+};
+/** Where it opens: at what was pressed, or at a place that the program chose. */
+type At = Omit<From, "event">;
 
 /** What an action does that opens a popover. `draw` follows what it reads while the popover is open. */
-export function popover({ title, head, draw }: Slip): Opens {
-  const open = ({ at, ground, life, spot }: From) => {
+export function popover({ title, head, draw, stays, onClose }: Slip) {
+  const open = ({ at, ground, life, spot }: At) => {
     let holds: Hold | undefined;
     const hold = (check: Hold) => {
       holds = check;
       return () => { if (holds === check) holds = undefined; };
     };
     return openLayer(ground, life, {
-      kind: "popover", anchor: at, spot,
-      holds: (...args) => holds?.(...args) ?? false,
-      draw: layer => createElement(Popover, { title, head, layer }, draw(Object.assign(() => layer.close(), { hold }))),
+      kind: "popover", anchor: at, spot, ...(stays && { stays }), ...(onClose && { onClose }),
+      holds: (go, reason, event) => holds?.(go, reason, event) ?? (stays === true && reason === "outside"),
+      draw: layer => createElement(Popover, { title, head, layer, stays }, draw(Object.assign(() => layer.close(), { hold }))),
     });
   };
   return Object.assign(open, { opens: "dialog" } as const);

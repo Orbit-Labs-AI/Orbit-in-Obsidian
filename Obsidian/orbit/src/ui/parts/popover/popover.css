@@ -3,6 +3,11 @@
     overscroll-behavior: contain;
   }
 
+  .orbit-pointed {
+    outline: 2px solid var(--interactive-accent);
+    outline-offset: 2px;
+  }
+
   .orbit-popover {
     display: grid;
     grid-template-columns: 1fr auto;

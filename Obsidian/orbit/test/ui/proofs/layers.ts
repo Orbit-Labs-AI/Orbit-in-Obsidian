@@ -208,7 +208,7 @@ export const layers: readonly Proof[] = [
   { name: "a card that stays is still there after a press, a menu and Tab elsewhere, marks its place, and goes with Escape from inside", async run({ screen }) {
     await screen.run(() => {
       orbit.stand("tour", (ground, life) => orbit.createElement("button", { id: "place", onClick: (event: Event) => {
-        orbit.popover({ title: ["看板", "The board"], stays: true, onClose: reason => { document.title = reason; }, draw: close => orbit.createElement("button", { id: "next", onClick: close }, "next") })({ at: event.currentTarget as Element, ground, life, event });
+        orbit.popover({ title: ["看板", "The board"], stays: true, onClose: reason => { document.title = reason; }, draw: close => orbit.createElement("button", { id: "next", onClick: close }, "next") })({ at: event.currentTarget as Element, ground, life });
       } }, "place"), "padding:20px");
       orbit.stand("tried", (ground, life) => [
         orbit.createElement("input", { id: "tried-field" }),
