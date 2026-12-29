@@ -221,6 +221,7 @@ export class Store {
     for (const hear of [...this.#proofWatchers]) try { hear(); } catch (error) { this.#work.report("kernel:proof", error); }
   }
   #proofChanged(force: boolean): void {
+    if (!this.#team || !this.#host.keys) return;
     if (force) this.#proofForce = true;
     if (this.#proofQueued || this.#stop.aborted || (!force && !this.#unconfirmed.size)) return;
     this.#proofQueued = true;
