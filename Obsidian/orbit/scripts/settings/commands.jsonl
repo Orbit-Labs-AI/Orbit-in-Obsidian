@@ -4,7 +4,8 @@
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
 {"id":"board.refresh","name":{"zh":"刷新看板","en":"Refresh board"},"replaces":["team/orbit-board/command/refresh-board","personal/orbit-board/command/refresh-board"]}
 {"id":"calendar.open","name":{"zh":"打开日历","en":"Open the calendar"}}
-{"id":"calendar.open-reminders","name":{"zh":"打开我的提醒","en":"Open my reminders"}}
+{"id":"calendar.open-reminders","name":{"zh":"打开我的提醒","en":"Open my reminders"},"replaces":["team/orbit-identity/command/show-my-reminders","personal/orbit-personal/command/show-my-reminders"]}
+{"id":"calendar.export","name":{"zh":"把日程存为 .ics 文件","en":"Save the calendar as an .ics file"}}
 {"id":"card.refresh","name":{"zh":"更新这篇笔记的链接卡片","en":"Renew the link cards of this note"},"when":"a note with link cards is open","replaces":["team/orbit-tweet-card/command/refresh-cards","personal/orbit-tweet-card/command/refresh-cards"]}
 {"id":"card.toggle","name":{"zh":"把链接变成卡片或变回链接","en":"Turn a link into a card or back"},"when":"the cursor is on a link or a card","replaces":["team/orbit-tweet-card/command/toggle-line-card","personal/orbit-tweet-card/command/switch-card-link"]}
 {"id":"comment.open-new","name":{"zh":"评论选中的文字或整篇笔记","en":"Comment on the selection or the note"},"when":"a note is open","hotkey":"Mod+Shift+M","replaces":["team/orbit-comments/command/comment-selection","team/orbit-comments/command/comment-document","personal/orbit-personal/command/comment-selection","personal/orbit-personal/command/comment-document"]}
@@ -30,7 +31,7 @@
 {"id":"history.open","name":{"zh":"查看修改记录","en":"Show the history of this note"},"when":"a note is open","replaces":["personal/orbit-personal/command/show-history"]}
 {"id":"identity.open","name":{"zh":"打开身份与设备","en":"Open identity and devices"},"replaces":["team/orbit-identity/command/open-identity","team/orbit-identity/command/publish-member-card"]}
 {"id":"inbox.mark-read","name":{"zh":"把收件箱全部标为已读","en":"Mark everything in the inbox as read"},"when":"something is unread","replaces":["team/orbit-notify/command/mark-all-read","personal/orbit-notify/command/mark-notices-read"]}
-{"id":"inbox.open","name":{"zh":"打开收件箱","en":"Open the inbox"},"replaces":["team/orbit-notify/command/open-inbox","personal/orbit-notify/command/open-inbox","team/orbit-identity/command/show-my-reminders","personal/orbit-personal/command/show-my-reminders"]}
+{"id":"inbox.open","name":{"zh":"打开收件箱","en":"Open the inbox"},"replaces":["team/orbit-notify/command/open-inbox","personal/orbit-notify/command/open-inbox"]}
 {"id":"layout.narrow-text","name":{"zh":"收窄正文","en":"Make text narrower"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-narrower","personal/orbit-personal/command/text-width-narrower"]}
 {"id":"layout.reset-text-width","name":{"zh":"恢复默认正文宽度","en":"Reset text width"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-reset","personal/orbit-personal/command/text-width-reset"]}
 {"id":"layout.widen-text","name":{"zh":"加宽正文","en":"Make text wider"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-wider","personal/orbit-personal/command/text-width-wider"]}

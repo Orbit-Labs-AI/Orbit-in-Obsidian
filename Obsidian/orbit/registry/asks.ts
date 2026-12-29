@@ -82,6 +82,7 @@ export const stays = [
   { kind: "operation", id: "auth.update-account", gate: "never", zone: "talk", rule: "irreversible", why: "Replacing a key permanently overwrites the active key in the system keychain." },
   { kind: "operation", id: "board.import-views", gate: "never", zone: "work", rule: "rights", why: "Only a maintainer can import saved board views with their original authors into the team workspace." },
   { kind: "operation", id: "board.import-views-solo", gate: "never", zone: "work", rule: "rights", why: "Only the vault owner can import saved board views with their original authors into a personal vault." },
+  { kind: "operation", id: "calendar.announce", gate: "never", zone: "work", rule: "internal", why: "Records the day of the notification on this device so no agent can consume it before delivery." },
   { kind: "operation", id: "cite.check-references", gate: "never", zone: "content", rule: "outside-link", why: "Sends identifiers and URLs to external registers/hosts to verify status; person-only." },
   { kind: "operation", id: "cite.check-zotero", gate: "never", zone: "content", rule: "outside-link", why: "Connects to the local Zotero HTTP port on this computer; person-only." },
   { kind: "operation", id: "cite.copy-reference", gate: "never", zone: "content", rule: "irreversible", why: "Copying replaces the system clipboard, whose previous contents cannot be restored." },

@@ -63,6 +63,11 @@ export class World {
   }
 }
 
+/** Standing alarms always schedule another turn. Drain only nearby work unless the test advances to a particular moment. */
+export class ActiveWorld extends World {
+  override run(until = this.now + 1_000) { return super.run(until); }
+}
+
 export type Cut = "killed" | "power";
 interface Node { text: string; safe: string | undefined }
 export class Fuse { left = Infinity; dead = false; used = 0 }
