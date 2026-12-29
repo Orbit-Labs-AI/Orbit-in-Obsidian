@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, either, flag, json, key, list, maybe, one, operation, shape, text, whole, writes,
 } from "../kernel/index.ts";
@@ -26,6 +27,9 @@ export const sourceOf = <K extends string>(kind: K, sending: string): Key<K> =>
 export const commentOf = (sending: string): CommentKey => sourceOf("comment", sending);
 
 export const threadOf = (first: CommentKey): ThreadKey => `thread:${digest(first)}`;
+
+export const oldKey = (id: string): CommentKey => `comment:${digest(id)}`;
+export const oldAnchor = (id: string): Key<"anchor"> => `anchor:${digest(threadOf(oldKey(id)))}`;
 
 export const draftOf = (
   person: string,
@@ -233,13 +237,23 @@ export const commentWindowDialog = dialog({
   }),
 });
 
+export const oldCommentsWriter = oldWriter(comments, "comment.legacy-records");
+export const oldThreadsWriter = oldWriter(threads, "comment.legacy-records");
+
 export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, threads],
-  operations: { createComment, openThread, openNew, reopenThread, replyTo, resolveThread },
+  operations: {
+    createComment,
+    importTeamComments: oldCommentsWriter.team, importSoloComments: oldCommentsWriter.solo,
+    importTeamThreads: oldThreadsWriter.team, importSoloThreads: oldThreadsWriter.solo,
+    openThread, openNew, reopenThread, replyTo, resolveThread,
+  },
   gives: [
+    give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
+    give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",

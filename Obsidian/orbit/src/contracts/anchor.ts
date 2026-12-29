@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection,
   contract,
@@ -423,6 +424,8 @@ export const versionHistory = point<Record<string, never>, VersionsNeed>({
   eager: true,
 });
 
+export const oldPassagesWriter = oldWriter(passages, "anchor.legacy-records");
+
 export const anchorModule = contract({
   id: "anchor",
   name: { zh: "锚点", en: "Anchors" },
@@ -431,7 +434,11 @@ export const anchorModule = contract({
     en: "Finds the passage of a comment again after the text has changed.",
   },
   collections: [passages, seen],
-  operations: { createAnchor, getPassage, moveAnchor, setSeen, setStep },
+  operations: {
+    createAnchor, getPassage,
+    importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
+    moveAnchor, setSeen, setStep,
+  },
   events: [moved],
   points: [anchors, versionHistory],
   gives: [
@@ -440,6 +447,7 @@ export const anchorModule = contract({
       feature: "anchor.find",
       data: {},
     }),
+    give(oldKinds, { id: "anchor.old-passages", feature: oldPassagesWriter.team.feature, data: { feature: oldPassagesWriter.team.feature } }),
   ],
   labels: {
     changed: { zh: "原文已改", en: "Passage changed" },

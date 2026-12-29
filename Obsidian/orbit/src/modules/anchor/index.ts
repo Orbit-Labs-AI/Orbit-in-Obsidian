@@ -1,3 +1,4 @@
+import { oldPassages } from "./old.ts";
 import {
   anchorModule, createAnchor, moveAnchor, notSelected, passages, seen, setSeen, setStep, versionHistory,
   type AnchorKey, type Anchors, type Evidence, type FileKey, type PassageNow, type PassageReport,
@@ -254,6 +255,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
 
     return {
       operations: {
+        importTeamPassages: oldPassages.writer.take, importSoloPassages: oldPassages.writer.take,
         createAnchor(tx, { file, read, anchor }) {
           requireShared(file, createAnchor.refuses.private);
           const placeFile = fileOfPlace(read.place);
@@ -350,7 +352,10 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           },
         },
       },
-      gives: { "anchor.anchors": anchorsApi },
+      gives: {
+        "anchor.old-passages": oldPassages,
+        "anchor.anchors": anchorsApi,
+      },
     };
   });
 }

@@ -1,3 +1,4 @@
+import { oldComments, oldThreads } from "./old.ts";
 import {
   commentModule, commentRefusals, comments, createComment, openNew, openThread, reopenThread, replyTo, resolveThread, threadOf, threads,
   type Said, type Thread, type ThreadKey,
@@ -84,6 +85,8 @@ export function createCommentModule(options: CommentOptions = {}) {
 
   return implement(commentModule, () => ({
     operations: {
+      importTeamComments: oldComments.writer.take, importSoloComments: oldComments.writer.take,
+      importTeamThreads: oldThreads.writer.take, importSoloThreads: oldThreads.writer.take,
       createComment: {
         checkUndo,
         async look(input: Of<typeof createComment.input>, eye: Eye): Promise<Key | null> {
@@ -199,6 +202,8 @@ export function createCommentModule(options: CommentOptions = {}) {
       }),
     },
     gives: {
+      "comment.old-comments": oldComments,
+      "comment.old-threads": oldThreads,
       "comment.window": (screen, stay) => {
         if (!options.draw) throw new Refusal("off", windowUnavailable);
         return options.draw(screen, stay);
