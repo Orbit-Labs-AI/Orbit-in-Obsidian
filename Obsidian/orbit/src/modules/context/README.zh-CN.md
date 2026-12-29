@@ -6,7 +6,7 @@
 
 ## 契约
 
-[上下文契约](../../contracts/context.ts) 提供 `context.packer` 贡献点。加载其中的 `context.pack`，将本次预览或运行的只读调用者传给 `pack(as, ask, limit)`。打包器不会另开调用身份。请求格式错误或摘要不符时返回 `invalid`。如果连问题和说明缺失内容所需的上下文包都放不下，则返回 `too-long`。
+[上下文契约](../../contracts/context.ts) 提供 `context.packer` 贡献点。加载其中的 `context.pack`，将本次预览或运行的只读调用者传给 `pack(as, ask, limit)`。打包器不会另开调用身份。可选的第四个参数会就这个调用者可以读取的每一条讨论内容作出判断，被它拒绝的内容会略去。请求格式错误或摘要不符时返回 `invalid`。如果连问题和说明缺失内容所需的上下文包都放不下，则返回 `too-long`。
 
 - `ContextPacket` 包含 `request`、`words`、`limit`、`used`、`hasPrivate`、`sources` 和 `omitted`。字数限额覆盖序列化后的整个包。`used` 是 `JSON.stringify(packet)` 的长度，包含标题、地址、版本、转义字符和遗漏清单。
 - 每个来源都有 `S1` 这样的引用编号、类型、地址、易读标题、正文和正文字数。收录原因是 `here`、`chosen`、`parent` 或 `around`。将 `revision` 与下次打包时同一地址的版本比对即可核对变化。发生变化的来源携带当前正文、原先的 `seen` 值和 `changed: true`。

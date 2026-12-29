@@ -55,14 +55,15 @@ const steps: [string, () => Promise<void>][] = [
   ["a key, a model, a payer and the yes of the person", async () => {
     const refused = await hand.run(async (key: string) => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const press = (name: string, input: object) => orbit.me.call(orbit.named(name), input, { press: orbit.press() });
+      const press = (name: string, input: object, plan?: string) => orbit.me.call(orbit.named(name), input, { press: orbit.press(), ...plan && { plan } });
       const entry = await new Promise<any>(found => { orbit.me.items(orbit.part("auth").of.points.find((one: any) => one.id === "auth.key-entry"), (items: any[]) => { if (items[0]) found(items[0]); }); });
       const { account } = await (await entry.load()).connect({ provider: "google", label: "My key", key }, { caller: orbit.me, press: orbit.press() });
       const { models } = (await orbit.me.call(orbit.named("model.list"), { find: "gemini" })).out, { model, levels: [level] } = models.find((one: any) => /flash/i.test(one.model));
       await press("model.choose", { model, ...level && { level } });
       await press("model.choose-account", { account });
       const { notice } = (await orbit.me.call(orbit.named("model.status"), {})).out.terms;
-      await press("model.create-consent", { account, model, notice });
+      const { plan } = await orbit.me.call(orbit.named("model.create-consent"), { account, model, notice }, { dry: true });
+      await press("model.create-consent", { account, model, notice }, plan.seal);
       return (await orbit.me.call(orbit.named("model.status"), {})).out.blocked;
     }, sampleKeys.google);
     assert.equal(refused, null);
@@ -92,6 +93,20 @@ const steps: [string, () => Promise<void>][] = [
     await free();
     await hand.picture("2-broken");
   }],
+  ["a reply that comes while the model writes isn't read, and the line of the answer says so", async () => {
+    await ask("and in winter?");
+    const asking = await asked();
+    asking.say("Only four.");
+    await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running, of = orbit.part("comment").of.collections.find((one: any) => one.id === "comment.threads"), [{ thread }] = [...orbit.me.all(of)];
+      await orbit.me.call(orbit.named("comment.reply"), { thread, text: "Two more came today." });
+    });
+    asking.end();
+    await last("answered");
+    await hand.until("the sentence about the newer reply", () => /有 1 条更新的回复没有读到|1 newer reply wasn’t read/.test(document.body.innerText));
+    await free();
+    await hand.picture("3-newer");
+  }],
   ["Orbit goes off and on while it answers: the request says so, nothing goes out again, and the next question is answered", async () => {
     await ask("and at night?");
     const broken = await asked();
@@ -110,7 +125,7 @@ const steps: [string, () => Promise<void>][] = [
     await last("answered");
     await hand.until("the answer", () => document.body.innerText.includes("The club owns them."));
     await free();
-    await hand.picture("3-after-restart");
+    await hand.picture("4-after-restart");
   }],
 ];
 await walk(session, hand, "how an answer ends", ready, steps);

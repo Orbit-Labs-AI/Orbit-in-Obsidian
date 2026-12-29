@@ -8,9 +8,12 @@ import { asking, linkTo, mentionModule, sendings, stops, TRIGGER, type Asker } f
 import { offer, type Gesture, type Key, type Point } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { replyIn, startOn, type Asks } from "../../../src/modules/comment/window/sending.ts";
+import { unaskedIn } from "../../../src/modules/comment/window/unasked.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
+import { mount } from "../../../src/ui/mount.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Bench } from "../agent/bench.ts";
 
 const NOTE = "file:k7m2q9xd4p" as Key;
@@ -140,4 +143,32 @@ test("without a real press the words go out, nobody is asked, and one press on A
   const out = await bench.soon(bench.asker.again("k1", undefined, bench.orbit.press()));
   assert.ok("asked" in out && out.asked.length === 1, JSON.stringify(out));
   assert.deepEqual([bench.program.runs.length, bench.stored()], [1, 0]);
+});
+
+test("under a posted comment stand both facts, that it is posted and why the agent wasn't asked, and the reason follows each further try", { tags: ["mention.unasked", "model.why-not"] }, async () => {
+  const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), { terms } = bench.program, { host, life, win, dispose } = domHost(), at = commentOf("k1");
+  let looks = 0;
+  const reasons = [{ zh: "这个密钥刚刚失效。", en: "This key has just expired." }, { zh: "这个模型已停用", en: "This model has been retired" }];
+  bench.program.terms = async (...of) => { if (++looks % 2 === 0) throw cannot("unavailable", reasons[looks / 2 - 1]); return terms(...of); };
+  assert.ok("done" in await bench.write("@AlphainO boats?", [pick]));
+  assert.deepEqual([bench.said().length, bench.program.runs.length], [1, 0]);
+  const asker = state<Asker | null>(bench.asker), unasked = unaskedIn(bench.orbit.stay(bench.orbit.me, life.signal), life, asker, () => bench.orbit.press()), el = win.document.createElement("div");
+  mount(host, el, () => unasked.under(at));
+  const reads = async (en: RegExp, zh: RegExp): Promise<void> => {
+    await bench.pass();
+    for (const [language, says] of [["en", en], ["zh", zh]] as const) {
+      (host.language as ReturnType<typeof state<string>>).value = language;
+      await new Promise(done => setImmediate(done));
+      assert.match(el.textContent!, says);
+    }
+  };
+  await reads(/Your comment is posted\. AlphainO: not asked yet\. This key has just expired\.(?!\.)/, /评论已发表，还没有请求 AlphainO：这个密钥刚刚失效。(?!。)/);
+  await bench.soon(bench.asker.again("k1", undefined, bench.orbit.press()));
+  unasked.look();
+  await reads(/not asked yet\. This model has been retired\./, /这个模型已停用。/);
+  bench.program.terms = terms;
+  await bench.soon(bench.asker.again("k1", undefined, bench.orbit.press()));
+  await bench.pass();
+  assert.deepEqual([el.textContent, bench.program.runs.length], ["", 1]);
+  dispose();
 });

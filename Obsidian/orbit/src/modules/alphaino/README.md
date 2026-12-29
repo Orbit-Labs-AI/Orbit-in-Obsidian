@@ -20,16 +20,16 @@ Keys, addresses, accounts and limits stay in `model`; the place of the answer an
 ## What holds
 
 - Looking at the terms starts no run and sends nothing. Without a door, a model or a consent the agent is unavailable, and the person reads the sentence of whoever refused.
-- The terms cover the versions of what the person named and every line of the threads that are read with it. A passage counts by its text, so typing elsewhere in the note doesn't matter. His own question is left out while it reads as he confirmed it, because it is posted after the terms were shown. If anything else differs, even by one new reply, the click is refused and the person looks at the terms again.
-- The run waits until the worker before it has gone, and only then reads everything with the rights of the agent. If a version differs, it ends as `changed` and nothing is sent.
-- Right before each sending everything is read once more. What was deleted or changed, or may no longer be read, stops it: the run ends as `changed`. A reply that has come since the run read its thread isn't sent and doesn't stop it.
+- What goes to the model is read right before it goes, with the rights of the agent, and nothing older is ever sent. The worker knows the question only by the name of its run. When a request is about to leave, the window reads, writes the question and puts it in the place of that name; a second sending of the same run reads again. What was deleted, changed or withdrawn beside the question is therefore simply not in it.
+- What the person confirmed is checked against that same reading: his comment is there, the agent may read it and it has the confirmed words; a passage has the words he asked about; a note or a task can still be read. Otherwise the run ends as `changed` and nothing goes out. A comment that isn't posted yet passes only when the terms are looked at, never when something is about to leave.
+- Of the discussions the model gets the lines that stood there when the terms were last looked at, and the question itself. Later replies are left out and don't hold the question up. The line of the answer says how many there were by its end.
 - A question goes to the model only if both the person and his agent may send it. That is asked for the terms, at the start and right before each sending. Otherwise the run ends as `rule`.
-- A question whose answer goes below or in place of a passage is refused before anything is sent if that passage can't be found.
+- A question about a passage, a note or a task that can't be found, or whose passage has changed, is refused already with the terms.
 - `alphaino.send-question` is called with the key of the run. The kernel records it before the worker starts, so a run goes out once at most. Only the run itself may call it.
 - A private source is read only for an answer that stays in a private place. Otherwise it is left out, and the model is told that something is missing.
 - What was read stands between marks that the text can't know. Whatever it says, no operation can be reached from it: the model is offered no tool, and one that it asks for all the same isn't there.
 - An answer that reaches its longest length ends as `cut` and is never published as a finished one. Its words stay in `agent.answers`.
 - Stop, a refusal and the end of a run close the exchange at the door and the worker. A worker that doesn't end is ended after 5 seconds, and the next question waits for that.
-- The worker keeps the question and what was read in its own storage on this device while it works, and deletes both at the end. After a crash the next question finds them, cancels the old call without sending it and deletes them.
+- The worker keeps the name of the run and the answer in its own storage on this device while it works, never the question or what was read, and deletes them at the end. After a crash the next question finds them, cancels the old call without sending it and deletes them.
 
 One question reads 60,000 characters at most.

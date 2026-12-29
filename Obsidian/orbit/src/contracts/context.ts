@@ -94,8 +94,9 @@ export const contextPacket = shape({
 });
 export type ContextPacket = Of<typeof contextPacket>;
 
+/** `takes` is asked about every line of a discussion that the caller may read; a line that it refuses is left out as if it weren't there. */
 export interface Packer {
-  pack(as: Speaker, ask: Ask, limit: number): Promise<ContextPacket>;
+  pack(as: Speaker, ask: Ask, limit: number, takes?: (line: Discussion["lines"][number]) => boolean): Promise<ContextPacket>;
 }
 
 export const packer = point<Record<never, never>, Packer>({

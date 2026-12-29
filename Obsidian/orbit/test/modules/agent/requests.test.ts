@@ -33,7 +33,7 @@ test("a click on the terms that were shown starts one run, and its answer is wri
 });
 
 test("each term that changes after it was shown needs a new look, and nothing starts", { tags: ["agent.request"] }, async () => {
-  for (const [name, value] of Object.entries({ model: "large-2", thinking: "high", account: "account-2", destination: "other.example", seal: "seal-2", source: "v2" } satisfies Terms)) {
+  for (const [name, value] of Object.entries({ model: "large-2", thinking: "high", account: "account-2", destination: "other.example", seal: "seal-2" } satisfies Terms)) {
     const bench = await new Bench().open(), request = bench.request(), seal = await bench.sealed(request);
     bench.program.current = { ...bench.program.current, [name]: value };
     assert.equal(await bench.soon(bench.port().create(request, seal)), "plan-changed", name);
@@ -371,7 +371,7 @@ test("nobody but the run itself can say how far it came, and an agent may not st
   await bench.open();
   const { ask } = await bench.send(), { run } = bench.row(ask.request)!;
   for (const to of ["publishing", "answered", "failed"] as const) {
-    await assert.rejects(bench.soon(bench.orbit.me.call(moveRequest, { request: ask.request, run: run!, to, why: null, answer: null })), code("over"), to);
+    await assert.rejects(bench.soon(bench.orbit.me.call(moveRequest, { request: ask.request, run: run!, to, why: null, answer: null, unread: 0 })), code("over"), to);
   }
   const agent = bench.orbit.as({ person: "ada", agent: { id: "other" } }, "agent");
   await assert.rejects(bench.soon(agent.call(stopRequest, { request: ask.request }, { expect: bench.row(ask.request)!.$.revision })), code("ask-first"));

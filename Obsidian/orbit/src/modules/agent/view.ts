@@ -22,6 +22,8 @@ const words = {
   undone: ["回答已撤销", "The answer was taken back"],
   dropped: ["回答已丢弃", "The answer was thrown away"],
   asks: ["等你决定", "Waits for your decision"],
+  unreadOne: ["有 1 条更新的回复没有读到", "1 newer reply wasn’t read"],
+  unread: ["有 {n} 条更新的回复没有读到", "{n} newer replies weren’t read"],
   partial: ["已停止，未完成的回答已写入", "Stopped; the unfinished answer was added"],
   drop: ["丢弃", "Throw it away"],
   part: ["已写出的部分", "What was written so far"],
@@ -47,6 +49,7 @@ export function pressOf({ how, whole, was, now, seen }: Pick<Looked, "how" | "wh
   if (now === was) return { does: "place", seen, label: presses.replace };
   return reviewed === seen ? { does: "place", seen, label: presses.reviewed } : { does: "review", seen, label: presses.review };
 }
+export const unreadSays = (replies: number): Words | null => replies === 0 ? null : replies === 1 ? words.unreadOne : fill(words.unread, { n: replies });
 /** What the line at a request says: what became of the answer, and only without that how the run ended. */
 export const lineOf = (is: RequestSeen["state"], answer: { readonly state: KeptAnswer["state"]; readonly why?: KeptAnswer["why"] } | undefined): { readonly mark: "waiting" | typeof MARKS[keyof typeof MARKS]; readonly says: Words } =>
   answer?.state === "writing" || answer?.state === "undoing" ? { mark: "waiting", says: words[answer.state] }
@@ -128,15 +131,16 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     ];
   };
   const one = (row: RequestSeen): Child[] => {
-    const { request, state: is, why } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
-    const { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.get(request), said = trouble.value?.request === request && trouble.value.says;
-    if (!done && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
+    const { request, state: is, why, unread } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
+    const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.get(request), said = trouble.value?.request === request && trouble.value.says;
+    if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
     const pending = answer?.state === "writing" || answer?.state === "undoing";
     const reason = !pending && (said || (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
     return [
       h(ActionRow, { key: request, label: words.about },
         h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
         reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
+        missed && sentence(missed, {}, "side"),
         is === "working" && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
         undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undo) }),
         end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
