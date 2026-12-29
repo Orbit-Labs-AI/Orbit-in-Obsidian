@@ -32,7 +32,7 @@ To add a kind, extend [`Kind`](types.ts), dispatch it in [index.ts](index.ts), d
 
 ## Older builds
 
-Managed task pages require the old codec via `tasks`. Without it, a contested page stays whole. [Task moves](old/tasks.ts) take both pages as input. The owner checks rights and relations; ordinary text choices cannot change managed records. The [review banner](old/review.ts) needs a matching request, reviewers, wording and fold.
+Sync merges older task notes as text. On `Orbit/Tasks.md` it [checks the generated section](../../modules/sync/conflict/tasks.ts) in all three versions before reusing it. It merges the surrounding words normally. Choosing text never changes task records. The [review banner](old/review.ts) needs a matching request, reviewers, wording and fold.
 
 The [compatibility tests](../../../test/shared/merge/legacy-cases.ts) use the dev.23 inputs with the publishing function and real choices. The following expectations differ or are no longer required. Stronger checks that still pass remain in place.
 
