@@ -123,8 +123,14 @@ export default implement(docmodelModule, context => {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
           const note = await managed(file, caller)
-          const begun = await notes.begin({ path: note.path, check: note.check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller.by, key) })
-          try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
+          let draft: Draft | undefined
+          const check = (path?: string) => {
+            try { return note.check(path) }
+            catch (error) { draft?.drop(); throw error }
+          }
+          const begun = await notes.begin({ path: note.path, check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller.by, key) })
+          if (begun instanceof Draft) draft = begun
+          check()
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
         },
       },

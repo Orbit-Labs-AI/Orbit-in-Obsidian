@@ -14,7 +14,11 @@ export type ResolvedNote = ReturnType<typeof resolveNote>
 
 export function resolveNote(asked: string, vault: Files | undefined, register: FileRegister | undefined, eye: Look, me: string, create = false) {
   const owner = !eye.by.agent && eye.by.person === me
-  const visible = (path: string) => owner || !!register && register.privacy(path, eye) !== "unknown"
+  const visible = (path: string) => {
+    if (owner) return true
+    const scope = register?.privacy(path, eye)
+    return scope === "shared" || scope === "private" && eye.by.person === me
+  }
   const missing = (file: string) => {
     const near: string[] = []
     if (!file.startsWith("file:")) {
@@ -42,7 +46,10 @@ export function resolveNote(asked: string, vault: Files | undefined, register: F
   function check(current = path) {
     if (!visible(current) || !owner && !create && !vault?.get(current)) throw missing(asked)
     const now = register?.keyOf(current, eye)
-    if (key && key !== now && register?.about(key, eye).is !== "here") throw missing(asked)
+    if (key && key !== now) {
+      const state = register?.about(key, eye)
+      if (state?.is !== "here" || state.path !== current) throw missing(asked)
+    }
     return now ?? null
   }
   return { path, pathOf, check }

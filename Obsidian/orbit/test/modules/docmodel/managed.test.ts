@@ -52,6 +52,19 @@ async function refused(one: Desk, call: Promise<unknown>): Promise<string> {
   return why.code
 }
 
+test("the owner can still read a note outside the register while a shared reader cannot use creation to discover it", { tags: ["docmodel.managed-regions"] }, async t => {
+  const file = "Orbit/Tasks.md", { one, notes, bounded } = await start({ [file]: KEPT })
+  t.after(() => one.close())
+  const turn = bounded("ao", () => true).speaker
+  for (const path of [file, "Orbit/Absent.md"]) {
+    assert.equal(await refused(one, notes.read({ file: path }, turn)), "no-note")
+    assert.equal(await refused(one, notes.create({ path, text: "new" }, forWork(turn))), "no-note")
+  }
+  assert.equal(one.pages.origins.length, 0)
+  assert.equal((await one.world.finish(notes.read({ file }, one.orbit.me))).text, KEPT)
+  assert.equal(one.pages.files.has("Orbit/Absent.md"), false)
+})
+
 for (const way of ["before", "read", "make", "wrote"] as const) test(`a module sees no private text or undo through a shared run: hidden at ${way}`, { tags: ["docmodel.managed-regions"] }, async t => {
   const { one, notes, bounded } = await start()
   t.after(() => one.close())

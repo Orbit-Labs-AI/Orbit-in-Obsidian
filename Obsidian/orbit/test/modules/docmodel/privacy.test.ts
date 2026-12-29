@@ -65,22 +65,32 @@ test("a private patch, preview or growing answer gives neither candidates nor a 
   assert.equal(one.pages.files.get(diary), secret)
 })
 
-for (const way of ["outline", "blocks", "page", "preview", "changed", "patched", "begin", "finish"] as const) test(`a note becomes private during ${way}: the answer is the same as for an absent note`, { tags: ["docmodel.read-by-places", "docmodel.patch", "docmodel.drafts"] }, async t => {
+for (const way of ["outline", "blocks", "page", "preview", "changed", "patched", "begin", "finish", "finished"] as const) test(`a note becomes private during ${way}: the answer is the same as for an absent note`, { tags: ["docmodel.read-by-places", "docmodel.patch", "docmodel.drafts"] }, async t => {
   const { one, bounded, answers } = await deskWithRuns({ [DELTA]: TEXT.repeat(4) })
   t.after(() => one.close())
   const { file, hide } = await registered(one, DELTA), reader = bounded("ao", () => true, shared).speaker
   const since = await one.finish(reader.call(getBlocks, { file, budget: 400 }))
   const begin = () => one.world.finish(answers.begin({ file, at: "", where: "end", key: "answer" }, reader))
-  const draft = way === "finish" ? await begin() : undefined
+  const draft = way === "finish" || way === "finished" ? await begin() : undefined
   if (way === "changed") one.pages.outside(DELTA, "The private replacement.\n")
-  one.pages.meanwhile = moment => { if (moment === (way === "patched" ? "replaced" : "read")) hide() }
+  if (way === "finish" || way === "finished" || way === "patched") {
+    one.pages.meanwhile = moment => { if (moment === (way === "finish" ? "read" : "replaced")) hide() }
+  } else {
+    const original = one.pages.turn.bind(one.pages)
+    one.pages.turn = async (...args) => {
+      const result = await original(...args)
+      hide()
+      return result
+    }
+  }
   if (way === "outline") await assert.rejects(one.finish(reader.call(getOutline, { file })), missing())
   else if (way === "blocks" || way === "page") await assert.rejects(one.finish(reader.call(getBlocks, { file, ...(way === "page" && { after: since.next! }) })), missing())
   else if (way === "begin") await assert.rejects(begin(), missing())
-  else if (draft && "push" in draft) {
+  else if (way === "finish" || way === "finished") {
+    assert.ok(draft && "push" in draft)
     draft.push("new words")
     await assert.rejects(one.world.finish(draft.finish()), missing())
-    assert.equal(one.pages.files.get(DELTA), TEXT.repeat(4))
-    draft.drop()
+    if (way === "finish") assert.equal(one.pages.files.get(DELTA), TEXT.repeat(4))
+    assert.equal(draft.state, "dropped")
   } else await assert.rejects(one.finish(reader.call(patchNote, { file, since: since.version, dryRun: way === "preview", edits: [{ do: "replace", at: since.blocks[1]!.at, text: "new" }] })), missing())
 })
