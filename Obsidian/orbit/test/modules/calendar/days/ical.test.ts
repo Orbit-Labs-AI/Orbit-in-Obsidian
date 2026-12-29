@@ -211,3 +211,134 @@ test("the dates themselves carry short months, working days and completion-based
   assert.deepEqual(times("2026-12-25", { frequency: "daily", onNonWorking: "skip", end: { count: 3 } }), ["20261225", "20261228", "20261229"]);
   assert.deepEqual(times("2027-01-09", { frequency: "daily", interval: 3, from: "completion", end: { count: 3 } }), ["20270109", "20270112", "20270115"]);
 });
+
+interface ParsedProp {
+  readonly name: string;
+  readonly params: Readonly<Record<string, string>>;
+  readonly value: string;
+}
+
+interface ParsedEvent {
+  readonly props: readonly ParsedProp[];
+  first(name: string): ParsedProp | undefined;
+  all(name: string): readonly ParsedProp[];
+}
+
+function readICalendarIndependently(raw: string | Uint8Array): {
+  readonly calendarProps: readonly ParsedProp[];
+  readonly events: readonly ParsedEvent[];
+} {
+  const bytes = typeof raw === "string" ? utf8.encode(raw) : raw;
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  assert.ok(text.endsWith("\r\n"), "RFC 5545 files end with CRLF");
+  const physical = text.slice(0, -2).split("\r\n");
+  for (const line of physical) {
+    assert.ok(utf8.encode(line).length <= 75, "Physical line exceeds 75 octets: " + line);
+  }
+  const logical: string[] = [];
+  for (const line of physical) {
+    if ((line.startsWith(" ") || line.startsWith("\t")) && logical.length > 0) {
+      logical[logical.length - 1] += line.slice(1);
+    } else {
+      logical.push(line);
+    }
+  }
+  const unescapeText = (input: string) =>
+    input.replace(/\\([nN\\;,])/g, (_, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
+  const parseProp = (line: string): ParsedProp => {
+    const colon = line.indexOf(":");
+    assert.ok(colon > 0, "Missing colon in content line: " + line);
+    const head = line.slice(0, colon);
+    const value = line.slice(colon + 1);
+    const [name, ...paramParts] = head.split(";");
+    const params: Record<string, string> = {};
+    for (const part of paramParts) {
+      const eq = part.indexOf("=");
+      assert.ok(eq > 0, "Bad parameter: " + part);
+      params[part.slice(0, eq)] = part.slice(eq + 1);
+    }
+    const textProp = name === "SUMMARY" || name === "DESCRIPTION" || name === "LOCATION" || name === "X-WR-CALNAME";
+    return { name: name!, params, value: textProp ? unescapeText(value) : value };
+  };
+
+  assert.equal(logical[0], "BEGIN:VCALENDAR");
+  assert.equal(logical[logical.length - 1], "END:VCALENDAR");
+  const calendarProps: ParsedProp[] = [];
+  const events: ParsedEvent[] = [];
+  let current: ParsedProp[] | null = null;
+  let inAlarm = false;
+  for (let i = 1; i < logical.length - 1; i++) {
+    const line = logical[i]!;
+    if (line === "BEGIN:VEVENT") {
+      current = [];
+    } else if (line === "END:VEVENT") {
+      assert.ok(current);
+      const list = current;
+      events.push({
+        props: list,
+        first: name => list.find(prop => prop.name === name),
+        all: name => list.filter(prop => prop.name === name),
+      });
+      current = null;
+    } else if (line === "BEGIN:VALARM") {
+      inAlarm = true;
+    } else if (line === "END:VALARM") {
+      inAlarm = false;
+    } else if (!inAlarm) {
+      const parsed = parseProp(line);
+      if (current) current.push(parsed);
+      else calendarProps.push(parsed);
+    }
+  }
+  assert.equal(current, null);
+  return { calendarProps, events };
+}
+
+test("an independent reader reads back Chinese folded lines, month-end, leap-day, Chinese workdays and expired rules", { tags: ["calendar.file"] }, () => {
+  const generatedAt = parseMoment("2026-12-29T00:00:00Z");
+  const longChinese = "季度架构评审与关键路径排期方案，包含长中文标题、逗号，分号；与反斜杠\\测试折行边界保持完整字符";
+  const ics = toICalendar([
+    { id: "cn-fold", kind: "task", title: longChinese, allDay: true, day: "2027-01-15" },
+    { id: "month-last", kind: "task", title: "月底结账", allDay: true, day: "2027-01-31", recurrence: { frequency: "monthly", monthDay: -1, end: { count: 4 } } },
+    { id: "leap-yearly", kind: "task", title: "闰日复盘", allDay: true, day: "2028-02-29", recurrence: { frequency: "yearly", month: 2, monthDay: 29, end: { count: 5 } } },
+    { id: "cn-spring", kind: "task", title: "节后第一个工作日", allDay: true, day: "2027-02-06", recurrence: { frequency: "monthly", monthDay: 6, onNonWorking: "next-working-day", end: { count: 2 } } },
+    { id: "expired", kind: "task", title: "已过截止的重复", allDay: true, day: "2027-03-10", recurrence: { frequency: "daily", onNonWorking: "skip", end: { until: "2027-03-01" } } },
+  ], { generatedAt, calendarName: "Orbit 测试日程" });
+
+  const parsed = readICalendarIndependently(ics);
+  assert.equal(parsed.calendarProps.find(prop => prop.name === "X-WR-CALNAME")?.value, "Orbit 测试日程");
+  const byTitle = new Map(parsed.events.map(event => [event.first("SUMMARY")?.value, event]));
+
+  const folded = byTitle.get(longChinese)!;
+  assert.ok(folded);
+  assert.equal(folded.first("DTEND"), undefined);
+
+  const datesOf = (event: ParsedEvent) => {
+    const start = event.first("DTSTART");
+    assert.ok(start);
+    assert.equal(start.params["VALUE"], "DATE");
+    assert.equal(event.first("RRULE"), undefined);
+    const rdate = event.first("RDATE");
+    return [start.value, ...(rdate ? rdate.value.split(",") : [])];
+  };
+
+  assert.deepEqual(datesOf(byTitle.get("月底结账")!), ["20270131", "20270228", "20270331", "20270430"]);
+  assert.deepEqual(datesOf(byTitle.get("闰日复盘")!), ["20280229", "20290228", "20300228", "20310228", "20320229"]);
+  const springDates = datesOf(byTitle.get("节后第一个工作日")!);
+  assert.equal(springDates.length, 2);
+  assert.equal(springDates[0], "20270214");
+
+  const expired = byTitle.get("已过截止的重复")!;
+  assert.equal(expired.first("DTSTART")?.value, "20270310");
+  assert.equal(expired.first("RRULE"), undefined);
+  assert.equal(expired.first("RDATE"), undefined);
+
+  assert.throws(
+    () => toICalendar([{ id: "bad-day", kind: "task", title: "Bad", allDay: true, day: "not-a-day" as any, recurrence: { frequency: "daily" } }], { generatedAt }),
+    /Invalid all-day date/,
+  );
+  assert.throws(
+    () => toICalendar([{ id: "bad-at", kind: "vote", title: "Bad", allDay: false, at: Number.NaN, recurrence: { frequency: "daily" } }], { generatedAt }),
+    /Invalid event moment/,
+  );
+});

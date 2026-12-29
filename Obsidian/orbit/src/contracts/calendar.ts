@@ -1,8 +1,10 @@
 import {
-  collection, command, contract, day, flag, give, key, list, maybe, named, one, operation, orNull, point, setting, shape, signal, statusItems, text, view, way, whole, writes,
+  collection, command, contract, day, dialog, files, flag, give, key, list, maybe, named, one, operation, orNull, point, setting, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Day, Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Mark } from "./detail.ts";
+import { storedRepeat } from "./repeat.ts";
+import { saveAs, surroundings } from "./services.ts";
 
 export const limits = { entries: 10_000, undated: 200, days: 400, title: 300, read: 10_000 } as const;
 
@@ -24,6 +26,7 @@ const has = {
   project: orNull(key("project")), mark: orNull(text<Mark>(20, { zh: "状态", en: "Its state" })),
   over: flag({ zh: "已经结束", en: "It is over" }), mine: flag({ zh: "由使用者处理", en: "It is up to the person" }),
   private: maybe(flag({ zh: "仅自己可见，不发送通知", en: "Private; never included in a notification" })),
+  repeat: maybe(storedRepeat),
   revision: orNull(text<Revision>(1_600)),
 };
 const datedEntry = shape(has);
@@ -186,10 +189,65 @@ export const toBuild = {
   },
 } as const;
 
+export const exportScopes = {
+  all: { zh: "全部日程", en: "All dates" },
+  mine: { zh: "只导出我的", en: "Only mine" },
+  project: { zh: "单个项目", en: "One project" },
+} as const satisfies Record<string, Name>;
+export type ExportScope = keyof typeof exportScopes;
+
+export const exportPlaces = {
+  disk: { zh: "另存为文件", en: "Saved via Save as" },
+  vault: { zh: "保存到仓库", en: "Saved in the vault" },
+} as const satisfies Record<string, Name>;
+export type ExportPlace = keyof typeof exportPlaces;
+
+export const exportCalendar = operation({
+  id: "calendar.export", feature: "calendar.file", does: "reach", agent: "may",
+  name: { zh: "把日程存为 .ics 文件", en: "Save the calendar as an .ics file" },
+  what: {
+    zh: "把最近 30 天起有日期的任务和决策存为 .ics 文件，可选全部、仅自己处理或单个项目；私密条目从不写入，结果会说明排除了多少项。",
+    en: "Saves tasks and decisions with a date from 30 days ago on as an .ics file: all, only mine or one project. Private items are never included, and the answer says how many stayed out.",
+  },
+  input: shape({
+    scope: one(exportScopes, { zh: "导出范围", en: "What to include" }),
+    project: maybe(key("project", { zh: "只导出这个项目（scope 为 project 时必填）", en: "Only this project (required when scope is project)" })),
+  }),
+  output: shape({
+    saved: flag({ zh: "是否已写出文件；取消另存为时为否", en: "Whether a file was written; false when Save as was cancelled" }),
+    place: one(exportPlaces, { zh: "文件保存的位置类型", en: "Where the file was saved" }),
+    path: orNull(text(4_000, { zh: "保存后的文件路径；取消时为空", en: "Saved file path, or null if cancelled" })),
+    count: whole(0, limits.entries, { zh: "写入文件的日程条数", en: "Number of dated items written" }),
+    excluded: whole(0, limits.entries, { zh: "因仅自己可见而未写入的条数", en: "Number of private items left out" }),
+    missing,
+  }),
+  refuses: {
+    "no-project": { zh: "请选择一个项目。", en: "Choose a project." },
+    "no-destination": { zh: "这台设备无法保存日程文件。", en: "This device cannot save a calendar file." },
+    "not-written": { zh: "无法写入日程文件，请再试一次。", en: "Could not save the calendar file. Try again." },
+  },
+  says: ({ scope }, language) => {
+    if (language === "zh") return scope === "mine" ? "把我的日程存为 .ics 文件" : scope === "project" ? "把项目日程存为 .ics 文件" : "把日程存为 .ics 文件";
+    return scope === "mine" ? "Save my calendar as an .ics file" : scope === "project" ? "Save the project calendar as an .ics file" : "Save the calendar as an .ics file";
+  },
+  example: { input: { scope: "all" } },
+});
+
+export const exportDialog = dialog({
+  id: "calendar.export-dialog", feature: "calendar.file", name: exportCalendar.name, icon: "download", size: "small",
+  main: exportCalendar,
+  input: shape({
+    scope: maybe(one(exportScopes)),
+    project: maybe(key("project")),
+  }),
+});
+const exportCommand = command(exportCalendar, { icon: "download" });
+
 export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
-  operations: { announce, listDated, listReminders, markRead, openReminders }, collections: [announced, readReminders], points: [dated],
-  alarms: true, signals: [reminded], settings: [reminderCount, remind], gives: [myReminders, reminderStatus],
+  uses: [files, saveAs, surroundings],
+  operations: { announce, exportCalendar, listDated, listReminders, markRead, openReminders }, collections: [announced, readReminders], points: [dated],
+  alarms: true, signals: [reminded], settings: [reminderCount, remind], gives: [exportCommand, exportDialog, myReminders, reminderStatus],
   skill: {
     zh: "使用者问某天、某周有什么安排时用 calendar.list；只问“我有什么要处理”时用 inbox.list。改日期用条目自己的操作，例如 task.update。",
     en: "Use calendar.list when the person asks what a day or a week holds, and inbox.list when he only asks what there is to do. Change a date with the operation of the item, such as task.update.",

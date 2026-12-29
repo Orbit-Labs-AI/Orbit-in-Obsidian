@@ -230,9 +230,10 @@ function datesOf(entry: CalendarEntry): { start: Day; more?: string } {
   const byDate = !rule.monthWeekday && (rule.frequency === "monthly" || rule.frequency === "yearly");
   if (rule.from === "completion" || rule.onNonWorking !== "none" || rule.onMissed !== "skip-to-next"
       || byDate && (monthDay < 0 || monthDay > 28)) {
-    const { occurrences } = expandRecurrence(start, entry.recurrence, { to: addDays(start, 365) });
+    const until = rule.frequency === "yearly" ? addDays(start, 365 * 4 + 2) : addDays(start, 370);
+    const { occurrences } = expandRecurrence(start, entry.recurrence, { to: until, maxCount: 400 });
     const [first, ...rest] = occurrences;
-    if (!first) throw new RangeError("No calendar date in the export period for " + entry.id);
+    if (!first) return { start };
     const time = entry.allDay ? "" : formatUtcDateTime(entry.at).slice(8);
     const more = rest.map(one => formatBasicDay(one.effective) + time).join(",");
     return { start: first.effective, ...(more && { more: (entry.allDay ? "RDATE;VALUE=DATE:" : "RDATE:") + more }) };
@@ -300,7 +301,7 @@ export function toICalendar(entries: readonly CalendarEntry[], options: ICalenda
     lines.push("SEQUENCE:" + seq);
     lines.push("STATUS:" + status);
 
-    const { start, more } = datesOf(entry);
+    let more: string | undefined;
     if (entry.allDay) {
       const endDay = entry.endDay ?? entry.day;
       if (!isDay(entry.day) || !isDay(endDay)) {
@@ -309,8 +310,10 @@ export function toICalendar(entries: readonly CalendarEntry[], options: ICalenda
       if (endDay < entry.day) {
         throw new RangeError("endDay cannot precede day for " + entry.id);
       }
-      lines.push("DTSTART;VALUE=DATE:" + formatBasicDay(start));
-      if (entry.endDay) lines.push("DTEND;VALUE=DATE:" + formatBasicDay(addDays(start, daysBetween(entry.day, endDay) + 1)));
+      const dates = datesOf(entry);
+      more = dates.more;
+      lines.push("DTSTART;VALUE=DATE:" + formatBasicDay(dates.start));
+      if (entry.endDay) lines.push("DTEND;VALUE=DATE:" + formatBasicDay(addDays(dates.start, daysBetween(entry.day, endDay) + 1)));
     } else {
       const endAt = entry.endAt ?? entry.at;
       if (!isMoment(entry.at) || !isMoment(endAt)) {
@@ -319,7 +322,9 @@ export function toICalendar(entries: readonly CalendarEntry[], options: ICalenda
       if (endAt < entry.at) {
         throw new RangeError("endAt cannot precede at for " + entry.id);
       }
-      const offset = daysBetween(indexToDay(Math.floor(entry.at / 86_400_000)), start) * 86_400_000;
+      const dates = datesOf(entry);
+      more = dates.more;
+      const offset = daysBetween(indexToDay(Math.floor(entry.at / 86_400_000)), dates.start) * 86_400_000;
       const begin = formatUtcDateTime(entry.at + offset), end = formatUtcDateTime(endAt + offset);
       lines.push("DTSTART:" + begin);
       if (end !== begin) lines.push("DTEND:" + end);
