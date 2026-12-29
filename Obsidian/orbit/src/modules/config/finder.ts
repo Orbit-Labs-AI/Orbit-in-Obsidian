@@ -3,7 +3,7 @@ import type { Finding, ModuleState, Name, Page, Setting, SettingsStay } from "..
 import type { Line } from "../../ui/index.ts";
 import { FINDS, type Former, type Reason, type Trouble } from "./finds.ts";
 import { PAGES, pageById } from "./pages.ts";
-import { switchOn } from "./switches.ts";
+import { switchOn, switchable } from "./switches.ts";
 import { matchesWhen, splitSentence, type SettingEnv } from "./sentence.ts";
 
 export type Hit =
@@ -39,7 +39,7 @@ export function entriesOf({ env, modules, commands, pages }: Scope): MatchEntry<
   return [
     ...PAGES.filter(({ id, when }) => pages.has(id) && matchesWhen(when, env)).map(of => entry(of.id, of.name, { kind: "page", of })),
     ...settings.map(of => entry(of.id, of.name, { kind: "setting", of }, { words: of.words ?? [] })),
-    ...modules.filter(({ fixed }) => !fixed).map(of => entry(of.id, of.name, { kind: "feature", of })),
+    ...switchable(modules).map(of => entry(of.id, of.name, { kind: "feature", of })),
     ...commands.map(of => entry(of.id, { zh: of.label[0], en: of.label[1] }, { kind: "command", of })),
     ...FINDS.flatMap(of => of.kind === "moved" ? here.has(homeOf(of)) ? [entry(of.id, of.name, { kind: "moved", of }, { words: [of.words] })] : []
       : here.has(of.module) && matchesWhen(of.when, env) ? [entry(of.id, of.says, { kind: "complaint", of }, { symptoms: [...spoken([of.words]), of.says.zh, of.says.en] })] : []),

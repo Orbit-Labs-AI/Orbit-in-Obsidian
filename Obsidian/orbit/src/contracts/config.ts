@@ -305,6 +305,7 @@ export interface ModuleState {
   readonly name: Name;
   readonly what: Name;
   readonly fixed?: true;
+  readonly reachable?: boolean;
   readonly state: "off" | "idle" | "starting" | "running" | "failed";
   readonly says?: Name;
   readonly takes: readonly string[];

@@ -30,7 +30,7 @@ async function open(person?: string, kind: "team" | "solo" = "solo") {
 test("Features leaves out team-only modules and what depends on them, but not in a team", async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
-    assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
+    assert.deepEqual(rows("features").filter(id => /team-access|roster/.test(id)), kind === "team" ? ["feature:team-access", "feature:roster"] : []);
   }
 });
 
@@ -114,4 +114,31 @@ test("the first page holds the settings that are marked for it, in their order, 
   assert.deepEqual(firstLines(stay, all.map(one => one.id === "ui" ? { ...one, state: "off" as const } : one), []).map(({ id }) => id), ["telemetry.send"]);
   assert.deepEqual(paletteWords(1), ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."]);
   assert.deepEqual(paletteWords(2), ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."]);
+});
+
+test("Features lists only modules with a reachable view, command, setting, or sign, never dialog-only or empty modules like Accounts", async () => {
+  const { rows } = await open("me", "solo");
+  const listed = rows("features");
+  assert.equal(listed.includes("feature:auth"), false, "dialog-only Accounts must not be listed");
+  assert.equal(listed.includes("feature:calendar"), false, "empty Calendar module must not be listed");
+  assert.equal(listed.includes("feature:graph"), false, "empty Graph module must not be listed");
+  assert.equal(listed.includes("feature:metrics"), false, "empty Metrics module must not be listed");
+  assert.equal(listed.includes("feature:anchor"), false, "internal-only Anchor module must not be listed");
+  assert.equal(listed.includes("feature:context"), false, "internal-only Context module must not be listed");
+  for (const id of ["board", "inbox", "comment", "diagram", "task", "layout", "model", "alphaino", "obsidian-sync", "agent"]) {
+    assert.ok(listed.includes(`feature:${id}`), `reachable module ${id} should be listed in features`);
+  }
+  const { orbit } = await open("me", "solo");
+  const phoneStay = settingsStay(orbit.me, { device: { form: "phone", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+  const deskStay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
+  const readModules = (s: ReturnType<typeof settingsStay>) => {
+    let found: readonly { readonly id: string; readonly reachable?: boolean }[] = [];
+    const stop = s.modules(list => { found = list; });
+    stop();
+    return found;
+  };
+  const [phoneMods, deskMods] = [readModules(phoneStay), readModules(deskStay)];
+  assert.equal(phoneMods.find(m => m.id === "auth")?.reachable, false);
+  assert.equal(deskMods.find(m => m.id === "auth")?.reachable, false);
+  assert.equal(deskMods.find(m => m.id === "board")?.reachable, undefined);
 });

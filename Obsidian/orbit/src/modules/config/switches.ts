@@ -6,7 +6,7 @@ import { aliasesOf, sayName, toWords } from "./sentence.ts";
 const off: Name = { zh: "笔记和记录都还在。", en: "Its notes and records are still there." }, failed: Name = { zh: "没有启动。", en: "It did not start." };
 const nameOf = (all: readonly ModuleState[], id: string) => all.find(one => one.id === id)?.name ?? { zh: id, en: id };
 /** What stops along with it. */
-const along = (all: readonly ModuleState[], { takes }: ModuleState) => all.filter(({ id, fixed, state }) => takes.includes(id) && !fixed && state !== "off");
+const along = (all: readonly ModuleState[], { takes }: ModuleState) => all.filter(({ id, fixed, reachable, state }) => takes.includes(id) && !fixed && reachable !== false && state !== "off");
 /** The feature that has to come first: this one, or the one it needs that is off. */
 function first(all: readonly ModuleState[], one: ModuleState): ModuleState {
   const need = all.find(({ id, state }) => state === "off" && one.needs?.includes(id));
@@ -19,7 +19,7 @@ export function switchOn(all: readonly ModuleState[], one: ModuleState) {
   return { module: start.id, name };
 }
 
-export const switchable = (all: readonly ModuleState[]) => all.filter(({ fixed }) => !fixed);
+export const switchable = (all: readonly ModuleState[]) => all.filter(({ fixed, reachable }) => !fixed && reachable !== false);
 
 const FeatureRow = component({
   id: "config-feature",
