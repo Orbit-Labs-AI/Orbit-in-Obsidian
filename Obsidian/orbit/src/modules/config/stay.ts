@@ -1,4 +1,5 @@
 import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
+import { belongs } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
 
 export interface Ways {
@@ -45,14 +46,16 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     modules(show) {
       let before = "";
       return stay.modules(all => {
-        const next = all.map(({ of, state, says, takes }): ModuleState => ({
+        const contracts = new Map(all.map(({ of }) => [of.id, of]));
+        const here = all.filter(({ of }) => belongs(workspace.kind, id => contracts.get(id), of.id) === true);
+        const next = here.map(({ of, state, says, takes }): ModuleState => ({
           id: of.id, name: of.name ?? of.words ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: (of.needs ?? []).map(({ id }) => id),
           ...of.fixed || !of.name ? { fixed: true as const } : {}, ...says ? { says } : {}, ...Array.isArray(of.settings) ? { settings: of.settings as readonly Setting[] } : {},
         }));
         const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says]));
         if (now === before) return;
         before = now;
-        operations = new Map(all.filter(one => one.state !== "off").flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one] as const)));
+        operations = new Map(here.filter(one => one.state !== "off").flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one] as const)));
         show(next);
       });
     },
