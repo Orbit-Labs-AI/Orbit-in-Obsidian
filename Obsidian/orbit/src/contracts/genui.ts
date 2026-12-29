@@ -64,5 +64,5 @@ export const genuiModule = contract({
     en: `Use component.list-kinds to see the available lines and their examples. Under a table, try this block and check it with component.check:\n\`\`\`orbit\n${chartKind.data.examples[0].en}\n\`\`\``,
     zh: `用 component.list-kinds 查看可用的行和例子。可以在表格下方试用这个块，再用 component.check 检查：\n\`\`\`orbit\n${chartKind.data.examples[0].zh}\n\`\`\``,
   },
-  gives: [chartKind, contentsKind, numbersKind, insertBlock, editBlock],
+  gives: [chartKind, contentsKind, editBlock, insertBlock, numbersKind],
 });
