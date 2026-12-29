@@ -5,9 +5,10 @@ import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { items, type ItemCode, type Row } from "../../../src/contracts/detail.ts";
-import { createProject } from "../../../src/contracts/project.ts";
+import { createProject, projects } from "../../../src/contracts/project.ts";
 import { createTask, getTask, tasks } from "../../../src/contracts/task.ts";
 import { forgeModule, gitHubEntry, linkItem, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
+import { observe } from "../../../src/modules/forge/view.ts";
 import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
 
 async function start() {
@@ -82,6 +83,21 @@ test("switching account aborts a held private answer, rejects an obsolete observ
   await world.finish(change(null));
   assert.equal(raw.size, 0);
   assert.equal((await read()).problem, "signed-out");
+  await device.close();
+});
+
+test("the opening read runs through the gate even when the project arrives while drawing the live view", async () => {
+  const { world, me, device, change, fake } = await start();
+  await world.finish(change("synthetic-first-entry"));
+  const end = new AbortController(), stay = device.orbit.stay(me(), end.signal), seen: string[] = [];
+  const reader = observe({ now: () => world.now, work: { minute: () => {} }, has: () => true }, stay, end.signal, reading => {
+    if (reading) seen.push(reading.problem ?? reading.source);
+  });
+  const stop = stay.live(projects, {}, rows => reader.start({ repository: rows[0]!.repositories[0]! }));
+  await world.run();
+  assert.deepEqual(seen, ["live"]);
+  assert.equal(fake.requests.filter(req => req.path.includes("/issues")).length, 1);
+  stop(); end.abort();
   await device.close();
 });
 

@@ -9,7 +9,7 @@ import { FakeGitHub, comment, issue, repo, response } from "./fake-github.ts";
 function start() {
   const world = new World(), stop = new AbortController(), fake = new FakeGitHub();
   const scheduler = new Work(new Device(world, []).clock, (_, error) => { throw error; });
-  const work = scheduler.jobs("forge:", stop.signal, () => signal => ({ signal } as Speaker), async () => assert.fail());
+  const work = scheduler.jobs("forge:", stop.signal, () => signal => ({ signal } as Speaker), () => async () => assert.fail());
   let refused = 0;
   const client = new GitHub({ signal: stop.signal, work, now: () => world.now }, fake.controller.service, "synthetic-first-entry", () => { refused++; });
   return { world, fake, client, stop, scheduler, refused: () => refused };

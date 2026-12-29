@@ -47,7 +47,7 @@ const mark = { open: "in-progress", closed: "done", merged: "done" } as const sa
 type Point = { repository: string; number?: number };
 type SurfaceHere = Surface<Screen, Stay>;
 
-function observe(ctx: Context, stay: Stay, signal: AbortSignal, tell: (reading: Reading | undefined) => void) {
+export function observe(ctx: Pick<Context, "now" | "has"> & { work: Pick<Context["work"], "minute"> }, stay: Stay, signal: AbortSignal, tell: (reading: Reading | undefined) => void) {
   let point: Point | undefined, serial = 0, visible = false, at = 0;
   const show = async (mode: Mode) => {
     const ticket = ++serial, input = point;
@@ -57,7 +57,9 @@ function observe(ctx: Context, stay: Stay, signal: AbortSignal, tell: (reading: 
     try {
       const ask = async (mode: Mode) => (await stay.call(readGitHub, { ...input, mode }, { signal })).out;
       if (mode === "open") {
-        const copy = await ask("copy");
+        const first = Promise.withResolvers<Reading>();
+        const stop = stay.answer(readGitHub, { ...input, mode: "copy" }, first.resolve, first.reject);
+        const copy = await first.promise.finally(stop);
         if (!active()) return;
         if (copy.source === "copy") {
           tell(copy);
