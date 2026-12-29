@@ -3,7 +3,7 @@ import { startsWithOrbit } from "./config.ts";
 import { clipboard } from "./services.ts";
 import { buildContract } from "./system-build.ts";
 import { careContract } from "./system-care.ts";
-import { firstSteps, guideContract, startWay } from "./system-guide.ts";
+import { firstSteps, guideContract, guideNote, startWay } from "./system-guide.ts";
 import { readerContract } from "./system-reader.ts";
 
 const health = "system.health-indicator", log = "system.diagnostics-log", query = "system.diagnostics-query";
@@ -84,6 +84,7 @@ const [guideView, guideCommand, readerPart] = readerContract.gives, { noteSeen, 
 
 export const systemModule = contract({
   id: "system", name, what: { zh: "有事需要你处理时，告诉你原因和下一步。", en: "Explains what needs attention and what you can do." },
+  settings: [guideNote],
   collections: [deviceLog, ...guideContract.collections], signals: [diagnostic],
   operations: { checkBuild, cleanDevice, cleanShared, copyReport, copyUpdate, flush, inspectShared, noteSeen, ...readerContract.operations, recent, releaseNotes, restartBuild, startTour, stats, updateGuide },
   gives: [

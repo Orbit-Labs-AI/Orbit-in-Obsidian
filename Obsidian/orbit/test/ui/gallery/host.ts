@@ -27,10 +27,11 @@ export type Watched = {
 };
 
 /** The program around the gallery when Obsidian is not there. */
-export function pageHost(language: Language = "zh"): Watched {
+export function pageHost(language: Language = "zh", window: Win = globalThis.window): Watched {
+  const { document, DOMParser } = window;
   const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language), css = signal(0);
   const clock: Clock = { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } };
-  const first = { win: signal(window as Win), clock, report: (error: unknown) => host.report(error) };
+  const first = { win: signal(window), clock, report: (error: unknown) => host.report(error) };
   const frame = fakeFrame(), touch = window.matchMedia("(hover: none)"), narrow = window.matchMedia("(max-width: 640px)");
   const refresh = () => { frame.hands.value = touch.matches ? { form: narrow.matches ? "phone" : "tablet", keyboard: "screen" } : { form: "computer", keyboard: "keys" }; };
   refresh();

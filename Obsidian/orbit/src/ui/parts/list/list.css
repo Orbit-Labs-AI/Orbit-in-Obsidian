@@ -35,6 +35,10 @@
     margin-inline-start: 16px;
   }
 
+  .orbit-list.orbit-stems:has(.orbit-checkbox) {
+    --orbit-pick: 24px;
+  }
+
   .orbit-list-line {
     --orbit-bed: var(--orbit-ground);
     align-items: center;
