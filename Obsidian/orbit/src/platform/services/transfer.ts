@@ -3,7 +3,7 @@ import { oldDevice, oldVersion, type DeviceFiles, type Kept, type OldVersion, ty
 import type { OldDevice } from "../../contracts/old-records.ts";
 import { GITHUB_LOGIN } from "../../contracts/identity.ts";
 import { offer, Refusal } from "../../kernel/index.ts";
-import { oldTeamConfig, plain, UUID } from "../../shared/old.ts";
+import { hiddenEvent, oldTeamConfig, plain, UUID } from "../../shared/old.ts";
 import { borrow } from "../obsidian-sync/borrowed.ts";
 import { logFolder, taskPage } from "../../shared/orbit-root.ts";
 import { assertVaultPath, isProtectedVaultPath, physicalVaultCheck } from "../host/names.ts";
@@ -18,17 +18,18 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
   const ordinaryNote = (path: string) => /\.md$/i.test(path) && path !== taskPage &&
     !path.split("/").some(part => part.startsWith(".")) && !isProtectedVaultPath(path, vault.configDir);
   const read = async (path: string) => {
-    if (!oldTeamConfig.test(path) && !ordinaryNote(path) && !/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$))/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
+    const hidden = hiddenEvent.test(path) && who()?.team === true;
+    if (!hidden && !oldTeamConfig.test(path) && !ordinaryNote(path) && !/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$))/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
     const personal = /^Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$)/.test(path);
-    assertVaultPath(path, { configDir: vault.configDir, allowProtected: personal });
+    assertVaultPath(path, { configDir: vault.configDir, allowProtected: personal || hidden });
     const stat = await adapter.stat(path);
     if (!stat) return null;
     if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldVersion.missing);
-    if (personal) {
+    if (personal || hidden) {
       const base = (adapter as Partial<FileSystemAdapter>).getBasePath?.();
       if (base) {
         const { verifyPhysicalPath } = await import("../desktop/paths.ts");
-        await verifyPhysicalPath(base, path, { configDir: vault.configDir, allowProtected: true });
+        await verifyPhysicalPath(base, path, { configDir: vault.configDir, allowProtected: true, singleLink: true });
       }
     } else await check(path);
     return adapter.read(path);
@@ -71,6 +72,31 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       ];
       return [...new Set(keys.map(key => app.loadLocalStorage(key)).filter((id): id is string => typeof id === "string" && UUID.test(id)))];
     },
+    async inventory() {
+      const found: { where: "storage" | "plugins"; name: string }[] = [];
+      if (instance.appId) for (const key of Object.keys(globalThis.localStorage ?? {})) {
+        const start = instance.appId + "-";
+        if (!key.startsWith(start)) continue;
+        const name = key.slice(start.length);
+        const scoped = /^(orbit-comments-unsent|orbit-projects-outbox)(?::([^:]+))?$/.exec(name);
+        if (scoped) {
+          if (scoped[2] === this.login || !this.login && (!scoped[2] || scoped[2] === "me")) found.push({ where: "storage", name: scoped[1]! + ":" });
+        } else if (name.startsWith("orbit-projects:" + (this.login ?? "") + ":")) {
+          found.push({ where: "storage", name: "orbit-projects:" });
+        } else if (/^(?:orbit-(?:tweet-card|cards)-offline|orbit-projects:apiBase|orbit-identity-team|obsidian-git:gitPath)$/.test(name)) {
+          found.push({ where: "storage", name });
+        }
+      }
+      const root = vault.configDir + "/plugins";
+      if (await adapter.exists(root)) for (const folder of (await adapter.list(root)).folders) {
+        const id = folder.slice(root.length + 1);
+        if (!folder.startsWith(root + "/") || !/^(?:orbit-[a-z-]+|obsidian-git)$/.test(id)) continue;
+        for (const base of id === "orbit-sync" ? ["data", "device", "local", "config-state"] : ["data"]) {
+          if (await adapter.exists(folder + "/" + base + ".json")) found.push({ where: "plugins", name: id + "/" + base + ".json" });
+        }
+      }
+      return found;
+    },
     entries,
     async file(plugin, path) {
       const delivery = /^delivery\/([0-9a-f-]{36})(?:\/state)?\.json$/.exec(path);
@@ -107,7 +133,7 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
     const personal = plain(personalMarker) && personalMarker.schema === 1 && personalMarker.layout === 1 && personalMarker.store === "orbit-personal";
     const teamMarker = account.team ? await marker("Collaboration/store.json") : null;
     const team = account.team && (plain(teamMarker) && teamMarker.schema === 1 && teamMarker.layout === 2 ||
-      await adapter.exists("Agent/collaboration/events") || await adapter.exists("Collaboration/log/events"));
+      await adapter.exists("Agent/collaboration/events") || await adapter.exists("Collaboration/log/events") || await adapter.exists(".orbit-collab/events"));
     return team || personal ? { team, personal } : null;
   };
   const old: OldVersion = {
@@ -129,7 +155,7 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       const people = plain(roster) && Array.isArray(roster.members) ? roster.members.flatMap((member: unknown) =>
         plain(member) && typeof member.id === "string" && GITHUB_LOGIN.test(member.id) ?
           [{ login: member.id, ...(typeof member.label === "string" && { label: member.label }) }] : []) : [];
-      const paths = function* () {
+      const paths = async function* () {
         for (const file of vault.getFiles()) {
           signal.throwIfAborted();
           const p = file.path;
@@ -138,6 +164,16 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
           } else if (p.startsWith("Orbit/")) {
             if (personal && /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/.test(p)) yield p;
           } else if (ordinaryNote(p)) yield p;
+        }
+        const root = ".orbit-collab/events";
+        if (team && await adapter.exists(root)) {
+          const top = await adapter.list(root);
+          for (const path of top.files) if (hiddenEvent.test(path)) yield path;
+          for (const folder of top.folders) {
+            signal.throwIfAborted();
+            if (!/^\.orbit-collab\/events\/[a-z0-9_-]+$/i.test(folder)) continue;
+            for (const path of (await adapter.list(folder)).files) if (hiddenEvent.test(path)) yield path;
+          }
         }
       };
       const store = team ? personal ? "mixed" : "team" : "personal";

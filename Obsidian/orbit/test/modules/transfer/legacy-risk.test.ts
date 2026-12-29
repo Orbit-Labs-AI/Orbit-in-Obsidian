@@ -7,10 +7,13 @@ import { decisions } from "../../../src/contracts/decision.ts";
 import { registeredFiles } from "../../../src/contracts/document.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import { protectedRules } from "../../../src/contracts/guard-team.ts";
+import { oldKinds } from "../../../src/contracts/old-records.ts";
+import { oldPlaces } from "../../../src/modules/transfer/places.ts";
+import { loadTransferSupport } from "../../../src/modules/transfer/ready.ts";
 import { surroundings } from "../../../src/contracts/services.ts";
 import { transport, type CarrierState, type HeldWhy, type Transport } from "../../../src/contracts/sync.ts";
 import { tasks } from "../../../src/contracts/task.ts";
-import { listRemarks, start } from "../../../src/contracts/transfer.ts";
+import { deviceTakers, listRemarks, retry, start } from "../../../src/contracts/transfer.ts";
 import { digest, files, offer, sha256, updateSettings, type FileInfo, type Files, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
@@ -88,8 +91,12 @@ function fakeApp(vaultFiles: ReadonlyMap<string, string>, storage: Readonly<Reco
       adapter: {
         stat: async (path: string) => vaultFiles.has(path) ? { type: "file", size: Buffer.byteLength(vaultFiles.get(path)!) } : null,
         read: async (path: string) => vaultFiles.get(path)!,
-        exists: async (path: string) => vaultFiles.has(path),
-        list: async () => ({ files: [], folders: [] }),
+        exists: async (path: string) => vaultFiles.has(path) || [...vaultFiles.keys()].some(name => name.startsWith(path + "/")),
+        list: async (path: string) => {
+          const children = [...vaultFiles.keys()].filter(name => name.startsWith(path + "/"));
+          const top = (name: string) => name.split("/").slice(0, path.split("/").length + 1).join("/");
+          return { files: children.filter(name => name === top(name)), folders: [...new Set(children.filter(name => name !== top(name)).map(top))] };
+        },
       },
     },
   } as unknown as Parameters<typeof legacyVault>[0];
@@ -258,5 +265,59 @@ test("transfer.start must import protection.json before prepare() and early writ
   ok(
     movedDoc?.$.private === false && memberTask?.$.private === false && folderRule?.$.private === false && collisions.length === 0,
     `shared team records misclassified as private before guard.old-protected: movedDoc.private=${String(movedDoc?.$.private)}, memberTask.private=${String(memberTask?.$.private)}, folderRule.private=${String(folderRule?.$.private)}, rerunPrivateCollisions=${collisions.length}`,
+  );
+});
+
+test("transfer.places legacy stores must not be silently dropped by transfer.retry, legacyVault/source.ts, or hidden behind ready.ts unread=[]", { tags: ["transfer.import-records"] }, async t => {
+  const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const bag: Record<string, string> = {
+    "risk-vault-orbit-comments-unsent:ada": JSON.stringify([{ id: "u1", text: "Do not lose this unsent comment" }]),
+    "risk-vault-orbit-projects-outbox:ada": JSON.stringify([{ id: "o1", title: "Unsent outbox item" }]),
+  };
+  const fakeStorage = Object.assign(Object.create({
+    getItem: (key: string) => Object.hasOwn(bag, key) ? bag[key]! : null,
+  }), bag);
+  Object.defineProperty(globalThis, "localStorage", { value: fakeStorage, configurable: true, writable: true });
+  t.after(() => {
+    if (prevStorage) Object.defineProperty(globalThis, "localStorage", prevStorage);
+    else delete (globalThis as Record<string, unknown>).localStorage;
+  });
+
+  const support = await loadTransferSupport({ details: async () => ({ team: true, sync: false, git: true, policy: true }) });
+  const unread = await support.unread!();
+  const earlyEv = "12121212-1212-4121-8121-121212121212";
+  const earlyTask = "34343434-3434-4343-8343-343434343434";
+  const { orbit, runTransfer, world } = await openTeamTransfer(t, {
+    "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }),
+    "Collaboration/team/members.json": JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }] }),
+    ".obsidian/plugins/orbit-board/data.json": "{}",
+    "Collaboration/state/accounts/ada/workspace--here.json": "{}",
+    "Tools/obsidian/layout.json": JSON.stringify({ schema: 1, left: ["orbit-board"] }),
+    [`.orbit-collab/events/${earlyEv}.json`]: JSON.stringify({
+      schema: 1, id: earlyEv, actor: "ada", at: "2026-08-01T10:00:00Z", entity: "task", entityId: earlyTask, parents: [],
+      patch: { owner: "ada", title: "Early build task", status: "todo" },
+    }),
+  }, "Private");
+
+  const registered = new Set<string>();
+  orbit.me.items(oldKinds, items => { for (const item of items) registered.add(item.id); });
+  orbit.me.items(deviceTakers, items => { for (const item of items) registered.add(item.id); });
+  const nonGiftIds = new Set(["transfer.list-devices", "transfer.set-device", "transfer.start", "transfer.retry", "split", "layout", "forge"]);
+  const missingReaders = oldPlaces
+    .filter(p => "by" in p && p.by && !nonGiftIds.has(p.by) && !registered.has(p.by))
+    .map(p => `${p.id}->${p.by}`);
+
+  await runTransfer();
+  const earlyImported = Boolean(orbit.me.get(tasks, `task:${earlyTask}`));
+  const remAfterStart = (await world.finish(orbit.me.call(listRemarks, {}))).out.remarks;
+  const earlyFlagged = remAfterStart.some(r => r.path?.includes(".orbit-collab/"));
+  const retryOut = (await world.finish(orbit.me.call(retry, {}, { press: orbit.press() }))).out;
+  const retryTaken = retryOut.things.reduce((sum, item) => sum + item.taken, 0);
+  equal(JSON.stringify(retryOut).includes("Do not lose this unsent comment"), false);
+  const retryLeft = retryOut.things.reduce((sum, item) => sum + item.left.length, 0);
+
+  ok(
+    (missingReaders.length === 0 || unread.length > 0) && earlyImported && retryLeft >= 5,
+    `legacy stores silently dropped: missingReaders=[${missingReaders.join(", ")}] with unread=${unread.length}; first-events imported=${earlyImported} flagged=${earlyFlagged}; transfer.retry taken=${retryTaken} left=${retryLeft} for unsent/outbox/layout`,
   );
 });
