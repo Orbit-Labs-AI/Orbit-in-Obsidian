@@ -36,7 +36,7 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     await hand.until("off takes effect", () => /sends no usage data|不发送.*任何使用数据/.test(document.body.innerText));
     assert.equal((await linesOf(place.folder)).length, 0);
     await hand.press("change the choice", off);
-    await hand.press("on", zh ? "使用默认值" : "Use default");
+    await hand.press("on", zh ? "恢复默认" : "Use default");
     await hand.until("the switch is back on", () => /sends its makers|会向开发者发送/.test(document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? ""));
     await pastFirstPage(hand);
     await hand.run(async () => {
@@ -68,11 +68,12 @@ test("the first page and Maintenance control the sender and the receipt shows ex
       await orbit.me.call(orbit.named("config.open"), { page: "maintenance" });
     });
     const see = zh ? "看看发送过什么" : "See what was sent";
-    await hand.until("the action in Maintenance", text => document.body.innerText.includes(text), see);
-    await hand.run(async () => {
-      const transitions = document.getAnimations().filter(animation => animation.effect?.getTiming().iterations === 1);
-      await Promise.allSettled(transitions.map(animation => animation.finished));
-    });
+    await hand.until("the Maintenance action is fully on the page", text => {
+      const action = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].find(button => button.innerText.trim() === text);
+      if (!action) return false;
+      const { left, right, top, height } = action.getBoundingClientRect();
+      return left > 0 && right < innerWidth && action.contains(document.elementFromPoint(right - 5, top + height / 2));
+    }, see);
     await hand.picture("maintenance");
     await hand.press("open the receipts", see);
     await resize(360);
