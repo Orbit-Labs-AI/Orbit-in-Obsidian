@@ -23,7 +23,7 @@ const waits = async (count: number) => {
 };
 const requests = () => hand.run(() => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running, { of } = orbit.part("agent");
-  return [...orbit.me.all(of.collections.find((one: any) => one.id === "agent.requests"))].map(({ state }: any) => state as string);
+  return [...orbit.me.all(of.collections.find((one: any) => one.id === "agent.requests"))].map(({ state, request }: any) => state === "working" && (window as any).standIn.asked.at(-1)?.request !== request ? "not begun" : state as string);
 });
 const states = async (...wanted: string[]) => {
   let is: readonly string[] = [];
