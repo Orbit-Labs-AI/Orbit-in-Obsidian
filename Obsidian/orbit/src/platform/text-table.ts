@@ -1,7 +1,9 @@
 import { unpack } from "./worker.ts";
 
-declare const ORBIT_PACKED_TEXT: string;
-declare function ORBIT_TEXT_TABLE(rows: readonly unknown[], copy: (index: number) => unknown): void;
+type ReadRow = (index: number) => unknown;
+
+declare const ORBIT_PACKED_TEXT: readonly [string, string];
+declare function ORBIT_TEXT_TABLE(immediate: ReadRow, nested: ReadRow): void;
 
 function clone(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
@@ -11,5 +13,13 @@ function clone(value: unknown): unknown {
   return result;
 }
 
-const rows: readonly unknown[] = JSON.parse(new TextDecoder().decode(unpack(ORBIT_PACKED_TEXT)));
-ORBIT_TEXT_TABLE(rows, index => clone(rows[index]));
+function reader(packed: string): ReadRow {
+  let rows: readonly unknown[] | undefined;
+  return index => {
+    rows ??= JSON.parse(new TextDecoder().decode(unpack(packed))) as readonly unknown[];
+    return clone(rows[index]);
+  };
+}
+
+const [immediate, nested] = ORBIT_PACKED_TEXT;
+ORBIT_TEXT_TABLE(reader(immediate), reader(nested));

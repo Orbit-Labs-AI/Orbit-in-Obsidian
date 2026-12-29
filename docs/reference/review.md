@@ -140,6 +140,55 @@ Returns the current review state, round, reason, any competing decision and vers
 }
 ```
 
+### Hand in finished work (`review.hand-in`)
+
+Called once by an agent that has finished: one sentence of summary with the notes, tasks and decisions to look at. Each note is submitted for review, and one that couldn’t be says why. Tasks and decisions are only named.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; uses `files` |
+| Feature | `review.agent-notice` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `summary` | `string (<= 200)` | Yes | One sentence of summary |
+| `text` | `string (<= 10000)` | No | More about it, in Markdown |
+| `notes` | `array<string (<= 1000)> (<= 20)` | No | — |
+| `tasks` | `array<string> (<= 20)` | No | — |
+| `decisions` | `array<string> (<= 20)` | No | — |
+| `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it; an agent that names nobody asks its own person |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `submitted` | `array<key(review)> (<= 20)` | Yes | — |
+| `skipped` | `array<object> (<= 20)` | Yes | — |
+| `message` | `key(message) \| null` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `empty` | Write one sentence of summary and name what there is to look at. |
+| `unknown-person` | This member can’t be found, or has left the team. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "summary": "The rollout plan is ready",
+    "notes": [
+      "Notes/Plan.md"
+    ]
+  }
+}
+```
+
 ### List reviews (`review.list`)
 
 Lists reviewed notes with their current state, round, reason and whether they wait for you, waiting ones first.
@@ -156,6 +205,8 @@ Lists reviewed notes with their current state, round, reason and whether they wa
 | --- | --- | --- | --- |
 | `states` | `array<enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn> (<= 10)` | No | — |
 | `waitingOnly` | `boolean` | No | Only notes waiting for your action |
+| `askedByMe` | `boolean` | No | Only reviews I asked for in this round (in a team) |
+| `person` | `string (<= 80)` | No | Only reviews whose turn it is now for this member (in a team) |
 | `search` | `string (<= 200)` | No | Filter by path, title, reason or note |
 | `limit` | `integer (1..500)` | No | — |
 | `after` | `key(review)` | No | Review key (review:…) |
@@ -173,6 +224,52 @@ Lists reviewed notes with their current state, round, reason and whether they wa
 {
   "input": {
     "waitingOnly": true
+  }
+}
+```
+
+### List the steps of a review (`review.list-steps`)
+
+Lists what happened to a note under review in order: requests, answers, changes of the note, comments and replies. A source that can’t be read is named.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `files` |
+| Feature | `review.trajectory` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | No | Review key (review:…) |
+| `file` | `key(file)` | No | Lasting file key (file:…) |
+| `path` | `string (<= 1000)` | No | Vault-relative note path |
+| `kinds` | `array<enum (12)> (<= 20)` | No | — |
+| `limit` | `integer (1..500)` | No | — |
+| `before` | `string (<= 400)` | No | Earlier ones: the id of the last step of the page before |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `steps` | `array<object> (<= 500)` | Yes | — |
+| `more` | `boolean` | Yes | — |
+| `missing` | `array<object> (<= 10)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-note` | This note cannot be found. |
+| `no-target` | Name a note path, file key or review key. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md"
   }
 }
 ```

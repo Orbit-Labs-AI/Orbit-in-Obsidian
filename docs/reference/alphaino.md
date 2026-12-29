@@ -111,7 +111,7 @@ Clear what this sending used on this device, without clearing anything added sin
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `alphaino.attach` |
 
 #### Input
@@ -119,10 +119,13 @@ Clear what this sending used on this device, without clearing anything added sin
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `chat` | `string (<= 80)` | Yes | Which chat, or new |
+| `after` | `string (<= 80) \| null` | No | Undo only this change |
 
 #### Answer
 
-No output.
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `back` | `object` | Yes | — |
 
 ### Write a question into a chat (`alphaino.create-question`)
 
@@ -131,7 +134,7 @@ Writes a question; without chat a new one begins. It only writes the words and a
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `alphaino.chat` |
 
 #### Input
@@ -179,7 +182,7 @@ Hides a chat on all your devices, and it can be restored; its words stay in the 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `alphaino.chat-list` |
 
 #### Input
@@ -254,7 +257,7 @@ Recorded only by Orbit itself, before the answer is written: the sources that we
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `alphaino.answer-sources` |
 
 #### Input
@@ -318,7 +321,7 @@ Brings a deleted chat back with its questions and answers.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `alphaino.chat-list` |
 
 #### Input
@@ -354,7 +357,7 @@ Called only by the run that works on a request: hands the confirmed question and
 | Property | Value |
 | --- | --- |
 | Kind | External action |
-| Rights | Person, or agent after confirmation; uses `workers` |
+| Rights | Person or agent; uses `workers` |
 | Feature | `alphaino.program` |
 
 #### Input
@@ -380,8 +383,8 @@ Keeps on this device the passages and files of the next question, and the model 
 
 | Property | Value |
 | --- | --- |
-| Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Kind | Write |
+| Rights | Person or agent |
 | Feature | `alphaino.attach` |
 
 #### Input
@@ -393,10 +396,13 @@ Keeps on this device the passages and files of the next question, and the model 
 | `files` | `array<object> (<= 20)` | Yes | Files brought in from outside the vault |
 | `model` | `string (<= 400) \| null` | No | Which model, such as anthropic/claude-opus-5-6 |
 | `thinking` | `string (<= 80) \| null` | No | Thinking level, one that this model offers |
+| `after` | `string (<= 80) \| null` | No | Undo only this change |
 
 #### Answer
 
-No output.
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `back` | `object` | Yes | — |
 
 ### Change the title or model of a chat (`alphaino.update-chat`)
 
@@ -405,7 +411,7 @@ Changes the title, or the model and thinking level of its next questions; null m
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `alphaino.model-choice` |
 
 #### Input
