@@ -129,6 +129,13 @@
     box-shadow: inset 0 -1px var(--orbit-line);
   }
 
+  @media (hover: hover) {
+    .orbit-table[data-dense] .orbit-table-line[data-kind="row"] {
+      --orbit-stem: calc(var(--orbit-text) * 0.1375);
+      block-size: calc(var(--orbit-text) * 1.875);
+    }
+  }
+
   .orbit-table-line:hover {
     --orbit-bed: var(--orbit-near);
   }
@@ -167,6 +174,7 @@
   }
 
   .orbit-table-line[data-kind="group"] > .orbit-table-title {
+    grid-column: 1 / -1;
     padding-inline-start: var(--orbit-from);
   }
 

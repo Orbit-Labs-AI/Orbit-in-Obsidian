@@ -31,6 +31,12 @@ Team Git never carries the folder, including attachments. Before a private write
 
 A new location gets a separate image and key. When the log identifies one previous device here, Orbit asks once. Choose "Use previous device" only if you moved the vault. This brings its drafts, key and author to the new location. Reopening the old folder creates a fresh device and tells you. "Keep as copy", "New vault" or no answer leaves the original untouched. If another writer starts using this device’s own log folder after a disk copy, Orbit creates a new device and key and restarts.
 
+## Starting this device anew
+
+In “Identity and devices”, open “Advanced” and choose “Start anew…”. Orbit gives this device a new ID, signing key and comparison code. Your author ID and drafts stay here. After Orbit restarts, compare codes again on your other devices. You can give an unnamed profile its first name, but you can’t switch to another person on this device yet.
+
+The [device service](kernel.ts) gives only `identity` and `delivery` the public key and a way to sign for their own purpose. Neither can sign a log entry or read the private key. Signing stops when the module ends or renewal starts. Only `identity` can request renewal. Only after you choose “Start anew…” does it receive the preceding public key with the new one. A copy carries no such link.
+
 ## When work runs
 
 Startup and wake check the log. Vault events name individual changed paths. On desktop, returning to a visible window does not trigger another scan unless the clock or time zone changed. Phones also check on return. Without a resume or time-change event, a clock jump in a window that stays focused may go unnoticed until the next focus or visibility change. There is no polling.

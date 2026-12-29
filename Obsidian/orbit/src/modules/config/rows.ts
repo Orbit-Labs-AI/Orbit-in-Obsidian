@@ -26,6 +26,7 @@ import {
   UnfoldingAction,
   component,
   h,
+  modOf,
   mount,
   s,
   sentence,
@@ -161,7 +162,7 @@ export const SettingRowView = component({
     setting: s.own<Setting>(),
     as: s.preset(s.choice("sentences", "lines", "checks"), "sentences"),
     stay: s.own<SettingsStay>(),
-    mod: s.preset(s.text(), "⌘"),
+    mod: s.optional(s.text()),
     /** What starts again when a change needs it, in the words of the features. */
     feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
@@ -274,7 +275,8 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod, feature, onChanged }) => {
+  return ({ setting, as, stay, mod: givenMod, feature, onChanged }) => {
+    const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
     const exp = current.value;
     const kind = settingKind(setting);
@@ -290,7 +292,7 @@ export const SettingRowView = component({
     const pendingRestart = isRestartPending(stay, setting, exp.value);
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
     const foreignExplain = locked ? null : foreign.value;
-    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod) : undefined;
+    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod, stay.me) : undefined;
 
     if (as === "checks" && kind === "flag") {
       return h(Checkbox, {
@@ -346,12 +348,14 @@ export const SettingRowView = component({
       }
       if (isText) {
         const wrote = foreignExplain?.wrote;
-        const who = wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
+        const ownElsewhere = Boolean(stay.me && wrote?.by.id === stay.me);
+        const who = !ownElsewhere && wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
+        const changedBy: Words | undefined = ownElsewhere ? ["你在别处", "You elsewhere"] : who ? [who, who] : undefined;
         return h(SettingField, {
           setting,
           stored,
           keep,
-          ...(who ? { changedBy: [who, who] } : {}),
+          ...(changedBy ? { changedBy } : {}),
           onSave: next => commit(next, false, true),
           ...(resettable ? {} : { onDefault: () => {} }),
           onOpen: open => { typing.value = open; },
@@ -577,7 +581,7 @@ export function drawSettingRow(
   setting: Setting,
   as: As,
   feature: Name,
-  mod = "⌘",
+  mod: string = modOf(host),
   onChanged?: () => void,
 ): (into: unknown) => () => void {
   return into => {
