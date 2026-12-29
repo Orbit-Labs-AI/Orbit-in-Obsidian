@@ -25,7 +25,7 @@ export interface OldSource {
   readonly pair?: object;
   readonly edition: "team" | "personal";
   readonly roster: readonly { login: string; label?: string; alias?: string; aliases?: readonly string[] }[];
-  files(accepts?: (path: string, event?: string) => boolean): AsyncIterable<OldFile>;
+  files(accepts?: (path: string, event?: string) => boolean, missing?: (path: string) => void): AsyncIterable<OldFile>;
   isHere(path: string): boolean;
   file(path: string, at: string): Key<"file"> | null;
   person(login: string): string | null;
@@ -34,6 +34,8 @@ export interface OldSource {
   pause(): Promise<void>;
 }
 export interface RecordHost extends Pick<OldSource, "person" | "private" | "pause" | "roster"> {
+  readonly device?: OldDevice | null;
+  readonly movedAt?: string | null;
   readonly workspace: "solo" | "team";
   readonly maintainer: boolean;
   settled(): Promise<boolean>;
