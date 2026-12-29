@@ -1,6 +1,7 @@
 import { collection, contract, dialog, give, list, maybe, moment, one, operation, service, settingsPart, shape, signal, statusItems, text, whole, writes, type Of, type Stop } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { clipboard } from "./services.ts";
+import { careContract } from "./system-care.ts";
 
 const health = "system.health-indicator", log = "system.diagnostics-log", query = "system.diagnostics-query";
 const name = { zh: "诊断与维护", en: "Diagnostics and maintenance" };
@@ -70,23 +71,19 @@ export const copyReport = operation({
 
 export const problems = dialog({ id: "system.problems", name, icon: "activity", feature: health, size: "small" });
 export const logDialog = dialog({ id: "system.device-report", name: deviceLog.name!, icon: "scroll-text", feature: log, size: "medium" });
+const { operations: { cleanDevice, inspectCleanup }, gives: [care, reviewCleanup, rebuild] } = careContract;
+
 export const systemModule = contract({
   id: "system", name, what: { zh: "有事需要你处理时，告诉你原因和下一步。", en: "Explains what needs attention and what you can do." },
-  collections: [deviceLog], signals: [diagnostic], operations: { copyReport, flush, recent, stats },
+  collections: [deviceLog], signals: [diagnostic],
+  operations: { cleanDevice, copyReport, flush, inspectCleanup, recent, stats },
   gives: [
-    logDialog,
+    care, rebuild, logDialog,
     give(startsWithOrbit, { id: "system.listen", feature: log, data: null }),
     settingsPart({ id: "system.log", feature: log, name: logDialog.name, icon: logDialog.icon, at: "maintenance/tools" }),
-    problems,
+    problems, reviewCleanup,
     settingsPart({ id: "system.state", feature: health, name, icon: "activity" }),
     give(statusItems, { id: "system.status", feature: health, when: { device: "computer" },
       data: { id: "system.status", feature: health, name, icon: "activity", opens: problems } }),
   ],
 });
-
-export const carePart = settingsPart({ id: "system.care", feature: "system.clean-device-and-rebuild", at: "maintenance/tools",
-  name: { zh: "清理文件与重建缓存", en: "Clean up files and rebuild caches" }, icon: "brush" });
-export const buildPart = settingsPart({ id: "system.build", feature: "system.release-announcements",
-  name: { zh: "版本与更新", en: "Version and updates" }, icon: "package" });
-export const guidePart = settingsPart({ id: "system.guide", feature: "system.getting-started-guide",
-  name: { zh: "新手指南", en: "Getting started" }, icon: "book-open" });

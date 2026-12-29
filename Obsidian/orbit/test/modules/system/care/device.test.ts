@@ -8,7 +8,6 @@ import { deviceCare } from "../../../../src/platform/services/system-care.ts";
 import { createTask, taskPart, tasks } from "../../../kit/world/contracts/tasks.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 
-const tags = ["system.clean-device-and-rebuild"];
 const of = contract({ id: "system", name: systemModule.name, signals: [diagnostic], ...careContract });
 
 async function start() {
@@ -39,7 +38,7 @@ async function start() {
   return { world, device, orbit, task, disk, local, image, inspect, clean };
 }
 
-test("review and cancel leave files alone; no caller path, agent or clickless cleanup", { tags }, async () => {
+test("review and cancel leave files alone; no caller path, agent or clickless cleanup", { tags: ["system.clean-device-and-rebuild"] }, async () => {
   const { device, orbit, world, disk, local, image, inspect } = await start();
   const before = image(), removes = local.count.remove;
   const summary = await inspect();
@@ -55,7 +54,7 @@ test("review and cancel leave files alone; no caller path, agent or clickless cl
   await device.close();
 });
 
-test("replace just the approved index once, preserving notes, settings, pending work and records after restart", { tags }, async () => {
+test("replace just the approved index once, preserving notes, settings, pending work and records after restart", { tags: ["system.clean-device-and-rebuild"] }, async () => {
   const { device, orbit, world, task, local, disk, image, inspect, clean } = await start();
   const before = image(), { preview } = await inspect();
   await clean(preview);
@@ -74,7 +73,7 @@ test("replace just the approved index once, preserving notes, settings, pending 
   await device.close();
 });
 
-test("a second edit, a replaced file or a stale preview must not remove a different set", { tags }, async () => {
+test("a second edit, a replaced file or a stale preview must not remove a different set", { tags: ["system.clean-device-and-rebuild"] }, async () => {
   const { device, orbit, world, local, image, inspect, clean } = await start();
   const first = await inspect();
   await world.finish(orbit.me.call(createTask, { title: "a later change" }));

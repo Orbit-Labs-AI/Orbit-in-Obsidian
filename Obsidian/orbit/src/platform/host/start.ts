@@ -1,5 +1,6 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
 import { recordHealth } from "../../contracts/system.ts";
+import { deviceCare } from "../services/system-care.ts";
 import { offer as provide, Orbit, profile, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
@@ -164,7 +165,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     } });
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form },
-      services: [...setup.services ?? [], health],
+      services: [...setup.services ?? [], health, deviceCare(() => orbit)],
       onAside(count) {
         aside = count;
         changedAside?.(count);
