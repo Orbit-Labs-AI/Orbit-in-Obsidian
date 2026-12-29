@@ -37,8 +37,9 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
   mount(screen.host, screen, stay, ({ live }) => {
     const records = live<Rec<typeof evidence>>(evidence, { where: ({ letter }: Rec<typeof evidence>) => letter.route.comment === on });
     const held = live<Rec<typeof setAside>>(setAside, { where: ({ aside }: Rec<typeof setAside>) => aside?.comment === on });
-    const rules = live(choices), changed = state(0), trouble = state<Words | null>(null);
+    const rules = live(choices), requestRows = live<Rec<typeof requests>>(requests), changed = state(0), trouble = state<Words | null>(null);
     stay.on(identityChanged, () => { changed.value++; });
+    stay.leaving(stay.settings([dailyRemote], () => { changed.value++; }));
     const act = (work: (press: Gesture | undefined) => PromiseLike<unknown>) => async ({ event }: From) => {
       trouble.value = null;
       try { await work(screen.pressed(event)); } catch (error) {
@@ -62,6 +63,7 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
       }
       void changed.value;
       void rules.value;
+      void requestRows.value;
       const device = identity.here().device;
       return records.value.flatMap(({ letter }) => {
         if (letter.state !== "sent") return [];
@@ -82,7 +84,7 @@ export const underComment = (who: () => IdentityReads | undefined): Draw => (scr
         const once = onceChoice && (!ruleChoice || ruleChoice.$.last.n < onceChoice.$.last.n) ? onceChoice : undefined;
         const decision = ready ? decided(stay, route) : undefined;
         const limit = ready ? stay.setting(dailyRemote) : 0;
-        const capped = ready && overDayLimit(stay.all(requests), stay.me, route.from.person, localDay(Date.parse(latest.at)), limit);
+        const capped = ready && overDayLimit(requestRows.value, stay.me, route.from.person, localDay(stay.now()), limit);
         const waiting = ready && decision !== false && (decision === undefined || capped && !once);
         if (here && !ready && rule === undefined && stage !== "refused") return [];
         const decide = (yes: boolean | null, once: boolean) => act(press => stay.call(allow, {

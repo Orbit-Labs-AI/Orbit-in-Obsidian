@@ -213,6 +213,7 @@ export default implement(deliveryModule, context => {
     schedule();
   });
   const reconsider = () => { if (active.size || outbox.size) schedule(); };
+  context.settings([dailyRemote], reconsider);
   const discussionChanged = (_rows: unknown, _change: unknown, caller: Speaker) => {
     if (!caller.by.agent) reconsider();
   };

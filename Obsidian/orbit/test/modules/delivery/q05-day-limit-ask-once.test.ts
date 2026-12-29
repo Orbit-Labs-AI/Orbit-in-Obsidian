@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { requests } from "../../../src/contracts/agent.ts";
-import { below, commentOf } from "../../../src/contracts/comment.ts";
+import { below, commentOf, createComment } from "../../../src/contracts/comment.ts";
 import { dailyRemote } from "../../../src/contracts/crew.ts";
-import { choices } from "../../../src/contracts/delivery.ts";
+import { allow, choices, send } from "../../../src/contracts/delivery.ts";
 import { removeDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { inlay, state } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
-import { agent, Mac, pair } from "./pair.ts";
+import { agent, Mac, note, pair, text } from "./pair.ts";
 
-async function progress(t: TestContext, mac: Mac, language: "en" | "zh", key: string) {
+async function mounted(t: TestContext, mac: Mac, language: "en" | "zh", key: string) {
   const { host, win, life, flushFrames, dispose, errors } = domHost();
   t.after(dispose);
   (host.language as ReturnType<typeof state<string>>).value = language;
@@ -19,9 +19,24 @@ async function progress(t: TestContext, mac: Mac, language: "en" | "zh", key: st
     const draw = items.find(item => item.module === "delivery")?.code?.draw;
     if (draw) inlay(draw, el, life, stay, { host, input: { on: commentOf(key) }, pressed: () => mac.orbit.press() });
   });
-  await mac.rest(); await new Promise(resolve => setImmediate(resolve)); flushFrames();
-  assert.deepEqual(errors.map(String), []);
-  return el;
+  const flush = async () => {
+    await mac.rest(); await new Promise(resolve => setImmediate(resolve)); flushFrames();
+    assert.deepEqual(errors.map(String), []);
+  };
+  await flush();
+  return { el, flush };
+}
+
+async function progress(t: TestContext, mac: Mac, language: "en" | "zh", key: string) {
+  return (await mounted(t, mac, language, key)).el;
+}
+
+async function longSend(bob: Mac, alice: Mac, key: string, until: number) {
+  const input = { ...bob.ask(alice, key), until: new Date(until).toISOString() };
+  const { plan } = await bob.orbit.me.call(send, input, { dry: true });
+  await bob.press(createComment, { on: { item: note }, comment: commentOf(key), text, names: input.ask.names });
+  await bob.press(send, input, plan?.seal);
+  return { request: input.ask.request };
 }
 
 async function capped(alice: Mac, limit: number) {
@@ -140,6 +155,97 @@ test("expired, off and removed devices end without a run when the daily limit is
   assert.equal((await bob.state(gone.request)).state, "unheard");
   const goneView = await progress(t, alice, "en", "gone");
   assert.equal(labels(goneView).some(label => label.includes("Allow once")), false);
+});
+
+test("an open comment switches to the daily-limit ask when another request reaches the cap", { tags: ["agent.limits", "delivery.check"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await capped(alice, 1);
+  const view = await mounted(t, alice, "en", "second");
+  const second = await longSend(bob, alice, "second", alice.clock.now() + 86_400_000);
+  await alice.copy(bob);
+  await view.flush();
+  assert.equal((await alice.state(second.request)).state, "arrived");
+  assert.match(view.el.textContent!, /Your approval is needed/);
+  assert.ok(labels(view.el).some(label => label.includes("Always allow this device")));
+  const first = await bob.send(alice, "first");
+  await alice.copy(bob);
+  await alice.press(allow, { request: first.request, key: bob.address.key, agent, allow: true });
+  await alice.rest(); await alice.rest();
+  await view.flush();
+  assert.equal((await alice.state(first.request)).state, "answered");
+  assert.equal((await alice.state(second.request)).state, "arrived");
+  assert.match(view.el.textContent!, /daily remote request limit \(1\) for today/i);
+  assert.ok(labels(view.el).some(label => label.includes("Allow once")));
+  assert.equal(labels(view.el).some(label => label.includes("Always allow this device")), false);
+});
+
+test("raising the daily limit updates an open comment without any new request", { tags: ["agent.limits", "delivery.check"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await capped(alice, 1);
+  const first = await bob.send(alice, "first");
+  await alice.copy(bob);
+  await alice.press(allow, { request: first.request, key: bob.address.key, agent, allow: true });
+  await alice.rest(); await alice.rest();
+  assert.equal((await alice.state(first.request)).state, "answered");
+  const second = await longSend(bob, alice, "second", alice.clock.now() + 86_400_000);
+  await alice.copy(bob);
+  const view = await mounted(t, alice, "en", "second");
+  await view.flush();
+  assert.equal((await alice.state(second.request)).state, "arrived");
+  assert.match(view.el.textContent!, /daily remote request limit \(1\) for today/i);
+  await alice.orbit.me.call(updateSettings, { for: "device", set: { [dailyRemote.id]: 5 } }, { press: alice.orbit.press() });
+  await alice.rest(); await alice.rest();
+  await view.flush();
+  assert.equal((await alice.state(second.request)).state, "arrived");
+  assert.doesNotMatch(view.el.textContent!, /daily remote request limit/i);
+  assert.ok(labels(view.el).some(label => label.includes("Always allow this device")));
+});
+
+test("raising the daily limit wakes a request paused under the standing rule", { tags: ["agent.limits", "delivery.check", "delivery.reach"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  await capped(alice, 1);
+  const first = await bob.send(alice, "first");
+  await alice.copy(bob);
+  await alice.copy(bob);
+  assert.deepEqual(alice.program.runs.map(run => run.request), [first.request]);
+  const second = await bob.send(alice, "second");
+  await alice.copy(bob);
+  const view = await mounted(t, alice, "en", "second");
+  await view.flush();
+  assert.equal((await alice.state(second.request)).state, "arrived");
+  assert.match(view.el.textContent!, /daily remote request limit \(1\) for today/i);
+  await alice.orbit.me.call(updateSettings, { for: "device", set: { [dailyRemote.id]: 5 } }, { press: alice.orbit.press() });
+  await alice.rest(); await alice.rest();
+  await view.flush();
+  assert.deepEqual(alice.program.runs.map(run => run.request), [first.request, second.request]);
+  assert.equal((await alice.state(second.request)).state, "answered");
+  assert.doesNotMatch(view.el.textContent!, /daily remote request limit/i);
+});
+
+test("across midnight the daily-limit ask uses today's cap and keeps Allow once visible", { tags: ["agent.limits", "delivery.check"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await capped(alice, 1);
+  const start = alice.clock.now();
+  const waiting = await longSend(bob, alice, "midnight", start + 2 * 86_400_000);
+  await alice.copy(bob);
+  assert.equal((await alice.state(waiting.request)).state, "arrived");
+  alice.clock.advance(86_400_000);
+  bob.clock.advance(86_400_000);
+  await alice.rest();
+  const today = await bob.send(alice, "today");
+  await alice.copy(bob);
+  await alice.press(allow, { request: today.request, key: bob.address.key, agent, allow: true });
+  await alice.rest(); await alice.rest();
+  assert.equal((await alice.state(today.request)).state, "answered");
+  await alice.press(allow, { key: bob.address.key, agent, allow: true });
+  await alice.rest(); await alice.rest();
+  assert.equal((await alice.state(waiting.request)).state, "arrived");
+  assert.deepEqual(alice.program.runs.map(run => run.request), [today.request]);
+  const view = await progress(t, alice, "en", "midnight");
+  assert.match(view.textContent!, /daily remote request limit \(1\) for today/i);
+  assert.ok(labels(view).some(label => label.includes("Allow once")));
+  assert.ok(labels(view).some(label => label.includes("Decline")));
 });
 
 test("an unconfirmed device at the daily limit is left aside and never runs or asks to allow it", { tags: ["agent.limits", "delivery.check"] }, async t => {

@@ -33,6 +33,8 @@ class Shelf {
   #ahead = 0;
   #notes = 0;
   #untried = 0;
+  #untriedFiles = 0;
+  #withFiles = false;
   #read = 0;
   #characters = 0;
   #room = 0;
@@ -40,9 +42,11 @@ class Shelf {
   #inside = true;
   #listed = false;
 
+  get #left() { return this.#untried + (this.#withFiles ? this.#untriedFiles : 0); }
+
   /** Everything for which there is room has been read. */
-  get isRead() { return this.#eager && (this.#untried === 0 || this.#characters >= this.#room); }
-  get isWhole() { return this.isRead || (this.#listed && (this.#untried === 0 || this.#characters >= this.#room)); }
+  get isRead() { return this.#eager && (this.#left === 0 || this.#characters >= this.#room); }
+  get isWhole() { return this.isRead || (this.#listed && (this.#left === 0 || this.#characters >= this.#room)); }
   get notes() { return this.#notes; }
 
   status(meant?: number): FromIndex {
@@ -101,6 +105,11 @@ class Shelf {
     this.#ahead = 0;
   }
 
+  rewind(alsoFiles: boolean) {
+    this.#withFiles = alsoFiles;
+    this.#ahead = 0;
+  }
+
   *held() { for (const [path, { sheet }] of this.#files) if (sheet) yield path; }
 
   /** `forget` hears of every note whose text no longer counts. */
@@ -115,7 +124,7 @@ class Shelf {
       if (isNote(path)) {
         this.#notes--;
         if (!file.tried) this.#untried--;
-      }
+      } else if (!file.tried) this.#untriedFiles--;
       this.#files.delete(path);
       changed = true;
     }
@@ -126,7 +135,7 @@ class Shelf {
       if (isNote(meta.path)) {
         if (!old) this.#notes++;
         if (!old || old.tried) this.#untried++;
-      }
+      } else if (!old || old.tried) this.#untriedFiles++;
       this.#files.set(meta.path, { meta, sheet: undefined, loading: false, tried: false, left: null, rank: 0 });
       changed = true;
     }
@@ -142,6 +151,7 @@ class Shelf {
     file.loading = false;
     if (!isNote(path)) {
       this.#drop(file);
+      if (!file.tried) this.#untriedFiles--;
       file.tried = true;
       if (text === null) {
         file.left = left ?? "unread";
@@ -325,11 +335,12 @@ export function createIndex(worker: Worker) {
       paths.push(file.meta.path);
       if (paths.length === atOnce) break;
     }
+    let ahead = false;
     if (!active.size) {
-      const next = shelf.next(meaning.isOn);
-      if (next) { next.loading = true; paths.push(next.meta.path); }
+      const next = shelf.next(meaning.isOn && shelf.inside);
+      if (next) { next.loading = true; paths.push(next.meta.path); ahead = true; }
     }
-    if (paths.length) worker.send({ is: "wants", paths });
+    if (paths.length) worker.send({ is: "wants", paths, ...(ahead && { ahead: true }) });
   }
 
   function run() {
@@ -403,6 +414,7 @@ export function createIndex(worker: Worker) {
         sets.clear();
         whole = undefined;
         meaning.switch(message, shelf.held(), isNote);
+        shelf.rewind(meaning.isOn);
         moved = true;
         schedule();
         break;
