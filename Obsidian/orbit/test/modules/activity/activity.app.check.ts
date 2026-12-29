@@ -80,6 +80,22 @@ await walk(session, hand, "activity", ready, [
     await hand.press("clear", say("全部清除", "Clear all"));
     await has(words.print);
   }],
+  ["grouped by who did it, all headings collapse and open again at once", async () => {
+    const more = async (...lines: readonly string[]) => {
+      await hand.reach("more of the page", selector => document.querySelector(selector), view + " .orbit-page-more button");
+      for (const line of lines) await hand.reach(line, line => document.querySelector(`[data-line='${line}']`), line);
+    };
+    const count = (kind: string) => hand.run(selector => document.querySelectorAll(selector).length, `${view} [role=row][data-kind='${kind}']`);
+    await more("activity.group", "activity.group.who");
+    await hand.until("two headings", selector => document.querySelectorAll(selector).length === 2, view + " [role=row][data-kind='group']");
+    await hand.picture("by-who");
+    await more("activity.fold");
+    await hand.until("no line is left", selector => !document.querySelector(selector), row);
+    assert.equal(await count("group"), 2);
+    await more("activity.fold");
+    await has(words.print);
+    await more("activity.group", "activity.group.day");
+  }],
   ["what is typed into a note is one line that opens the note, and the record holds none of its words", async () => {
     await hand.run(() => (window as any).app.workspace.openLinkText("Harbour guide.md", "", "tab"));
     await hand.until("the editor", () => { const { activeEditor } = (window as any).app.workspace; activeEditor?.editor?.focus(); activeEditor?.editor?.setCursor(activeEditor.editor.lastLine(), 0); return activeEditor?.editor?.hasFocus(); });
@@ -102,7 +118,8 @@ await walk(session, hand, "activity", ready, [
   ["one press marks everything as seen, and a tab that was open comes back by itself", async () => {
     await hand.press("mark everything as seen", say("全部标为已看", "Mark everything as seen"));
     await hand.until("no mark is left", selector => !document.querySelector(selector), row + "[data-unread]");
-    assert.deepEqual(await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.problems.map((one: { where: string; error: unknown }) => one.where + ": " + String(one.error))), [], "Orbit has reported no error");
+    const problems = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.problems.map((one: { where: string; error: unknown }) => one.where + ": " + String((one.error as Error)?.stack ?? one.error)) as string[]);
+    assert.equal(problems.length, 0, "Orbit has reported: " + problems.join("\n"));
     await session.relaunch(); await ready();
     await hand.until("the tab that was open", selector => !!document.querySelector(selector), view);
   }],
