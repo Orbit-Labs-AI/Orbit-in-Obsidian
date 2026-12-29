@@ -2279,11 +2279,14 @@
           "zh": "阅读消息和报告",
           "for": "everybody",
           "from": [
-            "message"
+            "message",
+            "notify"
           ],
           "owns": [
             "message.board",
             "message.report",
+            "message.old-messages",
+            "notify.personal-device-migration",
             "message.from-orbit",
             "message.waiting",
             "message.find",

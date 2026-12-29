@@ -43,6 +43,8 @@ export const oldPlaces: readonly OldPlace[] = [
 
   // Messages, marks, what has happened
   read("messages", "消息和收件人", "Messages and whom they were for", "vault", /^Collaboration\/records\/notice(?:s|-addresses)\//, "message.old"),
+  read("personal-messages", "个人版的消息和送达记录", "Personal reports and delivery records", "plugins", /^orbit-notify\/(?:delivery\/[a-f0-9-]+|data)\.json$/, "message.old"),
+  read("message-device", "个人版的消息设备编号", "Device used for Personal reports", "storage", /^orbit-notify-device-id$/, "message.old"),
   read("marks", "已读、归档和稍后提醒标记", "What was read, archived, and snoozed", "vault", /^Collaboration\/state\/accounts\/[^/]+\/(?:notify|identity)--|^Orbit\/data\/state\/(?:notify|personal)--/, "inbox.take-over"),
   read("told", "这台设备已提醒过的内容", "What this device has announced", "plugins", /^orbit-notify\/delivery\//, "inbox.take-over"),
   read("history", "以前的任务变化", "How tasks changed before", "vault", /^Collaboration\/log\/(?:packs\/)?history\/|^Orbit\/data\/history\//, "activity.old"),

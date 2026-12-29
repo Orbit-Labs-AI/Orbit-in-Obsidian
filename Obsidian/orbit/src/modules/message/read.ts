@@ -134,7 +134,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
         if (input.about && !row.about.includes(input.about) && !itemsOf(row).includes(input.about)) continue;
         if (needle && !row.title.toLowerCase().includes(needle) && !row.said.text.toLowerCase().includes(needle)) continue;
         const read = hasMarks
-          ? readMarkState(eye, `message/${row.message}`, "sent", eye.by, alone, Boolean(row.$.private)).read
+          ? readMarkState(eye, `message/${row.message}`, "sent", eye.by, alone, row.$.private, row.asWritten?.read).read
           : false;
         if (input.unread && read) continue;
         if (!read) unreadCount += 1;
@@ -173,7 +173,7 @@ export function readOps({ context, register, identity }: ReadDeps) {
       }
       const alone = context.workspace.kind === "solo";
       const { entry, round } = markedAs(row.message);
-      const { read } = readMarkState(eye, entry, round, eye.by, alone, Boolean(row.$.private));
+      const { read } = readMarkState(eye, entry, round, eye.by, alone, row.$.private, row.asWritten?.read);
       const reg = register();
       const about = itemsOf(row).slice(0, 200).map(item => resolveAboutEntry(item, eye, context, reg, mine));
       return { message: toLine(row, read), text: row.said.text, about };

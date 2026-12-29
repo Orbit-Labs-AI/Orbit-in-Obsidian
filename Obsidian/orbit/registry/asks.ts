@@ -130,6 +130,8 @@ export const stays = [
   { kind: "operation", id: "lifecycle.restore", gate: "asks", zone: "core", rule: "only-person-knows", why: "Restores archived or deleted vault files and their former linked records; an agent asks the person which items should come back." },
   { kind: "operation", id: "lifecycle.settle", gate: "asks", zone: "core", rule: "only-person-knows", why: "Archives, deletes, keeps, or reattaches records whose note is missing; only the person knows how to settle orphaned items." },
   { kind: "operation", id: "message.create-from-orbit", gate: "asks", zone: "talk", rule: "rights", why: "Posting under the workspace’s identity is reserved to Orbit. An agent may send only under its own name." },
+  { kind: "operation", id: "message.import-messages", gate: "never", zone: "talk", rule: "rights", why: "Imports historical team messages with their original authors; only a person can start the transfer." },
+  { kind: "operation", id: "message.import-messages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal agent reports and their old authors during the device transfer." },
   { kind: "operation", id: "message.set-draft", gate: "never", zone: "talk", rule: "internal", why: "The compose dialog alone saves unsent recipients and titles to this device." },
   { kind: "operation", id: "logs.clear-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's log of errors and refusals; it has no Undo receipt." },
   { kind: "operation", id: "logs.clear-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's traces of agent runs; they have no Undo receipt." },

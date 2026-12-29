@@ -72,6 +72,11 @@ export interface OldKind<C extends AnyCollection = AnyCollection> {
   projects?(source: OldSource, texts: ReadonlySet<string>): Promise<OldSource["project"]>;
   read(source: OldSource): AsyncIterable<Reading<C>> | Iterable<Reading<C>>;
 }
+export type PersonalReports = (device: OldDevice) => Promise<readonly { readonly path: string; readonly text: string | null }[]>;
+export const reportSources = point<{}, PersonalReports>({
+  id: "message.report-sources", feature: "message.old-messages", name: { zh: "个人版的报告来源", en: "Personal report sources" },
+});
+
 export const oldKinds = point<{ feature: Feature }, OldKind>({
   id: "transfer.old-kinds", feature: "transfer.import-records", name: { en: "Old record readers", zh: "旧版记录读取器" },
 });

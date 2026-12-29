@@ -176,7 +176,8 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
         }
         const alone = stay.workspace.kind === "solo";
         const { entry, round } = markedAs(key);
-        const mark = readMarkState(stay, entry, round, meBy, alone);
+        const mark = readMarkState(stay, entry, round, meBy, alone, row.$.private, row.asWritten?.read);
+        const target = { entries: [markedAs(key)], ...(row.$.private && { private: true }) };
         const untilMs = standsUntil(row);
         const untilDay = Number.isFinite(untilMs) ? localDay(new Date(untilMs).toISOString()) : null;
         const rawText = row.said.text.trim();
@@ -227,7 +228,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
             after: nameOfWords(words.putBackOne),
             icon: "archive-restore",
             item: seen,
-            act: () => act(updateEntries, { entries: [markedAs(key)], set: { away: false } }, []),
+            act: () => act(updateEntries, { ...target, set: { away: false } }, []),
           });
         } else {
           steps.push({
@@ -236,7 +237,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
             after: nameOfWords(words.putAwayOne),
             icon: "archive",
             item: seen,
-            act: () => act(updateEntries, { entries: [markedAs(key)], set: { away: true } }, []),
+            act: () => act(updateEntries, { ...target, set: { away: true } }, []),
           });
           if (concern !== "from-me") {
             steps.push({
@@ -245,7 +246,7 @@ export function messageItemCode(deps: ItemDeps): ItemCode {
               after: nameOfWords(mark.read ? words.stateUnread : words.stateRead),
               icon: mark.read ? "circle-dot" : "check",
               item: seen,
-              act: () => act(updateEntries, { entries: [markedAs(key)], set: { read: !mark.read } }, []),
+              act: () => act(updateEntries, { ...target, set: { read: !mark.read } }, []),
             });
           }
         }

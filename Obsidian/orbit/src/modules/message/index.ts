@@ -1,11 +1,12 @@
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { messageBoard, messageModule } from "../../contracts/message.ts";
+import { messageBoard, messageModule, oldMessageWriter } from "../../contracts/message.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { boardView } from "./board.ts";
 import { composeDialog } from "./compose.ts";
 import { messageItemCode } from "./item.ts";
+import { oldMessages } from "./old.ts";
 import { readOps } from "./read.ts";
 import { waitingMessages } from "./waiting.ts";
 import { words } from "./words.ts";
@@ -31,6 +32,7 @@ export default implement(messageModule, context => {
     operations: {
       ...writeOps(deps),
       ...readOps(deps),
+      importTeamMessages: oldMessageWriter.take, importSoloMessages: oldMessageWriter.take,
       async openMessages(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(messageBoard);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -39,6 +41,7 @@ export default implement(messageModule, context => {
       },
     },
     gives: {
+      "message.old": oldMessages(context),
       "message.board": boardView(deps),
       "message.item": messageItemCode(deps),
       "message.new": composeDialog(deps),

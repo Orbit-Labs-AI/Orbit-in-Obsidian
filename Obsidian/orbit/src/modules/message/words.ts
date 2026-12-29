@@ -110,7 +110,7 @@ export interface NamingContext {
 
 export function mineOf(workspace: "solo" | "team", me: string, identity?: IdentityReads): Mine {
   if (workspace === "solo") return () => true;
-  return (person, written) => !written.old && (person === me || identity?.who(person, { device: written.device, old: written.old }) === me);
+  return (person, written) => person === me || identity?.who(person, { device: written.device, old: written.old }) === me;
 }
 
 export function clip(raw: string, most: number): string {

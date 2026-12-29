@@ -92,8 +92,9 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       screen.keep?.({ audience: audience.value, unread: unreadOnly.value, search: search.value });
     });
 
-    const liveMessages = surface.live<Message>(messages, { where: (row: Message) => !row.$.private });
-    const liveMarks = surface.live<MarkRecord>(marks, { where: (row: MarkRecord) => !row.$.private });
+    const liveMessages = surface.live<Message>(messages, { where: (row: Message) =>
+      !row.$.private || stay.workspace.kind === "solo" && row.$.made.old?.edition === "personal" });
+    const liveMarks = surface.live<MarkRecord>(marks, { where: (row: MarkRecord) => !row.$.private || stay.workspace.kind === "solo" });
 
     const guarded = async <T>(work: () => PromiseLike<T>): Promise<T | undefined> => {
       problem.value = null;
@@ -117,14 +118,21 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
     };
 
     const setMarks = async (keys: readonly MessageKey[], set: { readonly read: boolean } | { readonly away: boolean }, undoText?: Words) => {
-      let lastAct: ActId | undefined;
-      for (let at = 0; at < keys.length; at += inboxLimits.atOnce) {
-        const slice = keys.slice(at, at + inboxLimits.atOnce).map(markedAs);
-        const done = await guarded(() => stay.call(updateEntries, { entries: slice, set }));
-        if (!done) return false;
-        lastAct = done.act;
+      const shared: MessageKey[] = [], personal: MessageKey[] = [];
+      for (const key of keys) {
+        const row = stay.get(messages, key);
+        if (row) (row.$.private ? personal : shared).push(key);
       }
-      if (undoText && keys.length <= inboxLimits.atOnce) showUndo(`message.mark:${keys[0]}`, undoText, lastAct);
+      let lastAct: ActId | undefined;
+      for (const group of [shared, personal]) {
+        for (let at = 0; at < group.length; at += inboxLimits.atOnce) {
+          const entries = group.slice(at, at + inboxLimits.atOnce).map(markedAs);
+          const done = await guarded(() => stay.call(updateEntries, { entries, set, ...(group === personal && { private: true }) }));
+          if (!done) return false;
+          lastAct = done.act;
+        }
+      }
+      if (undoText && (!shared.length || !personal.length) && keys.length <= inboxLimits.atOnce) showUndo(`message.mark:${keys[0]}`, undoText, lastAct);
       return true;
     };
 
@@ -210,7 +218,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         const concern = concernOf(row, meBy, mine);
         if (concern === null) continue;
         const { entry, round } = markedAs(row.message);
-        const mark = readMarkState(stay, entry, round, meBy, alone);
+        const mark = readMarkState(stay, entry, round, meBy, alone, row.$.private, row.asWritten?.read);
         const atMs = row.$.made.at ? Date.parse(row.$.made.at) : Number.NaN;
         const expired = standsUntil(row) <= now;
         allEntries.push({

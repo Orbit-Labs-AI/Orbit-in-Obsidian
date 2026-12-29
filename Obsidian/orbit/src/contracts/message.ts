@@ -2,12 +2,14 @@ import {
   collection, command, contract, day, dialog, either, flag, give, key, list, maybe, moment, one, operation, orNull, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Key, Name, Of, Rec, Stamp } from "../kernel/index.ts";
+import { sightRule } from "./access.ts";
 import { longest, said, sourceOf } from "./comment.ts";
 import { decisions } from "./decision.ts";
 import { act, detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, registeredFiles } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { inboxModule, marks, waiting } from "./inbox.ts";
+import { oldKinds, oldWriter, reportSources } from "./old-records.ts";
 import { tasks } from "./task.ts";
 
 export type MessageKey = Key<"message">;
@@ -21,6 +23,7 @@ const days = whole(1, limits.days, { zh: "在消息板上显示几天；不写�
 
 /** Written once and never changed. Its author and time stand under `$.made`; answers are comments on it. */
 export const messages = collection({
+  oldRights: {},
   id: "message.messages", feature: "message.write", name: { zh: "消息", en: "Messages" }, key: { message: key("message") }, shownAs: "title",
   fields: {
     to: list(recipient, limits.to),
@@ -32,11 +35,16 @@ export const messages = collection({
     /** Orbit itself says it, on the device of its author. */
     automatic: flag(),
     /** What an old file says where nobody can tell today whom or what it means. Words, so nothing can be sent to them. `sure`: the file says whether a person or his agent was meant. `late`: an old Orbit wrote it after this workspace had moved, so its recipient still has to hear of it. */
-    asWritten: maybe(shape({ to: list(text(300), limits.to), sure: flag(), late: flag(), with: list(text(300), 9), about: list(text(1_024), 60) })),
+    asWritten: maybe(shape({
+      to: list(text(300), limits.to), sure: flag(), late: flag(), with: list(text(300), 9), about: list(text(1_024), 60),
+      until: maybe(moment()), read: maybe(flag()), delivery: maybe(one(["pending", "submitted", "failed", "read"])),
+    })),
   },
   replaces: ["team/orbit-notify/record/Collaboration/records/notices/<uuid>.json", "team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json"],
 });
 export type Message = Rec<typeof messages>;
+export const oldMessageWriter = oldWriter(messages, "message.old-messages");
+const solo = { workspace: "solo" } as const;
 
 const draftValues = { to: list(recipient, limits.to), title: text(longest) };
 const draftDays = either(days, text(longest));
@@ -66,7 +74,8 @@ export const mayWithdraw = ({ $: { made } }: Pick<Message, "$">, by: By, mine: M
   !made.old && made.by !== undefined && mine(made.by.person, made) && (!by.agent || made.by.agent?.id === by.agent.id);
 
 /** The last moment on the board. A date that can't be read ends nothing. */
-export const standsUntil = ({ days, $: { made } }: Pick<Message, "days" | "$">): number => {
+export const standsUntil = ({ days, asWritten, $: { made } }: Pick<Message, "days" | "$"> & Partial<Pick<Message, "asWritten">>): number => {
+  if (made.old && asWritten?.until) return Date.parse(asWritten.until);
   const at = Date.parse(made.at ?? "");
   return Number.isNaN(at) ? Infinity : at + (days ?? limits.usualDays) * 86_400_000;
 };
@@ -106,6 +115,7 @@ const content = {
 const posted = shape({ message: which, was: one({ posted: { zh: "已发布", en: "Posted" }, already: { zh: "之前已发布", en: "Posted before" } }) });
 
 export const createMessage = operation({
+  when: solo,
   id: "message.create", feature: "message.write", does: "write", agent: "may",
   name: { zh: "写消息", en: "Write a message" },
   what: { zh: "写给自己的 Agent，或由 Agent 通知、提醒、告诉使用者和其他 Agent。消息进入收件箱供阅读，读后留在消息板，不会让任何 Agent 开始工作。", en: "Write to your agents, or let an agent notify, post a notice, or tell the person and other agents. It stands in the Inbox until read and on the board afterwards; it starts no agent." },
@@ -124,6 +134,7 @@ export const createMessage = operation({
 });
 
 export const createFromOrbit = operation({
+  when: solo,
   id: "message.create-from-orbit", feature: "message.from-orbit", does: "write", agent: "asks",
   name: { zh: "以 Orbit 的名义发布消息", en: "Post a message from Orbit" },
   what: { zh: "由其他模块调用：一件事不论几台设备发现，只发布一次；显示为 Orbit 和发现它的设备。", en: "Called by other modules: one matter is posted once, however many devices notice it. It is shown as Orbit, with the device that noticed it." },
@@ -139,6 +150,7 @@ export const createFromOrbit = operation({
 });
 
 export const withdrawMessage = operation({
+  when: solo,
   id: "message.withdraw", feature: "message.withdraw", does: "write", agent: "may",
   name: { zh: "撤回", en: "Withdraw" },
   what: { zh: "把消息从所有设备的消息板上撤回；写过的内容留在记录文件和 Git 历史中。", en: "Takes a message off the board on all devices; its words stay in the files of the log and in Git’s history." },
@@ -150,6 +162,7 @@ export const withdrawMessage = operation({
 });
 
 export const setDraft = operation({
+  when: solo,
   id: "message.set-draft", feature: "message.write", does: "write", silent: true, agent: "never",
   name: { zh: "记住未发出消息的收件人", en: "Remember whom an unsent message is for" },
   what: { zh: "由写消息的弹窗自己调用，只留在这台设备上；不写 values 则清空。", en: "Called by the dialog itself and kept on this device; without values the entry is emptied." },
@@ -169,6 +182,7 @@ const line = shape({
 export type Line = Of<typeof line>;
 
 export const listMessages = operation({
+  when: solo,
   id: "message.list", feature: "message.agent-reads", does: "read", agent: "may",
   name: { zh: "列出消息", en: "List messages" },
   what: { zh: "列出消息，新的在前。Agent 只会得到写给它的和它写的；标为已读用 inbox.update。", en: "Lists messages, the newest first. An agent gets those to it and from it; it marks them as read with inbox.update." },
@@ -190,6 +204,7 @@ export const listMessages = operation({
 });
 
 export const getMessage = operation({
+  when: solo,
   id: "message.get", feature: "message.with-context", does: "read", agent: "may",
   name: { zh: "读取消息", en: "Read a message" },
   what: { zh: "给出一条消息的全文，以及它提到的每篇笔记和每个条目现在的名称。", en: "Gives a message whole, with the present name of every note and item it is about." },
@@ -206,6 +221,7 @@ export const getMessage = operation({
 });
 
 export const openMessages = operation({
+  when: solo,
   id: "message.open", feature: "message.board", does: "read", agent: "may",
   name: { zh: "打开消息板", en: "Open the message board" },
   what: { zh: "打开消息板；要看某一条，用 detail.open。", en: "Opens the message board; one message opens with detail.open." },
@@ -240,24 +256,38 @@ export const messageItem = on.item({
 export const withdraw = (message: MessageKey, revision: Message["$"]["revision"]) => act(withdrawMessage, { message }, [revision]);
 
 export const messageBoard = view({
+  when: solo,
   id: "message.board", feature: "message.board", name: { zh: "消息板", en: "Message board" }, icon: "messages-square", place: "main", rank: 40,
 });
 export const newMessage = dialog({
+  when: solo,
   id: "message.new", feature: "message.write", name: { zh: "写消息", en: "Write a message" }, icon: "pen-line", size: "medium", main: createMessage,
   input: shape({ to: maybe(list(recipient, limits.to)) }),
 });
 
 export const messageModule = contract({
   id: "message", name: { zh: "消息板", en: "Message board" }, what: { zh: "你和你的 Agent 写给对方的话。", en: "What you and your agents write to each other." },
-  when: { workspace: "solo" },
+  points: [reportSources],
   needs: [detailModule, documentModule, editorModule, inboxModule], collections: [drafts, messages], reads: [decisions, marks, registeredFiles, tasks],
-  operations: { createMessage, createFromOrbit, getMessage, listMessages, openMessages, setDraft, withdrawMessage },
+  operations: {
+    createMessage, createFromOrbit, getMessage, listMessages, openMessages, setDraft, withdrawMessage,
+    importTeamMessages: oldMessageWriter.team, importSoloMessages: oldMessageWriter.solo,
+  },
   gives: [
+    sightRule(messages, ({ before }, by) => {
+      const origin = before.$.made.old;
+      if (!origin) return true;
+      if (by.agent) return false;
+      if (origin.edition === "personal") return by.solo && before.$.private;
+      return origin.edition === "team" && !by.solo && !before.$.private && before.asWritten?.sure === true &&
+        before.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
+    }, [], { solo: true }),
+    give(oldKinds, { id: "message.old", feature: oldMessageWriter.team.feature, data: { feature: oldMessageWriter.team.feature } }),
     messageBoard,
-    command(createMessage, { icon: "pen-line" }),
-    give(items, { id: "message.item", feature: "message.board", data: messageItem }),
+    command(createMessage, { icon: "pen-line", when: solo }),
+    give(items, { id: "message.item", feature: "message.board", data: messageItem, when: solo }),
     newMessage,
-    command(openMessages, { icon: "messages-square" }),
+    command(openMessages, { icon: "messages-square", when: solo }),
     give(waiting, { id: "message.waiting", feature: "message.in-inbox", data: {} }),
   ],
   labels: messageFields,
