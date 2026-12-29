@@ -156,10 +156,11 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     const after = (step: (typeof steps)[number]) => {
       const at = engine.classifier.explainSection(step.to, step.folder), from = engine.classifier.explainSection(step.from, step.folder);
       if (at.reason.by === "store-root") return at;
+      if (!team && from.reason.by === "property") return from;
       const device = devicePlaces[step.from]?.section ?? devicePlaces[step.to]?.section;
       if (device) return { section: device, reason: { by: "place", scope: "device", path: step.to } as SectionReason };
       if (at.reason.by === "glob" && at.reason.scope === "device") return at;
-      const vault = context.get(places, sharedKey(step.from))?.section ?? context.get(places, sharedKey(step.to))?.section;
+      const vault = (gate.canManage(caller.by) ? context.get(places, sharedKey(step.from))?.section : undefined) ?? context.get(places, sharedKey(step.to))?.section;
       if (vault) return { section: vault, reason: { by: "place", scope: "vault", path: step.to } as SectionReason };
       if (at.reason.by === "glob") return at;
       return from.reason.by === "property" ? from : at;
@@ -169,7 +170,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       const group = wanted.filter(step => step.section === section);
       const own = group.every(step => Boolean(devicePlaces[step.to]?.section ?? devicePlaces[step.from]?.section));
       const scope = own ? "device" : engine.defaultMoveScope();
-      if (scope !== "device" && !gate.canManage(caller.by)) throw new Refusal(maintainerRefusal.code, maintainerRefusal.says);
+      if (scope !== "device" && group.some(step => gate.isShared(step.to)) && !gate.canManage(caller.by)) throw new Refusal(maintainerRefusal.code, maintainerRefusal.says);
       for (const step of group) sectionBlocked(step.to, after(step).reason, scope);
     }
     engine.classifier.invalidate();

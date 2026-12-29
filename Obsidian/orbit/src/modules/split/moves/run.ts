@@ -297,7 +297,10 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     }
     if (draft.section && !options.copy) {
       const previous = draft.undoes ? ctx.get(moves, draft.undoes) : undefined, wanted = draft.section.to;
-      askSection?.(caller, rest.filter(isRename).map(step => ({ from: step.from, to: step.to, folder: step.folder, section: previous ? step.restore ?? wanted : wanted })));
+      askSection?.(caller, rest.filter(isRename).flatMap(step => {
+        const section = previous ? step.restore : wanted;
+        return section ? [{ from: step.from, to: step.to, folder: step.folder, section }] : [];
+      }));
     }
     if (options.settleStopped) {
       for (const prev of log()) {
