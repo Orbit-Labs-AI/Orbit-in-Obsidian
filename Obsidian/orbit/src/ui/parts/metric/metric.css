@@ -26,10 +26,6 @@
     cursor: pointer;
   }
 
-  .orbit-metric-open:hover {
-    background: var(--orbit-near);
-  }
-
   .orbit-metric-value[data-none] {
     color: var(--orbit-soft);
     font-size: var(--orbit-part);
@@ -56,14 +52,6 @@
     border-radius: 2px;
     background: var(--orbit-ink);
   }
-
-  .orbit-metric-change {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
-
-  .orbit-metric-change[data-tone="crit"] { color: var(--orbit-crit); }
-  .orbit-metric-change[data-tone="warn"] { color: var(--orbit-warn); }
 
   .orbit-metric-how {
     max-inline-size: 28em;

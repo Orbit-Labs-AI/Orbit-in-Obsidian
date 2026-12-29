@@ -9,6 +9,7 @@ import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
 import { toolsOf } from "../kit/world/platform/tools.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
+import { GONE } from "../../src/kernel/store/table.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => { strictEqual((error as Refusal).reason, wanted, String(error)); return true; };
 const start = async (seed: number, more: readonly Module[] = []): Promise<{ world: World; mac: Device; orbit: Orbit }> => {
@@ -324,6 +325,39 @@ test("a setting is checked by its declaration, travels as a record and has a nor
   deepStrictEqual(rows, [1]);
   end.abort();
   deepStrictEqual((await world.finish(orbit.me.call(findTasks, { words: "FIN" }))).out, { found: [id] });
+});
+
+test("a competing deletion during a chunked creation undo retries before staging stale deletes", { tags: ["ops.undo"] }, async t => {
+  const name = { en: "Batch", zh: "批量" };
+  const rows = collection({ id: "batch.rows", feature: "batch.edit", key: { key: key("row") }, fields: { title: text(40) } });
+  const edit = operation({ id: "batch.edit", feature: "batch.edit", does: "write", agent: "may", name, what: name,
+    input: shape({ count: whole(1, 300) }), writes: [writes(rows, { create: true })], says: () => "batch" });
+  const batch = contract({ id: "batch", name, collections: [rows], operations: { edit } });
+  const module: Module = { of: batch, load: async () => ({ default: implement(batch, () => ({ operations: {
+    edit(tx, { count }) {
+      for (let i = 0; i < count; i++) tx.create(rows, { title: "First" }, { key: `row:${i}` });
+    },
+  } })) }) };
+  const { world, orbit } = await start(116, [module]);
+  const created = await world.finish(orbit.me.call(edit, { count: 300 }));
+  const table = orbit.store.table(rows), lastChanges = table.lastChanges.bind(table);
+  strictEqual(orbit.me.get(rows, "row:0")?.title, "First");
+  let checks = 0, removed = false;
+  t.mock.method(table, "lastChanges", (id: string) => {
+    if (id === "row:0") checks++;
+    return lastChanges(id);
+  });
+  t.mock.method(orbit.work, "breathe", async () => {
+    if (checks < 2 || removed) return;
+    removed = true;
+    await orbit.store.commit({ by: orbit.me.by, op: "batch.remove", via: "window", do: [table.change("row:0", { [GONE]: true })] });
+  });
+  const { out } = await world.finish(orbit.me.call(undo, { act: created.act! }));
+  strictEqual(removed, true);
+  strictEqual(orbit.me.get(rows, "row:0"), undefined);
+  strictEqual(out.undone, 0);
+  strictEqual(out.kept.length, 300);
+  strictEqual(orbit.me.get(rows, "row:299")?.title, "First");
 });
 
 test("undo of a 10,000-change update act completes in one act, reports kept records, and can be undone again in one step", { tags: ["ops.undo"] }, async () => {
