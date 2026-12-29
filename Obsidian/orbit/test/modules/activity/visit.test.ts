@@ -45,7 +45,8 @@ test("alone nobody else is ever named; in a team each stands under his own name,
 test("what is private stands here with a mark and never in an answer to an agent", quick, async () => {
   const world = new World(9), { me, agent, list, orbit } = await desk(world);
   await me(createTask, { title: "For all" });
-  const { tasks: [secret] } = await me(createTask, { title: "Ask the doctor", private: true });
+  const { would, out: { tasks: [secret] } } = await world.finish(orbit.me.call(createTask, { title: "Ask the doctor" }, { dry: true }));
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: orbit.me.via, op: createTask.id, do: would! }, undefined, undefined, true));
   assert.deepEqual((await list({ each: true })).lines.map(one => [one.title, one.private]), [["Ask the doctor", true], ["For all", false]]);
   await me(deleteTask, { tasks: [secret!] }, { expect: orbit.me.get(tasks, secret!)!.$.revision });
   assert.deepEqual((await list({ each: true })).lines.map(one => one.private), [true, true, false], "also when it is gone");

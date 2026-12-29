@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createComment, deleteComment, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { comments, createComment, deleteComment, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, reopenTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { World } from "../../kit/world/world.ts";
@@ -58,7 +58,7 @@ test("comments stand under the words that were written and what they are about; 
   assert.deepEqual([told([line!]), line!.under, line!.item, line!.part, line!.concerns], [["alphaino | A comment was written | Which harbour is meant?"], "Order the labels", thread, comment, true]);
   await me(resolveThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
   assert.deepEqual(told((await list({ record: thread })).lines), ["ada | A thread was resolved | Order the labels", "alphaino | A comment was written | Which harbour is meant?"]);
-  await agent(deleteComment, { comment }, { expect: undefined as never }).catch(() => me(deleteComment, { comment }));
+  await me(deleteComment, { comment }, { expect: orbit.me.get(comments, comment)!.$.revision });
   assert.equal(JSON.stringify(await list({ each: true })).includes("harbour is meant"), false);
 });
 
