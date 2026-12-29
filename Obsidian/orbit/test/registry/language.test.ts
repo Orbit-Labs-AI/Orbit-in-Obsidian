@@ -6,6 +6,8 @@ import { fixture } from "../build/fixture.ts";
 test("a language leak names the text and side, including templates, paired labels and nested choices", { tags: ["ui.language"] }, t => {
   const root = fixture(t, {
     "src/ui/test.ts": 'const a = { en: "Save 文件", zh: "保存 file" }; const b = ["从 Orbit open", "Open"]; const c = { zh: `请 retry ${name}`, en: "Try again" }',
+    "src/shared/aliases.ts": 'const mean = { zh: ["平均", "均值"], en: "average of" }',
+    "src/contracts/examples.ts": 'const examples = [{ zh: "chart: 统计\\nfrom: table above\\nas: lines", en: "chart: Totals\\nfrom: table above\\nas: lines" }]',
     "src/contracts/bad.ts": 'const button = { zh: "请 click", en: "Please click" }; const label = { zh: "untranslated", en: "untranslated" }',
   });
   const errors = checkSourceWords(root);

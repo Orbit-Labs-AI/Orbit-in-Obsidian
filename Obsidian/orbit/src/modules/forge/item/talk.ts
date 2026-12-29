@@ -20,7 +20,7 @@ const words = {
   description: ["正文与讨论", "Description and thread"],
   noBody: ["没有正文", "No description"],
   reactions: ["表情回应", "Reactions"],
-  locked: ["此条目已锁定，无法继续评论。", "This item is locked and cannot receive new comments."],
+  locked: ["这个条目已锁定，无法继续评论。", "This item is locked and cannot receive new comments."],
   signedOut: ["连接 GitHub 账号后即可评论和审阅。", "Connect a GitHub account to comment or review."],
   commentHint: ["以 @{login} 在 {repo}#{n} 评论", "Comment on {repo}#{n} as @{login}"],
   reviewHint: ["审阅提交 {head}（目标分支 {base}），账号 @{login}", "Review commit {head} (base {base}) as @{login}"],

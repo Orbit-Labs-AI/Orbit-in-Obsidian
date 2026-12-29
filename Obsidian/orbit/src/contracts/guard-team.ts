@@ -731,7 +731,7 @@ export const runInstallPreflight = operation({
 export const teamProtectionPart = settingsPart({
   id: "guard.team-protection", feature: "guard.protected-paths", at: "team/team-ways",
   when: teamOnly,
-  name: { zh: "维护者与受保护路径", en: "Maintainers and protected paths" },
+  name: { zh: "保护规则与签名", en: "Protection rules and signing" },
   icon: "shield-check",
 });
 
@@ -741,6 +741,12 @@ export const handOverDialog = dialog({
   name: { zh: "转交维护者名单", en: "Hand over maintainers" },
   icon: "user-check", size: "small",
   input: shape({}),
+});
+
+export const protectedPathsDialog = dialog({
+  id: "guard.paths-dialog", feature: "guard.protected-paths", when: teamMaintainer,
+  name: { zh: "受保护路径", en: "Protected paths" },
+  icon: "folder-lock", size: "medium", input: shape({}),
 });
 
 export const signersDialog = dialog({

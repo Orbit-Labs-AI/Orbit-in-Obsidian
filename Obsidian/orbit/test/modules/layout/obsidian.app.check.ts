@@ -43,7 +43,7 @@ const handedOn = () => hand.run(async () => {
     for (const file of files) texts.push(await adapter.read(file));
     for (const one of folders) await walkThrough(one);
   };
-  if (await adapter.exists("Orbit/log")) await walkThrough("Orbit/log");
+  if (await adapter.exists("Orbit-Ob/log")) await walkThrough("Orbit-Ob/log");
   return texts.join("\n").split("\n").filter(line => line.includes('"op":"layout.save-tab-handoff"') && !line.includes("remote-mac")).length;
 });
 

@@ -17,7 +17,7 @@ export async function start() {
   const orbit: Orbit = await Orbit.open(kernel(), [{ of: documentModule, load: () => import("../../../../src/modules/document/index.ts") }], {
     workspace: { kind: team ? "team" : "solo", name: "Bay" }, person: "ada",
     services: [offer(files, { for: () => vault }), offer(screens, {
-      host, here: host.home, note: state({ path, selected: false }), notes: { picked: () => null, text: unexpected, show: unexpected },
+      host, here: host.home, note: state({ path, selected: false }), notes: { picked: () => null, cursor: () => null, text: unexpected, show: unexpected },
       open: unexpected, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again() {}, pressed: () => orbit.press(),
     })],
   });

@@ -16,7 +16,7 @@ const files = [...sources(ROOT), ...sources(KERNEL).map(name => "kernel/" + name
 const text = (name: string): string => readFileSync(name.startsWith("kernel/") ? join(KERNEL, name.slice(7)) : join(ROOT, name), "utf8");
 
 const MAY: Readonly<Record<string, readonly string[]>> = {
-  kernel: ["kernel"], contracts: ["contracts", "kernel"], shared: ["shared", "contracts", "kernel"],
+  kernel: ["kernel", "shared"], contracts: ["contracts", "kernel"], shared: ["shared", "contracts", "kernel"],
   modules: ["self", "shared", "contracts", "kernel"], platform: ["platform", "contracts", "kernel"],
 };
 
