@@ -121,7 +121,7 @@ export function writes(work: Work): Writes {
     checkRank(rank || null);
     named(tx, [...input.prerequisites ?? [], ...input.related ?? []], input.project);
     if (input.repeat) {
-      if (tx.by.agent) throw new Refusal("ask-first", { zh: "请先创建不重复的任务，再用 task.set-repeat 征求同意。", en: "Create without a repeat, then ask with task.set-repeat." });
+      if (tx.by.agent) throw new Refusal("ask-first", { zh: "请先创建不重复的任务，再单独征求设置重复规则的许可。", en: "Create without a repeat, then ask with task.set-repeat." });
       checkRepeat(input.repeat);
     }
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
