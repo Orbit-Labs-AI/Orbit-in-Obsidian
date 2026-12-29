@@ -5,7 +5,6 @@ import { carriedMoves } from "../../../src/platform/pages/carried-moves.ts";
 import { MemoryPages } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-const tags = ["document.pulled-renames", "document.tabs-follow"];
 const seen = (raw: string) => (bytes: Uint8Array | null) => bytes !== null && new TextDecoder().decode(bytes) === raw;
 const encode = (text: string) => new TextEncoder().encode(text);
 
@@ -44,7 +43,7 @@ function lab(initial: Record<string, string>, fold = false) {
   return { kit, move, seed, log, folders };
 }
 
-test("a chain moves tail first and a cycle keeps the same editors and undo", { tags }, async () => {
+test("a chain moves tail first and a cycle keeps the same editors and undo", { tags: ["document.pulled-renames", "document.tabs-follow"] }, async () => {
   const { kit, move, log } = lab({ "A.md": "a", "B.md": "b", "X.md": "x", "Y.md": "y" });
   const x = kit.openPane("X.md"), y = kit.openPane("Y.md");
   x.type("!", 1);
@@ -57,7 +56,7 @@ test("a chain moves tail first and a cycle keeps the same editors and undo", { t
   assert.deepEqual([...kit.files.keys()].filter(name => name.includes("Orbit kept")), []);
 });
 
-test("a case-only change crosses a free name on a case-insensitive disk", { tags }, async () => {
+test("a case-only change crosses a free name on a case-insensitive disk", { tags: ["document.pulled-renames", "document.tabs-follow"] }, async () => {
   const { kit, move, log } = lab({ "Note.md": "words" }, true);
   const pane = kit.openPane("Note.md");
   pane.type("!", 5);
@@ -66,7 +65,7 @@ test("a case-only change crosses a free name on a case-insensitive disk", { tags
   assert.deepEqual([pane.path, pane.text, kit.readRaw("note.md")], ["note.md", "words!", "words"]);
 });
 
-test("composition holds a rename; a compatible text then joins unsaved words at the new path", { tags }, async () => {
+test("composition holds a rename; a compatible text then joins unsaved words at the new path", { tags: ["document.pulled-renames", "document.tabs-follow"] }, async () => {
   const raw = "first\n\nlast\n", from = "First.md", to = "Folder/Other.md";
   const { kit, move, folders } = lab({ [from]: raw });
   const pane = kit.openPane(from);
@@ -84,7 +83,7 @@ test("composition holds a rename; a compatible text then joins unsaved words at 
   assert.equal(kit.readRaw(to), pane.text);
 });
 
-test("a destination that appears during verification and a changed source both stay local", { tags }, async () => {
+test("a destination that appears during verification and a changed source both stay local", { tags: ["document.pulled-renames", "document.tabs-follow"] }, async () => {
   const { kit, move, seed, log } = lab({ "A.md": "a", "B.md": "b" });
   const result = await move([["A.md", "Other.md"], ["B.md", "New.md"]], async () => {
     seed("Other.md", "mine");
@@ -95,7 +94,7 @@ test("a destination that appears during verification and a changed source both s
   assert.equal(log.length, 0);
 });
 
-test("a folder of 500 notes changes names without a duplicate or a rewrite", { tags }, async () => {
+test("a folder of 500 notes changes names without a duplicate or a rewrite", { tags: ["document.pulled-renames", "document.tabs-follow"] }, async () => {
   const pairs: [string, string][] = Array.from({ length: 500 }, (_, i) => ["Old/" + i + ".md", "New/" + i + ".md"]);
   const { kit, move, log } = lab(Object.fromEntries(pairs.map(([from]) => [from, from])));
   assert.equal((await move(pairs)).size, 500);

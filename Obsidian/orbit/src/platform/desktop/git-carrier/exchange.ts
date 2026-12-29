@@ -1,4 +1,5 @@
 import { isUtf8 } from "node:buffer";
+import { moveGroups } from "../../pages/carried-moves.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../../contracts/sync.ts";
 import { GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
@@ -560,6 +561,57 @@ export class Exchange {
     return small;
   }
 
+  async #moveNotes(list: string[], signal: AbortSignal, verify: () => Promise<void>, brought: { path: string; gone?: true }[]) {
+    const { carriedMoves, folder, repo } = this.#is;
+    if (!carriedMoves || !this.#moves.length || !list.some(isNote)) return list;
+    const pending = new Set(list);
+    const targets = this.#moves.filter(({ to }) => pending.has(to));
+    let at = 0;
+    for await (const object of repo.objects(targets.map(({ to }) => ({ oid: this.#there.get(to)! })), { signal })) {
+      if (!object) throw new GitError("damaged");
+      const { to } = targets[at++]!;
+      if (await this.#converted(to, object.bytes, signal)) this.held.set(to, "type-off");
+    }
+    const pairs: Rename[] = [];
+    for (const group of moveGroups(this.#moves)) {
+      if (group.every(({ from }) => !folder.files.has(from))) continue;
+      const names = group.flatMap(({ from, to }) => [from, to]);
+      if (names.every(path => pending.has(path) && !this.held.has(path) && !this.#touched.has(path))
+        && group.every(({ from, seen }) => folder.files.get(from)?.oid === seen)) pairs.push(...group);
+      else {
+        const why = names.some(path => this.held.get(path) === "open") ? "open" : "name";
+        for (const path of names) if (pending.has(path) && !this.held.has(path)) this.held.set(path, why);
+      }
+    }
+    if (pairs.length) {
+      const moved = await carriedMoves(pairs, verify);
+      const paths = new Set<string>();
+      for (const { from, to, seen } of pairs) {
+        const why = moved.get(from);
+        if (why !== null) {
+          this.held.set(from, why ?? "busy");
+          this.held.set(to, why ?? "busy");
+          continue;
+        }
+        this.#renames.delete(from);
+        this.#apart.set(to, seen);
+        this.#dirty = true;
+        this.#touched.delete(from);
+        this.#touched.delete(to);
+        if (from.toLowerCase() === to.toLowerCase()) folder.files.delete(from);
+        else paths.add(from);
+        paths.add(to);
+      }
+      await folder.look(paths, signal, path => this.held.set(path, "busy"));
+      for (const { from, to } of pairs) if (moved.get(from) === null) {
+        if (!this.#there.has(from) && !folder.files.has(from)) brought.push({ path: from, gone: true });
+        if (this.#way(to) === "settled") brought.push({ path: to });
+      }
+      await this.#save(signal);
+    }
+    return list.filter(path => !this.held.has(path) && this.#way(path) === "in");
+  }
+
   async #bring(signal: AbortSignal, list = this.#list("in")) {
     const { repo, copy, folder, waits, passed, port, note, guard } = this.#is;
     const brought: { path: string; gone?: true }[] = [], missing = new Set<string>();
@@ -598,41 +650,7 @@ export class Exchange {
       }
     };
     if (list.length) await copy.verify(signal);
-    if (this.#is.carriedMoves && this.#moves.length && list.some(isNote)) {
-      const pending = new Set(list);
-      const pairs = this.#moves.filter(({ from, to, seen }) => {
-        if (folder.files.get(from)?.oid !== seen) return false;
-        if (pending.has(from) && pending.has(to)) return true;
-        if (pending.has(from)) this.held.set(from, this.held.get(to) === "open" ? "open" : "name");
-        if (pending.has(to)) this.held.set(to, this.held.get(from) === "open" ? "open" : "name");
-        return false;
-      });
-      if (pairs.length) {
-        const moved = await this.#is.carriedMoves(pairs, verify);
-        const paths = new Set<string>();
-        for (const { from, to, seen } of pairs) {
-          const why = moved.get(from);
-          if (why !== null) {
-            this.held.set(from, why ?? "busy");
-            this.held.set(to, why ?? "busy");
-            continue;
-          }
-          this.#renames.delete(from);
-          this.#apart.set(to, seen);
-          this.#dirty = true;
-          if (from.toLowerCase() === to.toLowerCase()) folder.files.delete(from);
-          else paths.add(from);
-          paths.add(to);
-        }
-        await folder.look(paths, signal, path => this.held.set(path, "busy"));
-        for (const { from, to } of pairs) if (moved.get(from) === null) {
-          if (!this.#there.has(from)) brought.push({ path: from, gone: true });
-          if (this.#way(to) === "settled") brought.push({ path: to });
-        }
-        await this.#save(signal);
-      }
-      list = list.filter(path => !this.held.has(path) && this.#way(path) === "in");
-    }
+    list = await this.#moveNotes(list, signal, verify, brought);
     const batch: Page[] = [];
     const flush = async () => {
       const results = await Promise.allSettled(batch.splice(0).map(land));
