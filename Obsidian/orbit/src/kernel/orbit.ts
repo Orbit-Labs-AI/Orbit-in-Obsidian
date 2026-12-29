@@ -55,6 +55,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
+  logCoverage(removed: ReadonlyMap<string, string>, kept: ReadonlyMap<string, string>, signal: AbortSignal): Promise<ReadonlySet<string>>;
   readonly device: string;
   readonly work: Jobs;
   has(service: Service): boolean;
@@ -656,6 +657,7 @@ export class Orbit {
     };
     const context: Context = {
       ...watch, device: this.store.device,
+      logCoverage: (removed, kept, signal) => this.store.log.covered(removed, kept, signal),
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named);
         return turn => this.#speaker(this.#bind(signal, { ...from, via: "automatic", signal: turn }));
