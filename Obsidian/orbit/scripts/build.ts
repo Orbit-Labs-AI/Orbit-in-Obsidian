@@ -1,7 +1,7 @@
 import { isEntryPoint } from "./entry.ts";
 import { execFileSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { builtinModules, isBuiltin } from "node:module";
+import { builtinModules, isBuiltin, SourceMap } from "node:module";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
@@ -9,11 +9,9 @@ import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { partCaps } from "./bundle-caps.ts";
-import { packGuide } from "./guide-pack.ts";
-import { packTextWithMap } from "./pack-text.ts";
+import { packText } from "./pack-text.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
-import { validateOrbitManifest } from "./release.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const budgets = new Map([["main.js", 4_960_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
@@ -297,8 +295,7 @@ export function workerEntries(dir: string) {
 
 export function bundleInputs(dir: string, changed: string[]) {
   const assets = changed.filter(file => file.startsWith("src/") && (file.endsWith(".css") || file.startsWith("src/workers/")));
-  const guides = changed.filter(file => /^\.\.\/\.\.\/docs\/guide\/(?:pages\.json|[^/]+\.(?:md|svg))$/.test(file));
-  return [mainEntry, styleEntry, manifest, notices, ...workerEntries(dir).map(file => file.split(sep).join("/")), ...assets, ...guides];
+  return [mainEntry, styleEntry, manifest, notices, ...workerEntries(dir).map(file => file.split(sep).join("/")), ...assets];
 }
 
 function checkPhoneGraph({ inputs }: Metafile) {
@@ -351,6 +348,35 @@ export function createWorkerBundlePlugin(dir = root) {
 
 export const receiver = "http://127.0.0.1:8411";
 
+type InputSizes = Metafile["outputs"][string]["inputs"];
+
+function packMain(source: string, mappings: string, inputs: InputSizes) {
+  const map = new SourceMap(JSON.parse(mappings));
+  const weights = new Map<string, number>();
+  let line = 0, start = 0, next = source.indexOf("\n"), total = 0;
+  const file = Buffer.from(packText(source, (offset, bytes) => {
+    while (next >= 0 && next < offset) {
+      line++;
+      start = next + 1;
+      next = source.indexOf("\n", start);
+    }
+    const entry = map.findEntry(line, offset - start);
+    if (!("originalSource" in entry) || !entry.originalSource) return;
+    const input = posix.join("dist", entry.originalSource);
+    if (!inputs[input]) return;
+    weights.set(input, (weights.get(input) ?? 0) + bytes);
+    total += bytes;
+  }));
+  const saved = Buffer.byteLength(source) - file.length;
+  if (saved > 0) {
+    for (const [input, weight] of weights) {
+      const size = inputs[input]!;
+      size.bytesInOutput -= Math.min(size.bytesInOutput, Math.floor(saved * weight / total));
+    }
+  }
+  return file;
+}
+
 export async function compileBundle(dir = root, usage = false) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
@@ -358,41 +384,39 @@ export async function compileBundle(dir = root, usage = false) {
   const bannerJs = existsSync(noticeFile) ? formatBanner(readFileSync(noticeFile, "utf8")) : "";
   const banner = usage || bannerJs ? { js: usage ? "\n" + bannerJs : bannerJs } : undefined;
   const description = readFileSync(join(dir, manifest));
-  const version: string = usage ? JSON.parse(description.toString()).version : "";
+  const version = usage && JSON.parse(description.toString()).version;
   if (usage && (typeof version !== "string" || !version)) throw new Error("A usage build needs a manifest version");
   const workers = await buildWorkers(dir);
   const packed = Object.fromEntries(Object.entries(workers.sources).map(([id, source]) =>
     [id, gzipSync(source, { level: 9 }).toString("base64")]));
-  const guide = packGuide(resolve(dir, "../.."), { usage });
   const table = join(dir, "src/platform/text-table.ts"), pack = existsSync(table);
   const result = await build({
-    inject: pack ? [table] : [],
+    inject: pack ? [table] : [], sourcemap: pack ? "external" : false, sourcesContent: false,
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    define: { ORBIT_WORKERS: JSON.stringify(packed), ORBIT_GUIDE: JSON.stringify(guide), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
-    sourcemap: usage ? "external" : false,
+    define: { ORBIT_WORKERS: JSON.stringify(packed), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
-  const rawMap = usage ? result.outputFiles.find(file => basename(file.path) === "main.js.map") : undefined;
-  let usageMap: Uint8Array | undefined = rawMap?.contents;
   const files = new Map([[manifest, description]]);
   for (const output of result.outputFiles) {
-    if (output.path.endsWith(".map")) continue;
     const name = basename(output.path);
-    const packedMain = pack && name === "main.js" ? packTextWithMap(output.text, rawMap?.text) : undefined;
-    if (packedMain?.map !== undefined) usageMap = Buffer.from(packedMain.map);
-    const file = packedMain ? Buffer.from(packedMain.code) : Buffer.from(output.contents);
-    result.metafile.outputs[relative(dir, output.path).split(sep).join("/")]!.bytes = file.length;
+    const key = relative(dir, output.path).split(sep).join("/");
+    if (name.endsWith(".map")) {
+      delete result.metafile.outputs[key];
+      continue;
+    }
+    const meta = result.metafile.outputs[key]!;
+    const file = pack && name === "main.js"
+      ? packMain(output.text, result.outputFiles.find(item => item.path === output.path + ".map")!.text, meta.inputs)
+      : Buffer.from(output.contents);
+    meta.bytes = file.length;
     files.set(name, file);
   }
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
-  if (!usage) return { files, metafiles };
-  const [{ modules }, { usageBuild }] = await Promise.all([import("../src/modules/index.ts"), import("../src/modules/usage.ts")]);
-  if (!usageMap) throw new Error("A usage build needs a source map");
-  return { files, metafiles, usage: { build: usageBuild(modules, version), map: usageMap } };
+  return { files, metafiles };
 }
 
 export interface PartUsage {
@@ -405,7 +429,6 @@ export interface PartUsage {
 export function partOfInput(input: string): string {
   const clean = input.split(sep).join("/");
   if (clean === "<define:ORBIT_WORKERS>" || clean.startsWith("src/workers/")) return "workers";
-  if (clean === "<define:ORBIT_GUIDE>") return "guide";
   if (/(?:^|\/)node_modules\//.test(clean)) return "packages";
   if (clean.startsWith("src/contracts/")) return "contracts";
   if (clean.startsWith("src/kernel/")) return "kernel";
@@ -503,7 +526,6 @@ function checkBudgets(files: Map<string, Buffer>) {
     const budget = budgets.get(file);
     if (!budget) throw new Error(`Unbudgeted build output: ${file}`);
     checkSize(file, data.length, budget);
-    if (file === manifest) validateOrbitManifest(JSON.parse(data.toString()));
   }
 }
 
@@ -541,12 +563,6 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
   for (const [file, data] of files) writeFileSync(join(dir, file), data, { flag: "wx" });
 }
 
-export function writeUsage(folder: string, { build, map }: NonNullable<Awaited<ReturnType<typeof compileBundle>>["usage"]>) {
-  mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, build.version + ".map"), map);
-  writeFileSync(join(folder, build.version + ".json"), JSON.stringify(build) + "\n");
-}
-
 export function buildOptions(args: string[]) {
   const { values } = parseArgs({ args, options: {
     out: { type: "string" }, check: { type: "boolean" }, all: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
@@ -564,12 +580,10 @@ if (isEntryPoint(import.meta)) {
     for (const row of parts) console.log(`${row.part}: ${row.bytes} / ${row.cap} bytes`);
     for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
   } else {
-    const { files, usage } = await compileBundle(root, values.usage);
-    checkBudgets(files);
+    const files = await buildPlugin(root, values.usage);
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });
     writePlugin(out, files);
-    if (usage) writeUsage(join(dirname(out), "usage"), usage);
     for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
   }
 }

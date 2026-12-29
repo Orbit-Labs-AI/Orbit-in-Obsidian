@@ -43,6 +43,64 @@ test("the shipped text table preserves bilingual data, object identity, escapes 
   assert.ok(main.length < 12_000, "repeated static text should be packed once");
 });
 
+test("packing saves bytes on short repeated values and preserves nested copies, keys, receivers and literal text", { tags: ["runtime.staged-startup"] }, async t => {
+  const special = "𠮷\u2028\u2029\u0000$& \` \\\\ \"\n离线同步\ud800";
+  const data = { nested: [{ text: special, list: ["first", "second"] }], truth: true, none: null };
+  const steps = Array.from({ length: 700 }, (_, i) =>
+    `x.longCounter += x?.readCounter("small value", ${i}) ?? 0;`).join("\n");
+  const input = {
+    "manifest.json": "{}",
+    "src/main.ts": `export function read(id) { return { id, data: ${JSON.stringify(data)}, other: ${JSON.stringify(JSON.stringify(data))} }; }
+      export function add(x) { ${steps} return x.longCounter; }
+      export function classify(x) {
+        switch (typeof x === "string" ? x : "") { case "small value": return \`untagged text with \\\\ and 𠮷\`; default: return ""; }
+      }
+      export function unusual() { return [{__proto__: {value: 2}}, [-0], [1,,3], {"a long property name": 1}]; }`,
+  };
+  const raw = fixture(t, input);
+  const root = fixture(t, {
+    ...input,
+    "src/platform/worker.ts": readFileSync(new URL("../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/platform/text-table.ts": readFileSync(new URL("../../src/platform/text-table.ts", import.meta.url), "utf8"),
+  });
+  linkDependencies(root);
+  const baseline = (await compileBundle(raw)).files.get("main.js")!.length;
+  const { files, metafiles } = await compileBundle(root);
+  const main = files.get("main.js")!;
+  const charged = [...measureParts(metafiles[0]!).values()].reduce((total, part) => total + part.bytes, 0);
+  assert.ok(charged <= main.length && main.length - charged < 1_000, `charged ${charged} for ${main.length} emitted bytes`);
+  assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  const exports = {} as {
+    read(id: number): { id: number; data: typeof data; other: string };
+    add(x: unknown): number;
+    classify(x: unknown): string;
+    unusual(): [{ value: number }, [number], number[], Record<string, number>];
+  };
+  const module = { exports };
+  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
+  const api = module.exports;
+  const first = api.read(1);
+  first.data.nested[0]!.list.push("changed");
+  first.data.nested[0]!.text = "changed";
+  assert.equal(JSON.stringify(api.read(2)), JSON.stringify({ id: 2, data, other: JSON.stringify(data) }));
+  const counter = { longCounter: 0, readCounter(key: string, i: number) {
+    assert.ok(this === counter);
+    assert.equal(key, "small value");
+    assert.equal(this.longCounter, i);
+    return 1;
+  } };
+  assert.equal(api.add(counter), 700);
+  assert.equal(api.classify("small value"), "untagged text with \\ and 𠮷");
+  assert.equal(api.classify(null), "");
+  const [proto, negative, hole, key] = api.unusual();
+  assert.equal(proto.value, 2);
+  assert.equal(Object.hasOwn(proto, "__proto__"), false);
+  assert.ok(Object.is(negative[0], -0));
+  assert.equal(1 in hole, false);
+  assert.equal(key["a long property name"], 1);
+  assert.ok(baseline - main.length >= 10_000, `Expected to save 10 kB; baseline ${baseline}, packed ${main.length}`);
+});
+
 test("a script runs as the entry point even on Node without import.meta.main", () => {
   const filename = import.meta.filename;
   assert.equal(isEntryPoint({ filename }, filename), true);
