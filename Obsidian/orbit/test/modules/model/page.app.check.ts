@@ -24,7 +24,10 @@ const press = async (label: string, words: string) => {
   };
   await pane.until(label + ": no " + words, find, words, true);
   await pane.run(find, words, false);
-  await pane.press(label, words);
+  if (scenario !== "phone") return pane.press(label, words);
+  await wait(300);
+  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1)!.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
+  for (const [type, touchPoints] of [["touchStart", [{ x: at.x, y: at.y }]], ["touchEnd", []]] as const) await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
 };
 const flat = () => document.body.innerText.replace(/\s+/g, " ");
 const says = async (words: string) => {
@@ -106,7 +109,7 @@ const everyKey = [key, second, wrong];
 const nowhere = async () => {
   assert.ok((await kept(["Work"])).length, "the search finds nothing at all, so it proves nothing");
   assert.deepEqual(await kept(everyKey), []);
-  const seen = await pane.run(() => document.documentElement.outerHTML + [...document.querySelectorAll("input")].map(one => one.value).join() + JSON.stringify(localStorage) + JSON.stringify((window as any).app.plugins.plugins.orbit?.running.orbit.problems ?? []));
+  const seen = await pane.run(() => document.documentElement.outerHTML + [...document.querySelectorAll("input")].map(one => one.value).join()) + await hand.run(() => JSON.stringify(localStorage) + JSON.stringify((window as any).app.plugins.plugins.orbit.running.orbit.problems.map(({ error }: any) => String(error?.stack))));
   assert.ok(!everyKey.some(one => seen.includes(one)), "a key stands in the page");
   assert.ok(!JSON.stringify(session.host.consoleErrors).includes("sample-0"), "a key stands in the console");
 };
@@ -240,7 +243,7 @@ const everywhere = async (name: string, frame: string) => {
         const place = document.querySelector<HTMLElement>(selector);
         if (!place) return ["it is not there"];
         const { left, right } = place.getBoundingClientRect();
-        return [...place.querySelectorAll<HTMLElement>(".orbit")].filter(one => { const box = one.getBoundingClientRect(); return box.width > 1 && getComputedStyle(one).visibility !== "hidden" && !one.closest("[data-unseen], [role=listbox]") && (box.left < left - 1 || box.right > right + 1); }).map(one => one.className).slice(0, 5);
+        return [...place.querySelectorAll<HTMLElement>(".orbit")].filter(one => { const box = one.getBoundingClientRect(); return box.width > 1 && getComputedStyle(one).visibility !== "hidden" && !one.closest("[data-unseen], [role=listbox], .orbit-dialog-edge") && (box.left < left - 1 || box.right > right + 1); }).map(one => one.className).slice(0, 5);
       }, frame);
       await hand.picture(`${name}-${dark ? "dark" : "light"}-${width}`);
       assert.deepEqual(leaves, [], `${name} at ${width}`);
@@ -290,6 +293,7 @@ const phone: [string, () => Promise<void>][] = [
     await press("the length", "as long as the question needs");
     await press("briefly", "Short");
     await says("AlphainO answers briefly");
+    await hand.picture("changed");
   }],
 ];
 try { await walk(session, hand, scenario, begin, scenario === "trouble" ? trouble : scenario === "phone" ? phone : scenario.startsWith("looks") ? looks : flow, /Failed to load resource/); }

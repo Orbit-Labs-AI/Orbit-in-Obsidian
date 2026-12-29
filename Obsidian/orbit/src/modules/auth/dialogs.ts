@@ -80,15 +80,15 @@ const EnterKey = component({
     return h(SettingSheet, { act: h(Button, { label: account.value ? ["保存并检查", "Save and check"] : ["连接", "Connect"], tone: "main", blocked: missing(), onPress: ({ event }) => send(event) }) },
       one ? h(SettingIntro, { text: [`${name} 的账号“${one.label}”。新密钥一保存，原来的马上失效。`, `The account “${one.label}” at ${name}. The present key ends as soon as another is saved.`] })
         : h(Segmented, {
-          label: ["服务商", "Provider"], along: "column", value: provider, onPick: () => { key.value = ""; offerName(); },
+          label: ["服务商", "Provider"], value: provider, onPick: () => { key.value = ""; offerName(); },
           options: ways.value.filter(way => way.method === "api-key").map(way => ({ id: way.provider, label: asWritten(way.providerName), ...(way.blocked && { blocked: pair(way.blocked.says) }) })),
         }),
       plan?.blocked && h(SettingIntro, { text: pair(plan.blocked.says) }),
       !one && h(PlainField, { label: ["账号的名字", "Name of the account"], value: label, kind: "words", note: ["只为自己认得它，会显示在设置里", "For you to know it by; the settings show it"] }),
       h(PlainField, { label: ["API 密钥", "API key"], value: key, kind: "secret", first: Boolean(input.provider ?? input.account) }),
       h(SettingIntro, { text: at
-        ? [`密钥只存进这台设备的钥匙串，不写进仓库，也不会同步。它只发给 ${name}；你提问时，问题和为它读到的内容也发给 ${name}，费用由这个账号付。检查密钥不花钱，但看不出账号里还有没有余额。`,
-          `The key is kept only in the keychain of this device, never in the vault, and is not synced. It is sent to ${name} alone. When you ask, the question and what is read for it go to ${name} too, and this account pays. Checking the key costs nothing, but doesn't show whether the account has credit.`]
+        ? [`密钥只存进这台设备的钥匙串，不写进仓库，也不会同步，只发给 ${name}。你的问题和为它读到的内容也会发给 ${name}，费用由这个账号付。检查密钥不花钱，但看不出还有没有余额。`,
+          `The key stays in the keychain of this device, never in the vault, and goes to ${name} alone. Your questions and what is read for them go to ${name} too, and this account pays. A check costs nothing, but can't show whether there is credit.`]
         : ["密钥只存进这台设备的钥匙串，不写进仓库，也不会同步。", "The key is kept only in the keychain of this device, never in the vault, and is not synced."] }),
       closed.value && h(AlertBar, { tone: "crit", text: pair(closed.value.says) }),
       trouble.value && h(AlertBar, {
