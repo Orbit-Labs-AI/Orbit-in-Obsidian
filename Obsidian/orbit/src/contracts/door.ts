@@ -47,7 +47,8 @@ export type WorkerModelApi =
   | "google-generative-ai"
   | "anthropic-messages"
   | "openai-responses"
-  | "openai-completions";
+  | "openai-completions"
+  | "mistral-conversations";
 
 /** What search asks a model: one question and one answer in JSON, without a worker in between. */
 export type SearchModelApi = "openai-embeddings" | "rerank" | "typesafe-system-one";

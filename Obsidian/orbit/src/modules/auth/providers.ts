@@ -1,6 +1,7 @@
 import type { ConnectWay, OtherWay } from "../../contracts/auth.ts";
 import type { Net } from "../../contracts/services.ts";
 import type { Words } from "../../kernel/index.ts";
+import { deepseek, groq, minimax, mistral, moonshotai, openrouter, xai, type ProviderRoute } from "../../shared/model/routes.ts";
 
 export interface Provider {
   readonly id: string;
@@ -10,6 +11,7 @@ export interface Provider {
   readonly begins: readonly string[];
   /** Where the models are listed, which shows whether a key works. A server of the person's own may not have it; then its first request shows it. */
   readonly list: { readonly path: string; readonly holds: string; readonly headers?: Readonly<Record<string, string>>; readonly missing?: true };
+  readonly keyName?: Words;
   readonly plan?: { readonly name: Words; readonly why: string; readonly says: Words };
   signIn(key: string, web: boolean): Readonly<Record<string, string>>;
   refuses(status: number, body: string): boolean;
@@ -20,6 +22,19 @@ const notRegistered = (name: string): Words => ({
   zh: `Orbit 还没有在 ${name} 登记，暂时不能用订阅登录。可以改用 API 密钥。`,
   en: `Orbit isn't registered at ${name} yet, so signing in with a subscription isn't possible. An API key works.`,
 });
+
+const bearer = (key: string) => ({ authorization: `Bearer ${key}` });
+const hosted = ({ provider: id, name, address }: ProviderRoute, path: string, begins: readonly string[] = [], holds = "data"): Provider => ({
+  id, name, address: new URL(address("")).origin, begins, list: { path, holds }, signIn: bearer, refuses: status => status === 401,
+});
+
+const kimiCode = {
+  id: "kimi-coding", name: "Kimi Code",
+  says: {
+    zh: "Kimi Code 订阅仅限个人交互使用。Orbit 还不能排除自动请求，请改用 Moonshot AI 的 API 密钥。",
+    en: "Kimi Code subscriptions are for personal interactive use only. Orbit can't exclude automated requests yet. Use a Moonshot AI API key instead.",
+  },
+};
 
 export const providers: readonly Provider[] = [
   {
@@ -43,6 +58,17 @@ export const providers: readonly Provider[] = [
     signIn: key => ({ "x-goog-api-key": key }), refuses: (status, body) => status === 401 || status === 400 && body.includes("API_KEY_INVALID"),
     plan: plan("Google AI Ultra 订阅", "Google AI Ultra subscription", "not-registered", notRegistered("Google")),
   },
+  hosted(deepseek, "/models"),
+  hosted(moonshotai, "/v1/models"),
+  {
+    ...hosted(minimax, "/anthropic/v1/models"),
+    signIn: key => ({ "x-api-key": key }),
+    keyName: { zh: "API 密钥或 M Plan 密钥", en: "API key or M Plan key" },
+  },
+  hosted(xai, "/v1/models", ["xai-"]),
+  hosted(openrouter, "/api/v1/key", ["sk-or-"], "current-key"),
+  hosted(groq, "/openai/v1/models", ["gsk_"]),
+  hosted(mistral, "/v1/models"),
 ];
 export const providerAt = (id: string): Provider | undefined => providers.find(one => one.id === id);
 export const ownServer = ({ provider: id, providerName: name, keyAt: address }: OtherWay & { readonly keyAt: string }): Provider => ({
@@ -50,7 +76,7 @@ export const ownServer = ({ provider: id, providerName: name, keyAt: address }: 
   signIn: key => ({ authorization: `Bearer ${key}` }), refuses: status => status === 401,
 });
 export const looksLikeKey = (text: string): boolean => /(?:^|\s)sk-/.test(text) || providers.some(({ begins }) => begins.some(start => text.includes(start)));
-export const ownerOf = (key: string): Provider | undefined => providers.find(({ begins }) => begins.some(start => key.startsWith(start)));
+export const ownerOf = (key: string): Pick<Provider, "id" | "name"> | undefined => key.startsWith("sk-kimi-") ? kimiCode : providers.find(({ begins }) => begins.some(start => key.startsWith(start)));
 
 export function takes({ address: base }: Provider, address: string): boolean {
   try {
@@ -59,15 +85,18 @@ export function takes({ address: base }: Provider, address: string): boolean {
   } catch { return false; }
 }
 
-export const waysOf = (blocked: ConnectWay["blocked"], accountsAt: (provider: string) => number): readonly ConnectWay[] => providers.flatMap(({ id, name, plan }): ConnectWay[] => {
+export const waysOf = (blocked: ConnectWay["blocked"], accountsAt: (provider: string) => number): readonly ConnectWay[] => [...providers.flatMap(({ id, name, plan, keyName }): ConnectWay[] => {
   const n = accountsAt(id), says = blocked?.says ?? (n
-    ? { zh: `已经连接 ${n} 个 ${name} 账号。`, en: `${n} ${n === 1 ? "account" : "accounts"} at ${name} ${n === 1 ? "is" : "are"} connected.` }
+    ? { zh: `已保存 ${n} 个 ${name} 账号。`, en: `${n} ${n === 1 ? "account" : "accounts"} at ${name} ${n === 1 ? "is" : "are"} saved on this device.` }
     : { zh: `还没有连接 ${name} 的账号。`, en: `No account at ${name} is connected yet.` });
   return [
-    { provider: id, providerName: name, method: "api-key", name: { zh: "API 密钥", en: "API key" }, says, act: blocked ? "none" : "connect", blocked },
+    { provider: id, providerName: name, method: "api-key", name: keyName ?? { zh: "API 密钥", en: "API key" }, says, act: blocked ? "none" : "connect", blocked },
     ...plan ? [{ provider: id, providerName: name, method: "plan" as const, name: plan.name, says: plan.says, act: "none" as const, blocked: { why: plan.why, says: plan.says } }] : [],
   ];
-});
+}), {
+  provider: kimiCode.id, providerName: kimiCode.name, method: "plan", name: { zh: "Kimi Code 订阅", en: "Kimi Code subscription" },
+  says: kimiCode.says, act: "none", blocked: { why: "interactive-only", says: kimiCode.says },
+}];
 /** What another module says about its way, and that the key is still missing where it takes one. */
 export const otherWay = ({ keyAt, ...way }: OtherWay, blocked: ConnectWay["blocked"], accountsAt: (provider: string) => number): ConnectWay =>
   keyAt === undefined || accountsAt(way.provider) ? way
@@ -76,7 +105,14 @@ export const otherWay = ({ keyAt, ...way }: OtherWay, blocked: ConnectWay["block
 
 export type Answer = "ready" | "refused" | "offline" | "silent" | "busy" | "turned-away";
 const lists = (body: string, holds: string): boolean => {
-  try { return Array.isArray((JSON.parse(body) as Record<string, unknown> | null)?.[holds]); } catch { return false; }
+  try {
+    const reply = JSON.parse(body) as Record<string, unknown> | null;
+    if (holds !== "current-key") return Array.isArray(reply?.[holds]);
+    const data = reply?.data;
+    return typeof data === "object" && data !== null && "label" in data && typeof data.label === "string"
+      && !("disabled" in data && data.disabled) && !("is_management_key" in data && data.is_management_key)
+      && !("is_provisioning_key" in data && data.is_provisioning_key);
+  } catch { return false; }
 };
 
 export async function ask(provider: Provider, signIn: Readonly<Record<string, string>>, net: Net, signal: AbortSignal): Promise<Answer> {

@@ -7,6 +7,15 @@ export const hosts = { anthropic: "api.anthropic.com", openai: "api.openai.com",
   openrouter: "openrouter.ai", groq: "api.groq.com", mistral: "api.mistral.ai",
 } as const;
 export type StandInName = keyof typeof hosts;
+export const hosted = [
+  ["deepseek", "deepseek-flash", "/chat/completions"],
+  ["moonshotai", "kimi-k2.6", "/v1/chat/completions"],
+  ["minimax", "MiniMax-M2.7", "/anthropic/v1/messages?beta=true"],
+  ["xai", "grok-4.3", "/v1/responses"],
+  ["openrouter", "deepseek/deepseek-v4-pro", "/api/v1/chat/completions"],
+  ["groq", "openai/gpt-oss-120b", "/openai/v1/chat/completions"],
+  ["mistral", "codestral-2508", "/v1/chat/completions"],
+] as const;
 export type Mood = "answers" | "silent" | "broken" | "busy" | "turns-away" | "portal" | "elsewhere";
 export const sampleKeys = { anthropic: "sk-ant-sample-0001-not-a-key", openai: "sk-proj-sample-0001-not-a-key", google: "AIza-sample-0001-not-a-key" } as const;
 
@@ -51,7 +60,7 @@ export class Asking {
     this.path = path;
     this.headers = headers;
     this.body = body;
-    this.provider = provider;
+    this.provider = provider === "minimax" ? "anthropic" : provider === "xai" ? "openai" : provider;
     this.parsed = JSON.parse(body) as Record<string, any>;
     signal.addEventListener("abort", () => { this.left = true; this.#more.resolve(); }, { once: true });
   }
@@ -269,7 +278,7 @@ export class StandInProviders {
       const status = this.#refusal;
       this.#refusal = undefined;
       if (status !== undefined) return say(status, { error: { message: `refused, you sent ${key}` } });
-      const asking = new Asking(url.slice(url.indexOf(host) + host.length), headers, String(body), signal, provider === "minimax" ? "anthropic" : provider === "xai" ? "openai" : provider);
+      const asking = new Asking(url.slice(url.indexOf(host) + host.length), headers, String(body), signal, provider);
       this.answers.push(asking);
       const waiting = this.#waiting.shift();
       if (waiting) { this.#taken++; waiting(asking); }

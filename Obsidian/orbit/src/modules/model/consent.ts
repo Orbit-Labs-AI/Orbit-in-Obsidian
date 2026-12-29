@@ -10,6 +10,14 @@ export interface Consent { readonly account: Terms["account"] | null; readonly w
 export const readOf = ({ destination, accountLabel: label, price, dearest, disclosure }: Terms): Read => ({ destination, label, price, dearest, disclosure });
 
 const cares: Readonly<Record<string, Words>> = {
+  minimax: {
+    zh: "如果用的是 M Plan 密钥，会消耗套餐额度和积分。上面的估算按用量计费，不代表套餐余量。",
+    en: " An M Plan key uses plan quota and credits. The estimate uses pay-as-you-go prices, not your remaining allowance.",
+  },
+  openrouter: {
+    zh: "OpenRouter 会把内容转交给它为这个模型选择的服务商。Orbit 不指定这家服务商，也不允许失败后改用另一家。",
+    en: " OpenRouter forwards the content to a provider it selects for this model. Orbit doesn't choose that provider and disables fallback to another.",
+  },
   google: { zh: "用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: " On the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
 };
 

@@ -106,7 +106,49 @@ export const openai: ProviderRoute = {
   cut: (body, longest) => ({ ...body, max_output_tokens: longest }),
 };
 
-export const routes: readonly ProviderRoute[] = [anthropic, google, openai];
+const inline = (part: unknown, pictures: boolean): boolean => isPart(part) && (
+  part.type === "text" && typeof part.text === "string" ||
+  pictures && part.type === "image_url" && isPart(part.image_url) && typeof part.image_url.url === "string" && part.image_url.url.startsWith("data:image/")
+);
+
+export function chatMessages({ messages, tools = [] }: Part, pictures: boolean): boolean {
+  return listOf(tools, one => isPart(one) && one.type === "function")
+    && listOf(messages, one => isPart(one) && (one.content === undefined || one.content === null || typeof one.content === "string"
+      || listOf(one.content, part => inline(part, pictures))));
+}
+
+function chat(provider: string, name: string, base: string, cap: "max_tokens" | "max_completion_tokens", api: WorkerModelApi = "openai-completions"): ProviderRoute {
+  const router = provider === "openrouter";
+  const fields = ["model", "messages", "stream", "stream_options", cap, "tools", "tool_choice", "temperature", "store",
+    "reasoning_effort", "thinking", "reasoning", "prompt_mode", ...(router ? ["provider"] : [])];
+  return {
+    provider, name, api, methods: ["api-key"], headers: [], query: "",
+    address: () => base + "/chat/completions",
+    least: () => 1,
+    read(body, id) {
+      const asked = body[cap], { stream_options: stream = {}, store = false, reasoning = {}, thinking = {} } = body;
+      if (router && !(only(body.provider, ["allow_fallbacks", "require_parameters"])
+        && body.provider.allow_fallbacks === false && body.provider.require_parameters === true)) return null;
+      const plain = only(body, fields) && body.model === id && body.stream === true && store === false
+        && only(stream, ["include_usage"]) && only(reasoning, ["effort"]) && only(thinking, ["type"]) && chatMessages(body, true);
+      return plain && wholeAtLeast(asked, 1) ? { asked, least: 1 } : null;
+    },
+    cut: (body, longest) => ({ ...body, [cap]: longest }),
+  };
+}
+
+export const deepseek = chat("deepseek", "DeepSeek", "https://api.deepseek.com", "max_tokens");
+export const moonshotai = chat("moonshotai", "Kimi (Moonshot AI)", "https://api.moonshot.ai/v1", "max_tokens");
+export const minimax: ProviderRoute = {
+  ...anthropic, provider: "minimax", name: "MiniMax", address: () => "https://api.minimax.io/anthropic/v1/messages",
+};
+export const xai: ProviderRoute = { ...openai, provider: "xai", name: "xAI", address: () => "https://api.x.ai/v1/responses" };
+export const routerModels = ["deepseek/deepseek-v4-pro", "google/gemini-4-neon", "mistralai/mistral-large-2512", "moonshotai/kimi-k2.6", "openai/gpt-5.4"] as const;
+export const openrouter = chat("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "max_completion_tokens");
+export const groq = chat("groq", "Groq", "https://api.groq.com/openai/v1", "max_completion_tokens");
+export const mistral = chat("mistral", "Mistral AI", "https://api.mistral.ai/v1", "max_tokens", "mistral-conversations");
+
+export const routes: readonly ProviderRoute[] = [anthropic, google, openai, deepseek, moonshotai, minimax, xai, openrouter, groq, mistral];
 
 export const mostBytes = ({ inputLimits }: { readonly inputLimits?: { readonly maxRequestBytes?: number | undefined } | undefined }): number => inputLimits?.maxRequestBytes ?? 20_971_520;
 

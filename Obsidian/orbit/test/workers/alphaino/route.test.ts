@@ -11,6 +11,7 @@ import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { createWorkerBundlePlugin } from "../../../scripts/build.ts";
 import { STREAM_WINDOW_BYTES, type HostRefusalReason, type ModelRoute } from "../../../src/shared/model/exchange.ts";
 import { routes } from "../../../src/shared/model/routes.ts";
+import { Asking, hosted } from "../../kit/accounts.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { evaluateUsageCounts, type ReportedCounts } from "../../../src/workers/alphaino/usage.ts";
@@ -135,6 +136,22 @@ function lab() {
   }
   return { worker, disks, locks };
 }
+
+test("hosted chat accepts only inline pictures, one capped model and client-side tools", { tags: ["model.disclosure", "model.longest-answer"] }, () => {
+  for (const route of routes.filter(one => one.api === "openai-completions" || one.api === "mistral-conversations")) {
+    const provider = route.provider === "openrouter" ? { provider: { allow_fallbacks: false, require_parameters: true } } : {};
+    const id = "test", photo = "data:image/png;base64,YQ==";
+    const messages = (url: string) => [{ role: "user", content: [{ type: "image_url", image_url: route.provider === "mistral" ? url : { url } }] }];
+    const valid = route.cut({ model: id, stream: true, messages: messages(photo), ...provider }, 100);
+    assert.equal(route.read(valid, id)?.asked, 100, route.provider);
+    assert.equal(route.read(route.cut(valid, 7), id)?.asked, 7, route.provider);
+    for (const change of [
+      { model: "different" }, { models: ["alternate"] }, { fallbacks: [id] }, { provider: { allow_fallbacks: true } },
+      { tools: [{ type: "web_search" }] }, { store: true }, { messages: messages("https://example.invalid/image") },
+      { max_tokens: 30, max_completion_tokens: 20 }, { reasoning: { max_tokens: 500 } },
+    ]) assert.equal(route.read({ ...valid, ...change }, id), null, route.provider + " " + JSON.stringify(change));
+  }
+});
 
 test("supported worker routes advertise google, anthropic and openai api-key honestly", { tags: ["model.why-not", "alphaino.program"] }, () => {
   for (const [provider, api] of [
@@ -701,7 +718,7 @@ test("unsupported provider, model, method, level, invalid route and oversized in
   await peer.close();
 });
 
-test("bundled worker stays lazy on list and runs real google exchange offline without touching network or Node APIs", { tags: ["alphaino.program", "alphaino.live-answer", "model.usage"] }, async () => {
+test("bundled worker stays lazy on list and streams through each hosted driver offline without touching network or Node APIs", { tags: ["alphaino.program", "alphaino.live-answer", "model.usage"] }, async () => {
   const bundle = await workerBundle();
   assert.deepEqual(bundle.imports, []);
   assert.deepEqual(bundle.source.match(/["'`]node:[\w/-]+/g) ?? [], []);
@@ -899,6 +916,33 @@ parentPort.on("message", data => self.onmessage({ data }));
     assert.equal(oUsed.usage.read, 11);
     assert.equal(oUsed.usage.reread, 2);
     assert.equal(oUsed.usage.written, 8);
+
+    for (const [provider, id, path] of hosted) {
+      const model = provider + "/" + id, route: ModelRoute = {
+        model, level: provider === "mistral" ? "off" : "high", longest: 4_000, method: "api-key", handle: "handle:" + provider,
+      };
+      runThread.postMessage({ kind: "submit", callId: provider, revision: "one", model, text: "A short answer.", route } satisfies Command);
+      assert.equal((await nextMsg()).kind, "accepted", provider);
+      const request = await nextMsg();
+      assert.equal(request.kind, "send", provider);
+      const { exchangeId } = request, asking = new Asking(path, request.headers, request.body, new AbortController().signal, provider);
+      assert.equal(asking.parsed.model, id);
+      if (provider === "openrouter") assert.deepEqual(asking.parsed.provider, { allow_fallbacks: false, require_parameters: true });
+      asking.say("Hello ");
+      asking.say(provider);
+      asking.end({ read: 12, written: 3 });
+      runThread.postMessage({ kind: "status", exchangeId, status: 200 } satisfies Command);
+      for await (const bytes of asking.out()) runThread.postMessage({ kind: "bytes", exchangeId, bytes } satisfies Command);
+      runThread.postMessage({ kind: "end", exchangeId } satisfies Command);
+      let counted = false;
+      for (;;) {
+        const event = await nextMsg();
+        if (event.kind === "used") counted = event.usage.status === "known" && event.usage.written === 3;
+        if (event.kind !== "settled") continue;
+        assert.deepEqual([event.status, event.text, counted], ["done", "Hello " + provider, true], provider);
+        break;
+      }
+    }
 
     runThread.postMessage({ kind: "close" } satisfies Command);
     assert.deepEqual(await nextMsg(), { kind: "closed" });

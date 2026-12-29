@@ -383,8 +383,8 @@ export class CompletionsUsage extends UsageObserver {
     }
     const input = this.detailsIn(usage.prompt_tokens_details), output = this.detailsIn(usage.completion_tokens_details);
     this.record({
-      input: optCount(usage.prompt_tokens), reread: optCount(input.cached_tokens), cacheWrite: optCount(input.cache_write_tokens),
-      written: optCount(usage.completion_tokens), thinking: optCount(output.reasoning_tokens), total: optCount(usage.total_tokens),
+      input: optCount(usage.prompt_tokens), reread: optCount(input.cached_tokens ?? usage.prompt_cache_hit_tokens ?? usage.cached_tokens), cacheWrite: optCount(input.cache_write_tokens),
+      written: optCount(usage.completion_tokens), thinking: optCount(output.reasoning_tokens ?? usage.reasoning_tokens), total: optCount(usage.total_tokens),
     }, true);
   }
 }

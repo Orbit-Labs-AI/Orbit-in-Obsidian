@@ -10,7 +10,7 @@ import { modules as own } from "../../../src/modules/index.ts";
 import { STREAM_WINDOW_BYTES } from "../../../src/shared/model/exchange.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
-import { exampleKeys, sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
+import { exampleKeys, hosted, sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
 import { modelHost, listsModels, passOn } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
@@ -97,16 +97,6 @@ async function answered(it: Opened, { answer, send }: { readonly answer: ModelAn
   await it.settle();
   return asking;
 }
-const hosted = [
-  ["deepseek", "deepseek-flash", "/chat/completions"],
-  ["moonshotai", "kimi-k2.6", "/v1/chat/completions"],
-  ["minimax", "MiniMax-M2.7", "/anthropic/v1/messages?beta=true"],
-  ["xai", "grok-4.3", "/v1/responses"],
-  ["openrouter", "deepseek/deepseek-v4-pro", "/api/v1/chat/completions"],
-  ["groq", "openai/gpt-oss-120b", "/openai/v1/chat/completions"],
-  ["mistral", "codestral-2508", "/v1/chat/completions"],
-] as const;
-
 async function start(it: Opened, model: string, level: string) {
   const events: WorkerEvent[] = [], request = "request:whales" as const;
   let post: (command: Command) => void;

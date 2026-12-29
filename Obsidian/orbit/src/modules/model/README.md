@@ -32,6 +32,8 @@ await answer.close();
 
 `selection` alone decides whether this build can send to a model, from the providers in [routes.ts](../../shared/model/routes.ts). So `model.status`, `model.list` and the door all say `unsupported-provider`, before anybody is asked for an account or a yes. Another provider needs its entry there, which the door and the worker both read, and one in [providers.ts](../../workers/alphaino/providers.ts), which says how Pi asks it.
 
+For [OpenRouter](https://openrouter.ai/docs/guides/routing/provider-selection) the worker asks for one model, requires the selected host to support the request parameters and disables provider fallback. OpenRouter still chooses the first host. The notice explains this before sending. The build selects five named chat models from the pinned Pi catalogue; no automatic router or list of alternate models is sent. Checked against the routing guide on 29 December 2026.
+
 At Google, the budget for thinking is cut to what is left of the answer, less 1,024 tokens for words. With thinking on, a limit below 1,536 tokens is refused before anything is sent.
 
 ## What was used
@@ -48,7 +50,7 @@ The dialogs are `model.pick`, `model.terms` and `model.month` ([dialogs.ts](dial
 
 An agent can choose a model or stop sending with an account. `model.choose` returns `back`, the input to restore the previous choice, including no choice. Only the person can choose the payer or agree to send. Withdrawing permission leaves no Undo that an agent can use to restore it; agreeing again requires the person to see the terms.
 
-On a phone or tablet, use the same page to connect a Google, Anthropic or OpenAI API key, choose the model and payer, read the destination and agree. The monthly estimate and limit apply to this device. The answer length is a personal setting. The worker uses the web, not an external program. Signing in through another program requires a computer.
+On a phone or tablet, use the same page to connect an [API key](../auth/README.md), choose the model and payer, read the destination and agree. The monthly estimate and limit apply to this device. The answer length is a personal setting. The worker uses the web, not an external program. Signing in through another program requires a computer. The new hosted routes have been exercised with synthetic streams only. Those tests do not establish live account access, service availability or WebView CORS support.
 
 ## Tests
 

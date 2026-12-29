@@ -2,13 +2,15 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Keeps the model accounts of this device. The [contract](../../contracts/auth.ts) declares them. Today there is one way in, an API key at Anthropic, OpenAI or Google. Subscriptions are listed as not open, each with its reason.
+Keeps the model accounts of this device. The [contract](../../contracts/auth.ts) declares them. The hosted API key routes are Anthropic, OpenAI, Google, [DeepSeek](https://api-docs.deepseek.com/api/list-models.md), [Kimi (Moonshot AI)](https://platform.moonshot.ai/docs/api/list-models), [MiniMax](https://platform.minimax.io/docs/api-reference/models/anthropic/list-models), [xAI](https://docs.x.ai/developers/rest-api-reference/inference.md), [OpenRouter](https://openrouter.ai/docs/api-reference/api-keys/get-current-key), [Groq](https://console.groq.com/docs/models.md) and [Mistral AI](https://docs.mistral.ai/api/endpoint/models). The links describe the providers’ APIs, checked on 29 December 2026. A saved account is not evidence that its key still works.
+
+[MiniMax](https://platform.minimax.io/docs/m-plan/faq) accepts an M Plan key in compatible AI tools. Enter it as a MiniMax key. The plan uses quota and credits, not the pay-as-you-go balance. Orbit estimates cost at catalogue prices and cannot show the remaining plan allowance. [Kimi Code](https://www.kimi.com/en/help/kimi-code/community-guidelines) limits subscriptions to personal interactive use. Orbit cannot guarantee that for background requests, so it does not offer that key. Use a Moonshot AI API key instead. Both policies were checked on 29 December 2026.
 
 ## What it does
 
 - An account is a record on this device: provider, name, state, the number of its present key, and when the provider last answered. It never holds the key, a part of it or anything worked out from it.
 - The key lies in the keychain, through the service `secrets`. Other plugins of the same vault can read Obsidian's keychain, so don't promise that only Orbit can. On a phone or tablet enter a separate key on the device itself. Keys do not sync. For Anthropic the key guard adds the required direct-browser header on phones and tablets, for both the key check and messages, never at the worker’s request. Without secure storage even a previously connected account cannot send requests.
-- An account is `ready` only after its provider has said so. The check asks for the list of models, which costs nothing, and waits at most 20 seconds. Without a clear answer a new key stays `unchecked` with the reason, and a key that worked keeps its last answer.
+- An account is `ready` only after its provider has said so. The check requests the model list, or OpenRouter’s current key record, and waits at most 20 seconds. It requests no generated text. Without a clear answer a new key stays `unchecked` with the reason, and a key that worked keeps its last answer.
 - Another key raises `revision` before it is stored, so every yes for the old one ends even if storing fails. The new number is at least the time in milliseconds, so an account and its `revision` never stand for a second key, even where an old plan or an older store brings the account back.
 - A key that was exchanged in the keychain itself, or belongs to an earlier time or another account, is not used. The account then asks for its key again.
 - A removed account is out of use at once. Its row goes once the keychain has let go of the key. Until then the row says so, and the next press or start tries again.
@@ -41,4 +43,4 @@ node Obsidian/orbit/test/modules/auth/keychain.app.check.ts
 
 The second needs Obsidian Desktop. In an isolated vault and with a stand-in for the keychain of the system, it connects, restarts, looks for the key on the disk and removes the account.
 
-[`test/kit/accounts.ts`](../../../test/kit/accounts.ts) stands in for the three providers, with sample keys: inside a test as the answer of `createFakeNet`, or as a server on this machine (`serve`) to which an isolated Obsidian is led with `routeToStandIn`. No test reaches a provider.
+[`test/kit/accounts.ts`](../../../test/kit/accounts.ts) stands in for the hosted providers, with sample keys: inside a test as the answer of `createFakeNet`, or as a server on this machine (`serve`) to which an isolated Obsidian is led with `routeToStandIn`. No test reaches a provider.
