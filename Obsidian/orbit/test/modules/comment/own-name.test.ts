@@ -240,6 +240,8 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
     }) as never,
     about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on] }),
     same: (a, b) => a === b,
+    asker: signal(null),
+    fileOf: async path => path as Key<"file">,
   };
   drawWindow(around)(
     {
