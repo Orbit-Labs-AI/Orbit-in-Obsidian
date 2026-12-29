@@ -3,7 +3,7 @@ import type { Caller, Done } from "./gate.ts";
 import { slot } from "./slot.ts";
 import { canonical, type Act } from "./store/act.ts";
 import { Refusal } from "./store/schema.ts";
-import { pendingReceipt } from "./store/store.ts";
+import { pendingReceipt } from "./store/live.ts";
 import type { Work } from "./work.ts";
 
 export type Reader = (value: any, act?: Act, local?: boolean, error?: unknown) => void;
