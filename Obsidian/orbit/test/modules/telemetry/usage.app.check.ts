@@ -93,6 +93,7 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     await hand.until("the Maintenance action is fully on the page", name => {
       const action = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(row => row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name)?.querySelector("button");
       if (!action) return false;
+      action.scrollIntoView({ block: "center" });
       const { left, right, top, height } = action.getBoundingClientRect();
       return left > 0 && right < innerWidth && action.contains(document.elementFromPoint(right - 5, top + height / 2));
     }, see);
