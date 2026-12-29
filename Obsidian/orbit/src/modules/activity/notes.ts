@@ -57,9 +57,9 @@ export class NoteLog {
 
   /** Once, when the module begins: what has changed since the last note of it is found by the times that the file index knows already. No file is read. */
   async catchUp(): Promise<void> {
-    const { own } = this.#context, now = this.#context.now(), { upTo } = span(own), changes: Change[] = [];
+    const { own } = this.#context, now = this.#context.now(), { upTo } = span(own), changes: Change[] = [], tells = this.#things.tellsOfEach();
     if (upTo) for (const { path, folder, changed } of this.#context.use(files).all()) {
-      if (!folder && Math.floor(changed) > Date.parse(upTo) && isNote(path) && this.#things.tellsOf(path)) changes.push({ path, is: "changed", from: "outside", at: new Date(Math.min(changed, now)).toISOString() });
+      if (!folder && Math.floor(changed) > Date.parse(upTo) && isNote(path) && tells(path)) changes.push({ path, is: "changed", from: "outside", at: new Date(Math.min(changed, now)).toISOString() });
     }
     changes.sort((a, b) => a.at < b.at ? 1 : -1);
     await own.call(noteChanged, { changes: changes.slice(0, limits.notes), noted: new Date(now).toISOString() });
@@ -71,13 +71,13 @@ export class NoteLog {
     return { from: origin.is === "other" ? "outside" : this.#context.workspace.kind === "solo" ? "mine" : "away" };
   }
   #hear({ files: changed, moved }: FileChange): void {
-    const now = this.#context.now(), at = new Date(now).toISOString(), open = moved.length ? Map.groupBy(this.#open, ([, one]) => one.path) : null;
+    const now = this.#context.now(), at = new Date(now).toISOString(), tells = this.#things.tellsOfEach(), open = moved.length ? Map.groupBy(this.#open, ([, one]) => one.path) : null;
     for (const { path, is, origin } of changed) {
-      if ((isNote(path) || is === "created") && this.#things.tellsOf(path)) this.#put({ path, is: isNote(path) ? is : "attached", at, ...this.#way(origin) }, now);
+      if ((isNote(path) || is === "created") && tells(path)) this.#put({ path, is: isNote(path) ? is : "attached", at, ...this.#way(origin) }, now);
     }
     for (const { from, to, folder: whole, origin } of moved) {
       const pairs = whole ? [...this.#context.use(files).all()].filter(one => !one.folder && one.path.startsWith(`${to}/`)).map(one => [from + one.path.slice(to.length), one.path] as const) : [[from, to] as const];
-      for (const [was, path] of pairs) if (isNote(path) && this.#things.tellsOf(path)) {
+      for (const [was, path] of pairs) if (isNote(path) && tells(path)) {
         for (const [key, one] of open?.get(was) ?? []) { this.#open.delete(key); this.#open.set(keyOf(one, path), { ...one, path, was: one.was ?? was }); }
         this.#put({ path, is: "moved", at, was, ...this.#way(origin) }, now);
       }

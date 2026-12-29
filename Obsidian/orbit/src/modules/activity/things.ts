@@ -57,7 +57,12 @@ export class Things {
   isMine(person: string): boolean { return this.#mine.has(person); }
   knows(person: string): boolean { return this.isMine(person) || (this.#identity?.code?.byline({ by: { person }, device: null }).person ?? null) !== null; }
   /** Files that Orbit keeps for itself and folders that somebody has left out are told of nowhere. */
-  tellsOf(path: string): boolean { return canRegisterPath(path) && !this.#context.setting(excludedFolders).some(name => path.startsWith(`${name}/`)); }
+  tellsOf(path: string): boolean { return this.tellsOfEach()(path); }
+  /** The rule of `tellsOf` for many paths in a row, such as a sync that brings thousands of files: the folders left out are read once. */
+  tellsOfEach(): (path: string) => boolean {
+    const left = this.#context.setting(excludedFolders);
+    return path => canRegisterPath(path) && !left.some(name => path.startsWith(`${name}/`));
+  }
   /** How far a note may be told of: as the register says, or by its folder alone while there is none. */
   scope(path: string, look: Look): ReturnType<typeof pagePrivacy> { return this.#register?.code?.privacy(path, look) ?? pagePrivacy(this.#context.workspace, path); }
   /** Where the file lies, or lay last, that somebody asks for by its key. */
