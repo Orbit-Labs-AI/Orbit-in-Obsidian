@@ -262,4 +262,39 @@ export const tones: readonly Proof[] = [
     });
     assert.deepEqual(problems, []);
   } },
+  { name: "two main buttons that can be pressed look the same everywhere across all recorded themes", async run({ screen }) {
+    const problems = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const stage = document.createElement("div");
+      stage.className = "orbit orbit-layer";
+      stage.dataset.kind = "dialog";
+      stage.style.cssText = "position:fixed;left:20px;top:20px;display:flex;gap:12px;padding:16px";
+      stage.innerHTML = '<button type="button" class="orbit orbit-button" data-tone="main">Create</button><div class="orbit-composer"><div class="orbit-composer-foot"><button type="button" class="mod-cta">Reply</button></div></div>';
+      document.body.append(stage);
+      const orbitMain = stage.querySelector<HTMLElement>('.orbit-button[data-tone="main"]')!;
+      const composerMain = stage.querySelector<HTMLElement>(".orbit-composer button.mod-cta")!;
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colours: string[]) => { for (const colour of colours) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (rgb: number[]) => { const [r, g, b] = rgb.map(v => { const p = v / 255; return p <= 0.04045 ? p / 12.92 : ((p + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: number[], b: number[]) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (hi + 0.05) / (lo + 0.05); };
+      const out: string[] = [];
+      for (const [theme, values] of Object.entries(themes)) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(values).map(([k, v]) => `${k}:${v}`).join(";");
+        const a = getComputedStyle(orbitMain), b = getComputedStyle(composerMain);
+        const page = getComputedStyle(document.body).backgroundColor;
+        const aBg = paint(page, a.backgroundColor), bBg = paint(page, b.backgroundColor);
+        const aFg = paint(page, a.backgroundColor, a.color), bFg = paint(page, b.backgroundColor, b.color);
+        if (aBg.join(",") !== bBg.join(",")) out.push(`${theme}: bg mismatch ${aBg} vs ${bBg}`);
+        if (aFg.join(",") !== bFg.join(",")) out.push(`${theme}: fg mismatch ${aFg} vs ${bFg}`);
+        if (a.fontWeight !== b.fontWeight) out.push(`${theme}: weight mismatch ${a.fontWeight} vs ${b.fontWeight}`);
+        if (contrast(bFg, bBg) < 4.5) out.push(`${theme}: contrast ${contrast(bFg, bBg).toFixed(2)}`);
+      }
+      stage.remove();
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return out;
+    });
+    assert.deepEqual(problems, []);
+  } },
 ];

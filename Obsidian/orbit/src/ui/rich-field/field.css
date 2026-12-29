@@ -225,6 +225,28 @@
     gap: 8px;
     margin-top: 8px;
   }
+  :is(.orbit-composer, .orbit-writing-bar) button.mod-cta {
+    min-block-size: var(--orbit-target, var(--input-height, 30px)) !important;
+    height: auto !important;
+    padding: 3px 16px !important;
+    border: 0 !important;
+    border-radius: var(--orbit-round, var(--radius-m)) !important;
+    background: var(--orbit-here) !important;
+    color: var(--orbit-ground, var(--background-primary)) !important;
+    font-size: var(--orbit-side, var(--font-ui-small)) !important;
+    font-weight: 600 !important;
+    line-height: 1.4 !important;
+    box-shadow: none !important;
+    cursor: pointer !important;
+  }
+  :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled):is(:hover, :active) {
+    background: color-mix(in oklab, var(--orbit-here) 86%, var(--orbit-ink, var(--text-normal))) !important;
+  }
+  :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:focus-visible {
+    outline: 2px solid var(--orbit-focus, var(--orbit-here)) !important;
+    outline-offset: 1px !important;
+    box-shadow: none !important;
+  }
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled,
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled:is(:hover, :active) {
     opacity: 1 !important;
