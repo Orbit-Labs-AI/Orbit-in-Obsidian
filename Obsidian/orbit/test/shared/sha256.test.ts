@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { sha256, sha256Url } from "../../src/shared/sha256.ts";
+import { sha256, sha256Url } from "../../src/kernel/index.ts";
 
 test("pure-TS sha256 matches node:crypto across empty, boundary, CJK, surrogate, and long inputs", () => {
   const samples = [

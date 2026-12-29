@@ -22,7 +22,7 @@ import {
   versionOf,
   worthSharing,
 } from "../../../src/modules/anchor/rules.ts";
-import { sha256 } from "../../../src/shared/sha256.ts";
+import { sha256 } from "../../../src/kernel/index.ts";
 
 const FILE: FileKey = "file:k7m2q9xd4p";
 const OTHER: FileKey = "file:p9x4m2q7kd";

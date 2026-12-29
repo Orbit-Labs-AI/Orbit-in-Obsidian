@@ -1,4 +1,4 @@
-import { sha256 } from "./sha256.ts";
+import { sha256 } from "../kernel/index.ts";
 import { isDay } from "./day.ts";
 
 export { sha256 };

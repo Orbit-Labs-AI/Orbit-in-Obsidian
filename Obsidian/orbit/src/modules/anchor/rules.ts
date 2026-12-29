@@ -11,7 +11,7 @@ import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { createPassageEngine, fileOfPlace, limits, sliceSafe } from "../../shared/passage/index.ts";
 import type * as engine from "../../shared/passage/index.ts";
-import { sha256 } from "../../shared/sha256.ts";
+import { sha256 } from "../../kernel/index.ts";
 
 export { fileOfPlace, limits, sliceSafe };
 export type EngineEvidence = engine.Evidence<Place, Version>;

@@ -7,7 +7,7 @@ import {
   type CommentEvent,
 } from "../../shared/old-discussion.ts";
 import { canonical, plain, timeOf } from "../../shared/old.ts";
-import { sha256 } from "../../shared/sha256.ts";
+import { sha256 } from "../../kernel/index.ts";
 
 type Hint = { file: OldFile; value: Record<string, unknown> };
 

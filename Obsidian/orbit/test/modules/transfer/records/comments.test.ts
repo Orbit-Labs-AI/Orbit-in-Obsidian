@@ -5,7 +5,7 @@ import { commentModule, comments, createComment, replyTo, resolveThread, threadO
 import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
 import { contract, digest, implement, operation, resolveConflict, shape, type Setup } from "../../../../src/kernel/index.ts";
 import { canonical } from "../../../../src/shared/old.ts";
-import { sha256 } from "../../../../src/shared/sha256.ts";
+import { sha256 } from "../../../../src/kernel/index.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
 import { shownOf, versionOf } from "../../../../src/modules/anchor/rules.ts";

@@ -3,7 +3,7 @@ import { oldTaskWriter, tasks } from "../../../contracts/task.ts";
 import type { Look } from "../../../kernel/index.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 import { compare, inTurns, plain, timeOf, UUID, type Remark } from "../../../shared/old.ts";
-import { sha256 } from "../../../shared/sha256.ts";
+import { sha256 } from "../../../kernel/index.ts";
 import { readJournalTask, rosterOf, type OldPage, type OldTask } from "./index.ts";
 import { logSteps, type Gone } from "./events.ts";
 import { settleSteps } from "./settle.ts";
