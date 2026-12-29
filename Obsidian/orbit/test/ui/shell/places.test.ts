@@ -51,7 +51,7 @@ test("two tabs never take each other's look, also when one is a copy of the othe
   for (const one of [left, right, copy]) one.end();
   assert.deepEqual([left, right, copy].map(one => looks.open(one.key, () => {}).value), [{ search: "Test" }, { search: "yes" }, { search: "copy" }]);
 });
-test("a look that this device does not know begins empty under its key, and the oldest ones go, but none that is open", () => {
+test("a look that this device does not know begins empty under its key, and the oldest ones go, but none that is open", { tags: ["store.device-caches", "store.view-snapshots"] }, () => {
   const kept = memory(), looks = new Looks(kept), far = looks.open("from-elsewhere", () => assert.fail("it has a key"));
   assert.equal(far.value, undefined);
   far.keep({ n: -1 } satisfies Json);
@@ -59,7 +59,7 @@ test("a look that this device does not know begins empty under its key, and the 
   assert.equal([...kept.all.keys()].filter(key => key.startsWith("look:")).length, 200);
   assert.deepEqual([kept.read("look:from-elsewhere"), (kept.read("looks") as string[]).length], [{ n: -1 }, 200]);
 });
-test("the layout holds the key of a look and the input, and neither takes the other for its own", { tags: ["ui.places"] }, () => {
+test("the layout holds the key of a look and the input, and neither takes the other for its own", { tags: ["ui.places", "store.view-snapshots"] }, () => {
   assert.deepEqual(restored(shape({}), { look: "k1", input: {} }), { kept: { input: {} }, input: {}, lost: false, look: "k1" });
   assert.deepEqual(restored(undefined, { look: 7 }), { kept: {}, input: undefined, lost: false, look: undefined });
 });
