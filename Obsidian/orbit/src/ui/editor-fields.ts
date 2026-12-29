@@ -251,7 +251,6 @@ export function createEditorServices(
         syncNoteMarks,
         syncNotePanels,
         flush: () => writings.flush(),
-        tidy: now => writings.tidy(now),
         isOpen: key => writings.isOpen(key),
         status: () => {
           const found = look(app);
