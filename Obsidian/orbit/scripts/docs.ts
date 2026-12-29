@@ -13,7 +13,8 @@ import { checkEntries, syncEntries } from "./docs/entries.ts";
 import { checkGuideValues, loadSettingDefaults, syncGuideValues } from "./docs/values.ts";
 import { generatePreviewHandout } from "./docs/handout.ts";
 import { isChinese, parseOneLanguageExemptions } from "./docs/pairs.ts";
-import type { DocFault, DocNotice, PagesBook, PreviewHandoutSpec, ReferenceStaleChecker } from "./docs/types.ts";
+import { checkDeclaredNames, checkReferenceStale } from "./docs/reference.ts";
+import type { DocFault, DocNotice, PagesBook, PreviewHandoutSpec } from "./docs/types.ts";
 
 const rootDir = resolve(import.meta.dirname, "../../..");
 
@@ -123,21 +124,11 @@ function loadGitBase(root: string) {
   };
 }
 
-async function loadOptionalReferenceChecker(): Promise<ReferenceStaleChecker | null> {
-  const refPath = join(import.meta.dirname, "docs", "reference.ts");
-  if (!existsSync(refPath)) return null;
-  const mod = await import(pathToFileURL(refPath).href) as {
-    checkReferenceStale?: ReferenceStaleChecker;
-  };
-  return typeof mod.checkReferenceStale === "function" ? mod.checkReferenceStale : null;
-}
-
 export async function runDocsCheck(
   root: string,
   options: {
     readonly release?: boolean;
     readonly checkGit?: boolean;
-    readonly checkReference?: ReferenceStaleChecker | null;
   } = {},
 ): Promise<{
   readonly faults: readonly DocFault[];
@@ -195,10 +186,7 @@ export async function runDocsCheck(
   const entryFaults = checkEntries(root, ctx.book, ctx.written, ctx.words, { base });
   const valueFaults = checkGuideValues(ctx.guideFiles, readRepoFile, await loadSettingDefaults(root));
 
-  const refChecker = options.checkReference !== undefined
-    ? options.checkReference
-    : await loadOptionalReferenceChecker();
-  const refFaults = refChecker ? await refChecker(root) : [];
+  const refFaults = options.release ? await checkReferenceStale(root) : await checkDeclaredNames(root);
 
   return {
     faults: [...pagesRes.faults, ...guideRes.faults, ...entryFaults, ...valueFaults, ...refFaults],
@@ -255,7 +243,8 @@ async function main() {
   if (values.help) {
     console.log(`Usage:
   node Obsidian/orbit/scripts/docs.ts                                  update docs/README*.md, docs/team*.md, docs/maintainers*.md
-  node Obsidian/orbit/scripts/docs.ts --check [--release] [--only-guide] check guide pages, pages.json, entry pages and legacy rule-docs
+  node Obsidian/orbit/scripts/docs/reference.ts                        generate docs/reference/*.md and *.zh-CN.md from declarations
+  node Obsidian/orbit/scripts/docs.ts --check [--release] [--only-guide] check guides, declared names, entry pages and legacy rule-docs; --release also checks reference freshness
   node Obsidian/orbit/scripts/docs.ts --sheet PAGE...                  print writer sheet(s) from docs/guide/pages.json
   node Obsidian/orbit/scripts/docs.ts --open                           list open and ready pages
   node Obsidian/orbit/scripts/docs.ts --handout SPEC.json --out DIR    generate preview first-steps.md and first-steps.zh-CN.md`);
