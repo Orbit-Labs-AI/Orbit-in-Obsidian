@@ -169,6 +169,7 @@ export function talk(channel: WorkerChannel, { open, call, take, invoke, say }: 
       abortTools();
       state = "ending";
       post(CLOSE);
+      ended.resolve({ why: "interrupted" });
     },
   };
 }

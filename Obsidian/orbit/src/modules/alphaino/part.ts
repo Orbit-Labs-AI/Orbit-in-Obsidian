@@ -1,4 +1,4 @@
-import { BUILT_IN, cannot, type Why } from "../../contracts/agent.ts";
+import { BUILT_IN, cannot, type Terms, type Why } from "../../contracts/agent.ts";
 import type { Wish } from "../../contracts/ask.ts";
 import { crewLimits, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
 import type { ModelAnswer, ModelDoor } from "../../contracts/door.ts";
@@ -52,9 +52,11 @@ export async function startPart(branch: Branch | undefined, input: Readonly<Reco
   }
 }
 
-/** How a part reaches the model: the door of the device, and the guards of the run it belongs to. */
+/** How a part reaches the model: the door of the device, the terms the person confirmed, and the guards of the run it belongs to. */
 export interface PartGate {
   door(): Promise<ModelDoor>;
+  /** What the person confirmed for the request this part belongs to; a part goes to that model, effort and seal, whatever the device offers now. */
+  terms(): Terms | undefined;
   /** The guards of the run, then the reach that carries this part to the model; refuses with `rule` when it may not leave. */
   leaves(part: PartWork, begin: () => Promise<unknown>): Promise<void>;
   /** Whether the person and the agent of the run may still send this part at this moment. */
@@ -87,16 +89,23 @@ function spent(was: CostRecord | null, one: CostRecord): CostRecord {
  * is what its brief says, and its worker knows the brief only by the name of the part.
  */
 export function partWorker(context: Context, gate: PartGate, wish: Wish): PartWorker {
-  const permits = (input: Assignment): boolean => input.agent === BUILT_IN && sound(input.title) && sound(input.prompt)
-    && (input.model == null || input.model === wish.model) && (input.thinking == null || input.thinking === wish.thinking);
-  return { owner: context.me, permits, work: part => answer(context, gate, wish, part) };
+  const permits = (input: Assignment): boolean => {
+    const terms = gate.terms(), model = terms ? terms.model : wish.model, thinking = terms ? terms.thinking : wish.thinking;
+    return input.agent === BUILT_IN && sound(input.title) && sound(input.prompt)
+      && (input.model == null || input.model === model) && (input.thinking == null || input.thinking === thinking);
+  };
+  return { owner: context.me, permits, work: part => answer(context, gate, part) };
 }
 
-/** A worker of this device, once one is free: the pool is shared with every other module, so a part waits instead of failing. */
-async function workerFor(context: Context, part: PartWork, over: AbortSignal): Promise<WorkerChannel> {
-  const key = `slot:${part.request}`, stopped = new Promise<void>(resolve => part.signal.addEventListener("abort", () => resolve(), { once: true }));
+/**
+ * A worker of this device, once one is free: the pool is shared with every other module, so a part waits instead of failing.
+ * It waits outside the reach, which may take a minute at most, and asks the guards again before it takes a worker.
+ */
+async function workerFor(context: Context, gate: PartGate, part: PartWork, life: AbortSignal, over: AbortSignal): Promise<WorkerChannel> {
+  const key = `slot:${part.request}`, stopped = new Promise<void>(resolve => life.addEventListener("abort", () => resolve(), { once: true }));
   for (;;) {
-    part.signal.throwIfAborted();
+    life.throwIfAborted();
+    if (!(await gate.may(part))) throw cannot("rule");
     try { return context.use(workers).start("alphaino", over); }
     catch (error) {
       if (!(error instanceof Refusal) || error.code !== "too-large") throw error;
@@ -107,18 +116,19 @@ async function workerFor(context: Context, part: PartWork, over: AbortSignal): P
   }
 }
 
-async function answer(context: Context, gate: PartGate, wish: Wish, part: PartWork): Promise<{ readonly text: string; readonly cost?: CostRecord }> {
+async function answer(context: Context, gate: PartGate, part: PartWork): Promise<{ readonly text: string; readonly cost?: CostRecord }> {
   const { signal, request } = part, close = `close:${request}`;
   signal.throwIfAborted();
   if (!(await gate.may(part))) throw cannot("rule");
+  const terms = gate.terms();
+  if (!terms) throw cannot("rule");
   const model = await gate.door();
-  const terms = await model.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, signal);
   const activity = `Answering with ${terms.model}`.slice(0, crewLimits.maxActivity);
-  const over = new AbortController(), report = (error: unknown): void => {
+  const over = new AbortController(), life = AbortSignal.any([signal, over.signal]), report = (error: unknown): void => {
     if (!context.signal.aborted) context.work.once(`failed:${request}`, "now", () => { throw error; });
   };
   let now: Talk | undefined, closed: Promise<void> | undefined, cost: CostRecord | null = null, forbidden = false;
-  const opened = await model.open({ request, seal: terms.seal, signal, model: terms.model, level: terms.level ?? undefined, reply: message => now?.reply(message) });
+  const opened = await model.open({ request, seal: terms.seal, signal, model: terms.model, level: terms.thinking ?? undefined, reply: message => now?.reply(message) });
   const take: ModelAnswer["take"] = (event, last) => {
     if (event.kind === "used") {
       const one = costOf(event);
@@ -140,8 +150,9 @@ async function answer(context: Context, gate: PartGate, wish: Wish, part: PartWo
   };
   try {
     await part.progress(activity);
+    const channel = await workerFor(context, gate, part, life, over.signal);
     await gate.leaves(part, async () => {
-      now = talk(await workerFor(context, part, over.signal), {
+      now = talk(channel, {
         open: { kind: "open", vaultId: JSON.stringify([context.device, context.workspace.name]), agentId: `${BUILT_IN}/${request}` },
         call: { callId: request, revision: request, model: terms.model, text: request, route: opened.route, tools: [SWARM_TOOL] },
         take,
@@ -151,10 +162,12 @@ async function answer(context: Context, gate: PartGate, wish: Wish, part: PartWo
         say: () => undefined,
       });
       closed = now.closed.catch(error => { report(error); });
-      signal.addEventListener("abort", () => now?.close(), { once: true });
+      if (signal.aborted) now.close();
+      else signal.addEventListener("abort", () => now?.close(), { once: true });
       return now.begun;
     });
     const ended = await now!.ended;
+    signal.throwIfAborted();
     if (forbidden) throw cannot("rule");
     if ("why" in ended) throw RULES.has(ended.why) ? cannot("rule") : new Error(`The part ended as ${ended.why}`);
     signal.throwIfAborted();

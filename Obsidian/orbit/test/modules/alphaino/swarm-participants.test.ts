@@ -5,9 +5,11 @@ import { sendQuestion } from "../../../src/contracts/alphaino.ts";
 import { comments } from "../../../src/contracts/comment.ts";
 import { atOnce, crewLimits, listParts, startPart, stopPart, swarmParts, type Assignment, type PartKey } from "../../../src/contracts/crew.ts";
 import type { RequestKey } from "../../../src/contracts/mention.ts";
+import type { WorkerChannel } from "../../../src/contracts/services.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
+import { talk } from "../../../src/modules/alphaino/talk.ts";
 import { contract, implement, Refusal, updateSettings, type Item, type Module } from "../../../src/kernel/index.ts";
-import { piece } from "./door.ts";
+import { piece, type Sent } from "./door.ts";
 import { Lab } from "./lab.ts";
 
 const ARGON = "google/gemini-4-argon";
@@ -122,6 +124,44 @@ test("a part answers with the model and the effort the person confirmed for the 
   assert.equal(worker.permits({ ...part("one"), thinking: "high" }), false);
   assert.equal(plain.permits({ ...part("one"), model: ARGON }), false, "without a confirmed model a part names none");
   assert.equal(plain.permits(part("one")), true);
+});
+
+test("a part goes to the model, the effort and the seal the person confirmed, whatever the device offers now", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
+  const lab = await openLab(t);
+  const base = await lab.door.terms({}, new AbortController().signal);
+  let asked = 0, askedByRoot = 0, drifted = false;
+  lab.door.terms = async ({ model, level }) => {
+    asked++;
+    const one = model ?? (drifted ? base.model : ARGON), deep = level ?? (drifted ? base.level : "low");
+    return { ...base, model: one, level: deep, seal: `seal-${one}-${deep}` };
+  };
+  let turns = 0;
+  lab.door.play = sent => {
+    if (!isRoot(lab, sent.answer)) {
+      sent.say("Seven buoys.");
+      return sent.end();
+    }
+    if (++turns === 1) {
+      sent.bytes(piece([call("buoys", "How many buoys float in the harbour?")]));
+      sent.end();
+      askedByRoot = asked;
+      drifted = true;
+      return;
+    }
+    sent.say("The part answered.");
+    sent.end();
+  };
+  const sent = await lab.ask();
+  await lab.ends(sent, 15_000);
+  await lab.pass(6_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
+  assert.equal(asked, askedByRoot, "a part asks for no terms of its own");
+  assert.equal(lab.door.opened.length, 2);
+  for (const one of lab.door.opened) {
+    assert.equal(one.input.model, ARGON, "no part goes to a model the person did not confirm");
+    assert.equal(one.input.level, "low", "no part goes to an effort the person did not confirm");
+    assert.equal(one.input.seal, `seal-${ARGON}-low`, "no part goes under a seal the person did not confirm");
+  }
 });
 
 test("a part hands a part of its own to another worker, and the third level is refused", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
@@ -289,6 +329,63 @@ test("parts wait for a free worker instead of failing when the pool is full", { 
   assert.deepEqual(lab.said().map(one => one.text), ["Root done.\n\nAnswer 1.\n\nAnswer 2.\n\nAnswer 3.\n\nAnswer 4.\n\nAnswer 5."]);
   assert.equal(lab.workers.started.length, 6, "every part found a worker in its turn");
   closedAll(lab);
+});
+
+test("a part waits longer than a reach may take for a free worker, and still answers", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
+  const lab = await openLab(t);
+  await lab.soon(lab.orbit.me.call(updateSettings, { for: "device", set: { [atOnce.id]: 4 } }));
+  const held: Sent[] = [];
+  let turns = 0, rootHeld: Sent | undefined;
+  lab.door.play = sent => {
+    if (isRoot(lab, sent.answer)) {
+      if (++turns === 1) {
+        sent.bytes(piece([1, 2, 3, 4].map(one => call(`p${one}`, `Bay ${one}: count the buoys.`))));
+        return sent.end();
+      }
+      rootHeld = sent;
+      return;
+    }
+    if (held.length < 3) {
+      held.push(sent);
+      return;
+    }
+    sent.say(`Answer ${/Bay (\d)/.exec(sent.event.body)?.[1]}.`);
+    sent.end();
+  };
+  const sent = await lab.ask(), root = sent.ask.request;
+  await lab.until("three parts asked the model", () => held.length === 3);
+  assert.equal(rowsOf(lab, root).filter(row => row.state === "working").length, 4, "the fourth part is at work and has no worker");
+  assert.equal(lab.workers.started.length, 4, "the request and three parts hold every worker of the pool");
+  await lab.pass(70_000);
+  for (const one of held) {
+    one.say(`Answer ${/Bay (\d)/.exec(one.event.body)?.[1]}.`);
+    one.end();
+  }
+  rootHeld!.say("Root done.");
+  rootHeld!.end();
+  await lab.ends(sent, 30_000);
+  await lab.pass(6_000);
+  assert.deepEqual(lab.state(sent), ["answered", null]);
+  assert.deepEqual(rowsOf(lab, root).map(row => [row.state, row.why ?? null]), [1, 2, 3, 4].map(() => ["answered", null]));
+  assert.equal(lab.workers.started.length, 5);
+});
+
+test("closing a talk ends it at once, whatever its worker does", { tags: ["alphaino.program"] }, async () => {
+  const posted: unknown[] = [];
+  const channel = {
+    post: (message: unknown) => { posted.push(message); },
+    messages: { async *[Symbol.asyncIterator]() { yield { kind: "ready" }; await new Promise(() => undefined); } },
+  };
+  const now = talk(channel as unknown as WorkerChannel, {
+    open: { kind: "open", vaultId: "vault", agentId: BUILT_IN },
+    call: { callId: "run:one", revision: "one", model: "model", text: "run:one", route: { handle: "handle:1", model: "model", level: null, longest: 100, method: "api-key" } },
+    take: () => undefined,
+    say: () => undefined,
+  });
+  await Promise.resolve();
+  now.close();
+  assert.deepEqual(await Promise.race([now.ended, Promise.resolve("still waiting")]), { why: "interrupted" }, "a closed talk no longer waits for its worker");
+  assert.deepEqual(posted.at(-1), { kind: "close", forget: true });
 });
 
 test("the production worker keeps the limits of the swarm and the boundaries of the person", { tags: ["agent.swarm", "alphaino.program"] }, async t => {

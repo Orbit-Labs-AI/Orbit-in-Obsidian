@@ -145,6 +145,7 @@ export class Program implements Driver {
     if (ask.asker !== this.#context.me || ask.to.person !== this.#context.me || ask.to.agent !== BUILT_IN) return new Map();
     return new Map([[BUILT_IN, partWorker(this.#context, {
       door: this.#door,
+      terms: () => this.#live?.terms,
       leaves: (part, begin) => this.#partLeaves(part, begin),
       may: part => this.#partMay(part),
     }, ask.wish)]]);
@@ -234,10 +235,10 @@ export class Program implements Driver {
 
   /** Whether the person and the agent of the run at work may still send this part at this moment. */
   async #partMay(part: PartWork): Promise<boolean> {
-    const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey;
+    const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey, input = { request: part.request, run };
     if (!handoff) return false;
     return this.#context.work.run({ lane: "now", signal: part.signal }, async me =>
-      this.#may(me, handoff) && me.may(sendQuestion, { request: part.request, run }).yes).catch(() => false);
+      this.#may(me, handoff) && me.may(sendQuestion, input).yes && handoff.as.may(sendQuestion, input).yes).catch(() => false);
   }
 
   /** The way out for a part: the guards of the run it belongs to, then the reach that carries it to the model, once. */
