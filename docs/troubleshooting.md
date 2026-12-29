@@ -41,7 +41,7 @@ Each section below starts with what you see in Obsidian or Orbit, followed by th
 
 ## Notes sync, but tasks or comments do not appear on another device
 
-- Obsidian Sync (personal vaults only): on both devices open Settings → Sync and turn on Sync all other types. Without it, Orbit's records inside `Orbit/` do not synchronize.
+- Obsidian Sync (personal vaults only): on both devices open Settings → Sync and turn on Sync all other types. Without it, Orbit's records inside `Orbit-Ob/` do not synchronize.
 - Oversized files: check Settings → Orbit in Obsidian → Sync for files named as oversized or blocked.
 - Conflicts: look for conflict cards in Orbit or conflict copies saved beside binary and canvas files.
 - Git sync: Team spaces require Git on desktop, and Git backup also runs on desktop only. Phones and tablets do not run Git and rely on Obsidian Sync for personal vaults.
@@ -67,7 +67,7 @@ Each section below starts with what you see in Obsidian or Orbit, followed by th
 
 - Open Settings → Orbit in Obsidian → Maintenance to view `store.state` diagnostics: unreadable quarantined records (`aside`), waiting causal gaps (`missing`), carrier-blocked files (`held`), and active log usage.
 - Active log capacity warns at 75% of the 5 MiB default limit while still letting you close decisions and resolve threads.
-- Do not edit or delete files inside `Orbit/` by hand.
+- Do not edit or delete files inside `Orbit-Ob/` by hand.
 
 ## Reporting a problem
 

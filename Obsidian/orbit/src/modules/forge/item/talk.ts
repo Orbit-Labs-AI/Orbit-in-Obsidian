@@ -320,7 +320,7 @@ export function createTalkPart(
           })),
           h(PlainField, { label: words.addLabel, placeholder: words.addLabel, value: labelInput, place: "cell", kind: "words" }),
           h(Button, { label: words.addLabelBtn, icon: "tag", onPress: applyLabel(item, labelInput.peek(), true), ...(!labelInput.value.trim() ? { blocked: words.addLabel } : {}) })),
-        item.kind === "pull" && item.state === "open" && h(ActionRow, { label: words.requestReviewer },
+        ctx.workspace.kind === "team" && item.kind === "pull" && item.state === "open" && h(ActionRow, { label: words.requestReviewer },
           h(PlainField, { label: words.requestReviewer, placeholder: words.reviewerHint, value: reviewerInput, place: "cell", kind: "words" }),
           h(Button, { label: words.askBtn, icon: "user-plus", onPress: askReviewer(item), ...(!reviewerInput.value.trim() ? { blocked: words.reviewerHint } : {}) })),
       ] : null;
