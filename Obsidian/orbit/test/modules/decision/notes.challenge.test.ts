@@ -5,7 +5,7 @@ import {
   startVote, undoPlacement, updateDecision, vote, type DecisionKey,
 } from "../../../src/contracts/decision.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
-import { ensureFile } from "../../../src/contracts/document.ts";
+import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { syncStatus, transport, type Transport } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -137,21 +137,29 @@ test("placement and one Undo leave a BOM, front matter, nested callout list, CRL
   assert.ok(written.startsWith(head));
   assert.ok(written.endsWith("\r\n\r\nLast line"));
   assert.ok(!/(?<!\r)\n/.test(written));
-  assert.match(written, /^> > {4,}```orbit-decision\r?$/m);
+  assert.ok(written.includes(result.block.split("\n").map(line => "> >     " + line).join("\r\n")), written);
   assert.ok(written.includes(decision));
+  const found = await locations(book, decision);
   await takeBack(book, result);
   assert.equal(book.raw(), before);
   assert.ok(await book.get(decision));
+  assert.deepEqual(found.places.map(p => p.path), [path]);
+  assert.equal((await locations(book, decision)).places.length, 0);
 });
 
 test("properties, indented or fenced code, both kinds of comment and unfinished blocks refuse without edits", { tags }, async () => {
   const book = await notebook("Cover"), decision = await book.create();
+  const changed: string[] = [];
   for (const text of forbidden) {
     book.one.pages.files.set(path, text);
     await book.one.fileChanged(path);
-    await refused(place(book, decision, text.indexOf("HERE") + 2));
-    assert.equal(book.raw(), text);
+    const result = await place(book, decision, text.indexOf("HERE") + 2).catch((error: unknown) => {
+      assert.ok(error instanceof Refusal && error.message);
+      return null;
+    });
+    if (result || book.raw() !== text) changed.push(book.raw());
   }
+  assert.deepEqual(changed, []);
 });
 
 test("a stale reading, a restricted caller or a note held back by sync is refused without a write", { tags }, async () => {
@@ -179,31 +187,21 @@ test("a stale reading, a restricted caller or a note held back by sync is refuse
   });
   assert.equal((await held.call(syncStatus, { file: path })).out.file?.at, "held-back");
   const other = await held.create();
-  await refused(place(held, other, held.contents().length));
+  const result = await place(held, other, held.contents().length).catch((error: unknown) => {
+    assert.ok(error instanceof Refusal && error.message);
+    return null;
+  });
   assert.equal(held.raw(), "Keep my version");
+  assert.equal(result, null);
 });
 
-test("turning a rich list into a vote preserves question and each marked option, and Undo removes both changes", { tags }, async () => {
-  const words = ["[[Book|蓝色]] and **linen**", "[Paper](Design.md) ==white==", "纸 📖 #blue"];
-  const list = words.map((word, i) => (i + 1) + ". " + word).join("\r\n");
-  const initial = head + question + "\r\n" + list;
-  const book = await notebook(initial);
-  const result = await quick(book, book.contents().indexOf("1. "), book.contents().length);
-  const row = await book.get(result.decision);
-  assert.equal(row.question, question);
-  assert.deepEqual(row.options.map(option => option.words), words);
-  assert.ok(book.raw().includes("orbit-decision"));
-  await takeBack(book, result);
-  assert.equal(book.raw(), initial);
-  assert.equal([...book.one.orbit.me.all(decisions)].length, 0);
-});
-
-test("duplicate or overlong list entries are preserved in order or refused without consuming any of the source", { tags }, async () => {
+test("quick options keep raw links and marks, and unsupported entries never silently disappear", { tags }, async t => {
   for (const words of [["Same", "Different", "Same"], ["Short", "长".repeat(2_000)]]) {
     const text = question + "\n- " + words.join("\n- ");
     const book = await notebook(text);
     const result = await quick(book, question.length + 1, text.length).catch((error: unknown) => {
       assert.ok(error instanceof Refusal && error.message);
+      t.diagnostic(words.length + " list entries: " + error.code);
       return null;
     });
     if (result) assert.deepEqual((await book.get(result.decision)).options.map(option => option.words), words);
@@ -212,6 +210,42 @@ test("duplicate or overlong list entries are preserved in order or refused witho
       assert.equal([...book.one.orbit.me.all(decisions)].length, 0);
     }
   }
+
+  const words = ["[[Book|蓝色]] and **linen**", "[Paper](Design.md) ==white==", "纸 📖 #blue"];
+  const list = words.map((word, i) => (i + 1) + ". " + word).join("\r\n");
+  const initial = head + question + "\r\n" + list;
+  const book = await notebook(initial);
+  const result = await quick(book, book.contents().indexOf("1. "), book.contents().length);
+  const row = await book.get(result.decision);
+  assert.ok(book.raw().includes(result.decision));
+  await takeBack(book, result);
+  assert.equal(book.raw(), initial);
+  assert.equal([...book.one.orbit.me.all(decisions)].length, 0);
+  assert.equal(row.question, question);
+  assert.deepEqual(row.options.map(option => option.words), words);
+});
+
+test("a Team list leaves no decision after one Undo or a failed conversion, even across restart", { tags }, async () => {
+  const failures = [];
+  for (const suffix of ["", "## Delivery"]) {
+    const initial = question + "\n- Linen\n- Paper" + (suffix ? "\n" + suffix : "");
+    const book = await notebook(initial, clock(), "ada");
+    let stage = "create";
+    try {
+      const result = await quick(book, initial.indexOf("- Linen"), initial.length - suffix.length);
+      assert.ok(book.raw().includes(result.decision));
+      if (suffix) assert.ok(book.raw().endsWith("\n" + suffix));
+      stage = "undo";
+      await takeBack(book, result);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      failures.push({ suffix, stage, refusal: error.code });
+    }
+    assert.equal(book.raw(), initial);
+    await book.restart();
+    for (const row of book.one.orbit.me.all(decisions)) failures.push({ suffix, survived: row.question, asked: row.asked });
+  }
+  assert.deepEqual(failures, []);
 });
 
 test("offline copies point to a single vote through rename, archive, removal, restart and restoration", { tags }, async () => {
@@ -237,6 +271,7 @@ test("offline copies point to a single vote through rename, archive, removal, re
   assert.deepEqual(await here(), [path]);
   const original = ada.raw();
   ada.one.pages.files.delete(path);
+  await ada.one.fileChanged(path, "deleted");
   await ada.restart();
   assert.equal((await locations(ada, decision)).archived, true);
   await share(ada, path, original);
@@ -253,6 +288,7 @@ test("a private note with a block and #decision exposes neither its location nor
   const local = paragraph + "\n\n```orbit-decision\n" + JSON.stringify({ id: decision }) + "\n```";
   ada.one.pages.files.set(privatePath, local);
   const file = await ada.register(privatePath);
+  assert.equal(ada.one.orbit.me.get(registeredFiles, file)!.$.private, true);
   await ada.one.fileChanged(privatePath);
   await ada.call(requestDecision, { file, path: privatePath, paragraph, at: 0, since: await ada.read(privatePath) }).catch((error: unknown) => {
     assert.ok(error instanceof Refusal && error.message);
