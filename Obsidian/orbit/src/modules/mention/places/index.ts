@@ -1,3 +1,4 @@
+import type { Anchors } from "../../../contracts/anchor.ts";
 import type { FileKey, FileRegister } from "../../../contracts/document.ts";
 import { listPlaces, mentionLinkKey, mentionLinks, sameAddress, type Address, type NamedPlace } from "../../../contracts/mention.ts";
 import { tasks } from "../../../contracts/task.ts";
@@ -45,6 +46,19 @@ export class Places {
         return "unknown";
       },
     };
+  }
+
+  async evidence(file: FileKey, source: string, words: string, eye: Eye, anchors: Anchors) {
+    const register = this.#register(), info = register?.about(file, eye);
+    if (!register || info?.is !== "here" || register.privacy(info.path, eye) !== "shared") return null;
+    const current = () => register.privacy(info.path, eye) === "shared" && register.keyOf(info.path, eye) === info.key;
+    const text = await (this.#notes ? this.#notes.text(info.path) : this.#files.read(info.path));
+    if (!text || !current()) return null;
+    const snapshot = anchors.see(file, text);
+    const place = scan(snapshot.text, info.path, this.#names()).find(one => one.id === source);
+    if (!place || words !== place.words.slice(0, 2000)) return null;
+    const evidence = await anchors.read(file + place.at, snapshot.version);
+    return current() ? evidence : null;
   }
 
   async show(block: string, eye: Eye): Promise<boolean> {

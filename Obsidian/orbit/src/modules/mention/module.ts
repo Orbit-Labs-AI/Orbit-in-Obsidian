@@ -2,6 +2,9 @@ import { canonical, isWhole, mentionModule, openMention, showPlace, putAway, ref
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
 import { state, type Live } from "../../ui/index.ts";
+import { drawConversion } from "./convert/dialog.ts";
+import { conversion } from "./convert/index.ts";
+import { mentionPart } from "./convert/part.ts";
 import { buttons } from "./buttons.ts";
 import { Names } from "./names.ts";
 import type { Places } from "./places/index.ts";
@@ -40,10 +43,12 @@ export const createMentionModule = (around: Around, front?: Front, names: Live<N
   const reads = reader(() => names.peek(), front?.card, places?.look(context));
   return {
     gives: {
+      "mention.convert-dialog": drawConversion(context), "mention.on-task": mentionPart,
       "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels,
       "mention.reader": reads, "mention.buttons": buttons(names, reads.open, front?.everyone),
     },
     operations: {
+      ...conversion(context, places),
       async listPlaces(input, eye) {
         return places ? places.list(input, eye) : { places: [], scanned: 0 };
       },

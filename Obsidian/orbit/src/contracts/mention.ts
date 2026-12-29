@@ -875,8 +875,8 @@ export const mentionModule = contract({
     "unclear-broken": { zh: "无法识别的 Orbit 链接", en: "Broken Orbit link" },
   },
   skill: {
-    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent；需要其他 Agent 回答时用 mention.ask（先经本人同意）。查某人在哪些笔记里被提到用 mention.list，查当前可 @ 的对象用 mention.list-targets。在团队里可用 mention.convert 把提及转为或关联到任务，用 mention.resend 重发本页提及，两者都不会修改笔记。",
-    en: "Writing an @ name only names someone and never starts an agent; use mention.ask (with the person’s yes) to ask another agent. Use mention.list to find where someone is named in notes and mention.list-targets to list what @ can name. In a team, mention.convert turns or links a mention to a task and mention.resend sends a page’s mentions again; neither changes the note.",
+    zh: "写下 @ 名字只会提到对方，不会启动任何 Agent。查某人在哪些笔记里被提到，用 mention.list。在团队中，可用 mention.convert 把提及转成任务或关联到已有任务，用 mention.unlink 取消关联。两者都不修改笔记。",
+    en: "Writing an @ name only names someone and never starts an agent. Use mention.list to find where someone is named in notes. In a team, use mention.convert to create or attach a task and mention.unlink to detach it. Neither operation changes the note.",
   },
 });
 
