@@ -41,7 +41,6 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     await pastFirstPage(hand);
     await hand.run(async () => {
       const { app } = window as any;
-      app.vault.setConfig("settingsPopoutWindow", false);
       const { orbit } = app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("inbox.list"), {});
       orbit.report("inbox.list", new TypeError("synthetic failure"));

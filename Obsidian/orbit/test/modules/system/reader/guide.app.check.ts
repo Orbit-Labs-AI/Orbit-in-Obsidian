@@ -44,7 +44,6 @@ step("startup unpacks zero guide bytes and places no Guide icon in the ribbon", 
 
 step("opening Guide from General in Settings closes Settings, shows top 3 pages and grouped questions without Places bar or team words", async () => {
   await hand.run(async () => {
-    (window as any).app.vault.setConfig("settingsPopoutWindow", false);
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("config.open"), { page: "general" });
   });

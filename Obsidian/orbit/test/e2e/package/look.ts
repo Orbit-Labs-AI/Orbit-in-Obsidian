@@ -163,7 +163,6 @@ try {
   ok("reply", await until((word: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-shown, .orbit-margin-card[data-open] .orbit-shown")].some(one => one.innerText.includes(word)), W("确认", "Confirmed")));
   await shot("6-thread");
   await leave();
-  await hand.run(() => { window.app.vault.setConfig("settingsPopoutWindow", false); });
   await command("orbit:config.open");
   ok("settings", await until(() => !!document.querySelector(".modal.mod-settings, .modal .setting-item, .orbit-setting-item")));
   await wait(500);

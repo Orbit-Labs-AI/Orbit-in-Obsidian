@@ -57,13 +57,11 @@ const closeAll = async () => {
 
 await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   await hand.until("Obsidian and Orbit run", running);
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   if (language === "zh") await hand.run(() => { localStorage.setItem("language", "zh"); });
   if (form !== "computer") await hand.emulate(form);
   else if (language === "zh") await reloaded(() => hand.run(() => { setTimeout(() => location.reload(), 0); }));
   await hand.run(theme => { (window as any).app.changeTheme(theme); }, form === "phone" ? "obsidian" : "moonstone");
   await hand.until("Orbit and its settings are ready", () => Boolean((window as any).app?.commands?.commands?.["orbit:config.open"]) && Boolean((window as any).app?.setting) && Boolean((window as any).app?.plugins?.plugins?.orbit?.running));
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.still();

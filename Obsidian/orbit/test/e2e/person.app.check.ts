@@ -175,7 +175,6 @@ const openThread = async () => {
 };
 const unsent = (words: string) => until("the unsent reply is kept", async () => (await call("editor.list-drafts", { module: "comment" })).drafts.some((one: { preview: string }) => one.preview.includes(words)));
 const setting = async () => {
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await command("orbit:config.open");
   await hand.until("the settings", shows, ".setting-item", "Writing and export");
   await hand.reach("the page on writing", words, ".vertical-tab-content", "Writing and export");

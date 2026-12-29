@@ -394,5 +394,4 @@ step("phone light and dark Board cards stand as a sheet with zero toast overlap,
 
 await walk(session, hand, "module onboarding", async () => {
   await hand.until("Obsidian and Orbit run", running);
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
 }, steps);

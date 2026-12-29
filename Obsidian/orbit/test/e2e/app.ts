@@ -878,10 +878,12 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
     lease = await acquireProfileLease(userdata, runId);
 
     const build = await installProductionBuild(pluginDir, Math.max(5_000, deadlineAt - Date.now()));
-    await writeFile(join(vault, ".obsidian", "app.json"), JSON.stringify({
+    const appJsonPath = join(vault, ".obsidian", "app.json");
+    await writeFile(appJsonPath, JSON.stringify({
       readableLineLength: true,
       promptDelete: false,
       nativeMenus: false,
+      settingsPopoutWindow: false,
       trashOption: "local",
     }, null, 2) + "\n");
     await writeFile(join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit"], null, 2) + "\n");
@@ -894,6 +896,11 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
       }
       await mkdir(dirname(target), { recursive: true });
       await writeFile(target, content);
+    }
+    const seededConfig = JSON.parse(await readFile(appJsonPath, "utf8")) as Record<string, unknown>;
+    if (seededConfig.settingsPopoutWindow !== false) {
+      seededConfig.settingsPopoutWindow = false;
+      await writeFile(appJsonPath, JSON.stringify(seededConfig, null, 2) + "\n");
     }
 
     return new OrbitAppSession({

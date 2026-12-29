@@ -18,16 +18,26 @@ export async function sampleBundle(modules: string, name: string, beside: boolea
   readonly minify?: boolean;
   readonly workers?: Readonly<Record<string, string>>;
 } = {}) {
-  const registry = join(dir, "src/modules/index.ts");
+  const registry = resolve(dir, "src/modules/index.ts");
+  const samePath = (a: string, b: string) => {
+    const left = resolve(a).replaceAll("\\", "/"), right = resolve(b).replaceAll("\\", "/");
+    return process.platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
+  };
+  let stood = false;
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
     minify: options.minify ?? false,
     supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: JSON.stringify(options.workers ?? {}), ORBIT_GUIDE: JSON.stringify(options.guide ?? packGuide(resolve(dir, "../.."))) },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
-      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `export * from "./index.ts?own"; import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own.filter(one => !given.some(other => other.of.id === one.of.id)), " : ""}...given];`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
+      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => {
+        if (suffix || !samePath(path, registry)) return undefined;
+        stood = true;
+        return { contents: `export * from "./index.ts?own"; import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own.filter(one => !given.some(other => other.of.id === one.of.id)), " : ""}...given];`, resolveDir: join(dir, "src/modules"), loader: "ts" };
+      });
     } }],
   });
+  if (!stood) throw new Error("sampleBundle did not replace " + registry);
   return outputFiles[0]!.contents;
 }
 
