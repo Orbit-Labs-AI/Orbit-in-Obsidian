@@ -43,7 +43,6 @@ export function wireMention(context: Context): { readonly around: Around; readon
   only(context, identityReads, code => { identity.value = code; });
   only(context, fileRegister, code => { register.value = code; });
   context.hear(identityChanged, () => { told.value += 1; });
-  context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); });
   const agents = derived((): readonly AgentRow[] => {
     void told.value;
     return (identity.value?.localAgents() ?? []).map(({ id, name }) => ({ is: "agent", agent: { to: "agent", person: context.me, agent: id }, name, can: driven.value.filter(one => one === id).length === 1 }));
@@ -66,6 +65,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     offer, me: () => context.me, now: () => context.now(),
     report: error => { context.work.once("terms", "now", () => { throw error; }); },
   });
+  context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); offers.renew(); });
   if (stay) context.modules(() => {
     if (!port && context.isOn(agentModule)) {
       port = requestsBy(stay, () => press);

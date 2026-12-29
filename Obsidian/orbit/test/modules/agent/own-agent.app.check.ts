@@ -58,13 +58,17 @@ const pressBelow = async (label: string, words: string) => {
   await hand.press(label, words);
 };
 const into = async (field: string, words: string) => {
-  await hand.until("the field " + field, field => { const [found] = [...document.querySelectorAll<HTMLElement>(field)].slice(-1); found?.focus(); return found && document.activeElement === found; }, field);
+  await hand.until("the field " + field, field => { const [found] = [...document.querySelectorAll<HTMLInputElement>(field)].slice(-1); found?.focus(); found?.select(); return found && document.activeElement === found; }, field);
   await hand.type(words);
 };
 const closed = () => hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
 const begin: Steps = [
   ["on the page Agents the person connects an account with a key, chooses a model, and agrees to what it costs and sends", async () => {
-    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "agents" }); });
+    await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      app.vault.setConfig("settingsPopoutWindow", false);
+      await orbit.me.call(orbit.named("config.open"), { page: "agents" });
+    });
     await pressBelow("connect", "Connect an account");
     await pressBelow("the provider", "Google");
     await into('.orbit-dialog input[type="text"]', "My key");
