@@ -73,6 +73,7 @@
 
 | 页面 | 回答的问题 |
 | --- | --- |
+| [找回以前写的内容](guide/find.zh-CN.md) | 我把它写在哪里了？ |
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
 | [收到通知，又不被打扰](guide/notices.zh-CN.md) | Orbit 什么时候弹出横幅，怎样关掉？ |
 

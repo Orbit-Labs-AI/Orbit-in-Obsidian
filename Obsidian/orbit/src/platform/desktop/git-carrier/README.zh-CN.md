@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 > [!CAUTION]
-> 本开发指南由智能体编写，尚待人工审核。
+> 本开发指南由 Agent 编写，尚待人工审核。
 
 [Git 同步](index.ts)可在装有 Git 2.46 或以上版本、文件系统支持链接的 macOS、Linux 和 Windows 上运行。手机和平板上的 Obsidian 不能启动 Git，请使用 Obsidian Sync 或在电脑上运行 Git。这里仅在 macOS 上进行了实际验证。
 

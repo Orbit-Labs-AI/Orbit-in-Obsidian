@@ -55,7 +55,7 @@ export const indexState: Lines = (stay, show) => {
       const { notes: { read, all }, state } = out;
       show([{
         kind: "item", id: "search.state", name: searchStatus.output.fields.state.options[state],
-        beside: { zh: `已读入 ${read}/${all} 篇笔记`, en: `${read} of ${all} notes read` },
+        beside: { zh: `已读入 ${read}/${all} 篇笔记`, en: all === 1 ? `${read} of 1 note read` : `${read} of ${all} notes read` },
         acts: [{ by: rebuildIndex, input: {}, name: rebuildIndex.name }],
       }]);
     }, error => {

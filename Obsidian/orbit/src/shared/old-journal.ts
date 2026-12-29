@@ -46,3 +46,19 @@ export function oldVersions(events: readonly OldEvent[]) {
   }
   return { roots, heads, values, conflicts };
 }
+
+export async function histories(source: import("../contracts/old-records.ts").OldSource, entity: string) {
+  const groups = new Map<string, OldEvent[]>();
+  for await (const { path, text } of source.files((_, kind) => kind === entity)) {
+    const event: OldEvent = { ...JSON.parse(text), path, text };
+    const group = groups.get(event.entityId) ?? [];
+    group.push(event);
+    groups.set(event.entityId, group);
+  }
+  return groups;
+}
+
+export function oldAuthor(source: import("../contracts/old-records.ts").OldSource, event: OldEvent) {
+  const person = event.actor && source.person(event.actor);
+  return { ...(person && { by: { person } }), ...(timeOf(event.at) > 0 && { at: event.at }) };
+}

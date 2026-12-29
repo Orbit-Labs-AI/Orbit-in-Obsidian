@@ -36,6 +36,7 @@ import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
 import { entries, memoryModule } from "../contracts/memory.ts";
 import { mentionModule } from "../contracts/mention.ts";
+import { acknowledgements, coSenderConfirms, messageModule, messages, replyWaits } from "../contracts/message.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
@@ -53,6 +54,7 @@ import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeEntry } from "./memory/team.ts";
+import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
 import { mayChangeTask } from "./task/rights.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
@@ -99,6 +101,7 @@ export const modules: readonly Module[] = [
   { of: logsModule, load: () => import("./logs/index.ts") },
   { of: guarded(memoryModule, recordRule(entries, mayChangeEntry)), load: () => import("./memory/index.ts") },
   { of: mentionModule, load: () => import("./mention/index.ts") },
+  { of: guarded(messageModule, recordRule(messages, mayChangeMessage), recordRule(coSenderConfirms, mayChangeCoSenderConfirm, [messages]), recordRule(acknowledgements, mayChangeAcknowledgement, [messages]), recordRule(replyWaits, mayChangeReplyWait, [messages])), load: () => import("./message/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },

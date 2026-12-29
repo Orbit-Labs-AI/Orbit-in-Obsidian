@@ -15,19 +15,6 @@ export interface WrongProps {
   readonly onRepair?: (repair: Repair, event: Event) => Promise<void>;
 }
 
-function addRepair(row: HTMLElement, life: Life, repair: Repair | undefined, here: Here, onRepair: WrongProps["onRepair"]) {
-  if (!repair || !onRepair) return;
-  const button = row.ownerDocument.createElement("button");
-  button.type = "button";
-  button.className = "orbit orbit-block-fix";
-  button.textContent = repairLabel(repair, here);
-  life.on(button, "click", event => {
-    button.disabled = true;
-    void onRepair(repair, event).finally(() => { button.disabled = false; });
-  });
-  row.append(button);
-}
-
 function repairLabel(repair: Repair, here: Here): string {
   if (repair.lines.length === 1) {
     const one = repair.lines[0]!;
@@ -35,6 +22,19 @@ function repairLabel(repair: Repair, here: Here): string {
     if (!one.to.includes("\n")) return say(here, `Use “${one.to}”`, `改成“${one.to}”`);
   }
   return say(here, "Apply fix", "应用建议修改");
+}
+
+function appendRepair(row: HTMLElement, life: Life, here: Here, repair: Repair | undefined, onRepair: WrongProps["onRepair"]): void {
+  if (!repair || !onRepair) return;
+  const btn = row.ownerDocument.createElement("button");
+  btn.type = "button";
+  btn.className = "orbit orbit-block-fix";
+  btn.textContent = repairLabel(repair, here);
+  life.on(btn, "click", event => {
+    btn.disabled = true;
+    void onRepair(repair, event).finally(() => { btn.disabled = false; });
+  });
+  row.append(btn);
 }
 
 function renderLine(doc: Document, raw: string, spot: Finding | undefined): HTMLElement {
@@ -97,7 +97,7 @@ export function drawWrong({ source, findings, here, onRepair }: WrongProps): Chi
           msg.className = "orbit orbit-block-why-text";
           msg.textContent = item.says[here.language];
           why.append(msg);
-          addRepair(why, life, item.repair, here, onRepair);
+          appendRepair(why, life, here, item.repair, onRepair);
           li.append(why);
         }
         list.append(li);
@@ -139,7 +139,7 @@ export function drawSkipped(
         msg.className = "orbit orbit-block-why-text";
         msg.textContent = say(here, `Line ${item.line}: ${item.says.en}`, `第 ${item.line} 行：${item.says.zh}`);
         row.append(msg);
-        addRepair(row, life, item.repair, here, onRepair);
+        appendRepair(row, life, here, item.repair, onRepair);
         box.append(row);
       }
       root.replaceChildren(box);
@@ -152,7 +152,7 @@ export function drawSkipped(
 }
 
 export function drawOffModule(off: OffKind, stay: Stay, screen: Screen): Child {
-  const modName = off.module.of.name ?? off.module.of.words ?? bilingual(off.module.of.id, off.module.of.id);
+  const modName = off.module.of.name ?? bilingual(off.module.of.id, off.module.of.id);
   const reason: Words = pair(
     `“${off.kind.words.zh}”当前不可用（模块“${modName.zh}”未启用）。`,
     `“${off.kind.words.en}” is unavailable because module “${modName.en}” is disabled.`,

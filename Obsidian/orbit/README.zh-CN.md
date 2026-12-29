@@ -12,7 +12,7 @@
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
 
-[内核](src/kernel/README.zh-CN.md)会逐项核对你同意的智能体方案。在窗口中点击一次最多可确认 50 项。已改变的方案需要重新审阅，不影响其余各项。
+[内核](src/kernel/README.zh-CN.md)会逐项核对你同意的 Agent 方案。在窗口中点击一次最多可确认 50 项。已改变的方案需要重新审阅，不影响其余各项。
 
 ## 旧版本
 

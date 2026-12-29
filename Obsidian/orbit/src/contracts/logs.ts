@@ -350,7 +350,7 @@ export const scrubIncidents = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清理已抹除记录的本机错误条目", en: "Remove local incident entries referencing erased records" },
+  name: { zh: "清理已抹除记录的设备错误条目", en: "Remove local incident entries referencing erased records" },
   what: {
     zh: "由 Orbit 在彻底抹除记录时清理这台设备上关联到该记录的错误条目。",
     en: "Removes local incident entries referencing permanently erased records.",
@@ -369,7 +369,7 @@ export const scrubRuns = operation({
   does: "write",
   silent: true,
   agent: "never",
-  name: { zh: "清理已抹除记录的本机运行记录", en: "Remove local run traces referencing erased records" },
+  name: { zh: "清理已抹除记录的设备运行记录", en: "Remove local run traces referencing erased records" },
   what: {
     zh: "由 Orbit 在彻底抹除记录时清理这台设备上关联到该记录的运行记录。",
     en: "Removes local run traces referencing permanently erased records.",
@@ -583,7 +583,7 @@ export const logsModule = contract({
     give(eraseCopies, {
       id: "logs.erase-copies",
       feature: "store.erase-copies",
-      data: { collections: [runs.id, incidentDays.id], label: { en: "Local run traces and error log", zh: "本机运行记录与错误日志" } },
+      data: { collections: [runs.id, incidentDays.id], label: { en: "Local run traces and error log", zh: "这台设备的运行记录与错误日志" } },
     }),
     command(openLogs, { icon: "scroll-text" }),
     command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),

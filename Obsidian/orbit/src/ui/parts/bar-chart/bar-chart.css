@@ -1,7 +1,5 @@
 @layer orbit.parts {
   .orbit-bar-chart-head {
-    display: flex;
-    flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
     gap: 4px 8px;
@@ -14,9 +12,7 @@
   }
 
   .orbit-bar-chart-legend {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 4px 12px;
     margin-block-end: 6px;
     font-size: var(--orbit-small);
@@ -31,17 +27,8 @@
     background: var(--orbit-ink);
   }
 
-  .orbit-bar-chart-swatch[data-tone="here"] { background: var(--orbit-here); }
-  .orbit-bar-chart-swatch[data-tone="ai"] { background: var(--orbit-ai); }
-  .orbit-bar-chart-swatch[data-tone="warn"] { background: var(--orbit-warn); }
-  .orbit-bar-chart-swatch[data-tone="good"] { background: var(--orbit-good); }
-  .orbit-bar-chart-swatch[data-tone="crit"] { background: var(--orbit-crit); }
-  .orbit-bar-chart-swatch[data-tone="soft"] { background: var(--orbit-soft); }
-
   .orbit-bar-chart-list {
     list-style: none;
-    display: flex;
-    flex-direction: column;
     gap: 8px;
   }
 
@@ -57,35 +44,16 @@
   }
 
   .orbit-bar-chart-row-btn {
-    min-block-size: var(--orbit-target);
     justify-content: center;
-    cursor: pointer;
-  }
-
-  .orbit-bar-chart-row-btn:hover,
-  .orbit-bar-chart-row-btn[data-selected] {
-    background: var(--orbit-near);
   }
 
   .orbit-bar-chart-row-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
     justify-content: space-between;
     gap: 2px 8px;
-    font-size: var(--orbit-side);
-  }
-
-  .orbit-bar-chart-row-value {
-    flex: none;
-    color: var(--orbit-soft);
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-bar-chart-track {
     position: relative;
-    display: block;
-    inline-size: 100%;
     block-size: 6px;
     border-radius: 3px;
     background: color-mix(in srgb, var(--orbit-ink) 10%, var(--orbit-ground));
@@ -98,8 +66,6 @@
   }
 
   .orbit-bar-chart-zero {
-    position: absolute;
-    inset-block: 0;
     inline-size: 1px;
     background: var(--orbit-edge);
   }
@@ -115,50 +81,15 @@
     border-radius: 3px;
   }
 
-  .orbit-bar-chart-fill[data-signed] {
-    position: absolute;
-    inset-block: 0;
-  }
-
   .orbit-bar-chart-more {
-    margin-block-start: 8px;
-    min-block-size: var(--orbit-target);
     padding-inline: 2px;
     color: var(--orbit-here);
-    font-size: var(--orbit-side);
-    cursor: pointer;
   }
 
   .orbit-bar-chart-readout {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
     gap: 4px 10px;
     min-block-size: 1.8em;
     margin-block-end: 4px;
     font-size: var(--orbit-small);
-    font-variant-numeric: tabular-nums;
-  }
-
-  .orbit-bar-chart-plot[data-scroll] {
-    overflow-x: auto;
-  }
-
-  .orbit-bar-chart-table th,
-  .orbit-bar-chart-table td {
-    padding: 6px 8px;
-    border-block-end: 1px solid var(--orbit-line);
-    text-align: start;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-bar-chart-table tr[data-selected] th,
-  .orbit-bar-chart-table tr[data-selected] td {
-    background: var(--orbit-near);
-  }
-
-  .orbit-bar-chart-table th[data-num],
-  .orbit-bar-chart-table td[data-num] {
-    text-align: end;
   }
 }
