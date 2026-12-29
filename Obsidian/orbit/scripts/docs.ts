@@ -264,7 +264,8 @@ async function main() {
   if (values.help) {
     console.log(`Usage:
   node Obsidian/orbit/scripts/docs.ts                                  update docs/README*.md, docs/team*.md, docs/maintainers*.md
-  node Obsidian/orbit/scripts/docs.ts --check [--release] [--only-guide] check guide pages, pages.json, entry pages and legacy rule-docs
+  node Obsidian/orbit/scripts/docs/reference.ts                        generate docs/reference/*.md and *.zh-CN.md from declarations
+  node Obsidian/orbit/scripts/docs.ts --check [--release] [--only-guide] check guide pages, reference pages, pages.json, entry pages and legacy rule-docs
   node Obsidian/orbit/scripts/docs.ts --sheet PAGE...                  print writer sheet(s) from docs/guide/pages.json
   node Obsidian/orbit/scripts/docs.ts --open                           list open and ready pages
   node Obsidian/orbit/scripts/docs.ts --handout SPEC.json --out DIR    generate preview first-steps.md and first-steps.zh-CN.md`);
