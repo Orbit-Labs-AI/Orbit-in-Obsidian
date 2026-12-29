@@ -1,3 +1,5 @@
+import { short } from "../../contracts/links.ts";
+import { placeLink } from "../../contracts/mention.ts";
 import { linkTo } from "../../shared/markdown/link.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Place } from "../../shared/markdown/place.ts";
@@ -19,7 +21,7 @@ const encodeId = (id: string): string => encodeURIComponent(id).replace(/[()]/g,
 
 export function linkFor(address: string): string {
   if (/^(?:obsidian|https?):/i.test(address)) return address;
-  if (address.startsWith("file:")) return linkTo(address as Place);
+  if (address.startsWith("file:")) return linkTo(address as Place) + "&open=" + short(placeLink.id);
   const colon = address.indexOf(":");
   if (colon > 0) return `obsidian://orbit?${address.slice(0, colon)}=${encodeId(address)}`;
   return `obsidian://orbit?item=${encodeId(address)}`;

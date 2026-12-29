@@ -1,6 +1,7 @@
 import { addCitation, folderStyles, headingSetting, styleSetting, updateBibliography, updateCitation, type CiteStyle } from "../../contracts/cite.ts";
 import type { ManagedNotes, ManagedReceipt, NoteChange } from "../../contracts/docmodel.ts";
 import { Refusal, type Context, type Look } from "../../kernel/index.ts";
+import { insertion } from "../../shared/markdown/insertion.ts";
 import { find, spanOf, type Place } from "../../shared/markdown/place.ts";
 import type { Span } from "../../shared/markdown/tree.ts";
 import { adopt, append, bibliography, entry, made, read, styles, styleAt, type Note, type Work } from "./text.ts";
@@ -49,13 +50,7 @@ export function positions(note:Note,span:Span,after?:string,instead?:string,offs
     if (!instead) from=to;
   }
   if (from<span.from || to>span.to || to>text.length) refuse("here");
-  for (const b of tree.blocks()) {
-    const loc=tree.locate(b);
-    if (loc.from>to || loc.to<from) continue;
-    if (["properties","code","formula","comment","html","footnote"].includes(b.kind)) refuse("here");
-    if (tree.literals(b).some(s=>s.from<to && s.to>from)) refuse("here");
-  }
-  return {from,to};
+  return insertion(tree,from,to)??refuse("here");
 }
 const receipt=({path,version,saved,back}:ManagedReceipt)=>({path,version,saved,back});
 export function writing(context:Context,lib:Library) {
