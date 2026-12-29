@@ -49,57 +49,23 @@ export default class OrbitPlugin extends Plugin {
       const mobile = (this.app as App & { isMobile?: boolean }).isMobile;
       return typeof mobile === "boolean" ? mobile : Boolean(Platform.isMobile);
     };
-    const showNotice = (words: Name, options: { duration?: number; onTap?: () => void; action?: { label: Name; onPress: () => void } } = {}) => {
-      if (life.signal.aborted) return;
-      const text = words[language], duration = options.duration ?? 12_000;
-      if (typeof document === "undefined" || typeof document.createDocumentFragment !== "function") {
-        const notice = new Notice(text, duration);
-        life.signal.addEventListener("abort", () => { notice.hide?.(); }, { once: true });
-        return;
-      }
-      const fragment = document.createDocumentFragment();
-      const body = document.createElement("div");
-      body.textContent = text;
-      fragment.appendChild(body);
-      let notice: Notice | undefined;
-      if (options.action) {
-        const row = document.createElement("div");
-        row.className = "setting-item-control";
-        row.style.marginTop = "8px";
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "mod-cta";
-        button.textContent = options.action.label[language];
-        button.addEventListener("click", event => {
-          event.stopPropagation();
-          notice?.hide?.();
-          options.action!.onPress();
-        });
-        row.appendChild(button);
-        fragment.appendChild(row);
-      }
-      notice = new Notice(fragment, duration);
-      const target = "noticeEl" in notice && notice.noticeEl instanceof HTMLElement ? notice.noticeEl : body;
-      if (options.onTap) {
-        target.style.cursor = "pointer";
-        target.addEventListener("click", event => {
-          if ((event.target as Element | null)?.closest("button")) return;
-          options.onTap!();
-        });
-      }
-      life.signal.addEventListener("abort", () => { notice?.hide?.(); }, { once: true });
-    };
     const shown = new Set<string>();
+    let fallbackNotice = (words: Name, duration = 10_000) => {
+      if (life.signal.aborted) return;
+      const notice = new Notice(words[language], duration);
+      life.signal.addEventListener("abort", () => { notice.hide?.(); }, { once: true });
+    };
+    let showNotice: (words: Name, options?: { key?: string; lasting?: boolean; action?: { label: Name; onPress: () => void } }) => void = words => fallbackNotice(words);
     const tell = (words: Name, action?: { label: Name; onPress: () => void }) => {
       if (shown.has(words.en)) return;
       shown.add(words.en);
       if (this.shell) this.shell.say([words.zh, words.en], action && { label: [action.label.zh, action.label.en], onPress: action.onPress });
-      else showNotice(words, { duration: 10_000, ...(action && { action }) });
+      else showNotice(words, { key: words.en, ...(action && { action }) });
     };
     const missing = lacks();
     if (missing) return tell(missing);
-    const [{ declaredCommands, loadTransfer, loadTransferReady }, { obsidianHost }, { state }] = await Promise.all([
-      import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
+    const [{ declaredCommands, loadTransfer, loadTransferReady }, { obsidianHost }, { state, toast }] = await Promise.all([
+      import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/index.ts"),
     ]);
     const { Switch, openSwitch } = await loadTransfer();
     if (life.signal.aborted || this.#closing) return;
@@ -118,10 +84,29 @@ export default class OrbitPlugin extends Plugin {
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
     let dialog: ReturnType<typeof obsidianHost> | undefined;
-    const open = () => openSwitch(this.shell?.host ?? (dialog ??= obsidianHost(this.app, {
+    const uiHost = () => this.shell?.host ?? (dialog ??= obsidianHost(this.app, {
       language: state(language), leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    })), gate, sleeping, device.details, declaredCommands);
+    }));
+    showNotice = (words, options = {}) => {
+      if (life.signal.aborted) return;
+      if (typeof document === "undefined" || typeof document.createElement !== "function") {
+        fallbackNotice(words, options.lasting ? 0 : 12_000);
+        return;
+      }
+      const show = () => {
+        if (life.signal.aborted) return;
+        toast(uiHost().home, {
+          key: options.key ?? words.en,
+          text: [words.zh, words.en],
+          tone: "warn",
+          ...(options.lasting && { lasting: true }),
+          ...(options.action && { action: { label: [options.action.label.zh, options.action.label.en], onPress: options.action.onPress } }),
+        });
+      };
+      this.app.workspace.onLayoutReady(show);
+    };
+    const open = () => openSwitch(uiHost(), gate, sleeping, device.details, declaredCommands);
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -153,8 +138,8 @@ export default class OrbitPlugin extends Plugin {
             en: "Orbit stopped because an old plugin list arrived. Neither version is running until Obsidian reloads.",
           },
           {
-            duration: 0,
-            onTap: open,
+            key: "transfer:arrived",
+            lasting: true,
             action: { label: { zh: "重新加载 Obsidian", en: "Reload Obsidian" }, onPress: () => device.reload() },
           },
         );
@@ -162,7 +147,13 @@ export default class OrbitPlugin extends Plugin {
       }
       const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" };
       status(asleep);
-      if (phone() || wasAwake) showNotice(asleep, { duration: 15_000, onTap: open });
+      if (phone() || wasAwake) {
+        showNotice(asleep, {
+          key: "transfer:asleep",
+          lasting: phone(),
+          action: { label: { zh: "查看", en: "Review" }, onPress: open },
+        });
+      }
     };
     device.watch(id => gate.owns(id), () => pause("live"), () => {
       if (!sleeping) void gate.sleep(true).then(stop => { if (stop) return pause("list"); }).catch(console.error);
