@@ -4,6 +4,7 @@ import { askRegisters, citeRules, citeStyles, type ReferenceFacts } from "../../
 import { adopt, append, bibliography, entry, labels, pickLabel, read, same, styleAt, type Work } from "../../../src/modules/cite/text.ts";
 import { lookup, question, zotero } from "../../../src/modules/cite/ask.ts";
 import { parseFile, serialize } from "../../../src/modules/cite/files.ts";
+import { positions } from "../../../src/modules/cite/note.ts";
 import { problems } from "../../../src/modules/cite/rules.ts";
 import type { NoteChange } from "../../../src/contracts/docmodel.ts";
 
@@ -11,6 +12,44 @@ const book: ReferenceFacts = { kind: "article", title: "Deep dives", authors: [{
 const work: Work = { ...book, label: "tyack2024deep", made: labels(book) };
 const index = new Map([[work.label, work]]);
 const apply = (text: string, changes: readonly NoteChange[]) => [...changes].sort((a,b) => b.from-a.from).reduce((s,e)=>s.slice(0,e.from)+e.insert+s.slice(e.to),text);
+
+test("cite.set keeps block IDs and the syntax around the cursor intact", { tags: ["cite.set"] }, () => {
+  const cite = (marked: string) => {
+    const text = marked.replace("¦", ""), note = read(text);
+    const at = marked.indexOf("¦");
+    const where = positions(note, { from: 0, to: text.length }, undefined, undefined, at < 0 ? undefined : at);
+    return apply(text, append(note, [work], "plain", "", where));
+  };
+  for (const [before, expected] of [
+    ["First\\¦\nNext", "First¦\\\nNext"],
+    ["First\\\\¦\nNext", "First\\\\¦\nNext"],
+    ["The tide turns. ^bank", "The tide turns.¦ ^bank"],
+    ["The tide turns. ^ba¦nk\n\nMore", "The tide turns.¦ ^bank\n\nMore"],
+    ["¦# Title ###", "# Title¦ ###"],
+    ["¦- [ ] one ^a1\n- two", "- [ ] one¦ ^a1\n- two"],
+    ["¦> First\n> Second", "> First¦\n> Second"],
+    ["¦| a | b |\n| - | - |\n| c | d |", "| a¦ | b |\n| - | - |\n| c | d |"],
+    ["See #ti¦de here", "See #tide¦ here"],
+    ["See [^ba¦nk] here", "See [^bank]¦ here"],
+    ["See [Tide](https://exa¦mple.org) here", "See [Tide](https://example.org)¦ here"],
+    ["See [[Ti¦de]] here", "See [[Tide]]¦ here"],
+    ["See <https://example.org¦> now", "See <https://example.org>¦ now"],
+    ["See <https://ex¦ample.org> now", "See <https://example.org>¦ now"],
+    ["¦[Tide\nmore](https://example.org)", "[Tide\nmore](https://example.org)¦"],
+    ["¦> [Tide\n> more](https://example.org)", "> [Tide\n> more](https://example.org)¦"],
+    ["¦Text^[inline\nnote] end", "Text^[inline\nnote]¦ end"],
+    ["*¦*bold**", "**¦bold**"],
+    ["**bold*¦*", "**bold**¦"],
+    ["~¦~no~~", "~~¦no~~"],
+    ["=¦=hi==", "==¦hi=="],
+    ["See \\¦[not link] here", "See \\[¦not link] here"],
+  ] as const) assert.ok(cite(before).startsWith(expected.replace("¦", "[^" + work.label + "]")), before);
+  for (const text of ["---\nkey: ¦value\n---", "```\nco¦de\n```", "A `co¦de`", "Read <code>wo¦rds</code>", "Text <span cla¦ss=\"note\">name</span>", "A $x¦+1$", "A %%no¦te%%", "[^a]: fo¦otnote"]) {
+    assert.throws(() => cite(text), { code: "here" }, text);
+  }
+  assert.throws(() => positions(read("A **bold** B"), { from: 0, to: 12 }, undefined, "**bo"), { code: "here" });
+  assert.throws(() => positions(read("See \\[not link] here"), { from: 0, to: 21 }, undefined, "[not"), { code: "here" });
+});
 
 test("cite.look-up: offline until this device opts in, never turn a path or pasted paragraph into a question", { tags: ["cite.look-up"] }, () => {
   assert.deepEqual([askRegisters.for, askRegisters.normal], ["device", false]);

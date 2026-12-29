@@ -3,7 +3,7 @@ import type { Name } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { minimalChange, type Block, type Span } from "../../../shared/markdown/tree.ts";
 import {
-  ActionRow, Button, counted, fill, h, mount, sentence, state, UnfoldingAction,
+  ActionRow, Button, counted, fill, h, menu, mount, sentence, state, UnfoldingAction,
   type Child, type Host, type NotePointing, type Words,
 } from "../../../ui/index.ts";
 import { Blocks, type Chosen, type Step } from "./choose.ts";
@@ -11,7 +11,7 @@ import { Blocks, type Chosen, type Step } from "./choose.ts";
 const { labels } = commentModule, both = ({ zh, en }: Name): Words => [zh, en];
 const words = {
   pick: both(labels["pick-block"]), keys: both(labels["pick-keys"]), take: both(labels.send), leave: ["取消", "Cancel"],
-  larger: ["选外面一层", "Larger"], smaller: ["选里面一层", "Smaller"], more: ["下一块也选上", "The next one too"], where: ["{what} · {where}", "{what} · {where}"],
+  larger: ["选外面一层", "Outer block"], smaller: ["选里面一层", "Inner block"], more: ["下一块也选上", "Add the next block"], where: ["{what} · {where}", "{what} · {where}"],
 } as const satisfies Record<string, Words>;
 const kinds: Readonly<Record<Block["kind"] | "embed", Words>> = {
   heading: ["章节", "Section"], paragraph: ["段落", "Paragraph"], list: ["列表", "List"], item: ["列表项", "List item"], table: ["表格", "Table"], row: ["表格行", "Table row"], cell: ["单元格", "Cell"],
@@ -64,16 +64,25 @@ export function chooseBlock(host: Host, pointing: NotePointing, take: (text: str
   strip.setAttribute("role", "application");
   strip.setAttribute("aria-live", "polite");
   life.effect(() => { strip.ariaLabel = `${say(words.pick)}. ${say(words.keys)}`; });
+  const compact = state((strip.clientWidth || pointing.ground.win.peek().innerWidth) < 600);
+  life.size(strip, ({ width }) => { compact.value = width < 600; });
+  const steps = [
+    { id: "larger", icon: "maximize-2", label: words.larger, onPress: () => step("out") },
+    { id: "smaller", icon: "minimize-2", label: words.smaller, onPress: () => step("in") },
+    { id: "more", icon: "list-plus", label: words.more, onPress: () => show(blocks.step(blocks.ordered(chosen.peek()!), "next", true), true) },
+  ];
   const strips = mount(host, strip, (): Child => chosen.value && [
     h(ActionRow, {
       key: "row", label: words.pick,
-      end: [h(Button, { key: "take", label: words.take, tone: "main", onPress: go }), h(UnfoldingAction, { key: "leave", icon: "x", label: words.leave, toward: "start", onPress: () => { life.end(); } })],
-    },
-      sentence(["{name}", "{name}"], { name: nameOf(chosen.value) }),
-      h(UnfoldingAction, { key: "larger", icon: "maximize-2", words: "shown", label: words.larger, onPress: () => step("out") }),
-      h(UnfoldingAction, { key: "smaller", icon: "minimize-2", words: "shown", label: words.smaller, onPress: () => step("in") }),
-      h(UnfoldingAction, { key: "more", icon: "list-plus", words: "shown", label: words.more, onPress: () => show(blocks.step(blocks.ordered(chosen.peek()!), "next", true), true) })),
-    host.home.win.value.matchMedia("(hover: hover)").matches && sentence(words.keys, {}, "side"),
+      end: [
+        h(UnfoldingAction, { key: "leave", icon: "x", words: compact.value ? "icon" : "unfold", label: words.leave, toward: "start", onPress: () => { life.end(); } }),
+        h(Button, { key: "take", label: words.take, tone: "main", onPress: go }),
+      ],
+    }, compact.value
+      ? h(UnfoldingAction, { icon: "chevron-down", words: "shown", label: nameOf(chosen.value), onPress: menu(steps) })
+      : [sentence(["{name}", "{name}"], { name: nameOf(chosen.value) }),
+        ...steps.map(({ id, ...act }) => h(UnfoldingAction, { key: id, words: "shown", ...act }))]),
+    !compact.value && pointing.ground.win.value.matchMedia("(hover: hover)").matches && sentence(words.keys, {}, "side"),
   ]);
   life.own(() => { strips.end(); });
 

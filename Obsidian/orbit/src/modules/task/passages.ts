@@ -64,14 +64,9 @@ export const taskPassageFiles = (eye: Pick<Look, "get">, list: readonly Passage[
     return file ? [file] : [];
   });
 
-export const standingSays = (shown: Shown | undefined, looking: readonly [string, string]): { readonly says?: readonly [string, string]; readonly lost?: true } => {
-  if (!shown) return {};
-  if (shown.standing.is === "looking") return { says: looking };
-  const said = saidOf(shown.now);
-  return { ...said && { says: [said.zh, said.en] as const }, ...shown.now.is !== "here" && { lost: true as const } };
-};
-
 export type Same = (one: Key, other: Key) => boolean;
+
+const inFile = (target: FileKey | undefined, file: FileKey, same: Same) => !!target && same(target, file);
 
 export function taskNotePassages(
   rows: readonly Task[],
@@ -81,8 +76,7 @@ export function taskNotePassages(
   file: FileKey,
 ): readonly TaskNotePassage[] {
   return rows.flatMap(({ key, title, status, passages }) => passages.flatMap(({ anchor }, index) => {
-    const target = anchorFile(anchor);
-    if (!target || !same(target, file)) return [];
+    if (!inFile(anchorFile(anchor), file, same)) return [];
     const now = shown.get(anchor);
     return now ? [{ task: key, title, status, anchor, nth: index + 1, of: passages.length, shown: now }] : [];
   }));
@@ -108,10 +102,7 @@ export function watchTaskPassages(
     tell();
   };
   const stopRows = context.live(tasks, {
-    where: row => !row.archived && row.passages.some(one => {
-      const target = anchorFile(one.anchor);
-      return !!target && same(target, file);
-    }),
+    where: row => !row.archived && row.passages.some(one => inFile(anchorFile(one.anchor), file, same)),
   }, showRows);
   return () => { ended = true; stopRows(); stopAnchors?.(); };
 }

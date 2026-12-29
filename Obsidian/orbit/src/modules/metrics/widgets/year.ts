@@ -1,7 +1,8 @@
 import { units } from "../../../contracts/metrics.ts";
 import type { Day } from "../../../kernel/index.ts";
-import { fill, h, Heatmap, LoadingState, sentence, type HeatDay, type Words } from "../../../ui/index.ts";
+import { pair, fill, h, Heatmap, LoadingState, sentence, type HeatDay, type Words } from "../../../ui/index.ts";
 import { eachDay, valueOf, type Seen, type Widget } from "../widget.ts";
+import { dateColumn } from "./days.ts";
 import { amountOf, dayOf, spanOf } from "../words.ts";
 
 const active = "metrics.active-days", notes = "metrics.notes", choice = ["metrics.words", notes, "metrics.changes", "task.done", "comment.written"] as const;
@@ -17,7 +18,7 @@ function heatOf({ year, metric }: Seen): readonly HeatDay[] {
   const values = eachDay(year!, metric.id), edited = eachDay(year!, notes);
   return year!.days!.map((date, at) => {
     const value = values[at] ?? null, known = edited[at] ?? null;
-    return value === null && known !== null && metric.unit.en === units.words.en ? { date, value, instead: { value: known, unit: [units.notes.zh, units.notes.en] } } : { date, value };
+    return value === null && known !== null && metric.unit.en === units.words.en ? { date, value, instead: { value: known, unit: pair(units.notes) } } : { date, value };
   });
 }
 
@@ -37,12 +38,12 @@ export const year: Widget = {
       sentence([often[0] + runs[0], often[1] + runs[1]], {}, "side"),
       h(Heatmap, {
         title: best ? fill(["{day}最多：{amount}", "Most on {day}: {amount}"], { day: dayOf(best.date), amount: amountOf(best.value!, metric.unit) }) : ["这一年还没有数字", "No numbers in this year yet"],
-        unit: [metric.unit.zh, metric.unit.en], days, onPick: ({ key }) => choose(key as Day), ...day && { selected: day },
+        unit: pair(metric.unit), days, onPick: ({ key }) => choose(key as Day), ...day && { selected: day },
       }),
     ];
   },
   rows(seen) {
     const days = heatOf(seen), instead = days.some(one => one.instead);
-    return [[["日期", "Date"], [seen.metric.name.zh, seen.metric.name.en], ...instead ? [["修改的笔记", "Notes edited"] as Words] : []], ...days.map(({ date, value, instead: known }) => [date, value, ...instead ? [known?.value ?? null] : []])];
+    return [[dateColumn, pair(seen.metric.name), ...instead ? [["修改的笔记", "Notes edited"] as Words] : []], ...days.map(({ date, value, instead: known }) => [date, value, ...instead ? [known?.value ?? null] : []])];
   },
 };

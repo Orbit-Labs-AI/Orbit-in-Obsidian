@@ -741,8 +741,8 @@ async function permissions() {
     await syncSettled();
     say("permission-applied");
     await hear("permission-done");
-    await pressDialogButton("restore permission for the next story", "Allow this device again");
-    await hand.until("future permission restored", () => document.body.innerText.includes("Stop allowing this device"));
+    await pressDialogButton("clear the standing refusal", "Ask me again");
+    await hand.until("future requests need approval", () => !document.body.innerText.includes("Ask me again") && !document.body.innerText.includes("Stop allowing this device"));
     say("permission-restored");
   } else {
     await hear("permission-reset");

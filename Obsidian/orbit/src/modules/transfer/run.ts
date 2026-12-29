@@ -21,13 +21,15 @@ const refused = (why: keyof typeof transferRefusals) => new Refusal(why, transfe
 const unpack = <T extends { readonly $: unknown }>(row: T) =>
   Object.fromEntries(Object.entries(row).filter(([key, value]) => key !== "$" && value !== null));
 
+const lineNumber = (index: number | undefined) => index === undefined ? null : index + 1;
+
 function issue(store: OldStore, one: OldRemark, mine: boolean): Issue {
   const full = one.words ?? "";
   return {
     store: store === "personal" || one.path?.startsWith("Orbit/") ? "personal" : "team",
     kind: shorten(one.field ?? one.id?.split(":")[0] ?? "record", 80),
     is: shorten(one.is, 40), says: one.says, words: shorten(full, 20_000), cut: full.length > 20_000,
-    path: one.path ?? null, line: one.line ?? null, endLine: one.endLine ?? null, record: one.id ?? null,
+    path: one.path ?? null, line: lineNumber(one.line), endLine: lineNumber(one.endLine), record: one.id ?? null,
     private: mine || one.is === "unknown" || one.is === "damaged",
   };
 }

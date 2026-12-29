@@ -11,6 +11,11 @@ type Capture = Of<typeof keepPlacements.input>;
 const keyOf = (file: FileKey) => `placement:${digest(file)}` as const;
 const off = () => new Refusal("off", { zh: "这里无法读写笔记。", en: "Notes are unavailable here." });
 
+const syncChangedWhileWriting = () => new Refusal("held-back", {
+  zh: "同步状态刚发生变化，这次没有修改笔记，请重试。",
+  en: "Sync state changed while writing. Nothing was changed; try again.",
+});
+
 class RelatedDecisions {
   readonly #from = new Map<DecisionKey, Decision["related"]>();
   readonly #to = new Map<string, Set<DecisionKey>>();
@@ -58,8 +63,8 @@ export class DecisionNotes {
   readonly #byDecision = new Map<DecisionKey, Map<FileKey, number[]>>();
   readonly #byFile = new Map<FileKey, Set<DecisionKey>>();
   readonly #listeners = new Set<() => void>();
-  #register: () => FileRegister | undefined = () => undefined;
-  #scope: () => NoteScope | undefined = () => undefined;
+  #register: Item<Record<string, never>, FileRegister> | undefined;
+  #scope: Item<Record<never, never>, NoteScope> | undefined;
   #syncVersion = 0;
   #door?: ManagedNotes;
 
@@ -70,8 +75,8 @@ export class DecisionNotes {
       this.#moments = all[0];
       this.#listed.resolve();
     }));
-    context.defer(context.items(fileRegister, all => { this.#register = () => all[0]?.code; }));
-    context.defer(context.items(noteScope, all => { this.#scope = () => all[0]?.code; }));
+    context.defer(context.items(fileRegister, all => { this.#register = all[0]; }));
+    context.defer(context.items(noteScope, all => { this.#scope = all[0]; }));
     context.defer(context.live(placementIndex, {}, (rows, diff) => {
       if (diff.all) { this.#byDecision.clear(); this.#byFile.clear(); }
       const changed = diff.all ? rows : [...diff.came, ...diff.changed].flatMap(key => context.own.get(placementIndex, key) ?? []);
@@ -81,11 +86,11 @@ export class DecisionNotes {
     context.hear(registerChanged, () => this.#tell());
     context.hear(syncChanged, () => { this.#syncVersion++; });
     context.hear(pageChanged, async ({ path, after }, turn) => {
-      if (this.#door && this.#scope()?.why(path) == null) await this.record(path, after, turn);
+      if (this.#door && this.#scope?.code?.why(path) == null) await this.record(path, after, turn);
     });
     context.hear(filesChanged, async ({ files }, turn) => {
       for (const { path, is } of files) {
-        if (!this.#door || is === "deleted" || !/\.md$/i.test(path) || this.#scope()?.why(path)) continue;
+        if (!this.#door || is === "deleted" || !/\.md$/i.test(path) || this.#scope?.code?.why(path)) continue;
         const note = await this.#door.read({ file: path }, turn);
         await this.record(note.path, note.text, turn);
       }
@@ -134,9 +139,9 @@ export class DecisionNotes {
   }
 
   writable(path: string, look: Look) {
-    const why = this.#scope()?.why(path);
+    const why = this.#scope?.code?.why(path);
     if (why) throw new Refusal(why, unread[why]);
-    const register = this.#register();
+    const register = this.#register?.code;
     if (!register) throw off();
     if (register.privacy(path, look) !== "shared" && this.#context.workspace.kind === "team") {
       throw new Refusal("private", { en: "A private note cannot be linked from a shared decision.", zh: "共享决策不能关联私人笔记。" });
@@ -179,27 +184,28 @@ export class DecisionNotes {
       }
       if (this.#syncVersion === before) return before;
     }
-    throw new Refusal("held-back", {
-      zh: "同步状态刚发生变化，这次没有修改笔记，请重试。",
-      en: "Sync state changed while writing. Nothing was changed; try again.",
-    });
+    throw syncChangedWhileWriting();
   }
 
   checkSyncAtCommit(version: number) {
     if (this.#syncVersion !== version) {
-      throw new Refusal("held-back", {
-        zh: "同步状态刚发生变化，这次没有修改笔记，请重试。",
-        en: "Sync state changed while writing. Nothing was changed; try again.",
-      });
+      throw syncChangedWhileWriting();
     }
   }
 
-  file(path: string, look: Look) { return this.#register()?.keyOf(path, look); }
-  about(file: FileKey, look: Look) { return this.#register()?.about(file, look); }
+  file(path: string, look: Look) { return this.#register?.code?.keyOf(path, look); }
+  async ensure(path: string, turn: Speaker & Look) {
+    return this.file(path, turn) ?? (await turn.call(ensureFile, { path })).out.file;
+  }
+
+  about(file: FileKey, look: Look) { return this.#register?.code?.about(file, look); }
+
+  #private(path: string, look: Look) {
+    return this.#register?.code?.privacy(path, look) !== "shared" && this.#context.workspace.kind === "team";
+  }
 
   preflight(path: string, text: string, turn: Speaker) {
-    const context = this.#context, look = context.look(turn);
-    if (this.#register()?.privacy(path, look) !== "shared" && context.workspace.kind === "team") return;
+    if (this.#private(path, this.#context.look(turn))) return;
     if (locations(text).length > 500) {
       throw new Refusal("too-many", {
         zh: "这篇笔记里的决策卡片已达到上限，没有修改笔记。",
@@ -212,7 +218,7 @@ export class DecisionNotes {
     const context = this.#context, look = context.look(turn);
     const known = this.file(path, look);
     if (!known && !text.includes("orbit")) return;
-    if (this.#register()?.privacy(path, look) !== "shared" && context.workspace.kind === "team") return;
+    if (this.#private(path, look)) return;
     const cards = locations(text).map(({ decision, from }) => ({ decision, at: from }));
     if (!known && !cards.length) return;
     const file = known ?? (await turn.call(ensureFile, { path })).out.file;
@@ -232,12 +238,12 @@ export class DecisionNotes {
   }
 
   places(decision: DecisionKey, look: Look): Places {
-    const result: Places[number][] = [], register = this.#register();
+    const result: Places[number][] = [], register = this.#register?.code;
     if (!register) return result;
     for (const [file, at] of this.#byDecision.get(decision) ?? []) {
       const info = register.about(file, look);
       if (info.is === "unknown" || info.private && this.#context.workspace.kind === "team") continue;
-      const why = info.path && this.#scope()?.why(info.path);
+      const why = info.path && this.#scope?.code?.why(info.path);
       if (why && why !== "archive") continue;
       const state = info.is === "deleted" ? "deleted" : info.is === "on-its-way" ? "pending" : why === "archive" ? "archived" : "here";
       result.push({ file: info.key, path: info.path, state, at });

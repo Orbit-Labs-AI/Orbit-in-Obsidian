@@ -7,6 +7,7 @@ import { transferGuard } from "../../../../src/contracts/guard.ts";
 import { getVersion, listVersions } from "../../../../src/contracts/history.ts";
 import { digest, files as vaultFiles, filesChanged, Refusal, type Context, type Speaker } from "../../../../src/kernel/index.ts";
 import { join } from "../../../../src/modules/sync/conflict/join.ts";
+import { alternatives } from "../../../../src/modules/sync/conflict/review.ts";
 import { PagesEngine, type ManagedPane, type PagesHostAdapter } from "../../../../src/platform/pages/engine.ts";
 import { apply } from "../../../../src/shared/merge/index.ts";
 import { World } from "../../../kit/world/world.ts";
@@ -203,6 +204,33 @@ test("log records, old indexes and unrecognized store bytes are retained rather 
   assert.equal(d.saves.size,0);
   assert.equal(d.disk.size,0);
 });
+
+for (const oversized of [true, false]) {
+  test(`a whole-file fallback for ${oversized ? "an oversized passage" : "over 100 clashes"} keeps one decision and both original versions`, { tags: ["sync.merge-text", "sync.conflict-safe-choice"] }, async t => {
+    const d = bench();
+    t.after(d.close);
+    const disputed = (word: string) => oversized
+      ? "Intro " + word + ".\n\n" + word[0]!.repeat(21_000) + "\n"
+      : Array.from({ length: 101 }, (_, i) => `Section ${i} unchanged.\n\nLine ${i} ${word}.\n\n`).join("");
+    const base = "Section one base.\n\nSection two base.\n\n" + disputed("base");
+    const ours = "Section one edited by ours.\n\nSection two base.\n\n" + disputed("ours");
+    const theirs = "Section one base.\n\nSection two edited by theirs.\n\n" + disputed("theirs");
+    const landed = await d.merge(row(base, ours, theirs, "Large.md"));
+    assert.ok("bytes" in landed && landed.bytes);
+    const whole = [...d.saves.values()].find(update => "issue" in update && update.issue.anchor === null);
+    assert.ok(whole && "issue" in whole);
+    const seen = side(landed.bytes, "a");
+    const review = await alternatives(whole.issue, seen, d.disk);
+    assert.deepEqual(
+      { saves: d.switches.saves, records: landed.records.length, options: [...review.options.keys()].sort() },
+      { saves: 1, records: 1, options: ["current", "first", "second"] },
+    );
+    assert.equal(seen.sum, whole.issue.first.sum);
+    assert.equal(seen.sum, sum(encode(theirs)));
+    assert.equal(review.options.get("first")!.selected, sum(encode(theirs)));
+    assert.equal(review.options.get("second")!.selected, sum(encode(ours)));
+  });
+}
 
 test("missing base, edit versus deletion, unsafe bytes, and oversized passages never discard an alternative", { tags: ["sync.merge-text"] }, async () => {
   const d = bench(), entry = row("Monday", "Tuesday", "Wednesday");

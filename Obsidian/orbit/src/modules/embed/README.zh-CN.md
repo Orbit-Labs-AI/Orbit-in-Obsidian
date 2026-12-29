@@ -25,6 +25,8 @@
 | `form.ts` | 实现 `embed.update` 与 `embed.open-here` |
 | `titles.ts` | 实现 `embed.update-titles` 与 `embed.stale-title` 检查规则 |
 | `places.ts` | 实现 `embed.list-places` 与 `embed.where` 详情折叠区 |
-| `insert.ts` | 实现 `embed.open-picker` 与粘贴地址转换 |
+| `insert.ts` | 实现 `embed.open-picker`、受管光标插入与粘贴地址格式转换 |
+| `picker.ts` | 实现基于 `search.items` 的 `embed.picker` 条目选择弹窗 |
+| `paste.ts` | 注册条目地址的 `ui.pasting` 粘贴转换（链接、卡片、实时块、原地址） |
 | `marks.ts` | 实时行内/卡片标记以及含下一步与切换形式的点击浮卡 |
 | `index.ts` | 连接全部操作与扩展贡献 |

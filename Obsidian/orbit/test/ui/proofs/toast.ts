@@ -762,4 +762,14 @@ export const toasts: readonly Proof[] = [
     }), [false, "visible"]);
     await wait(screen, 60);
   } },
+  { name: "one command puts the keyboard on the Undo of the newest message from anywhere", async run({ screen }) {
+    await screen.run(stand);
+    await say(screen, "一");
+    await screen.rest(40);
+    const moved = await screen.run(() => ({ focused: orbit.focusNewestMessage(orbit.grounds.get("view")!), inside: Boolean(document.activeElement?.closest(".orbit-toast")) }));
+    assert.deepEqual(moved, { focused: true, inside: true });
+    await screen.key("Enter");
+    await screen.rest(60);
+    assert.deepEqual([await did(screen), await standing(screen)], [["一"], []]);
+  } },
 ];

@@ -1,9 +1,14 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { oldKinds, oldWriter, type OldKind } from "../../../src/contracts/old-records.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
+import { surroundings } from "../../../src/contracts/services.ts";
+import { transport } from "../../../src/contracts/sync.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { hostDevice } from "../../../src/platform/host/form.ts";
 import { legacyVault } from "../../../src/platform/services/transfer.ts";
 import { listRemarks, oldVersion, start, transferModule, transferStatus, updateRemark, type OldVersion } from "../../../src/contracts/transfer.ts";
-import { collection, contract, give, implement, key, offer, text } from "../../../src/kernel/index.ts";
+import { collection, contract, give, implement, key, offer, text, updateSettings } from "../../../src/kernel/index.ts";
 import { sources } from "../../../src/modules/transfer/records/source.ts";
 import { trackMoves } from "../../../src/modules/transfer/records/moves.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -49,6 +54,52 @@ test("an explicit import preserves the source, retries once per record and keeps
   equal((await world.finish(orbit.me.call(transferStatus, {}))).out.looks, 0);
   ok(!device.disk.names().some(path => device.disk.peek(path)?.includes("not a record")));
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
+});
+
+test("an old task on line zero and later damaged records survive transfer and retry with one-based locations", { tags: ["transfer.quarantine-unreadable-note"] }, async t => {
+  const world = new World();
+  const taskId = "44444444-4444-4444-8444-444444444444", event = "55555555-5555-4555-8555-555555555555";
+  const path = `Collaboration/log/events/${event}.json`, damaged = "Collaboration/log/events/damaged.json", policy = "Collaboration/tasks-db/log.jsonl";
+  const source = new Map([
+    ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
+    ["Collaboration/team/members.json", JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }] })],
+    [path, JSON.stringify({
+      schema: 1, id: event, actor: "ada", at: "2026-09-01T11:00:00Z", entity: "task", entityId: taskId, parents: [],
+      patch: { owner: "ada", title: "Review spec", status: "todo", cycle: "Sprint 1" },
+    })],
+    [damaged, "{not valid json"],
+    [policy, "{first\n{second"],
+  ]);
+  const device = new Device(world, modules.filter(({ of }) => ["transfer", "sync", "guard", "docmodel", "task", "project", "anchor", "detail", "editor"].includes(of.id)), "gh-ada");
+  device.setup = () => ({
+    person: "gh-ada", workspace: { kind: "team", name: "TeamVault" }, environment: { device: "computer", role: "maintainer" },
+    services: [
+      offer(surroundings, { ...hostDevice({ isPhone: false }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier: "git" }),
+      offer(transport, {
+        state: { phase: "settled", waiting: 0, since: "2026-12-29T10:00:00.000Z", says: null, cause: null },
+        watch: () => () => {}, held: () => [], choices: () => null, choose: async () => false, keepBranch: async () => false,
+        followAgain: async () => false, place: () => null, use() {}, nudge() {}, suspend() {}, async drained() {}, async now() {},
+      }),
+      offer(oldVersion, {
+        async records() { return { store: "team" as const, host: { paths: () => source.keys(), roster: [{ login: "ada" }], read: async path => source.get(path) } }; },
+        read: async path => source.get(path) ?? null, devices: async () => [],
+      }),
+    ],
+  });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("sync").start());
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
+  await world.finish(orbit.me.call(updateSettings, { set: { [privateFolder.id]: "Private" }, for: "team" }));
+  for (let attempt = 0; attempt < 2; attempt++) {
+    equal((await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out.whole, true);
+    equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "done");
+    const { remarks } = (await world.finish(orbit.me.call(listRemarks, {}))).out;
+    const task = remarks.find(row => row.path === path && row.kind === "cycle");
+    deepStrictEqual([task?.line, task?.endLine], [1, 1]);
+    deepStrictEqual(remarks.filter(row => row.path === policy && row.words).map(row => [row.line, row.words]).sort(), [[1, "{first"], [2, "{second"]]);
+    ok(remarks.some(row => row.path === damaged && row.line === undefined));
+  }
 });
 
 test("a damaged draft does not hide a readable neighbour in this vault or import another account", { tags: ["transfer.plugin-takeover"] }, t => {
