@@ -10,7 +10,6 @@ test("the list follows the note from one to the next, and a note without comment
   await h.go(A);
   const view = await h.open();
   assert.deepEqual([view.title(), view.rows()], ["Harbour", [fee]]);
-  assert.match(view.text(), /1 open thread/);
   assert.match(view.text(), /Is 40 right\?.*The sheet says so/s, "how it began and what was said last");
   await h.go(B);
   assert.deepEqual([view.title(), view.rows()], ["Tide", [tide]]);
@@ -123,7 +122,7 @@ test("resolved and deleted threads are one line each, and what a person resolves
   await view.key(view.row(fee), "e");
   assert.equal(h.me.get(threads, fee)!.resolved, true);
   assert.deepEqual(view.rows(), [year]);
-  assert.match(view.text(), /Resolved threads 1/);
+  assert.match(view.text(), /Resolved 1/);
   await view.key(view.row(year), "r");
   assert.deepEqual([h.write.here.length, h.write.here[0]?.focused], [1, 1], "R answers at once");
 });

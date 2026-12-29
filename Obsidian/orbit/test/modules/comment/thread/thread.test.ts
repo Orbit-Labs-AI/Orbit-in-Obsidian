@@ -132,17 +132,13 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
     try {
       await settle(world, dom);
 
-      const fact = view.root.querySelector<HTMLElement>(".orbit-sentence-pattern");
       const threadEl = view.root.querySelector<HTMLElement>(".orbit-thread");
       const actionRow = view.root.querySelector<HTMLElement>(".orbit-action-row");
-      assert.ok(fact && threadEl && actionRow, "fact line, thread, and footer action row must render");
-
-      assert.equal(
-        Boolean(fact.compareDocumentPosition(threadEl) & 4),
-        true,
-        "one line of facts stands above the thread words",
-      );
-      assert.equal(fact.textContent?.trim(), "2 comments");
+      assert.ok(threadEl && actionRow, "the thread and its one line of actions must render");
+      assert.equal(view.root.querySelector(".orbit-sentence-pattern"), null, "an open thread says nothing about itself that one sees anyway");
+      const head = threadEl.querySelector<HTMLElement>(".orbit-thread-head")!, composer = threadEl.querySelector<HTMLElement>(".orbit-composer")!;
+      assert.deepEqual([...head.querySelectorAll("button")].map(b => b.textContent?.trim()), ["All threads"], "the way to all threads stands above the words");
+      assert.equal(Boolean(composer.compareDocumentPosition(actionRow) & 4), true, "from the field one comes to Reply first, then to what is done with the whole thread");
       assert.equal(view.root.querySelectorAll(".orbit-alert-bar").length, 0, "open thread at rest shows no alert boxes");
 
       assert.equal(threadEl.contains(actionRow), true, "the quiet action row stands inside the thread footer below the words, not above");
@@ -155,7 +151,7 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
 
       assert.equal(actionRow.querySelectorAll(".orbit-button").length, 0, "no purple Button controls in the thread action row");
       const rowLabels = [...actionRow.querySelectorAll("button")].map(b => b.textContent?.trim());
-      assert.deepEqual(rowLabels, ["All threads on this note", "Resolve", "More actions"]);
+      assert.deepEqual(rowLabels, ["Resolve", "More actions"]);
       assert.equal(rowLabels.includes("Add another passage"), false, "Add another passage lives behind More actions");
 
       const mainButtons = view.root.querySelectorAll('[data-tone="main"]');

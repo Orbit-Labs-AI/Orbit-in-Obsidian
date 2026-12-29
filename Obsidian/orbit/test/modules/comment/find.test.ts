@@ -19,12 +19,11 @@ test("a word of another note is found in three steps, and an empty list says wha
   await view.press("In all notes and items: 1");
   assert.deepEqual([view.title(), view.rows()], ["All comments", [tide]]);
   assert.match(view.text(), /Tide/, "under the name of its note");
-  await view.press("Remove filter: Everywhere");
+  await view.press("This note");
   assert.deepEqual([view.title(), view.rows()], ["Harbour", []]);
   await view.press("Resolved ones too: 1");
   assert.deepEqual(view.rows(), [done]);
-  assert.match(view.text(), /Resolved/);
-  await view.press("Remove filter: All");
+  assert.match(view.text(), /All, “fee”/, "what is in effect stands in one sentence");
   await view.press("Clear the filter");
   assert.deepEqual(view.rows(), [fee]);
 });
@@ -45,7 +44,7 @@ test("what was chosen stays with the view, and a thread opened from everywhere l
   assert.equal(h.activeNote.peek()?.path, B, "its note stands beside it");
   await again.press("All threads");
   assert.deepEqual([again.title(), again.rows()], ["All comments", [tide]]);
-  await again.press("Clear the search").catch(() => again.type(SEARCH, ""));
+  await again.press("Clear the filter");
   assert.deepEqual(new Set(again.rows()), new Set([fee, tide]));
 });
 
@@ -59,8 +58,8 @@ test("many threads come fifty at a time", { tags: ["comment.all-threads"] }, asy
   assert.match(view.text(), /The first 100 of 120/);
   await view.press("Show more");
   assert.doesNotMatch(view.text(), /The first/);
-  await view.press("Remove filter: Everywhere");
-  assert.match(view.text(), /120 open threads/, "of one note all are there");
+  await view.press("This note");
+  assert.doesNotMatch(view.text(), /The first/, "of one note all are there");
 });
 
 test("whoever works alone is asked for no member, and a team can choose one", { tags: ["comment.find"] }, async t => {
@@ -69,7 +68,7 @@ test("whoever works alone is asked for no member, and a team can choose one", { 
   await alone.go(A);
   const view = await alone.open({ person: "lin" });
   assert.equal(view.rows().length, 1, "a member chosen in a team counts for nothing here");
-  await view.press("Filter");
+  await view.press("More");
   const slip = alone.dom.win.document.body.textContent!;
   assert.match(slip, /With agents/);
   assert.doesNotMatch(slip, /Member/);

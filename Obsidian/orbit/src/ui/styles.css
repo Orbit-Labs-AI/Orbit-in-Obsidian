@@ -13,7 +13,6 @@
 @import "./parts/key-hint/key-hint.css";
 @import "./parts/unfolding-action/unfolding-action.css";
 @import "./parts/toolbar/toolbar.css";
-@import "./parts/places/places.css";
 @import "./parts/window-sketch/window-sketch.css";
 @import "./parts/button/button.css";
 @import "./parts/action-row/action-row.css";
@@ -25,6 +24,8 @@
 @import "./settings-row/settings-row.css";
 @import "./parts/text-field/text-field.css";
 @import "./parts/plain-field/plain-field.css";
+@import "./parts/notes/notes.css";
+@import "./parts/people/people.css";
 @import "./parts/picker/picker.css";
 @import "./parts/date-field/date-field.css";
 @import "./parts/switch/switch.css";

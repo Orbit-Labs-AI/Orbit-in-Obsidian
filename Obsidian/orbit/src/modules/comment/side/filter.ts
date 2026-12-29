@@ -1,15 +1,15 @@
 import { commentModule, listThreads, threadStates, type ThreadFilter } from "../../../contracts/comment.ts";
 import type { Json, Name, Stay } from "../../../kernel/index.ts";
 import {
-  asWritten, derived, EmptyState, fill, FilterChip, h, Picker, popover, PropertyList, Segmented, state, together,
-  type Child, type EmptyExit, type Life, type Live, type PickerOption, type State, type Words,
+  asWritten, derived, EmptyState, fill, h, Picker, popover, state, together,
+  type Child, type EmptyExit, type Life, type Line, type Live, type Narrowed, type Option, type PickerOption, type State, type Words,
 } from "../../../ui/index.ts";
 
 const { labels } = commentModule, both = ({ zh, en }: Name): Words => [zh, en];
 const words = {
-  filter: ["筛选", "Filter"], where: ["范围", "In"], show: ["状态", "State"], who: ["参与者", "Who took part"], passage: ["原文", "Passage"],
+  where: ["范围", "In"],
   note: both(labels["this-note"]), everywhere: both(labels.everywhere), anyone: ["不限", "Anyone"], me: both(labels.mine), agents: both(labels["with-agents"]), member: ["成员", "Member"], somebody: ["{name}参与的", "With {name}"], lost: both(labels.lost),
-  noFit: both(labels["no-fit"]), clear: both(labels.clear),
+  noFit: both(labels["no-fit"]), clear: both(labels.clear), typed: ["“{words}”", "“{words}”"],
   also: ["也看已解决的：{n} 段", "Resolved ones too: {n}"], more: ["在全部笔记和条目里：{n} 段", "In all notes and items: {n}"], without: ["不限“{condition}”：{n} 段", "Without “{condition}”: {n}"],
 } as const satisfies Record<string, Words>;
 
@@ -30,9 +30,12 @@ export interface Filter {
   /** Whether a person has chosen anything here. */
   readonly on: Live<boolean>;
   clear(): void;
-  /** What is in effect, each to be taken off by one press. */
-  chips(): readonly Child[];
-  readonly open: ReturnType<typeof popover>;
+  /** This note or everything. */
+  readonly views: { readonly label: Words; readonly value: State<string>; readonly options: readonly Option[] };
+  /** What one can choose, for the menu of the page. */
+  lines(): readonly Line[];
+  /** What is in effect, in one sentence with the way out of it. */
+  narrowed(): Narrowed | null;
   /** Nothing fits: which of the conditions hides something, and how much. */
   nothing(): Child;
 }
@@ -93,27 +96,28 @@ export function filterOf({ stay, life, look, keep, on, empty, report, people }: 
     return () => { for (const stop of stops) stop(); };
   });
 
+  const said = derived((): Words | null => {
+    const all = [...show.value === "open" ? [] : [both(threadStates[show.value])], ...who.value === "anyone" ? [] : [whoWords[who.value]], ...person.value ? [somebody()] : [], ...lost.value ? [words.lost] : [], ...typed.value.trim() ? [fill(words.typed, { words: typed.value.trim() })] : []];
+    return all.length ? [all.map(one => one[0]).join("，"), all.map(one => one[1]).join(", ")] : null;
+  });
+  const choose = (id: string, label: Words, order: number, checked: boolean, onPress: () => void): Line => ({ id: `comment.${id}`, section: "change", label, order, checked, onPress });
+  const withThem = (which: Who, order: number) => choose(which, whoWords[which], order, who.value === which, () => { who.value = who.peek() === which ? "anyone" : which; });
+  const pick = popover({ title: words.member, draw: () => h(Picker, {
+    label: words.member, options: people, value: person, kind: "people", place: "cell", placeholder: words.anyone, clearable: true, searchable: true,
+  }) });
   return {
     where, show, typed, asked, on: active, clear,
-    chips: () => [
-      where.value === "everywhere" && h(FilterChip, { key: "where", label: words.everywhere, onRemove: () => { where.value = "note"; } }),
-      ...conditions.value.flatMap(({ id, says, lift }) => id === "where" || id === "show" && show.value === "open" ? []
-        : [h(FilterChip, { key: id, label: says, onRemove: () => { if (id === "show") show.value = "open"; else lift(); } })]),
-    ].filter(Boolean) as readonly Child[],
-    open: popover({
-      title: words.filter,
-      draw: () => h(PropertyList, { label: words.filter, properties: [
-        { id: "where", name: words.where, draw: h(Segmented, { label: words.where, value: where as State<string>, options: [{ id: "note", label: words.note }, { id: "everywhere", label: words.everywhere }] }) },
-        { id: "show", name: words.show, draw: h(Segmented, { label: words.show, value: show as State<string>, options: Object.entries(threadStates).map(([id, name]) => ({ id, label: both(name) })) }) },
-        { id: "who", name: words.who, draw: h(Segmented, { label: words.who, value: who as State<string>, options: Object.entries(whoWords).map(([id, label]) => ({ id, label })) }) },
-        ...team ? [{ id: "member", name: words.member, draw: h(Picker, { label: words.member, options: people, value: person, kind: "people", place: "cell", placeholder: words.anyone, clearable: true, searchable: true }) }] : [],
-        { id: "passage", name: words.passage, draw: h(FilterChip, { label: words.lost, on: lost }) },
-      ] }),
-    }),
+    views: { label: words.where, value: where as State<string>, options: [{ id: "note", label: words.note }, { id: "everywhere", label: words.everywhere }] },
+    lines: () => [
+      ...(Object.keys(threadStates) as Show[]).map((which, at): Line => ({ id: `comment.show-${which}`, section: "open", order: at, label: both(threadStates[which]), current: show.value === which, onPress: () => { show.value = which; } })),
+      withThem("me", 1), withThem("agents", 2),
+      ...team ? [{ id: "comment.member", section: "change" as const, order: 3, label: words.member, checked: person.value !== "", onPress: pick }] : [],
+      choose("lost", words.lost, 4, lost.value, () => { lost.value = !lost.peek(); }),
+    ],
+    narrowed: () => said.value && { text: said.value, clear: { label: words.clear, onPress: clear } },
     nothing() {
       const found = hiding.value, exits: EmptyExit[] = conditions.value.flatMap(({ id, lift, hides }) => { const n = found.get(id); return n ? [{ label: hides(n), onPress: lift }] : []; });
       return h(EmptyState, { key: "no-fit", kind: "filtered", reason: words.noFit, primary: { label: words.clear, onPress: clear }, exits });
     },
   };
 }
-export const wordsOfFilter = words.filter;

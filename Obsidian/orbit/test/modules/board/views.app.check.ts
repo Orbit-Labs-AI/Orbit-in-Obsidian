@@ -73,9 +73,9 @@ step("seed tasks, open board, save a filtered view via heading menu and Enter, v
 
 step("edit layout, keep changes, Undo back, and rename", async () => {
   await pressAny("columns layout", "分列", "Columns")
-  await hand.until("changed strip", () => /已修改|Changed/.test(document.querySelector(".orbit-page-says")?.textContent ?? ""))
+  await hand.until("changed strip", () => /已修改|Changed/.test(document.querySelector(".orbit-page-news")?.textContent ?? ""))
   await pressAny("keep changes", "存入", "Keep")
-  await hand.until("changes saved", () => !/已修改|Changed/.test(document.querySelector(".orbit-page-says")?.textContent ?? "") && Boolean(document.querySelector(".orbit-columns")))
+  await hand.until("changes saved", () => !/已修改|Changed/.test(document.querySelector(".orbit-page-news")?.textContent ?? "") && Boolean(document.querySelector(".orbit-columns")))
   await pressAny("undo update", "撤销", "Undo")
   await hand.until("undone to list", () => Boolean(document.querySelector(".orbit-list")))
 
@@ -131,9 +131,7 @@ step("relaunch preserves the saved view, and deleting it leaves all tasks intact
 
   await openMenu()
   await pressAny("delete view", "删除视图", "Delete view")
-  await hand.until("confirm dialog", () => Boolean(document.querySelector("[role=alertdialog]")))
-  await pressAny("confirm delete", "删除视图", "Delete view")
-  await hand.until("deleted back to all", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() !== "Print final")
+  await hand.until("deleted back to all without confirm", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() !== "Print final")
 
   const tasksAfter = await call("task.list", { in: "all" }) as { tasks: readonly unknown[] }
   assert.equal(tasksAfter.tasks.length, 3)
@@ -148,12 +146,14 @@ step("on a phone the last line of the board stands above Obsidian's floating bar
   await pressAny("the first page", "开始", "Start")
   await hand.until("nothing lies over the board", () => !document.querySelector(".orbit-dialog, .notice button"))
   await open()
-  await pressAny("list layout", "列表", "List")
-  await hand.until("the last line", () => document.querySelector(".orbit-foot-line")?.textContent?.trim())
+  await hand.run(() => document.querySelector<HTMLElement>(".orbit-page-more button")!.click())
+  await hand.until("list under More", () => document.querySelector('[data-line="page.view.list"]'))
+  await hand.run(() => document.querySelector<HTMLElement>('[data-line="page.view.list"]')!.click())
+  await hand.until("list rows", () => document.querySelector(".orbit-list-line[data-kind=row]"))
   await new Promise(done => setTimeout(done, 600))
   await hand.picture("phone")
   const found = await hand.run(() => {
-    const foot = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line > *")].filter(one => one.getClientRects().length).map(one => one.getBoundingClientRect().bottom), bar = document.querySelector(".mobile-navbar")?.getBoundingClientRect()
+    const foot = [...document.querySelectorAll<HTMLElement>(".orbit-page-main .orbit-list-line[data-kind=row], .orbit-foot-line > *")].filter(one => one.getClientRects().length).map(one => one.getBoundingClientRect().bottom), bar = document.querySelector(".mobile-navbar")?.getBoundingClientRect()
     return { foot: Math.max(...foot), bar: bar?.top ?? null, phone: document.body.classList.contains("is-phone") }
   })
   assert.ok(found.phone && found.bar !== null && found.foot <= found.bar, JSON.stringify(found))

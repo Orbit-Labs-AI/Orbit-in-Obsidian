@@ -136,16 +136,13 @@ export class Board {
       if (!this.#inboxOn) { this.inboxWaiting.value = 0; return }
       this.#stopInbox = stay.answer(inboxCountWaiting, {}, ({ count }) => show(this.inboxWaiting, count), () => show(this.inboxWaiting, 0))
     }
+    shared?.attach()
     this.#watch = () => {
       for (const stop of this.#watchStops) stop()
       this.#watchStops = [
         stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }),
-        shared
-          ? shared.onTasks(rows => { this.#now = new WeakMap(); clearFail(); show(this.rows, rows) })
-          : stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.rows, rows) }),
-        shared
-          ? shared.onProjects(rows => { this.#now = new WeakMap(); clearFail(); show(this.#projects, rows) })
-          : stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.#projects, rows) }),
+        stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.rows, rows) }),
+        stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.#projects, rows) }),
         stay.answer(deletedPlaces, {}, ({ all, places }) => {
           const next = { all, places: new Map(places.map(one => [one.key, one])) }
           shared?.rememberDeleted(actorKey, next)
@@ -339,7 +336,7 @@ export class Board {
     const on = this.isOn(chip)
     for (const [name, filter] of Object.entries(chip.filters)) this.filter(name, on ? undefined : filter)
   }
-  clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined }) }
   clearFilters() { this.set({ filters: undefined }) }
   resetDisplay() { this.set({ density: undefined, group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
@@ -384,10 +381,6 @@ export class Board {
     this.#rights.value
     const may = this.stay.may(createTask, { title: "x" })
     return may.yes ? null : pair(may.says)
-  }
-  /** What other modules offer for all that is shown, such as an export: their operations get it as `items`. */
-  offered(): readonly MenuLine[] {
-    return this.ui.lines("board", { items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
   }
   /** The one list of board-level menu lines (export, fetch, scan scope) that any head menu can draw without naming other modules. */
   menu(): readonly MenuLine[] {

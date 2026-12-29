@@ -320,10 +320,10 @@ test("read-only task offers no refused exits and Back names the task when opened
     const standalone = mountWindow(world, dom, device, { thread: tLive.thread });
     try {
       await settle(world, dom);
-      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "All threads on Count the boats"));
+      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "All threads"));
       (dom.host.language as ReturnType<typeof state<string>>).value = "zh";
       await settle(world, dom);
-      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "回到“Count the boats”的全部讨论"));
+      assert.ok([...standalone.root.querySelectorAll("button")].some(b => b.textContent?.trim() === "全部讨论"));
       (dom.host.language as ReturnType<typeof state<string>>).value = "en";
       await settle(world, dom);
     } finally {
@@ -345,8 +345,7 @@ test("read-only task offers no refused exits and Back names the task when opened
     try {
       await settle(world, dom);
       const labels = [...deletedLive.root.querySelectorAll("button")].map(b => b.textContent?.trim() || b.getAttribute("aria-label"));
-      assert.ok(labels.includes("All threads on this task"), "standalone Back on deleted task names the task, not a note");
-      assert.equal(labels.includes("All threads on this note"), false);
+      assert.ok(labels.includes("All threads"), "the way to all threads says the same for a task as for a note");
       for (const forbidden of ["Restore", "Restore thread", "Keep it", "Resolve", "Reopen", "Delete comment", "Delete thread"]) {
         assert.equal(labels.includes(forbidden), false, "read-only task must not offer " + forbidden);
       }

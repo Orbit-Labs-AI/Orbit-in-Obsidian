@@ -3,26 +3,27 @@ import { commentModule, comments, openNew, reopenThread, resolveThread, threads,
 import { openItem } from "../../../contracts/detail.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts } from "../../../contracts/editor.ts";
-import type { Draw, Key, Name, Rec } from "../../../kernel/index.ts";
+import type { Draw, Key, Rec } from "../../../kernel/index.ts";
 import type { OpenNote } from "../../../ui/host.ts";
 import {
-  AlertBar, asWritten, Button, counted, derived, EmptyState, fill, find, FootLine, h, LoadingState, mount, Page, sentence, state, toast, together,
+  AlertBar, asWritten, Button, derived, EmptyState, fill, find, FootLine, h, LoadingState, mount, Page, sentence, state, toast, together,
   type Child, type Live, type PickerOption, type RowStay, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { discussionOf, type WindowInput } from "../discussion.ts";
+import { talks } from "../note/talks.ts";
 import type { CommentPlace } from "../places.ts";
 import { resolveIdentity } from "../rules.ts";
 import { both, type Around } from "../thread/ground.ts";
 import { words as shared } from "../window/words.ts";
-import { filterOf, wordsOfFilter } from "./filter.ts";
-import { findThreads, inOrderOfText, threadList, type Question, type ThreadRow } from "./list.ts";
+import { filterOf } from "./filter.ts";
+import { findThreads, groupsOf, inOrderOfText, talkOf, type Question, type TalkNeed, type TalkOf, type ThreadRow } from "./list.ts";
 
 const { labels } = commentModule;
 const words = {
   title: both(commentModule.name), everywhere: ["全部评论", "All comments"], search: both(labels.search), write: shared.placeholder,
   noNote: ["打开一篇笔记，它的讨论会显示在这里", "Open a note, and its threads appear here"], all: ["看全部讨论", "Show all threads"],
   none: both(labels.none), how: both(labels["how-to"]), noneAnywhere: ["还没有评论", "No comments yet"], noneOpen: both(labels["none-open"]),
-  resolved: shared.resolved, back: shared.taskBack, reply: shared.reply, resolve: shared.resolve, reopen: shared.reopen, inNote: both(labels["show-in-note"]),
+  back: shared.back, openItem: ["打开条目", "Open the item"], reply: shared.reply, resolve: shared.resolve, reopen: shared.reopen, inNote: both(labels["show-in-note"]),
   settled: ["讨论已解决", "Thread resolved"], undo: shared.undo, some: ["显示前 {n} 段，共 {all} 段", "The first {n} of {all}"], more: ["再显示一些", "Show more"], again: ["重试", "Try again"],
 } as const satisfies Record<string, Words>;
 
@@ -153,9 +154,10 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
     ];
     const replies = surface.live<Rec<typeof drafts>>(drafts, { where: (row: Rec<typeof drafts>) => row.module === "comment" && row.parts[2] === "reply" && row.parts[1] === stay.me && row.preview.trim() !== "" });
     const drafted = derived(() => new Set(replies.value.map(({ parts }) => parts[3] as ThreadKey)));
-    const nameOf = ({ last }: ThreadRow) => { const by = last?.by; return !by || stay.workspace.kind === "solo" && by.person === stay.me && !by.agent ? null : by.name; };
-    const listed = (place: string, grouped: boolean) => threadList({ label: words.title, place: `comment.${place}`, stay: rowStay, grouped, places: passages.places, drafted, nameOf, previewOf: env.previewOf, actions, onOpen: row => openThread(row.thread, row.on) });
-    const ofNote = listed("note", false), ofResolved = listed("resolved", false), ofAll = listed("everywhere", true);
+    const alone: TalkNeed["alone"] = by => stay.workspace.kind === "solo" && by.person === stay.me && !by.agent;
+    const shown = derived(() => { const need = { places: passages.places.value, drafted: drafted.value, alone, previewOf: env.previewOf }; return rows.value.map(row => talkOf(row, need)); });
+    const common = { onOpen: ({ row }: TalkOf) => openThread(row.thread, row.on), actions: ({ row }: TalkOf) => actions(row) }, group = ({ row }: TalkOf) => row.on;
+    const isResolved = ({ row }: TalkOf) => row.state === "resolved";
 
     life.on(el, "keydown", event => {
       const at = event.target as HTMLElement;
@@ -188,51 +190,50 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
 
     const start = () => env.attempt(() => stay.call(openNew, {}));
     const nameOfNote = () => { const now = open.value; return (now?.key && about(now.key)?.name) ?? now?.path.split("/").at(-1)?.replace(/\.md$/, "") ?? ""; };
-    const count = (n: number): Words => n ? counted(n, "段未解决的讨论", "open thread", "open threads") : words.noneOpen;
     const trouble = () => [
-      env.trouble(),
+      !desk.shown.value && !desk.writing.value && env.trouble(),
       !!failed.value && h(AlertBar, { key: "failed", tone: "crit", text: fill(shared.failed, { reason: String(failed.value) }), exits: [{ label: words.again, onPress: again }] }),
     ];
 
     const threadPage = (inside: Child): Child => {
-      const on = desk.on.value, thread = desk.shown.value, name = env.name.value;
+      const on = desk.on.value, thread = desk.shown.value, name = env.name.value, here = open.value?.key, away = on && !(here && same(on, here));
       return h(Page, {
-        key: "thread", title: name ? asWritten(name) : words.title,
-        ...on && name && { heading: h(Button, { label: asWritten(name), onPress: () => source(on, thread) }) },
-      }, env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(env.barrier.value as Name) }), inside);
+        key: "thread", title: name ? asWritten(name) : words.title, news: trouble(),
+        ...away && name && { act: { label: on.startsWith("file:") ? words.inNote : words.openItem, icon: "arrow-up-right", tone: "quiet", onPress: () => source(on, thread) } },
+      }, env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(env.barrier.value) }), inside);
     };
     const notePage = (): Child => {
-      const now = open.value, key = now?.key ?? null, here = answer.value;
+      const now = open.value, key = now?.key ?? null;
       if (!now) return h(EmptyState, { key: "no-note", reason: words.noNote, icon: "messages-square", exits: [{ label: words.all, onPress: () => { filter.where.value = "everywhere"; } }] });
-      const writing = key && (whole.value || desk.note.drafted(key)) && desk.note.writer(key), extras = () => [key && desk.note.deleted(key)];
-      if (key && (!here || !settled.value)) return failed.value ? null : h(LoadingState, { key: "loading", shape: "rows", count: 3 });
-      if (filter.on.value) return [writing, rows.value.length ? ofNote(rows.value) : filter.nothing()];
-      const live = rows.value.filter(row => row.state !== "resolved"), resolved = rows.value.filter(row => row.state === "resolved"), unsent = key && desk.note.unsent(key);
-      if (!rows.value.length && !writing && !unsent) return [h(EmptyState, { key: "none", reason: words.none, detail: words.how, icon: "message-square", primary: { label: words.write, onPress: start } }), extras()];
-      return [writing, unsent, live.length > 0 && ofNote(live), desk.note.fold("resolved", words.resolved, resolved.length, false, () => ofResolved(resolved)), extras()];
+      if (key && (!answer.value || !settled.value)) return failed.value ? null : h(LoadingState, { key: "loading", shape: "rows", count: 3 });
+      const writing = key && (whole.value || desk.note.drafted(key)) && desk.note.writer(key);
+      if (filter.on.value) return [writing, shown.value.length ? talks({ id: "found", label: words.title, rows: shown.value, stay: rowStay, ...common }) : filter.nothing()];
+      const live = shown.value.filter(one => !isResolved(one)), resolved = shown.value.filter(isResolved);
+      const rest = key && desk.note.rest(key, { count: resolved.length, draw: () => talks({ id: "resolved", label: shared.resolved, rows: resolved, ...common }) });
+      return [
+        writing,
+        live.length ? talks({ id: "open", label: shared.open, rows: live, stay: rowStay, ...common })
+          : !writing && h(EmptyState, { key: "none", density: rest ? "inline" : "page", reason: resolved.length ? words.noneOpen : words.none, ...!resolved.length && { detail: words.how }, icon: "message-square", primary: { label: words.write, onPress: start } }),
+        rest,
+      ];
     };
     const everywhere = (): Child => {
-      const here = answer.value;
-      if (!here) return failed.value ? null : h(LoadingState, { key: "loading", shape: "rows", count: 6 });
-      return rows.value.length ? ofAll(rows.value) : filter.on.value ? filter.nothing() : h(EmptyState, { key: "none", reason: words.noneAnywhere, icon: "message-square" });
+      if (!answer.value) return failed.value ? null : h(LoadingState, { key: "loading", shape: "rows", count: 6 });
+      return shown.value.length ? talks({ id: "everywhere", label: words.everywhere, rows: shown.value, stay: rowStay, groups: groupsOf(rows.value), group, ...common })
+        : filter.on.value ? filter.nothing() : h(EmptyState, { key: "none", reason: words.noneAnywhere, icon: "message-square" });
     };
 
     return () => {
       const inside = desk.page();
       if (inside) return threadPage(inside);
-      const all = !isNote.value, here = answer.value, some = all || filter.on.value || rows.value.length > 0, chips = filter.chips();
-      const foot = all && here && rows.value.length < here.all;
+      const all = !isNote.value, here = answer.value, some = all || filter.on.value || rows.value.length > 0, narrowed = filter.narrowed();
       return h(Page, {
-        key: "list", title: all ? words.everywhere : open.value ? asWritten(nameOfNote()) : words.title,
-        ...here && some && (rows.value.length > 0 || !filter.on.value) && { says: sentence(filter.on.value ? counted(here.all, "段讨论", "thread", "threads") : count(all ? here.all : rows.value.filter(row => row.state !== "resolved").length), {}) },
-        ...some && { find: { label: words.search, value: filter.typed } },
-        tools: [
-          some && h(Button, { key: "filter", label: wordsOfFilter, icon: "list-filter", onPress: filter.open }),
-          !all && open.value && some && h(Button, { key: "write", label: words.write, icon: "message-square-plus", onPress: start }),
-        ],
-        controls: chips.length ? [chips] : [],
-        ...foot && { foot: h(FootLine, {}, [sentence(fill(words.some, { n: rows.value.length, all: here.all }), {}), h(Button, { label: words.more, onPress: () => { most.value += PAGE; } })]) },
-      }, trouble(), all ? everywhere() : notePage());
+        key: "list", title: all ? words.everywhere : open.value ? asWritten(nameOfNote()) : words.title, news: trouble(),
+        ...some && { find: { label: words.search, value: filter.typed }, more: filter.lines }, ...(open.value || all) && { views: filter.views },
+        ...!all && open.value && some && { act: { label: words.write, icon: "message-square-plus", onPress: start } },
+        ...narrowed && { narrowed },
+        ...all && here && rows.value.length < here.all && { foot: h(FootLine, {}, [sentence(fill(words.some, { n: rows.value.length, all: here.all }), {}), h(Button, { label: words.more, onPress: () => { most.value += PAGE; } })]) },
+      }, all ? everywhere() : notePage());
     };
   });
 };

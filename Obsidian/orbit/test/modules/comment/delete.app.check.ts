@@ -31,6 +31,7 @@ interface UiSnapshot {
   readonly open: boolean;
   readonly text: string;
   readonly entries: number;
+  readonly threads: number;
   readonly hasComposer: boolean;
   readonly sideways: number;
   readonly overflowDetail: readonly string[];
@@ -74,6 +75,7 @@ async function readUi(session: OrbitAppSession): Promise<UiSnapshot> {
         open: false,
         text: "",
         entries: 0,
+        threads: 0,
         hasComposer: false,
         sideways: 0,
         overflowDetail: [],
@@ -100,6 +102,7 @@ async function readUi(session: OrbitAppSession): Promise<UiSnapshot> {
       open: true,
       text: box.innerText ?? "",
       entries: box.querySelectorAll("[data-entry]").length,
+      threads: box.querySelectorAll('.orbit-list-line[data-kind="row"]').length,
       hasComposer: Boolean(box.querySelector(".orbit-composer")),
       sideways,
       overflowDetail,
@@ -471,7 +474,7 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "root deleted before opening Deleted list", snap => snap.text.includes("评论已删除"));
     await dismissToasts(session);
 
-    await clickMatching(session, '[role="dialog"] button', ["回到这篇笔记的全部讨论", "All threads on this note"]);
+    await clickMatching(session, '[role="dialog"] button', ["全部讨论", "All threads"]);
     await waitUi(session, "notePage shows 已删除 disclosure", snap => snap.text.includes("已删除"));
     await clickMatching(session, '[role="dialog"] button', ["已删除", "Deleted"]);
     const trashZh360 = await waitUi(session, "已删除 expands with deleted comment and 恢复 at 360px", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
@@ -488,7 +491,7 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "restoring from 已删除 removes Deleted section", snap => !snap.text.includes("已删除"));
     await dismissToasts(session);
 
-    await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
+    await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     await waitUi(session, "back inside thread with all 3 comments", snap => snap.entries === 3 && snap.text.includes("anchor"));
 
     await hoverEntry(session, 0);
@@ -568,10 +571,10 @@ export async function runCommentDeleteAppCheck() {
     );
     await sleep(180);
     await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
-    await waitUi(session, "Undo toast brings deleted thread back to 未解决的讨论", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
+    await waitUi(session, "Undo toast brings deleted thread back to 未解决的讨论", snap => snap.threads > 0 && !snap.text.includes("已删除"));
 
     await dismissToasts(session);
-    await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
+    await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     await waitUi(session, "re-entered thread before restart delete test", snap => snap.entries === 4);
     await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
     await waitUi(session, "thread ... menu opens second time", snap => snap.menuText.includes("删除整段讨论"));
@@ -587,34 +590,34 @@ export async function runCommentDeleteAppCheck() {
 
     await setViewportAndTheme(session, 360, 740, false, "zh");
     await openNoteAndRunCommand(session, MOVED_NOTE_PATH);
-    await waitUi(session, "after restart 已删除 still lists deleted thread", snap => snap.open && snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
+    await waitUi(session, "after restart 已删除 still lists deleted thread", snap => snap.open && snap.text.includes("已删除") && snap.threads === 0);
     await waitUi(session, "Deleted stays open as left before restarting", snap => snap.text.includes("anchor") && snap.text.includes("恢复"));
     await clickMatching(session, '[role="dialog"] button', ["恢复", "Restore"]);
-    await waitUi(session, "thread restored from trash after restart", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
-    await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
+    await waitUi(session, "thread restored from trash after restart", snap => snap.threads > 0 && !snap.text.includes("已删除"));
+    await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     await waitUi(session, "restored thread still has all 4 comments after restart", snap => snap.entries === 4 && snap.text.includes("anchor") && snap.text.includes("12m") && snap.text.includes("clearance"));
 
     await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
     await waitUi(session, "thread menu", snap => snap.menuText.includes("删除整段讨论"));
     await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
-    await waitUi(session, "thread hidden before offline answer", snap => snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
+    await waitUi(session, "thread hidden before offline answer", snap => snap.text.includes("已删除") && snap.threads === 0);
     await arrive("comment:laterreply02");
-    await waitUi(session, "new comment brings the thread back", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
+    await waitUi(session, "new comment brings the thread back", snap => snap.threads > 0 && !snap.text.includes("已删除"));
     const beforeUndo = await readLogActs(session.vault);
     await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
     await dismissToasts(session);
-    await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
+    await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     await waitUi(session, "the returned reply stays without a deletion notice", snap => snap.entries === 5 && !snap.text.includes("因之后的修改而保留"));
     const undone = (await readLogActs(session.vault)).slice(beforeUndo.length);
     assert.ok(undone.some(act => act.op === "comment.delete-thread" && typeof act.undoes === "string"), JSON.stringify(undone.map(({ op, undoes }) => ({ op, undoes }))));
     await clickMatching(session, '.orbit-action-row button', ["更多操作", "More actions"]);
     await waitUi(session, "thread menu after undo", snap => snap.menuText.includes("删除整段讨论"));
     await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除整段讨论", "Delete thread"]);
-    await waitUi(session, "hidden again before another reply", snap => snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
+    await waitUi(session, "hidden again before another reply", snap => snap.text.includes("已删除") && snap.threads === 0);
     await arrive("comment:laterreply03");
-    await waitUi(session, "another reply returns the thread", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
+    await waitUi(session, "another reply returns the thread", snap => snap.threads > 0 && !snap.text.includes("已删除"));
     await dismissToasts(session);
-    await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
+    await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     const shown = await waitUi(session, "exactly one KeptAfterDelete line above the whole thread", snap =>
       snap.entries === 6 && snap.text.includes("anchor") && snap.text.includes("因之后的修改而保留"));
     assert.equal(shown.text.split("因之后的修改而保留").length, 2);
@@ -632,8 +635,8 @@ export async function runCommentDeleteAppCheck() {
     await clickMatching(session, ".orbit-kept-after-delete button", ["Delete"]);
     await waitUi(session, "one press hides the returned thread and offers Undo", snap => snap.confirmText === "" && snap.entries === 0 && snap.toastText.includes("Undo") && snap.text.includes("Deleted 1"));
     await clickMatching(session, '[data-note] button', ["Undo"]);
-    await waitUi(session, "Undo restores returned thread from notice", snap => snap.text.includes("Open threads"));
-    await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
+    await waitUi(session, "Undo restores returned thread from notice", snap => snap.threads > 0);
+    await clickMatching(session, '[role="dialog"] .orbit-list-line[data-kind="row"]', []);
     await waitUi(session, "Undo preserves every reply and the earlier deletion", snap => snap.entries === 6 && snap.text.includes("kept because of a later change"));
     const noteFinal = await session.readVaultFile(MOVED_NOTE_PATH);
     assert.equal(noteFinal.sha256, noteBefore.sha256, "source note must remain byte-identical");

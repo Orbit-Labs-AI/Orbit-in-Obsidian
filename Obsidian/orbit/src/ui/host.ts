@@ -1,3 +1,4 @@
+import type { NoteChoice } from "../contracts/ui.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
@@ -32,6 +33,7 @@ export interface Host {
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
+  notes?(): Iterable<NoteChoice>;
   icon(name: string): SVGElement | null;
   /**
    * Shows every key pressed in this window to `take` before anybody else gets it; true takes it away from the others.
@@ -147,6 +149,6 @@ export interface Screens {
   noteMargin?(setup: (margin: NoteMargin) => MarginOwner): End;
 }
 declare module "../kernel/declare.ts" {
-  interface Screen { readonly host?: Host }
+  interface Screen { readonly host?: Host; readonly places?: NonNullable<Ground["places"]> }
 }
 export const screens = service<Screens>("ui.host", { zh: "这里没有可以打开弹窗的窗口。", en: "There is no window here in which a dialog could open." });

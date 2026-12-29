@@ -9,7 +9,7 @@ const words = {
   label: say("订购标签", "Order the labels"), print: say("把书送去印刷", "Send the book to the printer"),
   fee: say("第二张表里的费用还是去年的，要按新的价目改吗？", "The fees in the second table are last year’s. Shall I take the new price list?"),
   tide: say("潮汐表缺了三月", "The tide table lacks March"), answer: say("是的，用新的", "Yes, take the new one"),
-  dueWord: say("到期", "Due"), acceptWord: say("验收", "Accept"), replyWord: say("回复", "Reply"),
+  dueWord: say("今天截止", "due today"), acceptWord: say("请你验收", "handed it in"),
   tomorrow: say("明天", "Tomorrow"),
 };
 const session = await openOrbitApp({ name: "inbox", deadlineMs: 55_000, seedFiles: { "Harbour guide.md": "# Harbour guide\n\nThe fees.\n" } });
@@ -41,7 +41,8 @@ await walk(session, hand, "inbox", ready, [["open by command, open an item, set 
   const { file } = await call("me", "document.ensure-key", { path: "Harbour guide.md" });
   await call("agent", "comment.create", { on: { item: file }, text: words.fee });
   await call("agent", "comment.create", { on: { item: file }, text: words.tide });
-  const today = new Date(), day = [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
+  const date = (when: Date) => [when.getFullYear(), String(when.getMonth() + 1).padStart(2, "0"), String(when.getDate()).padStart(2, "0")].join("-");
+  const today = new Date(), day = date(today), tomorrow = date(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1));
   await call("me", "task.create", { title: words.print, due: day });
   const { tasks: [task] } = await call("agent", "task.create", { title: words.label });
   await call("agent", "task.submit", { tasks: [task], report: "Ordered" });
@@ -50,8 +51,8 @@ await walk(session, hand, "inbox", ready, [["open by command, open an item, set 
   assert.equal(groupCount, 0, "one flat list with no kind headings");
   const shown = await texts();
   assert.ok(shown[0]!.includes(words.print) && shown[0]!.includes(words.dueWord), shown.join("\n"));
-  assert.ok(shown[3]!.includes(words.label) && shown[3]!.includes(words.acceptWord), shown.join("\n"));
-  assert.ok(shown.some(text => text.includes(words.fee) && text.includes(words.replyWord) && text.includes("Harbour guide") && text.includes("AlphainO")), shown.join("\n"));
+  assert.ok(shown[1]!.includes(words.label) && shown[1]!.includes(words.acceptWord), shown.join("\n"));
+  assert.ok(shown.some(text => text.includes(words.fee) && text.includes("Harbour guide") && text.includes("AlphainO")), shown.join("\n"));
   assert.doesNotMatch(shown.join(), /同事|成员|\b(colleague|member)\b/i);
   for (const dark of [false, true]) { await theme(dark); for (const px of [300, 420]) { await side(px); await hand.picture("list-" + (dark ? "dark" : "light") + "-" + px); } }
   await theme(false);
@@ -69,11 +70,11 @@ await walk(session, hand, "inbox", ready, [["open by command, open an item, set 
   await hand.until("the due date picker popover", words => document.querySelector<HTMLElement>(".orbit-layer[data-kind='popover']")?.innerText.includes(words) ?? false, words.tomorrow);
   await hand.picture("deadline");
   await hand.press("pick tomorrow", words.tomorrow);
-  await hand.until("task due date updated", async (taskKey: string) => {
+  await hand.until("task due date updated to tomorrow", async (taskKey: string, expected: string) => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     const got = (await orbit.me.call(orbit.named("task.get"), { task: taskKey })).out;
-    return Boolean(got?.fields?.due);
-  }, task);
+    return got?.fields?.due === expected;
+  }, task, tomorrow);
 
   await focusOn(words.tide);
   await hand.key("r", "KeyR", 82);

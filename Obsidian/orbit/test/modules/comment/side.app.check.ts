@@ -39,19 +39,19 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await comment(A, null, "Who keeps this page?");
     await comment(B, null, "Six or half past?", "The table says **six**");
     await command("comment.open-list");
-    await shows("three threads", "3 open threads", "Is 40 right?", "The sheet says so", "40 crowns");
+    await shows("three threads", "Harbour", "Is 40 right?", "The sheet says so", "40 crowns", "Who checks the cargo?");
     const order = await hand.run(view => [...document.querySelectorAll<HTMLElement>(view + " [role=row][data-id]")].map(one => one.innerText.split("\n")[0]), VIEW);
     same("the order", order, ["Who keeps this page?", "Is 40 right?", "Who checks the cargo?"]);
     await hand.picture("1-list");
   }],
   ["it follows from note to note", async () => {
     await note(B);
-    await shows("the other note", "Tide", "1 open thread", "The table says six");
+    await shows("the other note", "Tide", "Six or half past?", "The table says six");
     await note(C);
     await shows("a note without comments", "Quay", "No comments on this note yet");
     await hand.picture("2-empty");
     await note(A);
-    await shows("back", "Harbour", "3 open threads");
+    await shows("back", "Harbour", "Is 40 right?", "Who checks the cargo?");
   }],
   ["a press opens the thread and shows its passage beside it, and the keyboard stays", async () => {
     await row("Who checks the cargo?");
@@ -60,7 +60,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     same("the keyboard", await hand.run(view => !!document.activeElement?.closest(view), VIEW), true);
     await hand.picture("3-thread");
     await hand.key("Escape", "Escape", 27);
-    await shows("the way back", "3 open threads");
+    await shows("the way back", "Is 40 right?", "Who checks the cargo?");
   }],
   ["whoever writes a reply keeps his words and his place while others answer and resolve", async () => {
     await row("Is 40 right?");
@@ -80,7 +80,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
   ["a mark in the note opens its thread here, not in a dialog", async () => {
     await hand.key("Escape", "Escape", 27);
     await hand.key("Escape", "Escape", 27);
-    await shows("the list", "2 open threads", "Resolved threads 1");
+    await shows("the list", "Who keeps this page?", "Resolved 1");
     await hand.run(() => { const { editor } = (window as any).app.workspace.getLeavesOfType("markdown")[0].view, end = editor.lastLine(); editor.scrollIntoView({ from: { line: end, ch: 0 }, to: { line: end, ch: 0 } }, true); });
     await hand.reach("the mark", () => [...document.querySelectorAll('[data-orbit-mark-owner="comment.marks"]')].find(one => (one as HTMLElement).innerText.includes("Skippers")));
     await shows("its thread", "Who checks the cargo?");
@@ -88,7 +88,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
   }],
   ["a word from another note is found in three steps, and what hides it is said", async () => {
     await hand.reach("the way back", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "All threads"), VIEW);
-    await shows("the list", "2 open threads");
+    await shows("the list", "Resolved 1");
     await hand.reach("the search", view => [...document.querySelectorAll<HTMLElement>(view + " .orbit-page-find input, " + view + " .orbit-page-seek > button")].find(one => one.getClientRects().length), VIEW);
     await hand.type("half past");
     await shows("nothing fits here", "No thread fits", "In all notes and items: 1");
@@ -106,11 +106,12 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
     await size(1100);
     await shows("the same list", "All comments");
-    await hand.reach("this note again", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.includes("Everywhere")), VIEW);
+    await hand.reach("the menu", view => [...document.querySelectorAll<HTMLElement>(view + " .orbit-page-top button")].find(one => one.getAttribute("aria-label") === "More" && one.getClientRects().length), VIEW);
+    await hand.press("this note again", "This note");
     await shows("the note", "Harbour");
     await hand.reach("clear the search", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "Clear the filter"), VIEW);
-    await shows("the draft", "Resolved threads 1");
-    await hand.reach("the resolved ones", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.includes("Resolved threads 1")), VIEW);
+    await shows("the draft", "Resolved 1");
+    await hand.reach("the resolved ones", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "Resolved 1"), VIEW);
     await shows("which has a draft", "Reply not sent");
     await row("Is 40 right?");
     await until("the words", view => document.querySelector<HTMLElement>(view + " .orbit-composer .cm-content")?.innerText.trim() === "Half a reply more", VIEW);
@@ -124,7 +125,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await pastFirstPage(hand);
     await note(A);
     await command("comment.open-list");
-    await shows("the list", "Harbour", "open thread");
+    await shows("the list", "Harbour", "Who checks the cargo?");
     await until("the drawer covers the note", view => { const { left, width } = document.querySelector(view)!.getBoundingClientRect(); return width > innerWidth * 0.6 && left >= 0 && left < innerWidth / 2; }, VIEW);
     await hand.picture("8-phone-list");
     await row("Who checks the cargo?");

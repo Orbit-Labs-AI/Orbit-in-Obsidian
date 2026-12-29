@@ -11,6 +11,7 @@ import { createCommentEnv, type Around, type CommentEnv } from "./thread/ground.
 import { createPassages, type PassageSet } from "./thread/passages.ts";
 import { createRemoval, type ThreadProjection } from "./thread/remove.ts";
 import { createThreadDrawer } from "./thread/thread.ts";
+import { drawnQuote } from "./window/standing.ts";
 
 export interface WindowInput {
   readonly embedded?: true;
@@ -135,7 +136,10 @@ export function discussionOf(around: Around, surface: Surface<any, Stay>, input:
     atComment: thread => thread === asked.value.thread ? asked.value.comment ?? null : null,
     onStartOtherScope: target => show({ on: target }),
   });
-  const note = createNoteDrawer({ env, all, saved, picked, selected, removal, viewOf, onOpenThread: open, onOpenDraft: write });
+  const note = createNoteDrawer({
+    env, all, saved, picked, selected, removal, viewOf, onOpenThread: open, onOpenDraft: write,
+    quoteOf: row => { const quote = row.anchors[0] && passageSet.quotes.value.get(row.anchors[0]); return quote ? drawnQuote(quote) : null; },
+  });
 
   return {
     env, on, shown, writing, passages: passageSet, note, viewOf, show,

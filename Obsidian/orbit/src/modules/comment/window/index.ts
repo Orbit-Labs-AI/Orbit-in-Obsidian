@@ -1,26 +1,16 @@
 import { openNew, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import { Refusal, type Draw, type Key, type Look, type Stay } from "../../../kernel/index.ts";
-import { AlertBar, derived, fill, h, mount, type Child, type Surface } from "../../../ui/index.ts";
+import { AlertBar, asWritten, derived, h, mount, type Child, type Surface } from "../../../ui/index.ts";
 import { discussionOf, type WindowInput } from "../discussion.ts";
-import { both, writeKey, type Around, type CommentEnv, type Meant } from "../thread/ground.ts";
+import { both, writeKey, type Around, type Meant } from "../thread/ground.ts";
 import type { TrashReads } from "../thread/part.ts";
 import { words } from "./words.ts";
 
 export type { Around, Meant, TrashReads, WindowInput };
 
 function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInput): () => Child {
-  const backLabel = ({ on, taskKey, taskRow }: CommentEnv) => {
-    if (!on.value) return null;
-    if (input.embedded) return words.taskBack;
-    if (!taskKey.value) return words.back;
-    return taskRow.value?.title ? fill(words.taskBackNamed, { name: taskRow.value.title }) : words.taskBackGeneric;
-  };
-  const { env, on, shown, writing, note, page } = discussionOf(around, surface, input, { backLabel });
-  surface.title(derived(() =>
-    env.name.value
-      ? fill(shown.value ? words.thread : writing.value ? words.passages : words.about, { name: env.name.value })
-      : words.bare,
-  ));
+  const { env, on, note, page } = discussionOf(around, surface, input, { backLabel: () => on.value && words.back });
+  surface.title(derived(() => env.name.value ? asWritten(env.name.value) : words.bare));
   return () => [
     env.barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(env.barrier.value) }),
     page() ?? (on.value && note.page(on.value)),

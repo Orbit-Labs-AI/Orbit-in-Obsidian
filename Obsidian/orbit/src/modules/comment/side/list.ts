@@ -1,9 +1,7 @@
 import { commentModule, listThreads, threadStates, type NotePassage, type ThreadFilter, type ThreadKey } from "../../../contracts/comment.ts";
 import type { Name, Of, Stay, Stop } from "../../../kernel/index.ts";
-import {
-  asWritten, fill, h, list, state, Time,
-  type Child, type Entries, type Life, type Live, type RowStay, type ToolbarAction, type Words,
-} from "../../../ui/index.ts";
+import { asWritten, state, type Group, type Life, type Live, type Words } from "../../../ui/index.ts";
+import type { Talk } from "../note/talks.ts";
 import { drawnQuote, saysOf } from "../window/standing.ts";
 
 export type ThreadRow = Of<typeof listThreads.output>["threads"][number];
@@ -12,7 +10,7 @@ export interface Found { readonly asked: Question; readonly rows: readonly Threa
 
 const { labels } = commentModule, both = ({ zh, en }: Name): Words => [zh, en];
 const words = {
-  quote: ["「{words}」", "“{words}”"], who: ["最后评论的人", "Last comment by"], when: ["最后评论的时间", "Last comment"], draft: ["回复未发出", "Reply not sent"],
+  draft: ["回复未发出", "Reply not sent"],
   resolved: both(threadStates.resolved), unseen: ["标为已解决后又有回复", "Answered after it was resolved"], lost: both(labels.lost),
   gone: ["已删除，仍可阅读", "deleted, can still be read"],
 } as const satisfies Record<string, Words>;
@@ -58,50 +56,28 @@ export function inOrderOfText(rows: readonly ThreadRow[], places: ReadonlyMap<st
   return [...rows].sort((a, b) => at.get(a)! - at.get(b)! || (began(a) < began(b) ? -1 : began(a) > began(b) ? 1 : a.thread < b.thread ? -1 : 1));
 }
 
-export interface ThreadListOptions {
-  readonly label: Words;
-  /** Under which name this device remembers what is unfolded. */
-  readonly place: string;
-  /** Where one was in the list stays while a thread is open. */
-  readonly stay: RowStay;
-  /** Of many notes and items: each has a heading. */
-  readonly grouped: boolean;
-  readonly places: Live<ReadonlyMap<string, NotePassage>>;
-  readonly drafted: Live<ReadonlySet<ThreadKey>>;
-  /** Who works alone need not read his own name on every line; null leaves it out. */
-  nameOf(row: ThreadRow): string | null;
+export interface TalkOf extends Talk { readonly row: ThreadRow }
+export interface TalkNeed {
+  readonly places: ReadonlyMap<string, NotePassage>;
+  readonly drafted: ReadonlySet<ThreadKey>;
+  /** Whether the only person there is wrote it himself. */
+  alone(by: { readonly person: string | null; readonly agent: string | null }): boolean;
   /** The first words of what somebody wrote, without the signs of Markdown. */
   previewOf(text: string): string;
-  onOpen(row: ThreadRow): unknown;
-  actions(row: ThreadRow): readonly ToolbarAction[];
 }
-
-export function threadList({ label, place, stay, grouped, places, drafted, nameOf, previewOf, onOpen, actions }: ThreadListOptions): (rows: readonly ThreadRow[]) => Child {
-  const passageOf = (row: ThreadRow) => row.passages[0];
-  const isLost = (row: ThreadRow) => row.passages.length > 0 && row.passages.every(({ anchor, lost }) => { const now = places.value.get(anchor)?.shown; return now ? saysOf(now).lost === true : lost === true; });
-  const entries: Omit<Entries<ThreadRow>, "rows"> = {
-    label, place, empty: "",
-    id: row => row.thread,
-    name: row => cut(previewOf(row.first?.start ?? ""), NAME),
-    after: row => {
-      const said: Words[] = [
-        ...drafted.value.has(row.thread) ? [words.draft] : [],
-        ...row.state === "resolved" ? [words.resolved] : row.state === "resolved-unseen" ? [words.unseen] : [],
-        ...isLost(row) ? [words.lost] : [],
-      ];
-      return said.length ? [said.map(one => one[0]).join("，"), said.map(one => one[1]).join(", ")] as Words : null;
-    },
-    belongs: row => { const passage = passageOf(row); return passage ? fill(words.quote, { words: cut(drawnQuote(passage.text), PASSAGE) }) : null; },
-    facts: [
-      { id: "who", name: words.who, width: 110, draw: nameOf },
-      { id: "when", name: words.when, width: 90, end: true, draw: row => row.last?.at ? h(Time, { at: row.last.at }) : null },
-    ],
-    more: row => row.comments > 1 && row.last ? cut(previewOf(row.last.start), LAST) : null,
-    ...grouped && { group: (row: ThreadRow) => row.on },
-    onOpen, actions,
+export function talkOf(row: ThreadRow, { places, drafted, alone, previewOf }: TalkNeed): TalkOf {
+  const { first, last, passages: [passage], comments: count, thread } = row, by = last?.by;
+  const isLost = row.passages.length > 0 && row.passages.every(({ anchor, lost }) => { const now = places.get(anchor)?.shown; return now ? saysOf(now).lost === true : lost === true; });
+  const state = [
+    ...drafted.has(thread) ? [words.draft] : [], ...row.state === "resolved" ? [words.resolved] : row.state === "resolved-unseen" ? [words.unseen] : [], ...isLost ? [words.lost] : [],
+  ];
+  return {
+    row, thread, count, first: cut(previewOf(first?.start ?? ""), NAME), passage: passage ? cut(drawnQuote(passage.text), PASSAGE) : null,
+    last: { who: by && !alone(by) ? asWritten(by.name) : null, at: last?.at ?? null },
+    state: state.length ? [state.map(one => one[0]).join("，"), state.map(one => one[1]).join(", ")] : null,
+    said: count > 1 && last ? cut(previewOf(last.start), LAST) : null,
   };
-  return rows => list<ThreadRow>({
-    ...entries, rows, stay,
-    ...grouped && { groups: [...new Map(rows.map(row => [row.on, { id: row.on, name: asWritten(row.title), ...row.is === "deleted" && { more: words.gone } }])).values()] },
-  });
 }
+/** The notes and items of these threads, those with the latest comment first. */
+export const groupsOf = (rows: readonly ThreadRow[]): readonly Group[] =>
+  [...new Map(rows.map(row => [row.on, { id: row.on, name: asWritten(row.title), ...row.is === "deleted" && { more: words.gone } }])).values()];

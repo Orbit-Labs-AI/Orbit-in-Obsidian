@@ -169,7 +169,7 @@ describe("board-begun proofs in Chrome on the real kernel", { concurrency: 2 }, 
       await press(screen, "Show", ".orbit-page-body .orbit-alert-bar")
       await until(screen, "all 5 fault rows expanded", () => document.querySelectorAll(".orbit-page-body .orbit-action-row").length === 5)
       const expandedText = await screen.run(() => [...document.querySelectorAll(".orbit-page-body .orbit-action-row")].map(o => o.textContent).join("\n"))
-      for (const expected of ["Open both", "Take out of its parent", "Show the note", "Update Orbit", "Loop A", "Broken note task"]) {
+      for (const expected of ["Split into separate task", "Dup entry copy", "Take out of its parent", "Show the note", "Update Orbit", "Loop A", "Broken note task"]) {
         ok(expandedText.includes(expected), `missing ${expected} in:
 ${expandedText}`)
       }
@@ -190,7 +190,7 @@ ${expandedText}`)
 
   test("fold-groups: collapsed group persists across layouts and reopen; link visit collapses nothing for good", { timeout: 55_000, tags: ["board.fold-groups"] }, () =>
     open({ data: "ugly", team: true }, async screen => {
-      await press(screen, "List", ".orbit-page-controls")
+      await press(screen, "List", ".orbit-page-views")
       await until(screen, "list groups", () => document.querySelectorAll(".orbit-list-line[data-kind=group]").length > 1)
       const groupId = await screen.run(() => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=group]")!.dataset["id"]!)
       const rowsBefore = await screen.run(() => Number(document.querySelector(".orbit-list")!.getAttribute("aria-rowcount")))
@@ -208,7 +208,7 @@ ${expandedText}`)
       const rowsCollapsed = await screen.run(() => Number(document.querySelector(".orbit-list")!.getAttribute("aria-rowcount")))
       ok(rowsCollapsed < rowsBefore, "collapsing hides group rows")
 
-      await press(screen, "Table", ".orbit-page-controls")
+      await press(screen, "Table", ".orbit-page-views")
       await until(screen, "table keeps group collapsed", (id: string) => [...document.querySelectorAll<HTMLElement>("[data-id]")].find(o => o.dataset["id"] === id)?.getAttribute("aria-expanded") === "false", groupId)
 
       await screen.run(() => board.show({}))
@@ -238,7 +238,7 @@ ${expandedText}`)
         return { id: hit.dataset["id"]!, text: hit.querySelector(".orbit-list-counts")?.textContent?.trim() ?? hit.innerText.trim() }
       })
       ok(/\d+ of \d+ done, \d+ overdue/.test(targetProject.text), targetProject.text)
-      ok(await screen.run(() => /\d+ of \d+ done/.test(document.querySelector(".orbit-foot-line .orbit-state-mark")?.textContent ?? "")), "foot shows filtered completion progress")
+      strictEqual(await screen.run(() => document.querySelector(".orbit-foot-line .orbit-state-mark")), null, "the foot does not repeat the groups’ progress")
 
       // Filter to done tasks only so open overdue tasks are hidden; project head still reports overdue total!
       await screen.run(() => board.show({ view: { layout: "list", group: "project", done: "all", filters: { status: ["done"] } } }))
@@ -345,28 +345,31 @@ ${expandedText}`)
 
   test("filter: combines multiple filters at once and narrows by clicking a person face; solo hides people", { timeout: 55_000, tags: ["board.filter"] }, async () => {
     await open({ data: "ugly", team: true, view: { layout: "list" } }, async screen => {
-      const total = await screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!))
-      await press(screen, "Filter", ".orbit-page-tools")
+      const total = await screen.run(() => document.querySelectorAll(".orbit-list-line[data-kind=row]").length)
+      await screen.click(await screen.at(".orbit-page-more button"))
+      await press(screen, "Filter", ".orbit-menu")
       await until(screen, "filter popover", () => Boolean(document.querySelector(".orbit-layer .orbit-property-list")))
       await press(screen, "Todo", ".orbit-layer")
       await press(screen, "High", ".orbit-layer")
       await screen.key("Escape")
-      await until(screen, "combined filters applied", (all: number) => {
-        const foot = document.querySelector(".orbit-foot-line")?.textContent ?? ""
-        return parseInt(foot) < all && foot.includes("left out by filters")
-      }, total)
-      const combinedCount = await screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!))
+      await until(screen, "combined filters applied", () => {
+        const said = document.querySelector(".orbit-page-narrowed")?.textContent ?? ""
+        return said.includes("Todo") && said.includes("High")
+      })
+      const combinedCount = await screen.run(() => document.querySelectorAll(".orbit-list-line[data-kind=row]").length)
       ok(combinedCount > 0 && combinedCount < total)
-
-      // Click Clear all in foot, then click a person face chip
-      await press(screen, "Clear all", ".orbit-foot-line")
-      await until(screen, "cleared", (all: number) => parseInt(document.querySelector(".orbit-foot-line")!.textContent!) === all, total)
+      await screen.click(await screen.at(".orbit-page-narrowed button"))
+      await until(screen, "cleared", () => !document.querySelector(".orbit-page-narrowed"))
+      await screen.click(await screen.at(".orbit-page-more button"))
+      await press(screen, "Filter", ".orbit-menu")
+      await until(screen, "people", () => document.querySelector(".orbit-layer .orbit-property-list-line:nth-child(2) .orbit-filter-chip"))
       const face = await screen.run(() => {
-        const chip = document.querySelector<HTMLElement>(".orbit-page-gathers .orbit-filter-chip")!
+        const chip = document.querySelector<HTMLElement>(".orbit-layer .orbit-property-list-line:nth-child(2) .orbit-filter-chip")!
         return { name: chip.querySelector(".orbit-filter-chip-words")!.textContent!.trim(), count: Number(chip.querySelector(".orbit-filter-chip-count")!.textContent) }
       })
-      await press(screen, face.name, ".orbit-page-gathers")
-      await until(screen, "filtered by person face", (n: number) => parseInt(document.querySelector(".orbit-foot-line")!.textContent!) === n, face.count)
+      await press(screen, face.name, ".orbit-layer .orbit-property-list-line:nth-child(2)")
+      await screen.key("Escape")
+      await until(screen, "filtered by person", (n: number) => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === n, face.count)
     })
   })
 
@@ -388,16 +391,16 @@ ${expandedText}`)
     await open({ data: "ugly", team: true, view: { layout: "today" } }, async screen => {
       const body = await screen.run(() => document.body.innerText)
       ok(!body.includes("Waiting for you"), "no Waiting for you section on Today")
-      strictEqual(await screen.run(() => document.querySelector(".orbit-page-says")?.textContent?.trim() ?? ""), "", "no inbox link when Inbox module is absent")
+      strictEqual(await screen.run(() => document.querySelector(".orbit-page-news")?.textContent?.trim() ?? ""), "", "no inbox link when Inbox module is absent")
     })
     // With Inbox module: Today's sentence links to Inbox using Inbox's own count
     await open({ data: "ugly", team: true, inbox: true, view: { layout: "today" } }, async screen => {
-      await until(screen, "inbox waiting link on Today", () => /\d+ waits? for you/.test(document.querySelector(".orbit-page-says")?.textContent ?? ""))
+      await until(screen, "inbox waiting link on Today", () => /\d+ waits? for you/.test(document.querySelector(".orbit-page-news")?.textContent ?? ""))
       const text = await screen.run(() => document.body.innerText)
       ok(!text.includes("Waiting for you"), "still no duplicate Waiting for you section on Today")
-      const saysBtn = await screen.run(() => document.querySelector<HTMLElement>(".orbit-page-says button")!.innerText.trim())
+      const saysBtn = await screen.run(() => document.querySelector<HTMLElement>(".orbit-page-news button")!.innerText.trim())
       ok(/^\d+ waits? for you$/.test(saysBtn), `unexpected Today inbox word: ${saysBtn}`)
-      await press(screen, saysBtn, ".orbit-page-says")
+      await press(screen, saysBtn, ".orbit-page-news")
       await until(screen, "inbox opened", () => board.opened.some(one => (one as { open?: string })?.open === "inbox.main"))
     })
   })
