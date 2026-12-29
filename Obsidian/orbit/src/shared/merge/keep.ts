@@ -76,14 +76,14 @@ export function preserve(all: Part[], lines: boolean) {
   }
 }
 
-export function space(rows: Row[], disputes: Set<Row>) {
+export function space(rows: Row[], disputes: Set<Row>, endOfNote = true) {
   const changes = new Map<Row, string>()
   const beside = (r: Row, step: number) => peers(r).flatMap(p => p.source[p.index + step] ?? [])
   const blank = (r: Row) => !r.text.trim()
   for (const [i, r] of rows.entries()) {
     const next = rows[i + 1]
     if (r.literal || next?.literal || peers(r).some(p => next ? peers(next).includes(p.source[p.index + 1]!) : p.index + 1 === p.source.length)) continue
-    if (blank(r) && (!next || blank(next))) {
+    if (blank(r) && (next ? blank(next) : endOfNote)) {
       const spare = next && !disputes.has(next) ? next : r
       if (!disputes.has(spare)) changes.set(spare, "")
     } else if (!blank(r) && next && !blank(next)) {

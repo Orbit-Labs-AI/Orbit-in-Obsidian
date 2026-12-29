@@ -1,6 +1,8 @@
 import { accessModule, recordRule } from "../contracts/access.ts";
+import { anchorModule } from "../contracts/anchor.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
+import { calendarModule } from "../contracts/calendar.ts";
 import { commentModule } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
 import { decisionModule, decisions } from "../contracts/decision.ts";
@@ -10,10 +12,14 @@ import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
 import { guardModule } from "../contracts/guard.ts";
+import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
+import { layoutModule } from "../contracts/layout.ts";
 import { projectModule } from "../contracts/project.ts";
+import { reviewModule } from "../contracts/review.ts";
 import { syncModule } from "../contracts/sync.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
+import { transferModule } from "../contracts/transfer.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeTask } from "./task/rights.ts";
@@ -24,8 +30,10 @@ const guarded = (of: Contract, ...rules: Given[]): Contract => ({
 
 export const modules: readonly Module[] = [
   { of: accessModule, load: () => import("./access/index.ts") },
+  { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
+  { of: calendarModule, load: () => import("./calendar/index.ts") },
   { of: commentModule, load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision)), load: () => import("./decision/index.ts") },
@@ -35,11 +43,16 @@ export const modules: readonly Module[] = [
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/settings.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
+  { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
+  { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
+  { of: reviewModule, load: () => import("./review/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
+  { of: transferModule, load: () => import("./transfer/index.ts") },
 ];
 
 export type { ExportModule, ExportRunInput, ExportRunOutput } from "./export/index.ts";
+export const loadTransfer = () => import("./transfer/dialog.ts");
 export const loadExport = () => import("./export/index.ts");
