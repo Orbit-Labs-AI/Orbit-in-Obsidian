@@ -257,7 +257,7 @@
   }
   .orbit-note-pick-action {
     position: relative;
-    display: inline-flex;
+    display: inline-flex !important;
     align-items: center;
     gap: 4px;
     margin-inline-start: 4px;
@@ -266,7 +266,7 @@
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--button-radius);
     background: var(--background-secondary);
-    color: var(--text-muted);
+    color: var(--text-accent) !important;
     font-family: var(--font-interface);
     font-size: var(--font-ui-smaller);
     line-height: var(--line-height-normal);

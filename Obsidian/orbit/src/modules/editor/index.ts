@@ -30,6 +30,7 @@ function sortByOrder<T extends { readonly id: string; readonly data: { readonly 
 }
 
 export default implement(editorModule, context => {
+  const owners = new Map<string, string>();
   const liveTriggers = new Map<string, ContributedTrigger>();
   const liveNoteMarks = new Map<string, ContributedNoteMarks>();
   const liveNotePanels = new Map<string, ContributedNotePanels>();
@@ -59,6 +60,7 @@ export default implement(editorModule, context => {
     mounted = context.use(editorHost).mount({
       store,
       clock,
+      moduleOf: id => owners.get(id),
       triggers: () => sortByOrder(liveTriggers.values()),
       noteMarks: () => sortByOrder(liveNoteMarks.values()),
       notePanels: () => sortByOrder(liveNotePanels.values()),
@@ -76,6 +78,7 @@ export default implement(editorModule, context => {
       const current = ++generation;
       target.clear();
       for (const item of items) {
+        owners.set(item.id, item.module);
         if (item.code) {
           target.set(item.id, { id: item.id, data: item.data, code: item.code });
         } else {
@@ -85,7 +88,10 @@ export default implement(editorModule, context => {
               target.set(item.id, { id: item.id, data: item.data, code });
               notify();
             },
-            () => {},
+            error => {
+              if (error instanceof Refusal && (error.reason === "off" || error.reason === "failed")) return;
+              mounted?.fault?.(item.id, "load", error);
+            },
           );
         }
       }
@@ -128,6 +134,7 @@ export default implement(editorModule, context => {
         const parts = input.parts ? [...input.parts] : existing?.parts.length ? [...existing.parts] : [input.module, input.draft];
         const at = input.at ?? new Date(context.now()).toISOString();
         const picks = input.picks ? [...input.picks] : existing?.picks ? [...existing.picks] : [];
+        const lapsed = input.lapsed ? [...input.lapsed] : existing?.lapsed ? [...existing.lapsed] : undefined;
         const base = input.base === undefined ? existing?.base ?? null : input.base;
         const sending = input.sending === undefined ? existing?.sending ?? null : input.sending;
         const question = input.question === undefined ? existing?.question ?? null : input.question;
@@ -138,6 +145,7 @@ export default implement(editorModule, context => {
             preview: input.preview,
             text: input.text,
             picks,
+            lapsed: lapsed?.length ? lapsed : null,
             base,
             sending,
             question,
@@ -153,6 +161,7 @@ export default implement(editorModule, context => {
               preview: input.preview,
               text: input.text,
               picks,
+              ...(lapsed?.length ? { lapsed } : {}),
               base,
               sending,
               question,

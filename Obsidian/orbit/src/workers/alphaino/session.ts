@@ -4,10 +4,12 @@ import {
   type ConversationId, type Storage, type SubmissionId, type SubmissionRecord, type TaskId,
   type TaskInspection, type ToolTaskInput,
 } from "@earendil-works/pi-durable";
+import { sameModelRoute } from "../../shared/model/exchange.ts";
 import { agent, approval, Exchange } from "./exchange.ts";
-import { operationOf, validReply, type Call, type Command, type Decision, type Route, type Send, type Uncertain } from "./protocol.ts";
+import { operationOf, validReply, type Call, type Command, type Decision, type Route, type RouteFailureReason, type Send, type Uncertain } from "./protocol.ts";
+import { validateSubmitRoute } from "./route.ts";
 
-type Saved = { conversationId?: ConversationId; call?: Route; submissionId?: SubmissionId; uncertain?: Uncertain };
+type Saved = { conversationId?: ConversationId; call?: Route; submissionId?: SubmissionId; uncertain?: Uncertain; failureReason?: RouteFailureReason };
 const calls = defineDocFamily<Saved, null>({
   kind: "orbit.call", scope: "session", family: true, version: 1,
   initial: () => ({}), checkpointWhen: () => true,
@@ -98,8 +100,8 @@ export class Session {
   async handle(message: Exclude<Command, { kind: "list" | "open" | "close" }>) {
     switch (message.kind) {
       case "submit": {
-        const { callId, revision, model, text } = message;
-        return this.submit({ callId, revision, model, text });
+        const { callId, revision, model, text, route } = message;
+        return this.submit({ callId, revision, model, text, ...(route !== undefined ? { route } : {}) });
       }
       case "cancel": {
         if (typeof message.callId !== "string" || !message.callId.trim()) return this.send({ kind: "refused", reason: "invalid" });
@@ -124,7 +126,9 @@ export class Session {
         if (message.kind === "failed" && call && pending?.taskId !== undefined && pending.exchangeId === message.exchangeId) {
           return this.cancel(call.callId, { effect: "operation", taskId: pending.taskId });
         }
-        if (!this.exchange.receive(message)) this.stale();
+        const outcome = this.exchange.receive(message);
+        if (outcome === "invalid") this.send({ kind: "refused", reason: "invalid" });
+        else if (outcome === "stale") this.stale();
       }
     }
   }
@@ -134,10 +138,19 @@ export class Session {
   }
 
   private async submit(call: Call) {
-    const { callId, revision, text, model } = call;
+    const { callId, revision, text, model, route: rawRoute } = call;
     if (![callId, revision, text, model].every(value => typeof value === "string" && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value))) {
       return this.send({ kind: "refused", reason: "invalid" });
     }
+    let validatedRoute: ReturnType<typeof validateSubmitRoute> | undefined;
+    if (rawRoute !== undefined) {
+      validatedRoute = validateSubmitRoute(model, text, rawRoute);
+      if (!validatedRoute.ok) {
+        return this.send({ kind: "refused", reason: validatedRoute.reason, callId });
+      }
+    }
+    const normalizedRoute = validatedRoute?.ok ? validatedRoute.route : undefined;
+
     if (this.exchange.cancelling || (this.exchange.call && this.exchange.call.callId !== callId)) {
       return this.send({ kind: "refused", reason: "busy", callId });
     }
@@ -150,21 +163,25 @@ export class Session {
         const entry = await tx.entry(UserEntry, submission.entry);
         return entry?.model?.[0]?.content === text ? submission : undefined;
       }, ctx);
-      if (!original || saved.call?.revision !== revision || saved.call.model !== model) {
+      if (!original || saved.call?.revision !== revision || saved.call.model !== model || !sameModelRoute(saved.call.route, normalizedRoute)) {
         return this.send({ kind: "refused", reason: "conflict", callId });
       }
       this.send({ kind: "accepted", callId, submissionId });
       if (this.exchange.call) return;
       return this.settled(original);
     }
+    const conversationAgent = validatedRoute?.ok
+      ? { model: { provider: validatedRoute.provider, modelId: validatedRoute.modelId }, maxTurns: agent.maxTurns }
+      : agent;
     const conversation = saved?.conversationId !== undefined
       ? await this.harness.conversation(saved.conversationId, ctx)
       : await this.harness.createConversation({
-        ownership: { kind: "ownerless" }, agent,
+        ownership: { kind: "ownerless" }, agent: conversationAgent,
         init: async (tx, id) => { (await tx.doc(calls, callId, null)).conversationId = id; },
       }, ctx);
     if (!conversation) throw new Error("Missing conversation");
-    const route = { callId, revision, model };
+    const route: Route = { callId, revision, model, ...(normalizedRoute ? { route: normalizedRoute } : {}) };
+    this.exchange.failureReason = undefined;
     this.exchange.call = route;
     const submissionId = await conversation.commit(async tx => {
       const id = await conversation.admit(tx, { type: "input", content: text, requestId: callId, whenBusy: "reject" });
@@ -208,6 +225,8 @@ export class Session {
   private async settled(submission: SubmissionRecord) {
     const callId = submission.requestId;
     if (!callId) throw new Error("Missing receipt");
+    const activeFailure = this.exchange.failureReason;
+    this.exchange.failureReason = undefined;
     this.exchange.cancelling = false;
     this.exchange.call = undefined;
     this.waiting = undefined;
@@ -216,7 +235,14 @@ export class Session {
     if (saved?.uncertain) return this.send({ ...receipt, status: "unknown", ...saved.uncertain });
     if (submission.status === "unanswered") {
       if (submission.reason === "turn_limit") return this.send({ ...receipt, status: "turns" });
-      return this.send({ ...receipt, status: submission.reason === "aborted" ? "cancelled" : "failed" });
+      if (submission.reason === "aborted") return this.send({ ...receipt, status: "cancelled" });
+      const failureReason = saved?.failureReason ?? activeFailure;
+      if (failureReason && saved?.failureReason === undefined) {
+        await this.harness.commit(async tx => {
+          (await tx.doc(calls, callId, null)).failureReason = failureReason;
+        }, ctx);
+      }
+      return this.send({ ...receipt, status: "failed", ...(failureReason ? { reason: failureReason } : {}) });
     }
     if (submission.answer === undefined) throw new Error("Missing answer");
     const entry = await this.harness.commit(tx => tx.entry(AssistantEntry, submission.answer), ctx);

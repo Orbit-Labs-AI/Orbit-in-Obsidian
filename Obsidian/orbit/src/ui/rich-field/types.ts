@@ -67,19 +67,30 @@ export interface Draft {
   readonly key: DraftKey;
   readonly text: string;
   readonly picks?: readonly Picked[];
+  readonly lapsed?: readonly Picked[];
   readonly at: string;
   readonly base?: Base;
   readonly sending?: string;
   readonly question?: SendingQuestion;
 }
 
-export interface Sending {
-  readonly key: string;
-  readonly picks: readonly Picked[];
-  readonly base: Base | undefined;
-  readonly action: string;
-  readonly question: SendingQuestion;
-}
+export type Sending =
+  | {
+      readonly key: string;
+      readonly picks: readonly Picked[];
+      readonly lapsed: readonly Picked[];
+      readonly base: Base | undefined;
+      readonly action: string;
+      readonly question: "none" | "agreed";
+    }
+  | {
+      readonly key: string;
+      readonly picks: readonly [];
+      readonly lapsed: readonly [];
+      readonly base: Base | undefined;
+      readonly action: string;
+      readonly question: "skipped";
+    };
 
 export type Sent =
   | { readonly done: true; readonly base?: Base; readonly made?: string }
@@ -216,6 +227,7 @@ export interface NotePickQuery {
   readonly pane: string;
   readonly pick: Picked;
   readonly paragraph: NoteParagraph;
+  text(): string;
 }
 
 export interface NotePickRun {
@@ -225,9 +237,11 @@ export interface NotePickRun {
   readonly picks: readonly Picked[];
   readonly pick?: Picked;
   readonly how: "button" | "key";
+  readonly at: number;
   readonly event: Event;
   readonly target?: HTMLElement;
   readonly rect?: DOMRect;
+  text(): string;
   refresh(): void;
 }
 

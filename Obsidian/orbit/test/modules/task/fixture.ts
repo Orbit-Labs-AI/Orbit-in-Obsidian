@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { detailModule } from "../../../src/contracts/detail.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
 import { createTask, finishSeen, finishTask, taskModule, tasks, type Assignee, type TaskKey } from "../../../src/contracts/task.ts";
 import { createProject, projectModule } from "../../../src/contracts/project.ts";
 import type { Setup } from "../../../src/kernel/index.ts";
@@ -12,10 +14,13 @@ export class Device extends Alone {
 }
 export const module = { of: taskModule, load: () => import("../../../src/modules/task/index.ts") };
 export const project = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };
+export const detail = { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") };
+export const editor = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
+export const taskModules = [project, module, detail, editor] as const;
 export const helper = (person: string): Assignee => ({ to: "agent", person, agent: "alphaino" });
 export async function people(...names: string[]) {
   const world = new World(names.length * 7), hub = new Hub(world), devices: any[] = [];
-  for (const name of names) { const device = new Device(world, [project, module], name); await device.open(); await world.finish(device.orbit.part("task").start()); devices.push(device); }
+  for (const name of names) { const device = new Device(world, [...taskModules], name); await device.open(); await world.finish(device.orbit.part("task").start()); devices.push(device); }
   const all = devices.map(device => {
     const { orbit } = device, agent = orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
     const run = (who: any) => async (operation: any, input: any, options: any = {}): Promise<any> => world.finish(who.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options));

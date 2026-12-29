@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { App, TFile } from "obsidian";
 import { coalesceFileEvents, createObsidianFiles } from "../../../src/platform/services/files.ts";
-import type { FileChange } from "../../../src/platform/services/contract.ts";
+import type { FileChange } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 test("a batch that holds an arrived revision and a typed one isn't typed", () => {

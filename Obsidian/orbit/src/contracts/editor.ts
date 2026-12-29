@@ -47,6 +47,7 @@ export interface DraftRecord {
   readonly key: DraftKey;
   readonly text: string;
   readonly picks?: readonly PickedItem[];
+  readonly lapsed?: readonly PickedItem[];
   readonly at: string;
   readonly base?: DraftBase;
   readonly sending?: string;
@@ -106,13 +107,23 @@ export type FieldOptions =
       readonly onSubmit?: () => void;
     });
 
-export interface Sending {
-  readonly key: string;
-  readonly picks: readonly PickedItem[];
-  readonly base: DraftBase | undefined;
-  readonly action: string;
-  readonly question: SendingQuestion;
-}
+export type Sending =
+  | {
+      readonly key: string;
+      readonly picks: readonly PickedItem[];
+      readonly lapsed: readonly PickedItem[];
+      readonly base: DraftBase | undefined;
+      readonly action: string;
+      readonly question: "none" | "agreed";
+    }
+  | {
+      readonly key: string;
+      readonly picks: readonly [];
+      readonly lapsed: readonly [];
+      readonly base: DraftBase | undefined;
+      readonly action: string;
+      readonly question: "skipped";
+    };
 
 export type Sent =
   | { readonly done: true; readonly base?: DraftBase; readonly made?: string }
@@ -274,6 +285,7 @@ export interface NotePickQuery {
   readonly pane: NotePaneId;
   readonly pick: PickedItem;
   readonly paragraph: NoteParagraph;
+  text(): string;
 }
 
 export interface NotePickRun {
@@ -283,9 +295,11 @@ export interface NotePickRun {
   readonly picks: readonly PickedItem[];
   readonly pick?: PickedItem;
   readonly how: "button" | "key";
+  readonly at: number;
   readonly event: Event;
   readonly target?: HTMLElement;
   readonly rect?: DOMRect;
+  text(): string;
   refresh(): void;
 }
 
@@ -439,6 +453,7 @@ export interface EditorClockPort {
 }
 
 export interface EditorRuntimePort {
+  readonly moduleOf: (id: string) => string | undefined;
   readonly store: EditorDraftPort;
   readonly clock: EditorClockPort;
   readonly triggers: () => readonly ContributedTrigger[];
@@ -455,6 +470,7 @@ export interface EditorHostStatus {
 }
 
 export interface EditorMountedHost {
+  fault?(id: string, method: string, error: unknown): void;
   readonly fields: FieldsService;
   syncTriggers(): void;
   syncNoteMarks?(): void;
@@ -532,6 +548,7 @@ export const drafts = collection({
     preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
     text: long(200_000, { zh: "草稿正文", en: "Draft body" }),
     picks: list(pickedSchema, 200, { zh: "草稿中的主动选取条目", en: "Explicit picks inside the draft" }),
+    lapsed: maybe(list(pickedSchema, 200, { zh: "草稿中已失效的主动选取条目", en: "Lapsed picks inside the draft" })),
     base: maybe(baseSchema),
     sending: maybe(text(120, { zh: "发送中的幂等键", en: "Idempotency key of an in-flight send" })),
     question: maybe(questionSchema),
@@ -637,6 +654,7 @@ export const setDraft = operation({
     preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
     text: text(200_000, { zh: "草稿正文", en: "Draft text" }),
     picks: maybe(list(pickedSchema, 200, { zh: "主动选取列表", en: "Explicit picks" })),
+    lapsed: maybe(list(pickedSchema, 200, { zh: "已失效的主动选取列表", en: "Lapsed picks" })),
     base: maybe(orNull(baseSchema)),
     sending: maybe(orNull(text(120, { zh: "发送幂等键", en: "Send idempotency key" }))),
     question: maybe(orNull(questionSchema)),
@@ -645,7 +663,7 @@ export const setDraft = operation({
   writes: [
     writes(drafts, {
       create: true,
-      fields: ["module", "parts", "preview", "text", "picks", "base", "sending", "question", "at"],
+      fields: ["module", "parts", "preview", "text", "picks", "lapsed", "base", "sending", "question", "at"],
     }),
   ],
   refuses: {

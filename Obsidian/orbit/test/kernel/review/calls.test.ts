@@ -30,18 +30,20 @@ test("a provider binds the device by default, and uses a named caller only for t
   const port = service<{ person: string; signal: AbortSignal }>("file"), of = contract({ id: "desk-provider" });
   const { world, device, orbit } = await start();
   await device.close();
-  let who = "";
+  let who = "", ends: readonly AbortSignal[] = [];
   const host = { ...device.host(), person: { id: orbit.person, name: "Ada Chen" } };
   const bound = await world.finish(Orbit.open(host, [drive(of, (context, caller) => {
     assert.equal(context.nameOf(context.me), host.person.name);
     const local = context.use(port);
     const scoped = context.use(port, caller);
     assert.notEqual(scoped.signal === local.signal, true);
-    assert.ok(scoped.signal === caller.signal);
+    ends = [local.signal, scoped.signal, caller.signal];
+    assert.deepEqual(ends.map(signal => signal.aborted), [false, false, false]);
     who = local.person;
     return {};
   })], { workspace: { kind: "solo", name: "" }, person: orbit.person, services: [offer(port, { for: ({ by, signal }) => ({ person: by.person, signal }) })] }));
   await world.finish(bound.part(of.id).start());
+  assert.deepEqual(ends.map(signal => signal.aborted), [false, true, true]);
   assert.equal(who, orbit.person);
   assert.equal(bound.me.nameOf(orbit.person), "Ada Chen");
   assert.equal(bound.me.nameOf("other"), "other");

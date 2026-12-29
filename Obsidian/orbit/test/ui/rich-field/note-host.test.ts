@@ -18,6 +18,7 @@ import type {
 import type { Trigger } from "../../../src/ui/rich-field/types.ts";
 
 installObsidianStub();
+const { EditorCalls } = await import("../../../src/ui/rich-field/editor-calls.ts");
 
 const { editorInfoField, editorLivePreviewField, Platform } = await import("../../../src/ui/rich-field/internals.ts");
 const { createNoteHost } = await import("../../../src/ui/rich-field/note-host.ts");
@@ -298,6 +299,7 @@ class NotePaneHarness {
   readonly scrolled: unknown[] = [];
   state: EditorState;
   composing = false;
+  #updating = true;
   #charsRead = 0;
   readonly view: EditorView;
 
@@ -329,6 +331,7 @@ class NotePaneHarness {
     this.view = {
       dom: this.dom as unknown as HTMLElement,
       scrollDOM: this.scrollDOM as unknown as HTMLElement,
+      get updateState() { return self.#updating ? 2 : 0; },
       get composing() {
         return self.composing;
       },
@@ -356,9 +359,20 @@ class NotePaneHarness {
       }
     }
     this.#renderDecorations();
+    this.#updating = false;
   }
 
   dispatch(spec: TransactionSpec): void {
+    if (this.#updating) throw new Error("Calls to EditorView.update are not allowed while an update is in progress");
+    this.#updating = true;
+    try {
+      this.#update(spec);
+    } finally {
+      this.#updating = false;
+    }
+  }
+
+  #update(spec: TransactionSpec): void {
     const prev = this.state;
     const tr = prev.update(spec);
     this.state = tr.state;
@@ -557,6 +571,48 @@ test(
     assert.equal(read, para.text.length);
   },
 );
+
+const mention: Trigger<string> = {
+  id: "mention.at", opens: "@", find: () => ["Ada"], show() {}, text: name => "@" + name, value: name => name,
+  waiting: () => ({ label: "Ask" }),
+};
+const ada = { id: "ada", trigger: mention.id, value: "Ada", text: "@Ada", from: 0, to: 4 };
+
+for (const method of ["waiting", "onPicks"] as const) {
+  test(`a throwing ${method} doesn't take another module's button or flood the log`, { tags: ["editor.live-field"] }, () => {
+    const faults: string[] = [];
+    const host = createNoteHost(new EditorCalls(where => faults.push(where)));
+    const bad = { ...mention, id: "bad.name", [method]() { throw Error(method); } };
+    host.activate({ triggers: () => [bad, mention], noteMarks: () => [], notePanels: () => [], isSuggestOpen: () => false });
+    const pane = new NotePaneHarness("@Ada @Ada", host.extension);
+    pane.dispatch({ effects: addPicks.of([{ ...ada, id: "bad", trigger: bad.id }, { ...ada, from: 5, to: 9 }]) });
+    pane.dispatch({ changes: { from: 0, insert: " " } });
+    assert.ok(pane.mountedWidgets.some(w => w.el.getAttribute("data-orbit-pick-id") === ada.id));
+    assert.deepEqual(faults, ["bad.name." + method]);
+    pane.destroy();
+  });
+}
+
+test("onPicks can set a panel during an update and a failed watcher leaves no panel", { tags: ["editor.live-field"] }, async () => {
+  const faults: string[] = [];
+  const host = createNoteHost(new EditorCalls(where => faults.push(where)));
+  let panels: NotePanelHost;
+  const box = { id: "ask", at: 0, render() {} };
+  const watcher: ContributedNotePanels = {
+    id: "mention.box", data: {}, code: { watch(h) { panels = h; return () => {}; } },
+  };
+  const bad: ContributedNotePanels = {
+    id: "bad.box", data: {}, code: { watch(h) { h.set([box]); throw Error("failed after set"); } },
+  };
+  const trigger = { ...mention, onPicks() { panels.set([box]); } };
+  host.activate({ triggers: () => [trigger], noteMarks: () => [], notePanels: () => [watcher, bad], isSuggestOpen: () => false });
+  const pane = new NotePaneHarness("@Ada", host.extension);
+  pane.dispatch({ effects: addPicks.of([ada]) });
+  await flushMicrotasks();
+  assert.deepEqual(pane.mountedWidgets.filter(w => w.block).map(w => w.el.getAttribute("data-orbit-panel-owner")), [watcher.id]);
+  assert.deepEqual(faults, ["bad.box.watch"]);
+  pane.destroy();
+});
 
 test(
   "note picks fire onPicks with picked/edited/restored/closed, show quiet Ask button & Mod+Enter only while waiting, and write nothing extra into note",
@@ -959,7 +1015,7 @@ test(
     const widgetsAfterEdit = pane1.mountedWidgets.filter(w => w.block && w.el.classList.contains("orbit-note-panel"));
     assert.equal(widgetsAfterEdit.length, 1);
     assert.equal(renderCalls, 1, "unchanged key preserves mounted panel DOM across edits");
-    assert.equal(widgetsAfterEdit[0]?.from, pane1.state.doc.toString().indexOf("here") + 4);
+    assert.equal(widgetsAfterEdit[0]?.from, pane1.state.doc.toString().indexOf("here") + 5, "at the beginning of the next line, since Obsidian takes the line breaks behind a box at the end of a line away");
 
     p2Host.set([
       {
