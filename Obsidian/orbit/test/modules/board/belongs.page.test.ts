@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { after, before, describe, test } from "node:test"
-import { assertLocalBudget } from "../../kit/timing.ts"
+import { inTime } from "../../kit/timing.ts"
 import { openChrome } from "../../ui/kit/chrome.ts"
 import type { Screen } from "../../ui/kit/screen.ts"
 import { serve } from "../../ui/kit/serve.ts"
@@ -52,7 +52,7 @@ async function stand(lang: "en" | "zh", size: readonly [number, number, boolean]
 const picture = async (screen: Screen, name: string) => { if (shots) { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, `${name}.png`), await screen.picture()) } }
 
 describe("projects and notes at the title", { concurrency: 2 }, () => {
-  test("one of eighty projects is found by typing; it narrows the board, its notes stand below it, and the same press leads back", { timeout: 55_000, tags: ["board.belongs"] }, t => stand("en", [1280, 900, false], async (screen, { guide, rings, empty }) => {
+  test("one of eighty projects is found by typing; it narrows the board, its notes stand below it, and the same press leads back", { timeout: 55_000, tags: ["board.belongs"] }, () => stand("en", [1280, 900, false], async (screen, { guide, rings, empty }) => {
     await press(screen, "h2 button")
     await until(screen, "the list", (find: string) => document.querySelector(find), line(`project.${guide}`))
     const took = await screen.run(async () => {
@@ -67,7 +67,7 @@ describe("projects and notes at the title", { concurrency: 2 }, () => {
       return { lines: document.querySelectorAll(".orbit-menu-line").length, slowest: Math.max(...times) }
     })
     strictEqual(took.lines, 1)
-    assertLocalBudget(t, took.slowest, 120, "a key in the search of 80 projects")
+    inTime(took.slowest, 120, "a key in the search of 80 projects")
     await picture(screen, "belongs-found-1280-en")
     await screen.key("Enter")
     await titleIs(screen, "Tree rings of the north")

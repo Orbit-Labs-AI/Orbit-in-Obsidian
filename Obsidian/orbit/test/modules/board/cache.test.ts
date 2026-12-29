@@ -22,7 +22,7 @@ const beside: readonly Module[] = [
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
 ]
 
-async function setup(Kind: typeof Alone = Alone, withDecision = false) {
+async function setup(Kind: typeof Alone | typeof VaultDevice = Alone, withDecision = false) {
   const world = new World(17), list = withDecision ? allModules : [projectMod, anchor, taskMod, ...beside, boardMod], device = new Kind(world, list, "ada")
   const orbit: Orbit = await device.open()
   if (withDecision) await world.finish(orbit.part("decision").start())

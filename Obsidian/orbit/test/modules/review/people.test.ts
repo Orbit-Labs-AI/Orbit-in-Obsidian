@@ -8,8 +8,8 @@ import {
 } from "../../../src/contracts/identity.ts";
 import { fileRegister } from "../../../src/contracts/document.ts";
 import { listWaiting } from "../../../src/contracts/inbox.ts";
-import { transferGuard, type Guard } from "../../../src/contracts/guard.ts";
-import { contract, give, implement, Orbit as Kernel, type Draw, type Module, type Orbit, type Setup } from "../../../src/kernel/index.ts";
+import { privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
+import { contract, give, implement, Orbit as Kernel, updateSettings, type Draw, type Module, type Orbit, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { World } from "../../kit/world/world.ts";
@@ -55,6 +55,12 @@ async function openTeam(t: TestContext, options: { readonly gate?: boolean } = {
   device.orbit = orbit;
   t.after(() => device.close());
   await drive(world, orbit.caughtUp());
+  if (!options.gate) {
+    const role = orbit.me.role();
+    orbit.setRole("maintainer");
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }));
+    orbit.setRole(role);
+  }
   await drive(world, orbit.part("document").start());
   await drive(world, orbit.part("review").start());
   await ready(world, orbit);
@@ -129,7 +135,8 @@ test("a team review asks real members with the day and the rule, reaches Bob's i
   ]);
   assert.ok(bob && carol && dan);
   assert.deepEqual((await rosterOf(world, orbit)).list().map(member => member.name), ["Ann", "Bob", "Carol", "Dan"]);
-  const submitted = await world.finish(orbit.me.call(submitReview, { path: note, people: [bob, carol], due, enough: "every" }, { press: orbit.press() }));
+  const request = { path: note, people: [bob, carol], due, enough: "every" } as const;
+  const submitted = await world.finish(orbit.me.call(submitReview, request, { press: orbit.press() }));
   assert.equal(submitted.out.state, "waiting");
   const checked = async () => (await world.finish(orbit.me.call(checkReview, { path: note }))).out;
   const now = await checked();
@@ -198,8 +205,12 @@ test("a person who left and an unknown name are refused, and one who has answere
   const [bob, carol, erin] = await addMembers(world, orbit, [
     { name: "Bob", username: "bob" }, { name: "Carol", username: "carol" }, { name: "Erin", username: "erin" },
   ]);
+  assert.ok(bob && carol && erin);
   await world.finish(orbit.me.call(updateMember, { person: erin, left: true }, { press: orbit.press() }));
-  const submit = (people: readonly string[]) => world.finish(orbit.me.call(submitReview, { path: note, people, enough: "every" }, { press: orbit.press() }));
+  const submit = (people: readonly string[]) => {
+    const request = { path: note, people, enough: "every" } as const;
+    return world.finish(orbit.me.call(submitReview, request, { press: orbit.press() }));
+  };
   await assert.rejects(submit([erin]), { code: "unknown-person" });
   await assert.rejects(submit(["nobody"]), { code: "unknown-person" });
   assert.equal([...orbit.me.all(reviews)].length, 0);
