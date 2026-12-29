@@ -1,0 +1,40 @@
+# Write and rearrange
+
+English | [简体中文](write.zh-CN.md)
+
+Task descriptions, comment boxes and decision fields use Obsidian's own editor, so writing there works much like writing in a note. You can insert formatting and blocks with `/`, paste pictures and web text, edit rendered text where it stands, and keep unsent words safe on this device.
+
+## Insert something with /
+
+Use `/` when you want to insert headings, lists, links, tables, code blocks, math, callouts, attachments or formatting without typing Markdown symbols by hand.
+
+Type `/` at the start of a line, after a space, or after an opening bracket, inside a note body or an Orbit text field. Type a few letters to narrow the list; spaces close the menu. Press Enter to choose the match for what you typed, click a row to choose what you see, or press Escape to close the menu without inserting anything.
+
+Single-line fields (such as titles and decision options) show only inline formatting and link commands, not headings, lists or tables. The menu stays closed inside note properties, code blocks, inline code, math, comments, and right after `[[`.
+
+Inside a field, opening the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux) shows only text commands that are safe for that field. Picked names that wait to be sent work in the note body itself, not inside a table cell or a canvas card.
+
+## Paste pictures and text
+
+Paste pictures or web text directly into an Orbit field or dialog when you want them kept as Markdown and attachments beside the note, without saving files manually first.
+
+A pasted or dropped picture is saved using the note's attachment location and inserted as an embed. Web text is converted to Markdown as you paste. A pasted `@` name stays plain text and asks nobody.
+
+## Write in a task or comment as in a note
+
+Multi-line fields behave like a note, so you can read links, tick checkboxes and edit text without leaving the task, comment or decision. Single-line fields take links, mentions and formulas while staying on one line with no blocks.
+
+Rendered titles and descriptions stay interactive where they stand: follow a link, click a tag, or tick a checkbox directly. To edit the text, click it (or press Enter when it is focused), then leave the field to save.
+
+- Use the form's button (such as **Send** or **Save**) to submit with a mouse or finger. On a computer, Cmd+Enter (Ctrl+Enter on Windows and Linux) sends in a field, or asks waiting names in the current paragraph of a note.
+- In a multi-line field, Enter starts a new line (and continues lists, tables or code blocks); in a single-line field, Enter saves or sends.
+- Outside lists and code blocks, Tab moves to the next control. Inside a list, Tab indents; press Control+Shift+M on macOS (Control+M on Windows and Linux) and then Tab to leave the list.
+- Escape leaves a multi-line field and keeps your draft; in a single-line field, Escape restores the saved text. None of these keys interrupt a word being composed in an input method.
+
+Unsent words stay on this device until you send or discard them, so closing a window or restarting Obsidian keeps them. When you return to an unsaved field, Orbit shows **Save** and **Throw away**. Only confirmed drafts count as kept; if this device cannot store drafts, Orbit warns you to send before closing Obsidian.
+
+## When the note changes while you write
+
+When an Orbit text field changes on another of your devices or in another program while you are editing it, Orbit stops before overwriting either version so you never lose your words silently.
+
+Orbit shows the other version below the field and offers **Keep mine** and **Take theirs**. Choose which version to continue with, then save or send. If you are composing a word in an input method when the change arrives, Orbit waits until you finish composing before asking.
