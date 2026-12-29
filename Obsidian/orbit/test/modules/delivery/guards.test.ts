@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createRequest, receiveRequest, requests } from "../../../src/contracts/agent.ts";
 import { below, commentOf, createComment, replyTo, resolveThread, threadOf, threads } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, send, stop, type Letter } from "../../../src/contracts/delivery.ts";
-import { triggers, type TriggerCode } from "../../../src/contracts/editor.ts";
+import { triggers, type TriggerCode, type TriggerFound } from "../../../src/contracts/editor.ts";
 import { trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { asks, digestOf, type Ask, type RequestKey } from "../../../src/contracts/mention.ts";
 import { inlay } from "../../../src/ui/index.ts";
@@ -17,6 +17,14 @@ const forge = (mac: Mac, change: (letter: Letter) => unknown) => {
 };
 const last = async (mac: Mac, request: RequestKey) => { const { state, events } = await mac.state(request); return [state, events.at(-1)?.why ?? null]; };
 const refused = async (promise: () => PromiseLike<unknown>, code: string) => { await assert.rejects(async () => promise(), { code }); };
+async function foundRows<T>(found: TriggerFound<T>): Promise<readonly T[]> {
+  const value = await found;
+  if (!("items" in value)) return value;
+  if (!(Symbol.asyncIterator in value.more)) return [...value.items, ...await value.more];
+  const out = [...value.items];
+  for await (const batch of value.more) out.push(...batch);
+  return out;
+}
 
 test("G01 the signed digest doesn't fit the words of the comment", { tags: ["delivery.proof"] }, async t => {
   const { alice, bob } = await pair(t); await alice.permit(bob);
@@ -149,10 +157,10 @@ test("G11 alone, a device of somebody else is neither offered nor accepted", { t
   let loading: Promise<unknown> | undefined;
   stay.items(triggers, ([item]) => { if (item) loading ??= item.load().then(code => { menu = code as TriggerCode<Row>; }); });
   await me.rest(); await loading; await me.rest();
-  const rows = await menu.find({ query: "", note: "", where: "short", sends: true, inside: [], signal: stay.signal });
+  const rows = await foundRows(menu.find({ query: "", note: "", where: "short", sends: true, inside: [], signal: stay.signal }));
   assert.equal(JSON.stringify(rows).includes("Zoe"), false);
-  const text = await menu.find({ query: "", note: "", where: "short", sends: false, inside: [], signal: stay.signal });
-  assert.equal((text as readonly Row[]).some(row => row.is === "agent" && row.place), false);
+  const text = await foundRows(menu.find({ query: "", note: "", where: "short", sends: false, inside: [], signal: stay.signal }));
+  assert.equal(text.some(row => row.is === "agent" && row.place), false);
 });
 
 test("G12 the entry for local requests takes none that names another device, and the one for remote ones none without a permission", { tags: ["delivery.proof"] }, async t => {
