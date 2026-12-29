@@ -117,11 +117,12 @@ export const itemKind = <const K extends string>(kind: K) => ({
 });
 
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
-export type Said = string | number | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
+/** A name says the same in both languages, such as several people or a part of a sentence. */
+export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
 export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
-export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number>> }
+export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number | Name>> }
 export interface Step {
   readonly id: string;
   readonly name: Name;
@@ -165,6 +166,8 @@ export interface Row {
 export interface PartCode {
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
   readonly draw?: Draw;
+  /** For a part of its own that may have nothing to show: it stands there only as long as it has. */
+  readonly holds?: (item: Key, stay: Stay, show: (something: boolean) => void) => Stop;
 }
 /** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }

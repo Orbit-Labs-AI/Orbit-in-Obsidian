@@ -59,7 +59,7 @@ export { Toolbar, type ToolbarAction } from "./parts/toolbar/toolbar.ts";
 export { Tooltip } from "./parts/tooltip/tooltip.ts";
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
-export type { From, Opens } from "./press.ts";
+export { lastPress, type From, type Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { belongs, type Known } from "./belongs.ts";
 export { asWritten, counted, fill, type Language, type Words } from "./words.ts";

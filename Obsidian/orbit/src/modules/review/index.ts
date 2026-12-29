@@ -26,7 +26,7 @@ export default implement(reviewModule, context => {
 
   if (context.has(screens)) {
     const ui = context.use(screens);
-    const stopLine = attachReviewLine(ui, ui.stay(context.signal));
+    const stopLine = attachReviewLine(context, ui, ui.stay(context.signal), reads);
     context.defer(stopLine);
   }
 

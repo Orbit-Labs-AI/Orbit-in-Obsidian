@@ -4,7 +4,7 @@ import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { newsOf, questionWords } from "../../shared/question.ts";
 import {
-  ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, lastPress, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type Opens, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
@@ -202,7 +202,7 @@ abstract class View {
 }
 
 function arrangedOf(page: Page) {
-  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
+  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" ? page.holds[part.name]?.value ?? true : (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
   return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
 }
 export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length > 0;
@@ -319,7 +319,7 @@ export class PageView extends View {
   readonly #other = state(true);
 
   lineWords(line: Line): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? asWritten(this.source.nameOf("person", one.person)) : one.title])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" || "zh" in one ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? asWritten(this.source.nameOf("person", one.person)) : one.title])));
   }
   line(line: Line, at: number): Child {
     const items = Object.values(line.with ?? {}).flatMap(one => typeof one === "object" && "item" in one ? [one] : []), said = this.lineWords(line);
@@ -432,10 +432,10 @@ export class PageView extends View {
   reason(step: Step): Child {
     const { page, screen } = this, { words: asked } = step;
     return h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-      const label = screen.say(pair(asked!.name));
+      const label = screen.say(pair(asked!.name)), press = lastPress(element, life);
       const composer = screen.writing(life).composer(element, {
         shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
-        send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? questionWords.gone)) },
+        send: async typed => await page.confirm(typed, this.chosen.peek(), press()) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? questionWords.gone)) },
       });
       life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
       composer.field.focus();
