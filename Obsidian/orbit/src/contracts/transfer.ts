@@ -63,7 +63,14 @@ export interface TransferSupport {
   unread?(): Promise<readonly Words[]>;
 }
 
+export interface DeviceFiles {
+  readonly build: string;
+  local(key: string): string | null;
+  read(path: string): Promise<string | null>;
+  list(folder: string): Promise<readonly string[]>;
+}
 export interface TransferHost {
+  readonly versions?: DeviceFiles;
   inspect(): Promise<{ installed: string[]; carrierRunning: boolean }>;
   open(): void;
   handback(): Promise<void>;
@@ -71,14 +78,14 @@ export interface TransferHost {
 
 export const transferHost = service<TransferHost>("transfer.host", {
   en: "Legacy plugin management is not available on this device.",
-  zh: "此设备无法管理旧版插件。",
+  zh: "这台设备无法管理旧版插件。",
 });
 
 export const handback = operation({
   id: "transfer.handback", feature: "transfer.handoff-journal",
   does: "reach", agent: "never", uses: [transferHost],
   name: { zh: "切回旧版插件", en: "Switch back to legacy plugins" },
-  what: { zh: "还原这台设备原来的插件列表并重新加载 Obsidian。", en: "Restore this device’s plugin list and reload Obsidian." },
+  what: { zh: "恢复这台设备原来的插件列表并重新加载 Obsidian。", en: "Restore this device’s plugin list and reload Obsidian." },
   input: shape({}), output: shape({}),
   says: (_, language) => language === "zh" ? "切回旧版插件" : "Switch back to legacy plugins",
 });
@@ -131,7 +138,7 @@ export const oldVersion = service<OldVersion>("transfer.old-version", noOld, ["t
 export const oldDevice = service<OldDevice>("transfer.old-device", noOld, "named");
 /** A key that the old version keeps in the key store of the system, by its old name. Read once, after a press, for `forge` alone. */
 export const oldSecret = service<{ get(id: string): Promise<string | null> }>("transfer.old-secret", {
-  zh: "此设备上没有旧版保存的密钥。", en: "The old version keeps no key on this device.",
+  zh: "这台设备上没有旧版保存的密钥。", en: "The old version keeps no key on this device.",
 }, ["forge"]);
 
 // What comes over: the records that everybody shares
@@ -276,37 +283,76 @@ export const retry = operation({
 
 const device = text(64, { zh: "哪台设备", en: "Which device" });
 /** Each device writes its own, when it starts with another build. In a team everybody can read it; it says nothing that the old file did not say. */
+const reportFields = {
+  build: text(80), decisionFormat: whole(1, 1_000), came: maybe(moment()),
+  old: list(text(64), 8, { zh: "旧记录里这台设备的编号", en: "The IDs of this device in old records" }),
+};
+const fields = ["build", "decisionFormat", "came", "old"] as const;
 export const orbitDevices = collection({
-  id: "transfer.devices", feature: "transfer.announce-build", name: { zh: "各设备运行的 Orbit 版本", en: "The Orbit that each device runs" },
-  key: { device },
-  fields: {
-    build: text(80), came: maybe(moment({ zh: "什么时候从旧版切换过来", en: "When it came from the old version" })), from: maybe(one(stores)),
-    old: list(text(64), 8, { zh: "旧记录里这台设备的编号", en: "The IDs of this device in old records" }),
-  },
-  quiet: ["build", "came", "from", "old"],
+  id: "transfer.devices", feature: "transfer.announce-build",
+  name: { zh: "各设备运行的 Orbit 版本", en: "Orbit versions by device" },
+  key: { device }, fields: reportFields, quiet: fields,
+});
+export const personalDevices = collection({
+  id: "transfer.personal-devices", feature: "transfer.personal-device-id", place: "device",
+  name: { zh: "这台设备的 Orbit 版本与旧编号", en: "Local Orbit version and previous device IDs" },
+  key: { device }, fields: reportFields, quiet: fields,
 });
 
 export const setDevice = operation({
-  id: "transfer.set-device", feature: "transfer.announce-build", does: "write", agent: "may",
-  name: { zh: "记下这台设备的版本", en: "Say which Orbit this device runs" },
-  what: { zh: "写入本机的 Orbit 版本、切换时间和旧版设备编号；没有变化时不写。", en: "Writes the build of this device, when it switched and its old IDs. Without a change it writes nothing." },
-  input: shape({ build: text(80), came: maybe(moment()), from: maybe(one(stores)), old: maybe(list(text(64), 8)) }),
-  writes: [writes(orbitDevices, { create: true, fields: ["build", "came", "from", "old"] })],
-  says: ({ build }, language) => language === "zh" ? `这台设备运行 Orbit ${build}` : `This device runs Orbit ${build}`,
+  id: "transfer.set-device", feature: "transfer.announce-build", does: "write", agent: "may", uses: [transferHost],
+  name: { zh: "记下这台设备的版本", en: "Record this device’s version" },
+  what: {
+    zh: "记录这台设备的 Orbit 版本、支持的决策格式和旧版编号。没有变化时不写。",
+    en: "Records the installed Orbit build, supported decision format and previous device ID. Writes only when these change.",
+  },
+  input: shape({}),
+  writes: [writes(orbitDevices, { create: true, fields }), writes(personalDevices, { create: true, fields })],
+  says: (_, language) => language === "zh" ? "记录这台设备的版本" : "Record this device’s version",
 });
 
 export const devicePlaces = {
   moved: { zh: "已切换", en: "Has moved" }, old: { zh: "仍在使用旧版", en: "Still on the old version" }, silent: { zh: "很久没有使用", en: "Not used for a long time" },
 } as const satisfies Record<string, Words>;
+const people = list(text(200), 1_000);
+const teamInfo = shape({
+  tieBreaker: text(80), decisionFormat: whole(1, 2), decisionFormatBy: text(80), decisionFormatAt: orNull(moment()),
+  changedBy: text(80), changedAt: orNull(moment()), maintainers: people, decisionWaiting: people,
+});
+export type TeamInfo = Of<typeof teamInfo>;
+const deviceInfo = shape({
+  device, person: text(200), build: text(80), is: one(devicePlaces), seen: orNull(moment()), here: flag(),
+  old: reportFields.old, decisionFormat: reportFields.decisionFormat, readsStore: flag(), recent: flag(),
+});
+export type DeviceInfo = Of<typeof deviceInfo>;
 export const listDevices = operation({
-  id: "transfer.list-devices", feature: "transfer.device-readiness", does: "read", agent: "may", uses: [oldVersion],
-  name: { zh: "查看谁还没有迁移", en: "See who has not moved yet" },
-  what: { zh: "按成员列出设备：已切换，还是仍在用旧版、最近什么时候用过。仍在用旧版的人看不到新版里新写的内容，他写的会自动接管过来。", en: "Lists the devices of each member: moved, or still on the old version and when it was last used. Whoever is on the old version sees nothing that is written in the new one; what he writes comes over." },
+  id: "transfer.list-devices", feature: "transfer.device-readiness", does: "read", agent: "may", uses: [transferHost],
+  replaces: ["team/orbit-identity/operation/team.get"],
+  name: { zh: "检查设备版本与迁移条件", en: "Check device versions and migration readiness" },
+  what: {
+    zh: "查看每台设备的版本和兼容性、尚未迁移的成员及团队决策设置。个人仓库只检查这台设备。",
+    en: "Shows versions and compatibility, who has not moved yet, and team decision settings. Personal vaults check only this device.",
+  },
   input: shape({}),
   output: shape({
-    devices: list(shape({ device, person: text(200), build: text(80), is: one(devicePlaces), seen: orNull(moment()), here: flag() }), 1_000),
-    waiting: list(text(200), 500, { zh: "没有一台设备切换过来的人", en: "People without a device that has moved" }),
+    devices: list(deviceInfo, 1_000), waiting: people, storeWaiting: people, team: orNull(teamInfo),
+    problems: list(text(4_096), 1_000),
   }),
+});
+export type DeviceSummary = Of<typeof listDevices.output>;
+
+export const formatRefusals = {
+  solo: { zh: "个人仓库没有团队决策格式。", en: "Personal vaults have no team decision format." },
+  "not-ready": { zh: "设备尚未就绪。请在迁移详情中检查版本和无法读取的文件。", en: "Devices are not ready. Check versions and unreadable files in migration details." },
+};
+export const checkFormat = operation({
+  id: "transfer.check-format", feature: "transfer.decision-format-readiness", does: "read", agent: "may", uses: [transferHost],
+  name: { zh: "检查格式升级条件", en: "Check a format change" },
+  what: {
+    zh: "决策格式 2 要求每人至少有一台兼容设备。升级存储格式还要求近期使用的设备均兼容。",
+    en: "Decision format 2 requires a compatible device per person. A store upgrade also requires every recently active device to be compatible.",
+  },
+  input: shape({ format: one(["decision", "store"]) }), output: shape({ ready: flag() }), refuses: formatRefusals,
 });
 
 // How it goes, in one answer for the dialog, the status line and an agent
@@ -355,8 +401,8 @@ export type OldPlace = {
 /** Declared here, built by the pieces. Whoever does one moves it into `transferModule`, since a declaration without a handler does not compile. */
 export const transferToBuild = {
   points: [oldKinds, deviceTakers],
-  collections: [runs, remarks, things, orbitDevices],
-  operations: { start, stop, status: transferStatus, listRemarks, updateRemark, keepBoth, retry, setDevice, listDevices },
+  collections: [runs, remarks, things],
+  operations: { start, stop, status: transferStatus, listRemarks, updateRemark, keepBoth, retry },
   gives: [moveDialog, moveLine],
 } as const;
 
@@ -364,7 +410,9 @@ export const transferModule = contract({
   id: "transfer", fixed: true,
   name: { zh: "迁移", en: "Migration" },
   what: { zh: "检查旧版插件，或在重新加载后切回旧版。", en: "Check legacy plugins or switch back on reload." },
-  operations: { handback, inspect, open: openTransfer },
+  alarms: true,
+  collections: [orbitDevices, personalDevices],
+  operations: { checkFormat, handback, inspect, listDevices, open: openTransfer, setDevice },
   gives: [command(openTransfer, { icon: "arrow-right-left" })],
   skill: {
     zh: "先用 transfer.inspect 查看旧版插件；切回由本人确认。",

@@ -6,7 +6,7 @@ import {
 import { implement, Refusal, type Moment } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { page } from "./page.ts";
-import { together, turns } from "./said.ts";
+import { meant, together, turns } from "./said.ts";
 import { statusItem } from "./status-item.ts";
 
 const absent: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
@@ -27,7 +27,7 @@ export default implement(syncModule, context => {
   };
   const look = (now: Transport) => {
     const { phase, waiting, says } = now.state;
-    return { phase, waiting, says, held: [...now.held()].length };
+    return { phase, waiting, says, held: [...now.held()].filter(([, why]) => !meant(why)).length };
   };
   if (context.has(transport)) {
     context.defer(context.use(transport).watch(tell));
@@ -73,7 +73,7 @@ export default implement(syncModule, context => {
           phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
           file: place && { at: place.at, says: place.why && heldReasons[place.why] },
           ownCommits: state.ownCommits ?? null,
-          held: held.length, asks: decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
+          held: held.filter(([, why]) => !meant(why)).length, asks: decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
         };
       },
     },

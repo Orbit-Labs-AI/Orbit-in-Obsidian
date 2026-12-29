@@ -1,21 +1,33 @@
-# Working together
+# Code of conduct
 
-Discuss the change, not the character of its author. Give a concrete example when you disagree, leave room for questions in either project language, and credit the people whose work you use. These expectations apply in issues, reviews and any space where you represent the project.
+Discuss the change, not the character of its author. Give a concrete example when you disagree, welcome questions in English or Simplified Chinese, and credit the people whose work you build on. These expectations apply in issues, pull requests, reviews, and any space where you represent Orbit in Obsidian.
 
-Harassment, discrimination, threats, sexual remarks, unwanted contact and sharing private information without consent are not acceptable. Stop when someone asks you to stop. The person affected does not have to confront the other party first.
+## Unacceptable behavior
 
-Contact a maintainer privately or [ask for a private contact](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=contact.yml) without posting details. For abuse on GitHub, or if the maintainer is involved, [report it to GitHub](https://github.com/contact/report-abuse). Share only the information needed to resolve the report.
+Harassment, discrimination, threats, sexual remarks, unwanted contact, and sharing private information without consent are not acceptable. Stop immediately when someone asks you to stop. The affected person does not have to confront the other party first.
 
-A maintainer who is involved must step aside. An uninvolved maintainer reviews the evidence, hears the parties separately where appropriate and explains the decision privately. Depending on severity, maintainers may ask for a correction, remove content or restrict participation. Ask another uninvolved maintainer to review a disputed decision.
+## Reporting and enforcement
+
+Contact a maintainer through an existing private channel or submit a [private contact request](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=contact.yml) without posting details. For abuse on GitHub, or if a maintainer is involved, [report it to GitHub](https://github.com/contact/report-abuse). Share only the information needed to handle the report.
+
+Our target is to acknowledge a private report within 3 business days and share an initial status update within 7 days.
+
+A maintainer who is involved must step aside. An uninvolved maintainer reviews the evidence, hears the parties separately where appropriate, and explains the decision privately. Depending on severity, maintainers may request a correction, remove content, or restrict participation temporarily or permanently. A disputed decision may be appealed to another uninvolved maintainer.
 
 ---
 
-# 协作行为准则
+# 行为准则
 
-讨论改动本身，不评价作者的人品。表达异议时给出具体例子，允许使用项目的任一语言提问，注明所引用成果的贡献者。这些要求适用于议题、审阅以及代表项目发言的场合。
+讨论改动本身，不评价作者的人品。表达异议时给出具体例子，欢迎使用英文或简体中文提问，注明所引用成果的贡献者。这些要求适用于议题、拉取请求、审阅以及代表 Orbit in Obsidian 发言的场合。
+
+## 不可接受的行为
 
 不得骚扰、歧视、威胁他人，不得发表性暗示言论、强行联系他人或未经同意分享私人信息。对方要求停止时，请立即停止。当事人不必先与对方当面对质。
 
-请私下联系维护者，或在不披露细节的前提下[请求私密联系方式](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=contact.yml)。若事件涉及 GitHub 上的滥用行为或维护者本人，请[向 GitHub 举报](https://github.com/contact/report-abuse)。只分享处理报告所必需的信息。
+## 报告与执行
 
-涉事维护者须回避。未涉事的维护者审阅证据，酌情分别听取当事人意见，并私下解释处理决定。视情节轻重，维护者可以要求改正、移除内容或限制参与。如对决定有异议，可请另一位未涉事的维护者复核。
+请通过已有私密渠道联系维护者，或在不披露细节的前提下提交[私密联系请求](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=contact.yml)。若事件涉及 GitHub 上的滥用行为或维护者本人，请[向 GitHub 举报](https://github.com/contact/report-abuse)。只分享处理报告所必需的信息。
+
+我们的目标是在 3 个工作日内确认收到私密报告，并在 7 天内同步初步处理进展。
+
+涉事维护者须回避。未涉事的维护者审阅证据，酌情分别听取当事人意见，并私下解释处理决定。视情节轻重，维护者可以要求更正、移除内容，或临时/永久限制参与。如对决定有异议，可请另一位未涉事的维护者复核。

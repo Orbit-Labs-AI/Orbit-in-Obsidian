@@ -95,7 +95,7 @@ export interface Packer {
   /** All of a packet stood at one moment: what changes while it is composed is read again. */
   pack(as: Reader, ask: Ask, limit: number, takes?: Takes): Promise<ContextPacket>;
   /** Whether the reader of this packet may still read everything that it was made of, sees it, and it stands as it was read. Answers at once, from the store and not from a notification. */
-  isCurrent(packet: ContextPacket): boolean;
+  isCurrent(packet: ContextPacket, phase?: "publishing"): boolean;
 }
 
 export const packer = point<Record<never, never>, Packer>({
@@ -130,8 +130,8 @@ export const contextModule = contract({
   id: "context",
   name: { zh: "上下文", en: "Context" },
   what: {
-    zh: "为笔记、段落、评论或任务中的本地请求组装可引用、可核对版本的上下文包。",
-    en: "Builds a citable, revision-checked context packet for a local request from a note, passage, comment or task.",
+    zh: "为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。团队笔记的共享范围以文件登记的当前判断为准。",
+    en: "Builds a citable, revision-checked packet for a request from a note, passage, comment or task. The file register determines whether a team note is currently shared.",
   },
   reads: [comments, passages, projects, registeredFiles, tasks, threads],
   operations: { readDiscussion, recordPrivacy },

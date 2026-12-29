@@ -24,7 +24,7 @@ import {
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
-import { drawnQuote, passageView } from "./standing.ts";
+import { drawnQuote, foldCommentText, foldQuote, passageView } from "./standing.ts";
 import { unaskedIn } from "./unasked.ts";
 import { onDevice, reasonOf, words } from "./words.ts";
 
@@ -279,7 +279,7 @@ function windowOf(
     own.on(element, "click", keep, { capture: true });
     own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
     const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
-    const box = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
+    const box = fields(own).composer(element, { ...writes, asksAgents: true, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
@@ -326,9 +326,11 @@ function windowOf(
         ...(problemRight ? { blocked: both(commentRefusals[problemRight]), onPress: () => {} } : { onPress: () => doDelete("comment", threadRow, row) }),
       });
     }
+    const foldedBody = foldCommentText(row.said.text);
     return {
       id: row.comment, at: row.$.made.at ?? "",
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
+      ...foldedBody !== null ? { fold: { key: row.$.revision + ":fold", draw: (element, own) => { fields(own).show(element, { text: foldedBody, shape: "short", note: path }); } } } : {},
       author: whoOf(row.$.made).author,
       actions,
       block: beneath(row.comment),
@@ -392,7 +394,7 @@ function windowOf(
         passages: reads.map((read, index) => {
           const now = writingAt.value.get(read);
           return {
-            key: String(index), text: drawnQuote(quoteOf(read)), ...now?.changed ? { says: words.whileWriting } : {},
+            key: String(index), ...foldQuote(quoteOf(read)), ...now?.changed ? { says: words.whileWriting } : {},
             ...now?.span ? { onJump: () => away(() => goTo(about, now.span, now.version)) } : {},
             ...row && reads.length > 1 ? { onRemove: () => attempt(async () => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) } : {},
           };
@@ -517,7 +519,8 @@ function windowOf(
       h(Thread, {
         passages: row.anchors.map(anchor => {
           const { shown: now } = places.value.get(anchor) ?? {}, file = on.value;
-          return passageView(anchor, quotes.value.get(anchor) ?? "…", now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && canPoint ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
+          const quote = quotes.value.get(anchor) ?? (now?.was ? quoteOf(now.was) : "…");
+          return passageView(anchor, quote, now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && canPoint ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
         }),
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: entriesOf(row, view.visible, view.deleted), place: thread, ...at ? { at } : {},
         ...readOnly() || !writable ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
