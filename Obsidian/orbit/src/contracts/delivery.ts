@@ -95,4 +95,8 @@ export const deliveryModule = contract({
   collections: [choices, evidence, letters, setAside], reads: [requests, comments, threads], uses: [thisDevice],
   operations: { allow, publish, remember, send, status, stop },
   gives: [give(below, { id: "delivery.below-comment", feature: "delivery.reach", data: {} }), give(permission, { id: "delivery.permission", feature: "delivery.proof", data: {} }), problems],
+  skill: {
+    zh: "用 delivery.status 查看异地请求已核对的回执：unheard 或只有 arrived 都不能说明对方是否已开始，不要重复发送。发起、撤回异地请求和许可决定只由本人作出。",
+    en: "Use delivery.status to read the verified receipts of a remote request: unheard or arrived alone does not show whether work began, so never send a duplicate. Only the person sends, withdraws or allows a remote request.",
+  },
 });
