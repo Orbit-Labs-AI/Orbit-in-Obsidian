@@ -310,8 +310,8 @@ export function agentLabel(owner: AuthorWords, name: AuthorWords): AuthorWords {
 }
 
 export function authorLabel(named: NamedAuthor): AuthorWords {
-  if (named.kind === "agent" && named.behalf) {
-    return agentLabel(named.behalf, named.name);
-  }
-  return named.name;
+  if (named.kind !== "agent") return named.name;
+  const label = named.behalf ? agentLabel(named.behalf, named.name) : named.name;
+  const model = named.model?.trim();
+  return model ? [`${label[0]} · ${model}`, `${label[1]} · ${model}`] : label;
 }
