@@ -49,7 +49,7 @@ try {
     app.workspace.rightSplit.collapse();
     await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "git.backup" });
   });
-  await settingSays("Back up with Git");
+  await settingSays("Live backup with Git");
   await hand.picture("settings-off");
   await call("config.update", { set: { "git.backup": true }, for: "device" });
   const review = await call("git.review", {});

@@ -45,7 +45,6 @@ try {
     await pastFirstPage(hand);
     await hand.run(async () => {
       const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
-      app.vault.setConfig("settingsPopoutWindow", false);
       await orbit.me.call(orbit.named("config.open"), { page: "sync", setting: "guard.private-folder" });
     });
     await hand.until("page introduction", word => document.body.innerText.includes(word), zh ? "批量删除时的保护规则" : "protection rules for mass deletions");

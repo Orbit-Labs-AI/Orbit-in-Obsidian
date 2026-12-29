@@ -43,7 +43,6 @@ for (const zh of [false, true]) {
     const hasStatus = await hand.run(async (title, dark) => {
       const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
       app.changeTheme(dark ? "obsidian" : "moonstone");
-      app.vault.setConfig("settingsPopoutWindow", false);
       await orbit.me.call(orbit.named("task.create"), { title });
       await orbit.still();
       return !app.isMobile && orbit.parts().some((part: { id: string }) => part.id === "layout");

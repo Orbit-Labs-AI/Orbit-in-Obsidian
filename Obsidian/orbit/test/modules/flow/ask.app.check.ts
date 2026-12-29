@@ -27,7 +27,6 @@ const into = async (field: string, words: string) => {
 const closed = () => hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
 const settings = () => hand.run(async () => {
   const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
-  app.vault.setConfig("settingsPopoutWindow", false);
   await orbit.me.call(orbit.named("config.open"), { page: "agents" });
 });
 const newTask = (title: string) => hand.run(async (title: string) => {
