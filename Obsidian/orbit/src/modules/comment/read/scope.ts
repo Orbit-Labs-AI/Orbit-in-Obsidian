@@ -45,36 +45,36 @@ export class PrivateGate {
     return Boolean(row && (!row.$.private || this.check()));
   }
 
-  #baseLook() {
-    const eye = this.#eye;
+  #baseLook(): Pick<CommentRead, "get" | "all" | "wrote"> {
+    const eye = this.#eye, gate = this;
     return {
-      get: ((of, key) => {
+      get: (of, key) => {
         const row = eye.get(of, key);
-        return this.canRead(row) ? row : undefined;
-      }) as CommentRead["get"],
-      all: (function* (this: PrivateGate, of, requested) {
-        for (const row of eye.all(of, requested ?? this.listScope)) {
-          if (this.canRead(row)) yield row;
+        return gate.canRead(row) ? row : undefined;
+      },
+      all: function* (of, requested) {
+        for (const row of eye.all(of, requested ?? gate.listScope)) {
+          if (gate.canRead(row)) yield row;
         }
-      }).bind(this) as CommentRead["all"],
-      wrote: ((of, key, field, member) => {
+      },
+      wrote: (of, key, field, member) => {
         const row = eye.get(of, key);
-        if (row?.$.private && !this.check()) return null;
+        if (row?.$.private && !gate.check()) return null;
         return eye.wrote(of, key, field, member);
-      }) as CommentRead["wrote"],
+      },
     };
   }
 
   look(includeDeleted: boolean): CommentRead {
-    const eye = this.#eye;
+    const eye = this.#eye, gate = this;
     return {
       ...this.#baseLook(),
-      deletedOf: (function* (this: PrivateGate, of) {
+      deletedOf: function* (of) {
         if (!includeDeleted) return;
         for (const row of eye.deletedOf(of)) {
-          if (this.canRead(row)) yield row;
+          if (gate.canRead(row)) yield row;
         }
-      }).bind(this) as CommentRead["deletedOf"],
+      },
     };
   }
 

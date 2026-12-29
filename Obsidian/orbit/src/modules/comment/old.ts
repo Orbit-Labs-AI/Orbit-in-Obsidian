@@ -451,7 +451,7 @@ export function oldThreads(look: Look): OldKind<typeof threads> {
         const onMark = digest(place);
         const buildThreadRec = (
           ev: CommentEvent,
-          resolvedValue: true | null,
+          resolvedValue: boolean | null,
           last: ReturnType<typeof oldKey>,
           mark = resMark,
           recordRev = rev,
