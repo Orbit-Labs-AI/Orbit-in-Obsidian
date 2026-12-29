@@ -47,7 +47,7 @@ async function* codex(line: Line): AsyncGenerator<Said, void> {
       yield costOf({ read: used.input_tokens, written: used.output_tokens, reread: used.cached_input_tokens });
       return yield lastWord(text);
     } else if (said.type === "turn.failed") {
-      const status = /\bstatus (\d{3})\b/.exec(textOf(fieldsOf(said.error).message));
+      const status = /\bstatus:? (\d{3})\b/.exec(textOf(fieldsOf(said.error).message));
       return yield { kind: "failed", why: whyOfStatus(Number(status?.[1])) };
     }
   }
