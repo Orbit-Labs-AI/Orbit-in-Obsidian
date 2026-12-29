@@ -335,7 +335,6 @@ export const attestPush = operation({
   id: "access.attest-push",
   feature: "access.enforce",
   does: "write",
-  silent: true,
   agent: "may",
   when: { workspace: "team" },
   name: { zh: "记录推送作者证明", en: "Record push author attestation" },
@@ -345,16 +344,19 @@ export const attestPush = operation({
     files: list(shape({ path: text(1_000), before: orNull(text(80)), after: orNull(text(80)) }), 5_000),
   }),
   writes: [writes(pushAttestations, { create: true, fields: ["base", "files"] })],
+  says: ({ files }, language) =>
+    language === "zh" ? `记录 ${files.length} 个文件的推送作者证明` : `Record push author attestation for ${files.length} files`,
 });
 export const incomingApprovals = collection({
   id: "access.incoming-approvals",
+  teamRight: "member",
   feature: "access.enforce",
   name: { zh: "已核准的到达修改", en: "Approved incoming changes" },
   key: { approval: key("approve") },
   fields: {
     commit: text(80),
     path: text(1_000),
-    after: orNull(text(80)),
+    after: maybe(text(80)),
     target: text(1_000),
   },
 });
@@ -362,7 +364,6 @@ export const approveIncoming = operation({
   id: "access.approve-incoming",
   feature: "access.enforce",
   does: "write",
-  silent: true,
   agent: "asks",
   when: { workspace: "team" },
   name: { zh: "采用到达的修改", en: "Keep an arriving change" },
@@ -424,7 +425,7 @@ export const accessModule = contract({
   name: { zh: "权限", en: "Permissions" },
   what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
   events: [ruleChanged, ruleCreated],
-  collections: [crossings, places, editRequests, pushAttestations, incomingApprovals], reads: [known, settings], writeReads: [tasks, decisions], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
+  collections: [crossings, incomingApprovals, places, pushAttestations, editRequests], reads: [known, settings], writeReads: [tasks, decisions], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
   operations: { approveIncoming, askToEdit, attestPush, carryRules, checkAccess, clearCrossings, confirmPeople, deleteRule, importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, listCrossings, listPlaces, noteCrossings, openAccess, protectPlace, setPriority, updateRule },
   gives: [
     give(kinds, { id: "access.block", feature: "access.rules-block", order: 68, data: {
@@ -434,6 +435,7 @@ export const accessModule = contract({
     } }),
     foldersPart,
     give(goingRule, { id: "access.going", feature: "access.commit-hold", data: {} }),
+    { ...recordRule(incomingApprovals, "owner"), id: "access.incoming-approvals" as const },
     protectWay("keep-agents-out", { agents: "never" }, { zh: "不让 Agent 修改", en: "Keep agents out" }, "bot-off", -1),
     protectWay("let-agents-in", { agents: "may" }, { zh: "允许 Agent 修改", en: "Let agents change it" }, "bot", -1),
     command(protectPlace, { id: "access.lock", needs: "note", input: { locked: true }, icon: "lock", name: { zh: "锁定这篇笔记", en: "Lock this note" } }),
@@ -443,9 +445,8 @@ export const accessModule = contract({
     way("menu", openAccess, { id: "access.open-file", at: "file", group: "open", when: { workspace: "team" }, icon: "lock-keyhole", name: { zh: "谁能修改…", en: "Who can edit…" } }),
     give(pathRules, { id: "access.path-rule", feature: "access.lifecycle-right", data: {} }),
     { ...recordRule(places, "owner"), id: "access.places" as const },
-    { ...recordRule(incomingApprovals, "owner"), id: "access.incoming-approvals" as const },
-    recordRule(pushAttestations, (change, by) => recordAccess(!by.agent && change.is === "create")),
     way("menu", openAccess, { id: "access.protection", at: "file", when: { workspace: "solo" }, group: "open", icon: "lock-keyhole", name: { zh: "编辑权限…", en: "Editing permissions…" } }),
+    recordRule(pushAttestations, (change, by) => recordAccess(!by.agent && change.is === "create")),
     give(accessReads, { id: "access.reads", feature: "access.check", data: {} }),
     recordRule(editRequests, (change, by) => change.is === "create" || change.before.$.made.by?.person === by.person
       ? { yes: true }

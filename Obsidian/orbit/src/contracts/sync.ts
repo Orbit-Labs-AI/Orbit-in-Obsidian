@@ -405,7 +405,7 @@ export const syncModule = contract({
   signals: [syncChanged],
   needs: [docmodelModule], reads: [registeredFiles], events: conflictEvents,
   operations: {
-    syncChoose, syncCompareHeld, chooseDevice, endHold, followAgain, syncHeld, syncHold, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
+    syncChoose, chooseDevice, syncCompareHeld, endHold, followAgain, syncHeld, syncHold, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
     keepBranch, keepConflictReceipt, listConflicts, markEditing, syncNow, openSync, syncPause, syncPresence, readConflict,
     recordChoice, recordConflict, recordHold, syncRelease, resolveFileConflict, syncResume, syncSettle, showConflicts, syncStatus, takeHeld,
   },

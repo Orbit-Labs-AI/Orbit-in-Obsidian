@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from "
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import {
-  enforceRules, listCrossings, protectPlace, updateRule,
+  approveIncoming, enforceRules, listCrossings, protectPlace, updateRule,
 } from "../../../src/contracts/access.ts";
 import {
   keptVersions, listKept, privateFolder, type KeptVersions, type Version,
@@ -11,7 +11,7 @@ import {
 import { guardGit } from "../../../src/contracts/guard-team.ts";
 import { trustDevice } from "../../../src/contracts/identity.ts";
 import {
-  gitCarries, syncChoose, syncHeld, transport,
+  gitCarries, syncChoose, syncCompareHeld, syncHeld, transport,
 } from "../../../src/contracts/sync.ts";
 import {
   files, offer, Orbit, Refusal, updateSettings,
@@ -62,7 +62,7 @@ function createDiskFiles(root: string): DiskFiles {
   const service: Files = {
     get: path => index.get(path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "")),
     all: () => index.values(),
-    notes: () => [...index.values()].filter(one => !one.folder && /\.md$/i.test(one.path)),
+    get notes() { return [...index.values()].filter(one => !one.folder && /\.md$/i.test(one.path)).length; },
     read: path => readFile(join(root, path), "utf8"),
     bytes: async path => new Uint8Array(await readFile(join(root, path))),
     async write(path, seen, text) {
@@ -79,6 +79,7 @@ function createDiskFiles(root: string): DiskFiles {
       await mkdir(dirname(fullTo), { recursive: true });
       await rename(join(root, from), fullTo);
       await refresh();
+      return true;
     },
     async trash(path) {
       await rm(join(root, path), { force: true });
@@ -462,6 +463,28 @@ test("an arriving forbidden edit is held without replacing local text, and the o
   assert.ok(heldRow, "maintainer must see the held incoming change");
   assert.ok(heldRow.actions.includes("send") && heldRow.actions.includes("take"), "owner must be able to take back or keep");
 
+  const aliceCompared = await alice.press(syncCompareHeld, { path: "Finance/Budget.md" });
+  assert.equal(aliceCompared.local, "Original budget\n");
+  assert.equal(aliceCompared.incoming, "Tampered budget\n");
+  assert.equal(aliceCompared.base, "Original budget\n");
+  assert.equal(aliceCompared.detail.author, null);
+  assert.equal(aliceCompared.detail.canDecide, true);
+
+  const carolCompared = await carol.press(syncCompareHeld, { path: "Finance/Budget.md" });
+  assert.equal(carolCompared.detail.canDecide, false);
+
+  const aliceAgent = alice.orbit.as({ person: "alice", agent: { id: "alphaino" } }, "agent");
+  await assert.rejects(
+    async () => aliceAgent.call(syncChoose, { path: "Finance/Budget.md", version: heldRow.version, action: "take" }),
+    error => error instanceof Refusal,
+  );
+  await assert.rejects(
+    async () => aliceAgent.call(approveIncoming, {
+      entries: [{ commit: aliceCompared.detail.commit, path: "Finance/Budget.md", after: null, target: "Finance/Budget.md" }],
+    }),
+    error => error instanceof Refusal,
+  );
+
   const carolHeld = await carol.press(syncHeld, {});
   const carolRow = carolHeld.files.find(row => row.path === "Finance/Budget.md");
   assert.ok(carolRow, "member must also hold the unauthorized incoming change");
@@ -659,12 +682,37 @@ test("a spoofed Git email is treated as an unknown author: blocked only where a 
   assert.equal(await alice.read("Open/Public.md"), "External update\n");
   assert.equal(alice.carrier.place("Open/Public.md")?.at, "elsewhere");
 
+  const spoofCompared = await alice.press(syncCompareHeld, { path: "Finance/Budget.md" });
+  assert.equal(spoofCompared.detail.author, null);
+  assert.equal(spoofCompared.detail.authorName.en, "Unknown author");
+  assert.equal(spoofCompared.detail.authorName.zh, "未知作者");
+
   const crossings = (await alice.press(listCrossings, {})).rows;
   for (const row of crossings) {
     if (row.path === "Finance/Budget.md") {
       assert.equal(row.person, null, "spoofed Git email must never be attributed to alice");
     }
   }
+});
+
+test("an arriving commit that deletes Orbit-Ob/log files cannot disarm commit-time incoming rules", {
+  tags: ["access.enforce"],
+}, async t => {
+  const { world, alice } = await setupTeam(t, {
+    "Finance/Budget.md": "Protected budget\n",
+  });
+  await world.warmFolders(alice, "Finance");
+  await alice.press(updateRule, { path: "Finance", owners: { add: ["alice"] }, edits: "owners" });
+  await alice.sync();
+
+  await world.rawPush("Bob", "2+bob@users.noreply.github.com", async (dir, runGit) => {
+    await runGit("rm", "-rf", "Orbit-Ob/log");
+    await writeFile(join(dir, "Finance/Budget.md"), "Tampered while deleting logs\n", "utf8");
+  });
+
+  await alice.sync();
+  assert.equal(await alice.read("Finance/Budget.md"), "Protected budget\n");
+  assert.equal(alice.carrier.place("Finance/Budget.md")?.at, "held-back");
 });
 
 test("with rules switched off or in a solo workspace, arriving edits are never held for incoming rights", {

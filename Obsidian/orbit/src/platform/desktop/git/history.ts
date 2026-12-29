@@ -188,7 +188,8 @@ export async function* history(git: GitProcess, head: string, options: HistoryOp
   if (options.firstParent) {
     const targets = new Set(options.paths.map(path => pathOf(path)));
     let yielded = 0;
-    for await (const commit of commits(git, head, { ...options, limit: undefined })) {
+    const { limit: _limit, ...rest } = options;
+    for await (const commit of commits(git, head, rest)) {
       const diff = commit.diffs[0];
       if (!diff) continue;
       const matched = diff.changes.filter(change => targets.has(change.path) || (change.status === "R" && targets.has(change.oldPath)));

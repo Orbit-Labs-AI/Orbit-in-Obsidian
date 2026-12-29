@@ -1,5 +1,6 @@
 import { logFolder, orbitFolder } from "../../../shared/orbit-root.ts";
 import { isUtf8 } from "node:buffer";
+import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
@@ -123,7 +124,7 @@ export class Exchange {
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
   readonly #picks = new Map<string, { version: string; action: HeldAction; why?: HeldWhy; applied: boolean }>();
-  readonly #origins = new Map<string, { readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string }>();
+  readonly #origins = new Map<string, { readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] }>();
   readonly #logTrees = new Map<string, string | null>();
   readonly #sshAuthors = new Map<string, string | null>();
   readonly #sending = new Set<string>();
@@ -382,27 +383,85 @@ export class Exchange {
     return oid;
   }
 
-  async #readLogsAt(commitId: string, signal: AbortSignal): Promise<ReadonlyMap<string, string>> {
+  async #priorLogsFor(
+    origin: { readonly commit: string; readonly parent: string | null; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] },
+    signal: AbortSignal,
+  ): Promise<readonly { readonly path: string; readonly oid: string }[]> {
+    const seen = new Set<string>();
+    const out: { readonly path: string; readonly oid: string }[] = [];
+    const add = (path: string, oid: string) => {
+      const key = path + "\0" + oid;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ path, oid });
+    };
+    for (const item of origin.priorLogs ?? []) add(item.path, item.oid);
+    for (const [path, before] of this.#apart) {
+      if (before && path.startsWith(logFolder) && path.endsWith(".jsonl")) add(path, before);
+    }
+    if (!origin.priorLogs && origin.parent) {
+      const parentTree = await this.#logTreeOf(origin.parent, signal);
+      const commitTree = await this.#logTreeOf(origin.commit, signal);
+      if (parentTree && parentTree !== commitTree) {
+        for await (const entry of this.#is.repo.tree(origin.parent, signal, [logFolder.slice(0, -1)])) {
+          if (entry.type === "blob" && entry.path.startsWith(logFolder) && entry.path.endsWith(".jsonl")) {
+            add(entry.path, entry.oid);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  async #readLogsAt(
+    commitId: string,
+    priorLogs: readonly { readonly path: string; readonly oid: string }[],
+    signal: AbortSignal,
+  ): Promise<ReadonlyMap<string, string>> {
     const { repo } = this.#is;
     const entries: { path: string; oid: string }[] = [];
+    const currentOids = new Map<string, string>();
     for await (const entry of repo.tree(commitId, signal, [logFolder.slice(0, -1)])) {
       if (entry.type === "blob" && entry.path.startsWith(logFolder) && entry.path.endsWith(".jsonl")) {
         entries.push({ path: entry.path, oid: entry.oid });
+        currentOids.set(entry.path, entry.oid);
       }
     }
     const files = new Map<string, string>();
-    if (!entries.length) return files;
-    let index = 0;
-    for await (const object of repo.objects(entries.map(entry => ({ oid: entry.oid })), { signal, maxBytes: 5_000_000 })) {
-      const entry = entries[index++]!;
-      if (object && !object.truncated && isUtf8(object.bytes)) {
-        files.set(entry.path.slice(orbitFolder.length), object.bytes.toString());
+    if (entries.length) {
+      let index = 0;
+      for await (const object of repo.objects(entries.map(entry => ({ oid: entry.oid })), { signal, maxBytes: 5_000_000 })) {
+        const entry = entries[index++]!;
+        if (object && !object.truncated && isUtf8(object.bytes)) {
+          files.set(entry.path.slice(orbitFolder.length), object.bytes.toString());
+        }
+      }
+    }
+    const extras = priorLogs.filter(item => currentOids.get(item.path) !== item.oid);
+    if (extras.length) {
+      let index = 0;
+      let extraIndex = 0;
+      for await (const object of repo.objects(extras.map(item => ({ oid: item.oid })), { signal, maxBytes: 5_000_000 })) {
+        const item = extras[index++]!;
+        if (!object || object.truncated || !isUtf8(object.bytes)) continue;
+        const priorText = object.bytes.toString();
+        const rel = item.path.slice(orbitFolder.length);
+        const existing = files.get(rel);
+        if (existing === undefined) {
+          files.set(rel, priorText);
+        } else if (!existing.startsWith(priorText)) {
+          const slash = rel.lastIndexOf("/");
+          const dir = slash >= 0 ? rel.slice(0, slash + 1) : "";
+          const sum = createHash("sha256").update(priorText.replaceAll("\r\n", "\n")).digest("hex").slice(0, 20);
+          const tag = "prior" + String(++extraIndex).padStart(10, "0");
+          files.set(dir + tag + "-1-1." + sum + ".jsonl", priorText);
+        }
       }
     }
     return files;
   }
 
-  async #originOf(path: string, signal: AbortSignal) {
+  async #originOf(path: string, signal: AbortSignal): Promise<{ readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string; readonly priorLogs?: readonly { readonly path: string; readonly oid: string }[] } | null> {
     const cached = this.#origins.get(path);
     if (cached) return cached;
     if (!this.#tip) return null;
@@ -439,6 +498,7 @@ export class Exchange {
     const changes = await differences(repo, this.#tip, tip, sent ? undefined : this.#renames, signal);
     if (!sent && changes.size) {
       const seen = new Map<string, { readonly commit: string; readonly parent: string | null; readonly at: number; readonly before: string | null; readonly after: string | null; readonly from?: string }>();
+      const commitLogPriors: { readonly commit: string; readonly items: { readonly path: string; readonly oid: string }[] }[] = [];
       const legacyAudit = !guard.incomingInfo ? guard.audit : undefined;
       for await (const commit of repo.history(tip, { after: this.#tip, firstParent: true, signal })) {
         const diff = commit.diffs[0];
@@ -446,7 +506,14 @@ export class Exchange {
         const parent = commit.parents[0] ?? null;
         const at = Number.isFinite(commit.author.at) ? commit.author.at : this.#is.now();
         const auditFiles: Moving[] = [];
+        const logPriors: { readonly path: string; readonly oid: string }[] = [];
         for (const { path, oldPath, status, before, after } of diff.changes) {
+          if (before && path.startsWith(logFolder) && path.endsWith(".jsonl") && before !== after) {
+            logPriors.push({ path, oid: before });
+          }
+          if (status === "R" && before && oldPath.startsWith(logFolder) && oldPath.endsWith(".jsonl")) {
+            logPriors.push({ path: oldPath, oid: before });
+          }
           if (status === "R") {
             if (!seen.has(path)) seen.set(path, { commit: commit.oid, parent, at, before: null, after, from: oldPath });
             if (!seen.has(oldPath)) seen.set(oldPath, { commit: commit.oid, parent, at, before, after: null });
@@ -459,12 +526,22 @@ export class Exchange {
               ...revisions(repo, signal, path, before, after) });
           }
         }
+        commitLogPriors.push({ commit: commit.oid, items: logPriors });
         if (legacyAudit && auditFiles.length) {
           const person = await this.#verifySshAuthor(commit.oid, signal, tip);
           await legacyAudit({ commit: commit.oid, at: commit.author.at, person, files: auditFiles });
         }
       }
-      for (const [path, origin] of seen) this.#origins.set(path, origin);
+      const priorAt = new Map<string, readonly { readonly path: string; readonly oid: string }[]>();
+      const accumulated: { readonly path: string; readonly oid: string }[] = [];
+      for (const entry of commitLogPriors.toReversed()) {
+        for (const item of entry.items) accumulated.push(item);
+        if (accumulated.length) priorAt.set(entry.commit, [...accumulated]);
+      }
+      for (const [path, origin] of seen) {
+        const priorLogs = priorAt.get(origin.commit);
+        this.#origins.set(path, priorLogs ? { ...origin, priorLogs } : { ...origin, priorLogs: [] });
+      }
     }
     for (const [path, { mode, before, after }] of changes) {
       if (!this.#set(path, mode, after)) continue;
@@ -792,10 +869,14 @@ export class Exchange {
         if (path.startsWith(logFolder) || neverMoves(path)) continue;
         const origin = await this.#originOf(path, signal);
         if (!origin) continue;
-        const [logTree, sshAuthor] = await Promise.all([
+        const [rawLogTree, sshAuthor, priorLogs] = await Promise.all([
           this.#logTreeOf(origin.commit, signal),
           this.#verifySshAuthor(origin.commit, signal, this.#tip || undefined),
+          this.#priorLogsFor(origin, signal),
         ]);
+        const logTree = priorLogs.length
+          ? (rawLogTree ?? "none") + "+" + priorLogs.map(item => item.path + ":" + item.oid).sort().join(",")
+          : rawLogTree;
         const from = origin.from ?? renameFrom.get(path);
         proofs.set(path, {
           proof: {
@@ -806,7 +887,7 @@ export class Exchange {
             commitBefore: origin.before,
             commitAfter: origin.after,
             sshAuthor,
-            readLogs: () => this.#readLogsAt(origin.commit, signal),
+            readLogs: () => this.#readLogsAt(origin.commit, priorLogs, signal),
           },
           ...(from && { from }),
         });

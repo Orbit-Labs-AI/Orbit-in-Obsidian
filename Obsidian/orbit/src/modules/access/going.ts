@@ -6,42 +6,14 @@ import { folderKey } from "../../shared/home.ts";
 import { policyFile } from "../../shared/old-documents.ts";
 import { excepted, ownsVote, peopleBefore, uncertain } from "./exceptions.ts";
 import { createIncomingInspector } from "./incoming.ts";
+import { paired, together } from "./moves.ts";
 import type { Places } from "./places.ts";
+
+export { paired, together };
 
 const waiting: Why = { code: "not-ready", says: refusals["not-ready"], ask: [], from: null };
 const denied = (answer: PlaceMay) => answer.yes ? undefined : answer;
 const reserved = /^(?:Orbit-Ob\/(?:log|state|data|migration)\/|\.obsidian\/)/i;
-
-export function paired(files: readonly Moving[], moved: ReadonlyMap<string, string>) {
-  const older = new Map<string, string[]>(), pairs = new Map<string, string>();
-  for (const file of files) {
-    const version = file.previous ?? (file.gone ? file.version : undefined);
-    if (!version) continue;
-    const found = older.get(version);
-    if (found) found.push(file.path);
-    else older.set(version, [file.path]);
-  }
-  for (const file of files) if (!file.gone) {
-    const from = file.from ?? moved.get(file.path), prior = file.version && older.get(file.version);
-    const source = from ?? (prior && prior.length === 1 ? prior[0] : undefined);
-    if (source && source !== file.path) pairs.set(file.path, source);
-  }
-  return pairs;
-}
-
-export function together(pairs: ReadonlyMap<string, string>, refused: ReadonlyMap<string, Why>) {
-  const edges = new Map<string, Set<string>>(), result = new Map<string, HeldBack>();
-  const tie = (a: string, b: string) => {
-    const next = edges.get(a);
-    if (next) next.add(b);
-    else edges.set(a, new Set([b]));
-  };
-  for (const [to, from] of pairs) { tie(to, from); tie(from, to); }
-  for (const [path, why] of refused) result.set(path, { ...why, path, because: null });
-  for (const row of result.values()) for (const path of edges.get(row.path) ?? []) if (!result.has(path))
-    result.set(path, { ...row, path, because: row.because ?? row.path });
-  return result;
-}
 
 const action = (file: Moving): Touch => ({ path: file.path, does: file.gone ? "delete" : file.created ? "create" : "edit" });
 type Judgment = Pick<Places, "before"> & Partial<Pick<Places, "sets">>;

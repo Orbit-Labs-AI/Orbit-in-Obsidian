@@ -13,7 +13,7 @@ import { identities } from "../../shared/held.ts";
 import { folderKey } from "../../shared/home.ts";
 import { policyFile } from "../../shared/old-documents.ts";
 import { excepted, ownsVote, peopleBefore, uncertain } from "./exceptions.ts";
-import { paired, together } from "./going.ts";
+import { paired, together } from "./moves.ts";
 import { Judge, type Asker, type Facts, type Word, type Writer } from "./judge.ts";
 import { isSet, type Places } from "./places.ts";
 
@@ -25,8 +25,6 @@ const LOG_DEVICE_RE = /^log\/([a-z0-9-]{1,40})\//;
 const RESERVED = /^(?:Orbit-Ob\/(?:log|state|data|migration)\/|\.obsidian\/)/i;
 const RELEVANT = new Set<string>([settings.id, places.id, registeredFiles.id, pushAttestations.id]);
 
-const keyCache = new Map<string, Promise<CryptoKey>>();
-
 function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> {
   const padded = value.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - value.length % 4) % 4);
   const raw = atob(padded);
@@ -35,7 +33,8 @@ function decodeBase64Url(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-function importEd25519Key(encoded: string): Promise<CryptoKey> {
+function importEd25519Key(encoded: string, keyCache?: Map<string, Promise<CryptoKey>>): Promise<CryptoKey> {
+  if (!keyCache) return crypto.subtle.importKey("raw", decodeBase64Url(encoded), "Ed25519", false, ["verify"]);
   let cached = keyCache.get(encoded);
   if (!cached) {
     if (keyCache.size >= 256) keyCache.clear();
@@ -45,10 +44,14 @@ function importEd25519Key(encoded: string): Promise<CryptoKey> {
   return cached;
 }
 
-export async function verifyEd25519Seal(group: string, seal: Seal): Promise<boolean> {
+export async function verifyEd25519Seal(
+  group: string,
+  seal: Seal,
+  keyCache?: Map<string, Promise<CryptoKey>>,
+): Promise<boolean> {
   if (!seal.seal || !seal.sig || !KEY_RE.test(seal.seal) || !SIG_RE.test(seal.sig)) return false;
   try {
-    const key = await importEd25519Key(seal.seal);
+    const key = await importEd25519Key(seal.seal, keyCache);
     return await crypto.subtle.verify("Ed25519", key, decodeBase64Url(seal.sig), utf8.encode(LOG_PREFIX + group));
   } catch {
     return false;
@@ -92,7 +95,6 @@ function resolveNotePath(filesTable: Table, noteKey: FileKey, fallback: string):
       current = row.sameAs;
       continue;
     }
-    if (row.gone) return null;
     return typeof row.path === "string" && row.path ? row.path : fallback;
   }
   return fallback;
@@ -102,6 +104,7 @@ export async function replayCommitLogs(
   logFiles: ReadonlyMap<string, string>,
   env: ReplayEnv,
   signal?: AbortSignal,
+  keyCache: Map<string, Promise<CryptoKey>> = new Map(),
 ): Promise<ReplayedCommit> {
   const verifiedActs: Act[] = [];
   const names = [...logFiles.keys()].sort();
@@ -119,10 +122,10 @@ export async function replayCommitLogs(
       if (!entry.do.some(change => RELEVANT.has(change.in))) return "skip";
       let check = sealChecks.get(seal);
       if (!check) {
-        check = verifyEd25519Seal(group, seal);
+        check = verifyEd25519Seal(group, seal, keyCache);
         sealChecks.set(seal, check);
       }
-      if (!await check) return "untrusted";
+      if (!seal.sum || !await check) return "untrusted";
       if (!env.vouches(seal.seal, entry.device, entry.by.person, entry, seal.sum)) return "untrusted";
       return undefined;
     });
@@ -139,11 +142,14 @@ export async function replayCommitLogs(
   });
   const placesTable = new Table(places, order, undefined, (act, change) => {
     const sets = change.set;
-    if (act.by.agent && ("locked" in sets || "agents" in sets || "$gone" in sets)) return false;
-    const weakens = sets.locked === false || sets.$gone === true || sets.agents === "may";
-    if (!weakens) return true;
+    if (act.by.agent && ("locked" in sets || "agents" in sets || "$gone" in sets || "path" in sets)) return false;
     const existing = placesTable.get(change.id) as Place | undefined;
     const isNote = !!(existing?.note || sets.note);
+    const weakens = sets.locked === false || sets.$gone === true || sets.agents === "may"
+      || ("edits" in sets && (sets.edits === null || sets.edits === "everyone"))
+      || (!isNote && (("path" in sets && !change.made) || ("note" in sets && sets.note !== null)));
+    if (!weakens) return true;
+    if (act.by.agent) return false;
     if (!isNote) return env.maintained(stampOf(act));
     if (env.maintained(stampOf(act))) return true;
     const row = placesTable.rows.get(change.id);
@@ -277,6 +283,7 @@ export interface IncomingInspector {
 export function createIncomingInspector(context: Context, here: Places): IncomingInspector {
   const who = identities(context.workspace.kind, context.me, context.device);
   const cache = new Map<string, Promise<ReplayedCommit>>();
+  const keyCache = new Map<string, Promise<CryptoKey>>();
   const active = new Map<string, IncomingHoldInfo>();
   const notedCrossings = new Set<string>();
 
@@ -310,7 +317,7 @@ export function createIncomingInspector(context: Context, here: Places): Incomin
     let pending = cache.get(incoming.logTree);
     if (!pending) {
       if (cache.size >= 32) cache.clear();
-      pending = incoming.readLogs().then(logs => replayCommitLogs(logs, env, signal));
+      pending = incoming.readLogs().then(logs => replayCommitLogs(logs, env, signal, keyCache));
       pending.catch(() => { cache.delete(incoming.logTree!); });
       cache.set(incoming.logTree, pending);
     }

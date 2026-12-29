@@ -1,5 +1,5 @@
 import { accessReads, approveIncoming, type AccessReads } from "../../contracts/access.ts";
-import { deletionDecided, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
+import { deletionDecided, policyChanged, transferGuard, type Guard, type IncomingHoldInfo } from "../../contracts/guard.ts";
 import { controls } from "./controls.ts";
 import {
   gitCarries, heldPage, heldReasons, openSync, syncChanged, syncCompareHeld, syncModule, syncNow, syncPage, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
@@ -40,6 +40,19 @@ export default implement(syncModule, async context => {
     return { phase, waiting, says, ...apart && { apart }, held: [...now.held()].filter(([, why]) => !meant(why)).length };
   };
   let rights: AccessReads | undefined;
+  const incomingTargets = (now: Transport, path: string, info: IncomingHoldInfo | null | undefined): readonly string[] => {
+    if (!info) return [path];
+    const group = info.group.length ? info.group : [path];
+    return [...new Set(group.map(member => now.incomingDetails?.(member)?.because ?? member))];
+  };
+  const mayDecideIncoming = (now: Transport, path: string, by: By, info = now.incomingDetails?.(path)) => {
+    if (by.agent || !rights) return { yes: false as const };
+    for (const target of incomingTargets(now, path, info)) {
+      const grant = rights.sets(target, false, by);
+      if (!grant.yes) return grant;
+    }
+    return { yes: true as const };
+  };
   const review = comparisons(context, tell, () => guard ?? undefined);
   context.items(transferGuard, items => {
     guard = items.find(({ module }) => module === "guard")?.code ?? null;
@@ -93,8 +106,7 @@ export default implement(syncModule, async context => {
         const compared = await now.compare?.(path, eye.signal);
         if (!compared) throw new Refusal("missing", syncCompareHeld.refuses!["missing"]!);
         const { info } = compared;
-        const target = info.because ?? info.path;
-        const canDecide = !eye.by.agent && rights?.sets(target, false, eye.by).yes === true;
+        const canDecide = mayDecideIncoming(now, path, eye.by, info).yes;
         const authorName = info.author ? rights?.nameOf(info.author) ?? { zh: info.author, en: info.author } : unknownAuthor;
         return {
           path: compared.path,
@@ -126,10 +138,10 @@ export default implement(syncModule, async context => {
             });
           }
           const info = now.incomingDetails?.(path);
-          const target = info?.because ?? path;
-          const grant = rights?.sets(target, false, turn.by);
-          if (!grant?.yes) {
-            throw new Refusal(grant?.code ?? "owner-only", grant?.says ?? {
+          const grant = mayDecideIncoming(now, path, turn.by, info);
+          if (!grant.yes) {
+            const refused = "code" in grant ? grant : null;
+            throw new Refusal(refused?.code ?? "owner-only", refused?.says ?? {
               zh: "只有负责人或维护者可以处理这项修改。",
               en: "Only whoever looks after this place or a maintainer can decide on this change.",
             });
@@ -144,7 +156,7 @@ export default implement(syncModule, async context => {
                 commit: memberInfo?.commit ?? info.commit,
                 path: memberPath,
                 after: memberInfo ? memberInfo.after : info.after,
-                target: memberInfo?.because ?? target,
+                target: memberInfo?.because ?? memberPath,
               };
             });
             await turn.call(approveIncoming, { entries });
@@ -174,8 +186,7 @@ export default implement(syncModule, async context => {
         const detailOf = (path: string, by: By) => {
           const info = now.incomingDetails?.(path);
           if (!info) return null;
-          const target = info.because ?? info.path;
-          const canDecide = !by.agent && rights?.sets(target, false, by).yes === true;
+          const canDecide = mayDecideIncoming(now, path, by, info).yes;
           const authorName = info.author ? rights?.nameOf(info.author) ?? { zh: info.author, en: info.author } : unknownAuthor;
           return {
             author: info.author,
@@ -223,9 +234,7 @@ export default implement(syncModule, async context => {
           if (turns[why] !== "you" || together(why)) return false;
           if (why === "clash" && offered.has(path)) return false;
           if (why === "incoming-rights") {
-            const info = now?.incomingDetails?.(path);
-            const target = info?.because ?? path;
-            return !eye.by.agent && rights?.sets(target, false, eye.by).yes === true;
+            return !!now && mayDecideIncoming(now, path, eye.by).yes;
           }
           return true;
         }).length;

@@ -75,7 +75,10 @@ export const page: Draw = (screen, stay) => {
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
       if (!accepted) told.value = ["文件刚刚有变化，请重新查看后再选择。", "The file has just changed. Look at it again, then choose."];
-      else if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在这台设备上保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
+      else {
+        if (compared.peek()?.path === path) compared.value = null;
+        if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在这台设备上保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
+      }
       again();
     });
     const decide = ({ batch }: Waiting, action: "confirm" | "restore") => attempt(({ event }) => {
