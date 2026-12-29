@@ -31,6 +31,7 @@ export class Walk implements Stage {
   #card: ReturnType<ReturnType<typeof popover>> = null;
   /** Which opening of a card counts: the last one. */
   #turn = 0;
+  #pointed: Element | null = null;
 
   constructor({ ui, host, stay, seen, note, over }: {
     readonly ui: Doing["ui"]; readonly host: GuideHost; readonly stay: Stay;
@@ -70,6 +71,7 @@ export class Walk implements Stage {
     const { home } = this.#ui.host, guide = () => this.#stay.call(openGuide, {});
     this.#shown.value = null;
     this.#card?.close();
+    this.#point(null);
     this.#life.end();
     this.#over();
     if (how === "finished") guide().then(undefined, (error: unknown) => { this.#ui.host.report(error); });
@@ -79,11 +81,12 @@ export class Walk implements Stage {
   }
 
   #open(stop: Stop, lost?: Element) {
-    const at = [this.#host.sign(this.#stay.say(stop.by.name)), this.#host.front()].find(place => place && place !== lost);
-    if (!at) { this.#tour.leave(); return; }
+    const place = this.#host.places(this.#stay.say(stop.by.name)).find(({ at }) => at !== lost);
+    if (!place) { this.#tour.leave(); return; }
+    const { at, side, sign } = place;
     const turn = ++this.#turn, stands = () => this.#turn === turn && this.#shown.peek()?.stop === stop, before = this.#card;
     this.#card = popover({
-      title: pair(stop.name), stays: true, draw: () => this.#draw(stop),
+      title: pair(stop.name), stays: true, side, align: sign ? "start" : "end", draw: () => this.#draw(stop),
       onClose: reason => {
         if (!stands()) return;
         if (reason === "anchor") this.#life.frame(() => { if (stands()) this.#open(stop, at); });
@@ -91,6 +94,13 @@ export class Walk implements Stage {
       },
     })({ at, ground: this.#ui.host.home, life: this.#life });
     before?.close();
+    if (stands()) this.#point(sign ? at : null);
+  }
+
+  #point(at: Element | null) {
+    this.#pointed?.classList.remove("orbit-guide-pointed");
+    at?.classList.add("orbit-guide-pointed");
+    this.#pointed = at;
   }
 
   #try({ by, tries }: Stop) { return tries ? tries.act({ stay: this.#stay, ui: this.#ui, host: this.#host }) : this.#stay.call(by, {}); }

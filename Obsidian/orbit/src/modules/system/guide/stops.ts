@@ -20,11 +20,11 @@ export interface Stop {
 export const stops: readonly Stop[] = [
   {
     id: "board", by: openBoard, name: { zh: "看板", en: "The board" },
-    says: { zh: "任务都在这里。把任务拖到另一列，就改变了它的状态。", en: "All your tasks are here. Drag one into another column to change its status." },
+    says: { zh: "打开后先看到现在可以开始的任务。上方的标签可以换成列表、表格等布局，查看全部任务。", en: "It opens on what you can begin now. The tabs above it show every task as a list, a table and more." },
   },
   {
     id: "inbox", by: openInbox, name: { zh: "收件箱", en: "The inbox" },
-    says: { zh: "需要你处理的事排在最前面，后面是最近的变化。", en: "What needs you comes first, then what has changed." },
+    says: { zh: "等你处理的事都会出现在这里，例如快到期的任务和要回复的评论。", en: "Whatever waits for you appears here, such as tasks that are due and comments to answer." },
   },
   {
     id: "comments", by: openNew, tries: { name: { zh: "写一条评论", en: "Write a comment" }, act: commentOnNote }, name: { zh: "评论", en: "Comments" },

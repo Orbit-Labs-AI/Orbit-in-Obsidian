@@ -30,7 +30,7 @@ export type LayerOptions = {
   readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
   readonly beside?: true;
-  /** It speaks of its anchor and marks it. What opens elsewhere leaves it open, and Escape belongs to the place in which the focus is. */
+  /** It speaks of the place beside it. What opens elsewhere leaves it open, and Escape belongs to the place in which the focus is. */
   readonly stays?: true;
 };
 
@@ -650,11 +650,6 @@ export class Layer implements Steps {
       view.body.append(this.element);
       if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
       this.#release = owner.own(() => this.#endOwner());
-      const place = options.stays && options.anchor;
-      if (place) {
-        place.classList.add("orbit-pointed");
-        this.life.own(() => { place.classList.remove("orbit-pointed"); });
-      }
       this.life.effect(() => {
         const next = ground.win.value;
         if (next === this.#stack.win || !this.open) return;

@@ -3,11 +3,16 @@ import { guideTop, openGuide } from "./system-reader.ts";
 
 const steps = "system.getting-started-guide", tour = "system.interface-tour";
 
+export interface GuidePlace {
+  readonly at: HTMLElement;
+  /** On which side of it the card stands, as long as there is room. */
+  readonly side: "after" | "above" | "below";
+  /** It is what the stop speaks of, or the way to it; else only a place where the card covers little. */
+  readonly sign: boolean;
+}
 export interface GuideHost {
-  /** Where the sign with this name stands in the first window, or what opens the menu in which a phone keeps it; null where nothing of it can be seen. */
-  sign(name: string): HTMLElement | null;
-  /** The head of the tab in front in the first window. */
-  front(): HTMLElement | null;
+  /** Where a card about the sign with this name can stand in the first window: what can be seen now, the best place first. */
+  places(name: string): readonly GuidePlace[];
   /** The note that was open last and is still there, else the first one at the top of the vault. */
   lastNote(): string | null;
 }

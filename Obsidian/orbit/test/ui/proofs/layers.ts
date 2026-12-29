@@ -205,7 +205,7 @@ export const layers: readonly Proof[] = [
     await screen.click(await screen.at("#aside-button"));
     assert.deepEqual([await screen.run(open, ".outer"), await screen.run(() => document.title)], [false, "aside pressed"]);
   } },
-  { name: "a card that stays is still there after a press, a menu and Tab elsewhere, marks its place, and goes with Escape from inside", async run({ screen }) {
+  { name: "a card that stays is still there after a press, a menu and Tab elsewhere, and goes with Escape from inside", async run({ screen }) {
     await screen.run(() => {
       orbit.stand("tour", (ground, life) => orbit.createElement("button", { id: "place", onClick: (event: Event) => {
         orbit.popover({ title: ["看板", "The board"], stays: true, onClose: reason => { document.title = reason; }, draw: close => orbit.createElement("button", { id: "next", onClick: close }, "next") })({ at: event.currentTarget as Element, ground, life });
@@ -215,9 +215,8 @@ export const layers: readonly Proof[] = [
         orbit.createElement("button", { id: "tried-menu", onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "popover", anchor: event.currentTarget as Element, draw: () => orbit.createElement("div", { class: "tried" }, "tried") }); } }, "menu"),
       ], "position:absolute;left:500px;top:300px");
     });
-    const marked = () => document.querySelector("#place")!.classList.contains("orbit-pointed");
     await screen.click(await screen.at("#place"));
-    assert.deepEqual([await screen.run(open, "[role=dialog] #next"), await screen.run(active), await screen.run(marked)], [true, "next", true]);
+    assert.deepEqual([await screen.run(open, "[role=dialog] #next"), await screen.run(active)], [true, "next"]);
     await screen.click(await screen.at("#tried-field"));
     await screen.key("Escape");
     assert.deepEqual([await screen.run(open, "#next"), await screen.run(active)], [true, "tried-field"], "Escape belongs to the place that is tried");
@@ -231,7 +230,7 @@ export const layers: readonly Proof[] = [
     assert.equal(await screen.run(open, "#next"), true, "Tab goes on past the card");
     await screen.run(() => { document.querySelector<HTMLElement>("#next")!.focus(); });
     await screen.key("Escape");
-    assert.deepEqual([await screen.run(open, "#next"), await screen.run(() => document.title), await screen.run(marked)], [false, "escape", false]);
+    assert.deepEqual([await screen.run(open, "#next"), await screen.run(() => document.title)], [false, "escape"]);
   } },
   { name: "what the program puts above ours counts as inside", async run({ screen }) {
     await screen.run(nest);

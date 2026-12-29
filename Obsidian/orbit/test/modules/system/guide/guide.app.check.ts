@@ -10,7 +10,7 @@ import { openOrbitApp } from "../../../e2e/app.ts";
 import { shows, walk } from "../../../e2e/hand.ts";
 import { Touch } from "../../../e2e/touch.ts";
 
-const form = process.argv[2] === "phone" ? "phone" : "computer", language = process.argv[3] === "zh" ? "zh" : "en";
+const form = (["phone", "tablet"] as const).find(one => one === process.argv[2]) ?? "computer", touch = form !== "computer", language = process.argv[3] === "zh" ? "zh" : "en";
 const say = ({ zh, en }: Name) => language === "zh" ? zh : en, two = (zh: string, en: string) => say({ zh, en });
 const step = (id: string) => say(firstSteps.find(one => one.id === id)!.name), stop = (id: string) => stops.find(one => one.id === id)!;
 const OF_A_TEAM = /\b(?:colleague|teammate|team space|sign in|everybody vote)\b|同事|团队|登录|投票/i;
@@ -37,6 +37,11 @@ const row = (name: string) => [...document.querySelectorAll<HTMLElement>(".works
 const press = (label: string, name: string) => hand.reach(label, row, name);
 const button = (name: string, within: string) => [...document.querySelectorAll<HTMLElement>(within + " button, " + within + " [role=button]")].find(one => one.getClientRects().length && (one.innerText.trim() === name || one.getAttribute("aria-label") === name));
 const card = (title: string) => [...document.querySelectorAll<HTMLElement>("[role=dialog] .orbit-popover-title")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === title);
+const pointed = () => [...document.querySelectorAll(".orbit-guide-pointed")].map(one => one.getAttribute("aria-label"));
+const covered = () => {
+  const [card, title] = ["[role=dialog]:not([data-leaving])", ".workspace-leaf.mod-active .orbit-page-title"].map(one => document.querySelector(one)!.getBoundingClientRect());
+  return card!.left < title!.right && title!.left < card!.right && card!.top < title!.bottom && title!.top < card!.bottom;
+};
 const inGuide = async () => {
   await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("system.open-guide"), {}); });
   await hand.until("the first steps stand in the guide", words => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure")].some(one => one.innerText.includes(words)), two("上手步骤", "First steps"));
@@ -50,8 +55,9 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   await hand.until("Obsidian and Orbit run", running);
   await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   if (language === "zh") await hand.run(() => { localStorage.setItem("language", "zh"); });
-  if (form === "phone") await hand.emulate("phone");
+  if (form !== "computer") await hand.emulate(form);
   else if (language === "zh") await reloaded(() => hand.run(() => { setTimeout(() => location.reload(), 0); }));
+  await hand.run(theme => { (window as any).app.changeTheme(theme); }, form === "phone" ? "obsidian" : "moonstone");
   await hand.until("the first page offers the guide", words => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet")].some(one => one.innerText.includes(words)), say(startWay.data.name!));
   assert.doesNotMatch(await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText), OF_A_TEAM);
   await picture("1-first-page");
@@ -66,8 +72,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   ["a task that is written counts at once", async () => {
     await press("the step for a task", step("task"));
     await hand.until("an empty task", () => !!document.querySelector(".orbit-dialog"));
-    if (form === "phone") {
-      console.log("the bar of the phone: " + (await hand.run(() => [...document.querySelectorAll(".mobile-navbar-action, .mobile-navbar-actions-container > *")].map(one => one.className + " " + (one.getAttribute("aria-label") ?? "")))).join(" | "));
+    if (touch) {
       await hand.reach("the title", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog input, .orbit-dialog textarea, .orbit-dialog [contenteditable=true]")].find(one => one.getClientRects().length));
     }
     await hand.until("its title takes words", () => !!document.activeElement?.closest(".orbit-dialog") && document.activeElement.matches("input, textarea, [contenteditable]"));
@@ -103,9 +108,10 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   ["the tour points at the board, stays while one tries it, and goes on", async () => {
     await press("the tour", step("tour"));
     await hand.until("the card of the board", card, say(stop("board").name));
-    if (form === "computer") assert.deepEqual(await hand.run(() => [...document.querySelectorAll(".orbit-pointed")].map(one => one.getAttribute("aria-label"))), [say(stop("board").by.name)]);
+    if (form !== "phone") assert.deepEqual(await hand.run(pointed), [say(stop("board").by.name)]);
     assert.equal(await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("system.start-tour"), {})).out.active; }), true, "while the card stands the tour says that it is under way");
     await hand.until("still one card", () => document.querySelectorAll("[role=dialog]:not([data-leaving])").length === 1);
+    if (form !== "phone") assert.deepEqual(await hand.run(pointed), [say(stop("board").by.name)], "the mark survives a card that takes the place of another");
     await picture("7-tour-board");
     await hand.reach("try the board", button, say(stop("board").by.name), "[role=dialog]");
     await hand.until("the board opens beside the card", () => !!document.querySelector(".workspace-leaf.mod-active [data-type='orbit-board'], .workspace-leaf.mod-active .orbit-page"));
@@ -118,7 +124,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   }],
   ["a tour that was left waits in the guide, also after a restart, and is finished there", async () => {
     await hand.reach("leave", button, two("关闭", "Close"), "[role=dialog]");
-    await hand.until("the card is gone", () => !document.querySelector("[role=dialog]") && !document.querySelector(".orbit-pointed"));
+    await hand.until("the card is gone", () => !document.querySelector("[role=dialog]") && !document.querySelector(".orbit-guide-pointed"));
     await picture("10-tour-left");
     await reloaded(() => hand.run(() => { setTimeout(() => location.reload(), 0); }));
     assert.equal(await hand.run(async () => { await new Promise(done => setTimeout(done, 1500)); return !!document.querySelector(".orbit-setting-sheet, [role=dialog]"); }), false, "neither the first page nor the tour opens by itself");
@@ -134,6 +140,8 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
       await hand.reach("the next stop", button, two("下一处", "Next"), "[role=dialog]");
       await hand.until("the card of " + id, card, say(stop(id).name));
       assert.equal(await hand.run(() => document.querySelectorAll("[role=dialog]:not([data-leaving])").length), 1, "one card, also where two stops share a place");
+      assert.deepEqual(await hand.run(pointed), [], "no mark where the stop has no sign of its own");
+      assert.equal(await hand.run(covered), false, "the card leaves the title of the page free");
       await picture("12-tour-" + id);
     }
     await hand.reach("the end", button, two("完成", "Done"), "[role=dialog]");

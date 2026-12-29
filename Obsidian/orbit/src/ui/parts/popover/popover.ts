@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, type Child } from "../../component.ts";
-import { composing, openLayer, tabbable, type Layer, type LayerOptions, type Reason } from "../../layers.ts";
+import { composing, openLayer, tabbable, type Layer, type LayerOptions } from "../../layers.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import type { Words } from "../../words.ts";
@@ -60,17 +60,16 @@ export const Popover = component({
 
 type Hold = NonNullable<LayerOptions["holds"]>;
 export type CloseSlip = (() => void) & { readonly hold?: (check: Hold) => () => void };
-type Slip = {
+type Slip = Pick<LayerOptions, "side" | "align" | "onClose"> & {
   readonly title: Words; readonly head?: "shown" | "heard"; readonly draw: (close: CloseSlip) => Child;
   /** It speaks of the place beside it: a press elsewhere leaves it open, so that one can try that place. */
   readonly stays?: true;
-  readonly onClose?: (reason: Reason) => void;
 };
 /** Where it opens: at what was pressed, or at a place that the program chose. */
 type At = Omit<From, "event">;
 
 /** What an action does that opens a popover. `draw` follows what it reads while the popover is open. */
-export function popover({ title, head, draw, stays, onClose }: Slip) {
+export function popover({ title, head, draw, stays, ...where }: Slip) {
   const open = ({ at, ground, life, spot }: At) => {
     let holds: Hold | undefined;
     const hold = (check: Hold) => {
@@ -78,7 +77,7 @@ export function popover({ title, head, draw, stays, onClose }: Slip) {
       return () => { if (holds === check) holds = undefined; };
     };
     return openLayer(ground, life, {
-      kind: "popover", anchor: at, spot, ...(stays && { stays }), ...(onClose && { onClose }),
+      ...where, kind: "popover", anchor: at, spot, ...(stays && { stays }),
       holds: (go, reason, event) => holds?.(go, reason, event) ?? (stays === true && reason === "outside"),
       draw: layer => createElement(Popover, { title, head, layer, stays }, draw(Object.assign(() => layer.close(), { hold }))),
     });

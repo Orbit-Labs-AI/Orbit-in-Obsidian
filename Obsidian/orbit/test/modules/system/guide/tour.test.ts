@@ -111,7 +111,7 @@ test("whoever has to wait for the tour hears it begin and end, also when no plac
     modules: [{ of: ear, load: async () => ({ default: implement(ear, context => { context.hear(touring, ({ active }) => { heard.push(active); }); return {}; }) }) }],
     services: opened => [
       offer(screens, { host: { ...host, home: { host } }, stay: (signal: AbortSignal) => opened().stay(opened().me, signal), note: state(null) } as unknown as Screens),
-      offer(guideHost, { sign: name => { looked.push(name); return null; }, front: () => null, lastNote: () => null }),
+      offer(guideHost, { places: name => { looked.push(name); return []; }, lastNote: () => null }),
     ],
   });
   await world.finish(orbit.part("ear").start());
