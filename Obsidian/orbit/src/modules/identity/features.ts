@@ -19,6 +19,6 @@ export const features = [
   {"id":"identity.remove-device","zh":"移除一台设备","en":"Remove a device","what":"Take a lost device off with one press, for good, and see which of my other devices still let it in; what it wrote stays."},
   {"id":"identity.silent-devices","zh":"很久没有出现的设备","en":"Devices not seen for long","what":"Be offered devices that were silent for 180 days for removal.","solo":"changed: only my own devices","level":"advanced"},
   {"id":"identity.status","zh":"状态栏里的身份","en":"Identity in the status bar","what":"See that a device asks or that this one was stopped, and open the page."},
-  {"id":"identity.trust","zh":"信任一台设备","en":"Trust a device","what":"Say on the device that is to listen that another one is mine, after comparing its code, or start this device anew with a new code.","solo":"changed: only my own devices"},
+  {"id":"identity.trust","zh":"信任一台设备","en":"Trust a device","what":"Compare codes before trusting another device, or start this one anew with a new key and code, keeping drafts and choosing whether the author changes.","solo":"changed: only my own devices"},
   {"id":"identity.writer","zh":"是谁写的","en":"Who wrote it","what":"See on every record whether I, whose agent or which device wrote it, set by Orbit and not by the caller, and say which old records are mine.","solo":"changed: me or my agent"},
 ] as const satisfies readonly Feature<"identity">[];

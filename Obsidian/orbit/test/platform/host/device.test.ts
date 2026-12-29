@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { device, hash, random, person } from "../../../src/platform/host/device.ts";
+import { device, hash, random, person, logKeys } from "../../../src/platform/host/device.ts";
 import { register } from "../../../src/platform/host/location.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { type Local } from "../../../src/platform/host/local.ts";
@@ -112,6 +112,65 @@ test("the profile learns the new device before reopening after a copied writer",
   assert.deepEqual(reported, ["copied:" + first.id]);
 });
 
+for (const why of ["copied", "removed", "person"] as const) {
+  test(`no old signature escapes during or after renewal (${why}); the new key, device and author commit together`, { tags: ["identity.trust"] }, async () => {
+    const here = projection(), before = await person(here, "", "en");
+    await here.write(new Map([["draft/note", "unfinished"]]));
+    const writes: string[][] = [];
+    const host = await device({
+      ...here,
+      async write(put) { writes.push([...put.keys()].sort()); await here.write(put); },
+    });
+    const { id, key } = host;
+    const signer = logKeys(host, before.id)!;
+    const started = host.sign("identity", "before");
+    const renewing = host.renew(why);
+    await Promise.all([
+      assert.rejects(started),
+      assert.rejects(signer.sign("orbit/log/1\nline")),
+      assert.rejects(host.sign("delivery", "during")),
+      assert.rejects(host.renew("removed")),
+      renewing,
+    ]);
+    await assert.rejects(signer.sign("orbit/log/1\nline"));
+    const after = await device(here);
+    assert.notEqual(after.id, id);
+    assert.notEqual(after.key, key);
+    assert.equal((await after.sign("identity", "after")).key, after.key);
+    assert.equal((await person(here, "", "en")).id === before.id, why !== "person");
+    assert.deepEqual(writes, [["device"], why === "person" ? ["device", "person"] : ["device"]]);
+    assert.equal((await here.read(["draft/note"])).get("draft/note"), "unfinished");
+  });
+}
+
+test("only an explicit same-author renewal links to exactly one prior public key, including after a restart", { tags: ["identity.trust"] }, async () => {
+  const here = projection();
+  let current = await device(here);
+  assert.equal(current.previous, undefined);
+  for (const why of ["removed", "removed", "copied", "removed", "person", "removed", "team"] as const) {
+    const expected = why === "removed" ? current.key : undefined;
+    await current.renew(why);
+    assert.equal(current.previous, expected);
+    current = await device(here);
+    assert.equal(current.previous, expected);
+  }
+});
+
+test("a failed person renewal leaves the old device, key and person; losing the callback leaves all three new", { tags: ["identity.trust"] }, async () => {
+  const here = projection(), before = await person(here, "", "en");
+  const original = await device(here);
+  const failed = await device({ ...here, async write() { throw new Error("disk"); } });
+  await assert.rejects(failed.renew("person"), /disk/);
+  assert.equal((await device(here)).id, original.id);
+  assert.equal((await device(here)).key, original.key);
+  assert.equal((await person(here, "", "en")).id, before.id);
+  const closing = await device(here, async () => { throw new Error("exit"); });
+  await assert.rejects(closing.renew("person"), /exit/);
+  assert.notEqual((await device(here)).id, original.id);
+  assert.notEqual((await device(here)).key, original.key);
+  assert.notEqual((await person(here, "", "en")).id, before.id);
+});
+
 test("device keys survive structured clone, stay private and sign only the named purpose", async () => {
   const data = new Map<string, unknown>();
   const local: Local = {
@@ -120,6 +179,9 @@ test("device keys survive structured clone, stay private and sign only the named
     async write(values) { for (const [key, value] of values) data.set(key, structuredClone(value)); },
   };
   const first = await device(local), again = await device(local);
+  const privateKey = (data.get("device") as { privateKey: CryptoKey }).privateKey;
+  assert.equal(privateKey.extractable, false);
+  await assert.rejects(crypto.subtle.exportKey("pkcs8", privateKey), { name: "InvalidAccessError" });
   assert.equal(first.id, again.id);
   assert.equal(first.key, again.key);
   assert.match(first.id, /^[a-z0-9-]{1,40}$/);

@@ -68,12 +68,7 @@ export class Seat {
         },
       };
     }
-    return thisDeviceOf(this.secrets, async (_id, why) => {
-      this.renewCalls.push(why);
-      if (why === "person") {
-        await this.secrets.write(new Map([["person", hexRandom(32)]]));
-      }
-    });
+    return thisDeviceOf(this.secrets, async (_id, why) => { this.renewCalls.push(why); });
   }
 
   async open(options: { readonly settle?: boolean; readonly renewOnCopy?: boolean } = {}): Promise<void> {
