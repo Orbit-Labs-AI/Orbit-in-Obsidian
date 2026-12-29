@@ -41,7 +41,7 @@ interface Watcher {
   stop?: () => void;
 }
 
-class MarkWatchers {
+export class MarkWatchers {
   readonly #owners = new Map<string, Watcher>();
   readonly #calls: EditorCalls;
   readonly #remove: (owner: string) => void;
@@ -70,7 +70,11 @@ class MarkWatchers {
     for (const id of this.#owners.keys()) this.#drop(id);
   }
 
-  sync(items: readonly ContributedNoteMarks[], create: (owner: ContributedNoteMarks) => MarkSurface): void {
+  sync(
+    items: readonly ContributedNoteMarks[],
+    create: (owner: ContributedNoteMarks) => MarkSurface,
+    checkSource?: () => boolean,
+  ): void {
     for (const id of this.#owners.keys()) {
       if (!items.some(item => item.id === id)) this.#drop(id);
     }
@@ -88,7 +92,7 @@ class MarkWatchers {
         get version() { return version(); },
         set: (marks, source) => {
           if (!active()) return false;
-          if (source !== this.#version) {
+          if (checkSource?.() === false || source !== this.#version) {
             this.#calls.fault(id, "set", new Error("Note marks require the current source version"));
             return false;
           }
@@ -112,7 +116,7 @@ class MarkWatchers {
     }
   }
 
-  changed(spans: readonly NoteSpan[], step: NoteEditStep): void {
+  changed(spans: readonly NoteSpan[], step?: NoteEditStep): void {
     this.#version = Symbol();
     for (const [id, watcher] of this.#owners) {
       for (const notify of [...watcher.change]) this.#calls.run(id, "onChange", () => notify(spans, step));
@@ -143,7 +147,7 @@ const setMarksEffect = StateEffect.define<{ readonly ownerId: string; readonly m
 const clearMarksEffect = StateEffect.define<string>();
 
 const SAFE_ATTR = /^(?:data-[a-z0-9-]+|role|tabindex|title)$/i;
-const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
+export const SAFE_CLASS = /^[a-zA-Z0-9_-]+(?:\s+[a-zA-Z0-9_-]+)*$/;
 
 function sanitizeAttrs(attrs: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -158,7 +162,7 @@ function clamp(n: number, len: number): number {
   return Math.max(0, Math.min(n, len));
 }
 
-class MarkBadgeWidget extends WidgetType {
+export class MarkBadgeWidget extends WidgetType {
   readonly #ownerId: string;
   readonly #markId: string;
   readonly #badge: NoteMarkBadge;
@@ -183,7 +187,10 @@ class MarkBadgeWidget extends WidgetType {
   }
 
   override toDOM(view: EditorView): HTMLElement {
-    const doc = view.dom.ownerDocument;
+    return this.render(view.dom.ownerDocument);
+  }
+
+  render(doc: Document): HTMLElement {
     const button = doc.createElement("button");
     button.type = "button";
     button.className = "orbit-note-mark-badge";
@@ -214,7 +221,7 @@ class MarkBadgeWidget extends WidgetType {
   }
 }
 
-function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
+export function markAttrs(ownerId: string, mark: NoteMark): Record<string, string> {
   return {
     ...sanitizeAttrs(mark.attrs),
     "data-orbit-mark-owner": ownerId,
@@ -281,14 +288,14 @@ const noteMarksField = StateField.define<MarksState>({
 
 const markSelector = "[data-orbit-mark-owner][data-orbit-mark-id]";
 
-function findMarkElement(root: HTMLElement, ownerId: string, markId: string): HTMLElement | null {
+export function findMarkElement(root: HTMLElement, ownerId: string, markId: string): HTMLElement | null {
   for (const el of root.querySelectorAll<HTMLElement>(markSelector)) {
     if (el.getAttribute("data-orbit-mark-owner") === ownerId && el.getAttribute("data-orbit-mark-id") === markId) return el;
   }
   return null;
 }
 
-function textNodesOf(root: HTMLElement): Text[] {
+export function textNodesOf(root: HTMLElement): Text[] {
   const out: Text[] = [];
   const walk = (node: Node): void => {
     if (node.nodeType === 3) {
@@ -307,7 +314,7 @@ function textNodesOf(root: HTMLElement): Text[] {
   return out;
 }
 
-function overWords(el: HTMLElement, event: MouseEvent): boolean {
+export function overWords(el: HTMLElement, event: MouseEvent): boolean {
   const contains = (rects: DOMRectList) => {
     for (const r of rects) {
       if (event.clientX >= r.left && event.clientX < r.right && event.clientY >= r.top && event.clientY < r.bottom) return true;

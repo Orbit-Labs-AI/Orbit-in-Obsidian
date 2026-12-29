@@ -1,9 +1,11 @@
 import type { Extension } from "@codemirror/state";
 import type { ContributedNoteMarks, ContributedNotePanels } from "../../contracts/editor.ts";
 import { EditorCalls } from "./editor-calls.ts";
+import type { MarkdownPostProcessor } from "./internals.ts";
 import { createNoteMarksExtension, type NoteMarksPaneHandle } from "./note-marks.ts";
 import { createNotePanelsExtension, type NotePanelsPaneHandle } from "./note-panels.ts";
 import { createNotePicksExtension, type NotePicksPaneHandle } from "./note-picks.ts";
+import { createNoteReadingHost } from "./note-reading.ts";
 import type { Trigger } from "./types.ts";
 
 export type NoteExtension = Extension;
@@ -17,6 +19,7 @@ export interface NoteHostPorts {
 
 export interface NoteHostController {
   readonly extension: Extension;
+  readonly postProcessor: MarkdownPostProcessor;
   activate(ports: NoteHostPorts): void;
   handleModEnter(event: KeyboardEvent): boolean;
   syncTriggers(): void;
@@ -75,14 +78,18 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
   });
 
+  const readingHost = createNoteReadingHost(isActive, getNoteMarks, calls);
+
   return {
     extension: [picksHost.extension, marksExtension, panelsExtension],
+    postProcessor: readingHost.processor,
     activate(nextPorts) {
       ports = nextPorts;
       active = true;
       for (const pane of [...pickPanes]) pane.refresh();
       for (const pane of [...markPanes]) pane.sync();
       for (const pane of [...panelPanes]) pane.sync();
+      readingHost.sync();
     },
     handleModEnter(event) {
       return picksHost.handleModEnter(event);
@@ -92,6 +99,7 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
     syncNoteMarks() {
       for (const pane of [...markPanes]) pane.sync();
+      readingHost.sync();
     },
     syncNotePanels() {
       for (const pane of [...panelPanes]) pane.sync();
@@ -102,6 +110,7 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
       for (const pane of [...pickPanes]) pane.clear();
       for (const pane of [...markPanes]) pane.clear();
       for (const pane of [...panelPanes]) pane.clear();
+      readingHost.dispose();
     },
   };
 }
