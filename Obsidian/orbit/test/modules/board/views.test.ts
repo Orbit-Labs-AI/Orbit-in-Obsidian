@@ -279,7 +279,7 @@ test("a visit by a link keeps nothing: neither reading, changing nor going back 
   await lost.close()
 })
 
-test("what was changed a moment before the board is closed is there when it is opened again", async () => {
+test("what was changed a moment before the board is closed is there when it is opened again", { tags: ["board.unsaved-guard"] }, async () => {
   const from = await desk(), end = new AbortController(), shown = boardOn(from.orbit, from.me, end.signal, [])
   await from.world.run()
   shown.show("columns")
