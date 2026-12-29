@@ -92,6 +92,7 @@ async function deletions() {
   await hand.press("sync now", say("立即同步", "Sync now"));
   await pageSays(say("这里删除的文件", "Files deleted here"));
   await barSays(say("1 项等你决定", "1 for you to decide"));
+  assert.equal(await hand.run(words => document.querySelector<HTMLElement>(".orbit-page")!.innerText.split(words).length - 1, "names.csv"), 0, "what is decided together isn't listed a second time");
   await pictures("deletions");
   await hand.press("restore", say("恢复文件", "Restore the files"));
   await hand.until("the question is settled", words => !document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes(words), say("这里删除的文件", "Files deleted here"));

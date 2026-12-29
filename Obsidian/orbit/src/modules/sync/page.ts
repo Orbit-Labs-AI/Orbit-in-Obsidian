@@ -6,7 +6,7 @@ import {
   ActionRow, AlertBar, asWritten, Button, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, sentence, state, StateMark, type From, type Words,
 } from "../../ui/index.ts";
 import { follow } from "./follow.ts";
-import { calm, said, troubled, turns, type Status } from "./said.ts";
+import { calm, said, together, troubled, turns, type Status } from "./said.ts";
 import { steps, type Step } from "./ways-out.ts";
 
 type Held = Of<typeof syncHeld.output>;
@@ -70,17 +70,19 @@ export const page: Draw = (screen, stay) => {
         h(Button, { label: ["恢复文件", "Restore the files"], tone: "main", onPress: decide(one, "restore") }),
         h(Button, { label: ["确认删除", "Confirm the deletion"], onPress: decide(one, "confirm") }));
 
-    const files = ({ total, files }: Held) => [
-      list({
+    const files = ({ total, files: all }: Held) => {
+      const files = waiting.value.length ? all.filter(({ why }) => !together(why)) : all, more = files.length === all.length && offset.value + heldPage < total;
+      return [files.length > 0 && list({
         label: ["没有同步的文件", "Files that aren't in step"], place: "sync.held", rows: files, id: ({ path }) => path, name: ({ path }) => path,
         group: ({ why }) => turns[why], groups, more: ({ says }) => pair(says), empty: null,
         facts: files.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 330, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
           row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))) : null }] : [],
       }),
-      total > heldPage && h(ActionRow, { label: ["翻页", "Pages"] },
+      (more || offset.value > 0) && h(ActionRow, { label: ["翻页", "Pages"] },
         offset.value > 0 && h(Button, { label: ["上一页", "Previous page"], onPress: () => turn(Math.max(0, offset.peek() - heldPage)) }),
-        offset.value + heldPage < total && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) })),
-    ];
+        more && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) })),
+      ];
+    };
 
     const none = (computer: boolean) => h(EmptyState, {
       kind: "off", icon: "refresh-cw", reason: ["这台设备上的修改只留在这里。", "Changes stay on this device."],

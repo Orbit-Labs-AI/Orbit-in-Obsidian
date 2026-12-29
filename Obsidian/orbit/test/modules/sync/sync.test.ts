@@ -92,13 +92,14 @@ test("the state names the carrier, the cause and how many things wait for a pers
 test("held files come with what a person can choose first, a hundred at a time, and a choice reaches only what was shown", { tags: ["sync.skipped-files"] }, async t => {
   const { road, call } = await open(t);
   for (let n = 0; n < 120; n++) road.files.set("p/" + String(n).padStart(3, "0") + ".md", "private");
-  road.files.set("z.md", "clash").set("y.md", "open");
+  road.files.set("a.md", "many").set("z.md", "clash").set("y.md", "open");
   road.versions.set("z.md", "one");
   const first = await call(syncHeld, {}), second = await call(syncHeld, { offset: 100 });
-  deepStrictEqual([first.total, first.files.length, second.files.length], [122, 100, 22]);
+  deepStrictEqual([first.total, first.files.length, second.files.length], [123, 100, 23]);
   deepStrictEqual(first.files[0], { path: "z.md", why: "clash", says: heldReasons.clash, version: "one", actions: ["send", "take"] });
   deepStrictEqual([first.files[1]!.path, first.files[1]!.actions], ["y.md", []]);
-  strictEqual(new Set([...first.files, ...second.files].map(({ path }) => path)).size, 122);
+  strictEqual(new Set([...first.files, ...second.files].map(({ path }) => path)).size, 123);
+  strictEqual(second.files.at(-1)!.path, "a.md", "deletions, which are decided together, stand last");
   road.versions.set("z.md", "two");
   deepStrictEqual(await call(syncChoose, { path: "z.md", version: "one", action: "take" }), { accepted: false });
   deepStrictEqual([road.chosen, road.files.has("z.md")], [[], true]);

@@ -14,6 +14,9 @@ export const turns: Readonly<Record<HeldWhy, "you" | "orbit" | "rule">> = {
   private: "rule", excluded: "rule", "shared-before": "rule", unknown: "rule", "too-large": "rule", hidden: "rule", name: "rule", "type-off": "rule", "other-types-off": "rule", full: "rule", old: "rule",
 };
 
+/** Deletions are decided together, in the guard, and not file by file. */
+export const together = (why: HeldWhy) => why === "many" || why === "unexpected";
+
 /** Asking whether there is news isn't news: what was settled stays so until something waits or stops. */
 export const calm = (before: Status | null, now: Status): Status =>
   before?.phase === "settled" && now.phase === "working" && !now.waiting && !now.cause ? { ...now, phase: "settled", since: before.since } : now;
