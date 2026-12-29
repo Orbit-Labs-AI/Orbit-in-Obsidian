@@ -57,7 +57,7 @@ test("where the person may not switch it on, the reason stands without a way out
   assert.deepEqual(why("base"), ["off", "base", false]);
 });
 
-test("whether something is for this workspace is asked along all that it stands on, and is open until the kernel runs", async () => {
+test("whether something is for this workspace is asked along all that it stands on, and is open until the kernel runs", { tags: ["ui.solo-copy-guard"] }, async () => {
   const crew = part("crew", { when: { workspace: "team" } }), pocket = part("pocket", { when: { device: "phone", module: crew.of } }), top = part("top", { needs: [pocket.of] }), plain = part("plain"), alone = part("alone", { when: { workspace: "solo" } });
   const all = [crew, pocket, top, plain, alone], { orbit, why } = await open(all), of = (id: string) => all.find(one => one.of.id === id)?.of;
   const ask = (now: Orbit | null, module: string, when?: When) => belongs(now?.me.workspace.kind, of, module, when);
