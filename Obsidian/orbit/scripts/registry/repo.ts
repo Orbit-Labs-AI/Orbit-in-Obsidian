@@ -6,6 +6,7 @@ import type {
   ContractLike, Declaration, Feature, FeatureId, LabelEntry, Module, ModuleEntry, Old, OldKey, Ref, RegistryInput, WordEntry,
 } from "./types.ts";
 import { check, parseOldKey, projectContract, projectOrbitContract, readTests, sortThings } from "./check.ts";
+import { checkSourceWords } from "./language.ts";
 import { checkVocabulary } from "./words.ts";
 
 function readJsonLines<T>(file: string, label = file): T[] {
@@ -310,7 +311,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   const releasedOrbit = new Set(readKeyLines(join(registryDir, "released-orbit.txt"), true, "registry/released-orbit.txt") as OldKey[]);
   const origins = new Set(readKeyLines(join(registryDir, "origins.txt"), false, "registry/origins.txt"));
 
-  errors.push(...checkVocabulary(words, moduleEntries));
+  errors.push(...checkVocabulary(words, moduleEntries), ...checkSourceWords(orbitDir));
 
   const validModuleIds = new Set(moduleEntries.map(m => m.id));
   const oldPath = join(registryDir, "old.jsonl");

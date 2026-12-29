@@ -121,7 +121,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     desktopOnly: false,
     missing: {
       en: "This version of Obsidian does not expose app.isMobile; Orbit relies on Platform.isMobile.",
-      zh: "此版本的 Obsidian 未提供 app.isMobile，Orbit 将仅依据 Platform.isMobile 判断设备类型。",
+      zh: "此版本的 Obsidian 不提供应用的设备类型，Orbit 将根据运行平台判断是否为移动设备。",
     },
     read(app) {
       const flag = asRecord(app)?.["isMobile"];

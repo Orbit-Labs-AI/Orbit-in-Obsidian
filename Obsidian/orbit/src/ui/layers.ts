@@ -621,7 +621,7 @@ export class Layer {
       }
       applyRoomVars(this.element, win, roomOf(win));
       stack.layers.push(this);
-      view.body.append(this.element);
+      (this.anchor?.closest(".modal.mod-settings") ?? view.body).append(this.element);
       if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
       this.#release = owner.own(() => this.#endOwner());
       this.life.effect(() => {
@@ -715,7 +715,7 @@ export class Layer {
     const at = prev.layers.indexOf(this);
     if (at >= 0) prev.layers.splice(at, 1);
     prev.settle();
-    next.document.body.append(this.element);
+    (this.anchor?.closest(".modal.mod-settings") ?? next.document.body).append(this.element);
     prev.forgetScroll(this);
     applyRoomVars(this.element, next, roomOf(next));
     const target = stackOf(prev.host, next);

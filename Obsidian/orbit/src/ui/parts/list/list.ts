@@ -39,19 +39,22 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
   if (kind === "group") return cell("name", begin, createElement("span", at("heading"), say(line.group!.name)), createElement("span", at("counts"), line.group!.more !== undefined ? drawCell(say, line.group!.more) : say(fill(line.done ? WORDS.counts : WORDS.count, { count: line.count, done: line.done }))), doing.heading(line));
   if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
   const { facts, beside, slim } = how, below = facts.length - beside, drawn = facts.map(fact => fact.draw(row));
-  const belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [], single = actions.length === 1 ? actions[0] : undefined;
+  const after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [], single = actions.length === 1 ? actions[0] : undefined;
   const act = (words: "unfold" | "shown") => single && createElement(UnfoldingAction, { icon: single.icon, label: single.label, onPress: single.onPress, tone: single.tone, pressed: single.pressed, blocked: single.blocked, words, toward: "start" });
-  const hasBeside = drawn.slice(below).some(value => !isNothing(value));
-  const under = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [createElement("span", { ...at("fact"), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, drawn[place]))]);
+  const limit = 2 - Number(!isNothing(after)) - Number(!isNothing(belongs));
+  const visible = new Set(drawn.flatMap((one, index) => isNothing(one) ? [] : [index]).reverse().slice(0, limit));
+  const under = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [createElement("span", { ...at("fact", { extra: !visible.has(place) }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, drawn[place]))]);
   return [
-    createElement("div", { ...at("name", { dots: hasBeside }), role: "gridcell" }, begin,
-      createElement("span", at("words"), unread && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), ...named(how, row, say, at("after")) as Child[])),
+    createElement("div", { ...at("name"), role: "gridcell" }, begin,
+      createElement("span", at("words"), unread && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), ...named({ name: how.name, title: how.title, after: slim ? undefined : () => after }, row, say, at("after")) as Child[])),
     facts.slice(below).map((fact, place) => {
       const value = drawn[below + place];
-      return createElement("div", { ...at("cell", { end: fact.end === true }), key: fact.id, role: "gridcell", "data-fact": fact.id }, isNothing(value) ? null : drawCell(say, value));
+      return createElement("div", { ...at("cell", { end: fact.end === true, extra: !visible.has(below + place) }), key: fact.id, role: "gridcell", "data-fact": fact.id }, isNothing(value) ? null : drawCell(say, value));
     }),
     how.actions && !(slim && actions.length < 2) && createElement("div", { ...at("actions"), role: "gridcell" }, actions.length > 1 ? createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", pressed: asked, onPress: () => doing.actions(line) }) : act("unfold")),
-    (!isNothing(belongs) || under.length > 0 || slim && single) && cell("under", !isNothing(belongs) && createElement("span", at("fact"), drawCell(say, belongs)), under, slim && act("shown")),
+    (slim && !isNothing(after) || !isNothing(belongs) || under.length > 0 || slim && single) && cell("under",
+      slim && !isNothing(after) && createElement("span", at("after"), drawCell(say, after)),
+      !isNothing(belongs) && createElement("span", at("fact"), drawCell(say, belongs)), under, slim && act("shown")),
     !isNothing(more) && cell("more", drawCell(say, more)),
   ];
 }
@@ -101,7 +104,7 @@ export const List = component({
   const how = steady<How>(() => {
     const { name, title, sign, after, more, belongs, facts, unread, actions, chosen } = ui.props.value;
     const least = LEAST_NAME + (actions ? 2 + GAP : 0) + (chosen ? 1.75 : 0);
-    return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, picks: chosen !== undefined, beside: standing(facts.map(widthOf), room.value, least, GAP) };
+    return { name, title, sign, after, more, belongs, facts, unread, actions, slim: slim.value, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const doing: Doing = { at: ui.at, language: host.language, fold: set.fold, actions: set.actions, heading: set.heading };
   let begun = false;
@@ -119,7 +122,7 @@ export const List = component({
     const guard = (ref: typeof steps.before) => createElement("i", { ...ui.at("guard"), ref, tabIndex: list.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
     const join = (at: 0 | 1) => hidden.map(fact => fact.name[at]).join(at ? ", " : "、");
     return createElement("div", {
-      ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense, dots: beside > 0 }), "orbit-stems"), ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, slim: slim.value }), ref: root, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-multiselectable": chosen ? true : undefined,
+      ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense }), "orbit-stems"), ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, slim: slim.value }), ref: root, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-multiselectable": chosen ? true : undefined,
       style: { "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`), ...how.value.actions ? ["var(--orbit-target)"] : []].join(" ") },
       ...set.on,
     },

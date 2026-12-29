@@ -23,21 +23,16 @@
 
   .orbit-page-top {
     display: grid;
-    grid-template: "head find tools" auto "says says says" auto "controls controls controls" auto "gathers gathers gathers" auto / minmax(0, 1fr) auto auto;
+    grid-template:
+      "head views actions" auto
+      "narrowed narrowed narrowed" auto
+      "news news news" auto / minmax(0, 1fr) auto auto;
     align-items: center;
-    row-gap: 6px;
-    padding: 24px var(--orbit-page-edge) 10px;
-  }
-
-  .orbit-page-head {
-    grid-area: head;
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    min-inline-size: 0;
+    padding: 24px var(--orbit-page-edge) 14px;
   }
 
   .orbit-page-title {
+    grid-area: head;
     min-inline-size: 0;
     overflow: hidden;
     font-size: var(--orbit-title);
@@ -85,71 +80,60 @@
     }
   }
 
-  .orbit-page-beside {
-    flex: none;
-    white-space: nowrap;
+  .orbit-page-views {
+    grid-area: views;
+    inline-size: max-content;
+    margin-inline-start: 18px;
   }
 
-  .orbit-page-beside,
-  .orbit-page-says {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
-
-  .orbit-page-tools {
-    grid-area: tools;
+  .orbit-page-actions {
+    grid-area: actions;
     display: flex;
     align-items: center;
-    justify-content: end;
     gap: 8px;
     margin-inline-start: 16px;
+    white-space: nowrap;
   }
 
-  .orbit-page-tools > .orbit-button {
+  .orbit-page-actions > .orbit-button {
     flex: none;
     white-space: nowrap;
   }
 
-  .orbit-page-find {
-    grid-area: find;
+  .orbit-page-find,
+  .orbit-page-top[data-fold="0"] .orbit-page-more[data-folded],
+  .orbit-page-top:not([data-fold="0"]) > .orbit-page-views {
+    display: none;
+  }
+
+  .orbit-page-top[data-finding] .orbit-page-find {
     display: flex;
     align-items: center;
-    margin-inline-start: 16px;
+    grid-area: 1 / 1 / 2 / -1;
+    min-inline-size: 0;
+  }
+
+  .orbit-page-top[data-finding] > :is(.orbit-page-title, .orbit-page-views, .orbit-page-actions) {
+    visibility: hidden;
   }
 
   .orbit-page-field {
     flex: 1;
-    inline-size: 200px;
-    min-inline-size: 9em;
-  }
-
-  .orbit-page-seek[data-on] > .orbit-button {
-    background: var(--orbit-near);
-    box-shadow: inset 0 -2px var(--orbit-here);
-  }
-
-  .orbit-page-seek,
-  .orbit-page-close,
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding], [data-typing]) .orbit-page-field {
-    display: none;
-  }
-
-  /* While the steps are tried, a field that somebody types in stays on the page and takes no room. */
-  .orbit-page-top[data-typing]:is([data-fold="2"], [data-fold="3"]) .orbit-page-field {
-    position: absolute;
-    inline-size: 0;
     min-inline-size: 0;
   }
 
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"]):not([data-finding]) .orbit-page-seek,
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] .orbit-page-close {
-    display: block;
+  .orbit-page-actions .orbit-page-more > .orbit-button:first-child,
+  .orbit-page-find > .orbit-button,
+  .orbit-page-narrowed > .orbit-button,
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"]) .orbit-page-actions > .orbit-button:has(> .orbit-icon) {
+    min-inline-size: var(--orbit-target);
+    margin-inline-start: 0;
   }
 
-  .orbit-page-close .orbit-button-words,
-  .orbit-page-seek .orbit-button-words,
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button[data-tone="quiet"]:has(> .orbit-icon) > .orbit-button-words,
-  .orbit-page-top[data-fold="3"] > .orbit-page-tools > .orbit-button:has(> .orbit-icon) > .orbit-button-words {
+  .orbit-page-more .orbit-button-words,
+  .orbit-page-find .orbit-button-words,
+  .orbit-page-narrowed .orbit-button-words,
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"]) .orbit-page-actions > .orbit-button:has(> .orbit-icon) > .orbit-button-words {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
@@ -158,110 +142,39 @@
     white-space: nowrap;
   }
 
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
+  .orbit-page-top:is([data-fold="2"], [data-fold="3"]) .orbit-page-actions {
     gap: 2px;
-    margin-inline-start: 10px;
+    margin-inline-start: 14px;
   }
 
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
-    margin-inline-start: 2px;
-  }
-
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button,
-  .orbit-page-find .orbit-button {
-    min-inline-size: var(--orbit-target);
-    margin-inline-start: 0;
-  }
-
-  .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button:is([data-tone="main"], [data-tone="danger"]):not(:first-child) {
-    margin-inline-start: 6px;
-  }
-
-  .orbit-page-top[data-below] {
-    grid-template: "head head" auto "find tools" auto "says says" auto "controls controls" auto "gathers gathers" auto / minmax(0, 1fr) auto;
-  }
-
-  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]) {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-
-  .orbit-page-top[data-below] > .orbit-page-find {
-    margin-inline-start: 0;
-  }
-
-  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]):not([data-finding]) > .orbit-page-find {
-    margin-inline-start: calc(10px - (var(--orbit-target) - 1em) / 2);
-  }
-
-  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"]) > .orbit-page-tools {
-    justify-content: start;
-  }
-
-  .orbit-page-top[data-below] > .orbit-page-tools > .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
-    margin-inline-start: auto;
-  }
-
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-find {
-    grid-area: 1 / 1 / 2 / -1;
-    margin-inline-start: 0;
-  }
-
-  .orbit-page-top[data-below]:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-find {
-    grid-row: 2 / 3;
-  }
-
-  .orbit-page-top:is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-tools,
-  .orbit-page-top:not([data-below]):is([data-fold="2"], [data-fold="3"])[data-finding] > .orbit-page-head {
-    visibility: hidden;
-  }
-
-  .orbit-page-says {
-    grid-area: says;
-  }
-
-  .orbit-page-says > .orbit-action-row {
-    column-gap: 4px;
-  }
-
-  .orbit-page-controls {
-    grid-area: controls;
+  .orbit-page-narrowed {
+    grid-area: narrowed;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 6px 20px;
+    font-size: var(--orbit-side);
+    color: var(--orbit-soft);
   }
 
-  .orbit-page-gathers {
-    grid-area: gathers;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 6px;
+  .orbit-page-top[data-fold="3"] .orbit-page-title {
+    font-size: 1.2em;
   }
 
-  .orbit-page-gathered,
-  .orbit-page-top[data-gathered] > .orbit-page-gathers {
+  .orbit-page-top[data-finding] > .orbit-page-narrowed {
     display: none;
   }
 
-  .orbit-page-top[data-gathered] .orbit-page-gathered {
-    display: block;
+  .orbit-page-sentence {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
-  .orbit-page-control {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 6px;
-    max-inline-size: 100%;
+  .orbit-page-news {
+    grid-area: news;
   }
 
-  .orbit-page-control > .orbit-filter-chip {
-    margin-inline-start: 0;
-  }
-
-  .orbit-page-control:has(> .orbit-filter-chip) {
-    margin-inline-start: -8px;
+  .orbit-page-news:not(:empty) {
+    margin-block-start: 6px;
   }
 
   .orbit-page-body {
@@ -269,14 +182,9 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     align-content: start;
-    gap: 24px 40px;
     padding-inline: var(--orbit-page-edge);
     overflow: hidden auto;
     overscroll-behavior: contain;
-  }
-
-  .orbit-page[data-margin] > .orbit-page-body {
-    grid-template-columns: minmax(0, 1fr) minmax(200px, 260px);
   }
 
   .orbit-page-foot {
@@ -290,10 +198,6 @@
 
     .orbit-page-top {
       padding-block-start: 14px;
-    }
-
-    .orbit-page[data-margin] > .orbit-page-body {
-      grid-template-columns: minmax(0, 1fr);
     }
   }
 
