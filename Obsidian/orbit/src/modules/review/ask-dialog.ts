@@ -187,7 +187,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
           if (out.path) {
             const register = await reads.register();
             const read = await readVaultFile(out.path, stay, register, reads.vault).catch(() => null);
-            if (!life.ended && read?.is === "note") suggested.value = extractFrontmatterReviewers(read.note.raw);
+            if (!life.ended && read?.is === "ok") suggested.value = extractFrontmatterReviewers(read.note.raw);
           }
           if (!initializedFromReview && out.exists) {
             initializedFromReview = true;
