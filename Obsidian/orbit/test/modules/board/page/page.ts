@@ -11,7 +11,6 @@ import { pageHost } from "../../../ui/gallery/host.ts"
 import themes from "../../../ui/host/themes.json" with { type: "json" }
 import ugly from "../../../ui/gallery/ugly.json" with { type: "json" }
 import { standIn } from "../../detail/page/fields.ts"
-import { rights } from "../../detail/page/rights.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
 import { fill } from "./fill.ts"
@@ -79,8 +78,7 @@ export async function start() {
     })
     await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, orbit.stay(orbit.me, signal))
   }
-  const guard = rights()
-  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
+  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
       offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again: (module: string) => { retry(orbit, module) }, pressed, lines: asked.has("guests") ? lines(about => { opened.push(about) }) : () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
@@ -106,7 +104,6 @@ export async function start() {
     get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, rank: row.rank, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
     make: (input: object) => orbit.me.call(createTask, input as never).then(done => done.out.tasks[0]!),
-    hide: (key: string) => { guard.hidden.add(key); orbit.rightsChanged() },
     add: (title: string, parent: string) => orbit.me.call(createTask, { title, parent: keys.get(parent)! }).then(() => null),
     change: (id: string, set: object) => orbit.me.call(updateTask, { tasks: [keys.get(id)!], set } as never).then(() => null),
     end: () => { shown?.abort(); place.replaceChildren() },

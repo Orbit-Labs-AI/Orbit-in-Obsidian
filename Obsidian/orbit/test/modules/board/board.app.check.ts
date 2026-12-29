@@ -83,12 +83,13 @@ step("done with a real click is taken back by the message, and once more by the 
   await hand.key("z", "KeyZ", 90, process.platform === "darwin" ? 4 : 2)
   await status("todo")
 })
-step("a parent is done together with the open subtask that was named", async () => {
+step("a parent is done at once together with its open subtask, and one line says so", async () => {
   await word("Print the guide", /Todo|待处理/)
   await hand.press("done", "Done").catch(() => hand.press("done", "完成"))
   await hand.until("the name of the subtask without another press", () => document.querySelector(".orbit-foot-line [role=note]")?.textContent?.includes("Check the maps"))
-  await hand.picture("done")
   await until("both done", async () => (await one("Print the guide")).status === "done" && (await one("Check the maps")).status === "done")
+  await hand.until("the line", () => /(with 1 subtask|连同 1 个子任务)/.test(document.querySelector(".orbit-foot-line")!.textContent!) && !document.querySelector("[role=alertdialog]"))
+  await hand.picture("done")
 })
 step("after Obsidian was closed everything stands as it was, in the list and in the columns", async () => {
   const before = await all()
