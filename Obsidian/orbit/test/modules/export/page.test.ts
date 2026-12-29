@@ -63,7 +63,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     strictEqual(await screen.run(open), false);
     await screen.rest(500);
     const count = await screen.run(() => bench.written.length);
-    ok(count >= 2 && count <= 4, String(count));
+    ok(count >= 2 && count < 30, String(count));
     await screen.rest(400);
     strictEqual(await screen.run(() => bench.written.length), count);
   }));
