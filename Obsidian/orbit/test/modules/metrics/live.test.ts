@@ -31,6 +31,27 @@ test("the first scan writes no words, cached edits use the diff and a cold save 
   assert.deepEqual((await cold.read(day, day)).vault, { notes: 1, words: 3 });
 });
 
+test("turning sharing off privatizes shared buckets and resuming stamps new shared tallies after cutoff", { tags: ["metrics.member-scope", "metrics.incremental"] }, async () => {
+  const store = new Store(), live = new Live(store, options), note = noteKey("One.md");
+  await live.observe([seen("One.md", "one two three")]);
+  const before = await live.pending();
+  assert.deepEqual(before.rows.map(row => row.apart), [false]);
+
+  const offAt = Date.parse("2026-12-10T16:00:00.000Z");
+  assert.equal(await live.sharing(false, offAt), true);
+  const offRows = (await live.pending()).rows;
+  assert.deepEqual(offRows.map(row => [row.day, row.apart]), [[day, true]]);
+  assert.deepEqual(offRows[0]?.notes[note], { own: 3, is: "new" });
+
+  const onAt = offAt + 60_000;
+  assert.equal(await live.sharing(true, onAt), false);
+  await live.observe([{ ...seen("Two.md", "fresh words here"), day: next }]);
+  const resumed = (await live.pending()).rows, shared = resumed.find(row => !row.apart)!;
+  assert.equal(shared.day, next);
+  assert.equal(shared.since, new Date(onAt).toISOString());
+  assert.deepEqual(shared.notes[noteKey("Two.md")], { own: 3, is: "new" });
+});
+
 test("typed text wins over note origin, confirmed agents stay separate, and sync arrivals never become human writing", { tags: ["metrics.agent-writing", "metrics.outside-words", "metrics.bulk-writing"] }, async () => {
   const live = new Live(new Store(), options);
   const agent = "---\nAuthor:\n  - agent\n---\nthree words here";

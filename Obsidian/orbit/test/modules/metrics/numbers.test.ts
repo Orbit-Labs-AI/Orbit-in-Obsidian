@@ -295,3 +295,33 @@ test("writing consent filters stored rows and local unflushed rows from everyone
   const teamActivity = activity([day], teamWriting, [], { who: "everyone", me: "me", from: day, members: new Set(["me", "resumed", "revoked"]) })[0]!;
   assert.equal(teamActivity.values["metrics.words"], 60);
 });
+
+test("consent cutoff uses UTC day bounds, post-cutoff since on switch day, and anonymous withdrawal", { tags: ["metrics.member-scope"] }, () => {
+  const cut = Date.parse("2026-12-29T12:00:00.000Z"), d1 = "2026-12-28" as Day, d2 = day;
+  const rec = (d: Day, person: string | undefined, words: number, madeAt: string, since?: string) => ({
+    ...row(d, person ?? "", { [noteKey((person ?? "anon") + "-" + words + ".md")]: { own: words } }, { ...(since !== undefined ? { since } : {}) } as Partial<DayCount>),
+    $: { made: { by: person ? { person } : undefined, at: madeAt }, last: { by: person ? { person } : undefined, at: "2026-12-29T20:00:00.000Z" }, private: false },
+  } as unknown as DayCount);
+  const rows = [
+    rec(d1, "bob", 700, "2026-12-29T14:00:00.000Z"),
+    rec(d2, "bob", 40, "2026-12-29T11:00:00.000Z"),
+    rec(d2, "bob", 25, "2026-12-29T11:00:00.000Z", "2026-12-29T12:00:00.000Z"),
+  ];
+  const consent = { since: new Map([["bob", cut]]), after: (p: string | null) => p ? consent.since.get(p) ?? -Infinity : -Infinity };
+  const team = writingOf(rows, { me: "ann", device: "dev", who: "everyone", consent });
+  assert.equal(team.days.get(d1)?.has("bob") ?? false, false);
+  assert.equal(team.days.get(d2)?.get("bob")?.values["metrics.words"], 25);
+
+  const here: HereDays = {
+    hours: new Map(), terms: new Map(),
+    pending: [{ day: d2, from: "counted", notes: { p: { own: 400 } }, apart: false }],
+    open: new Map([[d2, { shared: { o: { own: 500 } }, apart: {} }]]),
+    past: [], history: "none", reading: null,
+  };
+  const localTeam = writingOf([], { me: "bob", device: "dev", who: "everyone", consent, here });
+  assert.equal(localTeam.days.get(d2)?.get("bob")?.values["metrics.words"] ?? 0, 0);
+
+  const revoked = { since: new Map([["bob", Infinity]]), after: (p: string | null) => p ? revoked.since.get(p) ?? -Infinity : Infinity };
+  const anon = writingOf([rec(d2, undefined, 250, "2026-12-29T10:00:00.000Z")], { me: "ann", device: "dev", who: "everyone", consent: revoked });
+  assert.equal(anon.days.get(d2)?.get("")?.values["metrics.words"] ?? 0, 0);
+});

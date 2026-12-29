@@ -2,8 +2,8 @@ import {
   evaluateReview, reviewRefusals, reviewRights, reviews, reviewTexts,
   type Review, type ReviewAction, type ReviewDecision, type ReviewRequest,
 } from "../../contracts/review.ts";
-import type { Actor as AccessActor, Known as KnownRecord, MayChange } from "../../contracts/access.ts";
-import type { FieldOf, May, Stamp } from "../../kernel/index.ts";
+import type { Actor as AccessActor, MayChange } from "../../contracts/access.ts";
+import type { FieldOf, Look, May, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities, type Who } from "../../shared/held.ts";
 import { askerOf, heldOf, mayDo, teamOf } from "./rights.ts";
@@ -34,8 +34,8 @@ function creditedTo(stamp: Stamp | null, by: AccessActor, who: Who, allowAgent =
 const requestAction = (kind: ReviewRequest["kind"]): ReviewAction =>
   kind === "submit" ? "submit" : kind === "revise" ? "revise" : kind === "reopen" ? "reopen" : kind === "withdraw" ? "withdraw" : "give-back";
 
-function standingFor(before: Review, wrote: KnownRecord<typeof reviews>["wrote"], by: AccessActor, who: Who) {
-  const held = heldOf([before], { wrote: (_of, _key, field, member) => wrote(field as FieldOf<typeof reviews>, member) }, who, by.solo);
+function standingFor(rows: readonly Review[], look: Pick<Look, "wrote">, by: AccessActor, who: Who) {
+  const held = heldOf(rows, look, who, by.solo);
   const team = by.solo ? undefined : teamOf(held);
   const evaluation = evaluateReview(held, null, team && { team });
   const actor = { person: by.person, solo: by.solo, maintains: by.maintains, writes: true, ...by.agent && { agent: by.agent } };
@@ -94,7 +94,20 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
   }
 
   if (change.is !== "change") return notAllowed;
-  const { held, evaluation, asker, can } = standingFor(before, wrote, by, who);
+  const batchIds = new Set((change.batch ?? []).filter(item => item.in === reviews.id).map(item => item.id));
+  const group = change.peers
+    ? change.peers.filter(item => batchIds.size
+      ? batchIds.has(item.key as string) || (item.before as Review).review === before.review
+      : (item.before as Review).review === before.review || (before.file !== null && (item.before as Review).file === before.file))
+    : [];
+  const rows = group.length ? group.map(item => item.before as Review) : [before];
+  const look: Pick<Look, "wrote"> = {
+    wrote: (of, key, field, member) => {
+      const peer = group.find(item => (item.before as Review).review === key);
+      return peer ? peer.wrote(field as FieldOf<typeof reviews>, member) : key === before.review ? wrote(field as FieldOf<typeof reviews>, member) : null;
+    },
+  };
+  const { held, evaluation, asker, can } = standingFor(rows, look, by, who);
 
   if (change.field === "file") {
     if (change.old === null && change.new !== null) return yes;
@@ -162,6 +175,21 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
   }
 
   const isUpdater = by.solo || by.maintains || asker === by.person;
+  const rowKeys = new Set<string>(rows.map(row => row.review));
+  const batchRequests = change.batch
+    ? change.batch.flatMap(item => item.in !== reviews.id || !rowKeys.has(item.id) ? [] : Object.entries(item.set)
+      .filter(([path, value]) => path.startsWith("requests/") && value !== null && typeof value === "object")
+      .map(([, value]) => value as ReviewRequest))
+    : (Array.isArray(change.after?.requests) ? change.after.requests as readonly ReviewRequest[] : []);
+  const priorRequests = rows.flatMap(row => row.requests);
+  const priorIds = new Set(priorRequests.map(one => one.id));
+  const newRequests = [...new Map(batchRequests.map(one => [one.id, one])).values()].filter(one => !priorIds.has(one.id));
+  const afterRequests = [...new Map([...priorRequests, ...batchRequests].map(one => [one.id, one])).values()];
+  const opensOwnRound = !by.solo && newRequests.length > 0
+    && newRequests.some(one => one.kind === "submit" || one.kind === "reopen" || one.kind === "revise")
+    && newRequests.every(one => requestEntryAllowed(one, by, who, can(one.version)))
+    && askerOf({ requests: afterRequests, decisions: held.decisions })?.by === by.person;
+  const canUpdateRound = isUpdater || opensOwnRound;
 
   if (change.field === "asked") {
     const oldPeople = new Map<string, string[]>();
@@ -190,13 +218,13 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
     if (added.length === 0 && removed.length === 1 && removed[0] === by.person) {
       const own = evaluation.people.find(one => one.person === by.person);
       if (held.asked.includes(by.person) && !own?.decision && (by.restores || can(null).includes("give-back"))) return yes;
-      return isUpdater ? yes : notAllowed;
+      return canUpdateRound ? yes : notAllowed;
     }
-    return isUpdater ? yes : notAllowed;
+    return canUpdateRound ? yes : notAllowed;
   }
 
   if (change.field === "enough" || change.field === "due") {
-    return isUpdater ? yes : notAllowed;
+    return canUpdateRound ? yes : notAllowed;
   }
 
   return notAllowed;

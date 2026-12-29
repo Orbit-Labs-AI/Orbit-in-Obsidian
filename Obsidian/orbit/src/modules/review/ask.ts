@@ -67,7 +67,8 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
       if (kind !== "give-back" && kind !== "withdraw" && !asked.length) refuse("nobody-asked");
       if (asked.length > reviewLimits.people) refuse("too-many");
       const roundAsker = askerOf({ requests: [...previous?.requests ?? [], ...entry ? [entry] : []], decisions: previous?.decisions ?? [] })?.by ?? tx.by.person;
-      if ((kind === "submit" || kind === "reopen") ? asked.every(one => one === roundAsker) : added.includes(roundAsker)) refuse("self-review");
+      if (added.includes(roundAsker)) refuse("self-review");
+      if (kind !== "give-back" && kind !== "withdraw" && kind !== "revise" && asked.length > 0 && asked.filter(id => id !== roundAsker).length === 0) refuse("self-review");
       return { asked, enough: reviewers.enough(changes.enough, previous?.enough), due: reviewers.day(changes.due, previous?.due ?? null) };
     })();
     const held: Held = { ...plan, requests: [...previous?.requests ?? [], ...entry ? [entry] : []], decisions: previous?.decisions ?? [], void: previous?.void ?? [] };

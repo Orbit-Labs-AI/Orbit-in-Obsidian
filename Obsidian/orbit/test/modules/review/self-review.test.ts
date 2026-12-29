@@ -1,17 +1,36 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type { Actor as AccessActor, RecordChange } from "../../../src/contracts/access.ts";
+import { ensureFile } from "../../../src/contracts/document.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  approveReview, checkReview, evaluateReview, reopenReview, reviews, reviseReview, sendBackReview, submitReview, updateReview,
+  approveReview, checkReview, evaluateReview, oldReviewWriter, reopenReview, reviews, reviseReview, sendBackReview, submitReview, updateReview, versionOf,
   type Review, type ReviewDecision, type ReviewRequest, type ReviewTeam,
 } from "../../../src/contracts/review.ts";
-import { updateSettings, type Day, type Stamp } from "../../../src/kernel/index.ts";
+import { undo, updateSettings, type Day, type Orbit, type Stamp } from "../../../src/kernel/index.ts";
+import { buildReviewerOptions } from "../../../src/modules/review/ask-dialog.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { mayDo } from "../../../src/modules/review/rights.ts";
 import { toldOf } from "../../../src/modules/review/told.ts";
 import { mayChangeReview } from "../../../src/modules/review/rule.ts";
 import { desk } from "./desk.ts";
 import { teamDesk } from "./crew.ts";
+
+const sharedPath = "Notes/Plan.md", sharedBody = "# Plan\nFirst draft.\n";
+
+async function reviewCrew(t: TestContext, seed: number, notes: Record<string, string> = { [sharedPath]: sharedBody }) {
+  const crew = await teamDesk(t, seed), { world, hub, openDevice, members } = crew;
+  const a = await openDevice("alice", notes);
+  a.orbit.setRole("maintainer");
+  await world.finish(a.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  const meet = async (...devices: (typeof a)[]) => {
+    for (const d of [...devices, ...devices]) await world.finish(hub.meet(d.dev, "git"));
+  };
+  const as = (orbit: Orbit, person: string) => orbit.as({ person }, "window");
+  const check = async (orbit: Orbit, person?: string) =>
+    (await world.finish((person ? as(orbit, person) : orbit.me).call(checkReview, { path: sharedPath }))).out;
+  return { ...crew, a, meet, as, check, members };
+}
 
 test("team submission refuses unnamed agent reviewers and self-review, while solo keeps both", { tags: ["review.request", "review.people-decide"] }, async t => {
   const crew = await teamDesk(t, 311);
@@ -114,6 +133,174 @@ test("reopen and revise rounds never wait on their own asker and name nobody lef
   const looker = { me: "bob", solo: false, today: "2026-12-30" as Day, nameOf: (p: string) => ({ zh: p, en: p }), agentOf: (p: string) => ({ zh: p, en: p }) };
   assert.deepEqual(toldOf(revised, looker)?.words, { zh: "没有人可以审阅了，请另请一位。", en: "Nobody is left to review this. Ask somebody else." });
 });
+
+test("a non-maintainer reviewer can reopen by naming another member", { tags: ["review.request", "review.approve"] }, async t => {
+  const { world, a, as, check } = await reviewCrew(t, 503);
+  const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: sharedPath, people: ["bob"] }))).out;
+  await world.finish(as(a.orbit, "bob").call(approveReview, { path: sharedPath, version }, { press: a.orbit.press() }));
+  assert.equal((await check(a.orbit)).approved, true);
+
+  await assert.rejects(world.finish(as(a.orbit, "bob").call(reopenReview, { path: sharedPath }, { press: a.orbit.press() })), { code: "self-review" });
+  await world.finish(as(a.orbit, "bob").call(reopenReview, { path: sharedPath, people: ["carol"] }, { press: a.orbit.press() }));
+  const r2 = await check(a.orbit, "bob");
+  assert.deepEqual(r2.turn, ["carol"]);
+  assert.equal(r2.can.includes("approve"), false);
+});
+
+test("simultaneous cross-request gives non-asker approve and send-back in checkReview.can and ends approved", { tags: ["review.approve", "review.people-decide"] }, async t => {
+  const { world, openDevice, a, meet } = await reviewCrew(t, 504), b = await openDevice("bob", { [sharedPath]: sharedBody });
+  await meet(a, b);
+  const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: sharedPath, people: ["bob"], enough: "every" as const }))).out;
+  await world.finish(b.orbit.me.call(submitReview, { path: sharedPath, people: ["alice"], enough: "every" as const }));
+  await meet(a, b);
+
+  const checkPath = async (orbit: Orbit) => (await world.finish(orbit.me.call(checkReview, { path: sharedPath }))).out;
+  const aView = await checkPath(a.orbit), bView = await checkPath(b.orbit), askerId = aView.askedBy!.person;
+  assert.equal(bView.askedBy!.person, askerId);
+  const askerDev = askerId === "alice" ? a : b, reviewerDev = askerId === "alice" ? b : a;
+  const askerView = askerId === "alice" ? aView : bView, reviewerView = askerId === "alice" ? bView : aView;
+  assert.equal(askerView.can.includes("approve"), false);
+  assert.equal(askerView.can.includes("send-back"), false);
+  assert.ok(reviewerView.can.includes("approve") && reviewerView.can.includes("send-back"));
+  assert.equal(reviewerView.turn.includes(askerId === "alice" ? "bob" : "alice"), true);
+
+  await assert.rejects(world.finish(askerDev.orbit.me.call(approveReview, { path: sharedPath, version }, { press: askerDev.orbit.press() })));
+  await world.finish(reviewerDev.orbit.me.call(approveReview, { path: sharedPath, version }, { press: reviewerDev.orbit.press() }));
+  await meet(a, b);
+  assert.equal((await checkPath(a.orbit)).approved, true);
+});
+
+test("removing the last non-asker reviewer and naming asker on reopen both refuse self-review", { tags: ["review.request", "review.new-reviewer"] }, async t => {
+  {
+    const { world, openDevice, a, meet, as, check } = await reviewCrew(t, 505), keeper = await openDevice("keeper", { [sharedPath]: sharedBody });
+    keeper.orbit.setRole("maintainer");
+    await meet(a, keeper);
+    const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: sharedPath, people: ["keeper"] }))).out;
+    await meet(a, keeper);
+    await world.finish(keeper.orbit.me.call(approveReview, { path: sharedPath, version }, { press: keeper.orbit.press() }));
+    await meet(a, keeper);
+    await world.finish(keeper.orbit.me.call(reopenReview, { path: sharedPath, people: ["carol"] }, { press: keeper.orbit.press() }));
+    await assert.rejects(
+      world.finish(keeper.orbit.me.call(updateReview, { path: sharedPath, people: { remove: ["carol"] } }, { press: keeper.orbit.press() })),
+      { code: /^(?:nobody-asked|self-review)$/ },
+    );
+    await world.finish(as(keeper.orbit, "carol").call(sendBackReview, { path: sharedPath, version, reason: "Fix" }, { press: keeper.orbit.press() }));
+    assert.equal((await check(keeper.orbit)).state, "sent-back");
+  }
+  {
+    const { world, openDevice, a, meet, as } = await reviewCrew(t, 506), keeper = await openDevice("keeper", { [sharedPath]: sharedBody });
+    keeper.orbit.setRole("maintainer");
+    await meet(a, keeper);
+    const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: sharedPath, people: ["carol"] }))).out;
+    await world.finish(as(a.orbit, "carol").call(approveReview, { path: sharedPath, version }, { press: a.orbit.press() }));
+    await meet(a, keeper);
+    await assert.rejects(
+      world.finish(keeper.orbit.me.call(reopenReview, { path: sharedPath, people: ["keeper", "carol"] }, { press: keeper.orbit.press() })),
+      { code: "self-review" },
+    );
+  }
+});
+
+test("ask dialog reopen passes chosen reviewers to reopenReview in one call and options omit refused people", { tags: ["review.ask", "review.reopen"] }, async t => {
+  const optionsList = buildReviewerOptions([
+    { key: "alice", name: "Alice", ids: ["alice"], also: [], left: false },
+    { key: "bob", name: "Bob", ids: ["bob"], also: [], left: false },
+  ], [], new Set<string>(), "alice", "alice");
+  assert.equal(optionsList.some(o => o.id === "alice"), false);
+
+  const { world, openDevice, a, meet, check } = await reviewCrew(t, 507), keeper = await openDevice("keeper", { [sharedPath]: sharedBody });
+  keeper.orbit.setRole("maintainer");
+  await meet(a, keeper);
+  const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: sharedPath, people: ["keeper"] }))).out;
+  await meet(a, keeper);
+  await world.finish(keeper.orbit.me.call(approveReview, { path: sharedPath, version }, { press: keeper.orbit.press() }));
+  await meet(a, keeper);
+
+  const env = domHost();
+  const el = env.dom.document.createElement("div") as unknown as HTMLElement;
+  env.dom.document.body.appendChild(el as unknown as Node);
+  const stop = new AbortController();
+  const stay = keeper.orbit.stay(keeper.orbit.me, stop.signal);
+  const draw = keeper.orbit.part("review").living?.handlers.gives?.["review.ask"];
+  assert.ok(typeof draw === "function");
+  let closed = false;
+  (draw as (s: unknown, st: unknown) => void)({ el, signal: stop.signal, input: { path: sharedPath, people: ["carol"] }, title() {}, close() { closed = true; }, pressed: () => keeper.orbit.press(), host: env.host }, stay);
+  t.after(() => { stop.abort(); el.remove(); env.dispose(); });
+  for (let i = 0; i < 4; i++) { await world.run(); await new Promise(r => setTimeout(r, 5)); env.flushFrames(); }
+  const submitBtn = [...el.querySelectorAll("button")].find(b => /Ask|再次|审阅/i.test(b.textContent ?? "") && !b.className.includes("picker"));
+  assert.ok(submitBtn);
+  submitBtn.click();
+  for (let i = 0; i < 5; i++) { await world.run(); await new Promise(r => setTimeout(r, 5)); env.flushFrames(); }
+
+  const after = await check(keeper.orbit);
+  assert.equal(closed, true);
+  assert.equal(after.state, "waiting");
+  assert.deepEqual(after.turn, ["carol"]);
+});
+
+test("a departed asker does not turn an assigned maintainer-reviewer into the asker", { tags: ["review.approve"] }, async t => {
+  const { world, openDevice, a, meet, check, members } = await reviewCrew(t, 508), keeper = await openDevice("keeper", { [sharedPath]: sharedBody });
+  keeper.orbit.setRole("maintainer");
+  await meet(a, keeper);
+  const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: sharedPath, people: ["keeper"] }))).out;
+  await meet(a, keeper);
+  members.find(m => m.key === "alice")!.left = true;
+  const view = await check(keeper.orbit);
+  assert.equal(view.can.includes("approve"), true);
+  await world.finish(keeper.orbit.me.call(approveReview, { path: sharedPath, version }, { press: keeper.orbit.press() }));
+  assert.equal((await check(keeper.orbit)).approved, true);
+});
+
+test("imported team approvals count in checkReview once maintainer import is allowed", { tags: ["review.legacy"] }, async t => {
+  const { world, openDevice, a, meet, check } = await reviewCrew(t, 509), bobDev = await openDevice("bob", { [sharedPath]: sharedBody });
+  await meet(a, bobDev);
+  const { out: { file } } = await world.finish(a.orbit.me.call(ensureFile, { path: sharedPath }));
+  const req: ReviewRequest = { id: "old-req-1", round: 1, kind: "submit", version: "", versionAt: 0, note: "", by: "alice", agent: null, at: "2026-09-01T00:00:00.000Z" };
+  const dec: ReviewDecision = { id: "old-dec-1", round: 1, kind: "approve", version: "", versionAt: 0, reason: "", by: "alice", at: "2026-09-01T01:00:00.000Z", supersedes: [] };
+  const res = (await world.finish(a.orbit.me.call(oldReviewWriter.team, {
+    key: `review:${file.slice(5)}`,
+    record: { from: "team:review", place: sharedPath, at: "2026-09-01T01:00:00.000Z", by: { person: "alice" }, values: { file, requests: [req], decisions: [dec], asked: ["alice"], enough: "one" } },
+  }, { press: a.orbit.press() }))).out;
+  assert.equal(res, "taken");
+  await meet(a, bobDev);
+  const onBob = await check(bobDev.orbit);
+  assert.equal(onBob.state, "approved");
+  assert.equal(onBob.people.find(p => p.person === "alice")?.is, "approved");
+});
+
+test("pre-existing stored self-approval counts across sync and solo undo restores approval", { tags: ["review.approve", "review.people-decide"] }, async t => {
+  const { world, openDevice, a, meet, check } = await reviewCrew(t, 510), bobDev = await openDevice("bob", { [sharedPath]: sharedBody });
+  await meet(a, bobDev);
+  const { out: { file } } = await world.finish(a.orbit.me.call(ensureFile, { path: sharedPath }));
+  const version = versionOf(sharedBody);
+  const req: ReviewRequest = { id: "pre-req-1", round: 1, kind: "submit", version, versionAt: 1000, note: "", by: "alice", agent: null, at: "2026-12-20T00:00:00.000Z" };
+  const dec: ReviewDecision = { id: "pre-dec-1", round: 1, kind: "approve", version, versionAt: 1000, reason: "", by: "alice", at: "2026-12-20T01:00:00.000Z", supersedes: [] };
+  await world.finish(a.orbit.store.commit({
+    by: { person: "alice" }, via: "window", op: "review.submit",
+    do: [{
+      in: reviews.id, id: `review:${file.slice(5)}`, made: true, seen: [],
+      set: { file, [`requests/${req.id}`]: req, [`decisions/${dec.id}`]: dec, "asked/alice": true, enough: "every" },
+    }],
+  }));
+  await meet(a, bobDev);
+  const onBob = await check(bobDev.orbit);
+  assert.equal(onBob.state, "approved");
+  assert.equal(onBob.people.find(p => p.person === "alice")?.is, "approved");
+  const ev = evaluateReview({ requests: [req], decisions: [dec] }, version, { team: { asked: ["alice"], enough: "every", asker: "alice" } });
+  assert.equal(ev.state, "approved");
+
+  const solo = await desk(511);
+  try {
+    const sub = (await solo.a.agentCall(submitReview, { path: "Notes/Plan.md" })).out;
+    await solo.a.call(approveReview, { path: "Notes/Plan.md", version: sub.version });
+    const { act } = await solo.a.call(sendBackReview, { path: "Notes/Plan.md", version: sub.version, reason: "check" });
+    await solo.world.finish(solo.a.orbit.me.call(undo, { act }, { press: solo.a.orbit.press() }));
+    assert.equal((await solo.a.call(checkReview, { path: "Notes/Plan.md" })).out.approved, true);
+  } finally {
+    await solo.a.device.close();
+  }
+});
+
 
 test("evaluateReview leaves an unanswered team asker out of people and missing but keeps stored decisions counting", { tags: ["review.approve", "review.people-decide"] }, () => {
   const request = (by: string): ReviewRequest => ({ id: "req-" + by, round: 1, kind: "submit", version: "v1", versionAt: 1, note: "", by, agent: null, at: "2026-12-30T10:00:00.000Z" });

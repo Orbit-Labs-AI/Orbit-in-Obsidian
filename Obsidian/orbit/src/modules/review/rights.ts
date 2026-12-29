@@ -23,7 +23,7 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
   for (const row of rows) {
     for (const one of row.requests) {
       const stamp = look.wrote(reviews, row.review, "requests", one.id), author = authorOf(stamp);
-      const person = stamp && who(one.by, stamp);
+      const person = stamp ? (stamp.old ? oldPerson(one.by) ?? (one.by === "" ? "" : null) : who(one.by, stamp)) : null;
       const valid = solo || person !== null && (Boolean(stamp?.old) || author !== null && who(author.person, stamp!) === person);
       if (valid) requests.set(one.id, solo ? one : { ...one, by: person! });
     }
@@ -33,7 +33,7 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
       const key = solo ? one.id : `${person ?? ""}\0${one.id}`;
       if (his) { decisions.set(key, solo ? one : { ...one, by: person! }); seenIds.add(one.id); } else empty.set(one.id, one);
     }
-    for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp && who(one, stamp); if (person) asked.add(person); }
+    for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp ? (stamp.old ? oldPerson(one) : who(one, stamp)) : null; if (person) asked.add(person); }
   }
   const enough = rows.some(row => row.enough === "every" || row.$?.open?.some(o => o.is === "other-value" && o.field === "enough" && o.value === "every")) ? "every" : "one";
   const due = rows.flatMap(row => [...row.due ? [row.due] : [], ...row.$?.open?.flatMap(one =>
@@ -46,8 +46,10 @@ export function askerOf(held: Pick<Held, "requests" | "decisions">): ReviewReque
   const round = Math.max(1, ...held.requests.map(one => one.round), ...held.decisions.map(one => one.round));
   return newest(held.requests.filter(one => one.round === round && one.kind !== "give-back"));
 }
-export const teamOf = (held: Held, left?: (person: string) => boolean): ReviewTeam =>
-  ({ asked: held.asked, enough: held.enough, asker: askerOf(held)?.by || null, ...left && { left } });
+export const teamOf = (held: Held, left?: (person: string) => boolean): ReviewTeam => {
+  const author = askerOf(held)?.by || null;
+  return { asked: held.asked, enough: held.enough, asker: author, author, ...left && { left } };
+}
 
 export interface Actor extends Pick<By, "agent"> {
   readonly person: string; readonly solo: boolean; readonly maintains: boolean;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withdraw } from "../../../src/contracts/decision.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
-import { byMember, listMetrics, metricsModule, shareWriting, updateDays, type Asked } from "../../../src/contracts/metrics.ts";
+import { byMember, listMetrics, metricsModule, noteKey, shareWriting, updateDays, type Asked } from "../../../src/contracts/metrics.ts";
 import { updateSettings, type Day } from "../../../src/kernel/index.ts";
 import { localDay } from "../../../src/shared/day.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -93,6 +93,34 @@ test("revoking writing sharing withdraws already stored day rows from team sums 
   assert.doesNotMatch(JSON.stringify(total), /bob/);
   const own = (await world.finish(bob.me.call(listMetrics, { ...query, who: "me" }))).out;
   assert.equal(own.figures[0]?.value, 1000);
+  await close();
+});
+
+test("same-day writing after resume counts only post-resume words in team and single-member views", { tags: ["metrics.member-scope"] }, async () => {
+  const { world, ann, bob, meet, allow, close } = await two();
+  const a = noteKey("A.md"), b = noteKey("B.md"), shared = noteKey("Shared.md"), dayD = day;
+  await world.finish(ann.me.call(updateDays, { days: [{ day: dayD, from: "counted", notes: { [a]: { own: 10 } } }] }));
+  await world.finish(bob.me.call(updateDays, { days: [{ day: dayD, from: "counted", notes: { [b]: { own: 1000 } } }] }));
+  await meet();
+  const share = (value: boolean) => world.finish(bob.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: value } }, { press: bob.press() }));
+  world.now += 60_000;
+  await share(false);
+  await meet();
+  world.now += 60_000;
+  await share(true);
+  await meet();
+  world.now += 60_000;
+  await world.finish(bob.me.call(updateDays, { days: [{ day: dayD, from: "counted", notes: { [shared]: { own: 15 } } }] }));
+  await allow(true);
+  await meet();
+
+  const q: Asked = { days: 7, to: dayD, metrics: ["metrics.words"], also: ["people"] };
+  const everyone = (await world.finish(ann.me.call(listMetrics, q))).out;
+  const bobListed = everyone.people?.find(p => p.person === "bob")?.figures["metrics.words"] ?? 0;
+  const bobAlone = (await world.finish(ann.me.call(listMetrics, { ...q, who: "bob" }))).out;
+  assert.equal(bobListed, 15);
+  assert.equal(bobAlone.figures[0]?.value, bobListed);
+  assert.equal(everyone.figures[0]?.value, 10 + bobListed);
   await close();
 });
 

@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { nameOfAssignee, tasks as collection, type FileKey } from "../../../../src/contracts/task.ts";
+import { cancelTask, nameOfAssignee, oldTaskWriter, repeatTask, tasks as collection, type FileKey, type TaskKey } from "../../../../src/contracts/task.ts";
+import type { ProjectKey } from "../../../../src/contracts/project.ts";
 import { Tx } from "../../../../src/kernel/store/tx.ts";
 import { readJournalTask, readNote, readTaskLogs, repeatOf, settle, toRecords, type Known, type OldPage, type TakenTask } from "../../../../src/modules/task/old/index.ts";
 import { eligible } from "../../../../src/modules/task/rights.ts";
 import { heldOf } from "../../../../src/shared/held.ts";
 import { open, type Device } from "../../../kernel/store/adapter.ts";
 import type { Remark } from "../../../../src/shared/old.ts";
-import { seeded } from "../../../kit/world/world.ts";
+import { seeded, Device as WorldDevice, World } from "../../../kit/world/world.ts";
+import { taskModules } from "../fixture.ts";
+import { nextRepeat } from "../../../../src/shared/days/repeat.ts";
+import { checkRepeat } from "../../../../src/modules/task/repeat.ts";
 import { anyPage, assertOldValues, old, pageOf, path, uuid } from "./old-build.ts";
 
 const known: Known = { person: login => login === "stranger" ? null : `gh-${login}`, file: where => where.startsWith("Lost/") ? null : `file:${where}`, project: text => `project:${text.trim().toLowerCase()}` };
@@ -229,6 +233,65 @@ test("passage remark speaks plainly to people and repeatOf maps words straight t
   assert.equal(repeatOf("every 2 years", false), null);
 });
 
+test("every migrated cycle produces a repeat rule accepted by checkRepeat and nextRepeat", () => {
+  const valid = [
+    { cycle: "weekdays", due: "2026-09-25", rule: { frequency: "weekly", weekdays: [1, 2, 3, 4, 5] }, from: "due" },
+    { cycle: "every 3 weeks", due: "2026-09-25", rule: { frequency: "weekly", interval: 3 }, from: "due" },
+    { cycle: "Every 2 Months", due: "", rule: { frequency: "monthly", interval: 2 }, from: "done" },
+  ] as const;
+  const { tasks } = taken(page(valid.map((one, i) => old(i + 1, { cycle: one.cycle, due: one.due }))));
+  for (const [i, one] of valid.entries()) {
+    const value = values(tasks, i + 1), repeat = value.repeat!;
+    assert.deepEqual(repeat, { rule: one.rule, from: one.from });
+    assert.equal(collection.fields.repeat.check(repeat).ok, true);
+    checkRepeat(repeat);
+    assert.ok(nextRepeat(repeat, one.due || null, "2026-09-25").following?.position?.due);
+  }
+  const bad = taken(page(["every 1000 days", "every 2 years"].map((cycle, i) => old(50 + i, { cycle }))));
+  for (const [i, cycle] of ["every 1000 days", "every 2 years"].entries()) {
+    const value = values(bad.tasks, 50 + i);
+    assert.equal(value.repeat, null);
+    assert.ok((value.tags ?? []).includes(cycle));
+  }
+});
+
+test("re-takeover backfills repeat on untouched open tasks but never on canceled or user-edited ones", async () => {
+  const world = new World(410), dev = new WorldDevice(world, taskModules, "gh-linwei");
+  const baseSetup = dev.setup.bind(dev);
+  dev.setup = () => ({ ...baseSetup(), workspace: { kind: "team", name: "Team" } });
+  const orbit = await dev.open();
+  try {
+    orbit.setRole("maintainer");
+    const { tasks } = taken(page([
+      old(1, { cycle: "weekly", due: "2026-09-25" }),
+      old(2, { cycle: "weekly", due: "2026-09-25" }),
+      old(3, { cycle: "weekly", due: "2026-09-25" }),
+    ]));
+    const byN = (n: number) => tasks.find(one => one.key === `task:${uuid(n)}`)!;
+    const takeItem = async (item: TakenTask, values?: Record<string, unknown>) =>
+      (await world.finish(orbit.me.call(oldTaskWriter.team, { key: item.key, record: { ...item.record, values: values ?? item.record.values } }, { press: orbit.press() }))).out;
+    const stripRepeat = (item: TakenTask) => {
+      const { repeat: _repeat, ...rest } = item.record.values as Record<string, unknown>;
+      return rest;
+    };
+    for (const n of [1, 2, 3]) await takeItem(byN(n), stripRepeat(byN(n)));
+
+    await world.finish(orbit.me.call(repeatTask, { tasks: [byN(2).key as TaskKey], repeat: { rule: { frequency: "monthly" }, from: "due" } }));
+    await world.finish(orbit.me.call(cancelTask, { tasks: [byN(3).key as TaskKey], reason: "done" }));
+
+    const r1 = await takeItem(byN(1)), r2 = await takeItem(byN(2)), r3 = await takeItem(byN(3));
+    const row1 = orbit.me.get(collection, byN(1).key)!, row2 = orbit.me.get(collection, byN(2).key)!, row3 = orbit.me.get(collection, byN(3).key)!;
+    assert.equal(r1, "taken");
+    assert.deepEqual(row1.repeat, { rule: { frequency: "weekly" }, from: "due" });
+    assert.deepEqual(row1.$.open, []);
+    assert.deepEqual(row2.repeat, { rule: { frequency: "monthly" }, from: "due" });
+    assert.deepEqual(row2.$.open, []);
+    assert.equal(row3.repeat, null);
+  } finally {
+    await dev.close();
+  }
+});
+
 test("legacy repeat cycles become active stored rules in values that survive takeover without later remarks", async () => {
   const cases = [
     { cycle: "daily", due: "2026-09-25", rule: { frequency: "daily" }, from: "due" },
@@ -258,16 +321,4 @@ test("legacy repeat cycles become active stored rules in values that survive tak
     assert.deepEqual(row.repeat, { rule: one.rule, from: one.from });
   }
   await device.close();
-});
-
-test("passage remark speaks plainly to people and repeatOf maps words straight to stored rules without YEARLY", () => {
-  const { remarks } = taken(page([old(1, { sourceId: uuid(60), note: "Docs/Source.md", sourceHeading: "Plan", sourceBlock: "abc" })]));
-  assert.deepEqual(remarks.find(one => one.field === "sourceId")!.says, {
-    zh: "这项任务由笔记中的一段原文转来，Orbit 无法自动找回这段原文。原来的位置附在这里，需要时可重新选中并补充到任务。",
-    en: "This task was made from a passage that Orbit can’t attach by itself. Its old location is kept here; select the passage again to add it to the task.",
-  });
-  assert.deepEqual(repeatOf("daily", true), { rule: { frequency: "daily" }, from: "due" });
-  assert.deepEqual(repeatOf("Every 2 weeks", false), { rule: { frequency: "weekly", interval: 2 }, from: "done" });
-  assert.equal(repeatOf("every year", false), null);
-  assert.equal(repeatOf("every 2 years", false), null);
 });

@@ -15,6 +15,7 @@ export function program(post: (reply: unknown) => void) {
       }
       case "compare": return live.compare(message.notes);
       case "begin": return live.begin(message.day, message.at, message.apart);
+      case "sharing": return live.sharing(message.shared, message.at);
       case "observe": return live.observe(message.seen, message.baseline);
       case "move": return live.move(message.from, message.to, message.title, message.day, message.apart);
       case "attach": return live.attach(message.day, message.apart, message.count);

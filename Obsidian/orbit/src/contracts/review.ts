@@ -154,6 +154,7 @@ export interface ReviewTeam {
   readonly enough: Enough;
   /** Whoever began the round, a person also where his agent did it: his turn when changes are requested or nobody is left to look. */
   readonly asker: string | null;
+  readonly author?: string | null;
   readonly left?: (person: string) => boolean;
 }
 export interface ReviewKnown {
@@ -201,7 +202,7 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   const fits = (one: ReviewDecision) => !one.version || !currentVersion || holds(one.version);
   const standing = [...answers.values()], blocks = standing.filter(one => one.kind === "send-back"), approvals = standing.filter(one => one.kind === "approve");
   const sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one) && asked.includes(whose(one)));
-  const missing = asked.filter(one => !answers.has(one) && (!team || one !== team.asker)), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
+  const author = team ? team.author ?? team.asker : null, missing = asked.filter(one => !answers.has(one) && one !== author), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
   const state: ReviewState = withdrawn ? "withdrawn" : blocks.length ? "sent-back" : enough ? "approved" : lapsed.length && (!every || !missing.length) ? "changed"
     : latestRequest?.kind === "revise" ? "revised" : "waiting";
   const holding = (state === "sent-back" ? blocks : state === "approved" ? sound : state === "changed" ? lapsed : [])[0] ?? null;
@@ -211,7 +212,7 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   const waiting = state === "waiting" || state === "revised" || state === "changed";
 
   const left = (one: string) => team?.left?.(one) ?? false, last = (one: string) => answers.get(one) ?? given.find(d => d.by === one) ?? null;
-  const people = !team ? [] : [...new Set([...asked, ...given.map(whose)])].filter(one => one !== team.asker || answers.has(one)).map((one): ReviewPerson => {
+  const people = !team ? [] : [...new Set([...asked, ...given.map(whose)])].filter(one => one !== author || answers.has(one)).map((one): ReviewPerson => {
     const decision = last(one);
     return { person: one, decision, is: !decision ? left(one) ? "left" : "waiting" : decision.kind === "send-back" ? "sent-back" : fits(decision) ? "approved" : "changed" };
   });

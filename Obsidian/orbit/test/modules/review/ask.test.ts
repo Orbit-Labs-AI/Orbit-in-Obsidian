@@ -138,7 +138,7 @@ test("each author of a simultaneous cross-request answers on the review record w
     assert.ok(before.can.includes("withdraw"));
     if (one.me.me === askerId) {
       assert.ok(!before.can.includes("approve"));
-      await assert.rejects(world.finish(one.me.call(approveReview, { path, version }, { press: one.press() })), { code: "not-asked" });
+      await assert.rejects(world.finish(one.me.call(approveReview, { path, version }, { press: one.press() })), { code: "self-review" });
       continue;
     }
     await world.finish(one.me.call(approveReview, { path, version }, { press: one.press() }));

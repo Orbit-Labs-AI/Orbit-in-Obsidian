@@ -260,20 +260,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
               due: dueValue,
             }, { press });
           } else if (mode === "reopen" && out?.review) {
-            await stay.call(reopenReview, { review: out.review }, { press });
-            if (stay.may(updateReview, { review: out.review }).yes) {
-              const existing = new Set(out.people.filter(one => one.is !== "left").map(one => one.person));
-              const add = chosen.filter(id => !existing.has(id));
-              const remove = [...existing].filter(id => !chosen.includes(id));
-              if (add.length || remove.length || dueValue !== out.due || (chosen.length >= 2 && chosenEnough !== out.enough)) {
-                await stay.call(updateReview, {
-                  review: out.review,
-                  ...((add.length || remove.length) ? { people: { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } } : {}),
-                  ...(chosen.length >= 2 ? { enough: chosenEnough } : {}),
-                  due: dueValue,
-                });
-              }
-            }
+            await stay.call(reopenReview, { review: out.review, people: chosen, enough: chosenEnough, due: dueValue }, { press });
           } else {
             const payload: Record<string, unknown> = {
               ...target,

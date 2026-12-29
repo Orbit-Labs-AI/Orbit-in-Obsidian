@@ -66,6 +66,19 @@ export function effects(look: Look, changes: readonly Change[], actor: Actor, vi
     if (!keys) entering.set(change.in, keys = new Map());
     keys.set(change.id, change.made ? "new" : "restoring");
   }
+  const peerCache = new Map<string, readonly (Known<AnyCollection> & { key: string })[]>();
+  const peersFor = (of: AnyCollection) => {
+    let list = peerCache.get(of.id);
+    if (!list) {
+      list = [...look.all(of)].flatMap(row => {
+        const id = row[Object.keys(of.key)[0]!] as string;
+        const item = known(look, of, id);
+        return item ? [{ key: id, ...item }] : [];
+      });
+      peerCache.set(of.id, list);
+    }
+    return list;
+  };
   return ({ of, reads, may }: RecordRule, { id: key, made, set }: Change): May => {
     const other = (collection: AnyCollection, id: string, include?: "restoring") => {
       if (of !== collection && !reads.includes(collection)) throw new Error("Undeclared collection");
@@ -80,8 +93,9 @@ export function effects(look: Look, changes: readonly Change[], actor: Actor, vi
     const current = known(look, of, key, true);
     if (!current) throw new Error("Record unavailable");
     if (Object.hasOwn(set, "$gone")) return may({ ...base, ...current, is: set.$gone ? "delete" : "restore" }, actor);
-    for (const [field, next] of Object.entries(values(of, set, current.before))) {
-      const allowed = may({ ...base, ...current, is: "change", field, old: current.before[field], new: next }, actor);
+    const after = values(of, set, current.before);
+    for (const [field, next] of Object.entries(after)) {
+      const allowed = may({ ...base, ...current, after, batch: changes, peers: peersFor(of), is: "change", field, old: current.before[field], new: next }, actor);
       if (allowed?.yes !== true) return allowed;
     }
     return { yes: true };
