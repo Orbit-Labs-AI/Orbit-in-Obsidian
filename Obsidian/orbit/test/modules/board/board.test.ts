@@ -323,7 +323,7 @@ test("clamped nested rows beyond DEEPEST show parent Path in list and table for 
   })
   const check = (id: string, view: BoardView, opts: { phone?: boolean; slim?: boolean }) => {
     const asked = askedOf(view)
-    const rows = new Rows({ shown: { value: null }, asked: { value: asked }, fields: { value: asked.fields }, projects: { value: [] }, ...(opts.phone !== undefined ? { phone: { value: opts.phone } } : {}), ...(opts.slim !== undefined ? { slim: { value: opts.slim } } : {}) } as never)
+    const rows = new Rows({ shown: { value: null }, asked: { value: asked }, at: { value: {} }, fields: { value: asked.fields }, projects: { value: [] }, ...(opts.phone !== undefined ? { phone: { value: opts.phone } } : {}), ...(opts.slim !== undefined ? { slim: { value: opts.slim } } : {}) } as never)
     const row = boardRows(chain, source, asked).rows.find(one => one.kind === "item" && one.id === `task:${id}`)
     const path = rows.belongs(row as never, false) as { props: { steps: { id: string }[]; most?: number; line?: boolean } } | false
     return path ? { steps: path.props.steps.map(step => step.id), most: path.props.most, line: path.props.line } : null
