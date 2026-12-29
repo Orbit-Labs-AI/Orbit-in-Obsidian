@@ -50,8 +50,13 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
   const id = device.key, prefix = "orbit/log/1\n";
   if (!id || !person) return;
   const decode = (value: string) => Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), ch => ch.charCodeAt(0));
+  const authentic = async (text: string, { seal, sig }: { seal: string; sig: string }) => {
+    if (!text.startsWith(prefix) || !/^[\w-]{43}$/.test(seal) || !/^[\w-]{86}$/.test(sig)) return false;
+    const key = await crypto.subtle.importKey("raw", decode(seal), "Ed25519", false, ["verify"]);
+    return crypto.subtle.verify("Ed25519", key, decode(sig), utf8.encode(text));
+  };
   return {
-    id,
+    id, authentic,
     async sign(text) {
       if (!text.startsWith(prefix) || device.key !== id) throw new Error("Wrong log signing context");
       return (await device.sign("log", text.slice(prefix.length))).signature;

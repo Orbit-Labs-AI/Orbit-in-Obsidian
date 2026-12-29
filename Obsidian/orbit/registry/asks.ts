@@ -180,6 +180,7 @@ export const stays = [
   { kind: "operation", id: "graph.import-places", gate: "never", zone: "work", rule: "rights", why: "Only a maintainer can import the team's earlier card positions with their previous authors." },
   { kind: "operation", id: "graph.import-places-solo", gate: "never", zone: "work", rule: "rights", why: "Only the vault owner can bring over personal card positions from an earlier version." },
   { kind: "operation", id: "guard.approve-build", gate: "never", zone: "core", rule: "rights", why: "Approves executable plugin files for other team devices." },
+  { kind: "operation", id: "guard.begin-team", gate: "never", zone: "core", rule: "rights", why: "Only a person can accept the first administrator role and confirm the team's private folder." },
   { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
   { kind: "operation", id: "guard.forget-held-config", gate: "never", zone: "core", rule: "internal", why: "Removes this device’s resolved holds only after verification or replacement." },
   { kind: "operation", id: "guard.hand-over-maintainers", gate: "never", zone: "core", rule: "rights", why: "Changes who can administer the team." },

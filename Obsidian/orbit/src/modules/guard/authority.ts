@@ -34,10 +34,13 @@ export interface RosterTerm {
   readonly atMs: number;
   readonly before: readonly string[];
   readonly after: readonly string[];
+  readonly pinned?: ReadonlySet<string>;
+  readonly acts?: Readonly<Record<string, number>>;
 }
 
 export interface ResolvedRoster {
   readonly needsAppointment?: boolean;
+  readonly founders?: readonly string[];
   readonly administrator: string | null;
   readonly verified: boolean | null;
   readonly maintainers: readonly string[];
@@ -71,12 +74,13 @@ function extractTerms(record: MaintainerRoster): readonly RosterTerm[] {
   const out: RosterTerm[] = [], seen = new Set<string>();
   const push = (id: string, value: unknown): void => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    const { at, before: b, after: a } = value as Record<string, unknown>;
+    const { at, before: b, after: a, pinned: p, acts } = value as Record<string, unknown>;
     const atMs = typeof at === "string" ? Date.parse(at) : NaN;
     const before = parseWrittenList(b), after = parseWrittenList(a);
     if (!Number.isFinite(atMs) || (!before.length && !after.length) || samePeople(before, after)) return;
-    const dedup = `${atMs}|${before}=>${after}`;
-    if (!seen.has(dedup)) { seen.add(dedup); out.push({ id, at: at as string, atMs, before, after }); }
+    const pinned = Array.isArray(p) && p.every(sum => typeof sum === "string") ? new Set(p as string[]) : undefined;
+    const dedup = `${atMs}|${before}=>${after}|${pinned ? [...pinned].sort().join(",") : "-"}`;
+    if (!seen.has(dedup)) { seen.add(dedup); out.push({ id, at: at as string, atMs, before, after, ...pinned && { pinned }, ...acts != null && typeof acts === "object" && { acts: acts as Record<string, number> } }); }
   };
   for (const [id, entry] of Object.entries(record.terms ?? {})) push(id, entry);
   for (const open of record.$.open) if (open.is === "other-value" && open.field.startsWith("terms/")) push(open.field.slice(6), open.value);
@@ -101,16 +105,49 @@ const emptyRoster = (genesis: string | null = null, reason?: Words): ResolvedRos
   ...(reason ? { reason } : {}),
 });
 
+export function foundingChoices(record: MaintainerRoster) {
+  const choices = new Map<string, string>();
+  if (record.founding) choices.set(record.founding.person, record.founding.folder);
+  for (const other of record.$.open) {
+    if (other.is !== "other-value" || other.field !== "founding") continue;
+    const value = maintainerRoster.fields.founding.check(other.value);
+    if (value.ok && value.value) choices.set(value.value.person, value.value.folder);
+  }
+  return choices;
+}
+
+const rosterSides = (record: MaintainerRoster) =>
+  [parseWrittenList(record.written), ...record.$.open.flatMap(open => open.is === "other-value" && open.field === "written" ? [parseWrittenList(open.value)] : [])].filter(side => side.length > 0);
+
 export function resolveRoster(
   record: MaintainerRoster | undefined,
   gitSnapshot?: GitMaintainerSnapshot | null,
 ): ResolvedRoster {
+  if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length && !continuesGit(record, gitSnapshot)) {
+    return {
+      ...emptyRoster(gitSnapshot.genesis),
+      verified: true,
+      administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
+      needsAppointment: !gitSnapshot.diverged && gitSnapshot.maintainers.length > 1,
+      maintainers: uniqueSorted(gitSnapshot.maintainers), diverged: gitSnapshot.diverged, source: "git",
+    };
+  }
   if (record) {
     if (record.$.open.some(item => item.is === "incomplete" || item.is === "unreadable" || item.is === "too-many")) {
       return emptyRoster(record.genesis ?? null, {
         zh: "维护者名单尚未同步完整或存在无法读取的字段，暂按未验证处理。",
         en: "The maintainer list is incomplete or unreadable; treating this device as unverified.",
       });
+    }
+
+    if (record.$.open.some(item => (item.is === "other-value" || item.is === "in-question") && item.field === "administrator")) {
+      const founders = [...foundingChoices(record).keys()].sort();
+      if (founders.length > 1) return {
+        ...emptyRoster(record.genesis ?? null), verified: true, diverged: true, founders, source: "store",
+        maintainers: uniqueSorted(record.members.filter(person => !founders.includes(person) && rosterSides(record).every(side => side.includes(person)))),
+        disputed: new Set(founders), terms: extractTerms(record),
+      };
+      return { ...emptyRoster(record.genesis ?? null, handOverMaintainers.refuses.unverified), diverged: true };
     }
 
     const logins: Record<string, string> = {};
@@ -120,12 +157,8 @@ export function resolveRoster(
     }
 
     const terms = extractTerms(record), members = uniqueSorted(record.members ?? []), writtenHead = parseWrittenList(record.written);
-    const writtenConflicts = record.$.open
-      .filter((item): item is Extract<typeof item, { is: "other-value" }> => item.is === "other-value" && item.field === "written")
-      .map(item => parseWrittenList(item.value))
-      .filter(side => side.length > 0);
+    const writtenSides = rosterSides(record), writtenConflicts = writtenSides.slice(writtenHead.length ? 1 : 0);
     const memberConflicts = record.$.open.some(item => item.is === "other-value" && (item.field === "members" || item.field.startsWith("members/")));
-    const writtenSides = [writtenHead, ...writtenConflicts].filter(side => side.length > 0);
     let effective = members, diverged = false;
 
     if (!effective.length) {
@@ -136,34 +169,41 @@ export function resolveRoster(
     }
 
     if (effective.length) {
-      const disputedAdmin = record.$.open.some(item => item.is === "other-value" && item.field === "administrator");
       const candidate = record.administrator ?? (!diverged && effective.length === 1 ? effective[0] : undefined);
       return {
         ...emptyRoster(record.genesis ?? gitSnapshot?.genesis ?? null),
         verified: true,
-        administrator: !disputedAdmin && candidate && effective.includes(candidate) ? candidate : null,
+        administrator: candidate && effective.includes(candidate) ? candidate : null,
         needsAppointment: !record.administrator && !record.$.open.length && !diverged && effective.length > 1 && record.source !== "store",
         maintainers: effective, logins, terms, disputed: diverged ? computeDisputed(writtenSides) : new Set(), diverged, source: record.source,
       };
     }
   }
 
-  if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length) {
-    return {
-      ...emptyRoster(gitSnapshot.genesis),
-      verified: true,
-      administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
-      needsAppointment: !gitSnapshot.diverged && gitSnapshot.maintainers.length > 1,
-      maintainers: uniqueSorted(gitSnapshot.maintainers), diverged: gitSnapshot.diverged, source: "git",
-    };
-  }
-
   return emptyRoster(gitSnapshot?.genesis ?? null, gitSnapshot?.reason);
 }
 
+function continuesGit(record: MaintainerRoster | undefined, git: GitMaintainerSnapshot): boolean {
+  return record?.source === "store" && !record.founding && (record.genesis ?? null) === (git.genesis ?? null);
+}
+
+export function appointsOnly(change: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, before: ResolvedRoster, actor: string): boolean {
+  const { set } = change, paths = Object.keys(set);
+  if (!appointsFirst(before, actor, set.administrator)) return false;
+  if (!change.made) return paths.every(path => path === "administrator" || path === "source" && set.source === "store");
+  const members = paths.filter(path => path.startsWith("members/")).map(path => path.slice("members/".length));
+  return paths.every(path => ["administrator", "written", "genesis", "source", "$order/members"].includes(path) || path.startsWith("members/") && set[path] === true
+      || (path === "founding" || path === "terms" || path === "logins") && (set[path] == null || typeof set[path] === "object" && !Object.keys(set[path] as object).length))
+    && set.source === "store" && set.genesis === before.genesis && samePeople(members, before.maintainers)
+    && Array.isArray(set.written) && samePeople(set.written as string[], before.maintainers);
+}
+
+function mayAppoint(roster: ResolvedRoster, actor: string): boolean {
+  return !!roster.needsAppointment && roster.verified === true && !roster.administrator && roster.maintainers.includes(actor);
+}
+
 function appointsFirst(roster: ResolvedRoster, actor: string, successor: unknown): successor is string {
-  return !!roster.needsAppointment && roster.verified === true && !roster.administrator && roster.maintainers.includes(actor)
-    && typeof successor === "string" && roster.maintainers.includes(successor);
+  return mayAppoint(roster, actor) && typeof successor === "string" && roster.maintainers.includes(successor);
 }
 
 export function applyHandover(
@@ -212,6 +252,7 @@ export interface MaintainerRecordActor {
   readonly person: string;
   readonly maintains: boolean;
   readonly solo: boolean;
+  readonly beginning?: boolean;
 }
 
 export type MaintainerRecordChange =
@@ -220,7 +261,7 @@ export type MaintainerRecordChange =
   | { readonly is: "change"; readonly key: Key<"roster">; readonly field: string; readonly old: unknown; readonly new: unknown; readonly before: MaintainerRoster };
 
 export function checkTeamRule(_change: unknown, by: MaintainerRecordActor): May {
-  return by.solo || by.maintains ? { yes: true } : {
+  return by.solo || by.maintains && !by.agent ? { yes: true } : {
     yes: false, code: "maintainers",
     says: { zh: "只有维护者可以修改团队保护规则。", en: "Only a verified maintainer can change team protection rules." },
   };
@@ -275,6 +316,37 @@ function sameLogins(a: Readonly<Record<string, string>> | undefined, b: Readonly
   return left.length === right.length && left.every(([k, v]) => b[k] === v);
 }
 
+const entriesOf = (set: Readonly<Record<string, unknown>>, field: string): [string, unknown][] =>
+  Object.entries(set).flatMap(([path, value]) => path.startsWith(field + "/") && value !== null ? [[path.slice(field.length + 1), value] as [string, unknown]] : []);
+const isEmpty = (value: unknown) => value == null || typeof value === "object" && !Object.keys(value).length;
+
+/** An import of the old list counts on every device once it says the same as the verified Git history. */
+export function importsVerified({ made, set }: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, actor: string, git: ResolvedRoster): boolean {
+  if (!made || git.verified !== true || git.source !== "git" || (set.genesis ?? null) !== git.genesis) return false;
+  return importsLegacyRoster({
+    administrator: set.administrator as null, members: entriesOf(set, "members").map(([person]) => person), written: Array.isArray(set.written) ? set.written as string[] : [],
+    logins: Object.fromEntries(entriesOf(set, "logins")) as Record<string, string>, terms: Object.fromEntries(entriesOf(set, "terms")) as {}, genesis: set.genesis as string | null, source: set.source as "old",
+  }, actor, git);
+}
+
+/** Only adds signed lists of erases. Where there is no record yet, it writes down the whole roster as it stood and nothing else. */
+export function keepsErases(change: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, before: ResolvedRoster, actor: string): boolean {
+  const { set } = change, paths = Object.keys(set);
+  if (before.verified !== true || !before.maintainers.includes(actor) || !paths.some(path => path.startsWith("terms/erased:") && set[path] !== null)) return false;
+  const people = (value: unknown): boolean => Array.isArray(value) && new Set(value).size === value.length && samePeople(value as string[], before.maintainers);
+  if (change.made) {
+    const plain = ["administrator", "written", "genesis", "source", "$order/members"], empty = ["founding", "terms", "logins"], named = ["members/", "logins/", "terms/erased:"];
+    return paths.every(path => plain.includes(path) || empty.includes(path) && isEmpty(set[path]) || named.some(field => path.startsWith(field)) && set[path] !== null)
+      && (set.administrator ?? null) === before.administrator && (set.genesis ?? null) === before.genesis && set.source === (before.source ?? "store")
+      && people(set.written) && (set["$order/members"] == null || people(set["$order/members"]))
+      && entriesOf(set, "members").every(([, value]) => value === true) && people(entriesOf(set, "members").map(([person]) => person))
+      && sameLogins(Object.fromEntries(entriesOf(set, "logins")) as Record<string, string>, before.logins)
+      && entriesOf(set, "terms").every(([, value]) => validAttestTerm(value, before.maintainers));
+  }
+  return paths.every(path => path.startsWith("terms/erased:") ? set[path] === null || validAttestTerm(set[path], before.maintainers)
+    : path.startsWith("terms/") && set[path] === null && before.administrator === actor);
+}
+
 function attestsErases(change: MaintainerRecordChange, roster: ResolvedRoster | undefined): boolean {
   if (roster?.verified !== true || !roster.maintainers.length) return false;
   if (change.is === "change") {
@@ -306,11 +378,22 @@ function attestsErases(change: MaintainerRecordChange, roster: ResolvedRoster | 
 
 export function checkMaintainerRecord(change: MaintainerRecordChange, by: MaintainerRecordActor, founding?: ResolvedRoster): May {
   if (by.solo) return { yes: true };
+  if (by.beginning && !by.agent && change.is === "create" && change.key === TEAM_ROSTER_KEY &&
+      founding?.source === null && !founding.diverged && !founding.verified && isValidPersonId(by.person)) {
+    const { administrator, members, written, terms, logins, genesis, source } = change.set;
+    if (source === "store" && !genesis && administrator === by.person && members?.length === 1 && members[0] === by.person &&
+      written?.length === 1 && written[0] === by.person && !Object.keys(terms ?? {}).length && !Object.keys(logins ?? {}).length) return { yes: true };
+  }
   const roster = change.is === "create" ? founding : resolveRoster(change.before);
+  if (by.beginning && !by.agent && change.is === "change" && change.key === TEAM_ROSTER_KEY &&
+      roster?.founders?.length === 2 && roster.founders.includes(by.person) && ["administrator", "members", "written", "founding"].includes(change.field)) {
+    if (change.field !== "administrator" || change.new === roster.founders.find(person => person !== by.person)) return { yes: true };
+  }
   const initial = roster && (change.is === "create"
     ? appointsFirst(roster, by.person, change.set.administrator) && samePeople(roster.maintainers, change.set.members ?? [])
       && samePeople(roster.maintainers, change.set.written ?? [])
-    : change.is === "change" && change.field === "administrator" && appointsFirst(roster, by.person, change.new));
+    : change.is === "change" && (change.field === "administrator" ? appointsFirst(roster, by.person, change.new)
+      : change.field === "source" && change.new === "store" && mayAppoint(roster, by.person)));
   const legacy = change.is === "create" && importsLegacyRoster(change.set, by.person, founding);
   const attest = attestsErases(change, roster);
   if (by.agent || !by.maintains || by.person !== roster?.administrator && !initial && !legacy && !attest || change.key !== TEAM_ROSTER_KEY) {
