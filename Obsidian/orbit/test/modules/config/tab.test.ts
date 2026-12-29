@@ -73,8 +73,7 @@ test("system.diagnostics-log keeps the device log in Advanced even without telem
   assert.ok(rows.some(row => row.id === "part:system.state"));
   const advanced = page.groups.find(group => group.look === "advanced");
   assert.ok(advanced && advanced.rows.some(row => row.id === "maintenance.advanced"));
-  assert.ok(advanced.rows.some(row => row.id === "part:system.log"));
-  assert.ok(!page.groups.filter(group => group !== advanced).flatMap(group => group.rows).some(row => row.id === "part:system.log"));
+  assert.ok(page.groups.findIndex(group => group.rows.some(row => row.id === "part:system.log")) > page.groups.indexOf(advanced), "the device log stands behind the fold, in a group of its own");
 });
 
 test("the sync page can introduce protection without a sync module", { tags: ["guard.private-folder", "guard.mass-deletion"] }, () => {
@@ -213,7 +212,7 @@ test("only pages whose modules are installed appear, and team-only pages stay hi
   const writingFold = writingSolo.groups.find(g => g.id === "writing.fold");
   assert.ok(writingFold && writingFold.look === "advanced");
   assert.equal(writingFold.rows[0]?.id, "writing.advanced");
-  assert.ok(writingFold.rows.some(r => r.id === "comment.auto-collapse-margin"));
+  assert.ok(writingSolo.groups.find(g => g.id === "writing/comments")?.rows.some(r => r.id === "comment.auto-collapse-margin"), "the row of an advanced group stands behind the fold, in its own group");
 
   const team = createStandinStay({ workspace: { kind: "team", name: "Coastal birds", role: "maintainer" }, modules: installed });
   const teamGroups = buildTabGroups({ host: fakeHost("en"), stay: team.stay, modules: installed });
@@ -295,8 +294,8 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
   assert.equal(standin.stats.settingReads, 0, "opening a page does 0 eager setting reads");
   assert.equal(standin.stats.explainReads, 0, "opening a page does 0 eager explain reads");
 
-  const writingFold = writingGroups.find(g => g.id === "writing.fold")!;
-  const foldedRow = writingFold.rows.find((r): r is TabRow => !isPage(r) && r.id !== "writing.advanced" && !r.id.endsWith(".heading"))!;
+  const behind = writingGroups.slice(writingGroups.findIndex(g => g.id === "writing.fold") + 1);
+  const foldedRow = behind.flatMap(g => g.rows).find((r): r is TabRow => !isPage(r))!;
   const stopFolded = foldedRow.draw({});
   assert.equal(standin.stats.explainReads, 0, "folded rows do not mount while the fold is closed");
   stopFolded();
