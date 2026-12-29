@@ -1,4 +1,5 @@
-import { groups, identityChanged, memberFolders, people, type MemberGroup, type Members } from "../../../../contracts/identity.ts";
+import { usernameOf } from "./naming.ts";
+import { earlierNames, groups, identityChanged, memberFolders, people, type MemberGroup, type Members } from "../../../../contracts/identity.ts";
 import type { Context, Look } from "../../../../kernel/index.ts";
 import type { List, Me } from "../../rules.ts";
 import { compare, names, type Noted } from "./names.ts";
@@ -27,13 +28,20 @@ export function directory(context: Context, now: () => List, me: Me): Directory 
     })).sort((a, b) => compare(a.name, b.name) || (a.key < b.key ? -1 : 1)) };
     return grouped!.all;
   };
-  if (team) for (const collection of [people, groups, memberFolders] as const)
+  if (team) for (const collection of [people, groups, memberFolders, earlierNames] as const)
     context.defer(context.live(collection, {}, (_, __, caller) => context.emit(identityChanged, null, caller)));
   return {
     note,
     list: () => team ? current().rows : [],
     of: id => team ? current().of(id) : null,
     groups: () => team ? groupsNow() : [],
-    folder: (id, which) => team ? context.get(memberFolders, current().of(id)?.key ?? id)?.[which] ?? null : null,
+    folder: (id, which) => {
+      if (!team) return null;
+      const person = current().of(id), live = context.get(memberFolders, person?.key ?? id);
+      if (live) return live[which];
+      if (!person || person.left || person.stands === "disputed") return null;
+      const login = usernameOf(person.key);
+      return login ? context.get(earlierNames, login)?.[which] ?? null : null;
+    },
   };
 }

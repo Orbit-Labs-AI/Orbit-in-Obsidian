@@ -6,8 +6,20 @@ import { World } from "../../../kit/world/world.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { listAvailableStores } from "./source.ts";
 import { setup } from "./work.ts";
+import { trackMoves } from "../../../../src/modules/transfer/records/moves.ts";
 
 const keyOf = (id: string): TaskKey => `task:${id}`;
+
+test("an old task still links to the note after two moves that both predate its last edit", { tags: ["document.move-tracking", "task.legacy-records"] }, async t => {
+  const { host, device, orbit, run, reports } = await setup("team-dev23-aged");
+  t.after(() => device.close());
+  Object.assign(host, trackMoves({ ...host }));
+  await run();
+  const id = "a1000000-0000-4000-8000-000000000003";
+  const row = orbit.me.get(tasks, keyOf(id));
+  assert.deepEqual(row?.files, ["file:Docs/最终命名页.md"]);
+  assert.equal(reports.at(-1)?.remarks.some(one => one.id === id && one.is === "link" && one.words === "Drafts/旧草案.md"), false);
+});
 
 test("task records from every historical store reach the real collection with names, titles, dates and rights intact", { tags: ["task.legacy-records", "transfer.import-task-list", "transfer.legacy-task-fields", "transfer.quarterly-task-archive"] }, async () => {
   for (const store of listAvailableStores()) {
@@ -214,6 +226,23 @@ test("one damaged block leaves its sibling, the original words and the affected 
   assert.ok(files.get(broken.path!)!.toString().includes(broken.words));
   assert.equal(report.counts.find(row => row.kind === tasks.id)?.unread, 1);
   await device.close();
+});
+
+test("the earlier monthly JSON page of tasks-db keeps the same writers and permissions as the log", { tags: ["transfer.legacy-task-fields"] }, async t => {
+  const { run, files, device, orbit } = await setup("team-dev23");
+  t.after(() => device.close());
+  const note = "Docs/季度方案.md", key = keyOf("75000000-0000-4000-8000-000000000001");
+  files.set(note, Buffer.from(files.get(note)!.toString().replace("Owner: linwei", "Owner: linwei\norbit_kind: document-task")));
+  const log = [...files.keys()].find(p => p.includes("/tasks-db/") && p.endsWith(".jsonl"))!;
+  const rows = files.get(log)!.toString().split("\n").filter(line => line.trim()).map(line => JSON.parse(line));
+  files.set(log.slice(0, -1), Buffer.from(JSON.stringify(rows, null, 2)));
+  files.delete(log);
+  await run();
+  const row = orbit.me.get(tasks, key);
+  assert.ok(row);
+  assert.deepEqual([...row.editors].sort(), ["linwei", "mayabrooks"]);
+  assert.equal(row.priority, "high");
+  assert.equal(row.$.made.by, undefined);
 });
 
 test("Team policy recorded only in tasks-db joins a whole-note task without borrowing the importer's name", { tags: ["transfer.legacy-task-fields"] }, async () => {

@@ -11,6 +11,8 @@ export interface OldDevice {
   readonly login: string | null;
   /** Its own IDs for this device, the main one first. */
   readonly ids: readonly string[];
+  readonly activityDevice?: string | null;
+  inventory?(): Promise<readonly { where: "storage" | "plugins"; name: string }[]>;
   /** Such as `file("orbit-notify", "delivery/<id>/state.json")`. */
   file(plugin: string, path: string): Promise<string | null>;
   list(plugin: string, folder: string): Promise<readonly string[]>;
@@ -28,6 +30,7 @@ export interface OldSource {
   files(accepts?: (path: string, event?: string) => boolean, missing?: (path: string) => void): AsyncIterable<OldFile>;
   isHere(path: string): boolean;
   retained?(key: string, place: string): boolean;
+  ensure?(path: string, at: string): Promise<void>;
   file(path: string, at: string): Key<"file"> | null;
   person(login: string): string | null;
   project(text: string): Key<"project"> | null;
@@ -44,8 +47,9 @@ export interface RecordHost extends Pick<OldSource, "private" | "pause" | "roste
   paths(): AsyncIterable<string> | Iterable<string>;
   read(path: string): Promise<string | undefined>;
   file(path: string, at: string): Key<"file"> | null;
+  ensure?(path: string): Promise<void>;
   hasMoves?(path: string): boolean;
-  moved(path: string, at: string): string | null;
+  moved(path: string, at: string, stillHere?: boolean): string | null;
   progress(count: Readonly<ImportCount>): void;
   report(result: ImportReport): void;
 }
@@ -68,6 +72,7 @@ export type Reading<C extends AnyCollection> =
 export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly feature: Feature;
   readonly writer: OldWriter<C>;
+  readonly before?: "privacy" | "files";
   accepts(path: string, event?: string): boolean;
   inspects?(path: string, event?: string): boolean;
   personalNote?(text: string): boolean;

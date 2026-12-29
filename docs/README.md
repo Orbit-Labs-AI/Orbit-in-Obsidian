@@ -92,6 +92,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | Page | Question |
 | --- | --- |
 | [Keep files in order](guide/files.md) | How do I archive, delete or restore a note and its tasks? |
+| [Arrange the file list](guide/panes.md) | How do I keep my files and my agents' files apart, and make the list my own? |
 | [Get an earlier version back](guide/versions.md) | What did this note say before, and how do I get it back? |
 | [Keep your computers in step](guide/devices.md) | How do my notes and tasks reach my other computer or phone? |
 | [When two devices changed the same thing](guide/two-versions.md) | Both of my devices changed it: is anything lost, and which version counts? |

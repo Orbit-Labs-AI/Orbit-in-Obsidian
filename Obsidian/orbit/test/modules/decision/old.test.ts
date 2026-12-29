@@ -30,6 +30,26 @@ test("a personal choice keeps the reasons for and against, its conclusion and it
   deepStrictEqual(one.record.values?.points?.map(p => p.words), ["成本低", "慢"]);
 });
 
+test("a matching admin receipt credits the actual writer and a purge receipt keeps a decision deleted", { tags: ["decision.record", "store.record-flags"] }, async () => {
+  const root = "00000000-0000-4000-8000-000000000010", event = "00000000-0000-4000-8000-000000000011";
+  const receipt = "00000000-0000-4000-8000-000000000012", removed = "2026-12-02T12:30:00.000Z";
+  const common = { schema: 1, actor: "ada", entity: "decision", entityId: id, at };
+  const files = [
+    { path: "first.json", event: "decision", text: JSON.stringify({ ...common, id: root, parents: [], patch: { title: "Which?", owner: "ada", options, status: "open" } }) },
+    { path: "second.json", event: "decision", text: JSON.stringify({ ...common, id: event, parents: [root], patch: { title: "Which page?" } }) },
+    { path: "Collaboration/log/admin/2026-12/" + event + ".json", event: "admin:decision", text: JSON.stringify({ schema: 1, event, entity: "decision", entityId: id, admin: "lin", owner: "ada", at }) },
+    { path: "Collaboration/log/purged/" + receipt + ".json", text: JSON.stringify({ schema: 1, id: receipt, actor: "ada", at: removed, entities: [["decision", id]] }) },
+  ];
+  const rows = await read(files);
+  const one = rows.find(row => "record" in row);
+  ok(one && "record" in one);
+  equal(one.record.made?.by?.person, "ada");
+  equal(one.record.by?.person, "lin");
+  equal(one.deletedAt, removed);
+  equal(oldDecisions.accepts(files[2]!.path, files[2]!.event), true);
+  equal(oldDecisions.accepts(files[3]!.path), true);
+});
+
 test("ballots retain their own writer; a mismatched voter is held, and an earlier human conclusion stays settled", { tags: ["store.record-flags", "decision.record"] }, async () => {
   const event = (name: string, kind: string, actor: string, entityId: string, patch: unknown, parents: string[] = []) => ({
     path: name + ".json", event: kind, text: JSON.stringify({ schema: 1, id: name, actor, entityId, at, parents, patch }),

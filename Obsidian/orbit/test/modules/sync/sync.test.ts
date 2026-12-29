@@ -12,12 +12,14 @@ import {
 import { offer, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Operation, type PageData } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { backupLine } from "../../../src/modules/sync/backup.ts";
+import { page } from "../../../src/modules/sync/page.ts";
 import { editingWords } from "../../../src/modules/sync/presence.ts";
 import { calm, item, said, type Status } from "../../../src/modules/sync/said.ts";
 import { statusItem } from "../../../src/modules/sync/status-item.ts";
 import { steps, waysOut } from "../../../src/modules/sync/ways-out.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { shared } from "../../platform/desktop/git-carrier/two.ts";
+import { domHost } from "../../ui/dom-host.ts";
 
 const settled: CarrierState = { phase: "settled", waiting: 0, since: "2026-12-29T10:04:00.000Z", says: null, cause: null };
 class Road implements Transport {
@@ -155,6 +157,32 @@ test("a local branch with separate commits and staged edits is neither Synced no
   const result = await call(syncSettle, {});
   deepStrictEqual([said(status).mark, item(status).tone, result.settled], ["waiting", "attention", false]);
   deepStrictEqual(result.says, road.state.says);
+});
+
+test("the sync panel gives an apart branch one warning and releases its rights listeners when closed", { tags: ["sync.panel"] }, async t => {
+  const { world, road, orbit } = await open(t, { carrier: "git" });
+  const reason = { zh: "本地分支尚未跟上远端。", en: "The local branch has not followed the server." };
+  road.state = { ...settled, apart: true, says: reason };
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  let listeners = 0;
+  await page(screen, { ...base, rights(show) {
+    listeners++;
+    const stop = base.rights(show);
+    return () => { listeners--; stop(); };
+  } });
+  await world.run();
+  dom.flushFrames();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  dom.flushFrames();
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent, reason.en);
+  strictEqual(el.querySelectorAll(".orbit-state-mark").length, 0);
+  screen.close();
+  strictEqual(listeners, 0);
 });
 
 test("a branch needs a decision once and both actions name only the head shown", { tags: ["sync.exact-commit", "sync.status-op"] }, async t => {
@@ -339,6 +367,22 @@ test("sync.holds: ending one batch cannot release another, and a crash leaves it
   await world.finish(after.me.call(syncRelease, next));
   await world.finish(after.still());
   strictEqual(road.suspended, false);
+});
+
+test("an active sync hold refuses settle and duplicate holds with a complete bilingual sentence", { tags: ["sync.holds"] }, async t => {
+  const { call } = await open(t);
+  await call(syncHold, { operation: "lifecycle.archive", for: { zh: "归档", en: "Archive" } });
+  const refused = await call(syncSettle, {});
+  strictEqual(refused.settled, false);
+  deepStrictEqual(refused.says, {
+    en: "Archive is still in progress. Wait for it to finish, then try again.",
+    zh: "“归档”仍在进行中，请等待完成后再试。",
+  });
+  await rejects(call(syncHold, { operation: "lifecycle.archive", for: { zh: "归档", en: "Archive" } }), (error: Refusal) => {
+    strictEqual(error.code, "busy");
+    ok(error.message.includes("in progress") || error.message.includes("进行中"));
+    return true;
+  });
 });
 
 test("a cancelled move releases only its own reservation, never a saved sync hold", { tags: ["sync.holds"] }, async t => {

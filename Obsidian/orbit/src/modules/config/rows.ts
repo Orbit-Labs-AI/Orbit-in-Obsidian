@@ -30,7 +30,6 @@ import {
   Switch,
   Toolbar,
   UnfoldingAction,
-  asWritten,
   component,
   fitBeside,
   h,
@@ -595,14 +594,6 @@ export const PartRowView = component({
 export function drawHeadRow(host: Host, title: Words, lead: Words): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () => h(SettingHead, { title, lead }));
-    return () => mounted.end();
-  };
-}
-
-/** The heading of one of several parts inside a box. */
-export function drawPartHead(host: Host, title: string, says: string | undefined, scope: string | undefined): (into: unknown) => () => void {
-  return into => {
-    const mounted = mount(host, into as Element, () => h(SettingPart, { title: asWritten(title), ...says && { says: asWritten(says) }, ...scope && { scope: asWritten(scope) } }));
     return () => mounted.end();
   };
 }

@@ -1,10 +1,10 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { boardLink } from "../../../src/contracts/board.ts";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { createDecision, decisionModule } from "../../../src/contracts/decision.ts";
-import { blanks, detailModule, keepBlank, parts as detailParts, type ItemNow, type Seen } from "../../../src/contracts/detail.ts";
+import { blanks, detailModule, keepBlank, openNote, openNotes, parts as detailParts, type ItemNow, type Seen } from "../../../src/contracts/detail.ts";
 import { documentModule, ensureFile, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { identityChanged } from "../../../src/contracts/identity.ts";
@@ -19,7 +19,7 @@ import { Page } from "../../../src/modules/detail/page.ts";
 import { Screen } from "../../../src/modules/detail/screen.ts";
 import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
 import { whyNotTask } from "../../../src/modules/task/rights.ts";
-import { Contribution, EditableWord, KeptAfterDelete } from "../../../src/ui/index.ts";
+import { Contribution, EditableWord, KeptAfterDelete, screens } from "../../../src/ui/index.ts";
 import { Life } from "../../../src/ui/life.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -399,7 +399,7 @@ test("task.refusal-reasons: locked EditableWord in sentence and PropertyList exp
   a.stop(); b.stop();
 });
 
-test("task.documents & task.documents-follow: atomic attachPaths, rename follow, archived/deleted marks, Row.path open, notes picker", { tags: ["task.documents", "task.documents-follow"] }, async () => {
+test("task.documents & task.documents-follow: atomic attachPaths, rename follow, archived/deleted marks, Row.path open, notes picker", { tags: ["task.documents", "task.documents-follow", "detail.order"] }, async () => {
   const world = new World(18);
   const vdev = new VaultDevice(world, baseModules, "ada");
   const { vault } = vdev;
@@ -559,5 +559,47 @@ test("asks detail/blank.ts:9: uncertain Blank.became checks store automatically 
   strictEqual(res2, existing, "finds existing created task automatically");
   strictEqual(b2.trouble.peek(), null);
   strictEqual(orbit.me.get(blanks, b2.key), undefined, "drops blank once existing item is found");
+  stop();
+});
+
+test("detail.place: detail.open-note passes line, block and words to the notes service, reports a gone place as note-only, and refuses a missing note", { tags: ["detail.place"] }, async () => {
+  const world = new World(21);
+  const vdev = new VaultDevice(world, baseModules, "ada");
+  vdev.vault.seed("Notes/Place.md", "# Place\nFirst line\n^blk1\n");
+  const calls: { path: string; place: unknown; how: unknown }[] = [];
+  let answer: "shown" | "gone" | "none" = "shown";
+  const ui = { here: { host: { life: { ended: true } } }, notes: { show: async (path: string, place?: unknown, how?: unknown) => { calls.push({ path, place, how }); return answer; } } };
+  const { world: w, orbit, stop } = await begin(vdev, ["document", "project", "task", "detail"], [offer(screens, ui as never)]);
+  const { out: { file } } = await w.finish(orbit.me.call(ensureFile, { path: "Notes/Place.md" }, { press: orbit.press() }));
+  await w.run();
+  const open = (input: object) => w.finish(orbit.me.call(openNote, { file, ...input } as never, { press: orbit.press() }));
+  deepStrictEqual((await open({ line: 1, block: "blk1", words: "First line" })).out, { shown: "place" });
+  deepStrictEqual(calls.at(-1), { path: "Notes/Place.md", place: { line: 1, block: "blk1", words: "First line" }, how: { fresh: false } });
+  answer = "gone";
+  deepStrictEqual((await open({ words: "Now gone" })).out, { shown: "note" });
+  deepStrictEqual(calls.at(-1), { path: "Notes/Place.md", place: { words: "Now gone" }, how: { fresh: false } });
+  answer = "none";
+  await rejects(open({ line: 0 }), { code: "missing" });
+  stop();
+});
+
+// Tab dispatch for known, current and new is asserted in beside.app.check.ts:102 ("the note opens in the tab that shows it, in the current one or in a new one, as chosen"); this case checks the device values, old openIn remap and the modifier path.
+test("detail.open-mode: open-notes offers known, current and new device values, remaps old openIn, and beside requests a fresh tab", { tags: ["detail.open-mode"] }, async () => {
+  strictEqual(openNotes.id, "detail.open-notes");
+  strictEqual(openNotes.for, "device");
+  strictEqual(openNotes.normal, "known");
+  deepStrictEqual(Object.keys((openNotes.type as unknown as { readonly options: object }).options), ["known", "current", "new"]);
+  deepStrictEqual(openNotes.replaces?.map(one => [one.read!("reuse"), one.read!("tab"), one.read!("current"), one.read!("other")]), [["known", "new", "current", undefined], ["known", "new", "current", undefined]]);
+  const world = new World(23);
+  const vdev = new VaultDevice(world, baseModules, "ada");
+  vdev.vault.seed("Notes/Open.md", "# Open\n");
+  const calls: unknown[] = [];
+  const ui = { here: { host: { life: { ended: true } } }, notes: { show: async (_path: string, _place?: unknown, how?: unknown) => { calls.push(how); return "shown"; } } };
+  const { world: w, orbit, stop } = await begin(vdev, ["document", "project", "task", "detail"], [offer(screens, ui as never)]);
+  const { out: { file } } = await w.finish(orbit.me.call(ensureFile, { path: "Notes/Open.md" }, { press: orbit.press() }));
+  await w.run();
+  await w.finish(orbit.me.call(openNote, { file }, { press: orbit.press() }));
+  await w.finish(orbit.me.call(openNote, { file, beside: true }, { press: orbit.press() }));
+  deepStrictEqual(calls, [{ fresh: false }, { fresh: true }]);
   stop();
 });

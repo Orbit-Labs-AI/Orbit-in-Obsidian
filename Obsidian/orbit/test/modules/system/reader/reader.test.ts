@@ -224,7 +224,7 @@ test("system.guide-reader: settings groups carry features for How this works whi
     }));
     const { stay } = createStandinStay({ modules, workspace: { kind: "solo" } });
     const rootGroups = buildTabGroups({ host: fakeHost("en"), stay, modules, language: "en" });
-    const pages = rootGroups[0]!.rows.filter((r): r is Extract<typeof r, { groups: readonly unknown[] }> => "groups" in r);
+    const pages = rootGroups.flatMap(section => section.rows).filter((r): r is Extract<typeof r, { groups: readonly unknown[] }> => "groups" in r);
     const general = pages.find(p => p.id === "general");
     assert.ok(general, "General page present");
 
@@ -239,8 +239,10 @@ test("system.guide-reader: settings groups carry features for How this works whi
       }
       return out;
     };
-    const headedGroups = collectGroups(pages).filter(g => g.heading && g.features?.length);
+    const groups = collectGroups(pages);
+    const headedGroups = groups.filter(g => g.heading && g.features?.length);
     assert.ok(headedGroups.length > 0, "headed settings groups carry their feature IDs");
+    assert.deepEqual(groups.filter(g => g.heading && !g.features?.length).map(g => g.id), [], "every headed group of every section carries its feature IDs");
 
     const soloHelp = createGuideHelp(() => ({ workspace: "solo" }), async () => {});
     assert.equal(soloHelp.find(["inbox.open"])?.page, "waiting");
@@ -252,7 +254,12 @@ test("system.guide-reader: settings groups carry features for How this works whi
 
     const commentsAdvGroup = headedGroups.find(g => g.id === "writing/comments");
     assert.ok(commentsAdvGroup, "writing/comments headed group exists");
-    assert.equal(soloHelp.find(commentsAdvGroup!.features!), null, "unowned advanced feature group hides How this works");
+    const commentsLink = soloHelp.find(commentsAdvGroup!.features!);
+    assert.ok(commentsLink && commentsLink.page === "comment" && commentsLink.section === "find", "writing/comments settings group resolves to comment#find");
+
+    const reviewsGroup = headedGroups.find(g => g.id === "writing/reviews");
+    assert.ok(reviewsGroup, "writing/reviews headed group exists");
+    assert.equal(soloHelp.find(reviewsGroup!.features!), null, "unowned advanced feature group hides How this works");
 
     assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 }, "settings must not unpack guide data");
     const owners = { ...packedGuideOwners() };

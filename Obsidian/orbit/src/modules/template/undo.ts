@@ -1,6 +1,6 @@
 import { patchNote, type ManagedNotes } from "../../contracts/docmodel.ts";
 import { keepRun, templateRuns, undoTemplate } from "../../contracts/template.ts";
-import { files, Refusal, undo, type Context, type Eye, type Key, type Of, type Speaker } from "../../kernel/index.ts";
+import { digest, files, Refusal, undo, type Context, type Eye, type Key, type Of, type Speaker } from "../../kernel/index.ts";
 import { cleanPath } from "./list.ts";
 
 const NO_RUN = { zh: "这台设备上没有这次套用的记录。", en: "This device doesn't know of this use." };
@@ -19,8 +19,22 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
     const managed = getManaged();
     if (!managed) throw new Refusal("busy", BUSY);
 
-    const current = await managed.read({ file: row.path }, turn).catch(() => null);
-    if (current && current.version !== row.version) {
+    const unmark = (text: string) => {
+      if (!row.beforeMarks) return null;
+      const marks = new Set(row.tasks.map(key => " ^orbit-" + key.slice(5)));
+      const changes: { from: number; to: number; insert: string }[] = [];
+      const original = text.replace(/ \^orbit-[a-zA-Z0-9-]+(?=[ \t]*$)/gm, (mark, from: number) => {
+        if (!marks.delete(mark)) return mark;
+        changes.push({ from, to: from + mark.length, insert: "" });
+        return "";
+      });
+      return digest(original) === row.beforeMarks ? changes : null;
+    };
+    const current = await managed.read({ file: row.path }, turn).catch((error: unknown) => {
+      if (error instanceof Refusal && error.code === "no-note") return null;
+      throw error;
+    });
+    if (current && current.version !== row.version && unmark(current.text) === null) {
       return { path: row.path, note: "kept", tasks: 0, kept: [...row.tasks] };
     }
 
@@ -39,11 +53,11 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
     }
 
     let noteOutcome: "gone" | "kept" = "kept";
-    if (!current) {
+    const latest = current && await managed.read({ file: row.path }, turn);
+    if (latest && latest.version !== current!.version && unmark(latest.text) === null) return { path: row.path, note: "kept", tasks: undoneTasks, kept: keptTasks };
+    if (!latest) {
       noteOutcome = "gone";
     } else if (row.isNew) {
-      const latest = await managed.read({ file: row.path }, turn);
-      if (latest.version !== row.version) return { path: row.path, note: "kept", tasks: undoneTasks, kept: keptTasks };
       const may = turn.may(undoTemplate, { run: input.run, path: row.path }, "permission");
       if (!may.yes) throw new Refusal(may.code, may.says);
       const store = context.use(files);
@@ -51,9 +65,22 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
       noteOutcome = "gone";
     } else if (row.back.length) {
       try {
-        await turn.call(patchNote, { file: row.path, since: row.version, edits: [...row.back] });
+        let since = latest.version;
+        if (row.beforeMarks && latest.version !== row.version) {
+          const result = await managed.write({
+            file: row.path, undo: "none",
+            make(now) {
+              const changes = unmark(now.text);
+              if (!changes) throw new Refusal("changed", NO_RUN);
+              return changes;
+            },
+          }, { operation: undoTemplate, input, turn });
+          since = result.version;
+        }
+        await turn.call(patchNote, { file: row.path, since, edits: [...row.back] });
         noteOutcome = "gone";
-      } catch {
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
         noteOutcome = "kept";
       }
     }

@@ -133,7 +133,7 @@ test("sheetOf handles malformed YAML and non-overlapping sorted blocks across ta
   }
 });
 
-test("sheetOf feeds readQuestion to match Obsidian search behavior on synthetic notes", () => {
+test("sheetOf feeds readQuestion to match Obsidian search behavior on synthetic notes", { tags: ["search.operators"] }, () => {
   const rawNotes: readonly [string, string][] = [
     ["Harbor/North.md", "---\nstatus: Open\nscore: 12\ntags: [water, coast/bay]\naliases: [Cape]\nempty:\n---\n# Green point\n\nRiver red mud\nBlue shore #tide/low\n\n- [ ] Sample delta\n- [x] Sketch bridge\n\n## Spring\n\nThin ice [[Atlas]]\n"],
     ["Harbor/South.md", "---\nstatus: Closed\nscore: 7\naliases: []\nempty: \"\"\n---\n# Brown point\n\nriver Blue red\n\nMud banks\n\n- [x] sample delta\n- [ ] Sketch dock\n\n## Winter\n\nLow flow #tide\n"],

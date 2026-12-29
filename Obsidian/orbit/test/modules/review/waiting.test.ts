@@ -4,13 +4,14 @@ import { createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createDecision, decisions } from "../../../src/contracts/decision.ts";
 import { documentModule, ensureFile, fileRegister, fileKey, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
 import { clock, inboxModule, listWaiting, updateEntries, waiting as waitingPoint, type Listed, type WaitingSource } from "../../../src/contracts/inbox.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
 import { createTask, tasks, TieSources, type TaskKey } from "../../../src/contracts/task.ts";
 import {
-  approveReview, checkReview, enoughs, evaluateReview, giveBackReview, handIn, listReviews, listSteps, reviews, reviewKeyOf, reviewModule, reviewSeen,
+  approveReview, checkReview, enoughs, evaluateReview, oldReviewWriter, giveBackReview, handIn, listReviews, listSteps, reviews, reviewKeyOf, reviewModule, reviewSeen,
   reviseReview, sendBackReview, submitReview, versionOf, type Review, type ReviewKey, type ReviewRequest,
 } from "../../../src/contracts/review.ts";
 import {
-  collection, contract, day, digest, files, filesChanged, flag, implement, key, list, maybe, offer, one, operation, orNull, shape, text, whole, writes,
+  collection, contract, day, digest, files, filesChanged, flag, implement, key, list, maybe, offer, one, operation, orNull, shape, text, updateSettings, whole, writes,
   type Context, type Day, type Eye, type FileChange, type Handlers, type Key, type Module, type Operation, type Options, type Speaker, type Tx,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -265,6 +266,12 @@ async function harness(t: TestContext, options: {
     for (const part of options.extraParts ?? []) await world.finish(orbit.part(part).start());
   }
   await world.run();
+  if (kind === "team") {
+    const keeper = peers[0]!;
+    keeper.orbit.setRole("maintainer");
+    await world.finish(keeper.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    keeper.orbit.setRole(null);
+  }
   for (const peer of peers) {
     const stop = peer.me.items(fileRegister, all => { const found = all[0]?.code; if (found) registers.set(peer, found); });
     stops.push(stop);
@@ -574,6 +581,26 @@ test("hand-in posts one message naming notes, tasks and decisions through messag
 
   await h.callAgent(a, handIn, { ...input, summary: "Second batch of work" });
   assert.equal(messages().length, 2);
+});
+
+test("an import never merges an earlier verdict into a live review of the same file", { tags: ["review.legacy"] }, async t => {
+  const path = "Notes/Live.md", body = "Today";
+  const h = await harness(t, { workspace: "solo", persons: ["owner"], seedFiles: { [path]: body } }), { a } = h;
+  const { review, file } = (await h.callAgent(a, submitReview, { path })).out;
+  const record = { from: "personal:review", place: path, values: { file, asked: [], requests: [], decisions: [
+    { id: "old", kind: "approve", by: "owner", at: "2026-09-04T00:00:00.000Z", round: 2, version: "", versionAt: 0, supersedes: [], reason: "" },
+  ] } };
+  const run = () => h.callPerson(a, oldReviewWriter.solo, { key: review, record });
+  await run();
+  const pending = (await h.callPerson(a, checkReview, { review })).out;
+  assert.equal(pending.state, "waiting");
+  assert.equal(pending.round, 1);
+  await h.callPerson(a, approveReview, { review, version: versionOf(body) });
+  await run();
+  const approved = (await h.callPerson(a, checkReview, { review })).out;
+  assert.equal(approved.approvedVersion, versionOf(body));
+  assert.equal(approved.approved, true);
+  assert.equal([...a.stay.all(reviews)].length, 1);
 });
 
 test("a task can wait for a review: open while waiting, finished when approved, open when changed since", async t => {
