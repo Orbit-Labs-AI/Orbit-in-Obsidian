@@ -19,6 +19,11 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
     const managed = getManaged();
     if (!managed) throw new Refusal("busy", BUSY);
 
+    const current = await managed.read({ file: row.path }, turn).catch(() => null);
+    if (current && current.version !== row.version) {
+      return { path: row.path, note: "kept", tasks: 0, kept: [...row.tasks] };
+    }
+
     let undoneTasks = 0;
     const keptTasks: Key<"task">[] = [];
 
@@ -34,21 +39,18 @@ export function createUndoer(context: Context, getManaged: () => ManagedNotes | 
     }
 
     let noteOutcome: "gone" | "kept" = "kept";
-    const current = await managed.read({ file: row.path }, turn).catch(() => null);
     if (!current) {
       noteOutcome = "gone";
-    } else if (current.version === row.version) {
-      if (row.isNew) {
-        const store = context.use(files);
-        await store.trash(row.path);
+    } else if (row.isNew) {
+      const store = context.use(files);
+      await store.trash(row.path);
+      noteOutcome = "gone";
+    } else if (row.back.length) {
+      try {
+        await turn.call(patchNote, { file: row.path, since: row.version, edits: [...row.back] });
         noteOutcome = "gone";
-      } else if (row.back.length) {
-        try {
-          await turn.call(patchNote, { file: row.path, since: row.version, edits: [...row.back] });
-          noteOutcome = "gone";
-        } catch {
-          noteOutcome = "kept";
-        }
+      } catch {
+        noteOutcome = "kept";
       }
     }
 

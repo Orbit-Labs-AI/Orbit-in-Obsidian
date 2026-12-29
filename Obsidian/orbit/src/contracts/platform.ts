@@ -82,6 +82,7 @@ export const platformSupport = {
       zh: "如果无法选择文件位置，请将副本保存到仓库，再从那里分享。",
     } } },
   },
+  pdf: { feature: "search.files", name: { en: "Read a PDF", zh: "读取 PDF" }, platforms: "all" },
   printing: {
     feature: "export.pdf-engine", name: { en: "Print to PDF", zh: "打印为 PDF" },
     platforms: { mobile: { kind: "another way", says: {
@@ -101,6 +102,14 @@ export const platformSupport = {
     platforms: { mobile: { kind: "another way", says: {
       en: "Obsidian cannot check every redirect here, so previews load only when you tap.",
       zh: "这台设备无法检查每一次跳转，因此只有你点按后才会加载预览。",
+    } } },
+  },
+  localEmbeddings: {
+    feature: "model.search-models",
+    name: { en: "Local search by meaning", zh: "本地按意思查找" },
+    platforms: { mobile: { kind: "another way", says: {
+      en: "Search by words, names and pinyin here. Local search by meaning needs a computer.",
+      zh: "这里按文字、名称和拼音查找。本地按意思查找需要电脑。",
     } } },
   },
   processes: {

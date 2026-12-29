@@ -129,9 +129,10 @@ export const checkSources = operation({
 });
 
 export interface Beside {
-  find(as: Reader, ask: Ask, near: readonly string[]): Promise<{
+  find(as: Reader, ask: Ask, near: readonly string[], chosen?: readonly Key<"memory">[]): Promise<{
     readonly sources: readonly Omit<ContextSource, "id" | "chars">[];
     readonly left: number;
+    readonly blocked?: boolean;
     current(): boolean;
   }>;
 }

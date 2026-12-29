@@ -5,7 +5,7 @@ import type { Tie } from "../../../shared/graph/map.ts";
 import type { Issue } from "../../../shared/graph/read.ts";
 import { closed } from "../../../shared/tasks.ts";
 import {
-  ActionRow, Button, component, Disclosure, fill, h, ItemLink, s, sentence, StateMark, Time,
+  ActionRow, Button, component, Disclosure, fill, h, ItemLink, pair, s, sentence, StateMark, Time,
   type Child, type Ties, type Words,
 } from "../../../ui/index.ts";
 import { explain } from "../answers.ts";
@@ -83,8 +83,6 @@ const WORDS = {
   cutDoneParent: ["移出父任务", "Move out of parent"],
   cutDoneRelated: ["取消关联", "Remove related link"],
 } as const satisfies Record<string, Words>;
-
-const pair = (name: Name): Words => [name.zh, name.en];
 
 const CUT_COPY: Readonly<Record<Tie["kind"], { readonly button: (from: string) => Words; readonly says: Name }>> = {
   blocks: { button: from => fill(WORDS.cutBlocks, { from }), says: { zh: WORDS.cutDoneBlocks[0], en: WORDS.cutDoneBlocks[1] } },
