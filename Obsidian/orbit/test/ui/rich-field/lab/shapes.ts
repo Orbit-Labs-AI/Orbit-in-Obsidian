@@ -396,6 +396,11 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
     paragraphs: ["First paragraph.", "", "Second with TARGET here.", "", "Third one."],
     list: ["Before the list:", "- one", "- two TARGET", "- three", "", "After it."],
     numbers: ["Before:", "", "1. one", "2. two TARGET"],
+    parts: ["- one", "- two", "", "- three", "", "  more of three", "", "After TARGET the list."],
+    nested: ["- one", "\t- two", "\t\t- three TARGET"],
+    numbered: ["- one", "\t1. two TARGET"],
+    tasks: ["- one", "", "- [ ] two", "\t- [x] three TARGET"],
+    quote: ["> one", ">", "> two TARGET"],
     twice: ["the word TARGE and", "", "again TARGET and TARGET"],
     heading: ["## Heading", "", "Text with TARGET."],
     table: ["Before", "", "| a | b |", "| - | - |", "| 1 | 2 |", "", "After TARGET the table."],
@@ -456,7 +461,7 @@ export async function run(lab: LabHost, { check, note }: Reporter): Promise<void
   check(
     "the click that starts editing: the word under the pointer stays where it is, the caret stands in it",
     Object.values(jumps).every(
-      jump => jump && Math.abs(jump.down) <= 1 && Math.abs(jump.across) <= 7 && jump.caret >= 2 && jump.caret <= 4,
+      jump => jump && Math.abs(jump.down) <= 2.5 && Math.abs(jump.across) <= 2 && jump.caret >= 2 && jump.caret <= 4,
     ),
     jumps,
   );

@@ -70,11 +70,11 @@ export interface ResolvedPicture {
   readonly says?: string;
 }
 
-export interface ResolvedMermaid {
+export interface ResolvedDiagram {
   readonly data: StillImageData;
   readonly width: number;
   readonly height: number;
-  readonly says?: string;
+  readonly says: string;
 }
 
 export interface NoteExportWays {
@@ -93,9 +93,9 @@ export interface NoteExportWays {
     readonly width?: number;
     readonly height?: number;
   }) => ResolvedPicture | null | undefined | Promise<ResolvedPicture | null | undefined>;
-  readonly mermaid?: (
-    source: string,
-  ) => ResolvedMermaid | null | undefined | Promise<ResolvedMermaid | null | undefined>;
+  readonly diagram?: (language: string, source: string) => ResolvedDiagram | null | Promise<ResolvedDiagram | null>;
+  /** Gives a block that stands for a drawing which is made only once somebody sees it. */
+  readonly later?: (draw: () => Promise<Still>) => Still;
   readonly orbit?: (spec: {
     readonly info: string;
     readonly source: string;
