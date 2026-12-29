@@ -42,7 +42,7 @@ export const findTasks = operation({
 
 export const takeOverTasks = operation({
   id: "tasks.takeOver", does: "write", agent: "may", feature: "task.take-over", ...called("Take over an old task page", "接管旧任务页"),
-  input: shape({ id: ref, title, status, due: maybe(date), people, parent: maybe(ref), by: maybe(ref), at: maybe(ref), previous: maybe(text(20)) }),
+  input: shape({ id: ref, title, status, due: maybe(date), people, parent: maybe(ref), by: maybe(ref), at: maybe(ref), previous: maybe(text(20)), private: maybe(flag()) }),
   output: shape({ taken: whole(0, 1) }), writes: [writes(tasks, { create: true, fields: ["title", "status", "due", "people", "parent"] })],
 });
 

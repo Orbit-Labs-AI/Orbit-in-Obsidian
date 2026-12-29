@@ -14,7 +14,7 @@ import { carrier } from "../../kit/world/carriers.ts";
 import type { Host } from "../../../src/kernel/store/host.ts";
 import { Disk, hash, random, Time, type File } from "./disk.ts";
 
-const privateProof = process.env.ORBIT_STORE_LOG === "private";
+export const privateProof = process.env.ORBIT_STORE_LOG === "private";
 export const logRoot = privateProof ? "private/log/" : "log/";
 const mounted = (path: string) => path.replace(/^log\//, logRoot);
 
@@ -127,7 +127,7 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     react: (id: string, mood: string) => me.call(reactToComment, { id, mood }),
     convert: (id: string) => me.call(commentToTask, { id }),
     via: (entry: string, title: string) => orbit.as({ person }, entry).call(createTask, { title, ...(privateProof && { private: true }) }),
-    importTasks: (page: string) => takeOver(me, page),
+    importTasks: (page: string) => takeOver(me, page, undefined, privateProof),
     search: (words: string) => me.call(findTasks, { words, most: 1 }),
     toggle: (module: string, on: boolean) => me.call(switchModule, { module, on, for: "person" }, { press: orbit.press() }),
     observeReads() {
