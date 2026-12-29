@@ -75,8 +75,23 @@ export const Toast = component({
     shelf.hold("focus", false);
     if (back?.isConnected) back.focus({ preventScroll: true });
   };
+  /** The message there, or the stack for the line that counts; null outside. */
+  const spotOf = (target: EventTarget | null) => within(target) ? (target as Element).closest<HTMLElement>("[data-note]") ?? stack.current : null;
+  /** A press counts only where it began. A browser hands a finger near an edge to a button beside it, and another message may have come under it since. */
+  life.effect(() => {
+    const win = ground.win.value;
+    let began: HTMLElement | null = null;
+    const down = life.on(win as EventTarget, "pointerdown", event => { const { clientX, clientY } = event as PointerEvent; began = spotOf(win.document.elementFromPoint(clientX, clientY)); }, { capture: true });
+    const click = life.on(win as EventTarget, "click", event => {
+      const byKeys = (event as MouseEvent).detail === 0;
+      if (byKeys || spotOf(event.target) === began) return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, { capture: true });
+    return () => { down(); click(); };
+  });
   claimKeys(ground, life, event => {
-    const at = event.key === "Escape" ? ground.win.peek().document.activeElement : null, card = within(at) && at!.closest<HTMLElement>("[data-note]"), note = card && shelf.notes.peek().find(({ id }) => String(id) === card.dataset.note);
+    const spot = event.key === "Escape" ? spotOf(ground.win.peek().document.activeElement) : null, note = spot && shelf.notes.peek().find(({ id }) => String(id) === spot.dataset.note);
     if (!note) return false;
     close(note);
     return true;
@@ -96,9 +111,11 @@ export const Toast = component({
         action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
         createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
   };
+  /** That clicks are heard here makes every message a target for a finger, no matter what lies beside it. */
+  const heard = () => {};
   return ({ place }) => {
     const notes = shelf.notes.value, most = shelf.stand.most.value, waiting = notes.length - most, shown = notes.slice(-shelf.stand.cap.value);
-    return createElement("div", { ...ui.at(undefined, { place }), ref: stack, onPointerEnter: () => shelf.hold("pointer", true), onPointerLeave: () => shelf.hold("pointer", false), onFocusIn: come, onFocusOut: go },
+    return createElement("div", { ...ui.at(undefined, { place }), ref: stack, onPointerEnter: () => shelf.hold("pointer", true), onPointerLeave: () => shelf.hold("pointer", false), onFocusIn: come, onFocusOut: go, onClick: heard },
       ["status", "alert"].map(role => createElement("span", { class: "orbit", key: role, role, "data-unseen": "" }, shelf.said.value.filter(({ tone }) => (tone === "crit") === (role === "alert")).map(({ text }) => ui.say(text)).join(" "))),
       waiting > 0 && most > 0 && plain.value && createElement("p", ui.at("waiting"), ui.say(fill(words.waiting, { count: waiting }))),
       shown.map((note, index) => draw(note, index < shown.length - most)));

@@ -25,6 +25,29 @@ function add<K>(map: Map<K, Key[]>, at: K, key: Key) {
 
 export const closed = (row: Pick<Row, "status">) => row.status === "done" || row.status === "canceled";
 
+const SHOWN_LEFT = 5;
+
+export function stayedInTrash(rows: readonly { readonly title: string }[]) {
+  const shown = rows.slice(0, SHOWN_LEFT), rest = rows.length - shown.length;
+  const zhNames = shown.map(one => `“${one.title}”`).join("、"), enNames = shown.map(one => `“${one.title}”`).join(", ");
+  const names = {
+    zh: rest > 0 ? `${zhNames}和另外 ${rest} 项` : zhNames,
+    en: rest > 0 ? `${enNames} and ${rest} more` : enNames,
+  } as const;
+  const places = shown.map((_, at) => `“{t${at}}”`), values: Record<string, string | number> = Object.fromEntries(shown.map((one, at) => [`t${at}`, one.title]));
+  if (rest > 0) values["rest"] = rest;
+  const zh = rest > 0 ? `${places.join("、")}和另外 {rest} 项` : places.join("、");
+  const en = rest > 0 ? `${places.join(", ")} and {rest} more` : places.join(", ");
+  const ask = {
+    words: {
+      zh: `${zh}不能一起恢复，会留在回收站。`,
+      en: `${en} can’t come back with it and ${rows.length === 1 ? "stays" : "stay"} in the trash.`,
+    },
+    with: values,
+  } as const;
+  return { names, ask };
+}
+
 export class TaskIndex<T extends Row, P extends Place = Place> {
   readonly rows = new Map<Key, T>();
   readonly children = new Map<Key, Key[]>();

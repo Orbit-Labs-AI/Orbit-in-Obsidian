@@ -33,41 +33,38 @@ const middle = (selector: string) => { const box = document.querySelector(select
 const start = async (screen: Screen, ...given: Parameters<typeof board>) => { await screen.run(board, ...given); await screen.rest(80); };
 
 export const columns: readonly Proof[] = [
-  { name: "the hard workspace: every one of its 200 tasks can be reached, nothing lies outside, and each column says how far it goes", async run({ screen }) {
-    await screen.size(1500, 900);
-    const wrong = await screen.run(async () => {
+  ...[1440, 1100, 760, 360].map((width): Proof => ({ name: `the hard workspace at ${width} px: every one of its 200 tasks can be reached, nothing lies outside, and each column says how far it goes`, async run({ screen }) {
+    await screen.size(Math.max(width + 60, 420), 900);
+    const wrong = await screen.run(async (width: number) => {
       const wrong: string[] = [], tasks = orbit.ugly().tasks, rest = (ms = 30) => new Promise(done => setTimeout(done, ms));
-      orbit.stand("board", () => orbit.columns<Task>(orbit.uglyColumns("hard")), "width:1440px;height:800px;overflow:auto");
+      orbit.stand("board", () => orbit.columns<Task>(orbit.uglyColumns("hard")), `width:${width}px;height:800px;overflow:auto`);
       const box = document.querySelector<HTMLElement>("#board")!;
-      for (const width of [1440, 1100, 760, 360]) {
-        box.style.width = `${width}px`;
-        await rest(80);
-        const seen = new Set<string>(), root = box.querySelector(".orbit-columns")!, edge = box.getBoundingClientRect().right;
-        for (const lane of ["backlog", "todo", "in-progress", "in-review", "done", "canceled"]) {
-          const shut = box.querySelector<HTMLElement>(`.orbit-columns-strip[data-lane="${lane}"], .orbit-columns-tab[data-lane="${lane}"]`);
-          if (shut && shut.getAttribute("aria-selected") !== "true") { shut.click(); await rest(80); }
-          const body = () => box.querySelector<HTMLElement>(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-body`)!, scroller = () => width === 360 ? box : body(), foot = () => box.querySelector(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-foot`)?.textContent ?? "";
-          const count = tasks.filter(task => task.status === lane).length;
-          scroller().scrollTop = 0;
-          await rest();
-          for (let turn = 0; turn < 400; turn += 1) {
-            for (const more of body().querySelectorAll<HTMLElement>('[data-kind="more"]')) { const at = scroller().scrollTop; more.click(); await rest(20); scroller().scrollTop = at; await rest(20); }
-            for (const row of body().querySelectorAll<HTMLElement>('[data-kind="row"]')) seen.add(row.dataset.id!);
-            for (const part of root.querySelectorAll(".orbit-columns-entry, .orbit-columns-strip, .orbit-columns-lane")) if (part.getBoundingClientRect().right > edge + 1) { wrong.push(`${width} ${lane}: ${part.className} lies outside`); break; }
-            const at = scroller(), before = at.scrollTop;
-            at.scrollTop += at.clientHeight * 0.8;
-            await new Promise(done => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done))));
-            if (Math.abs(at.scrollTop - before) < 1) break;
-          }
-          if (foot() !== `一共 ${count} 项，到底了`) wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
+      await rest(80);
+      const seen = new Set<string>(), root = box.querySelector(".orbit-columns")!, edge = box.getBoundingClientRect().right;
+      for (const lane of ["backlog", "todo", "in-progress", "in-review", "done", "canceled"]) {
+        const shut = box.querySelector<HTMLElement>(`.orbit-columns-strip[data-lane="${lane}"], .orbit-columns-tab[data-lane="${lane}"]`);
+        if (shut && shut.getAttribute("aria-selected") !== "true") { shut.click(); await rest(80); }
+        const body = () => box.querySelector<HTMLElement>(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-body`)!, scroller = () => width === 360 ? box : body(), foot = () => box.querySelector(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-foot`)?.textContent ?? "";
+        const count = tasks.filter(task => task.status === lane).length;
+        scroller().scrollTop = 0;
+        await rest();
+        for (let turn = 0; turn < 400; turn += 1) {
+          for (const more of body().querySelectorAll<HTMLElement>('[data-kind="more"]')) { const at = scroller().scrollTop; more.click(); await rest(20); scroller().scrollTop = at; await rest(20); }
+          for (const row of body().querySelectorAll<HTMLElement>('[data-kind="row"]')) seen.add(row.dataset.id!);
+          for (const part of root.querySelectorAll(".orbit-columns-entry, .orbit-columns-strip, .orbit-columns-lane")) if (part.getBoundingClientRect().right > edge + 1) { wrong.push(`${width} ${lane}: ${part.className} lies outside`); break; }
+          const at = scroller(), before = at.scrollTop;
+          at.scrollTop += at.clientHeight * 0.8;
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          if (Math.abs(at.scrollTop - before) < 1) break;
         }
-        const missing = tasks.filter(task => !seen.has(task.id)).map(task => task.id);
-        if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing.slice(0, 5)}`);
+        if (foot() !== `一共 ${count} 项，到底了`) wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
       }
+      const missing = tasks.filter(task => !seen.has(task.id)).map(task => task.id);
+      if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing.slice(0, 5)}`);
       return wrong.slice(0, 12);
-    });
+    }, width);
     assert.deepEqual(wrong, []);
-  } },
+  } })),
   { name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
     await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }]);
     const seen = await screen.run(() => {
@@ -438,5 +435,88 @@ export const columns: readonly Proof[] = [
     await screen.run(() => { (orbit as unknown as { wear(theme: string, size: string): void }).wear("default-light", "16"); });
     assert.deepEqual(occluded, []);
     assert.deepEqual(touchRes, [[], "已锁定"]);
+  } },
+  { name: "the last open column narrows with Shift+ArrowLeft when spare room exists and shows no right resize edge when folded strips follow with no spare", async run({ screen }) {
+    await screen.size(1480, 700);
+    await screen.run(() => {
+      const widths = orbit.state<Readonly<Record<string, number>>>({});
+      const list = [{ id: "a1", lane: "a" }, { id: "b1", lane: "b" }, { id: "d1", lane: "done" }, { id: "x1", lane: "canceled" }];
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "last-open-spare", empty: ["空", "Empty"], rows: list,
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane, widths,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "done", name: ["完", "Done"], folded: true }, { id: "canceled", name: ["取消", "Canceled"], folded: true }],
+      }), "height:420px;width:1400px;overflow:auto");
+      Object.assign(window, { held: { widths } });
+    });
+    await screen.rest(90);
+    const before = await screen.run(() => ({
+      a: Math.round(document.querySelector('.orbit-columns-lane[data-lane="a"]')!.getBoundingClientRect().width),
+      b: Math.round(document.querySelector('.orbit-columns-lane[data-lane="b"]')!.getBoundingClientRect().width),
+      bEdge: document.querySelector('.orbit-columns-edge[data-line="b"]') !== null,
+    }));
+    assert.equal(before.bEdge, true, "last open column with spare room has a right edge");
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-lane[data-lane="b"] .orbit-columns-head')!.focus());
+    await screen.key("Shift+ArrowLeft");
+    await screen.rest(50);
+    const after = await screen.run(() => ({
+      a: Math.round(document.querySelector('.orbit-columns-lane[data-lane="a"]')!.getBoundingClientRect().width),
+      b: Math.round(document.querySelector('.orbit-columns-lane[data-lane="b"]')!.getBoundingClientRect().width),
+      said: document.querySelector(".orbit-columns-said")!.textContent,
+    }));
+    assert.ok(after.b < before.b - 10, `last open column must narrow on Shift+ArrowLeft with spare room: before=${JSON.stringify(before)}, after=${JSON.stringify(after)}`);
+    assert.equal(after.a, before.a, `preceding column stays unchanged when narrowing into spare: before=${JSON.stringify(before)}, after=${JSON.stringify(after)}`);
+    assert.match(after.said ?? "", /^“乙”宽 \d+ 个字$/);
+
+    await screen.run(() => {
+      orbit.clear();
+      const widths = orbit.state<Readonly<Record<string, number>>>({});
+      const list = [{ id: "a1", lane: "a" }, { id: "b1", lane: "b" }, { id: "c1", lane: "c" }, { id: "d1", lane: "done" }, { id: "x1", lane: "canceled" }];
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "last-open-full", empty: ["空", "Empty"], rows: list,
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane, widths,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }, { id: "canceled", name: ["取消", "Canceled"], folded: true }],
+      }), "height:420px;width:1000px;overflow:auto");
+    });
+    await screen.rest(90);
+    const full = await screen.run(() => ({
+      edges: [...document.querySelectorAll<HTMLElement>(".orbit-columns-edge")].map(el => el.dataset.line),
+      b: Math.round(document.querySelector('.orbit-columns-lane[data-lane="b"]')!.getBoundingClientRect().width),
+      c: Math.round(document.querySelector('.orbit-columns-lane[data-lane="c"]')!.getBoundingClientRect().width),
+    }));
+    assert.deepEqual(full.edges, ["a", "b"], "last open column has no right edge when folded strips follow and spare is zero");
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-lane[data-lane="c"] .orbit-columns-head')!.focus());
+    await screen.key("Shift+ArrowLeft");
+    await screen.rest(50);
+    const fullAfter = await screen.run(() => ({
+      b: Math.round(document.querySelector('.orbit-columns-lane[data-lane="b"]')!.getBoundingClientRect().width),
+      c: Math.round(document.querySelector('.orbit-columns-lane[data-lane="c"]')!.getBoundingClientRect().width),
+    }));
+    assert.ok(fullAfter.c < full.c - 10 && fullAfter.b > full.b + 10, `Shift+ArrowLeft with zero spare narrows c into b: ${JSON.stringify([full, fullAfter])}`);
+  } },
+  { name: "Enter or Space after another device relocates a lifted card ends the interrupted drop instead of opening detail", async run({ screen }) {
+    await screen.run(() => {
+      const list = orbit.state<readonly Row[]>([{ id: "1", lane: "a" }, { id: "2", lane: "b" }]);
+      const log: string[] = [];
+      orbit.stand("board", () => orbit.columns<Row>({
+        label: ["看板", "Board"], place: "relocated-drop", empty: ["空", "Empty"], rows: list.value,
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "c", name: ["丙", "C"] }],
+        onMove: (r, to) => { log.push(`move ${r.id} to ${to}`); },
+        onOpen: r => { log.push(`open ${r.id}`); },
+      }), "height:420px;width:900px;overflow:auto");
+      Object.assign(window, { held: { rows: list, log } });
+    });
+    await screen.rest(80);
+    await screen.run(() => document.querySelector<HTMLElement>('[data-id="1"]')!.focus());
+    await screen.key(" ");
+    await screen.key("ArrowRight");
+    await screen.run(() => { held.rows.value = [{ id: "1", lane: "c" }, { id: "2", lane: "b" }]; });
+    await screen.rest(60);
+    await screen.key("Enter");
+    await screen.rest(50);
+    assert.deepEqual([await screen.run(log), await screen.run(said), await screen.run(laneOf, "1")], [[], "没有移动", "c"], "interrupted drop Enter must not open detail");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await screen.run(log), ["open 1"], "a subsequent intentional Enter still opens detail");
   } },
 ];
