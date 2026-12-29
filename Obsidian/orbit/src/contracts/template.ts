@@ -237,7 +237,7 @@ export const keepRun = operation({
 });
 
 export const folderSetting = setting({
-  id: "template.folder", feature: "template.folder", type: { ...text(1_000), placeholder: { zh: "Templates", en: "Templates" } }, normal: "", for: "team", level: "main", at: "writing/everyday", order: 70,
+  id: "template.folder", feature: "template.folder", agent: "may", type: { ...text(1_000), placeholder: { zh: "Templates", en: "Templates" } }, normal: "", for: "team", level: "main", at: "writing/everyday", order: 70,
   name: { zh: "模板文件夹", en: "Template folder" },
   what: { zh: "这个文件夹里的笔记都可以当模板用。不填时，沿用 Obsidian 或 Templater 设置的模板文件夹。", en: "Every note in this folder can be used as a template. Without one, the folder that Obsidian or Templater uses counts." },
   words: [{ zh: "模板 文件夹 Templater 位置", en: "template folder templater location" }],
@@ -245,7 +245,7 @@ export const folderSetting = setting({
 });
 
 export const folderTemplates = setting({
-  id: "template.for-folders", feature: "template.for-folder", type: named(text(limits.path), 200, text(1_000)), normal: {}, for: "team", level: "advanced",
+  id: "template.for-folders", feature: "template.for-folder", agent: "may", type: named(text(limits.path), 200, text(1_000)), normal: {}, for: "team", level: "advanced",
   name: { zh: "文件夹的默认模板", en: "Templates of folders" },
   what: { zh: "在这些文件夹里新建的空白笔记，会自动用上对应的模板；有空要填时先问你。", en: "An empty note that you make in one of these folders begins with its template. If the template has blanks, you are asked first." },
   words: [{ zh: "新建笔记 自动 模板 文件夹 默认", en: "new note automatic template folder default" }],

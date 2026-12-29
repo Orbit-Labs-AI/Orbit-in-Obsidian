@@ -4861,24 +4861,6 @@
         "embed.places",
         "embed.titles"
       ]
-    },
-    {
-      "why": "Commands, the slash menu and the template dialog guide choices, blanks, tasks and one-step undo directly.",
-      "features": [
-        "template.choose",
-        "template.dates",
-        "template.examples",
-        "template.folder",
-        "template.for-folder",
-        "template.form",
-        "template.insert",
-        "template.note",
-        "template.questions",
-        "template.save",
-        "template.tasks",
-        "template.templater",
-        "template.undo"
-      ]
     }
   ]
 }
