@@ -21,7 +21,7 @@ Orbit 运行在 Obsidian 里，把任务、评论、决策、导出和设置收�
 
 使用只有插件的 ZIP 时，先核对那个文件在发布版 `SHA256SUMS` 中的条目，再按[手动安装](../install.zh-CN.md#手动安装)把其中的 `orbit` 文件夹复制到 `.obsidian/plugins/`。从源码构建会生成同样的三个文件到 `Obsidian/orbit/dist/`；命令见[包说明](../../Obsidian/orbit/README.zh-CN.md#从源码构建)。如果被 Gatekeeper 或 SmartScreen 拦截，请保持系统保护开启，并重新核对下载来源和校验值。
 
-关掉设置后，Orbit 立即就能使用，不会改动你当前的主题。
+关掉设置后，Orbit 立即就能使用，不会修改你当前的主题。
 
 ## 第一个窗口
 
