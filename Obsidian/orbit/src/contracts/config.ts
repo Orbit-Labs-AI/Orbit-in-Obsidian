@@ -18,6 +18,7 @@ import {
   whole as count,
   writes,
   give,
+  type Sample,
   type Type,
 } from "../kernel/index.ts";
 
@@ -252,11 +253,13 @@ export type LineWord =
   | {
       readonly now: string;
       readonly name: Name;
+      readonly offer?: string;
       readonly choose: readonly {
         readonly id: string;
         readonly words: Name;
         readonly caption: Name;
         readonly act: Press;
+        readonly sample?: Sample;
       }[];
     };
 

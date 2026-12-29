@@ -34,6 +34,8 @@ export interface Host {
   above(target: Element, layer: Element): boolean;
   /** What the program itself holds in front of its views in this window: dialogs, menus, the bars of a phone. What a message of ours must not cover is asked here. */
   front(win: Win): Front;
+  /** Closes open phone sidebar drawers before a dialog opens outside them, keeping sidebar views and drafts alive. */
+  clearDrawers?(win: Win): void;
   /** With `pressed`, the place of a press whose failure is said nowhere yet, the person hears of it there. */
   report(error: unknown, pressed?: Ground): void;
   /** The first window of the program, for what belongs to no view or has lost its window. */

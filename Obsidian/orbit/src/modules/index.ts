@@ -27,6 +27,7 @@ import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
 import { taskModule } from "../contracts/task.ts";
 import { transferModule } from "../contracts/transfer.ts";
+import { uiModule } from "../contracts/ui.ts";
 import type { Module } from "../kernel/index.ts";
 
 export const modules: readonly Module[] = [
@@ -59,6 +60,7 @@ export const modules: readonly Module[] = [
   { of: reviewModule, load: () => import("./review/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
+  { of: uiModule, load: () => import("./ui/index.ts") },
 ];
 
 export type { ExportModule } from "./export/module.ts";
