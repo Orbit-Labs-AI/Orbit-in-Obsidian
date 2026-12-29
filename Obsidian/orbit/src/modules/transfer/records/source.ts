@@ -5,7 +5,7 @@ import { canonical, hiddenEvent, oldTeamConfig, plain } from "../../../shared/ol
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 
 const team = /^(?:collaboration|agent\/collaboration|\.orbit-collab)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
-const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/[^/]+\/[^/]+\.json$/;
+const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/(?:[^/]+\/)?[^/]+\.json$/;
 const lost = { en: "This file has not arrived yet.", zh: "这个文件尚未到达。" };
 const unreadable = { en: "This event pack could not be read.", zh: "无法读取这个事件包。" };
 const damaged = { en: "This old event is incomplete or has an unknown format.", zh: "旧事件不完整或格式未知。" };
