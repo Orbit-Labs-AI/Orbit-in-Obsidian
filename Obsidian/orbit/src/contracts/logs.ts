@@ -2,6 +2,7 @@ import {
   collection, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, service, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { Act, ActId, Change, Contract, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
+import { clipboard } from "./services.ts";
 
 export type IncidentDayKey = Key<"day">;
 export type RunKey = Key<"run">;
@@ -526,7 +527,8 @@ export const openLogs = operation({
     ...listFilter,
     run: maybe(key("run")),
   }),
-  example: { input: { tab: "state" } },
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  example: { input: { tab: "state" }, output: { shown: "here" } },
 });
 
 export const logsPage = view({
@@ -544,9 +546,15 @@ export const logsModule = contract({
   name: { zh: "日志与状态", en: "Logs and state" },
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
   collections: [incidentDays, runs],
+  uses: [clipboard],
   signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, recordIncident, recordRun, getState },
+  operations: { clearIncidents, clearRuns, openLogs, recordIncident, recordRun, getState },
   points: [stateSources, runSources],
+  gives: [
+    command(openLogs, { icon: "scroll-text" }),
+    command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
+    logsPage,
+  ],
   labels: { ...logKinds, ...incidentKinds, ...runOutcomes, ...stateBuckets },
   skill: {
     zh: "日志与状态由这台设备上的程序维护。不要改写记录，也不要把日志内容发给他人。",
@@ -561,12 +569,4 @@ export const logsModule = contract({
 export const toBuild = {
   read: { operations: { getRun, listEntries } },
   report: { operations: { exportReport } },
-  page: {
-    operations: { openLogs },
-    gives: [
-      command(openLogs, { icon: "scroll-text" }),
-      command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
-      logsPage,
-    ],
-  },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;
