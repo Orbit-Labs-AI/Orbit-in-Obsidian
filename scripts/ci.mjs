@@ -13,10 +13,15 @@ import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionLegacyTe
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
 const names = value => value.split("\0").filter(Boolean);
 const GROUP_MODES = ["full", "changed"];
+const LINUX_PARTS = ["1", "2", "3", "4"];
 const legacyGroup = /^legacy-([1-9]\d*)$/;
 const commandTimeout = 300_000;
 
-function checkGroup(group) {
+function checkGroup(group, push) {
+  if (push) {
+    if (!LINUX_PARTS.includes(group)) throw new Error(`Unknown Linux part: ${group}`);
+    return;
+  }
   if (!PACKAGE_TEST_GROUPS.includes(group) && !legacyGroup.test(group)) {
     throw new Error(`Unknown package test group: ${group || "(missing)"} (expected ${PACKAGE_TEST_GROUPS.join(", ")} or legacy-N)`);
   }
@@ -155,24 +160,24 @@ export function parseCli(argv, env = process.env) {
     allowPositionals: true
   });
   if (positionals.length > 1) {
-    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|group:<name>|group] [--mode full|changed] [ref]");
+    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|coverage|group:<name>|group] [--mode full|changed] [ref]");
   }
   const ref = positionals[0] ?? env.PR_BASE ?? "origin/next";
   const raw = values.phase ?? "all";
-  if (raw === "all" || raw === "fast" || raw === "changed" || raw === "windows" || raw === "daily") {
+  if (raw === "all" || raw === "fast" || raw === "changed" || raw === "windows" || raw === "daily" || raw === "coverage") {
     if (values.mode) throw new Error("--mode is only valid with --phase group");
     return { ref, phase: raw, group: null, mode: null };
   }
   if (raw === "group" || raw.startsWith("group:")) {
     const group = raw === "group" ? (env.CI_TEST_GROUP ?? "") : raw.slice("group:".length);
-    checkGroup(group);
+    checkGroup(group, env.GITHUB_EVENT_NAME === "push");
     const mode = values.mode ?? (env.CI_TEST_MODE || "full");
     if (!GROUP_MODES.includes(mode)) {
       throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
     }
     return { ref, phase: "group", group, mode };
   }
-  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, windows, daily, or group:<name>)`);
+  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, windows, daily, coverage, or group:<name>)`);
 }
 
 function collectAffectedPackageTests(base, job, selectAffected, readPackageTests) {
@@ -225,7 +230,7 @@ export function verify(ref, io = {}) {
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
   });
 
-  if (!["all", "fast", "changed", "windows", "daily", "group"].includes(phase)) {
+  if (!["all", "fast", "changed", "windows", "daily", "coverage", "group"].includes(phase)) {
     throw new Error(`Unknown phase: ${phase}`);
   }
 
@@ -238,12 +243,42 @@ export function verify(ref, io = {}) {
     }
   }
 
+  if (phase === "coverage") {
+    const dir = env.CI_ROUND_DIR;
+    if (!dir) throw new Error("Missing CI_ROUND_DIR");
+    const sha = execGit("rev-parse", "HEAD").trim();
+    const manifests = LINUX_PARTS.map(part => join(dir, `orbit-linux-${sha}-${part}`, "round.json"));
+    for (const file of manifests) {
+      let round;
+      try {
+        round = readJson(file);
+      } catch (error) {
+        throw new Error(`Incomplete coverage for ${sha}: cannot read ${file}`, { cause: error });
+      }
+      if (round.commit !== sha || round.clean !== true) throw new Error(`Incomplete coverage for ${sha}: wrong or dirty revision in ${file}`);
+      const failures = round.files.flatMap(row => (row.red ?? []).map(error => `test at ${error.at}`));
+      for (const annotation of testAnnotations(failures.join("\n"))) log(annotation);
+    }
+    if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    execNpm("test", "--", ...manifests.flatMap(file => ["--join", file]), "--out", join(dir, "joined"));
+    return;
+  }
+
   if (phase === "group") {
-    checkGroup(group);
+    checkGroup(group, push);
     if (!GROUP_MODES.includes(mode)) {
       throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
     }
+    if (push && mode !== "full") throw new Error("Linux parts only support full rounds");
+    if (push && !env.CI_ROUND_OUT) throw new Error("Missing CI_ROUND_OUT");
     if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    if (push) {
+      const { files, changed } = changes();
+      const shards = partitionLegacyTests(plan(files, changed, read, { baseline }).tests);
+      execNpm("test", "--", "--share", `${group}/${LINUX_PARTS.length}`, "--out", env.CI_ROUND_OUT);
+      for (let i = LINUX_PARTS.indexOf(group); i < shards.length; i += LINUX_PARTS.length) runShard(shards, i);
+      return;
+    }
     let pool;
     const legacy = legacyGroup.exec(group);
     if (legacy || mode === "changed") {
@@ -368,8 +403,9 @@ export function verify(ref, io = {}) {
     execRun(execPath, job.oldBuild, "--check");
     execReproduce(out => execRun(execPath, job.oldBuild, "--out", out));
   }
-  let testGroups = [];
-  let testMode = "inline";
+  const hostedRound = phase === "fast" && push;
+  let testGroups = hostedRound ? LINUX_PARTS : [];
+  let testMode = hostedRound ? "full" : "inline";
   if (job.scripts || job.docs || job.registry) {
     if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
     if (job.docs) execNpm("run", "check:docs");
@@ -379,7 +415,9 @@ export function verify(ref, io = {}) {
       execNpm("run", "check:boundaries");
       execReproduce(out => execNpm("run", "build", "--", "--out", out));
       execNpm("run", "check:budgets");
-      if (!job.fullTests) {
+      if (hostedRound) {
+        log(`Full Linux round in ${LINUX_PARTS.length} parts`);
+      } else if (!job.fullTests) {
         const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
         const split = hostedTestGroups(affected, false);
         if (phase === "fast" && split.length) {
@@ -408,7 +446,7 @@ export function verify(ref, io = {}) {
       }
     }
   }
-  const shards = partitionLegacyTests(job.tests);
+  const shards = hostedRound ? [] : partitionLegacyTests(job.tests);
   if (phase === "fast" && shards.length > 1) {
     testGroups.push(...shards.map((_, i) => `legacy-${i + 1}`));
     if (testMode === "inline") testMode = "changed";

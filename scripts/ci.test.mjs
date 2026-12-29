@@ -628,8 +628,12 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   const marker = { GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/heads/ci/next", PR_BASE: "0".repeat(40) };
   const bootstrap = runRecorded(["README.md"], { phase: "fast", env: marker });
   assert.equal(bootstrap.steps[0], "checkRange:HEAD^1..HEAD");
-  assert.ok(bootstrap.outputs.includes("test_mode=full"));
-  assert.ok(bootstrap.steps.some(step => step.includes("kit/beta/test/display.test.mjs")));
+  const roundOutputs = ['test_groups=["1","2","3","4"]', "test_mode=full", "windows_checks=false"];
+  assert.deepEqual(bootstrap.outputs, roundOutputs);
+  assert.deepEqual(pushed.outputs, roundOutputs);
+  assert.ok(!bootstrap.steps.some(step => step.startsWith("run:node --test") || step.startsWith("npm:test")));
+  assert.ok(runRecorded(["README.md"], { phase: "group", group: "1", mode: "full",
+    env: { ...marker, CI_ROUND_OUT: "out" } }).steps.some(step => step.includes("kit/beta/test/display.test.mjs")));
   const stale = runRecorded(["scripts/ci.mjs"], { phase: "fast", env: marker, newest: "other" });
   assert.deepEqual(stale, { steps: [], outputs: ["stale=true"] });
 
@@ -694,6 +698,24 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   }
   assert.deepEqual(runRecorded(legacy, { extraFiles }).steps.slice(-3), commands);
   assert.throws(() => runRecorded(legacy, { extraFiles, phase: "group", group: "legacy-4" }), /No legacy shard/);
+
+  const pushEnv = { ...marker, PR_BASE: "before99", CI_ROUND_OUT: "out", GITHUB_ACTIONS: "true" };
+  const round = runRecorded(legacy, { phase: "fast", extraFiles, env: pushEnv,
+    selectPackageTests: () => assert.fail("a Linux round must not select a second affected suite") });
+  assert.deepEqual(round.outputs, roundOutputs);
+  assert.ok(!round.steps.some(step => step.startsWith("npm:test") || step.includes("test:changed") || step.startsWith("run:node --test")));
+  const linuxCommands = [];
+  for (const part of JSON.parse(round.outputs[0].slice("test_groups=".length))) {
+    const cli = parseCli(["--phase", "group"], { ...pushEnv, CI_TEST_GROUP: part, CI_TEST_MODE: "full" });
+    const { steps } = runRecorded(legacy, { ...cli, extraFiles, env: pushEnv });
+    assert.deepEqual(steps.slice(0, 2), ["npm:ci --ignore-scripts --no-audit --no-fund", `npm:test -- --share ${part}/4 --out out`]);
+    linuxCommands.push(...steps.slice(2));
+  }
+  assert.deepEqual(linuxCommands.sort(), [...commands].sort());
+  assert.throws(() => parseCli(["--phase", "group:5"], pushEnv), /Unknown/);
+  assert.throws(() => parseCli(["--phase", "group:1"], {}), /Unknown/);
+  assert.throws(() => runRecorded(legacy, { phase: "group", group: "1", env: marker }), /CI_ROUND_OUT/);
+  assert.throws(() => runRecorded(legacy, { phase: "group", group: "1", mode: "changed", env: pushEnv }), /full/);
 
   assert.deepEqual(
     runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
@@ -1053,7 +1075,9 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
 
   assert.notEqual(forkBase, nextHead);
   const pushCalls = runVerify({ GITHUB_EVENT_NAME: "push", PR_BASE: nextHead, PR_HEAD: "", PR_TITLE: "" });
-  assert.deepEqual(pushCalls, localCalls, "a push has no PR title and checks the merged commits since the previous tip");
+  assert.deepEqual(pushCalls, [
+    "run check:docs", "run check:registry", 'output:test_groups=["1","2","3","4"]', "output:test_mode=full", "output:windows_checks=false"
+  ], "a push checks the merged commits since the previous tip and schedules all four shares, without a PR title");
   assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline", "output:windows_checks=false"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
@@ -1090,6 +1114,35 @@ test("unlocked, unlicensed and unapproved dependencies need explicit review, inc
   for (const license of [undefined, "AGPL-3.0-only"]) {
     assert.throws(() => checkLicenses(manifests, { packages: { ...packages, "node_modules/tool/node_modules/extra": { license } } }), /Review license/);
   }
+});
+
+test("only four clean manifests for the tested revision reach the shared coverage checker", () => {
+  const env = { CI_ROUND_DIR: "results", GITHUB_EVENT_NAME: "push" };
+  const { phase } = parseCli(["--phase", "coverage"], env);
+  const sha = "c".repeat(40);
+  const files = [1, 2, 3, 4].map(part => join("results", `orbit-linux-${sha}-${part}`, "round.json"));
+  const run = (change = () => {}, npm = () => {}) => {
+    const messages = [];
+    verify("HEAD", {
+      phase, env, git: () => sha + "\n", npm, log: text => messages.push(text),
+      read: file => {
+        const data = { commit: sha, clean: true, files: [] };
+        if (file === files[3]) change(data);
+        return JSON.stringify(data);
+      }
+    });
+    return messages;
+  };
+  const calls = [];
+  const messages = run(data => {
+    data.files.push({ red: [{ at: "test/one.test.ts:18:9", text: "not for the annotation" }] });
+  }, (...args) => calls.push(args));
+  assert.deepEqual(calls, [["test", "--", ...files.flatMap(file => ["--join", file]), "--out", join("results", "joined")]]);
+  assert.deepEqual(messages, ["::error file=Obsidian/orbit/test/one.test.ts,line=18,col=9::Test failed at Obsidian/orbit/test/one.test.ts:18"]);
+  assert.throws(() => run(data => { data.commit = "other"; }), /Incomplete coverage/);
+  assert.throws(() => run(data => { data.clean = false; }), /Incomplete coverage/);
+  assert.throws(() => run(() => { throw new Error("Missing manifest"); }), /Incomplete coverage.*cannot read/);
+  assert.throws(() => run(undefined, () => { throw new Error("In two shares"); }), /In two shares/);
 });
 
 test("hosted failures report only repository file and line, including Windows and package test paths", () => {
@@ -1315,7 +1368,9 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     return { actions, jobBlocks };
   }
 
-  const { jobBlocks } = auditWorkflow("verify.yml", workflow, 4, 5);
+  const { actions, jobBlocks } = auditWorkflow("verify.yml", workflow, 5, 6);
+  assert.ok(actions.some(ref => ref.startsWith("actions/upload-artifact@")));
+  assert.ok(actions.some(ref => ref.startsWith("actions/download-artifact@")));
   assert.doesNotMatch(workflow, /^\s*ref:/m);
   assert.deepEqual(Object.keys(jobBlocks), ["fast", "package-tests", "windows", "cross-platform", "verify"]);
 
@@ -1344,6 +1399,12 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks["package-tests"], /CI_TEST_GROUP:\s*\$\{\{\s*matrix\.group\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /CI_TEST_MODE:\s*\$\{\{\s*needs\.fast\.outputs\.test_mode\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
+  assert.match(jobBlocks["package-tests"], /name: orbit-linux-\$\{\{ github\.sha \}\}-\$\{\{ matrix\.group \}\}/);
+  assert.match(jobBlocks["package-tests"], /if:.*!cancelled\(\).*github\.event_name == 'push'/);
+  assert.match(jobBlocks["package-tests"], /if-no-files-found: error/);
+  assert.match(jobBlocks["package-tests"], /path: .*\/orbit-round\/round\.json/);
+  assert.match(jobBlocks.verify, /pattern: orbit-linux-\$\{\{ github\.sha \}\}-\*/);
+  assert.match(jobBlocks.verify, /run: node scripts\/ci\.mjs --phase coverage/);
 
   assert.match(jobBlocks.windows, /needs:\s*\[fast\]/);
   assert.match(jobBlocks.windows, /runs-on:\s*windows-latest/);
