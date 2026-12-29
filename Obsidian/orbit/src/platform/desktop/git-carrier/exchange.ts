@@ -64,12 +64,12 @@ async function soundPath(root: string, path: string): Promise<boolean> {
       const current = join(root, ...parts.slice(0, at + 1));
       const info = await lstat(current);
       if (info.isSymbolicLink()) return false;
-      if (at === parts.length - 1) continue;
+      if (!info.isDirectory()) { if (at < parts.length - 1) return false; continue; }
       const nested = await lstat(join(current, ".git")).then(() => true, (error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return false;
         throw error;
       });
-      if (!info.isDirectory() || nested) return false;
+      if (nested) return false;
     }
     return true;
   } catch (error) {
@@ -245,7 +245,7 @@ export class Exchange {
             if (this.held.get(path) !== "uncertain") this.held.delete(path);
           }
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
-        if (policy !== folder.policy) this.#forget();
+        if (policy !== folder.policy) { if (this.#started) this.invalidateRules(); else this.#forget(); }
         for (const [path, why] of folder.blocked) { this.#open.add(path); this.held.set(path, why); }
         if (copy.points.shared && copy.moves.dirty) await copy.save();
         await this.#ask(signal);
@@ -309,8 +309,10 @@ export class Exchange {
     const why = neverMoves(path);
     if (why === "excluded") return false;
     if (/(^|\/)\.gitignore$/.test(path)) {
-      if (oid !== (this.#rules.get(path) ?? null)) this.#forget();
-      if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
+      if (oid !== (this.#rules.get(path) ?? null)) {
+        if (oid) this.#rules.set(path, oid); else this.#rules.delete(path);
+        if (this.#started) this.invalidateRules(); else this.#forget();
+      }
     }
     if (/(^|\/)\.gitattributes$/.test(path)) {
       if (oid) this.#attributes.add(path); else this.#attributes.delete(path);
