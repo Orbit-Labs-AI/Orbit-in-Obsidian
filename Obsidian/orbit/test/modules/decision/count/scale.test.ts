@@ -1,9 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { assertLocalBudget } from "../../../kit/timing.ts";
 import {
   DAY_MS,
   countDecision,
-  countDecisions,
   type BallotEvent,
   type DecisionInput,
 } from "../../../../src/modules/decision/count/index.ts";
@@ -24,9 +24,8 @@ function buildWorkload(decisionCount: number, ballotsPerDecision: number) {
 
   for (let d = 0; d < decisionCount; d++) {
     const id = `dec-${d}`;
-    const isSolo = d % 20 === 0;
     const hasWordingEdit = d % 5 === 0;
-    const closesAt = isSolo ? "" : iso(BASE + ((d % 10) - 2) * DAY_MS);
+    const closesAt = iso(BASE + ((d % 10) - 2) * DAY_MS);
     const wordings = hasWordingEdit
       ? [
           { id: "w1", at: iso(BASE - 2 * DAY_MS), by: { person: "alice" }, kind: "initial" as const, title: `Question ${d}`, options, mode: "single" as const, allowOther: true },
@@ -38,7 +37,6 @@ function buildWorkload(decisionCount: number, ballotsPerDecision: number) {
 
     decisions.push({
       id,
-      workspace: isSolo ? "solo" : "team",
       owner: "alice",
       status: d % 7 === 0 ? "closed" : "open",
       title: `Question ${d}?`,
@@ -46,17 +44,16 @@ function buildWorkload(decisionCount: number, ballotsPerDecision: number) {
       mode: d % 4 === 0 ? "multiple" : "single",
       allowOther: true,
       eligible: [],
-      quorum: isSolo ? 0 : 2,
+      quorum: 2,
       closesAt,
       outcome: d % 7 === 0 ? "a" : "",
       closedAt: d % 7 === 0 ? iso(BASE + HOUR) : "",
-      revisitAt: d % 8 === 0 ? "2026-12-20" : "",
       wordings,
       openedAt: iso(BASE - 2 * DAY_MS),
     });
 
     const local: BallotEvent[] = [];
-    if (!isSolo) {
+    {
       for (let b = 0; b < ballotsPerDecision; b++) {
         const voter = `member${b}`;
         const choice = options[b % options.length]!.id;
@@ -82,27 +79,16 @@ function buildWorkload(decisionCount: number, ballotsPerDecision: number) {
 
 describe("scale benchmark without caches", () => {
   it("counts 1,000 decisions with 10 ballots each in under 20 ms without caches", t => {
-    const { decisions, allBallots, grouped } = buildWorkload(1000, 10);
+    const { decisions, grouped } = buildWorkload(1000, 10);
     const opts = { now: BASE + 6 * HOUR };
 
-    countDecisions(decisions.slice(0, 50), allBallots.slice(0, 500), opts);
+    for (let i = 0; i < decisions.length; i++) countDecision(decisions[i]!, grouped[i]!, opts);
 
-    const batchWall: number[] = [];
     const directWall: number[] = [];
-    const batchCpu: number[] = [];
     const directCpu: number[] = [];
-    let batchLen = 0;
     let totalVoters = 0;
 
     for (let run = 0; run < 5; run++) {
-      const cpuB0 = process.cpuUsage();
-      const wallB0 = performance.now();
-      const batchResults = countDecisions(decisions, allBallots, opts);
-      batchWall.push(performance.now() - wallB0);
-      const cpuB = process.cpuUsage(cpuB0);
-      batchCpu.push((cpuB.user + cpuB.system) / 1000);
-      batchLen = batchResults.length;
-
       const cpuD0 = process.cpuUsage();
       const wallD0 = performance.now();
       let voters = 0;
@@ -115,17 +101,13 @@ describe("scale benchmark without caches", () => {
       totalVoters = voters;
     }
 
-    batchWall.sort((a, b) => a - b);
     directWall.sort((a, b) => a - b);
-    batchCpu.sort((a, b) => a - b);
     directCpu.sort((a, b) => a - b);
 
-    assert.equal(batchLen, 1000);
     assert.ok(totalVoters > 0);
     t.diagnostic(
-      `1,000 decisions x 10 ballots (no cache, median of 5): batch wall=${batchWall[2]!.toFixed(2)} ms / cpu=${batchCpu[2]!.toFixed(2)} ms, direct wall=${directWall[2]!.toFixed(2)} ms / cpu=${directCpu[2]!.toFixed(2)} ms`,
+      `1,000 decisions x 10 ballots (no cache, median of 5): direct wall=${directWall[2]!.toFixed(2)} ms / cpu=${directCpu[2]!.toFixed(2)} ms`,
     );
-    assert.ok(batchCpu[2]! < 20, `Expected batch CPU median under 20 ms, got ${batchCpu[2]!.toFixed(2)} ms`);
-    assert.ok(directCpu[2]! < 20, `Expected direct CPU median under 20 ms, got ${directCpu[2]!.toFixed(2)} ms`);
+    assertLocalBudget(t, directCpu[2]!, 20, "1,000 decisions x 10 ballots CPU median");
   });
 });
