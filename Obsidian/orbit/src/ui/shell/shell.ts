@@ -5,11 +5,12 @@ import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import type { LayoutHost } from "../../contracts/layout.ts";
 import { belongs } from "../belongs.ts";
-import { h, state, type Ground } from "../component.ts";
+import { h, state, type Child, type Ground } from "../component.ts";
 import { screens, type Host, type Screens } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
+import { focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
@@ -30,7 +31,7 @@ import { Looks } from "./looks.ts";
 import { isQuiet, isUnsaid, refusals, type RefusalContext } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { standing } from "./stands.ts";
-import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
+import { besideNow, change, isBeside, rename, reveal, searchVault, substitute, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
@@ -167,6 +168,7 @@ export class Shell extends Component {
       get here() { return { ...session.host.home, win: signal(activeWindow as Win) }; },
       get note() { return shell.#note(); },
       notes: this.#notes,
+      searchVault: query => searchVault(this.#plugin.app, query),
       stay: until => {
         if (session.life.ended || !shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
@@ -206,7 +208,9 @@ export class Shell extends Component {
   }
 
   override onload() {
-    const { app } = this.#plugin, { viewRegistry } = app as typeof app & { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.host.language.peek(),
+    const { app } = this.#plugin, registry = "viewRegistry" in app && app.viewRegistry;
+    const registered = registry && typeof registry === "object" && "viewByType" in registry && registry.viewByType;
+    const commands = new Ways(this.#plugin, this.host.language.peek(),
       () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event), { what: pair(way.data.name ?? way.data.invokes.name), again: from => this.#press(way, undefined, from.event) }); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.#pluginHost;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
@@ -214,7 +218,7 @@ export class Shell extends Component {
       const { what } = declared;
       if (what.to === views) {
         const { type } = what.data as ViewData;
-        const types = [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []];
+        const types = [typeOf(declared), ...type && registered && typeof registered === "object" && !Object.hasOwn(registered, type) ? [type] : []];
         for (const one of types) {
           const View = viewOf(declared, () => this.host.language.peek(), () => this.#belongs(declared), this.#around, one);
           this.#plugin.registerView(one, leaf => new View(leaf));
@@ -280,6 +284,7 @@ export class Shell extends Component {
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
     if (layout) this.statusBar.attach(stay, layout, this.#screensFor(this.#session));
+    for (const declared of this.#declared.values()) if (declared.what.to === views) substitute(this.#plugin.app, declared, stay, this.refused);
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
       kinds.value = { ...kinds.peek(), [point.id]: items.map(({ id }) => giftKey({ kind: point.gives!, id })) };
       const all = Object.values(kinds.peek());
@@ -370,13 +375,19 @@ export class Shell extends Component {
   }
 
   #dialog(declared: Declared, input: unknown) {
-    const { what } = declared, given = state(pair(what.name)), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
+    const { what } = declared, given = state(pair(what.name)), heading = state<(() => Child) | null>(null), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
     const layer = openDialog(here, host.life, {
       key: input === undefined ? what.id : `${what.id}:${JSON.stringify(input)}`, width: (what.data as DialogData).size, start: {},
-      get title() { return title.value; },
+      get title() { return title.value; }, heading: () => heading.value?.(),
       draw: () => h(Native, { mount: (place: HTMLElement) => this.#stage(place, declared, {
-        signal: ending.signal, input, title: words => { given.value = [words, words]; }, close: () => layer?.close("done"),
-        draw: (code, screen, stay) => code(screen, stay),
+        signal: ending.signal, input, title: words => { given.value = [words, words]; }, heading: draw => { heading.value = draw as (() => Child) | null; }, close: () => layer?.close("done"),
+        draw: async (code, screen, stay) => {
+          await code(screen, stay);
+          layer?.life.frame(() => {
+            const { element, open } = layer;
+            if (open && element.ownerDocument.activeElement === element) focusDialog(layer, [".orbit-dialog-title", ".orbit-dialog-body"].map(part => element.querySelector(part)), { skipOnTouch: true });
+          });
+        },
       }) }),
       onClose: () => ending.abort(),
     });
@@ -393,12 +404,15 @@ export class Shell extends Component {
     this.#fences.set(declared, () => { for (const end of ends) end(); });
     owner.registerMarkdownCodeBlockProcessor(fence, guardBlock((text, place, context) => {
       const ending = new AbortController(), child = new MarkdownRenderChild(place);
-      const { app } = this.#plugin, ignored = app.metadataCache as { isUserIgnored?(path: string): boolean };
+      const { app } = this.#plugin, cache = app.metadataCache;
       let path = context.sourcePath;
       child.register(() => ending.abort());
       child.registerEvent(app.vault.on("rename", (file, old) => { if (old === path) path = file.path; }));
       context.addChild(child);
-      const stands = standing(place, context, { path: () => path, excluded: path => ignored.isUserIgnored?.(path) === true, orbit: () => this.#running, pressed: this.pressed });
+      const stands = standing(place, context, {
+        path: () => path, orbit: () => this.#running, pressed: this.pressed,
+        excluded: file => "isUserIgnored" in cache && typeof cache.isUserIgnored === "function" && cache.isUserIgnored(file) === true,
+      });
       this.#stage(place, declared, { signal: ending.signal, input: undefined, density: "inline", title() {}, close() {}, draw: (code, screen, stay) => code(text, { ...screen, stands }, stay) });
     }, error => {
       const orbit = this.#running;

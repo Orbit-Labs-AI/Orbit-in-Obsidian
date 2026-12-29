@@ -33,6 +33,7 @@ import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
 import { asWritten, state, toast, type Words } from "../../ui/index.ts";
 import { fallbackPlaceOf, openDraftsDialog, type DraftSnapshot } from "./drafts-dialog.ts";
+import { createEditorEraseCopy } from "./erase-copy.ts";
 import { createKernelDraftPort, draftAt, draftPartsOf, idleAfter, oldestClosed, sweepDrafts, uncounted } from "./drafts.ts";
 
 const draftWords = {
@@ -209,6 +210,9 @@ export default implement(editorModule, context => {
     sortByOrder(liveDraftPlaces.values()).filter(entry => entry.data.module === module);
 
   return {
+    gives: {
+      "editor.erase-copies": createEditorEraseCopy(context),
+    },
     alarms() {
       context.work.once("tidy-drafts", "idle", () => sweepDrafts(context, isOpen));
     },

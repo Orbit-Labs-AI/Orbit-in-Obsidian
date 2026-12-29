@@ -1,3 +1,4 @@
+import { orbitFolder } from "../../../shared/orbit-root.ts";
 import type { GitChoice } from "../../../contracts/git-backup.ts";
 import type { Clock } from "../../../kernel/index.ts";
 
@@ -6,12 +7,12 @@ const quiet = 3_000, longest = 15_000, hint = 2_000;
 export const recordDelay = 400;
 
 function waitFor(path: string) {
-  const part = /^(Orbit|Agent\/collaboration)\/(.*)$/i.exec(path);
-  if (!part) return quiet;
-  const name = part[2]!;
+  const active = path.toLowerCase().startsWith(orbitFolder.toLowerCase());
+  const name = active ? path.slice(orbitFolder.length) : /^Agent\/collaboration\/(.*)$/i.exec(path)?.[1];
+  if (name === undefined) return quiet;
   if (/^(?:log\/)?diagnostics\//.test(name)) return 240 * minute;
   if (/^(?:state\/)?accounts\//.test(name)) return 10 * minute;
-  if (part[1]!.toLowerCase() === "orbit") return name.startsWith("log/") ? recordDelay : minute;
+  if (active) return name.startsWith("log/") ? recordDelay : minute;
   if (/^(?:(?:log\/)?(?:events|purged|flags|admin|documents)|(?:records\/)?releases|(?:state\/)?conflicts)\//.test(name)) return recordDelay;
   return /^(?:(?:state\/)?(?:devices|anchors|index|boards)|(?:log\/)?(?:history|explorer)|explorer-history)\//.test(name) ? minute : quiet;
 }

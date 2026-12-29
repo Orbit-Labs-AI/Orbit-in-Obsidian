@@ -39,13 +39,13 @@ function fakeScreens(getOrbit: () => Orbit): Screens {
   return {
     host: { home: { host: { life: { ended: true } } }, language: signal<"en" | "zh">("en"), report: () => {}, life: { ended: false } as never } as never,
     stay: signal => { const orbit = getOrbit(); return orbit.stay(orbit.me, signal); },
+    again() {},
     pressed: () => undefined,
     here: {} as never,
     note: { value: null, peek: () => null } as never,
     notes: {} as never,
     open: async () => {},
     lines: () => [],
-    again() {},
   };
 }
 

@@ -42,7 +42,7 @@ export const charts: readonly Proof[] = [
         orbit.createElement("button", { id: "full-plot", onClick: () => { full.value = true; } }, "Full"),
         orbit.createElement("button", { id: "freeze-plot", onClick: () => { frozen.value = true; } }, "Freeze"),
         orbit.h(orbit.TrendChart, {
-          title: ["每天完成的任务", "Tasks completed each day"],
+          title: ["每天完成的任务", "Completed tasks"], unit: ["任务", "tasks"],
           points: [1, 2, 3].map(i => ({ key: String(i), label: [`第${i}天`, `Day ${i}`] as const })),
           series: [{ id: "tasks", name: ["任务", "Tasks"], values: [3, 5, 2] }],
           variant: full.value ? "line" : "sparkline", frozen: frozen.value,
@@ -55,6 +55,7 @@ export const charts: readonly Proof[] = [
     await screen.rest();
     const width = () => screen.run(() => document.querySelector<SVGSVGElement>("#resize-trend svg.orbit-trend-chart-svg")!.viewBox.baseVal.width);
     assert.equal(await width(), 560);
+    assert.equal(await screen.run(() => document.querySelector("#resize-trend .orbit-trend-chart-unit")?.textContent ?? ""), "");
     await screen.run(() => { document.getElementById("resize-trend")!.style.width = "300px"; });
     await screen.rest();
     assert.equal(await width(), 300);
@@ -111,6 +112,7 @@ export const charts: readonly Proof[] = [
     });
     await screen.rest(50);
 
+    assert.equal(await screen.run(() => document.querySelector("#trend-test .orbit-trend-chart-unit")?.textContent), "字");
     assert.ok(await screen.run(() => document.querySelector("#trend-test .orbit-trend-chart-selected-line") !== null));
     await screen.run(() => { document.querySelector<HTMLElement>("#trend-test .orbit-trend-chart-plot")!.focus(); });
     await screen.rest(20);

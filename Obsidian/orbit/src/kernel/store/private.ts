@@ -1,3 +1,4 @@
+import { isPrivateVaultPath, legacyPrivateFolder, mentionsPrivateFolder, privateFolder } from "../../shared/orbit-root.ts";
 import type { Change } from "./act.ts";
 import { decoded, writeWhole, type Disk, type Host } from "./host.ts";
 import type { Health } from "./record.ts";
@@ -9,6 +10,8 @@ export const MAX_PRIVATE_FILE_BYTES = 20_000_000, SYNC_STANDARD_BYTES = 5_000_00
 const FILE_PATH = /^private\/files\/([0-9a-f]{64})\.bin$/, OWNED = "private/owned/";
 interface StoredFile { readonly disk: Disk; readonly rel: string; readonly name: string }
 interface Age { readonly since: number; readonly checked?: number }
+export const privateFileHash = (path: string) => FILE_PATH.exec(path)?.[1];
+
 export interface FileRemoval { readonly at: number; readonly trash: boolean }
 interface Sweep {
   readonly keep: ReadonlySet<string>;
@@ -17,7 +20,7 @@ interface Sweep {
   readonly current: () => boolean;
 }
 
-const sha256Hex = async (bytes: Uint8Array): Promise<string> =>
+export const sha256Hex = async (bytes: Uint8Array): Promise<string> =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)), b => b.toString(16).padStart(2, "0")).join("");
 
 function isDiskFull(error: unknown): boolean {
@@ -31,12 +34,12 @@ function isDiskFull(error: unknown): boolean {
 }
 
 const writeFailure = (error: unknown): Refusal => error instanceof Refusal ? error : isDiskFull(error)
-  ? new Refusal("full", { en: "There is not enough storage space on this device to save this file. Free space and try again.", zh: "这台设备的存储空间不足，无法保存此文件。请腾出空间后重试。" })
-  : new Refusal("failed", { en: "Orbit could not save this private file.", zh: "Orbit 无法保存此私密文件。" });
+  ? new Refusal("full", { en: "There is not enough storage space on this device to save this file. Free space and try again.", zh: "这台设备的存储空间不足，无法保存这个文件。请腾出空间后重试。" })
+  : new Refusal("failed", { en: "Orbit could not save this private file.", zh: "Orbit 无法保存这个私密文件。" });
 
 export function refers(value: unknown, hidden?: (id: string) => boolean): boolean {
   if (typeof value === "string") {
-    if (/(?:orbit[\\/]private[\\/](?=\S)|\bprivate[\\/](?:files|log|conflicts)[\\/])/i.test(value)) return true;
+    if (mentionsPrivateFolder(value) || /\bprivate[\\/](?:files|log|conflicts)[\\/]/i.test(value)) return true;
     if (!hidden) return false;
     if (hidden(value) || hidden(value.slice(value.indexOf("/") + 1))) return true;
     for (const [id] of value.matchAll(/[a-zA-Z0-9_.:@-]+/g)) if (hidden(id)) return true;
@@ -52,14 +55,14 @@ export function separate(): never {
 }
 
 export const beforeSharing = {
-  en: "Anyone you share this vault or its history with can see what it contains, including any copies of Orbit/private/. Check both before connecting a team.",
-  zh: "共享仓库或其历史后，对方能看到其中的内容，包括 Orbit/private/ 的任何副本。连接团队前请检查仓库及其历史。",
+  en: `Anyone you share this vault or its history with can see what it contains, including any copies of ${privateFolder} or ${legacyPrivateFolder}. Check both before connecting a team.`,
+  zh: `共享仓库或其历史后，对方能看到其中的内容，包括 ${privateFolder} 和 ${legacyPrivateFolder} 的任何副本。连接团队前请检查仓库及其历史。`,
 };
 const here = { en: "This vault is shared. Private work stays on this device only.", zh: "这个仓库由团队共享。私密内容仅保存在这台设备上。" };
 const excluded = { en: "Private files are not shared.", zh: "私密文件不会共享。" };
-const syncLimit = { en: "This file is larger than 5 MB. Obsidian Sync’s Standard plan does not carry files above 5 MB, so it may stay on this device.", zh: "此文件超过 5 MB。Obsidian Sync 标准版不同步超过 5 MB 的文件，因此它可能仅留在这台设备上。" };
+const syncLimit = { en: "This file is larger than 5 MB. Obsidian Sync’s Standard plan does not carry files above 5 MB, so it may stay on this device.", zh: "这个文件超过 5 MB。Obsidian Sync 标准版不同步超过 5 MB 的文件，因此它可能仅留在这台设备上。" };
 const damagedSays = { en: "A private file on this device is damaged and cannot be read.", zh: "这台设备上的一个私密文件已损坏，无法读取。" };
-export function privatePath(path: string): boolean { return /^(?:Orbit\/)?private(?:\/|$)/i.test(path.replaceAll("\\", "/")); }
+export function privatePath(path: string): boolean { return isPrivateVaultPath(path) || /^private(?:[\\/]|$)/i.test(path); }
 
 export class PrivateFolder {
   readonly #host: Host;
@@ -88,15 +91,15 @@ export class PrivateFolder {
     const sync = () => privacy?.sharedSync || this.#host.carrier?.kind === "obsidian-sync";
     if (!sync() && (this.#host.carrier?.kind === "git" || privacy?.git)) {
       if (!privacy?.git) throw new Refusal("private", {
-        en: "Private work is not available in this Git team yet. Orbit cannot verify that Orbit/private/ is excluded.",
-        zh: "此 Git 团队暂不支持私密内容。Orbit 无法确认已排除 Orbit/private/。",
+        en: `Private work is not available in this Git team yet. Orbit cannot verify that ${privateFolder} and ${legacyPrivateFolder} are excluded.`,
+        zh: `这个 Git 团队暂不支持私密内容。Orbit 无法确认已排除 ${privateFolder} 和 ${legacyPrivateFolder}。`,
       });
       const proof = await Promise.resolve().then(privacy.git).catch(() => "unknown");
       if (!sync()) {
         if (proof === "excluded") return disk;
         throw new Refusal("private", {
-          en: "Orbit could not verify that Orbit/private/ is excluded from team Git and its history. Nothing private was written.",
-          zh: "无法确认团队 Git 及其历史已排除 Orbit/private/。未写入私密内容。",
+          en: `Orbit could not verify that ${privateFolder} and ${legacyPrivateFolder} are excluded from team Git and its history. Nothing private was written.`,
+          zh: `无法确认团队 Git 及其历史已排除 ${privateFolder} 和 ${legacyPrivateFolder}。未写入私密内容。`,
         });
       }
     }
@@ -131,10 +134,10 @@ export class PrivateFolder {
 
   async putBytes(bytes: Uint8Array): Promise<string> {
     if (!(bytes instanceof Uint8Array)) throw new Refusal("invalid", { en: "Expected file bytes.", zh: "需要文件字节数据。" });
-    if (bytes.byteLength > MAX_PRIVATE_FILE_BYTES) throw new Refusal("too-large", { en: "This file is larger than 20 MB and cannot be attached.", zh: "此文件超过 20 MB，无法附加。" }, { bytes: bytes.byteLength, max: MAX_PRIVATE_FILE_BYTES });
+    if (bytes.byteLength > MAX_PRIVATE_FILE_BYTES) throw new Refusal("too-large", { en: "This file is larger than 20 MB and cannot be attached.", zh: "这个文件超过 20 MB，无法附加。" }, { bytes: bytes.byteLength, max: MAX_PRIVATE_FILE_BYTES });
     const copy = new Uint8Array(bytes), name = await sha256Hex(copy), rel = "private/files/" + name + ".bin", dest = await this.destination();
     const write = dest.writeBytes?.bind(dest);
-    if (!write || !dest.readBytes) throw new Refusal("off", { en: "This device can’t keep private files yet.", zh: "这台设备暂时不能保存私密文件。" });
+    if (!write || !dest.readBytes) throw new Refusal("off", { en: "This device cannot save private files yet.", zh: "这台设备暂时无法保存私密文件。" });
     return this.#exclusive(name, async () => {
       const now = this.#host.clock.now();
       try {
@@ -176,7 +179,7 @@ export class PrivateFolder {
   async damagedFiles(): Promise<Health["aside"]> {
     const out: Health["aside"][number][] = [];
     for (const [rel, source] of [...this.#damaged]) {
-      const name = FILE_PATH.exec(rel)?.[1], disk = source === "local" ? this.#host.local : this.#host.disk;
+      const name = privateFileHash(rel), disk = source === "local" ? this.#host.local : this.#host.disk;
       if (!name) { this.#damaged.delete(rel); continue; }
       try {
         const raw = disk.readBytes ? await disk.readBytes(rel) : undefined;
@@ -191,7 +194,7 @@ export class PrivateFolder {
     if (!this.carried || !this.#host.carrier) return [];
     const out: Health["held"][number][] = [];
     for (const rel of await this.#host.disk.list("private/files")) {
-      const name = FILE_PATH.exec(rel)?.[1], info = name && this.#host.disk.stat ? await this.#host.disk.stat(rel).catch(() => undefined) : undefined;
+      const name = privateFileHash(rel), info = name && this.#host.disk.stat ? await this.#host.disk.stat(rel).catch(() => undefined) : undefined;
       if (!name || !info || this.#host.carrier.arrived({ path: rel, bytes: info.bytes, sum: name }) === "yes") continue;
       const can = this.carries(rel, info.bytes);
       if (can?.yes === false) out.push({ path: rel, why: can.why, says: can.says });
@@ -204,7 +207,7 @@ export class PrivateFolder {
     const nearExpiry = this.#host.clock.now() - PRIVATE_FILE_RETENTION_MS + DAY;
     for (const disk of [this.#host.local, this.#host.disk]) if (disk.stat) {
       for (const rel of await disk.list("private/files")) {
-        const name = FILE_PATH.exec(rel)?.[1];
+        const name = privateFileHash(rel);
         if (!name) continue;
         const age: Age | null = decoded(await this.#host.local.read(this.#retentionPath(disk, name)));
         if (age && age.since > nearExpiry) continue;
@@ -259,5 +262,39 @@ export class PrivateFolder {
         if (raw !== undefined) await local.remove(path);
       });
     }
+  }
+
+  async eraseFiles(hashes: readonly string[]): Promise<number> {
+    const unique = [...new Set(hashes)].filter(name => typeof name === "string" && PRIVATE_FILE.test(name));
+    let removed = 0;
+    const disks = this.#host.local === this.#host.disk ? [this.#host.local] : [this.#host.local, this.#host.disk];
+    for (const name of unique) {
+      await this.#exclusive(name, async () => {
+        const rel = "private/files/" + name + ".bin";
+        let dropped = false;
+        for (const disk of disks) {
+          const exists = disk.stat
+            ? await disk.stat(rel).catch(() => undefined) !== undefined
+            : disk.readBytes
+              ? await disk.readBytes(rel).catch(() => undefined) !== undefined
+              : await disk.read(rel).catch(() => undefined) !== undefined;
+          if (exists) {
+            try { await disk.remove(rel); dropped = true; }
+            catch (error) {
+              const still = disk.stat ? await disk.stat(rel).catch(() => undefined) !== undefined : false;
+              if (still) throw error;
+            }
+            this.#damaged.delete(rel);
+          }
+          const ret = this.#retentionPath(disk, name);
+          if (await this.#host.local.read(ret) !== undefined) await this.#host.local.remove(ret);
+          if (disk !== this.#host.local && await this.#host.local.read(OWNED + name) !== undefined) {
+            await this.#host.local.remove(OWNED + name);
+          }
+        }
+        if (dropped) removed++;
+      });
+    }
+    return removed;
   }
 }

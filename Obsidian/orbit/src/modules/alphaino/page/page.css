@@ -1,0 +1,91 @@
+@layer orbit.parts {
+  .orbit-page:has(.orbit-thread[data-look="exchange"]) {
+    inline-size: 100%;
+    max-inline-size: calc(47em + 2 * var(--orbit-page-edge));
+    margin-inline: auto;
+  }
+
+  .orbit-page:has(.orbit-thread[data-look="exchange"]) > .orbit-page-top {
+    grid-template: "head tools" auto / minmax(0, 1fr) auto;
+  }
+
+  .orbit-page:has(.orbit-thread[data-look="exchange"]) .orbit-page-title {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-text);
+  }
+
+  .orbit-page-body:has(> .orbit-page-main > .orbit-thread[data-look="exchange"]) {
+    align-content: stretch;
+  }
+
+  .orbit-page-main:has(> .orbit-thread[data-look="exchange"]) {
+    display: grid;
+  }
+
+  .orbit-page-main > .orbit-thread[data-look="exchange"] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .orbit-page-main > .orbit-thread[data-look="exchange"] > .orbit-thread-stream {
+    flex: 1 0 auto;
+  }
+
+  .orbit-page-main > .orbit-thread[data-look="exchange"] > .orbit-thread-stream:has(> .orbit-empty-state) {
+    display: flex;
+    flex-direction: column;
+    justify-content: end;
+  }
+
+  .orbit-chat-writing {
+    --orbit-field-min: 1lh;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+  }
+
+  .orbit-chat-writing > .orbit-composer {
+    display: contents;
+  }
+
+  .orbit-chat-writing > .orbit-composer > * {
+    grid-column: 1 / -1;
+  }
+
+  .orbit-chat-writing > .orbit-composer > .orbit-composer-foot {
+    grid-column: 2;
+    grid-row: 4;
+  }
+
+  .orbit-chat-line {
+    grid-column: 1;
+    grid-row: 4;
+    min-inline-size: 0;
+    margin-block-start: 8px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-chat-line .orbit-unfolding-action {
+    max-inline-size: 100%;
+  }
+
+  .orbit-chat-line .orbit-unfolding-action-words {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .orbit-native:has(> .orbit-chat-file-input) {
+    display: none;
+  }
+
+  .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 2px;
+    max-inline-size: 100%;
+  }
+}

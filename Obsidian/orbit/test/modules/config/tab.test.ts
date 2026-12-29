@@ -357,7 +357,7 @@ test("a row that is still the same keeps what draws it when modules come and go"
 test("the line below the name of a page speaks only of what stands on it", () => {
   const settings = loadRegisterSettings(), ids = settings.map(({ id }) => id), writing = PAGES.find(({ id }) => id === "writing")!;
   assert.deepEqual(lineOf(writing.what, ["comment.show-in-margin", "export.pdf-custom-css"]), { zh: "评论和导出。", en: "Comments and export." });
-  assert.deepEqual(lineOf(writing.what, ids), { zh: "评论、链接卡片、示意图、导出、笔记检查和模板。", en: "Comments, link cards, diagrams, export, note checks and templates." });
+  assert.deepEqual(lineOf(writing.what, ids), { zh: "评论、链接卡片、文献引用、示意图、导出、笔记检查和模板。", en: "Comments, link cards, citations, diagrams, export, note checks and templates." });
   assert.equal(lineOf([{ zh: "评论", en: "comments" }, { zh: "Agent 做什么", en: "what agents do" }], []).zh, "评论和 Agent 做什么。");
   assert.deepEqual(lineOf(writing.what, ["card.show-in"]), { zh: "链接卡片。", en: "Link cards." });
 });

@@ -24,7 +24,7 @@ interface AgentRun {
   omitted(id: string, title: unknown): void;
 }
 const privateContent = Symbol("private content");
-export interface Caller { readonly pressed?: { owner: string; operation: string; take(): boolean } | undefined; readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string) => false | void; readonly signal: AbortSignal }
+export interface Caller { readonly pressed?: { owner: string; operation: string; take(): boolean } | undefined; readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string, scope?: "shared") => false | void; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -181,6 +181,8 @@ export class Gate {
   readonly #inspections = new WeakMap<Eye, Caller>();
   inspecting(eye: Eye): Caller | undefined { return this.#inspections.get(eye); }
   readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
+  readonly #reachKeys = new WeakMap<Caller, { readonly req: string; readonly sum: string }>();
+  reachRequest(caller: Caller): { readonly req: string; readonly sum: string } | undefined { return this.#reachKeys.get(caller); }
   press(plan?: string): Gesture {
     const press = Object.freeze({}) as Gesture;
     this.#presses.set(press, plan);
@@ -324,6 +326,7 @@ export class Gate {
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     if (via === "note" && !noteStep && (operation.does === "read" || !operation.inNotes)) return no("not-allowed", `${operation.id} cannot be started from a note`, "笔记中不可触发此操作");
+    if (via === "note" && operation.does !== "read" && operation.inNotes === false) return no("person-only", "Start this action directly in the window.", "请在窗口中直接执行此操作。");
     if (personOnly(operation, caller) && (by.agent || (via !== "window" && via !== "note"))) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     return { yes: true };
   }
@@ -447,15 +450,15 @@ export class Gate {
   }
 
   moduleReads(turns: () => Iterable<Caller>) {
-    const observe: NonNullable<Caller["observe"]> = (name, id) => {
-      if (this.#deciding) return this.#deciding.observe?.(name, id);
+    const observe: NonNullable<Caller["observe"]> = (name, id, scope) => {
+      if (this.#deciding) return this.#deciding.observe?.(name, id, scope);
       let hidden = false, external = false;
       for (const turn of turns()) {
         if (turn.own) continue;
         if (!turn.run) {
-          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id) === false) hidden = true;
-        } else if (this.#private(name, id, turn.run)) {
-          if (turn.run.shared) hidden = true;
+          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id, scope) === false) hidden = true;
+        } else if (this.#private(name, id, turn.run, scope)) {
+          if (scope || turn.run.shared) hidden = true;
           else external ||= !!turn.external;
         }
       }
@@ -482,10 +485,10 @@ export class Gate {
 
   look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal" | Home): Look & Archive {
     const { lookUp, archive } = this.#store;
-    const allowed = (of: AnyCollection, id: string) => {
+    const allowed = (of: AnyCollection, id: string, scope?: "shared") => {
       if (signal.aborted) return false;
       if (source && source === this.#judging) return this.#visible(by, of, id);
-      if (observe?.(of.id, id) === false) return false;
+      if (observe?.(of.id, id, scope) === false) return false;
       return source === "internal" ? this.#visible(by, of, id) : this.sees(by, of, id);
     };
     return {
@@ -511,7 +514,7 @@ export class Gate {
       all: function* (of, scope) {
         observe?.(of.id);
         const key = Object.keys(of.key ?? {})[0] ?? "id";
-        for (const row of lookUp.all(of, scope)) if (allowed(of, (row as Record<string, any>)[key])) yield row;
+        for (const row of lookUp.all(of, scope)) if (allowed(of, (row as Record<string, any>)[key], scope)) yield row;
       },
       fate: (of, id) => allowed(of, id) ? lookUp.fate(of, id) : "unknown",
       wrote: (of, id, field, member) => allowed(of, id) ? lookUp.wrote(of, id, field, member) : null,
@@ -537,7 +540,7 @@ export class Gate {
     return home;
   }
 
-  #private(name: string | typeof privateContent, id?: string, run?: AgentRun): boolean {
+  #private(name: string | typeof privateContent, id?: string, run?: AgentRun, scope?: "shared"): boolean {
     if (name === privateContent) {
       if (run && !run.shared) run.reads.abort();
       return true;
@@ -551,6 +554,7 @@ export class Gate {
     if (!plan && !row?.$.private && !this.#store.privateRecord(id) && !(name === "ops" && this.#store.privateAct(id))) {
       if (!owner || !run || !row || !of || this.#sight(owner, run.by, of, id, row)) return false;
     }
+    if (scope === "shared") return true;
     if (run?.shared && of?.lends && id && this.#store.visible(run.by, id)) {
       const live = table?.get(id);
       if (this.#isLent(of, live)) {
@@ -949,14 +953,14 @@ export class Gate {
       }
     };
     let readPrivate = false;
-    const observe: NonNullable<Caller["observe"]> = (of, id) => {
+    const observe: NonNullable<Caller["observe"]> = (of, id, scope) => {
       if (of === privateContent && by.agent && !caller.run) return false;
-      if (this.#private(of, id, caller.run)) {
-        if (shared) return false;
+      if (this.#private(of, id, caller.run, scope)) {
+        if (scope || shared) return false;
         readPrivate = true;
         if (caller.external) throw privateRun();
       }
-      return caller.observe?.(of, id);
+      return caller.observe?.(of, id, scope);
     };
     const resolving = operation === resolveConflict;
     if (resolving || operation === stopWaiting) {
@@ -1049,10 +1053,6 @@ export class Gate {
         if (of && reviewed(rule, of).length && !hasSeen(rule.in)) throw new Refusal("unseen", "review the record before deciding");
       }
     };
-    if (operation === agree) {
-      const row = this.#store.lookUp.get(questions, (input as Of<typeof agree.input>).question);
-      if (!row || row.by.person === by.person && !this.#waits(row.plan.seal)) throw changedPlan();
-    }
     const saved: (() => void)[] = [];
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
@@ -1201,6 +1201,7 @@ export class Gate {
       try {
         const result = await this.#work.limit(60_000, signal, async turn => {
           const active = { ...caller, pressed: press, importing: pressed && !!operation.imports, signal: turn, noteStep: via === "note", hops: (caller.hops ?? 0) + 1 };
+          if (key && sum) this.#reachKeys.set(active, { req: key, sum });
           await this.#enter(living.signal, active, true);
           admit(turn);
           if (key && !this.#store.lookUp.get(reaches, key)) {
@@ -1229,16 +1230,26 @@ export class Gate {
         throw new Refusal("uncertain", { en: "This may have happened; check before trying again.", zh: "操作可能已经完成，请在重试前检查。" });
       }
     }
+    if (operation === agree) {
+      const decided = await this.#approve(caller, out as Of<typeof agree.output>, signal);
+      out = decided as O;
+      if ("question" in (input as Of<typeof agree.input>)) {
+        const first = decided.answers[0];
+        if (!first?.act) throw changedPlan();
+        if (!key) return { out, act: first.act };
+      }
+    }
     const skips = operation === stopWaiting ? (out as { without: string[] }).without : undefined;
     if (tx.old) [key, sum] = await Promise.all([request(this.#store, { person: "" }, tx.old), this.#store.hash([operation.id, input])]);
-    if (caller.automaticKey && key && !changes.length && !reaching && out === undefined && operation !== agree) {
+    if (caller.automaticKey && key && !changes.length && !reaching && out === undefined) {
       caller.skipped?.add(key);
       return { out };
     }
+    if (operation.id === "store.erase" && key && sum && this.#store.keys.get(key)?.sum === sum) return { out, act: this.#store.keys.get(key)!.act, ...(notice && { notice }) };
     if (!changes.length && (!key || operation.does === "read") && operation !== agree && !skips?.length) return { out, ...(notice && { notice }) };
     const proposal = this.#protect(caller, operation, changes, key);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
-    const deviceOnly = changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
+    const deviceOnly = operation === agree ? questions.id : changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
     const commit = () => this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(proposal && { proposal: true as const }),
@@ -1250,13 +1261,32 @@ export class Gate {
     });
     const act = proposal ? await this.#propose(proposal, caller.run!, commit) : await commit();
     this.onChange();
-    if (operation === agree) {
-      const id = (input as { question: string }).question;
-      await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);
-      if (!this.#waits(tx.words)) throw changedPlan();
-      this.#agreements.set(tx.words, act.act);
-    }
     return deviceOnly ? { out, ...(notice && { notice }) } : { out, act: act.act, ...(notice && { notice }) };
+  }
+
+  async #approve(caller: Caller, preview: Of<typeof agree.output>, signal: AbortSignal): Promise<Of<typeof agree.output>> {
+    const { by, via } = caller, answers = [];
+    for (const answer of preview.answers) {
+      if (answer.status !== "waiting") { answers.push(answer); continue; }
+      const id = answer.question;
+      const act = await this.#work.do(["kernel:approve:" + id], "now", async () => {
+        const row = this.#store.lookUp.get(questions, id);
+        if (!row || id !== "question:" + await this.#store.hash(row.plan.seal)) return null;
+        const { seal, records } = row.plan;
+        if (!this.sees(by, questions, id) || this.#store.busy(records)) return null;
+        for (const record of records) {
+          const of = this.#find(record.in);
+          if (!of || !this.#store.has(of) || !same(this.#store.table(of).change(record.id, {}).seen, record.seen)) return null;
+        }
+        const approval = await this.#store.commit({ by, via, op: agree.id, do: [], words: seal }, signal, undefined, row.plan.private);
+        await this.#store.commit({ by, via, op: agree.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);
+        if (!this.#waits(seal)) return null;
+        this.#agreements.set(seal, approval.act);
+        return approval.act;
+      }, signal);
+      answers.push({ question: id, status: act ? "approved" as const : "plan-changed" as const, act });
+    }
+    return freeze({ answers });
   }
 
   async #question({ by, run }: Caller, operation: Operation, plan: Plan, now: number, signal: AbortSignal): Promise<void> {

@@ -49,7 +49,7 @@ export function pageHost(language: Language = "zh"): Watched {
     clock,
     keep: { read: key => { const text = kept.get(key); return text === undefined ? null : JSON.parse(text) as unknown; }, write(key, value) { if (value === null) kept.delete(key); else kept.set(key, JSON.stringify(value)); return true; } },
     icon(name) {
-      const drawn = shapes[name], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
+      const drawn = shapes[name.replace(/^lucide-/, "")], svg = "http://www.w3.org/2000/svg", picture = document.createElementNS(svg, "svg");
       if (Object.hasOwn(signs, name)) {
         const drawing = new DOMParser().parseFromString(`<svg xmlns="${svg}" viewBox="0 0 100 100">${signs[name as keyof typeof signs]}</svg>`, "image/svg+xml");
         return drawing.documentElement as unknown as SVGSVGElement;

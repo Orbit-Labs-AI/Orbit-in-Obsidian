@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { assertLocalBudget } from "../../kit/timing.ts";
-import type { Json, ModuleState, Setting } from "../../../src/contracts/config.ts";
-import { entriesOf, finder, judge, type Scope } from "../../../src/modules/config/finder.ts";
+import type { Json, ModuleState, Setting, SettingsPartItem } from "../../../src/contracts/config.ts";
+import { entriesOf, finder, judge, partLevelOf, type Scope } from "../../../src/modules/config/finder.ts";
 import { FINDS, type Trouble } from "../../../src/modules/config/finds.ts";
 import { aliasesOf } from "../../../src/modules/config/sentence.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
@@ -134,4 +134,46 @@ test("a repair starts the first missing prerequisite, not a feature which cannot
   const { cause } = await judge(trouble("card.not-shown"), [...off, network], values({}));
   assert.deepEqual(cause?.by, { off: "network" });
   assert.match(cause!.fix.en, /Network/);
+});
+
+test("contributed settings parts are indexed by name and words, kept on phone when computer-only, and hidden when their module is off", { tags: ["config.search"] }, () => {
+  const emptyLines = () => () => {};
+  const parts: SettingsPartItem[] = [
+    {
+      id: "tool.approvals",
+      module: "tool",
+      data: {
+        id: "tool.approvals",
+        at: "agents/starting",
+        order: 10,
+        name: { zh: "Agent 何时先问我", en: "When agents ask me first" },
+        words: [{ zh: "权限 批准 询问", en: "permissions; approval; ask first" }],
+      },
+      code: emptyLines,
+      load: async () => emptyLines,
+    },
+    {
+      id: "tool.programs",
+      module: "tool",
+      data: {
+        id: "tool.programs",
+        at: "agents/runs",
+        order: 10,
+        name: { zh: "其他程序", en: "Other programs" },
+        words: [{ zh: "MCP Claude Codex Pi", en: "MCP; Claude; Codex; Pi" }],
+        when: { device: "computer" },
+      },
+      code: emptyLines,
+      load: async () => emptyLines,
+    },
+  ];
+  assert.deepEqual(partLevelOf(parts[0]!)?.advanced, false);
+  assert.deepEqual(partLevelOf(parts[1]!)?.advanced, true);
+  const ask = finder({ ...scope(), parts });
+  assert.ok(ask("权限").hits.map(idOf).includes("part:tool.approvals"));
+  assert.ok(ask("MCP").hits.map(idOf).includes("part:tool.programs"));
+  assert.ok(ask("Claude").hits.map(idOf).includes("part:tool.programs"));
+  assert.ok(entriesOf({ ...scope({ form: "phone" }), parts }).some(({ id }) => id === "part:tool.programs"));
+  const withToolOff = finder({ ...scope(), modules: [...modules, { id: "tool", name: word("Tools"), what: word("Tools"), state: "off", takes: [] }], parts });
+  assert.ok(!withToolOff("MCP").hits.map(idOf).includes("part:tool.programs"));
 });

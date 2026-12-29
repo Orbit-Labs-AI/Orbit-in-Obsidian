@@ -373,12 +373,13 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
-  const catalog = state({ modules: latestModules, pages: new Map<string, string>(), paths: new Map<string, readonly string[]>() });
+  const catalog = state({ modules: latestModules, parts: latestParts, pages: new Map<string, string>(), paths: new Map<string, readonly string[]>() });
   const { finds, stay, tab, host, mod = modOf(host) } = options;
   const searches = finds && drawSearch(host, {
     stay, tab, mod, ...finds,
     env: () => envOf(stay, catalog.value.modules),
     modules: () => catalog.value.modules,
+    parts: () => catalog.value.parts,
     pages: () => catalog.value.pages,
     pathOf: id => catalog.value.paths.get(id),
   });
@@ -405,7 +406,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   /** The list of pages makes room for the results. */
   const withSearch = (groups: readonly TabGroup[]): readonly TabGroup[] => {
     const pages = new Map(groups.flatMap(({ rows }) => rows.map(({ id, desc }) => [id, desc] as const)));
-    catalog.value = { modules: latestModules, pages, paths: pathsOf(groups) };
+    catalog.value = { modules: latestModules, parts: latestParts, pages, paths: pathsOf(groups) };
     if (!searches || !pages.size) return groups;
     const idle = () => !finds.now.query.peek().trim();
     return [

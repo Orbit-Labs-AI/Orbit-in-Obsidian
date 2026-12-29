@@ -7,7 +7,7 @@
 
   .orbit-segmented[data-along="row"] {
     column-gap: 8px;
-    margin-inline: -6px;
+    margin-inline-start: -6px;
   }
 
   /* Two or three in a form: words side by side, the chosen one on the accent as a ground. */
@@ -15,7 +15,6 @@
     flex-wrap: nowrap;
     justify-content: flex-end;
     column-gap: 2px;
-    margin-inline: -10px;
   }
 
   .orbit-segmented[data-along="well"] > .orbit-segmented-option {
@@ -128,7 +127,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5em), 1fr));
     gap: 12px 16px;
-    margin-inline: -6px;
+    margin-inline-start: -6px;
   }
 
   .orbit-segmented[data-along="pictures"] > .orbit-segmented-option {

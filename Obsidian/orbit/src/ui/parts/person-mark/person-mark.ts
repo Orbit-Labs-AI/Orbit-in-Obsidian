@@ -32,10 +32,11 @@ export const PersonMark = component({
   },
 }, ui => ({ name, kind, behalf, model, seal, left, words }) => {
   const agent = kind === "agent", bare = words === "none", said = agent && behalf ? ui.say(agentLabel([behalf, behalf], [name, name])) : name;
+  const initial = !agent && (seal || bare) ? [...name][0] : undefined;
   const edge = bare ? { style: { marginInlineEnd: "0" } } : {};
   return createElement("span", ui.at(undefined, { kind, left }),
     agent ? createElement("span", { ...ui.at("orbit"), ...edge }, createElement(Icon, { name: "orbit-agent" }))
-      : (seal || bare) && createElement("i", { ...ui.at("seal"), "aria-hidden": "true", ...edge }, [...name][0]),
-    !bare && createElement("span", { class: "orbit" }, said),
+      : initial && createElement("i", { ...ui.at("seal"), "aria-hidden": "true", ...edge }, initial),
+    !bare && createElement("span", ui.at("name", { unseen: initial === said }), said),
     !bare && (model || left) && createElement("span", ui.at("more"), " ", left ? ui.say("left") : model));
 });

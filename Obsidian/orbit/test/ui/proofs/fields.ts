@@ -402,6 +402,8 @@ export const fields: readonly Proof[] = [
       const inlinePicked: string[] = [];
       Object.assign(window, { pk: { one, multi, inlineVal, inlineQ, inlinePicked } });
       orbit.stand("pk", () => [
+        orbit.h(orbit.PersonMark, { name: "我", kind: "me", seal: true }),
+        orbit.h(orbit.PersonMark, { name: "舟", kind: "agent", seal: true }),
         orbit.h(orbit.Picker, { label: ["负责人", "Assignee"], kind: "people", workspace: "team", options: many, value: one, searchable: true }),
         orbit.h(orbit.Picker, { label: ["个人执行者", "Personal runner"], kind: "people", workspace: "personal", options: many, value: soloVal }),
         orbit.h(orbit.Picker, { label: ["团队专属", "Team only"], kind: "people", workspace: "personal", omitWhenAlone: true, options: many, value: aloneVal }),
@@ -412,6 +414,16 @@ export const fields: readonly Proof[] = [
     await screen.rest(50);
 
     assert.equal(await screen.run(() => document.querySelectorAll("#pk .orbit-picker").length), 3);
+    assert.ok(await screen.run(() => {
+      const self = document.querySelector('#pk .orbit-person-mark[data-kind="me"]')!;
+      const agent = document.querySelector('#pk .orbit-person-mark[data-kind="agent"]')!;
+      const name = getComputedStyle(agent.querySelector(".orbit-person-mark-name")!);
+      return self.querySelector(".orbit-person-mark-name[data-unseen]")?.textContent === "我"
+        && !agent.querySelector(".orbit-person-mark-name[data-unseen]")
+        && name.color === getComputedStyle(document.querySelector("#pk .orbit-picker")!).color
+        && name.color !== getComputedStyle(agent.querySelector(".orbit-person-mark-orbit")!).color
+        && getComputedStyle(document.querySelector("#pk .orbit-picker-list-title")!).unicodeBidi === "plaintext";
+    }), "only the agent sign is coloured and names keep their own direction");
 
     await screen.click(await screen.at("#pk .orbit-picker-trigger", 0));
     await screen.rest(60);

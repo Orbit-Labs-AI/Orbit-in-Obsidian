@@ -35,7 +35,7 @@ const closeDialogs = async () => {
   }
 };
 
-const handedOn = (folder = "Orbit/log") => hand.run(async folder => {
+const handedOn = (folder = "Orbit-Ob/log") => hand.run(async folder => {
   const { adapter } = (window as any).app.vault, texts: string[] = [];
   const walkThrough = async (folder: string): Promise<void> => {
     const { files, folders } = await adapter.list(folder);
@@ -245,7 +245,7 @@ step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-not
   const desk = await Seat.at("iPad", { form: "tablet", language: "en" });
   try {
     for (const [file, body] of desk.disk.data) {
-      const path = join(session.vault, "Orbit", file);
+      const path = join(session.vault, "Orbit-Ob", file);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, body, { flag: "wx" });
     }
@@ -286,7 +286,7 @@ step("alone: the dialog says in one sentence what will stand here, then shows th
     await orbit.me.call(orbit.named("layout.save-tab-handoff"), { deviceName: "Here", form: "computer", paths: ["Notes/plain.md"] });
   });
   assert.equal(await handedOn(), 0, "no tab handoff in the shared log");
-  assert.ok(await handedOn("Orbit/private/log") > 0, "the private log carries open tabs");
+  assert.ok(await handedOn("Orbit-Ob/private/log") > 0, "the private log carries open tabs");
   await openByMenu("Window layout and tabs");
   assert.match(await dialogSays(), /When you close Obsidian on another device, or leave it for ten minutes/);
   for (const [dark, width] of [[false, 1100], [true, 760], [false, 360]] as const) await checkDialogLayout(`solo-empty-${dark ? "dark" : "light"}-${width}`, width, dark, true);

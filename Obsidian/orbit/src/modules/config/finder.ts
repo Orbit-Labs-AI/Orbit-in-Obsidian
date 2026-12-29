@@ -1,13 +1,14 @@
 import { createMatchIndex, foldText, type MatchEntry, type MatchHit } from "../../shared/match/index.ts";
-import type { Finding, ModuleState, Name, Page, Setting, SettingsStay } from "../../contracts/config.ts";
+import type { Finding, ModuleState, Name, Page, PageId, Setting, SettingsPartItem, SettingsStay } from "../../contracts/config.ts";
 import type { Line } from "../../ui/index.ts";
 import { FINDS, type Former, type Reason, type Trouble } from "./finds.ts";
-import { PAGES, pageById } from "./pages.ts";
+import { PAGES, PAGES_BY_ID, pageById } from "./pages.ts";
 import { switchOn, switchable } from "./switches.ts";
 import { matchesWhen, splitSentence, type SettingEnv } from "./sentence.ts";
 
 export type Hit =
   | { readonly kind: "setting"; readonly of: Setting }
+  | { readonly kind: "part"; readonly of: SettingsPartItem }
   | { readonly kind: "page"; readonly of: Page }
   | { readonly kind: "feature"; readonly of: ModuleState }
   | { readonly kind: "command"; readonly of: Line }
@@ -19,12 +20,27 @@ export type Answer = {
   readonly trouble: { readonly of: Trouble; readonly leads: boolean } | null;
   readonly hits: readonly Other[];
 };
-export type Scope = { readonly env: SettingEnv; readonly modules: readonly ModuleState[]; readonly commands: readonly Line[]; readonly pages: { has(id: string): boolean } };
+export type Scope = { readonly env: SettingEnv; readonly modules: readonly ModuleState[]; readonly parts?: readonly SettingsPartItem[] | undefined; readonly commands: readonly Line[]; readonly pages: { has(id: string): boolean } };
 
 const MOST = 12;
 export const levelOf = ({ at }: Setting): { readonly page: Page; readonly advanced: boolean } => {
   const [page, group] = at!.split("/"), of = pageById(page as Page["id"])!;
   return { page: of, advanced: of.groups.find(({ id }) => id === group)?.level === "advanced" };
+};
+export const partLevelOf = (part: SettingsPartItem): { readonly page: Page; readonly advanced: boolean } | null => {
+  const at = part.data.at as string | undefined;
+  if (at) {
+    const [pageId, group] = at.split("/");
+    const of = PAGES_BY_ID.get(pageId as PageId);
+    if (of) return { page: of, advanced: group ? of.groups.find(({ id }) => id === group)?.level === "advanced" : false };
+  }
+  for (const page of PAGES) {
+    if (page.parts?.includes(part.id)) return { page, advanced: false };
+    for (const group of page.groups) {
+      if (group.parts?.some(ref => ref.part === part.id)) return { page, advanced: group.level === "advanced" };
+    }
+  }
+  return null;
 };
 export const featureOf = (all: readonly ModuleState[], { id }: Setting): Name => all.find(one => one.id === id.split(".")[0])?.name ?? { zh: "Orbit", en: "Orbit" };
 const spoken = (words: readonly Name[]) => words.flatMap(({ zh, en }) => [...new Set([zh.trim(), ...zh.split(" ").map(part => part.trim()), ...en.split("; ").map(part => part.trim())])].filter(Boolean));
@@ -33,12 +49,20 @@ const entry = (id: string, { zh, en }: Name, data: Hit, more: { readonly words?:
 const homeOf = ({ opens, id }: Former) => (opens?.split(".") ?? id.split("-"))[0]!;
 
 /** Everything that can be found, from what is declared; nothing is read for it. A setting that this device cannot have stays, so that the search can say so. */
-export function entriesOf({ env, modules, commands, pages }: Scope): MatchEntry<Hit>[] {
+export function entriesOf({ env, modules, parts = [], commands, pages }: Scope): MatchEntry<Hit>[] {
   const { form: _, ...anywhere } = env, here = new Set(modules.map(({ id }) => id));
+  const off = new Set(modules.filter(({ state }) => state === "off").map(({ id }) => id));
   const settings = modules.flatMap(({ settings = [] }) => settings).filter(({ at, when }) => at && pages.has(at.split("/")[0]!) && matchesWhen(when, { ...anywhere, form: when?.device ?? env.form }));
+  const indexedParts = parts.filter(part => {
+    if (!part.data.name || off.has(part.module)) return false;
+    const loc = partLevelOf(part);
+    if (!loc || !pages.has(loc.page.id)) return false;
+    return matchesWhen(part.data.when, { ...anywhere, form: part.data.when?.device ?? env.form });
+  });
   return [
     ...PAGES.filter(({ id, when }) => pages.has(id) && matchesWhen(when, env)).map(of => entry(of.id, of.name, { kind: "page", of })),
     ...settings.map(of => entry(of.id, of.name, { kind: "setting", of }, { words: of.words ?? [] })),
+    ...indexedParts.map(of => entry(of.id, of.data.name!, { kind: "part", of }, { words: of.data.words ?? [] })),
     ...switchable(modules).map(of => entry(of.id, of.name, { kind: "feature", of })),
     ...commands.map(of => entry(of.id, { zh: of.label[0], en: of.label[1] }, { kind: "command", of })),
     ...FINDS.flatMap(of => of.kind === "moved" ? here.has(homeOf(of)) ? [entry(of.id, of.name, { kind: "moved", of }, { words: [of.words] })] : []

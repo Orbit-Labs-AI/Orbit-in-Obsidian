@@ -1,5 +1,6 @@
-import { deviceAccess, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { deviceAccess, type Net, type NetOpening, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { start } from "../../contracts/config.ts";
+import { probes } from "../../contracts/crew.ts";
 import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
@@ -8,8 +9,32 @@ type Subscription = { readonly module: string; readonly setting: string; readonl
 const rule = (who: ServiceCall): Rule => Object.hasOwn(deviceAccess, who.module) ? deviceAccess[who.module as keyof typeof deviceAccess] : {};
 const closed = () => Object.assign(new Refusal("off", {
   en: "Enable this feature on this device first.",
-  zh: "请先在此设备上启用这项功能。",
+  zh: "请先在这台设备上启用这项功能。",
 }), { sent: false });
+
+const forgeLogin = /^[a-z0-9][a-z0-9-]{0,38}$/i;
+function isForgeCredentialProbe(command: ProcessCommand): boolean {
+  if (command.cwd !== undefined || !command.env) return false;
+  const env = command.env, envEntries = Object.entries(env);
+  if (command.program === "gh" || command.program === "gh.exe") {
+    if (command.input !== undefined || !Object.hasOwn(env, "GH_PROMPT_DISABLED") || env.GH_PROMPT_DISABLED !== "1") return false;
+    const a = command.args;
+    const ok = a.length === 4
+      ? a[0] === "auth" && a[1] === "token" && a[2] === "--hostname" && a[3] === "github.com"
+      : a.length === 6 && a[0] === "auth" && a[1] === "token" && a[2] === "--hostname" && a[3] === "github.com" && a[4] === "--user" && forgeLogin.test(a[5]!);
+    return ok && envEntries.every(([k, v]) => (k === "GH_PROMPT_DISABLED" || k === "NO_COLOR") && v === "1");
+  }
+  if (command.program === "git" || command.program === "git.exe") {
+    if (command.args.length !== 2 || command.args[0] !== "credential" || command.args[1] !== "fill") return false;
+    if (typeof command.input !== "string" || !/^protocol=https\nhost=github\.com\n(?:username=[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\n)?\n$/.test(command.input)) return false;
+    return envEntries.length === 4
+      && Object.hasOwn(env, "GIT_TERMINAL_PROMPT") && env.GIT_TERMINAL_PROMPT === "0"
+      && Object.hasOwn(env, "GCM_INTERACTIVE") && env.GCM_INTERACTIVE === "never"
+      && Object.hasOwn(env, "GIT_ASKPASS") && env.GIT_ASKPASS === ""
+      && Object.hasOwn(env, "SSH_ASKPASS") && env.SSH_ASKPASS === "";
+  }
+  return false;
+}
 
 function take(who: ServiceCall, file = false) {
   if (who.signal.aborted || !who.pressed || !who.takePress()) throw new Refusal("person-only", file
@@ -23,6 +48,8 @@ export class DeviceAccess {
   readonly #keys = new Set<string>();
   readonly #usage: Subscription | undefined;
   #programs = new Set<string>();
+  #forgeBlocked = false;
+  #forgeSignIn = new AbortController();
 
   constructor(usage?: Subscription) { this.#usage = usage; }
 
@@ -40,15 +67,29 @@ export class DeviceAccess {
     for (const key of this.#active.keys()) this.preference(key, false);
     this.#keys.clear();
     this.#programs.clear();
+    this.#forgeBlocked = true;
+    this.#forgeSignIn.abort();
+    this.#forgeSignIn = new AbortController();
   }
 
   attach(orbit: Orbit) {
     this.dispose();
+    this.#forgeBlocked = false;
     const me = orbit.me;
-    this.#stops.push(me.live(deviceSettings, { where: row => row.id === "card" || row.id === "cite" }, rows => {
+    this.#stops.push(me.live(deviceSettings, { where: row => row.id === "card" || row.id === "cite" || row.id === "forge" }, rows => {
       for (const key of [deviceAccess.card.web, deviceAccess.cite.web, "cite.zotero"]) {
         this.preference(key, rows.find(row => row.id === key.split(".")[0])?.values[key] === true);
       }
+      const forge = rows.find(row => row.id === "forge")?.values;
+      const source = forge?.[deviceAccess.forge.processes];
+      const address = forge?.["forge.api-address"];
+      const defaultHost = address === undefined || (typeof address === "string" && address.replace(/\/+$/, "").toLowerCase() === "https://api.github.com");
+      this.#forgeBlocked = !defaultHost || source === "token";
+      if (this.#forgeBlocked) {
+        this.#forgeSignIn.abort();
+        this.#forgeSignIn = new AbortController();
+      }
+      this.preference(deviceAccess.forge.processes, !this.#forgeBlocked && (source === "auto" || source === "gh" || source === "git"));
     }));
     const usage = this.#usage;
     if (usage && orbit.parts().some(part => part.id === usage.module)) {
@@ -63,7 +104,7 @@ export class DeviceAccess {
     const programs = agent && orbit.part(agent.id).of.collections?.find(c => c.id === deviceAccess.agent.processes);
     if (programs?.place === "device") this.#stops.push(me.live(programs, {}, rows => {
       const next = new Set<string>();
-      for (const row of rows) if (row.status === "ready" && typeof row.executable === "string") next.add(row.executable);
+      for (const row of rows) if (row.status === "ready" && row.agreed && typeof row.executable === "string") next.add(row.executable);
       for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
       for (const path of next) this.preference("program:" + path, true);
       this.#programs = next;
@@ -161,14 +202,23 @@ export class DeviceAccess {
 
   processes(service: Processes): Bound<Processes> {
     return { for: who => {
+      const permission = rule(who).processes;
       const scope = (path: string, stop: AbortSignal, scan: boolean) => {
-        if (!rule(who).processes) throw closed();
+        if (!permission || permission === deviceAccess.forge.processes) throw closed();
         if (scan && who.pressed && who.operation === "agent.scan-programs") return this.#scope(who, stop);
         return this.#scope(who, stop, "program:" + path);
       };
       return {
+        ...(service.windows !== undefined ? { windows: service.windows } : {}),
         run: async (command, stop) => {
-          const probe = command.args.length === 1 && (command.args[0] === "--version" || command.args[0] === "--list-models")
+          if (permission === deviceAccess.forge.processes) {
+            if (!isForgeCredentialProbe(command)) throw closed();
+            if (!this.#forgeBlocked && !who.by.agent && who.pressed && who.operation === "forge.change-account") {
+              return service.run(command, AbortSignal.any([this.#scope(who, stop), this.#forgeSignIn.signal]));
+            }
+            return service.run(command, this.#scope(who, stop, permission));
+          }
+          const probe = Object.values(probes).some(args => args.length === command.args.length && args.every((arg, i) => arg === command.args[i]))
             && !command.env && !command.input && !command.cwd;
           return service.run(command, scope(command.program, stop, probe));
         },

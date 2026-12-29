@@ -74,6 +74,14 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await shows("3/4");
     await heard("3 of 4 have voted, Jonas Weber hasn’t");
     strictEqual((await read())[1], "on|140 g matte coated paper|2 votes|沈以宁, You");
+    const titleStyle = await screen.run(() => {
+      const title = document.querySelector<HTMLElement>(".orbit-dialog-title")!, shown = title.querySelector<HTMLElement>(".standin-text")!;
+      return { shape: shown.dataset["shape"], size: getComputedStyle(shown).fontSize, titleSize: getComputedStyle(title).fontSize, weight: getComputedStyle(shown).fontWeight };
+    });
+    strictEqual(titleStyle.shape, "line");
+    strictEqual(titleStyle.size, titleStyle.titleSize);
+    strictEqual(titleStyle.weight, "600");
+    ok(parseFloat(titleStyle.size) >= 20, titleStyle.size);
     await picture("vote-1100");
     await answer(1);
     await shows("Your vote is withdrawn.");

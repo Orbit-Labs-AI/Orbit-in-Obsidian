@@ -3,15 +3,19 @@ import {
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { happened } from "./activity.ts";
+import { atOnce, dailyRemote, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
+import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
-import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
+import { eraseCopies } from "./erase.ts";
+import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./ask.ts";
 
 export const BUILT_IN = "alphaino";
+export const canDeliver = (agent: string, mine: boolean): boolean => agent === BUILT_IN || mine && Object.hasOwn(programKinds, agent);
 
 const item = text<Key>(400);
 const replies = whole(0, 1_000_000);
@@ -28,7 +32,7 @@ export const refusals = {
   "not-trusted": { zh: "这台设备没有确认这个请求", en: "This device hasn’t authorized the request" },
   "no-home": { zh: "这台设备上没有这个 Agent", en: "This agent isn’t on this device" },
   unavailable: { zh: "Agent 现在无法在这里工作，没有向它发出任何内容", en: "The agent can’t work here now; nothing was sent to it" },
-  limit: { zh: "已有一个请求在处理，或额度已用完", en: "Another request is being worked on, or the limit is reached" },
+  limit: { zh: "等候的请求已满，或额度已用完", en: "The queue is full or the limit is reached" },
   over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" },
   reused: { zh: "这个请求已经交给 Agent，内容不能再改", en: "The agent already has this request; it can’t be changed" },
   "too-long": { zh: "内容太长，Agent 无法处理", en: "This is too long for the agent" },
@@ -48,6 +52,7 @@ export function whyNot(why: string, { dropped = [], says }: Pick<Stopped, "dropp
 }
 
 export const states = {
+  waiting: { zh: "排队中", en: "Waiting in line" },
   working: { zh: "处理中", en: "Working" },
   publishing: { zh: "正在写入回答", en: "Writing the answer" },
   answered: { zh: "已答复", en: "Answered" },
@@ -55,9 +60,10 @@ export const states = {
   stopped: { zh: "已停止", en: "Stopped" },
 } as const satisfies Record<string, Words>;
 export type State = keyof typeof states;
-export const isActive = (state: State): boolean => state === "working" || state === "publishing";
+export const isActive = (state: State): boolean => state === "waiting" || state === "working" || state === "publishing";
 
 export const reasons = {
+  unsent: { zh: "等待时 Orbit 已关闭，没有发送", en: "Orbit closed while this question was waiting. Nothing was sent." },
   expired: { zh: "请求在开始处理之前已经过期，没有发出任何内容", en: "The request expired before it started; nothing was sent" },
   interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答。请再问一次。", en: "Orbit or the agent closed while it was working; no answer was written. Ask again." },
   unclear: { zh: "写入回答时中断，请先查看原处再决定是否重新请求", en: "It broke off while the answer was being written; look at the place before you ask again" },
@@ -90,6 +96,9 @@ export const reasons = {
   cut: { zh: "回答达到了长度上限，请让模型简短回答。", en: "The answer reached its length limit. Ask for a shorter answer." },
   "no-answer": { zh: "Agent 没有给出回答，请换个问法。", en: "The agent gave no answer. Rephrase your question." },
   "not-placed": { zh: "回答没有写入原处", en: "The answer couldn’t be written in its place" },
+  "signed-out": { zh: "这个程序还没有登录。请打开它登录，再问一次。", en: "This program isn’t signed in. Open it and sign in, then ask again." },
+  program: { zh: "这个程序没能启动，或中途出错退出。请先确认它本身能正常使用，再问一次。", en: "This program didn’t start or stopped with an error. Check that it works on its own, then ask again." },
+  tools: { zh: "这个程序没有按要求关闭自己的工具，Orbit 停止了它，没有采用它的回答。", en: "This program kept its own tools switched on, so Orbit stopped it and used none of its answer." },
 } as const satisfies Record<string, Words>;
 export type Why = keyof typeof reasons;
 
@@ -100,6 +109,7 @@ export const requests = collection({
   place: "device",
   key: { request: key("request") },
   fields: {
+    agent: maybe(text(40)),
     state: one(states),
     why: maybe(one(reasons)),
     on: list(item, 1_000),
@@ -111,6 +121,7 @@ export const requests = collection({
     run: maybe(key("run")),
     answer: maybe(item),
     unread: maybe(replies),
+    cost: maybe(costRecord),
   },
 });
 export type RequestRow = Rec<typeof requests>;
@@ -175,8 +186,8 @@ export const moveRequest = operation({
   agent: "never",
   name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
-  input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies }),
-  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread"] })],
+  input: shape({ request: key("request"), run: key("run"), to: one(["working", "publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies, cost: maybe(costRecord) }),
+  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread", "cost"] })],
   refuses: { over: refusals.over },
 });
 
@@ -193,7 +204,7 @@ export const settleRequest = operation({
   refuses: { over: refusals.over },
 });
 
-/** `ask`: the very one whose terms were looked at last. `unread`: how many newer replies the answer doesn't know. */
+/** `ask`: the very one whose terms were looked at last. `unread`: how many newer replies the answer doesn't know. `used`: what a program outside Orbit says that it used; Orbit itself counts what AlphainO uses. */
 export interface Handoff {
   readonly request: RequestKey;
   readonly run: RunKey;
@@ -203,10 +214,13 @@ export interface Handoff {
   readonly terms: Terms;
   readonly signal: AbortSignal;
   readonly as: Reader;
+  readonly crew?: Crew;
   unread(replies: number): void;
+  used(cost: CostRecord): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
+  participants?(ask: Ask): ReadonlyMap<string, PartWorker>;
   terms(request: NewRequest, as: Reader): Promise<Terms>;
   run(handoff: Handoff): Promise<Why | null>;
 }
@@ -220,14 +234,29 @@ export const requestEnded = signal<null>({
   id: "agent.request-ended", feature: "agent.progress", name: { zh: "请求处理已结束", en: "Request finished" },
 });
 
-export const desk = point<Record<never, never>, { readonly session: string }>({
+export interface RecordedRun {
+  readonly run: RunKey;
+  readonly request: RequestKey;
+  readonly started: number;
+  readonly ended?: number;
+  readonly question: string;
+  readonly model: string;
+}
+export const runJournal = point<Record<never, never>, (event: RecordedRun) => void>({
+  id: "agent.run-journal", feature: "agent.progress", eager: true,
+  name: { en: "Local agent run journal", zh: "本机 Agent 运行日志" },
+});
+
+export const desk = point<Record<never, never>, { readonly session: string; askedByOwner(by: By): boolean }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
-/** Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more. `end`: what the place itself offers in the same line. */
 export interface RequestAct { readonly name: Words; run(event: Event): void; readonly ready?: () => boolean }
-/** `beside`: only a sign at the end of the question, for what can be taken back; the answer itself says the rest. */
-export interface RequestsShown { readonly on: Key; readonly done?: true; readonly beside?: true; readonly end?: { readonly name: Words; run(): void }; readonly again?: RequestAct }
+/**
+ * Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more.
+ * `stops`: the place has a Stop of its own for what is at work. `end`: what the place itself offers in the same line; the press goes along, for what only a person may start.
+ */
+export interface RequestsShown { readonly on: Key; readonly done?: true; readonly stops?: true; readonly beside?: true; readonly end?: RequestAct; readonly again?: RequestAct }
 export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
   id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
 });
@@ -285,6 +314,40 @@ export const creditActivity = operation({
   example: { input: { text: "fix(agent): clarify summary\n\nAssisted-by: Pi:claude-sonnet-4", person: "me" } },
 });
 
+export const purgeAnswers = operation({
+  id: "agent.purge-answers",
+  feature: "agent.answer-in-note",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的保留回答副本", en: "Remove kept answers referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上的对应保留回答。",
+    en: "Removes device-local kept answers referencing permanently erased records.",
+  },
+  input: shape({ answers: list(key("request"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(answers, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
+export const purgeRequests = operation({
+  id: "agent.purge-requests",
+  feature: "agent.progress",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的请求副本", en: "Remove device requests referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上的对应请求。",
+    en: "Removes device-local agent requests referencing permanently erased records.",
+  },
+  input: shape({ requests: list(key("request"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(requests, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
 export const describeAttribution = operation({
   id: "agent.describe-attribution",
   feature: "agent.notification-attribution",
@@ -318,26 +381,42 @@ export const agentModule = contract({
   id: "agent",
   name: { zh: "Agent", en: "Agents" },
   what: { zh: "把一个由本人确认的请求交给这台设备上的 Agent，并如实显示进度。", en: "Hands a request that the person confirmed to the agent on this device and says truly how far it came." },
-  collections: [answers, requests],
+  collections: [answers, swarmParts, programs, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  operations: { confirmAnswer, createRequest, creditActivity, describeAttribution, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, stopRequest, viewAnswer },
+  settings: [atOnce, dailyRemote, maxMinutes, programPaths],
+  operations: {
+    askProgram, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, purgeAnswers, purgeRequests, receiveRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
+  },
   signals: [requestEnded],
-  points: [answering, belowAnswer, desk, drivers, permission, requestsView],
+  points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView, runJournal],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
     give(counted, { id: "agent.counted", feature: "agent.activity-credit", data: { metrics: agentMetrics } }),
+    give(eraseCopies, {
+      id: "agent.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [requests.id, answers.id], label: { en: "Agent requests and kept answers", zh: "Agent 请求与保留回答" } },
+    }),
     give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 120, as: "own" } }),
+    give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy", sends: askProgram } }),
+    give(drivers, { id: "agent.program-claude", feature: "agent.programs", data: { agent: "claude", sends: askProgram } }),
+    give(drivers, { id: "agent.program-codex", feature: "agent.programs", data: { agent: "codex", sends: askProgram } }),
+    give(drivers, { id: "agent.program-pi", feature: "agent.programs", data: { agent: "pi", sends: askProgram } }),
+    programsSettingsPart,
+    give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
+    swarmDialog,
   ],
 });
 
 export interface RequestSeen {
   readonly request: RequestKey;
+  readonly agent: string;
   readonly state: State;
   readonly why: Why | null;
   readonly at: string;
@@ -345,11 +424,11 @@ export interface RequestSeen {
   readonly answer: Key | null;
   readonly unread: number;
 }
-export const brokeOff = (state: State): Why => state === "working" ? "interrupted" : "unclear";
+export const brokeOff = (state: State): Why => state === "waiting" ? "unsent" : state === "working" ? "interrupted" : "unclear";
 export function seen(row: RequestRow, session: string | null): RequestSeen {
   const lost = isActive(row.state) && row.session !== session;
   return {
-    request: row.request, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null, unread: row.unread ?? 0,
+    request: row.request, agent: row.agent ?? BUILT_IN, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null, unread: row.unread ?? 0,
     state: lost ? "failed" : row.state, why: lost ? brokeOff(row.state) : row.why ?? null,
   };
 }
@@ -359,7 +438,7 @@ export function requestsOn(stay: Watch, on: Key, show: (found: readonly RequestS
   const tell = (): void => { if (rows && session !== undefined) show(rows.map(row => seen(row, session!))); };
   const stops = [
     stay.items(desk, ([here]) => { session = here?.code?.session ?? null; tell(); }),
-    stay.live(requests, { where: row => row.request === on || row.on[0] === on }, found => { rows = found; tell(); }),
+    stay.live(requests, { where: row => row.request === on || row.on[0] === on || on.startsWith("comment:") && row.answer === on }, found => { rows = found; tell(); }),
   ];
   return () => { for (const stop of stops) stop(); };
 }

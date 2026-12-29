@@ -230,7 +230,7 @@ export const TrendChart = component({
       role: "group",
       "aria-labelledby": ui.id("title"),
     },
-      frame.header(title, unit && createElement("p", ui.at("unit"), ui.say(unit)), !frozen && !loading && hasData),
+      frame.header(title, unit && !ui.say(title).trimEnd().endsWith(ui.say(unit)) && createElement("p", ui.at("unit"), ui.say(unit)), !frozen && !loading && hasData),
       loading
         ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
         : !hasData

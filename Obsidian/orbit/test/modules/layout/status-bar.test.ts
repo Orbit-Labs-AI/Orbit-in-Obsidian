@@ -69,13 +69,13 @@ function createFakeScreens(getOrbit: () => Orbit, opened: Given[], reported: unk
       const orbit = getOrbit();
       return orbit.stay(orbit.me, signal);
     },
+    again() {},
     pressed: () => undefined,
     here: {} as never,
     note: { value: null, peek: () => null } as never,
     notes: {} as never,
     async open(what) { opened.push(what); },
     lines: () => [],
-    again() {},
   };
 }
 

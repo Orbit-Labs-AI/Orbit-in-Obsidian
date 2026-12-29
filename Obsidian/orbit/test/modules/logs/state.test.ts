@@ -96,7 +96,7 @@ test("a module that could not start stands still together with those that need i
 test("records that can't be read stand still, and those whose earlier step is on its way are syncing", FEATURE, async t => {
   const says = { zh: "日志文件超过同步上限。", en: "A log file is larger than the carrier takes." };
   const { now, read } = await desk(t, [], { health: {
-    ...healthy, held: [{ path: "Orbit/log/a.jsonl", why: "too-large", says }],
+    ...healthy, held: [{ path: "Orbit-Ob/log/a.jsonl", why: "too-large", says }],
     missing: [{ act: "a1" as never, device: "d2", waiting: 2, since: "2026-12-28T09:00:00.000Z" }, { act: "a2" as never, device: "d3", waiting: 1, since: "2026-12-27T09:00:00.000Z" }],
   } });
   const [stuck, coming, ...rest] = (await read()).items;
@@ -105,7 +105,7 @@ test("records that can't be read stand still, and those whose earlier step is on
   assert.deepEqual([coming!.bucket, coming!.since, coming!.reason], ["syncing", "2026-12-27T09:00:00.000Z", {
     zh: "有 3 处修改在等它们的上一步，到了会自动继续。", en: "3 changes wait for the step before. It goes on by itself once that has arrived.",
   }]);
-  now.health = { ...healthy, held: [1, 2, 3].map(n => ({ path: `Orbit/log/${n}.jsonl`, why: "too-large", says })) };
+  now.health = { ...healthy, held: [1, 2, 3].map(n => ({ path: `Orbit-Ob/log/${n}.jsonl`, why: "too-large", says })) };
   assert.deepEqual((await read()).items.map(one => one.reason), [{ zh: says.zh + "另有 2 项。", en: says.en + " And 2 more." }]);
   now.health = healthy;
   assert.deepEqual((await read()).items, []);
@@ -138,7 +138,7 @@ test("a source that throws or gives something else is named and written down onc
 
 test("in Chinese the reason why a source is missing is Chinese", FEATURE, async t => {
   const { read } = await desk(t, [source("angry", { read: () => { throw new Error("no"); } })], { language: "zh" });
-  assert.deepEqual((await read()).missing, [{ source: "angry.state", why: "现在读不到它的状态。" }]);
+  assert.deepEqual((await read()).missing, [{ source: "angry.state", why: "暂时无法读取它的状态。" }]);
 });
 
 test("something private reaches the person and his own chat, not an answer that others read", FEATURE, async t => {
