@@ -3,10 +3,10 @@ import type { Filter } from "./board.ts";
 import {
   collection, contract, either, fence, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Caller, Done, Gesture, Json, JsonSchema, Language, Of, Operation, Plan, Revision, Signal, Stay, Stop, Words } from "../kernel/index.ts";
+import type { Done, Json, JsonSchema, Language, NotePress, Of, Operation, Plan, Revision, Signal, Stay, Stop, Words } from "../kernel/index.ts";
 
 export type { Filter };
-export type { JsonSchema, Language, Type, Words } from "../kernel/index.ts";
+export type { JsonSchema, Language, NotePlace, NotePress, Type, Words } from "../kernel/index.ts";
 /** `fields` and `typed` are one measure for what a form asks for, a draft keeps and a row takes: nothing can be typed that can't be kept and sent. */
 export const blockLimits = { characters: 8_192, lines: 60, values: 50, rows: 50, numbers: 6, places: 120, series: 5, blocks: 500, answer: 200_000, fields: 100, typed: 5_000 } as const;
 const limits = blockLimits;
@@ -255,9 +255,9 @@ export interface ReadyAct extends Act {
   readonly says: string;
   readonly blocked?: string;
 }
-/** `pending`: it stands in the open note and not yet in the file, and settles by itself. `uncertain`: it may have been done, and only the person can tell. After every other `why` nothing was done. */
+/** `undo` takes the press on “Undo” itself, since only a person takes back what only a person does, such as a vote; it works also after the block was drawn anew. `pending`: it stands in the open note and not yet in the file, and settles by itself. `uncertain`: it may have been done, and only the person can tell. After every other `why` nothing was done. */
 export type PressOutcome =
-  | { readonly done: true; readonly says: string; undo?(): Promise<PressOutcome> }
+  | { readonly done: true; readonly says: string; undo?(event: unknown): Promise<PressOutcome> }
   | { readonly done: false; readonly why: "person-only" | "stale" | "left" | "not-allowed" | "pending" | "uncertain" | "failed"; readonly says: string };
 export interface BlockDraft {
   readonly id: string | null;
@@ -282,8 +282,6 @@ export interface BlockFrame {
   go(act: Act, event: Event): void;
   jump(line: number): void;
 }
-/** One press that a person really made in a note. `by` speaks as a note: the kernel then takes only this press and operations with `inNotes`. */
-export interface NotePress { readonly by: Caller; readonly press: Gesture }
 /** What the way from a press to its effect needs. */
 export interface PressHands {
   readonly stay: Stay;
@@ -293,16 +291,6 @@ export interface PressHands {
 }
 /** `act` is whole: what was typed has joined it. `draft` is the half-filled form that it comes from. */
 export type PressAct = (act: ReadyAct, pressed: NotePress | undefined, draft: DraftKey | null, hands: PressHands) => Promise<PressOutcome>;
-/** What the shell adds to the screen of a fence, as `stands`: where the block stands in its note. */
-export interface NotePlace {
-  readonly path: string;
-  /** The whole text around the block and its lines, counted from 0; null where Obsidian draws text that is no note. */
-  around(): { readonly text: string; readonly from: number; readonly to: number } | null;
-  /** Whether this note is archived or excluded, by its folder or by Obsidian's own list. Asked when the block is drawn and again at a press. */
-  archived(): boolean;
-  /** Nothing without a person's own event: a block that is only drawn, scrolled to or updated has no caller that could act. */
-  pressed(event: unknown): NotePress | undefined;
-}
 export type RowWritten = Done<Of<typeof addRow.output>>;
 export type TableAt = Of<typeof tableAt>;
 export type DraftKey = Of<typeof draftKey>;
