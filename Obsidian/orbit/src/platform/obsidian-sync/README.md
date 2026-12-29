@@ -17,7 +17,7 @@ On a device without a stored identity, [startup](../host/start.ts) waits before 
 
 [The host](../host/records.ts) adds `Orbit/` to record paths. A record is eligible only if the native filter and the current size limit allow it. Eligibility is not a receipt. `arrived` returns:
 
-- `yes` only for a current, non-deleted file in the same remote vault with a valid version, matching path and byte count, and a full SHA-256 digest matching the store's 20-digit hexadecimal prefix or the full requested digest. A pending change, including deletion, blocks proof.
+- `yes` only for a current, non-deleted file in the same remote vault with a valid version, matching path, either the original byte count or exactly 28 extra bytes for encryption, and a full SHA-256 digest matching the store's 20-digit hexadecimal prefix or the full requested digest. A pending change, including deletion, blocks proof.
 - `never` for a known exclusion, disabled type or size violation under the current settings.
 - `not-yet` for everything else, including missing evidence. Only `yes` can authorize retiring originals.
 

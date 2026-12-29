@@ -34,6 +34,7 @@ const validNumber = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const dictionary = (o: object) => !!o && typeof o === "object" && [null, Object.prototype].includes(Object.getPrototypeOf(o));
 const log = "Orbit/log/";
 const sample = log + "record.jsonl";
+const encryptedOverhead = 12 + 16;
 
 function immediate(value: unknown) {
   if (value && typeof (value as PromiseLike<unknown>).then === "function") {
@@ -59,7 +60,8 @@ function matches(sync: Native, { path, bytes, sum }: Piece) {
   const entry = sync.serverFiles[path], local = sync.localFiles[path];
   if (!entry || entry.path !== path || entry.deleted !== false || entry.folder !== false ||
     !Number.isSafeInteger(entry.uid) || entry.uid < 1 || entry.uid > sync.version ||
-    entry.size !== bytes || !validNumber(bytes) || typeof sum !== "string" || !/^(?:[a-f0-9]{20}|[a-f0-9]{64})$/.test(sum)) return false;
+    !validNumber(bytes) || !validNumber(entry.size) || (entry.size !== bytes && entry.size !== bytes + encryptedOverhead) ||
+    typeof sum !== "string" || !/^(?:[a-f0-9]{20}|[a-f0-9]{64})$/.test(sum)) return false;
   const hash = entry.hash;
   return typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash) && hash.startsWith(sum) &&
     (!local || local.size === bytes && local.hash === hash);

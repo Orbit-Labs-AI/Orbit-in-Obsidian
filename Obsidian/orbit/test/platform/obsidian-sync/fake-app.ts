@@ -240,7 +240,7 @@ export function createFakeObsidianSyncApp(options: FakeSyncOptions = {}) {
       deleted: false,
       folder: false,
       hash,
-      size: bytes.byteLength,
+      size: bytes.byteLength + 28,
       mtime: extra.mtime ?? Date.now(),
       ctime: extra.ctime ?? Date.now(),
       uid,

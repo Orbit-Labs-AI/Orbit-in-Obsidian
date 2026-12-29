@@ -18,15 +18,19 @@ function fixture(options: FakeSyncOptions = {}, online = true) {
 test("only a complete entry in the original vault proves the exact size and digest", adapter, () => {
   const { a, i, pushServerFile } = fixture();
   const remote = pushServerFile(path, "{}\n", { folder: false });
+  assert.equal(remote.size, piece.bytes + 28);
   assert.equal(a.arrived(piece), "yes");
   assert.equal(a.arrived({ ...piece, sum: sha256Hex("{}\n") }), "yes");
+  i.serverFiles[path] = { ...remote, size: piece.bytes };
+  assert.equal(a.arrived(piece), "yes");
+  i.serverFiles[path] = remote;
   for (const queued of [{ path, uid: 2, deleted: true }, { path, uid: 3 }, { path: "Other.md" }]) {
     i.newServerFiles.push(queued);
     assert.notEqual(a.arrived(piece), "yes");
     i.newServerFiles.length = 0;
   }
   for (const patch of [
-    { size: undefined }, { size: 4 }, { hash: piece.sum }, { hash: "b".repeat(64) }, { hash: piece.sum + "?".repeat(44) },
+    { size: undefined }, { size: 4 }, { size: 30 }, { size: 32 }, { hash: piece.sum }, { hash: "b".repeat(64) }, { hash: piece.sum + "?".repeat(44) },
     { path: "Elsewhere" }, { deleted: true }, { deleted: undefined }, { folder: true }, { uid: 0 }, { uid: undefined },
   ]) {
     i.serverFiles[path] = { ...remote, ...patch };
