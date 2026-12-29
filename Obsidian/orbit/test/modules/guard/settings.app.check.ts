@@ -53,6 +53,7 @@ try {
       .some((part: { id: string; state: string }) => part.id === "guard" && part.state === "running"));
     await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.part("orbit").start();
       await orbit.still();
       orbit.setRole("maintainer");
       await orbit.still();
