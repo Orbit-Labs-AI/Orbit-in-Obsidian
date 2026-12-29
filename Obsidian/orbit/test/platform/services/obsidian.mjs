@@ -25,6 +25,7 @@ async function enableOrbit(host) {
       throw new Error("Orbit services failed to start: " + document.querySelector(".notice")?.textContent);
     }
     const { services, running } = plugin;
+    if (running.host.clock !== services.clock) throw new Error("The kernel did not share the host clock");
     return {
       desktop: services.desktop,
       form: running.host.form,
@@ -493,6 +494,7 @@ try {
     await testOpenAnswer(host, serverBase, true);
     await testWorkerInObsidian(host);
     await testDesktopProcessesAndPrinting(host);
+    console.log("Desktop device, shared clock and program unload verified");
     await host.cdp.send("HeapProfiler.collectGarbage");
     const { metrics: mBefore } = await host.cdp.send("Performance.getMetrics");
     const listenersBefore = mBefore.find(m => m.name === "JSEventListeners").value;
@@ -545,8 +547,8 @@ try {
     const report = await host.quit();
     assert.ok(report.gone && report.portClosed, JSON.stringify(report));
     console.log("Quit:", report.how);
-    assert.deepEqual(host.consoleErrors, []);
   }
+  assert.deepEqual(host.consoleErrors, []);
   assert.equal(await readFile(join(device.vault, "unsaved-words.txt"), "utf8"), "kept on quit");
 } finally {
   await new Promise(resolve => server.close(() => resolve()));
