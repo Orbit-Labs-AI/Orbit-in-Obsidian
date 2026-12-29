@@ -92,6 +92,26 @@ describe("pages text helpers and three-way joining", () => {
     assert.equal(clashed.clean, false);
   });
 
+  for (const [what, base, ours, theirs] of [
+    ["a quoted comma", 'aliases: ["Wang, Mei"]', 'aliases: ["Wang, Lin"]', 'aliases: ["Chen, Mei"]'],
+    ["a comment under a list", "tags: [fish]", "tags: [fish, fin]\n# Meeting at noon", "tags: [fish, tuna]"],
+    ["block text", "sources: |\n  James", "sources: |\n  Diana", "sources: |\n  Nancy"],
+    ["an anchor", "tags: [a]", "tags: &all [a, b]", "tags: [a, c]"],
+    ["nested items", "tags:\n  - a", "tags:\n  - a\n  - b: c", "tags:\n  - a\n  - d"],
+    ["words under a date key", "updated: waiting 1", "updated: accepted 2", "updated: refused 3"],
+    ["a day that doesn't exist", "updated: 2024-01-01", "updated: 2025-02-29", "updated: 2025-02-28"],
+    ["a day that doesn't exist, with its time", "updated: 2024-01-01", "updated: 2026-04-30T12:00", "updated: 2026-04-31T12:00+08:00"],
+    ["a comment behind a date", "updated: 2026-11-02", "updated: 2026-11-03 # Ada", "updated: 2026-11-04"],
+    ["lines that are no properties", "a: 1\n? odd", "a: 2 mine\n? odd", "a: 3 yours\n? odd"],
+  ] as const) {
+    it("keeps both blocks of " + what + " as they are", () => {
+      const note = (yaml: string) => "---\n" + yaml + "\n---\n\nBody\n";
+      const joined = joinPages("note.md", note(base), note(ours), note(theirs));
+      assert.equal(joined.text, note(ours));
+      assert.deepEqual(joined.clashes.map(clash => [clash.ours, clash.theirs]), [[ours + "\n", theirs + "\n"]]);
+    });
+  }
+
   it("preserves both non-identical insertions at the same blank insertion point unless identical key", () => {
     const base = "# List\n\n";
     const ours = "# List\n\n- [ ] mine\n";

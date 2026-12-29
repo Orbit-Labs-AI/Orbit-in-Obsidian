@@ -1,3 +1,4 @@
+import { isDay } from "../../shared/day.ts";
 import { diffKeys, plain } from "./text.ts";
 
 export interface Clash {
@@ -32,6 +33,8 @@ const LIST_KEYS = new Set([
 ]);
 const DATE_KEY = /^(updated|modified|last_?modified|lastmod|date_?modified|date_?updated|updated_?at|modified_?at|mtime)$/i;
 const KEY_LINE = /^(?:"([^"]+)"|'([^']+)'|([^\s#:'"\-[{][^:]*?|-[^\s:][^:]*?))[ \t]*:(?=[ \t\r\n]|$)/;
+const PLAIN_VALUE = /^[\p{L}\p{N}_./+](?:[^,[\]{}#"'&*!|>%`:\\]|:(?!\s|$))*$/u;
+const TIME = /^\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)?$/;
 const FRONTMATTER = /^---[ \t]*\n([\s\S]*?\n)?---[ \t]*(?:\n|$)/;
 const TASK_BOX = /^((?:[ \t]*>)*[ \t]*(?:[-*+]|\d+[.)])\s+\[).\](.+)/u;
 const BLOCK_ID = /(?:^|\s)\^([A-Za-z0-9-]+)[ \t]*\n?$/;
@@ -297,11 +300,6 @@ function splitFrontMatter(text: string): FrontMatterSplit | null {
   };
 }
 
-function unquote(value: string): string {
-  const trimmed = value.trim();
-  return trimmed.replace(/^(['"])([\s\S]*)\1$/, "$2");
-}
-
 function keyColon(block: string): number {
   const first = splitLines(block)[0] ?? "";
   const m = KEY_LINE.exec(first);
@@ -330,64 +328,40 @@ function parseYamlBlocks(yaml: string): Map<string, string> | null {
   return map;
 }
 
-function parseListBlock(block: string): { readonly flow: boolean; readonly items: string[]; readonly indent: string; readonly scalar: boolean } | null {
-  const ls = splitLines(block);
-  const v = (ls[0] ?? "").slice(keyColon(block) + 1).trim();
-  if (v.startsWith("[")) {
-    if (!v.endsWith("]")) return null;
-    const inner = v.slice(1, -1).trim();
-    if (!inner) return { flow: true, items: [], indent: "  ", scalar: false };
-    const items = inner.split(",").map(s => s.trim()).filter(Boolean);
-    if (items.some(item => /[\[\]{}]/.test(item))) return null;
-    return { flow: true, items, indent: "  ", scalar: false };
+function plainList(block: string): { readonly flow: boolean; readonly items: readonly string[]; readonly indent: string; readonly scalar: boolean } | null {
+  const [head = "", ...rest] = splitLines(block.slice(keyColon(block) + 1));
+  const value = head.trim();
+  const lines = rest.filter(line => line.trim());
+  if (value) {
+    const flow = /^\[(.*)\]$/.exec(value);
+    const items = flow ? (flow[1]!.trim() ? flow[1]!.split(",").map(item => item.trim()) : []) : [value];
+    return !lines.length && items.every(item => PLAIN_VALUE.test(item)) ? { flow: Boolean(flow), items, indent: "  ", scalar: !flow } : null;
   }
-  if (v && !v.startsWith("#")) {
-    return v.includes(",") ? null : { flow: false, items: [v], indent: "  ", scalar: true };
-  }
-  const items: string[] = [];
-  let indent = "  ";
-  for (const line of ls.slice(1)) {
-    const m = /^([ \t]*)-[ \t]+(.*?)[ \t]*\n?$/.exec(line);
-    if (m) {
-      indent = m[1]!;
-      items.push(m[2]!);
-    } else if (line.trim()) {
-      return null;
-    }
-  }
-  return { flow: false, items, indent, scalar: false };
+  const marked = lines.map(line => /^([ \t]*)-[ \t]+(.*?)[ \t]*\n?$/.exec(line));
+  const indent = marked[0]?.[1] ?? "  ";
+  const items = marked.map(mark => mark?.[2] ?? "");
+  return marked.every(mark => mark?.[1] === indent) && items.every(item => PLAIN_VALUE.test(item)) ? { flow: false, items, indent, scalar: false } : null;
 }
 
-function mergeListValue(base: string | undefined, ours: string, theirs: string): string | null {
-  const b = base ? parseListBlock(base) : { flow: false, items: [] as string[], indent: "  ", scalar: false };
-  const o = parseListBlock(ours);
-  const t = parseListBlock(theirs);
+function mergeListValue(base: string, ours: string, theirs: string): string | null {
+  const b = plainList(base);
+  const o = plainList(ours);
+  const t = plainList(theirs);
   if (!b || !o || !t) return null;
-  const inBase = new Set(b.items.map(unquote));
-  const inTheirs = new Set(t.items.map(unquote));
-  const merged = o.items.filter(item => !(inBase.has(unquote(item)) && !inTheirs.has(unquote(item))));
-  const present = new Set(merged.map(unquote));
-  for (const item of t.items) {
-    const u = unquote(item);
-    if (!inBase.has(u) && !present.has(u)) {
-      merged.push(item);
-      present.add(u);
-    }
-  }
+  const kept = o.items.filter(item => !b.items.includes(item) || t.items.includes(item));
+  const merged = [...new Set([...kept, ...t.items.filter(item => !b.items.includes(item))])];
   const head = ours.slice(0, keyColon(ours) + 1);
-  const nl = ours.endsWith("\n") ? "\n" : "";
-  if (!merged.length) return head + " []" + nl;
-  const flow = o.flow || ((o.scalar || !o.items.length) && t.flow);
-  if (flow) return head + " [" + merged.join(", ") + "]" + nl;
-  return head + "\n" + merged.map(item => o.indent + "- " + item).join("\n") + nl;
+  if (!merged.length) return head + " []\n";
+  if (o.flow || ((o.scalar || !o.items.length) && t.flow)) return head + " [" + merged.join(", ") + "]\n";
+  return head + "\n" + merged.map(item => o.indent + "- " + item + "\n").join("");
 }
 
-function mergeDateValue(ours: string, theirs: string): string {
-  const a = unquote(ours.slice(keyColon(ours) + 1));
-  const b = unquote(theirs.slice(keyColon(theirs) + 1));
-  const da = Date.parse(a);
-  const db = Date.parse(b);
-  return (Number.isFinite(da) && Number.isFinite(db) ? db > da : b > a) ? theirs : ours;
+function laterDate(ours: string, theirs: string): string | null {
+  const [mine, other] = [ours, theirs].map(block => {
+    const value = block.slice(keyColon(block) + 1).trim();
+    return TIME.test(value) && isDay(value.slice(0, 10)) ? Date.parse(value.replace(" ", "T")) : NaN;
+  });
+  return Number.isNaN(mine! + other!) ? null : other! > mine! ? theirs : ours;
 }
 
 function mergeFrontMatter(baseYaml: string, oursYaml: string, theirsYaml: string): JoinResult {
@@ -398,7 +372,7 @@ function mergeFrontMatter(baseYaml: string, oursYaml: string, theirsYaml: string
   const bm = parseYamlBlocks(baseYaml);
   const om = parseYamlBlocks(oursYaml);
   const tm = parseYamlBlocks(theirsYaml);
-  if (!bm || !om || !tm) return mergeBody(baseYaml, oursYaml, theirsYaml);
+  if (!bm || !om || !tm) return joinResult(oursYaml, [{ kind: "frontmatter", base: baseYaml, ours: oursYaml, theirs: theirsYaml, from: 0, to: oursYaml.length }]);
 
   const keys: string[] = [];
   const seen = new Set<string>();
@@ -414,28 +388,19 @@ function mergeFrontMatter(baseYaml: string, oursYaml: string, theirsYaml: string
     const bv = bm.get(key);
     const ov = om.get(key);
     const tv = tm.get(key);
-    const clash = () => {
-      const kept = ov ?? "";
-      clashes.push({ kind: "frontmatter", base: bv ?? "", ours: kept, theirs: tv ?? "", from: out.length, to: out.length + kept.length });
-      out += kept;
-    };
     if (ov === tv) {
       if (ov !== undefined) out += ov;
     } else if (ov === bv) {
       if (tv !== undefined) out += tv;
     } else if (tv === bv) {
       if (ov !== undefined) out += ov;
-    } else if (ov !== undefined && tv !== undefined && LIST_KEYS.has(key.toLowerCase())) {
-      const merged = mergeListValue(bv, ov, tv);
-      if (merged !== null) {
-        out += merged;
-      } else {
-        clash();
-      }
-    } else if (ov !== undefined && tv !== undefined && DATE_KEY.test(key)) {
-      out += mergeDateValue(ov, tv);
     } else {
-      clash();
+      const both = ov !== undefined && tv !== undefined;
+      const merged = both && LIST_KEYS.has(key.toLowerCase()) ? mergeListValue(bv ?? key + ":", ov, tv)
+        : both && DATE_KEY.test(key) ? laterDate(ov, tv) : null;
+      const kept = merged ?? ov ?? "";
+      if (merged === null) clashes.push({ kind: "frontmatter", base: bv ?? "", ours: kept, theirs: tv ?? "", from: out.length, to: out.length + kept.length });
+      out += kept;
     }
   }
   return joinResult(out, clashes);

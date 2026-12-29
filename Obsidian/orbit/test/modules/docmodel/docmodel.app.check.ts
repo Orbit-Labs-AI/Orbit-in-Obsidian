@@ -100,7 +100,7 @@ const steps: [string, () => Promise<void>][] = [
       assert.ok(got.startsWith("\uFEFF# Mixed\r\n\r\n") && got.endsWith("🙂.\r\n") && got.includes("a Mac.\n"), name + JSON.stringify(got));
     }
   }],
-  ["another program changes the file: what stands elsewhere is kept, and the block itself is refused with its new text", async () => {
+  ["another program changes the file, closed or open: the write is refused with what stands there now, gets through at the second try, and all words are kept", async () => {
     const first = await read("Disk.md", "tonnes");
     await writeFile(join(session.vault, "Disk.md"), DELTA.replace("120", "121"));
     await rest(500);
@@ -112,7 +112,9 @@ const steps: [string, () => Promise<void>][] = [
     await rest();
     const { at, since } = await read("Disk.md", "tonnes");
     await writeFile(join(session.vault, "Disk.md"), DELTA.replace("120", "122").replace("stands here", "stands there"));
-    await patch("Disk.md", since, [{ do: "words", at, find: "122", text: "123" }]);
+    const unsure = await call("docmodel.patch", { file: "Disk.md", since, edits: [{ do: "words", at, find: "122", text: "123" }] });
+    assert.equal(unsure.refused, "unsure", "a change from the disk proves nothing, also in an open note");
+    await patch("Disk.md", unsure.detail.version, [{ do: "words", at: unsure.detail.refused[0].candidates[0].at, find: "122", text: "123" }]);
     await saved("Disk.md", DELTA.replace("120", "123").replace("stands here", "stands there"));
     assert.deepEqual(await texts("Disk.md"), [await file("Disk.md")]);
   }],
@@ -134,7 +136,9 @@ const steps: [string, () => Promise<void>][] = [
     const answer = "About a **third** of it:\n\n| Year | Tonnes |\n| --- | --- |\n| 1990 | 120 |\n\n- [ ] check $E = mc^2$\n";
     let typed = "";
     for (const [i, token] of answer.match(/\s*\S+/g)!.entries()) { await push(token); if (i % 3 === 0) { typed += "x"; await hand.type("x"); } }
-    const mine = DELTA.replace("million tonnes", "million tonnes" + typed);
+    await put("Answer.md", "stands here");
+    await hand.type(", still");
+    const mine = DELTA.replace("million tonnes", "million tonnes" + typed).replace("stands here", "stands here, still");
     assert.deepEqual(await texts("Answer.md"), [mine]);
     await hand.until("the answer is drawn", () => document.querySelector(".orbit-growing table td") && document.querySelector(".orbit-growing strong"));
     await rest(300);
@@ -207,6 +211,29 @@ const steps: [string, () => Promise<void>][] = [
     assert.equal((await finish()).refused, undefined);
     assert.ok((await texts("Answer.md"))[0]!.includes("The coast retreats each year.\n\nIt has no home now.\n\nThe dam"));
   }],
+  ["a person writes over the whole paragraph, letter by letter or with a paste, also the same words: the answer enters nowhere, the undo brings it home, and nobody else gets its key", async () => {
+    const WHOLE = "The coast retreats each year.";
+    for (const how of ["typed", "pasted"]) {
+      const { at, since } = await read("Answer.md", "retreats"), before = (await texts("Answer.md"))[0]!;
+      await begin("Answer.md", at, since, how);
+      assert.equal(await hand.run(async (at: string, since: string, key: string) => {
+        const it = (window as any).check, { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        return (await it.answers.begin({ file: "Answer.md", at, since, where: "after", key }, orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "tool"))).refused?.[0].why;
+      }, at, since, how), "busy");
+      await push("Said once it was " + how + ".");
+      await hand.run(() => { const [cm] = (window as any).check.editors("Answer.md"), line = cm.state.doc.line(3); cm.focus(); cm.dispatch({ selection: { anchor: line.from, head: line.to } }); });
+      await rest(100);
+      if (how === "typed") { await hand.type(WHOLE[0]!); await hand.type(WHOLE.slice(1)); }
+      else await hand.run((text: string) => { const clipboardData = new DataTransfer(); clipboardData.setData("text/plain", text); (window as any).check.editors("Answer.md")[0].contentDOM.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true })); }, WHOLE);
+      await hand.until("it says so", () => document.querySelector(".orbit-growing[data-lost] .orbit-growing-lost"));
+      assert.equal((await texts("Answer.md"))[0], before);
+      assert.equal((await finish()).refused[0].why, "homeless");
+      await hand.key("z", "KeyZ", 90, META);
+      assert.equal((await texts("Answer.md"))[0], before);
+      assert.equal((await finish()).refused, undefined);
+      assert.equal((await texts("Answer.md"))[0], before.replace(WHOLE, WHOLE + "\n\nSaid once it was " + how + "."));
+    }
+  }],
 ];
 const phone: typeof steps = [["on a phone, in Chinese and dark, 360 px wide: the answer stands in the width of the note, its table too, and says when it has lost its place", async () => {
   await hand.run(() => { localStorage.setItem("language", "zh"); const { vault } = (window as any).app; vault.setConfig("theme", "obsidian"); return vault.saveConfig?.(); });
@@ -228,7 +255,7 @@ const phone: typeof steps = [["on a phone, in Chinese and dark, 360 px wide: the
   assert.ok(left >= 0 && right <= 360 && box === "seen in the dark", String([left, right, box]));
   await hand.picture("growing");
   await hand.run(() => { const [cm] = (window as any).check.editors("Answer.md"), text = cm.state.doc.toString(); cm.dispatch({ changes: { from: text.indexOf("@AlphainO"), to: text.indexOf("- [ ]") }, userEvent: "delete.selection" }); });
-  await hand.until("it says so", () => document.querySelector(".orbit-growing-lost")?.textContent?.includes("段落已不在这里"));
+  await hand.until("it says so", () => document.querySelector(".orbit-growing-lost")?.textContent?.includes("已无法确定所回答的是哪一段"));
   await hand.picture("lost");
   await hand.run(() => (window as any).check.answer.drop());
   await hand.until("it is gone", () => !document.querySelector(".orbit-growing"));

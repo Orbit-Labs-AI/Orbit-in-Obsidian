@@ -471,6 +471,7 @@ const inTrash = shape({
   by: orNull(deletedBy, { zh: "谁删除的；个人空间里由本人删除的不写", en: "Who deleted it; null in a personal workspace unless it was an agent" }),
   parent: orNull(task, { zh: "同一次删除的父任务", en: "Its parent, if that was deleted in the same step" }),
   along: list(shape({ key: task, revision: text<Revision>(1_600) }), limits.atOnce, { zh: "同一次删除的子任务，可以一起恢复", en: "Subtasks deleted in the same step, which can come back with it" }),
+  stays: list(shape({ key: task, title: text(limits.title) }), limits.atOnce, { zh: "同一次删除、但不能一起恢复的子任务", en: "Subtasks deleted in the same step that can’t come back with it" }),
   may: flag({ zh: "调用者可以恢复", en: "The caller may restore it" }),
 });
 export type InTrash = Of<typeof inTrash>;
@@ -534,7 +535,7 @@ export const taskItem = on.item({
     start: on.field(f.start, { name: taskFields.start, in: "facts", write: ({ key, revision }, start) => act(updateTask, { tasks: [key], set: { start } }, [revision]) }),
     estimate: on.field(f.estimate, { name: taskFields.estimate, in: "facts", write: ({ key, revision }, estimate) => act(updateTask, { tasks: [key], set: { estimate } }, [revision]) }),
     acceptor: on.field(f.acceptor, { name: taskFields.acceptor, in: "facts", for: "team", write: ({ key, revision }, acceptor) => act(setAcceptor, { tasks: [key], acceptor: acceptor ?? null }, [revision]) }),
-    askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team" }),
+    askedBy: on.field(f.askedBy, { name: taskFields.askedBy, in: "facts", for: "team", empty: { zh: "未知", en: "Unknown" } }),
     description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") } }, [revision]) }),
     prerequisites: on.field(f.prerequisites, { name: taskFields.prerequisites, in: "rows" }),
     related: on.field(f.related, { name: taskFields.related, in: "rows" }),

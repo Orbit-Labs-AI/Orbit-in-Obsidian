@@ -5,6 +5,7 @@ import type { Clash } from "./join.ts";
 export interface ClashStore {
   write(id: string, record: string): Promise<void>;
   remove(id: string): Promise<void>;
+  move(from: string, to: string): Promise<void>;
   all(): Promise<readonly string[]>;
 }
 
@@ -24,13 +25,43 @@ export function deviceClashes(storage: () => DeviceStorage | undefined): ClashSt
     return open;
   };
   const at = (id: string) => FOLDER + id + ".json";
-  return {
-    write: async (id, record) => await local().write(new Map([[at(id), record]])),
-    remove: async id => await local().write(new Map(), [at(id)]),
-    async all() {
+  let known: Map<string, string> | undefined;
+  let loading: Promise<Map<string, string>> | undefined;
+  const load = () => loading ??= (async () => {
+    try {
       const device = local();
-      return [...(await device.read(await device.keys(FOLDER))).values()].filter(record => typeof record === "string");
+      const found = await device.read(await device.keys(FOLDER));
+      return known = new Map([...found].filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    } finally {
+      loading = undefined;
+    }
+  })();
+  return {
+    async write(id, record) {
+      const records = known ?? await load();
+      records.set(at(id), record);
+      try {
+        await local().write(new Map([[at(id), record]]));
+      } catch (error) {
+        records.delete(at(id));
+        throw error;
+      }
     },
+    async remove(id) {
+      (known ?? await load()).delete(at(id));
+      await local().write(new Map(), [at(id)]);
+    },
+    async move(from, to) {
+      const records = known ?? await load();
+      const moved = new Map([...records].flatMap(([key, record]) => {
+        const read = JSON.parse(record) as { path: string };
+        return read.path === from ? [[key, JSON.stringify({ ...read, path: to })] as const] : [];
+      }));
+      if (!moved.size) return;
+      for (const [key, record] of moved) records.set(key, record);
+      await local().write(moved);
+    },
+    all: async () => [...(known ?? await load()).values()],
   };
 }
 

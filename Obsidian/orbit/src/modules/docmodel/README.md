@@ -19,18 +19,25 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 
 ## Behaviour
 
-- **What looks alike may be shown, it is never written.** A place may be written if every edit since the reading was seen, or if its author's `^id` stands in the note exactly once. Everything else is refused with the text that stands there now, its place and the version to pass next.
-- Keys pressed in an editor are seen, in whichever editor of the note they were pressed. A change that arrives from the disk is a comparison of two texts: it carries a block only if the block stands unchanged between the same neighbours, its words nowhere else, and theirs as often as before. In a closed note nothing is seen.
+- What looks alike may be shown, it is never written. A place may be written if every edit since the reading was seen, or if its author's `^id` stands in the note exactly once. Everything else is refused with the text that stands there now, its place and the version to pass next.
+- Keys pressed in an editor are seen, in whichever editor of the note they were pressed. A change that arrives from the disk is a comparison of two texts and proves nothing, however alike the note looks: from there on only an `^id` that stands once leads to a block. The same holds for changes of other plugins that don't say what a person did. In a closed note nothing is seen.
+- A block is what is left of its words. One edit that replaces or deletes all of them makes a new block, whatever it writes there, also the same words; bullets, numbers, `#`, fences and an `^id` don't count as words. After it only the `^id` leads to the block. Words typed into it and a part that is replaced leave it what it is.
 - An `^id` is the block that carries it, as in Obsidian. If somebody copies a block with its `^id` and deletes the first one, the copy is meant.
 - A version names one moment of a note. A note that comes back to an old text gets a new version.
 - Everything is checked before the first byte moves: overlapping edits, open code blocks, formulas and comments, repeated `^id`s, blocks that were not named, the regions of other modules, characters cut in two.
 - With a `key` the text before and after is kept on the device before the note is touched. After a crash the same key finds the one (nothing was written) or the other (it was). If the note reads otherwise by then, the answer is `conflict`, and nothing is written twice.
-- `saved` says whether the file has the words. `false` means that they stand in the open note and are saved with it.
+- One key is one call: the note, the version, the places, the texts. Calls with the same key wait for each other. The same call again never writes twice; any other one is refused with `reused`.
+- `saved` says whether the file got the words. `false` means that they stand in the open note and are saved with it. Until the file is known to have them, the same call again has them saved, if the note still reads exactly so, and is a `conflict` otherwise.
+- `already` means that it was written once before, not that it still stands: a person may have undone it. `wrote` is the version right after that write. If it is another one than `version`, the note has changed since, and `back` is empty.
 - Line ends, a byte order mark and everything outside the change stay as they are, byte for byte.
 
 ## An answer that grows
 
-The box hangs in the editor at the beginning of a line and is no part of the text. New text is drawn into the box directly, at most every 32 ms, without a transaction, so it disturbs neither typing nor the composing of a character. If its block is deleted, the box says so, and `finish` is refused with the blocks that may be meant; taking the deletion back brings it home. An answer ends with its caller.
+The box hangs in the editor at the beginning of a line and is no part of the text. New text is drawn into the box directly, at most every 32 ms, without a transaction, so it disturbs neither typing nor the composing of a character. If its block is deleted, or can't be told any more after a change from the disk, the box says so, and `finish` is refused with the blocks that may be meant. The place where the box hangs then is a guess and never written to. Only two things bring it home: the undo of exactly the edit that deleted it or wrote over it, as the history of the editor reports it, and its `^id`, once it stands in the note again. The same words pasted or typed are a new paragraph.
+
+An answer has one owner. While it grows, `begin` refuses its key as `busy`, also for the same request. Once it is over, the key is answered from what was kept: the same request with the same text was written `already`, also after a restart and when its paragraph has given way to the answer; another one is `reused`.
+
+An answer ends with its caller until `finish` is called. From then on it is written, or refused, whatever becomes of the caller.
 
 ## Limits
 

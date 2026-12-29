@@ -1,4 +1,6 @@
 import { deviceSettings, personSettings, settings, settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Look, type Stay } from "../../kernel/index.ts";
+import { surroundingsChanged } from "../../contracts/services.ts";
+import { belongs, state } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 
@@ -34,10 +36,12 @@ const shown = (state: ModuleState["state"]) => state === "off" || state === "fai
 /** The kernel as the pages of the settings see it. */
 export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways): SettingsStay {
   const { workspace } = stay, team = workspace.kind === "team";
+  const carrier = state(device.carrier);
+  stay.on(surroundingsChanged, next => { carrier.value = next.carrier; });
   let operations: ReadonlyMap<string, AnyOperation> = new Map();
   const own: SettingsStay = {
     me: stay.me, signal: stay.signal, form: device.form,
-    get carrier() { return device.carrier; },
+    get carrier() { return carrier.value; },
     get workspace() {
       return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
@@ -48,14 +52,16 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     modules(show) {
       let before = "";
       return stay.modules(all => {
-        const next = all.map(({ of, state, says, takes }): ModuleState => ({
-          id: of.id, name: of.name ?? of.words ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: (of.needs ?? []).map(({ id }) => id),
+        const contracts = new Map(all.map(({ of }) => [of.id, of]));
+        const here = all.filter(({ of }) => belongs(workspace.kind, id => contracts.get(id), of.id) === true);
+        const next = here.map(({ of, state, says, takes }): ModuleState => ({
+          id: of.id, name: of.name ?? of.words ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: [...of.needs ?? [], ...of.when?.module ? [of.when.module] : []].map(({ id }) => id),
           ...of.fixed || !of.name ? { fixed: true as const } : {}, ...says ? { says } : {}, ...Array.isArray(of.settings) ? { settings: of.settings as readonly Setting[] } : {},
         }));
         const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says]));
         if (now === before) return;
         before = now;
-        operations = new Map(all.filter(one => one.state !== "off").flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one] as const)));
+        operations = new Map(here.filter(one => one.state !== "off").flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one] as const)));
         show(next);
       });
     },

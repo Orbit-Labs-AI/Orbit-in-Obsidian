@@ -76,6 +76,7 @@ export class MemoryPane implements Pane {
   state: EditorState;
   composing = false;
   refuses = false;
+  gone = false;
   readonly windowId: string;
   path: string;
   lastSavedData = "";
@@ -255,10 +256,12 @@ export class MemoryPages {
   readonly service: Pages;
   readonly events: PageChange[] = [];
   readonly #open = new Map<string, MemoryPane[]>();
+  readonly #leaving = new Set<MemoryPane>();
   readonly #dialogs = new Map<string, MemoryPane[]>();
   readonly #sections = new Set<MemorySection>();
   readonly #paths = new Map<string, { path: string }>();
   readonly origins: OriginTracker;
+  readonly outlived: string[] = [];
   readonly told: { readonly path: string; readonly others: readonly string[] }[] = [];
   readonly #lifetime: AbortController;
   readonly #clock: Clock;
@@ -295,6 +298,7 @@ export class MemoryPages {
       clashes,
       carries: path => this.origins.carries(path),
       keptAside: (path, others) => { this.told.push({ path, others }); },
+      outlived: path => { this.outlived.push(path); },
       emit: change => {
         this.events.push(change);
         this.bridge.emit(pageChanged, change);
@@ -307,6 +311,14 @@ export class MemoryPages {
           throw new Error("EBUSY: resource busy");
         }
         return bare(this.#found(path));
+      },
+      readBytes: async path => {
+        const raw = this.files.get(path);
+        return raw === undefined ? null : new TextEncoder().encode(raw);
+      },
+      writeBytes: async (path, bytes) => {
+        if (bytes) this.files.set(path, new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes));
+        else this.delete(path);
       },
       process: async (path, _origin, work) => {
         const file = this.#file(path);
@@ -326,6 +338,7 @@ export class MemoryPages {
         this.files.set(file.path, wanted);
       },
       panesOf: cleanPath => (this.#open.get(cleanPath) ?? []).map(pane => this.#wrapPane(pane)),
+      departing: path => [...this.#leaving].filter(pane => pane.path === path).map(pane => ({ base: plain(pane.lastSavedData), text: pane.text })),
       looseOf: path => [...this.#sections].filter(card => card.path === path).map((card): LooseWords => {
         const { data } = card;
         return { base: plain(card.lastSavedData), text: data, saved: whole => {
@@ -378,7 +391,7 @@ export class MemoryPages {
       onEdit: (target, nextText, typed) => {
         this.focusPane(target);
         target.dirty = true;
-        this.engine.onPaneEdited(target.path, target, nextText, typed);
+        this.engine.onPaneEdited(target.path, target, nextText, typed, target.composing);
       },
       onComposeEnd: target => {
         this.engine.onCompositionEnd(target.path);
@@ -412,7 +425,20 @@ export class MemoryPages {
     this.#open.set(pane.path, [pane, ...list.filter(p => p !== pane)]);
   }
 
+  async detachPane(pane: MemoryPane): Promise<boolean> {
+    const saved = this.engine.saveOpen(pane.path);
+    this.#open.set(pane.path, (this.#open.get(pane.path) ?? []).filter(p => p !== pane));
+    this.#leaving.add(pane);
+    await saved;
+    this.#leaving.delete(pane);
+    return await this.closePane(pane);
+  }
+
   async closePane(pane: MemoryPane): Promise<boolean> {
+    if (pane.gone) {
+      await this.engine.settled();
+      return true;
+    }
     const clean = pane.path;
     const text = pane.text;
     const list = this.#open.get(clean) ?? [];
@@ -462,13 +488,17 @@ export class MemoryPages {
       for (const pane of open) pane.path = cleanTo;
       this.#open.set(cleanTo, open);
     }
-    this.engine.onFileRenamed(cleanFrom, cleanTo);
+    void this.engine.onFileRenamed(cleanFrom, cleanTo);
   }
 
   delete(path: string): void {
     const clean = normalizeVaultPath(path);
     this.files.delete(clean);
-    this.engine.onFileDeleted(clean);
+    this.#paths.delete(clean);
+    void this.engine.onFileDeleted(clean);
+    for (const pane of [...this.#open.get(clean) ?? [], ...this.#leaving]) if (pane.path === clean) pane.gone = true;
+    for (const card of this.#sections) if (card.path === clean) this.#sections.delete(card);
+    this.#open.delete(clean);
   }
 
   flush(path?: string): void {
@@ -509,6 +539,7 @@ export class MemoryPages {
         pane.dirty = pane.text !== plainText;
       },
       markDirty: () => { pane.dirty = true; },
+      holds: path => pane.path === path && (this.#leaving.has(pane) || Boolean(this.#open.get(path)?.includes(pane))),
       isComposing: () => pane.composing,
       apply: (nextText, options) => {
         if (pane.composing) return false;

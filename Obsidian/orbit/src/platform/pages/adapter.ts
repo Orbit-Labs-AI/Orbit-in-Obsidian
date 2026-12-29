@@ -17,6 +17,7 @@ export interface PageInternalsReport {
 export interface ObsidianPagesController {
   readonly service: Pages;
   readonly engine: PagesEngine;
+  readonly note: PagesEngine["note"];
   readonly extension: Extension;
   readonly internals: PageInternalsReport;
   flush(): void;
@@ -78,6 +79,10 @@ function isVaultFile(file: TAbstractFile | null | undefined): file is TFile {
   if (!file) return false;
   if (Array.isArray((file as { children?: unknown }).children)) return false;
   return typeof file.path === "string";
+}
+
+function isGone(file: TFile): boolean {
+  return (file as { deleted?: boolean }).deleted === true;
 }
 
 function isMarkdownPath(path: string): boolean {
@@ -163,6 +168,7 @@ export function createObsidianPages(options: {
   readonly origins: OriginTracker;
   readonly clashes: ClashStore;
   readonly keptAside: (path: string, others: readonly string[]) => void;
+  readonly outlived: (path: string) => void;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
@@ -176,6 +182,8 @@ export function createObsidianPages(options: {
   const lastFocus = new WeakMap<object, number>();
   const pendingInputs = new WeakMap<EditorView, PendingTrustedInput>();
   const leaving = new WeakSet<Saves>();
+  const departing = new Set<InternalMarkdownView>();
+  let ending: TFile | undefined;
   const cards = new Set<Card>();
   let focusTick = 0;
   let active = true;
@@ -183,8 +191,9 @@ export function createObsidianPages(options: {
   const markFocused = (view: object | null | undefined) => {
     if (view) lastFocus.set(view, ++focusTick);
   };
-  const shows = (owner: Saves, cleanPath: string) => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === cleanPath
-    && typeof owner.lastSavedData === "string" && !leaving.has(owner);
+  const isOf = (owner: Saves, cleanPath: string) => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === cleanPath
+    && typeof owner.lastSavedData === "string" && (owner.file === ending || !isGone(owner.file));
+  const shows = (owner: Saves, cleanPath: string) => isOf(owner, cleanPath) && !leaving.has(owner);
   const editorOfCard = (card: Card): Editor | undefined => {
     const cm = card.editMode?.cm;
     return !card.subpath && isEditorIn(card, cm) && !isInsideDialog(card.containerEl) ? cm : undefined;
@@ -225,6 +234,8 @@ export function createObsidianPages(options: {
     view: owner,
     text,
     base: () => owner.lastSavedData ?? undefined,
+    holds: path => isVaultFile(owner.file) && normalizeVaultPath(owner.file.path) === path && typeof owner.lastSavedData === "string"
+      && ("editMode" in owner ? (owner as Card).editMode?.cm : (owner as InternalMarkdownView).editor?.cm) === cm,
     isComposing: () => cm.composing === true,
     apply: (next, opts) => {
       if (cm.composing) return false;
@@ -288,6 +299,17 @@ export function createObsidianPages(options: {
       const file = findFile(path);
       return file ? app.vault.read(file) : app.vault.adapter.read(path);
     },
+    readBytes: async path => await app.vault.adapter.exists(path) ? new Uint8Array(await app.vault.adapter.readBinary(path)) : null,
+    writeBytes: async (path, bytes) => {
+      const { adapter } = app.vault;
+      const folder = path.slice(0, path.lastIndexOf("/"));
+      origins.markCarrier(path);
+      if (!bytes) await adapter.remove(path);
+      else {
+        if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
+        await adapter.writeBinary(path, new Uint8Array(bytes).buffer);
+      }
+    },
     process: async (path, origin, work) => {
       const file = findFile(path);
       if (!file) throw new Error("There is no file at " + path);
@@ -305,8 +327,10 @@ export function createObsidianPages(options: {
     },
     panesOf: path => collectOpen(path).map(({ owner, cm }) => "editMode" in owner ? cardPane(owner, cm) : viewPane(owner as InternalMarkdownView, cm)),
     looseOf,
+    departing: path => [...departing].filter(view => isOf(view, path)).map(view => ({ base: plain(view.lastSavedData!), text: shownIn(view) })),
     carries: path => origins.carries(path),
     keptAside: options.keptAside,
+    outlived: options.outlived,
   });
   const noticed = (path: string) => engine.onExternalDiskChange(path).catch(() => {});
 
@@ -351,7 +375,7 @@ export function createObsidianPages(options: {
     const owner = isPageMarkdownView(info, markdownViewClass)
       ? (isPageEditorOf(info, cm) && info.editor?.cm === cm ? info : undefined)
       : [...cards].find(card => editorOfCard(card) === cm);
-    return owner && isVaultFile(owner.file) && typeof owner.lastSavedData === "string" ? { owner, file: owner.file } : undefined;
+    return owner && isVaultFile(owner.file) && !isGone(owner.file) && typeof owner.lastSavedData === "string" ? { owner, file: owner.file } : undefined;
   };
 
   const edited = (update: ViewUpdate) => {
@@ -384,7 +408,7 @@ export function createObsidianPages(options: {
       return;
     }
     if (view.hasFocus || isTyped) markFocused(owner);
-    engine.onPaneEdited(path, view, docText, isTyped, () => update.startState.doc.toString());
+    engine.onPaneEdited(path, view, docText, isTyped, view.compositionStarted, () => update.startState.doc.toString());
   };
 
   const extension: Extension = [
@@ -464,13 +488,14 @@ export function createObsidianPages(options: {
     if (!isVaultFile(file) || !isMarkdownPath(file.path) || typeof data !== "string" || typeof before !== "string") return await native.apply(owner, args);
     owner.lastSavedData = before;
     const modify = async () => {
+      if (isGone(file)) return;
       const isCard = cards.has(owner as Card);
       if (isCard || (owner.file === file && shows(owner, normalizeVaultPath(file.path)))) {
         if (!await (isCard ? engine.onPaneClosing(file.path, plain(data), before) : engine.saveOpen(file.path))) saveLater(owner);
         return;
       }
       let base = before;
-      for (let text = plain(data); text !== plain(base); text = owner.file === file && typeof owner.lastSavedData === "string" ? textOf(owner) : text) {
+      for (let text = plain(data); text !== plain(base) && !isGone(file); text = owner.file === file && typeof owner.lastSavedData === "string" ? textOf(owner) : text) {
         await engine.onPaneClosing(file.path, text, base);
         base = text;
         if (typeof owner.lastSavedData === "string") owner.lastSavedData = text;
@@ -493,12 +518,14 @@ export function createObsidianPages(options: {
     wrap<InternalMarkdownView>(proto, "save", async (view, native, args) => {
       if (args[0] !== true) return await native.apply(view, args);
       leaving.add(view);
+      departing.add(view);
       try {
         return await native.apply(view, args);
       } catch (error) {
         leaving.delete(view);
         throw error;
       } finally {
+        departing.delete(view);
         if (view.file) engine.onPaneClosed(view.file.path);
       }
     });
@@ -566,10 +593,13 @@ export function createObsidianPages(options: {
       if (active && isVaultFile(file) && isMarkdownPath(file.path)) void noticed(file.path);
     }),
     app.vault.on("delete", file => {
-      if (active && isVaultFile(file)) engine.onFileDeleted(file.path);
+      if (!active || !isVaultFile(file)) return;
+      ending = file;
+      void engine.onFileDeleted(file.path);
+      ending = undefined;
     }),
     app.vault.on("rename", (file, oldPath) => {
-      if (active && isVaultFile(file)) engine.onFileRenamed(oldPath, file.path);
+      if (active && isVaultFile(file)) void engine.onFileRenamed(oldPath, file.path);
     }),
     app.workspace.on("active-leaf-change", leaf => {
       if (active && isPageMarkdownView(leaf?.view, markdownViewClass)) markFocused(leaf.view);
@@ -592,6 +622,7 @@ export function createObsidianPages(options: {
   return {
     service: engine.service,
     engine,
+    note: (path, isSeen, bytes) => engine.note(path, isSeen, bytes),
     extension,
     internals,
     flush: () => engine.flushChanges(),

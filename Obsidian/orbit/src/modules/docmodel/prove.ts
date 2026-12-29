@@ -186,13 +186,14 @@ export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spo
     if (looked.state === "missing") return goneP(afterRow)
     if (looked.state === "duplicate") return looked.cells.length ? unsureP(looked.cells) : goneP(afterRow)
     const afterCell = looked.cell, cellSpan = after.locate(afterCell)
-    const own = before.locate(cell).own, mapped = own.to > own.from ? moves.span(own) : null
+    const own = before.locate(cell).own, mapped = own.to > own.from ? moves.words(before.text, own) : null
     if (mapped) {
       if (mapped.from < cellSpan.from || mapped.to > cellSpan.to) {
         const landed = afterRow.children.find(c => { const s = after.locate(c); return mapped.from >= s.from && mapped.to <= s.to })
         return landed && landed !== afterCell ? unsureP([afterCell, landed]) : goneP(afterRow)
       }
-    } else {
+    } else if (own.to > own.from) return unsureP([afterCell])
+    else {
       const pos = moves.at(own.from, 1), slot = cellSlot(after, afterRow, cellSpan.index)
       if (pos < slot.from || pos > slot.to) {
         const landed = afterRow.children.find((_, i) => { const s = cellSlot(after, afterRow, i); return pos >= s.from && pos <= s.to })
@@ -200,7 +201,7 @@ export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spo
       }
     }
     if (spot.words) {
-      const nowWords = moves.span(spot.words)
+      const nowWords = moves.words(before.text, spot.words)
       if (!nowWords || nowWords.from < cellSpan.from || nowWords.to > cellSpan.to) return goneP(afterCell)
       const sameW = after.text.slice(nowWords.from, nowWords.to) === before.text.slice(spot.words.from, spot.words.to)
       return asProven({ state: sameW ? "same" : "edited", at: spotOf([afterCell], false, nowWords), by: followedRow.by })
@@ -211,7 +212,7 @@ export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spo
   const parts = tracked.flatMap(block => (isUnit(before, block) ? [block] : [...before.blocks(before.locate(block).from, before.locate(block).to)].filter(inner => isUnit(before, inner))))
     .map((block): Proven => {
       const was = before.locate(block).own, core = spot.core ? clip(was, spot.core) : was
-      const now = core.to > core.from ? moves.span(core) : null
+      const now = core.to > core.from ? moves.words(before.text, core) : null
       if (!now) {
         const id = idOf(before, block)
         if (id && before.named(id).length === 1) {
@@ -219,7 +220,8 @@ export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spo
           if (named.length === 1) return asProven({ state: wholeOf(after, named[0]!) === wholeOf(before, block) ? "same" : "edited", at: spotOf([named[0]!]), by: "id" })
           if (named.length > 1) return unsureP(named)
         }
-        return goneP(null)
+        const put = moves.span(core), there = put && unitAt(after, put.from)
+        return there ? unsureP([there]) : goneP(null)
       }
       const { from, to } = now, first = unitAt(after, from), last = unitAt(after, to - 1)
       if (!first || !last) return goneP(null)
@@ -242,7 +244,7 @@ export function proveFollow(before: MarkdownTree, after: MarkdownTree, spot: Spo
   const next: Spot = wrapped ? spotOf([wrapped]) : { ...spotOf(run, spot.section && run.length === 1 && run[0]!.kind === "heading"), ...(cores.length && { core: { from: cores[0]!.from, to: cores.at(-1)!.to } }) }
   const by: "edits" | "id" = parts.some(part => "by" in part && part.by === "id") ? "id" : "edits"
   if (spot.words) {
-    const nowWords = moves.span(spot.words), bound = next.core ?? spanOf(after, next)
+    const nowWords = moves.words(before.text, spot.words), bound = next.core ?? spanOf(after, next)
     if (!nowWords || nowWords.from < bound.from || nowWords.to > bound.to) return goneP(run[0]!)
     const sameW = after.text.slice(nowWords.from, nowWords.to) === before.text.slice(spot.words.from, spot.words.to)
     return asProven({ state: sameW ? "same" : "edited", at: { ...next, words: nowWords }, by })

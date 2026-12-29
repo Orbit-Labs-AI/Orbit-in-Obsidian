@@ -12,8 +12,18 @@ export interface PagesRuntime extends ObsidianPagesController {
   readonly module: Module;
 }
 
+function nameOf(path: string): string {
+  return path.split("/").at(-1)!.replace(/\.(?:md|markdown)$/i, "");
+}
+
+function tellOutlived(path: string): void {
+  new Notice(getLanguage().startsWith("zh")
+    ? `《${nameOf(path)}》已被删除，而你刚写的内容还没有保存。你的文字已保留在这台设备上。`
+    : `“${nameOf(path)}” was deleted before your last words were saved. Your text is kept on this device.`, 15000);
+}
+
 function tellKept(path: string, others: readonly string[]): void {
-  const note = path.split("/").at(-1)!.replace(/\.(?:md|markdown)$/i, "");
+  const note = nameOf(path);
   const other = others.map(text => text.trim()).find(Boolean) ?? "";
   const short = other.length > 200 ? other.slice(0, 200) + "…" : other;
   new Notice(getLanguage().startsWith("zh")
@@ -37,6 +47,7 @@ export function createObsidianPages(options: {
     signal: lifetime.signal,
     clashes,
     keptAside: tellKept,
+    outlived: tellOutlived,
     markdownViewClass: MarkdownView as unknown as abstract new (...args: never[]) => unknown,
     editorInfoField: editorInfoField as unknown as StateField<unknown>,
   });

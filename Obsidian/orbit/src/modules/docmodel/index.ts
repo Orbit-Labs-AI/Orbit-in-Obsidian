@@ -10,7 +10,7 @@ import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
 import { Draft } from "./draft.ts"
-import { Notes } from "./notes.ts"
+import { asWritten, Notes } from "./notes.ts"
 import { HERE, proveInSource } from "./prove.ts"
 import { outlineOf, readPage } from "./reading.ts"
 import type { Edit, Guard, Patched } from "./types.ts"
@@ -40,7 +40,7 @@ export default implement(docmodelModule, context => {
     exists: path => vault?.get(path) !== undefined,
     keyOf: path => register?.keyOf(path) ?? null,
     soon(name, run) { if (!due.has(name)) { due.add(name); context.work.after(SOON, name, () => { due.delete(name); run() }) } },
-    lost: context.say({ en: "The paragraph this answers is no longer here. It is not in the note yet.", zh: "所回答的段落已不在这里，这段回答还没有写入笔记。" }),
+    lost: context.say({ en: "It is no longer certain which paragraph this answers. It is not in the note yet.", zh: "已无法确定所回答的是哪一段，这段回答还没有写入笔记。" }),
     mount(box, path, blocks, grown) {
       const ends: (() => void)[] = [], shown = context.use(fields)({ own: end => { ends.push(end); return () => { ends.splice(ends.indexOf(end), 1) } } })
       const drawn = new GrowingText(box, (parent, text) => shown.show(parent, { text, shape: "long", note: path }), grown)
@@ -49,9 +49,10 @@ export default implement(docmodelModule, context => {
     intents: {
       get(key) {
         const row = context.get(intents, key)
-        return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], done: row.done }
+        return row && { path: row.path, file: row.file ?? null, request: row.request, was: row.was, version: row.version, back: JSON.parse(row.back) as Edit[], state: row.state }
       },
-      async set(key, intent, from) { await from!.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) }) },
+      /** By the module itself: whoever asked for the write may have ended before it is known what became of it. */
+      async set(key, intent) { await context.work.run({ lane: "now" }, turn => turn.call(keepIntent, { ...intent, key, back: JSON.stringify(intent.back) })) },
     },
   }) : undefined
   if (notes) context.defer(() => notes.end())
@@ -105,8 +106,7 @@ export default implement(docmodelModule, context => {
   }
   function answered(path: string, answer: Patched) {
     if (!answer.ok) throw refuse(answer.refused, answer.version, "write")
-    const { version, back, saved, already } = answer
-    return { path, version, back, saved, already }
+    return asWritten(path, answer)
   }
 
   return {
@@ -147,7 +147,7 @@ export default implement(docmodelModule, context => {
         async run({ file, since, edits, key, dryRun }, turn) {
           const path = await noteAt(file), asked = editsIn(path, edits)
           await loadGuards()
-          return answered(path, await notes!.patch({ path, since: since as Version | undefined, edits: asked, by: turn.by, from: turn, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun }))
+          return answered(path, await notes!.patch({ path, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn.by, key), dryRun }))
         },
       },
       keepIntent(tx, { key, ...intent }) {
