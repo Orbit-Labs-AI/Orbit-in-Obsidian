@@ -80,6 +80,7 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
       release();
       return written ??= field.write({ words: text, names, source, about: about.slice(1) }, key);
     };
+    if (source.startsWith("comment:") && stay.get(comments, source as Key<"comment">)) await leave();
     const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about, answer: "reply", source, at, signal, press, terms, leave });
     if ("stopped" in out && out.stopped !== "sent") return { failed: stay.say(whyNot(out.stopped, out)) };
     await leave();

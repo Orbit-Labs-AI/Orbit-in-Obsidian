@@ -1,4 +1,4 @@
-import { commentOf, createComment, draftOf, replyTo, visibleThread, type CommentKey, type SelectionKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentOf, comments, createComment, draftOf, replyTo, visibleThread, type CommentKey, type SelectionKey, type ThreadKey } from "../../../contracts/comment.ts";
 import type { SelectionRow, Selections } from "../selections.ts";
 import { drafts, type ComposerOptions } from "../../../contracts/editor.ts";
 import { namesOf, type AskingField, type Handle } from "../../../contracts/mention.ts";
@@ -17,7 +17,7 @@ const here = (key: Key): Handle => ({
   seen: null, words: null, why: "here",
 });
 
-function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undefined, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] {
+function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undefined, write: (said: Said, key: string) => Promise<ThreadKey | void>, started?: (thread: ThreadKey) => void): Writes["send"] {
   const field: AskingField = {
     source: commentOf,
     about: () => on().flatMap(key => key ? [here(key)] : []),
@@ -33,10 +33,15 @@ function carry(stay: Stay, on: () => readonly (Key | null)[], asks: Asks | undef
     } catch (error) { return { failed: stay.say(reasonOf(error)) }; }
   };
   const send = asks?.bind(field, plain) ?? plain;
-  return (text, sending) => {
+  return async (text, sending) => {
     const writing = send(text, sending);
     stay.leaving(async () => { await writing; });
-    return writing;
+    const result = await writing;
+    if (started && "done" in result) {
+      const row = stay.get(comments, commentOf(sending.key));
+      if (row) started(row.thread);
+    }
+    return result;
   };
 }
 
@@ -48,12 +53,12 @@ export function draftedOn(stay: Pick<Stay, "all" | "me">, on: Key, same: (one: K
 
 export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => void, asks?: Asks): Writes => ({
   draft: draftOf(stay.me, { on }),
-  send: carry(stay, () => [on], asks, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
+  send: carry(stay, () => [on], asks, async (said, key) => (await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread, started),
 });
 
 export const startOnPassages = (stay: Stay, picks: Selections, selection: SelectionKey, started: (thread: ThreadKey) => void, asks?: Asks): Writes => ({
   draft: draftOf(stay.me, { new: selection }),
-  send: carry(stay, () => [picks.get(selection)?.file ?? null], asks, async (said, key) => { started((await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread); }),
+  send: carry(stay, () => [picks.get(selection)?.file ?? null], asks, async (said, key) => (await stay.call(createComment, { on: { selection }, ...said }, { key })).out.thread, started),
 });
 
 export interface Unsent { readonly selection: SelectionKey; readonly row?: SelectionRow; readonly preview: string }

@@ -62,6 +62,7 @@ export class Asking implements Omit<Asker, "line" | "box"> {
       if (signal.aborted) return { stopped: "closed" };
       const had = this.#stored(key), is = had && this.#standing(had);
       if (typeof is === "object") return is;
+      if (had && sourceOf(had) !== source) return { stopped: "changed" };
       if (had && is !== "draft") return this.#retry(had, from.terms, signal);
       if (from.dropped.length) return { stopped: "dropped", dropped: from.dropped };
       const [first, ...rest] = from.words.trim() || from.about.some(({ words }) => words?.trim()) ? asks(from) : [];
@@ -191,7 +192,7 @@ export class Asking implements Omit<Asker, "line" | "box"> {
 
   #hindered(sending: Sending, ask: Ask, terms: Terms): string | null {
     const around = this.#around, source = sourceOf(sending), made = source === null ? "here" : around.made(source), had = this.#stored(sending.key);
-    if (made === "hidden") return "changed";
+    if (made === "hidden" || this.#changed(ask, false)) return "changed";
     if (made !== "here") return made === "never" ? "not-sent" : made;
     if (!had || canonical(had) !== canonical(sending)) return "not-stored";
     if (around.me() !== ask.asker) return "other-person";
@@ -199,12 +200,16 @@ export class Asking implements Omit<Asker, "line" | "box"> {
     return canonical(toolsOf(ask, around)) === canonical(terms.tools) ? null : "changed";
   }
 
+  #changed(ask: Ask, first: boolean): boolean {
+    return ask.about.some(handle => (first || handle.on.to === "file") && !this.#around.stands(handle));
+  }
+
   async #look({ key, until }: Sending, open: readonly Ask[], first: boolean, shown: TermsShown, signal: AbortSignal): Promise<Agreement | Stopped> {
     const around = this.#around, stranger = (): boolean => open.some(({ asker }) => asker !== around.me());
     if (stranger()) return { stopped: "other-person" };
     const offers = await waiting(signal, () => Promise.all(open.map(ask => around.offer({ ask, until }))));
     if (offers === "closed" || signal.aborted) return { stopped: "closed" };
-    if (first && open[0]!.about.some(handle => !around.stands(handle))) return { stopped: "changed" };
+    if (open.some(ask => this.#changed(ask, first))) return { stopped: "changed" };
     if (stranger()) return { stopped: "other-person" };
     const terms: Terms[] = [], seals: string[] = [], can: Ask[] = [], skipped: Unasked[] = [];
     let stop: Stopped | null = null;

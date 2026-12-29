@@ -388,6 +388,16 @@ test("cancelling a retry neither rewrites nor forgets it: a no, or a window that
   }
 });
 
+test("a recovered request cannot be retried by Send in another source, or after its file is withdrawn", async () => {
+  const file: Handle = { on: { to: "file", file: "file:k7m2q9xd4p" }, seen: null, words: null, why: "here" };
+  const from = says({ about: [file] }), device = await broken(from), asking = device.restart();
+  assert.deepEqual(await send(device, from, asking, { source: "comment:other" }), { stopped: "changed" });
+  device.stands = () => false;
+  assert.deepEqual(await asking.again(from.key, NONE), { stopped: "changed" });
+  assert.deepEqual([device.asked, device.writes, device.requests.size], [[], [], 0]);
+  assert.equal((await asking.unfinished()).length, 1);
+});
+
 test("a draft that is proven unsent is replaced by what stands in the box now", async () => {
   const device = await broken(says(), 1);
   assert.deepEqual([device.disk.size, device.sources.size], [1, 0]);
