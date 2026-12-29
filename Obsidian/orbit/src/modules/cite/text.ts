@@ -137,7 +137,7 @@ const markOf = (label:string) => "[^"+label+"]";
 function put(note:Note, lines:string[], heading:string, changes:NoteChange[]) {
   if (!lines.length) return;
   const {text,eol,entries} = note;
-  const last = [...entries.values()].filter(e=>e.heading).at(-1);
+  const last = [...entries.values()].filter(e=>e.heading && e.heading===note.heading).at(-1);
   const title = clean(heading) || (/\p{Script=Han}/u.test(text)?"参考文献":"References");
   const from = last?.to ?? text.length;
   if (!last && ![title,"References","参考文献"].includes(note.heading)) lines.unshift("## "+title);
@@ -161,7 +161,10 @@ export function bibliography(note:Note,index:Library,style:CiteStyle,heading:str
     if (!work) continue;
     const d=note.entries.get(label), n=d && made(d.body,work);
     if (note.duplicates.has(label) || d && !n && !anyway.includes(label)) { left.push(label); continue; }
-    if (d) slots.push(d);
+    if (d && (!d.heading || d.heading!==note.heading)) {
+      const sep = note.text.slice(0,d.from).match(/(?:\r?\n){1,2}$/)?.[0].length ?? 0;
+      changes.push({from:d.from-sep,to:d.to,insert:""});
+    } else if (d) slots.push(d);
     lines.push(markOf(label)+": "+entry(work,style)+(d ? d.body.slice(n || d.body.split(/\r?\n/)[0]!.length) : ""));
   }
   const written=lines.length;

@@ -48,6 +48,18 @@ test("cite.bibliography: leave code, ordinary footnotes, continuations and hand 
   assert.deepEqual(bibliography(read(start+"my words"),index,"apa","").left,[work.label]);
 });
 
+test("cite.order: a managed entry above the bibliography heading moves below it and clears the order finding", { tags: ["cite.order"] }, () => {
+  const line = "[^tyack2024deep]: "+entry(work,"plain");
+  const s = "# Intro\n\nBody[^tyack2024deep].\n\n"+line+"\n\n## References\n";
+  const finding = problems(read(s),index,"plain","References").find(x=>x.rule==="cite.order");
+  const repair = finding?.repairs?.find(r=>"changes" in r);
+  assert.ok(repair && "changes" in repair);
+  assert.ok(repair.changes.length > 0);
+  const out = apply(s,repair.changes);
+  assert.equal(out,"# Intro\n\nBody[^tyack2024deep].\n\n## References\n\n"+line);
+  assert.deepEqual(problems(read(out),index,"plain","References").filter(x=>x.rule==="cite.order"),[]);
+});
+
 test("cite.adopt: keep hand-written words, replace both marks, leave lookalikes in code", { tags: ["cite.adopt"] }, () => {
   const s="[^n] [^n] `[^n]`\n\n[^n]: human words";
   const out=apply(s,adopt(read(s),"n",work,"plain","",false).changes);
