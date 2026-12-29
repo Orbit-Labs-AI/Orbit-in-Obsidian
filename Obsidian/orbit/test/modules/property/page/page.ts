@@ -1,7 +1,8 @@
 import { identityChanged, identityReads } from "../../../../src/contracts/identity.ts";
-import { handOver, updatePeople, updateProperties, type About, type PropertyHost, type PropertyPlace, type PropertyValues } from "../../../../src/contracts/property.ts";
+import { handOver, listChanges, listRuns, tidyAll, type Look, type Tidied, updatePeople, updateProperties, type About, type PropertyHost, type PropertyPlace, type PropertyValues } from "../../../../src/contracts/property.ts";
 import type { Context, Operation, Stay } from "../../../../src/kernel/index.ts";
 import { fields } from "../../../../src/modules/property/fields.ts";
+import { windowFor } from "../../../../src/modules/property/window.ts";
 import type { Desk, Member, Rules, Scheme } from "../../../../src/modules/property/parts.ts";
 import { probeBorrowed } from "../../../../src/platform/borrowed.ts";
 import { createObsidianProperties } from "../../../../src/platform/services/properties.ts";
@@ -69,6 +70,18 @@ export function start() {
   };
   const bench = {
     app, host, calls, kinds, problems, settings, errors: around.errors, speak: around.speak, wear, textOf, change, fields: () => fields(desk), end: () => ends.abort(),
+    tidy(preview: Look, result: Tidied) {
+      const screen = { host: around.host, el: document.body.appendChild(document.createElement("div")), signal: ends.signal, input: {}, title() {}, close() {}, pressed: () => undefined };
+      const caller = {
+        ...stay, by: { person: stay.me }, leaving() {},
+        call(op: Operation) {
+          const out = op.id === listRuns.id ? { runs: [] } : op.id === listChanges.id ? preview : op.id === tidyAll.id ? result : null;
+          if (!out) throw new Error(op.id);
+          return Object.assign(Promise.resolve({ out }), { async *[Symbol.asyncIterator]() {} });
+        },
+      };
+      return windowFor(context).draw(screen, caller as unknown as Stay);
+    },
     rename(key: string, name: string) {
       members = members.map(member => member.key === key ? { ...member, name } : member);
       signals.dispatchEvent(new Event(identityChanged.id));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { patchNote } from "../../../src/contracts/docmodel.ts";
-import { getProperties, handOver, handovers, tidyNote, undoTidy, updatePeople, type PropertyHost } from "../../../src/contracts/property.ts";
+import { getProperties, handOver, handovers, runs, tidyNote, undoTidy, updatePeople, type PropertyHost } from "../../../src/contracts/property.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { people } from "../../../src/modules/property/people.ts";
 import { tidy } from "../../../src/modules/property/tidy.ts";
@@ -110,11 +110,21 @@ for (const alias of ["owner", "author"]) {
     const head = `Author: [bo]\n${alias}: ada`;
     const { desk, path, hand, history } = await team(t, head);
     await assert.rejects(desk.finish(desk.agent.call(tidyNote, { path })), { code: "not-yours" });
+    assert.equal([...desk.orbit.me.all(runs)].length, 0);
     assert.equal(desk.text(path), note(head));
     await assert.rejects(hand(null, "lee"), { code: "not-yours" });
     assert.deepEqual(history(), []);
   });
 }
+
+test("tidying cannot turn an ambiguous legacy owner into a grant to the same list of authors", { tags: ["property.transfer-owner", "property.normalize-note"] }, async t => {
+  const head = "orbit_author: [ada, bo]";
+  const { desk, path, read, hand } = await team(t, head);
+  assert.ok((await read()).unclear.includes("orbit_author"));
+  await assert.rejects(desk.finish(desk.agent.call(tidyNote, { path })), { code: "not-yours" });
+  assert.equal(desk.text(path), note(head));
+  await assert.rejects(hand(null, "lee"), { code: "unclear" });
+});
 
 test("a team maintainer's ownership normalization cannot be reversed by editor undo or after losing authority", { tags: ["property.normalize-note", "property.undo"] }, async t => {
   const { desk, me, path, read } = await team(t, "Author: [bo]\nowner: ada");
@@ -124,7 +134,7 @@ test("a team maintainer's ownership normalization cannot be reversed by editor u
   assert.equal((await read()).people?.owner, "ada");
   assert.equal(pane.steps, 0);
   desk.orbit.setRole(null);
-  const undone = await desk.finish(me.call(undoTidy, { run: run! }));
+  const { out: undone } = await desk.world.finish(me.call(undoTidy, { run: run! }));
   assert.deepEqual(undone.rows, [{ path, why: "right" }]);
   assert.equal((await read()).people?.owner, "ada");
 });

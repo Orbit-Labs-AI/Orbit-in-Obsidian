@@ -1,6 +1,6 @@
 import { MOST, openTidy, reasons, tidyAll, tidyDialog, tidySettingsName, undoTidy, type Look, type NoteChange, type NoteRow, type Tidied } from "../../contracts/property.ts";
 import { localRights } from "../../contracts/access.ts";
-import type { Context, Draw, Lines, Of, Screen, Stay } from "../../kernel/index.ts";
+import { digest, type Context, type Draw, type Lines, type Of, type Screen, type Stay } from "../../kernel/index.ts";
 import {
   Advanced, AlertBar, asWritten, Button, Checkbox, component, counted, Disclosure, fill, h, LoadingState, mount, pair,
   PlainField, s, screens, SettingIntro, SettingItemRow, SettingSheet, state, toast, UnfoldingAction, type Child, type Fold, type Screens, type Words,
@@ -54,15 +54,15 @@ function details(row: NoteRow): Words[] {
 const quiet = { words: {}, role: "group", keys: [], states: { rest: ["查看", "Reading"] } } as const;
 const Pages = component({
   id: "property-pages", name: ["分批查看", "Browse in batches"], purpose: ["每次只显示一小批笔记或选项。", "Show just a few notes or choices at a time."], ...quiet,
-  props: { total: s.number(), row: s.own<(index: number) => Child>(), previous: s.optional(s.act()), next: s.optional(s.act()) },
+  props: { total: s.number(), row: s.own<(index: number) => Child>() },
 }, () => {
   const from = state(0), size = 10;
-  return ({ total, row, previous, next }) => {
+  return ({ total, row }) => {
     const at = from.value, end = Math.min(at + size, total);
     return [
       ...Array.from({ length: end - at }, (_, i) => row(at + i)),
-      at ? action(back, () => { from.value -= size; }) : previous && action(back, previous),
-      end < total ? action(more, () => { from.value += size; }) : next && action(more, next),
+      at > 0 && action(back, () => { from.value -= size; }),
+      end < total && action(more, () => { from.value += size; }),
     ];
   };
 });
@@ -108,58 +108,77 @@ const Sheet = component({
   active.add(screen);
   view.life.own(() => { active.delete(screen); page.stop(); });
   void page.open((screen.input as { history?: boolean } | undefined)?.history === true);
-  const note = (path: string, lines: Words[]) => h(SettingItemRow, { key: path, name: asWritten(path), notes: lines },
+  const note = (path: string) => h(SettingItemRow, { key: path, name: asWritten(path), notes: [] },
     h(UnfoldingAction, { icon: "file-text", toward: "start", label: ["打开笔记", "Open note"], onPress: async () => { await ui.notes.show(path); screen.close(); } }));
+  const offset = page.offset;
+  const grouped = (rows: Look["rows"] | Tidied["rows"], next: number | null, place: string, label: Words) => {
+    const groups = new Map<string, { lines: Words[]; paths: string[] }>();
+    for (const row of rows) {
+      const lines = "why" in row ? [pair(reasons[row.why])] : details(row);
+      const key = "why" in row ? row.why : JSON.stringify(lines);
+      const group = groups.get(key);
+      if (group) group.paths.push(row.path);
+      else groups.set(key, { lines, paths: [row.path] });
+    }
+    const folds: Fold[] = [...groups].sort(([, a], [, b]) => b.paths.length - a.paths.length).map(([key, { lines, paths }]) => {
+      const change: Words = [lines.map(line => line[0]).join("；"), lines.map(line => line[1]).join("; ")];
+      return {
+        id: digest(key), says: fill(["{change} · {n}", "{change} · {n}"], { change, n: notes(paths.length) }),
+        draw: () => h(Pages, { total: paths.length, row: i => note(paths[i]!) }),
+      };
+    });
+    return [
+      folds.length > 0 && h(Disclosure, { key: place + offset.value, label, place, folds }),
+      offset.value > 0 && action(back, () => readPage(offset.value - MOST)),
+      next !== null && action(more, () => readPage(next)),
+    ];
+  };
   const look = () => page.scan(), close = () => screen.close();
   const advanced = () => {
     const earlier = page.history.value.filter(row => row.run !== page.result.value?.run);
     return h(Advanced, { key: "advanced", place: "property.history", holds: earlier.length
       ? fill(["指定文件夹和 {n}", "Folder and {n}"], { n: counted(earlier.length, "次整理记录", "previous run", "previous runs") }) : ["指定文件夹", "Choose a folder"] },
       h(PlainField, { kind: "path", label: ["只看这个文件夹", "Limit to folder"], placeholder: ["整个仓库", "Entire vault"], value: page.folder, clearable: true }),
-      action(["重新查看", "Preview again"], look),
+      action(["重新预览", "Preview again"], look),
       earlier.length > 0 && h(Pages, { key: "history", total: earlier.length, row: i => {
         const run = earlier[i]!;
         return h(SettingItemRow, { key: run.run, name: asWritten(run.name), notes: [outcome(run)] },
-          action(interrupted(run) ? ["继续处理", "Review paused run"] : ["查看", "View"], () => page.show(run.run)));
+          action(interrupted(run) ? ["查看暂停的整理", "Review paused run"] : ["查看", "View"], () => page.show(run.run)));
       } }));
   };
   const preview = (found: Look) => {
     const { choice, rows, next } = found, n = choice.notes, folder = choice.folder ?? "";
     const changed = page.folder.value.trim() !== folder;
-    const act = changed ? action(["查看所选范围", "Preview selection"], look, true)
+    const act = changed ? action(["预览所选范围", "Preview selection"], look, true)
       : n ? h(Button, { label: fill(["整理 {n}", "Tidy {n}"], { n: notes(n) }), tone: "main", onPress: () => page.tidy(),
         blocked: allowed.value ? undefined : pair(tidyAll.refuses["not-yours"]) })
-      : action(["完成", "Done"], close);
-    const status = n ? fill(["已查看 {all}", "Checked {all}"], { all: notes(found.notes) })
-      : fill(["已查看 {all}，没有要整理的属性。", "No properties to tidy in {all} checked."], { all: notes(found.notes) });
-    return h(SettingSheet, { act: null }, h(SettingItemRow, { name: folder ? fill(["{folder}：{status}", "{folder}: {status}"], { folder, status }) : status }, act),
+      : action(["完成", "Done"], close, true);
+    const status = n ? fill(["已检查 {all}", "Checked {all}"], { all: notes(found.notes) })
+      : fill(["已检查 {all}，没有要整理的属性。", "No properties to tidy in {all} checked."], { all: notes(found.notes) });
+    return h(SettingSheet, { act }, intro(folder ? fill(["{folder}：{status}", "{folder}: {status}"], { folder, status }) : status),
       choices(page, found),
-      rows.length > 0 && h(Pages, { key: choice.look + ":" + rows[0]!.path, total: rows.length,
-        row: i => note(rows[i]!.path, details(rows[i]!)),
-        previous: offset.value ? () => readPage(offset.value - MOST) : undefined,
-        next: next === null ? undefined : () => readPage(next) }),
+      grouped(rows, next, "property.changes", ["会修改的笔记", "Notes that change"]),
       advanced());
   };
-  const offset = page.offset;
   async function readPage(after: number) {
     const current = page.result.peek();
     if (current) await page.show(current.run, after);
     else await page.next(after);
   }
   const result = (out: Tidied) => {
-    const { rows, next, run } = out, paused = interrupted(out), undoable = out.state !== "undone" || out.left > 0;
-    const act = paused ? action(["继续", "Go on"], () => page.resume(), true) : action(["重新查看", "Preview again"], look);
-    return h(SettingSheet, { act }, h(SettingItemRow, { name: asWritten(out.name), notes: [outcome(out)] },
-      undoable && out.state !== "undoing" && action(out.state === "undone" ? ["重新尝试撤销", "Retry undo"] : undo, () => page.undo(), !paused)),
-      rows.length > 0 && h(Pages, { key: run + ":" + rows[0]!.path, total: rows.length, row: i => note(rows[i]!.path, [pair(reasons[rows[i]!.why])]),
-        previous: offset.value ? () => readPage(offset.value - MOST) : undefined,
-        next: next === null ? undefined : () => readPage(next) }),
+    const { rows, next } = out, paused = interrupted(out);
+    const act = paused ? action(["继续", "Go on"], () => page.resume(), true)
+      : out.state === "undone" && !out.left ? action(["完成", "Done"], close, true)
+      : action(out.state === "undone" ? ["重新尝试撤销", "Retry undo"] : undo, () => page.undo(), true);
+    return h(SettingSheet, { act }, intro(fill(["{name}：{status}", "{name}: {status}"], { name: out.name, status: outcome(out) })),
+      out.state === "writing" && action(undo, () => page.undo()),
+      grouped(rows, next, "property.unchanged", ["保持原样的笔记", "Notes left unchanged"]),
       !paused && advanced());
   };
   return () => {
     const busy = page.busy.value, progress = page.progress.value, failure = page.trouble.value;
     if (busy && busy !== "choices") {
-      const label = busy === "undo" ? words("正在撤销…", "Undoing…") : busy === "tidy" ? words("正在整理…", "Tidying…") : words("正在查看…", "Checking…");
+      const label = busy === "undo" ? words("正在撤销…", "Undoing…") : busy === "tidy" ? words("正在整理…", "Tidying…") : words("正在检查…", "Checking…");
       return h(SettingSheet, { act: busy !== "history" && action(["停止", "Stop"], () => page.stop()) },
         intro(progress ? fill(["{label}已处理 {done} / {all}", "{label} {done} of {all}"], { label, done: progress.done, all: progress.of }) : label),
         h(LoadingState, { kind: "line", label, done: progress?.done, total: progress?.of || undefined }));
@@ -167,7 +186,7 @@ const Sheet = component({
     return [
       failure && h(AlertBar, { text: failure, tone: "warn" }),
       page.result.value ? result(page.result.value) : page.preview.value ? preview(page.preview.value)
-        : h(SettingSheet, { act: action(["查看笔记", "Preview notes"], look, true) }, !failure && intro(["还没有整理记录。", "No tidying runs yet."])),
+        : h(SettingSheet, { act: action(["预览笔记", "Preview notes"], look, true) }, !failure && intro(["还没有整理记录。", "No tidying runs yet."])),
     ];
   };
 });

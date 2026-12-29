@@ -8,7 +8,7 @@ import type { Rec } from "../../kernel/index.ts";
 import { lookAgain, lookingAt, readVisibleFile, refusedIn, rowOf, type MayRead, type Progress } from "./look.ts";
 import { oldRuns } from "./old-runs.ts";
 import type { TidyPart } from "./parts.ts";
-import { bring, sideOf, stepOf, type Side } from "./steps.ts";
+import { authorizeStep, bring, sideOf, stepOf, type Side } from "./steps.ts";
 
 type Run = Rec<typeof runs>;
 
@@ -177,6 +177,7 @@ export const tidy: TidyPart = (desk, finishedRun) => {
         throw new Refusal("unclear", { zh: `“${path}”保持原样：${says.zh}`, en: `"${path}" stays as it is: ${says.en}` }, { path, why, ...line !== null && { stands: { path, line } } });
       }
       if (dryRun || plan.before === plan.after) return row;
+      authorizeStep(context, turn.by, path, text, plan.after + text.slice(plan.before.length));
       const step = { ...stepOf(path, text, plan), scheme }, run: RunKey = `run:${digest(JSON.stringify([context.device, context.now(), step]))}`, name = nameOf(path);
       start();
       try {
