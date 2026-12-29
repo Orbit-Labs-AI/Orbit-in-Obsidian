@@ -517,6 +517,7 @@ export class PageView extends View {
   mark(name: string): Child {
     return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
       element.dataset["part"] = name;
+      element.dataset["orbitPart"] = name;
       life.effect(() => {
         if (this.#targetPart() === name) element.scrollIntoView({ block: "center" });
       });

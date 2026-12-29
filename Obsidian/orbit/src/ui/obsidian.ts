@@ -109,7 +109,7 @@ function deviceHotkeys(app: App): GuideDeviceHotkeys {
   };
 }
 
-export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; readonly guide?: GuideHelp; report(error: unknown, pressed?: Ground): void }): Host {
+export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; readonly guide?: GuideHelp; readonly dialogSurface?: Host["dialogSurface"]; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
   if (!life.ended) brands.mount(life);
@@ -187,6 +187,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
     },
     ...(around.guide ? { guide: around.guide } : {}),
+    ...(around.dialogSurface ? { dialogSurface: around.dialogSurface } : {}),
     platform: detectPlatform(),
     hotkeys: () => deviceHotkeys(app),
     async renderMarkdown(markdown, container, renderLife) {
