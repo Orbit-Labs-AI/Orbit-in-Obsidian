@@ -82,12 +82,12 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
     if (how === "lost") return h(ActionRow, { key, label }, sentence(words.lost, who, "side"));
     if (how === "named") return h(ActionRow, { key, label }, sentence(can ? words.named : words.idle, who, "side"), can && h(Button, { label: words.ask, onPress: () => set({ ask: true }) }));
     const leave = change && h(UnfoldingAction, { icon: "x", words: "icon", label: words.leaveOut, onPress: () => set({ ask: false }) });
-    if (!can && change) return h(ActionRow, { key, label }, sentence(words.stuck, who, "side"), leave);
+    if (!can && change) return h(ActionRow, { key, label, end: leave }, sentence(words.stuck, who, "side"));
     const reading = offers.of(agent, choice.wish).value, runs = reading && "model" in reading ? reading : null, not = reading && "cannot" in reading ? whyNot(reading.cannot, reading) : null;
     const says = runs && saysOf(runs, models.value, payers.value), named = models.value.find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
     const model = !change || !models.value.length ? on : wordFor(words.model, choice.wish.model, on, models.value.map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })), id => wish({ model: id, thinking: null }));
-    if (!runs || !says) return h(ActionRow, { key, label }, sentence(words.runs, { ...who, model, account: not ? [not.zh, not.en] : words.looking }, "side"), leave);
+    if (!runs || !says) return h(ActionRow, { key, label, end: leave }, sentence(words.waits, { ...who, model, why: not ? [not.zh, not.en] : words.looking }, "side"));
     const levels = models.value.find(one => one.model === runs.model)?.levels ?? [], level = says.level ?? words.itsOwn;
     const more = sentence(words.thinks, { to: says.to, level: change && levels.length ? wordFor(words.level, choice.wish.thinking, level, levels.map(level => ({ id: level, label: asWritten(level) })), id => wish({ thinking: id })) : level }, "side");
     const end = [
