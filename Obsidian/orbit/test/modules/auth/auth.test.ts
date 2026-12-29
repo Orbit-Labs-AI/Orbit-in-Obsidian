@@ -334,16 +334,15 @@ test("a disk that fills up while the provider answers leaves an account that a l
 
 test("whenever Orbit dies, no key is left that no account knows, and no account is ready without its key", { tags: ["auth.api-key", "auth.remove-account"] }, async () => {
   const works = {
-    connect: async (it: Awaited<ReturnType<typeof open>>) => { await (await it.entry()).connect({ provider: "anthropic", label: "Second", key: other }, it.by()); },
-    replace: async (it: Awaited<ReturnType<typeof open>>, account: AccountKey) => { await (await it.entry()).replace({ account, key: third }, it.by()); },
+    connect: async (it: Awaited<ReturnType<typeof open>>, _: AccountKey, entry: KeyEntry) => { await entry.connect({ provider: "anthropic", label: "Second", key: other }, it.by()); },
+    replace: async (it: Awaited<ReturnType<typeof open>>, account: AccountKey, entry: KeyEntry) => { await entry.replace({ account, key: third }, it.by()); },
     remove: async (it: Awaited<ReturnType<typeof open>>, account: AccountKey) => { await it.orbit.me.call(deleteAccount, { account }, { press: it.orbit.press() }); },
   };
   const seen = new Set<string>();
   for (const [name, work] of Object.entries(works)) for (let left = 0; left < 14; left++) {
-    const it = await open({ seed: left + 1 }), { account } = await it.connect();
-    await it.entry();
+    const it = await open({ seed: left + 1 }), { account } = await it.connect(), entry = await it.entry();
     it.here.fuse.left = left;
-    void work(it, account).catch(() => undefined);
+    void work(it, account, entry).catch(() => undefined);
     await it.world.run();
     await it.restart("killed");
     const rows = await it.list();
