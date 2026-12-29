@@ -1,5 +1,5 @@
 import { createElement } from "preact";
-import type { Example } from "../../../../src/ui/parts/../../../src/ui/component.ts";
+import type { Example } from "../../../../src/ui/component.ts";
 import { Metric } from "../../../../src/ui/parts/metric/metric.ts";
 import { TrendChart, type TrendPoint } from "../../../../src/ui/parts/trend-chart/trend-chart.ts";
 

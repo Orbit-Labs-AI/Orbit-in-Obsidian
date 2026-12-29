@@ -305,7 +305,9 @@ export function pickXTicks(
   };
   const direct = allFit();
   if (direct) return direct.map(({ index, x, text, anchor }) => ({ index, x, text, anchor }));
-  const maxWidth = Math.max(...labels.map(l => measure(l, px, 400)), 24);
+  const sampleStep = Math.max(1, Math.floor(n / 24));
+  let maxWidth = Math.max(measure(labels[0] ?? "", px, 400), measure(labels[n - 1] ?? "", px, 400), 24);
+  for (let i = sampleStep; i < n - 1; i += sampleStep) maxWidth = Math.max(maxWidth, measure(labels[i] ?? "", px, 400));
   const estIntervals = Math.max(1, Math.floor(room / (maxWidth + gap)));
   const step = Math.max(1, Math.ceil((n - 1) / estIntervals));
   const picked = [first];
