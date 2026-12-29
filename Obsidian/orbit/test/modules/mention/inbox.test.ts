@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
-import { sendings } from "../../../src/contracts/mention.ts";
+import { noteCalls, sendings } from "../../../src/contracts/mention.ts";
 import type { Origin } from "../../../src/kernel/index.ts";
 import { path, vault } from "./team.ts";
 
@@ -35,6 +35,14 @@ test("the inbox keeps a single round for moved mentions; rewrites may wake it ag
   assert.deepEqual(await edit("> @Ada quoted"), []);
   assert.equal((await edit("@Crew please check")).length, 1);
   assert.equal((await edit("@all @Ada @everyone")).length, 1);
+  const separate = await edit("@Ada first question?\n\n@Crew another question?");
+  assert.equal(separate.length, 2);
+  const parts = app.orbit.me.get(noteCalls, file)!.parts;
+  assert.equal(new Set(parts.map(part => part.source)).size, 2);
+  assert.ok(parts.every(part => part.source.startsWith("mention:")));
+  await app.press(updateEntries, { entries: [{ entry: separate[0]!.entry, round: separate[0]!.round }], set: { read: true } });
+  const moved = await edit("@Crew another question?\n\n@Ada first question?");
+  assert.deepEqual(moved.map(one => [one.entry, one.round, one.read]), separate.map((one, at) => [one.entry, one.round, !at]));
   assert.deepEqual([...app.orbit.me.all(sendings)], []);
   assert.deepEqual(app.orbit.problems, []);
 });

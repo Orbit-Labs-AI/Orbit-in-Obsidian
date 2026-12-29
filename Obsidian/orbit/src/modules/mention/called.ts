@@ -8,14 +8,13 @@ const LIMIT = 250_000;
 
 type Audience = Exclude<Address, { to: "agent" }>;
 interface Mentions { readonly target: Audience; readonly passages: string[] }
-interface Previous { readonly count: number; readonly passages: readonly string[] }
 
 export function propertiesOf(tree: MarkdownTree) {
   const body = tree.properties?.body;
   return body ? readYaml(tree.text.slice(body.from, body.to)).values : {};
 }
 
-export function mentions(tree: MarkdownTree, names: Names, by: string | null): Map<string, Mentions> {
+function mentions(tree: MarkdownTree, names: Names, by: string | null): Map<string, Mentions> {
   const result = new Map<string, Mentions>();
   for (const { target, block, quoted } of read(tree, names, nowhere).names) {
     if (quoted || target.to !== "person" && target.to !== "group" && target.to !== "everyone") continue;
@@ -49,24 +48,44 @@ function similar(a: string, b: string, cache: Map<string, Map<string, number>>):
   return 2 * shared / total >= 0.8;
 }
 
+export function matchedPassages(before: readonly string[], after: readonly string[], again: boolean): readonly (number | undefined)[] {
+  const exact = new Map<string, number[]>(), free = new Set(before.keys());
+  for (let at = before.length - 1; at >= 0; at--) {
+    const words = before[at]!, positions = exact.get(words) ?? [];
+    positions.push(at);
+    exact.set(words, positions);
+  }
+  const matched = after.map(words => {
+    const at = exact.get(words)?.pop();
+    if (at !== undefined) free.delete(at);
+    return at;
+  });
+  const compare = again && free.size * matched.filter(at => at === undefined).length <= LIMIT;
+  const cache = new Map<string, Map<string, number>>();
+  for (const [i, words] of after.entries()) {
+    if (matched[i] !== undefined) continue;
+    for (const at of free) {
+      if (compare && !similar(before[at]!, words, cache)) continue;
+      matched[i] = at;
+      free.delete(at);
+      break;
+    }
+  }
+  return matched;
+}
+
 export function called(names: Names, before: string, after: string, by: string | null, opts?: Parameters<MentionReads["called"]>[3]): readonly Audience[] {
   if (!names.team || before === after || !after.includes("@") && !after.includes("obsidian://orbit?")) return [];
   const tree = parse(after), now = mentions(tree, names, by);
   if (!now.size) return [];
-  const previous = new Map([...mentions(parse(before), names, by)].map(([key, { passages }]) => [key, { passages, count: passages.length }]));
-  return changed(previous, now, opts?.again !== false && propertiesOf(tree)?.orbit_notify_rewrites !== false);
-}
-
-export function changed(previous: ReadonlyMap<string, Previous>, now: ReadonlyMap<string, Mentions>, again: boolean): readonly Audience[] {
-  let budget = LIMIT;
-  const changes = [...now].map(([key, { target, passages }]) => {
-    const prior = previous.get(key), old = prior?.passages ?? [];
-    const added = passages.length > (prior?.count ?? 0);
-    const was = new Set(old), fresh = added || !again || !old.length ? [] : passages.filter(text => !was.has(text));
-    budget -= old.length * fresh.length;
-    return { target, added, old, fresh };
+  const previous = mentions(parse(before), names, by);
+  const again = opts?.again !== false && propertiesOf(tree)?.orbit_notify_rewrites !== false;
+  let left = LIMIT;
+  return [...now].flatMap(([key, { target, passages }]) => {
+    const old = previous.get(key)?.passages ?? [];
+    if (passages.length > old.length) return [target];
+    const before = new Set(old);
+    left -= old.length * passages.filter(words => !before.has(words)).length;
+    return again && left >= 0 && matchedPassages(old, passages, true).includes(undefined) ? [target] : [];
   });
-  const cache = new Map<string, Map<string, number>>();
-  return changes.flatMap(({ target, added, old, fresh }) =>
-    added || budget >= 0 && fresh.some(text => !old.some(prior => similar(prior, text, cache))) ? [target] : []);
 }

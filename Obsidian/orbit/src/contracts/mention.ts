@@ -4,11 +4,10 @@ import {
 } from "../kernel/index.ts";
 import { createAnchor } from "./anchor.ts";
 import { comments, createComment, threads } from "./comment.ts";
-import { ensureFile } from "./document.ts";
+import { ensureFile, registeredFiles } from "./document.ts";
 import { noteMarks, notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 import { waiting as inboxWaiting } from "./inbox.ts";
 import { createTask, priorities, tasks, updateTask } from "./task.ts";
-import { registeredFiles } from "./document.ts";
 import { readLink } from "./links.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
@@ -748,17 +747,15 @@ export const unlinkMention = operation({
 });
 
 const noteMention = shape({
-  target: either(toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) })),
-  count: whole(1, 10_000_000),
-  passages: list(text(20_000), 500),
+  source: text(100), words: text(4_000), targets: list(either(toPerson, shape({ to: one(["group"]), group: id }), shape({ to: one(["everyone"]) })), 1_000),
+  entry: text(100), round: text(80), since: orNull(moment()),
 });
 export const noteCalls = collection({
   id: "mention.note-calls", feature: "mention.called", place: "device",
   name: { zh: "这台设备上的提及提醒", en: "Mention reminders on this device" },
   key: { file: key("file") },
   fields: {
-    person: id, parts: list(noteMention, 500),
-    since: maybe(moment()), round: text(80), version: text(80),
+    person: id, parts: list(noteMention, 10_000), version: text(80),
   },
 });
 
@@ -767,7 +764,7 @@ export const rememberCall = operation({
   name: { zh: "更新本机提及提醒", en: "Update a local mention reminder" },
   what: { zh: "只在这台设备上记住共享笔记里提到自己的段落，避免重复提醒。", en: "Keep track of passages that name me in shared notes on this device, so a small edit does not notify me twice." },
   input: shape({ file: key("file"), version: text(80) }),
-  writes: [writes(noteCalls, { create: true, fields: ["person", "parts", "since", "round", "version"] })],
+  writes: [writes(noteCalls, { create: true, fields: ["person", "parts", "version"] })],
 });
 
 export const resendRefusals = {

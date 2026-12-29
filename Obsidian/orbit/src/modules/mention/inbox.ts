@@ -1,18 +1,20 @@
 import { act, openNote } from "../../contracts/detail.ts";
-import { ensureFile, type FileKey } from "../../contracts/document.ts";
-import { limits, type Found, type WaitingSource } from "../../contracts/inbox.ts";
-import { addressKey, noteCalls, rememberCall, type Address } from "../../contracts/mention.ts";
+import { ensureFile, fileKey, type FileKey } from "../../contracts/document.ts";
+import { limits, type Found, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
+import { noteCalls, rememberCall, type Address } from "../../contracts/mention.ts";
 import { digest, filesChanged, Refusal, type Context, type Of, type Origin, type Speaker, type Write } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Live } from "../../ui/index.ts";
-import { changed, mentions, propertiesOf } from "./called.ts";
+import { matchedPassages, propertiesOf } from "./called.ts";
 import type { Names } from "./names.ts";
+import { scan } from "./places/scan.ts";
 import { audience, type Team } from "./team.ts";
 
 type Update = Of<typeof rememberCall.input>;
 type Parts = Of<typeof noteCalls.fields.parts>;
-type Pending = { readonly parts: Parts; readonly version: string; readonly renew: boolean; current(): boolean };
+type Pending = { readonly parts: Parts; readonly version: string; current(): boolean };
 const short = (text: string, max: number) => text.slice(0, max).toWellFormed();
+const plain = (words: string) => words.replace(/\s+/g, " ").trim();
 
 export class NoteInbox implements WaitingSource {
   readonly #team: Team | undefined;
@@ -48,22 +50,32 @@ export class NoteInbox implements WaitingSource {
       && team.register.peek() === register && register.privacy(path, here) === "shared";
     const page = await notes.read({ file: path }, from);
     if (!current() || page.path !== path) return;
-    const tree = parse(page.text), now = mentions(tree, names, null);
-    for (const [key, { target }] of now) if (!this.#mine(target)) now.delete(key);
+    const tree = parse(page.text);
+    const now = scan(tree, path, names).flatMap(({ id: source, words, names: direct }) => {
+      const targets = direct.flatMap(({ target }) =>
+        (target.to === "person" || target.to === "group" || target.to === "everyone") && this.#mine(target) ? [target] : []);
+      return targets.length ? [{ source, words, targets }] : [];
+    });
     const known = register.keyOf(path, here);
-    if (!known && !now.size) return;
+    if (!known && !now.length) return;
     const file = known ?? (await from.call(ensureFile, { path })).out.file;
     if (!current()) return;
     const was = here.get(noteCalls, file);
     const previous = was?.person === here.me ? was.parts : [];
-    if (!now.size && !previous.length || was?.person === here.me && was.version === page.version) return;
-    const parts = [...now.values()].map(({ target, passages }) => ({
-      target, count: passages.length,
-      passages: passages.length <= 500 ? passages.map(text => short(text, 20_000)) : [],
-    }));
+    if (!now.length && !previous.length || was?.person === here.me && was.version === page.version) return;
     const own = origin.is === "typed" || origin.is === "orbit" && origin.by.person === here.me;
-    const renew = !own && changed(new Map(previous.map(one => [addressKey(one.target), one])), now, propertiesOf(tree)?.orbit_notify_rewrites !== false).length > 0;
-    const update = { parts, version: page.version, renew, current };
+    const matches = matchedPassages(previous.map(one => plain(one.words)), now.map(one => plain(one.words)), !own && propertiesOf(tree)?.orbit_notify_rewrites !== false);
+    const parts = now.map((one, index) => {
+      const at = matches[index], earlier = at === undefined ? undefined : previous[at];
+      const renew = !own && (!earlier || one.targets.length > earlier.targets.length);
+      const round = digest(JSON.stringify([here.me, file, page.version, one.source]));
+      return {
+        ...one, entry: earlier?.entry ?? "mention/" + round,
+        round: renew ? round : earlier?.round ?? "",
+        since: renew ? new Date(here.now()).toISOString() : earlier?.since ?? null,
+      };
+    });
+    const update = { parts, version: page.version, current };
     this.#pending.set(file, update);
     try {
       await from.call(rememberCall, { file, version: page.version });
@@ -76,32 +88,36 @@ export class NoteInbox implements WaitingSource {
     const change = this.#pending.get(file);
     if (!change || tx.by.agent || tx.by.person !== this.#context.me || change.version !== version) throw new Refusal("not-allowed", rememberCall.name);
     if (!change.current()) return;
-    const old = tx.get(noteCalls, file), person = tx.by.person;
-    const since = !change.parts.length ? null : change.renew ? tx.now : old?.person === person ? old.since : null;
-    const round = change.renew ? digest(JSON.stringify([person, file, version, old?.round])) : old?.round ?? "";
-    const value = { person, parts: change.parts, since, round, version };
-    if (old) tx.change(noteCalls, file, value);
+    const value = { person: tx.by.person, parts: change.parts, version };
+    if (tx.get(noteCalls, file)) tx.change(noteCalls, file, value);
     else tx.create(noteCalls, value, { key: file });
   };
 
   read: WaitingSource["read"] = look => {
-    const register = this.#team?.register.value, entries: Found[] = [];
+    const register = this.#team?.register.peek(), entries: Found[] = [];
     if (!register || look.by.person !== this.#context.me) return { entries };
-    for (const { file, person, parts, since, round } of look.all(noteCalls)) {
-      if (person !== look.by.person || !since) continue;
+    for (const { file, person, parts } of look.all(noteCalls)) {
+      if (person !== look.by.person) continue;
       const info = register.about(file, look);
       if (info.is !== "here" || register.privacy(info.path, look) !== "shared") continue;
-      const named = parts.find(one => this.#mine(one.target));
-      if (!named) continue;
-      const where = short(info.path, limits.title);
-      entries.push({
-        entry: "mention/" + file, round, kind: "mention", item: file, where,
-        title: short(named.passages[0] || where, limits.title), line: null,
-        since, due: null, from: null, private: false, revision: null,
-      });
+      for (const { targets, words, since, entry, round } of parts) {
+        if (!since || !targets.some(target => this.#mine(target))) continue;
+        entries.push({
+          entry, round, kind: "mention", item: file, where: short(info.path, limits.title),
+          title: short(plain(words), limits.title), line: null, since, due: null, from: null, private: false, revision: null,
+        });
+      }
     }
     return { entries };
   };
+
+  place(one: Listed) {
+    const checked = fileKey.check(one.item);
+    if (!checked.ok) return null;
+    const file = checked.value, row = this.#context.get(noteCalls, file);
+    const part = row?.person === this.#context.me && row.parts.find(part => part.entry === one.entry && part.round === one.round);
+    return part ? { source: part.source, file, words: part.words } : null;
+  }
 
   readonly opens: NonNullable<WaitingSource["opens"]> = one => act(openNote, { file: one.item as FileKey }, []);
 }
