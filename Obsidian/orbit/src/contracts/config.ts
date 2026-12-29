@@ -331,7 +331,7 @@ export type SettingExplain<T = Json> = Explained<T, Stamp>;
 export interface ModuleState {
   readonly id: string;
   readonly name: Name;
-  readonly what: Name;
+  readonly what?: Name;
   readonly fixed?: true;
   readonly reachable?: boolean;
   readonly state: "off" | "idle" | "starting" | "running" | "failed";

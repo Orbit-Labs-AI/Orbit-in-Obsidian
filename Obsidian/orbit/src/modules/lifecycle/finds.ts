@@ -67,7 +67,7 @@ export function candidates(check: Check, eye: Look, from: readonly Provider[]): 
     away.set(source.file, { lost, source });
   }
   if (!away.size) return [];
-  const keys = [...away.keys()], look = singlePass(eye), result: Match[] = [];
+  const keys = [...away.keys()], look = singlePass(eye), anyKept = [...eye.all(kept)].length > 0, result: Match[] = [];
   for (const { module, read } of from) {
     const options = new Map<string, Actions>();
     for (const entry of read(keys, look, "archive")) if (!entry.stays) options.set(entry.id, { archive: entry });
@@ -85,7 +85,7 @@ export function candidates(check: Check, eye: Look, from: readonly Provider[]): 
       const mine = linked[0]!.source.$.private;
       if (linked.some(f => f.source.$.private !== mine)) continue;
       if (!actions.archive && !linked.some(f => f.lost.is === "deleted")) continue;
-      const left = eye.get(kept, id);
+      const left = anyKept ? eye.get(kept, id) : undefined;
       if (left && files.every(file => left.files.some(saved => file === saved || register.same(saved, file, eye)))) continue;
       result.push({ id, module, actions, private: mine, linked, kept: left?.$.revision });
     }

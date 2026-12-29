@@ -378,6 +378,35 @@ test("every text, number and list of the register says why it can't be saved, an
   }
 });
 
+test("a feature whose module gives no explanation draws its row and switch without empty words", () => {
+  const env = domHost();
+  try {
+    const bare: ModuleState = { id: "bare", name: { zh: "简洁功能", en: "Bare feature" }, state: "idle", takes: [] };
+    const explained: ModuleState = { id: "explained", name: { zh: "有说明", en: "Explained" }, what: { zh: "有说明的功能。", en: "A feature with an explanation." }, state: "idle", takes: [] };
+    const all = [bare, explained], { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: all });
+    const groups = buildTabGroups({ host: env.host, stay, modules: all, parts: [] });
+    const page = groups.flatMap(group => group.rows).find(row => row.id === "features");
+    assert.ok(page && isPage(page));
+    const draws = new Map(page.groups.flatMap(group => group.rows).filter((row): row is TabRow => !isPage(row)).map(row => [row.id, row.draw]));
+    const container = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(container);
+    const stops: (() => void)[] = [];
+    for (const id of ["feature:bare", "feature:explained"]) {
+      const draw = draws.get(id);
+      assert.ok(draw, id + " has a row");
+      stops.push(draw!(container));
+      env.flushFrames();
+    }
+    assert.deepEqual([...container.querySelectorAll(".orbit-setting-row-name")].map(one => one.textContent), ["Bare feature", "Explained"]);
+    assert.deepEqual([...container.querySelectorAll(".orbit-setting-row-what")].map(one => one.textContent), ["A feature with an explanation."]);
+    assert.equal(container.querySelectorAll("[role=switch]").length, 2);
+    for (const stop of stops) stop();
+    assert.deepEqual(env.errors, []);
+  } finally {
+    env.dispose();
+  }
+});
+
 test("any stored value of any setting shows a word that can be pressed", () => {
   for (const setting of loadRegisterSettings()) {
     for (const value of [setting.normal, "", "  ", 0, 1.5, true, false, null, [], ["x"], ["x", "y"], "from-an-old-version", { of: "another device" }]) {
