@@ -19,6 +19,7 @@ export interface NoteHostController {
   readonly extension: Extension;
   activate(ports: NoteHostPorts): void;
   handleModEnter(event: KeyboardEvent): boolean;
+  focusPanel(): boolean;
   syncTriggers(): void;
   syncNoteMarks(): void;
   syncNotePanels(): void;
@@ -86,6 +87,14 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
     handleModEnter(event) {
       return picksHost.handleModEnter(event);
+    },
+    focusPanel() {
+      const focused = [...panelPanes].find(pane => pane.hasFocus());
+      if (focused?.focusPanel()) return true;
+      for (const pane of [...panelPanes]) {
+        if (pane !== focused && pane.focusPanel()) return true;
+      }
+      return false;
     },
     syncTriggers() {
       for (const pane of [...pickPanes]) pane.refresh();

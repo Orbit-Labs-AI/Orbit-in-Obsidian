@@ -1,17 +1,18 @@
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
-import { DRAFTS_KEPT, fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
+import { identityChanged, identityReads } from "../../contracts/identity.ts";
+import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
-import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Point, type Speaker, type Stamp, type Stay, type Stop } from "../../kernel/index.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Point, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
 import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
 import { createCommentModule } from "./index.ts";
 import { noteMarksOf } from "./marks/index.ts";
-import { taskBarrier } from "./rules.ts";
+import { taskBarrier, type CommentIdentity } from "./rules.ts";
 import { draftSelections, watchPassages } from "./passages.ts";
 import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
 import { unsentOn } from "./window/sending.ts";
@@ -24,28 +25,6 @@ const noteNameOf = (path: string): string => {
 
 const dialogInput = (input: WindowInput): Record<string, Json> =>
   Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null)) as Record<string, Json>;
-
-export function agentNameFrom(trigger: TriggerCode | undefined, wrote: Stamp, signal: AbortSignal): string | null {
-  const id = wrote.by?.agent?.id;
-  if (!id || !trigger) return null;
-  const asking = { query: "", note: "", where: "short" as const, sends: false, inside: [] as readonly unknown[], signal };
-  try {
-    const found = trigger.find(asking);
-    if (!Array.isArray(found)) return null;
-    for (const row of found as readonly Record<string, unknown>[]) {
-      const raw = trigger.value?.(row);
-      if (!raw) continue;
-      try {
-        const target = (JSON.parse(raw) as { readonly target?: { readonly to?: string; readonly agent?: string; readonly owner?: string; readonly person?: string } }).target;
-        const owner = target?.owner ?? target?.person;
-        if (target?.to === "agent" && target.agent === id && (!owner || !wrote.by?.person || owner === wrote.by.person)) {
-          return (typeof row.name === "string" && row.name.trim()) || trigger.text(row, asking)?.replace(/^@/, "").trim() || null;
-        }
-      } catch {}
-    }
-  } catch {}
-  return null;
-}
 
 const nameOf = ([zh, en]: Words) => ({ zh, en });
 const alike = (one: Evidence, other: Evidence) => one.version === other.version && one.span?.from === other.span?.from && one.span?.to === other.span?.to && one.sum === other.sum;
@@ -74,10 +53,11 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
   const readers = new Set<() => void>();
   const registerTick = state(0);
-  const triggerTick = state(0);
+  const identityTick = state(0);
   const asker = state<Asker | null>(null);
   latest(context, askingPoint, code => { asker.value = code ?? null; });
-  const mention = latest(context, triggers, () => { triggerTick.value += 1; }, data => data.opens === "@");
+  const identityPoint = latest(context, identityReads, () => { identityTick.value += 1; });
+  context.hear(identityChanged, () => { identityTick.value += 1; });
   const register = latest(context, fileRegister, code => {
     stopWatch?.();
     stopWatch = code?.watch(() => { registerTick.value += 1; });
@@ -100,7 +80,11 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
-  const barrierOf = (key: TaskKey, look: Pick<Context, "get">) => taskBarrier(context.workspace, key, look.get(tasks, key));
+  const barrierOf = (key: TaskKey, look: Pick<Look, "get">) => taskBarrier(context.workspace, key, look.get(tasks, key));
+  const checkTask = (key: TaskKey, look: Pick<Look, "get">) => {
+    const reason = barrierOf(key, look);
+    if (reason) throw new Refusal("private", reason);
+  };
   const currentPrivacy: CurrentPrivacy = (target, change, eye = context) => {
     if (target.startsWith("task:")) return barrierOf(target as TaskKey, eye) ? "unknown" : "shared";
     void registerTick.value;
@@ -112,6 +96,11 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (!row) return "unknown";
     if (register.now?.about(key, eye).is === "deleted") return row.$.private ? "private" : "shared";
     return scope;
+  };
+  const identity = (): CommentIdentity | undefined => {
+    void identityTick.value;
+    const id = identityPoint.now;
+    return id ? { author: wrote => id.author(wrote), byline: wrote => id.byline(wrote), mine: () => id.mine() } : undefined;
   };
   const privacy: PrivacyCheck = (target, eye, change) => register.known ? currentPrivacy(target, change, eye) : register.ready.then(() => currentPrivacy(target, change, eye));
 
@@ -228,11 +217,6 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     },
   });
 
-  const agentName = (wrote: Stamp): string | null => {
-    void triggerTick.value;
-    return agentNameFrom(mention.now, wrote, context.signal);
-  };
-
   const trash = {
     comments: () => [...context.deletedOf(comments)],
   };
@@ -266,8 +250,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       about,
       same,
       device: context.device,
+      identity,
       trash,
-      agentName,
       passages,
       choose,
       show,
@@ -289,11 +273,10 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   /** On a task the person reads why it can't be, not only that it can't. */
   const mayComment: PrivacyCheck = (target, eye, change) => {
-    const reason = target.startsWith("task:") && barrierOf(target as TaskKey, eye);
-    if (reason) throw new Refusal("private", reason);
+    if (target.startsWith("task:")) checkTask(target as TaskKey, eye);
     return privacy(target, eye, change);
   };
-  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, same, anchors: anchorsNow, passages, marks, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

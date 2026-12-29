@@ -20,8 +20,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "ui.look"
         ],
-        "zh": "外观",
-        "en": "its look"
+        "zh": "窗口的外观",
+        "en": "the look of the window"
       },
       {
         "of": [
@@ -682,7 +682,13 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "团队的约定",
           "en": "Arrangements of the team"
-        }
+        },
+        "parts": [
+          {
+            "part": "guard.trust",
+            "after": "system.guide-note"
+          }
+        ]
       }
     ],
     "advanced": [

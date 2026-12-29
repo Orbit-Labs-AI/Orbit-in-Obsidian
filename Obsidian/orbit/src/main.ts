@@ -7,12 +7,13 @@ import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
+import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
 import type { Running, start } from "./platform/host/start.ts";
-import { exportFailed, failed } from "./platform/host/messages.ts";
+import { failed } from "./platform/host/messages.ts";
 import type { PagesRuntime } from "./platform/pages/obsidian.ts";
-import type { ExportModule, ExportRunInput, ExportRunOutput } from "./modules/index.ts";
+import type { ExportModule } from "./modules/index.ts";
 import type { OfferedEditorServices } from "./ui/editor-fields.ts";
 import type { Shell } from "./ui/shell/shell.ts";
 import type { HostServicesRuntime } from "./platform/services/obsidian.ts";
@@ -209,10 +210,11 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
-    const restart = () => {
+    const restart = (newAuthor = false) => {
       const previous = this.#window;
+      if (previous) shown.clear();
       this.running = undefined;
       this.services = undefined;
       this.pages = undefined;
@@ -225,6 +227,10 @@ export default class OrbitPlugin extends Plugin {
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
+        if (newAuthor) {
+          const { person, ...automatic } = runtime.setup;
+          runtime.setup = automatic;
+        }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
@@ -256,7 +262,6 @@ export default class OrbitPlugin extends Plugin {
             status(warning);
             tell(warning);
           }
-          await (this.exportModule ? this.exportModule.follow(running.orbit) : this.#offerExport(running.orbit, active)).catch(error => { console.error(error); tell(exportFailed); });
         }
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
@@ -270,15 +275,14 @@ export default class OrbitPlugin extends Plugin {
     await this.ready;
   }
 
-  async #offerExport(orbit: Running["orbit"], active: Plugin) {
-    const [{ loadExport }, { createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([
-      import("./modules/index.ts"), import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts"),
-    ]);
-    const { ExportModule } = await loadExport();
-    if (this.#closing) return;
-    this.exportModule = new ExportModule(createObsidianExportAdapter(active), createObsidianWordAdapter(active));
-    await this.exportModule.follow(orbit);
-    await this.exportModule?.start();
+  #exports(active: Plugin) {
+    return offer(exportHost, { for: () => ({
+      open: async () => {
+        const [{ createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts")]);
+        return { adapter: createObsidianExportAdapter(active), word: createObsidianWordAdapter(active) };
+      },
+      runs: module => { this.exportModule = module as ExportModule | undefined; },
+    }) });
   }
 
   get exportPdf() { return this.exportModule?.pdf; }
@@ -288,13 +292,6 @@ export default class OrbitPlugin extends Plugin {
     throw new Error("Diagrams has not started.");
   }
 
-  async runExport(input: ExportRunInput): Promise<ExportRunOutput> {
-    if (!this.exportModule) throw new Error("Export has not started.");
-    return this.exportModule.run(input);
-  }
-
-  override onExternalSettingsChange() { void this.exportModule?.onExternalSettingsChange(); }
-
   close(): Promise<void> {
     this.#clearWarning?.();
     this.#clearWarning = undefined;
@@ -303,8 +300,6 @@ export default class OrbitPlugin extends Plugin {
     this.#diagramStop = undefined;
     this.#diagrams?.dispose();
     this.#diagrams = undefined;
-    this.exportModule?.stop();
-    this.exportModule = undefined;
     this.services = undefined;
     this.pages = undefined;
     this.fields = undefined;
