@@ -41,7 +41,7 @@
   .orbit-picker-trigger[data-still] {
     justify-content: flex-start;
     inline-size: 100%;
-    padding: 0 4px;
+    padding: 0 8px;
     border-radius: var(--orbit-round);
     color: var(--orbit-ink);
   }
@@ -55,6 +55,10 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 2px 14px;
+  }
+
+  .orbit-picker[data-bar] .orbit-picker-trigger {
+    padding-inline: 4px;
   }
 
   .orbit-picker[data-bar] .orbit-picker-val {
