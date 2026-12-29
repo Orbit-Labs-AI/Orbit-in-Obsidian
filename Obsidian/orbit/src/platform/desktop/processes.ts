@@ -4,7 +4,7 @@ import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
-import { entry, environment } from "./program.ts";
+import { entry } from "./program.ts";
 import { jobFailed, windowsJob } from "./windows-job.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
@@ -116,13 +116,12 @@ export function createDesktopProcesses(options: {
   readonly maxOutputBytes?: number;
   readonly defaultCwd?: string;
 }): ProcessesController {
-  async function launch(command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
-    const cwd = command.cwd ?? options.defaultCwd;
+  async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams;
     try {
-      const { path, args } = await entry(command, options.defaultCwd);
+      const { path, args, cwd, env } = await entry(command, options.defaultCwd, mode);
       child = await spawnProgram(path, args, {
-        ...(cwd !== undefined ? { cwd } : {}), env: environment(command.env), signal,
+        ...(cwd !== undefined ? { cwd } : {}), env, signal,
       });
     } catch (error) {
       throw startFailure(command, error);
@@ -191,7 +190,7 @@ export function createDesktopProcesses(options: {
       const chunks: Buffer[] = [];
       let total = 0;
       let err = "";
-      const { child, ended } = await launch(command, signal, chunk => {
+      const { child, ended } = await launch("run", command, signal, chunk => {
         total += chunk.byteLength;
         if (total > limit) throw outputLimit();
         chunks.push(chunk);
@@ -204,7 +203,7 @@ export function createDesktopProcesses(options: {
     async open(command, signal, receive) {
       let errText = "";
       const { child, ended } = await launch(
-        command,
+        "open", command,
         signal,
         chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)),
         chunk => { errText = (errText + chunk.toString("utf8")).slice(-DEFAULT_STDERR_LIMIT); },

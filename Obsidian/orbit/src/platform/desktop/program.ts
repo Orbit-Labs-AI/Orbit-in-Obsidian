@@ -1,10 +1,11 @@
 import { open, realpath, stat } from "node:fs/promises";
-import { basename, delimiter, isAbsolute, join, relative, sep } from "node:path";
-import type { ProcessOpenCommand } from "../../contracts/services.ts";
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
+import type { ProcessCommand } from "../../contracts/services.ts";
+import { forgePrompt, isForgeCredentialProbe } from "../services/processes.ts";
 import { Refusal } from "../../kernel/index.ts";
 
 const system = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"];
-const agents = /^(?:claude|codex|agy|pi|echo|git|node)(?:\.exe)?$/i;
+const agents = /^(?:claude|codex|agy|pi|echo|git|gh|node)(?:\.exe)?$/i;
 const script = /\.[cm]?js$/i;
 
 function refused(): never {
@@ -21,6 +22,9 @@ export function environment(supplied?: Readonly<Record<string, string>>): NodeJS
   for (const name of system) {
     if (supplied && name !== "LANG" && name !== "LC_ALL") continue;
     if (Object.hasOwn(source, name) && source[name] !== undefined) env[name] = source[name];
+  }
+  if (supplied) for (const [name, value] of Object.entries(forgePrompt)) {
+    if (Object.hasOwn(supplied, name) && supplied[name] === value) env[name] = value;
   }
   return env;
 }
@@ -63,13 +67,17 @@ async function verifyNative(path: string) {
   } finally { await file.close(); }
 }
 
-export async function entry(command: ProcessOpenCommand, vault?: string) {
+export async function entry(command: ProcessCommand, vault?: string, mode: "run" | "open" = "run") {
   const { program, args } = command;
+  const ready = (path: string, args: readonly string[]) => ({ path, args, cwd: command.cwd ?? vault, env: environment(command.env) });
   if (!agents.test(basename(program)) && !script.test(program)) refused();
   const absolute = await locate(program, vault);
+  const tool = (file: string) => /^(gh|git)(?:\.exe)?$/i.exec(basename(file))?.[1]?.toLowerCase();
+  const requested = tool(program);
+  if (requested !== tool(absolute)) refused();
   if (script.test(absolute)) {
     const node = await verifyNative(await locate("node", vault));
-    return { path: node, args: [absolute, ...args] };
+    return ready(node, [absolute, ...args]);
   }
   const path = await verifyNative(absolute);
   if (/^node(?:\.exe)?$/i.test(basename(path))) {
@@ -77,8 +85,11 @@ export async function entry(command: ProcessOpenCommand, vault?: string) {
     if (!first || !script.test(first)) refused();
     const file = await outside(first, vault);
     if (!script.test(file)) refused();
-    return { path, args: [file, ...args.slice(1)] };
+    return ready(path, [file, ...args.slice(1)]);
   }
-  if (/^git(?:\.exe)?$/i.test(basename(path)) && (args.length !== 1 || args[0] !== "--version")) refused();
-  return { path, args };
+  if (requested && !(requested === "git" && args.length === 1 && args[0] === "--version")) {
+    if (mode !== "run" || !isForgeCredentialProbe(command)) refused();
+    return { path, args, cwd: dirname(path), env: Object.assign(environment(), environment(command.env)) };
+  }
+  return ready(path, args);
 }
