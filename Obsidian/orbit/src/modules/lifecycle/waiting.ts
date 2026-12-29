@@ -30,13 +30,19 @@ export function waitingForItems(check: Check): WaitingSource {
       if (!check.ready()) return { entries: [] };
       const items = candidates(check, look, await providers(check));
       const { issues, next } = operationsToCheck(context, look);
-      const keys = items.map(item => item.round);
-      const times = items.flatMap(item => item.since ?? []);
+      let since: string | null = null;
+      const keys = items.map(({ module, id, linked }) => {
+        const acts = linked.map(({ source }) => {
+          const { act, at } = source.$.last;
+          if (at && (!since || at > since)) since = at;
+          return act;
+        });
+        return digest(JSON.stringify([module, id, acts.sort()]));
+      });
       for (const issue of issues) {
         keys.push(digest(JSON.stringify([issue.of, issue.ticket])));
       }
       if (!keys.length) return { entries: [], next };
-      const since = times.sort().at(-1) ?? null;
       const count = keys.length;
       const personal = items.some(item => item.private) || issues.some(issue => issue.ticket && look.get(moves, issue.ticket)?.$.private);
       const round = roundFor(look, keys, since, context.workspace.kind === "solo", personal);

@@ -1,4 +1,4 @@
-import { pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveDays, archiveFolder, archiveOf, finds, inArchive, kept, limits, listFinds, listMoves, moves, noteLinks, outcomes, states,
   type Find, type Listed, type Loose, type MoveState,
@@ -22,14 +22,20 @@ export interface Check {
   listIssues?(eye: Eye): Promise<readonly Issue[]>;
 }
 
-export interface Candidate {
+type LostFile = { lost: Lost; source: Rec<typeof registeredFiles> };
+type Actions = { archive?: Reference; remove?: Reference };
+interface Match {
+  id: string;
+  module: string;
+  actions: Actions;
+  linked: LostFile[];
+  private: boolean;
+  kept: Revision | undefined;
+}
+export interface Candidate extends Actions {
   row: Loose;
-  archive?: Reference;
-  remove?: Reference;
   private: boolean;
   revisions: readonly Revision[];
-  since: string | null;
-  round: string;
 }
 
 export async function providers(check: Check) {
@@ -48,53 +54,63 @@ function singlePass(look: Look): Look {
   };
 }
 
-export function candidates(check: Check, eye: Look, from: readonly Provider[]): Candidate[] {
+export function candidates(check: Check, eye: Look, from: readonly Provider[]): Match[] {
   const { context, register } = check;
   const folder = archiveOf(context.setting(archiveFolder));
-  const away = new Map<FileKey, { lost: Lost; source: Rec<typeof registeredFiles> }>();
+  const away = new Map<FileKey, LostFile>();
   for (const source of eye.all(registeredFiles)) {
     if (source.$.open.length || !source.gone && !inArchive(source.path, folder)) continue;
-    const state = register.about(source.file);
+    const state = register.about(source.file, eye);
     if (state.is !== "deleted" && !(state.is === "here" && inArchive(state.path, folder))) continue;
     if (state.private !== source.$.private || state.key !== source.file && !eye.get(registeredFiles, state.key)) continue;
     const lost: Lost = { file: source.file, path: state.path, is: state.is === "deleted" ? "deleted" : "archived" };
     away.set(source.file, { lost, source });
   }
   if (!away.size) return [];
-  const keys = [...away.keys()], look = singlePass(eye), result: Candidate[] = [];
+  const keys = [...away.keys()], look = singlePass(eye), result: Match[] = [];
   for (const { module, read } of from) {
-    const options = new Map<string, { archive?: Reference; remove?: Reference }>();
+    const options = new Map<string, Actions>();
     for (const entry of read(keys, look, "archive")) if (!entry.stays) options.set(entry.id, { archive: entry });
-    for (const entry of read(keys, look, "delete")) if (!entry.stays) options.set(entry.id, { ...options.get(entry.id), remove: entry });
+    for (const entry of read(keys, look, "delete")) {
+      if (entry.stays) continue;
+      const actions = options.get(entry.id);
+      if (actions) actions.remove = entry;
+      else options.set(entry.id, { remove: entry });
+    }
     for (const [id, actions] of options) {
       const entry = (actions.archive ?? actions.remove)!;
-      const files = [...new Set(entry.files)];
+      const files = entry.files.length === 1 ? entry.files : [...new Set(entry.files)];
       if (!files.length || files.some(key => !away.has(key))) continue;
       const linked = files.map(file => away.get(file)!);
       const mine = linked[0]!.source.$.private;
       if (linked.some(f => f.source.$.private !== mine)) continue;
       if (!actions.archive && !linked.some(f => f.lost.is === "deleted")) continue;
       const left = eye.get(kept, id);
-      if (left && files.every(file => left.files.some(saved => file === saved || register.same(saved, file)))) continue;
-      const choices: Loose["choices"][number][] = [];
-      if (actions.archive) choices.push("archive");
-      if (actions.remove) choices.push("delete");
-      choices.push("keep");
-      if (entry.attach) choices.push("attach");
-      const revisions = [...new Set([
-        ...actions.archive?.revisions ?? [], ...actions.remove?.revisions ?? [],
-        ...linked.map(f => f.source.$.revision), ...left ? [left.$.revision] : [],
-      ])];
-      const changes = linked.map(f => f.source.$.last);
-      result.push({
-        ...actions, private: mine, revisions,
-        since: changes.map(s => s.at).filter(s => s !== undefined).sort().at(-1) ?? null,
-        round: digest(JSON.stringify([module, id, changes.map(s => s.act).sort()])),
-        row: { id, module, title: entry.title, stays: null, along: entry.along ?? [], files: linked.map(f => f.lost), choices },
-      });
+      if (left && files.every(file => left.files.some(saved => file === saved || register.same(saved, file, eye)))) continue;
+      result.push({ id, module, actions, private: mine, linked, kept: left?.$.revision });
     }
   }
-  return result.sort((a, b) => a.row.id < b.row.id ? -1 : a.row.id > b.row.id ? 1 : 0);
+  return result;
+}
+
+export function candidatePage(matches: Match[], limit: number): Candidate[] {
+  return matches.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).slice(0, limit).map(match => {
+    const { id, module, actions, linked } = match;
+    const entry = (actions.archive ?? actions.remove)!;
+    const choices: Loose["choices"][number][] = [];
+    if (actions.archive) choices.push("archive");
+    if (actions.remove) choices.push("delete");
+    choices.push("keep");
+    if (entry.attach) choices.push("attach");
+    const revisions = [...new Set([
+      ...actions.archive?.revisions ?? [], ...actions.remove?.revisions ?? [],
+      ...linked.map(f => f.source.$.revision), ...match.kept ? [match.kept] : [],
+    ])];
+    return {
+      ...actions, private: match.private, revisions,
+      row: { id, module, title: entry.title, stays: null, along: entry.along ?? [], files: linked.map(f => f.lost), choices },
+    };
+  });
 }
 
 export function stampFor(items: readonly Candidate[], mine: boolean) {
@@ -151,9 +167,9 @@ function checkFiles(check: Check, eye: Eye, issues: Issue[], destinations: Map<s
   const vault = context.use(files), folder = archiveOf(context.setting(archiveFolder));
   const links = context.has(noteLinks) ? context.use(noteLinks) : undefined;
   const allowed = (path: string) => {
-    const scope = pagePrivacy(context.workspace, path);
+    const scope = register.privacy(path, eye);
     if (scope === "unknown" || scope === "private" && eye.by.person !== context.me) return false;
-    const key = register.keyOf(path);
+    const key = register.keyOf(path, eye);
     return !key || !!eye.get(registeredFiles, key);
   };
   for (const { path, bytes, folder: directory } of vault.all()) {
@@ -176,7 +192,7 @@ export async function report(check: Check, { of, limit = limits.page }: Of<typeo
   const waits = !ready ? { en: "Orbit is still starting. Check again in a moment.", zh: "Orbit 正在启动，请稍后再检查。" }
     : !of || of === "unused" || of === "twice" ? checkFiles(check, eye, issues, destinations) : null;
   if (ready && check.listIssues && (!of || of === "list")) issues.push(...await check.listIssues(eye));
-  const shown = of && of !== "loose" ? [] : items.slice(0, limit);
+  const shown = of && of !== "loose" ? [] : candidatePage(items, limit);
   const totals = new Map<Find, number>([["loose", items.length]]);
   for (const issue of issues) totals.set(issue.of, (totals.get(issue.of) ?? 0) + 1);
   return {

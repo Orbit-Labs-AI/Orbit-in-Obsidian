@@ -1,7 +1,7 @@
-import { ensureFile, fileKey, pagePrivacy, registeredFiles, type FileKey } from "../../contracts/document.ts";
-import { archiveFolder, archiveOf, inArchive, kept, moves, outcomes, retryMove, settle } from "../../contracts/lifecycle.ts";
+import { ensureFile, fileKey, registeredFiles, type FileKey } from "../../contracts/document.ts";
+import { archiveFolder, archiveOf, inArchive, kept, limits, moves, outcomes, retryMove, settle } from "../../contracts/lifecycle.ts";
 import { files, Refusal, type Of, type Tx } from "../../kernel/index.ts";
-import { candidates, providers, stampFor, stopped, type Candidate, type Check } from "./finds.ts";
+import { candidatePage, candidates, providers, stampFor, stopped, type Candidate, type Check } from "./finds.ts";
 
 const changed = () => new Refusal("outdated", settle.refuses.outdated);
 const privateTarget = () => new Refusal("private", ensureFile.refuses.private);
@@ -12,17 +12,17 @@ function target(check: Check, tx: Tx, to: string, mine: boolean): FileKey {
   if (to.startsWith("file:")) {
     const key = fileKey.check(to, "to");
     if (!tx.visible.get(registeredFiles, key)) throw changed();
-    const state = register.about(key);
+    const state = register.about(key, tx.visible);
     if (state.is !== "here") throw changed();
     path = state.path;
   }
-  if (pagePrivacy(context.workspace, path) !== (mine ? "private" : "shared")) throw privateTarget();
+  if (register.privacy(path, tx.visible) !== (mine ? "private" : "shared")) throw privateTarget();
   if (!/\.md$/i.test(path) || inArchive(path, archiveOf(context.setting(archiveFolder)))) {
     throw new Refusal("invalid", { en: "Choose a note outside the archive.", zh: "请选择归档之外的笔记。" });
   }
   const file = context.use(files).get(path);
   if (!file || file.folder || file.path !== path) throw changed();
-  const existing = register.keyOf(path);
+  const existing = register.keyOf(path, tx.visible);
   if (existing && !tx.visible.get(registeredFiles, existing)) throw changed();
   return tx.do(ensureFile, { path }).file;
 }
@@ -49,11 +49,12 @@ export function settleItems(check: Check) {
       const [shared, personal] = stamp.split(".");
       if (!shared || !personal || !items.length || new Set(items.map(item => item.id)).size !== items.length) throw changed();
       const current = candidates(check, tx.visible, from);
-      const mine = current.find(item => item.row.id === items[0]!.id)?.private;
+      const mine = current.find(item => item.id === items[0]!.id)?.private;
       if (mine === undefined) throw changed();
       const expected = mine ? personal : shared;
       const limit = Number(expected.split(":")[0]);
-      const page = current.filter(item => item.private === mine).slice(0, limit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > limits.page) throw changed();
+      const page = candidatePage(current.filter(item => item.private === mine), limit);
       if (stampFor(page, mine) !== expected) throw changed();
       const shown = new Map(page.map(item => [item.row.id, item]));
       const vault = check.context.use(files);
