@@ -9,7 +9,7 @@ import { oid, pathOf } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
-import { converted, hooksConfigured, settings } from "./settings.ts";
+import { converted, hooksConfigured, settings, type Settings } from "./settings.ts";
 import { GitSigning } from "./signing.ts";
 export type { Settings } from "./settings.ts";
 export { blobId };
@@ -194,6 +194,17 @@ class Repository extends Recorder {
     let count = 0;
     for await (const tree of this.worktrees(signal)) if (tree.branch === ref && !tree.bare) count++;
     if (count !== 1) throw new GitError("checked-out");
+  }
+
+  async pendingFiles({ excludes, ignoreCase, crlf, fileMode, precomposeUnicode }: Settings, signal: AbortSignal) {
+    const config: string[] = [];
+    if (excludes) config.push("-c", "core.excludesFile=" + excludes);
+    if (ignoreCase) config.push("-c", "core.ignoreCase=true");
+    if (crlf) config.push("-c", "core.autocrlf=" + crlf);
+    if (fileMode !== undefined) config.push("-c", "core.fileMode=" + fileMode);
+    if (precomposeUnicode) config.push("-c", "core.precomposeUnicode=true");
+    const changed = await this.#git.read([...config, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--no-renames"], { signal });
+    return changed.length > 0;
   }
 
   async staged(commit: string | null, signal: AbortSignal) {

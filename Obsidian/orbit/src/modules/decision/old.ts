@@ -20,7 +20,7 @@ function problem(path: string, words: string, id?: string): Row {
   return { remark: { is: "decision", says: unread, path, words, ...(id && { id }) }, unread: true };
 }
 
-function definition(value: Record<string, unknown>, source: OldSource, at: string): RecordValues | null {
+async function definition(value: Record<string, unknown>, source: OldSource, at: string, skipped: string[]): Promise<RecordValues | null> {
   if (!asText(value.title).trim() || !Array.isArray(value.options)) return null;
   const options: Option[] = [], points: Point[] = [];
   for (const raw of value.options) {
@@ -35,10 +35,8 @@ function definition(value: Record<string, unknown>, source: OldSource, at: strin
   }
   const related = new Set<Related>();
   const task = (v: unknown) => { if (typeof v === "string" && UUID.test(v)) related.add(`task:${v}`); };
-  const page = (v: unknown) => {
-    const key = typeof v === "string" && source.file(v, at);
-    if (key) related.add(key);
-  };
+  const pages = new Set<string>();
+  const page = (v: unknown) => { if (typeof v === "string" && v) pages.add(v); };
   task(value.taskId);
   if (plain(value.links)) {
     if (Array.isArray(value.links.tasks)) value.links.tasks.forEach(task);
@@ -48,6 +46,12 @@ function definition(value: Record<string, unknown>, source: OldSource, at: strin
     if (link.kind === "task") task(link.target);
     if (link.kind === "page") page(link.target);
     if (link.kind === "decision" && typeof link.target === "string" && UUID.test(link.target)) related.add(`decision:${link.target}`);
+  }
+  for (const path of pages) {
+    if (!source.private(path)) await source.ensure?.(path, at);
+    const key = source.file(path, at);
+    if (key && !source.private(path)) related.add(key);
+    else skipped.push(path);
   }
   const voters: string[] = [];
   if (Array.isArray(value.eligible)) for (const login of value.eligible) {
@@ -73,12 +77,12 @@ function definition(value: Record<string, unknown>, source: OldSource, at: strin
   };
 }
 
-function personal(source: OldSource, path: string, text: string): Row {
+async function personal(source: OldSource, path: string, text: string, skipped: string[]): Promise<Row> {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return problem(path, text); }
   if (!plain(raw) || raw.schema !== 1 || typeof raw.id !== "string" || !UUID.test(raw.id) || raw.id !== choice.exec(path)?.[1] ||
     !validTime(raw.createdAt) || !validTime(raw.updatedAt) || raw.status === "settled" && !raw.chosenId) return problem(path, text);
-  const values = definition(raw, source, raw.createdAt);
+  const values = await definition(raw, source, raw.createdAt, skipped);
   if (!values) return problem(path, text);
   const person = source.person("me"), by = person ? { by: { person } } : {};
   return { key: `decision:${raw.id}`, record: {
@@ -109,9 +113,12 @@ export const oldDecisions: OldKind<typeof decisions> = {
   inspects: path => teamFile.test(path),
   async *read(source) {
     let breaker = "";
-    const marks = new Map<string, Mark[]>();
+    const marks = new Map<string, Mark[]>(), skipped: string[] = [];
+    function *missingLinks() {
+      for (const path of skipped.splice(0)) yield { private: true, waiting: true, remark: { is: "link", path, says: { zh: "决策已保留，但不能附上这篇笔记的链接。", en: "This note could not be linked to the earlier decision." } } };
+    }
     for await (const { path, text } of source.files((path, event) => !event && (choice.test(path) || flags.test(path) || teamFile.test(path)))) {
-      if (choice.test(path)) { yield personal(source, path, text); continue; }
+      if (choice.test(path)) { yield await personal(source, path, text, skipped); yield* missingLinks(); continue; }
       let f: unknown;
       try { f = JSON.parse(text); } catch { yield problem(path, text); continue; }
       if (teamFile.test(path)) {
@@ -144,7 +151,8 @@ export const oldDecisions: OldKind<typeof decisions> = {
       const archived = flagsOf.some(f => f.flag === "archived");
       const extension = flagsOf.findLast(f => f.flag === "extension" && validTime(f.deadline));
       const input = state.values, closed = input.status === "closed";
-      const data = definition(input, source, first.at);
+      const data = await definition(input, source, first.at, skipped);
+      yield* missingLinks();
       if (!data || (closed && !data.outcome)) { yield original(); continue; }
       const { outcome, ...body } = data;
       const values: RecordValues = {

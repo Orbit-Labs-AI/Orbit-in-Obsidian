@@ -6,7 +6,10 @@ import { agentNote, edited, writer, type Detail } from "./words.ts";
 import { Store, type Batch } from "./store.ts";
 
 interface Baseline { bytes: number; changed: number; words: number; agent: boolean }
-interface Vault { ready: boolean; notes: number; words: number; mark: number }
+interface Vault {
+  ready: boolean; notes: number; words: number; mark: number;
+  began?: { day: Day; apart: boolean; at: string };
+}
 interface Tally {
   day: Day;
   apart: boolean;
@@ -49,6 +52,7 @@ export class Live {
     let tally = batch.get(key) as Tally | undefined;
     if (!tally) {
       tally = structuredClone(await this.#store.get<Tally>(key) ?? empty(day, apart));
+      if (vault.began?.day === day && vault.began.apart === apart) tally.since ??= vault.began.at;
       batch.set(key, tally);
       batch.set("dirty/" + id, ++vault.mark);
     }
@@ -59,7 +63,7 @@ export class Live {
     const vault = await this.#vault(), batch: Batch = new Map([["vault", vault]]);
     if (vault.ready) return;
     vault.ready = true;
-    (await this.#tally(day, apart, batch, vault)).since = at;
+    vault.began = { day, apart, at };
     await this.#store.write(batch);
   }
 
@@ -181,8 +185,12 @@ export class Live {
     }
     for (const entry of (await this.#store.range<Rhythm>("rhythm/", from, to)).values()) if (!rhythm.get(entry.day)?.hours.some(Boolean)) include(entry);
     for (const [day, entry] of rhythm) days.set(day, { hours: entry.hours, terms: termsOfDay(entry.details, this.#limits.keywords), sharedTerms: termsOfDay(shared.get(day) ?? [], this.#limits.keywords) });
-    const { ready, notes, words } = await this.#vault();
+    const { ready, notes, words, began } = await this.#vault();
     const past = [...(await this.#store.range<PastDay>("past/", from, to)).values()];
-    return { vault: ready ? { notes, words } : null, days, past, open: (await this.pending()).rows.filter(row => row.day >= from && row.day <= to) };
+    const open = (await this.pending()).rows.filter(row => row.day >= from && row.day <= to);
+    if (began && began.day >= from && began.day <= to && !await this.#store.get("day/" + bucket(began.day, began.apart))) {
+      open.push({ day: began.day, apart: began.apart, since: began.at, from: "counted", notes: {} });
+    }
+    return { vault: ready ? { notes, words } : null, days, past, open };
   }
 }

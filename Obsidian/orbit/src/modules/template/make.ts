@@ -1,10 +1,11 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
-import { documentModule, ensureFile, fileKey } from "../../contracts/document.ts";
+import { ensureFile, fileKey } from "../../contracts/document.ts";
 import { identityReads } from "../../contracts/identity.ts";
 import { createTask, taskModule, type Assignee } from "../../contracts/task.ts";
+import { checkboxes } from "../../contracts/task-notes.ts";
+import { ID_END, NOTE_ID } from "../../shared/task-signs.ts";
 import {
   createNote, insertTemplate, keepRun, templateRuns,
-  type PlannedTask,
 } from "../../contracts/template.ts";
 import { digest, Refusal, type Context, type Eye, type Key, type Of, type Speaker } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
@@ -74,31 +75,38 @@ function checkOutput(context: Context, eye: Eye, loaded: LoadedTemplate, filled:
   if (!mayCopyTemplate(context, eye, loaded.sources, destination, sharesTasks)) throw new Refusal("private", createNote.refuses.private);
 }
 
+async function beforeTaskMarks(managed: ManagedNotes, turn: Eye & Speaker, file: string, version: string) {
+  const note = await managed.read({ file }, turn);
+  return note.version === version ? { beforeMarks: digest(note.text) } : {};
+}
+
 async function createPlannedTasks(
   context: Context,
   turn: Eye & Speaker,
   runId: string,
   notePath: string,
-  planned: readonly PlannedTask[],
+  filled: FilledTemplate,
   chosenLines: readonly number[] | undefined,
   existingActs: readonly string[],
   existingTasks: readonly Key<"task">[],
 ): Promise<{ readonly acts: string[]; readonly tasks: Key<"task">[] }> {
   const chosen = chosenLines ? new Set(chosenLines) : null;
-  const todo = planned.filter(item => !chosen || chosen.has(item.line));
+  const todo = filled.tasks.filter(item => !chosen || chosen.has(item.line));
   if (!todo.length || !context.isOn(taskModule)) {
     return { acts: [...existingActs], tasks: [...existingTasks] };
   }
 
-  let ensuredFile: Key<"file"> | undefined;
-  if (context.isOn(documentModule)) {
-    try {
-      const ensured = await turn.call(ensureFile, { path: notePath });
-      if (ensured.out.file) ensuredFile = ensured.out.file;
-    } catch {
-    }
+  const { out: { file } } = await turn.call(ensureFile, { path: notePath });
+  const lines = filled.text.split("\n");
+  const wanted = new Set(todo.map(item => digest(lines[item.line - 1]!)));
+  type Box = Of<typeof checkboxes.output>["rows"][number];
+  const boxes = new Map<string, Box | null>();
+  let after: number | null = 0;
+  while (after !== null) {
+    const page: Of<typeof checkboxes.output> = (await turn.call(checkboxes, { file, after })).out;
+    for (const box of page.rows) if (wanted.has(box.at)) boxes.set(box.at, boxes.has(box.at) ? null : box);
+    after = page.more;
   }
-
   const acts = [...existingActs];
   const tasks = [...existingTasks];
 
@@ -106,13 +114,23 @@ async function createPlannedTasks(
     const item = todo[i]!;
     if (i < tasks.length) continue;
     const assignees = resolveAssignees(context, item.assignees);
+    const raw = lines[item.line - 1]!, box = boxes.get(digest(raw));
+    const names = (assignees ?? []).map(a => a.to === "agent" ? a.agent : a.person.replace(/^gh-/, ""));
+    const link = box && !box.ticked && !box.repeats && !ID_END.test(raw) && !NOTE_ID.test(raw) &&
+      box.title === item.title && box.due === (item.due ?? null) && box.names.length === names.length &&
+      names.every((name, i) => box.names[i] === name) && !item.assignees?.some(name => name.includes("/"));
+    const scope = readRegister(context)?.privacy(notePath, turn);
+    if (!scope || scope === "unknown") throw new Refusal("private", createNote.refuses.private);
     const created = await turn.call(
       createTask,
       {
         title: item.title,
         ...(item.due ? { due: item.due } : {}),
         ...(assignees ? { assignees } : {}),
-        ...(ensuredFile ? { files: [ensuredFile] } : {}),
+        private: scope === "private",
+        files: [file],
+        ...(box && { priority: box.priority }),
+        ...(link && { home: { file, as: "line" as const, at: box.at, words: raw.trimStart() } }),
       },
       { key: `${runId}/task/${item.line}` },
     );
@@ -195,6 +213,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         path,
         isNew: true,
         version,
+        ...(filled.tasks.length && await beforeTaskMarks(managed, turn, path, version)),
         back: [],
         acts: [],
         tasks: [],
@@ -210,7 +229,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         turn,
         run,
         path,
-        filled.tasks,
+        filled,
         input.tasks,
         existing?.acts ?? [],
         existing?.tasks ?? [],
@@ -222,8 +241,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         isNew: true,
         version,
         back: [],
-        acts: doneTasks.acts,
-        tasks: doneTasks.tasks,
+        ...doneTasks,
         state: "done",
         at: nowIso,
       });
@@ -332,6 +350,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         isNew: false,
         was,
         version,
+        ...(filled.tasks.length && await beforeTaskMarks(managed, turn, targetPath, version)),
         back,
         acts: [],
         tasks: [],
@@ -347,7 +366,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         turn,
         run,
         targetPath,
-        filled.tasks,
+        filled,
         input.tasks,
         existing?.acts ?? [],
         existing?.tasks ?? [],
@@ -360,8 +379,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         was,
         version,
         back,
-        acts: doneTasks.acts,
-        tasks: doneTasks.tasks,
+        ...doneTasks,
         state: "done",
         at: nowIso,
       });

@@ -39,7 +39,7 @@ for (const undo of [false, true]) test(`a later file save settles a pending ${un
   const take = undo && await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
   const turn = desk.notes.turn.bind(desk.notes);
   desk.notes.turn = async (_path, _origin, work) => {
-    const { write, then } = work({ raw: desk.notes.files.get(NOTE)!, panes: [pane] });
+    const { write, then } = work({ path: _path, raw: desk.notes.files.get(NOTE)!, panes: [pane] });
     return then(write === null);
   };
   if (take) await assert.rejects(desk.soon(take(desk.orbit.press()), 30_000));

@@ -1,4 +1,4 @@
-import type { ImportCount, OldKind, OldRemark, Reading, RecordHost } from "../../../contracts/old-records.ts";
+import type { ImportCount, OldKind, OldRemark, OldSource, Reading, RecordHost } from "../../../contracts/old-records.ts";
 import { Refusal, type AnyCollection, type Caller, type Eye, type OldRecord } from "../../../kernel/index.ts";
 import { canonical, plain } from "../../../shared/old.ts";
 import { sources } from "./source.ts";
@@ -62,121 +62,125 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
       }
       if (!await host.settled()) { warnings.add("sync-pending"); return done("partial"); }
       await pause(true);
-      for (const { store, kinds: readers, source } of await sources(host, edition, kinds, note, pause)) {
-        for (const kind of readers) {
-          const { input, read } = source(kind), { writer } = kind, row = count(writer.of.id), operation = host.workspace === "team" ? writer.team : writer.solo;
-          counts.push(row);
-          const absent = new Map<string, string>(), field = Object.keys(writer.of.key)[0]!;
-          for (const record of caller.all(writer.of, "shared")) {
-            await pause();
-            const origin = record.$.made.old;
-            if (origin && (origin.edition === store || kind.projects && edition === "mixed")) absent.set(record[field] as string, origin.place);
+      const apply = async (store: OldSource["edition"], kind: OldKind, input: OldSource, read: OldKind["read"]) => {
+        const { writer } = kind, row = count(writer.of.id), operation = host.workspace === "team" ? writer.team : writer.solo;
+        counts.push(row);
+        const absent = new Map<string, string>(), field = Object.keys(writer.of.key)[0]!;
+        for (const record of caller.all(writer.of, "shared")) {
+          await pause();
+          const origin = record.$.made.old;
+          if (origin && (origin.edition === store || kind.projects && edition === "mixed")) absent.set(record[field] as string, origin.place);
+        }
+        const local = count(row.kind);
+        personal.counts.push(local);
+        const take = async (item: Reading<AnyCollection>) => {
+          const path = "remark" in item ? item.remark.path : item.record.place;
+          const mine = item.private || !!path && input.private(path);
+          const stats = mine ? local : row, book = mine ? personal : shared;
+          if ("remark" in item) {
+            book.remarks.push(item.remark);
+            if (item.waiting) { stats.seen++; stats.waiting++; }
+            else if (item.unread) { stats.seen++; stats.unread++; }
+            if (item.waiting || item.unread || item.remark.is !== "decided") book.warnings.add(item.remark.is);
+            if (!mine) host.progress(row);
+            return;
           }
-          const local = count(row.kind);
-          personal.counts.push(local);
-          const take = async (item: Reading<AnyCollection>) => {
-            const path = "remark" in item ? item.remark.path : item.record.place;
-            const mine = item.private || !!path && input.private(path);
-            const stats = mine ? local : row, book = mine ? personal : shared;
-            if ("remark" in item) {
-              book.remarks.push(item.remark);
-              if (item.waiting) { stats.seen++; stats.waiting++; }
-              else if (item.unread) { stats.seen++; stats.unread++; }
-              if (item.waiting || item.unread || item.remark.is !== "decided") book.warnings.add(item.remark.is);
-              if (!mine) host.progress(row);
+          const { record, deletedAt } = item;
+          let key = item.key;
+          const write = async (old: OldRecord<AnyCollection>) => {
+            const { out } = await caller.call(operation, { key, ...(mine && { private: true }), record: { ...old, edition: old.edition ?? store } }, { dry: dryRun });
+            if (typeof out === "string") return out;
+            key = out.key;
+            return out.outcome;
+          };
+          try {
+            let outcome = await write(record);
+            let changed = outcome === "taken" || outcome === "taken-review";
+            if (outcome === "private-collision") {
+              local.seen++;
+              local.waiting++;
+              personal.remarks.push({ is: outcome, says: collision, id: key, path: record.place, words: canonical(record) });
               return;
             }
-            const { record, deletedAt } = item;
-            let key = item.key;
-            const write = async (old: OldRecord<AnyCollection>) => {
-              const { out } = await caller.call(operation, { key, ...(mine && { private: true }), record: { ...old, edition: old.edition ?? store } }, { dry: dryRun });
-              if (typeof out === "string") return out;
-              key = out.key;
-              return out.outcome;
-            };
-            try {
-              let outcome = await write(record);
-              let changed = outcome === "taken" || outcome === "taken-review";
-              if (outcome === "private-collision") {
-                local.seen++;
-                local.waiting++;
-                personal.remarks.push({ is: outcome, says: collision, id: key, path: record.place, words: canonical(record) });
-                return;
-              }
-              if (outcome === "review" || outcome === "taken-review") {
-                book.warnings.add("review");
-                book.remarks.push({ is: "review", id: key, path: record.place, says: rights, words: canonical(record.values) });
-              }
-              if (item.also?.length && outcome !== "deleted-here" && outcome !== "no-predecessor" && outcome !== "earlier") {
-                for (const extra of item.also) {
-                  const next = await write(extra);
-                  changed ||= next === "taken" || next === "taken-review";
-                  if (next === "review" || next === "taken-review") {
-                    book.warnings.add("review");
-                    book.remarks.push({ is: "review", id: key, path: extra.place, says: rights, words: canonical(extra.values) });
-                  }
-                  if (next === "deleted-here" || next === "no-predecessor" || next === "earlier") { outcome = next; break; }
-                  if (next === "taken" || next === "taken-review") outcome = next;
+            if (outcome === "review" || outcome === "taken-review") {
+              book.warnings.add("review");
+              book.remarks.push({ is: "review", id: key, path: record.place, says: rights, words: canonical(record.values) });
+            }
+            if (item.also?.length && outcome !== "deleted-here" && outcome !== "no-predecessor" && outcome !== "earlier") {
+              for (const extra of item.also) {
+                const next = await write(extra);
+                changed ||= next === "taken" || next === "taken-review";
+                if (next === "review" || next === "taken-review") {
+                  book.warnings.add("review");
+                  book.remarks.push({ is: "review", id: key, path: extra.place, says: rights, words: canonical(extra.values) });
                 }
-              }
-              if (deletedAt !== undefined && outcome !== "deleted-here" && outcome !== "already-deleted" && outcome !== "earlier") {
-                if (!dryRun) outcome = await write({ from: record.from, place: record.place, at: deletedAt, ...(item.deletedRev && { rev: item.deletedRev }), values: null });
-                changed ||= outcome === "taken";
-              }
-              if (outcome === "deleted-here" || outcome === "no-predecessor" || outcome === "earlier") {
-                stats.waiting++;
-                book.warnings.add(outcome);
-                book.remarks.push({ is: outcome, says: outcome === "deleted-here" ? removed : outcome === "earlier" ? earlier : waiting, id: key, path: record.place, words: canonical(record) });
-              } else {
-                if (outcome === "already-deleted" || (record.values === null || deletedAt !== undefined) && (outcome === "taken" || dryRun)) stats.deleted++;
-                else stats.here++;
-                absent.delete(key);
-                book.keys.add(key);
-                if (changed && !dryRun) { stats.added++; book.added.add(key); }
-              }
-              if (plain(item.later)) {
-                const fields = Object.entries(item.later).filter(([, value]) => Array.isArray(value) ? value.length : value != null && value !== "");
-                if (fields.length) {
-                  book.later.set(key, item.later);
-                  for (const [field] of fields) book.pending.add(row.kind.split(".")[0] + "." + field);
-                }
-              }
-            } catch (error) {
-              if (!(error instanceof Refusal) || caller.signal.aborted || ["cancelled", "over", "uncertain"].includes(error.code)) throw error;
-              if (error.code === "private") {
-                stats.waiting++;
-                book.warnings.add(error.code);
-                book.remarks.push({ is: error.code, says: error.says, id: key, path: record.place });
-              } else {
-                stats.unread++;
-                book.warnings.add(error.code);
-                book.remarks.push({ is: error.code, says: error.says, id: key, path: record.place, words: canonical(record) });
+                if (next === "deleted-here" || next === "no-predecessor" || next === "earlier") { outcome = next; break; }
+                if (next === "taken" || next === "taken-review") outcome = next;
               }
             }
-            stats.seen++;
-            if (!mine) host.progress(row);
-          };
-          const batch = new Map<string, Reading<AnyCollection>>();
-          const flush = async () => {
-            const results = await Promise.allSettled([...batch.values()].map(take));
-            batch.clear();
-            for (const result of results) if (result.status === "rejected") throw result.reason;
-            await pause(true);
-          };
-          const retained = (key: string, place: string) => absent.get(key) === place && absent.delete(key);
-          for await (const item of read({ ...input, retained })) {
-            if ("remark" in item) { await pause(); await take(item); continue; }
-            absent.delete(item.key);
-            if (batch.has(item.key)) await flush();
-            batch.set(item.key, item);
-            if (row.seen + local.seen === 0 || batch.size === 10) await flush();
+            if (deletedAt !== undefined && outcome !== "deleted-here" && outcome !== "already-deleted" && outcome !== "earlier") {
+              if (!dryRun) outcome = await write({ from: record.from, place: record.place, at: deletedAt, ...(item.deletedRev && { rev: item.deletedRev }), values: null });
+              changed ||= outcome === "taken";
+            }
+            if (outcome === "deleted-here" || outcome === "no-predecessor" || outcome === "earlier") {
+              stats.waiting++;
+              book.warnings.add(outcome);
+              book.remarks.push({ is: outcome, says: outcome === "deleted-here" ? removed : outcome === "earlier" ? earlier : waiting, id: key, path: record.place, words: canonical(record) });
+            } else {
+              if (outcome === "already-deleted" || (record.values === null || deletedAt !== undefined) && (outcome === "taken" || dryRun)) stats.deleted++;
+              else stats.here++;
+              absent.delete(key);
+              book.keys.add(key);
+              if (changed && !dryRun) { stats.added++; book.added.add(key); }
+            }
+            if (plain(item.later)) {
+              const fields = Object.entries(item.later).filter(([, value]) => Array.isArray(value) ? value.length : value != null && value !== "");
+              if (fields.length) {
+                book.later.set(key, item.later);
+                for (const [field] of fields) book.pending.add(row.kind.split(".")[0] + "." + field);
+              }
+            }
+          } catch (error) {
+            if (!(error instanceof Refusal) || caller.signal.aborted || ["cancelled", "over", "uncertain"].includes(error.code)) throw error;
+            if (error.code === "private") {
+              stats.waiting++;
+              book.warnings.add(error.code);
+              book.remarks.push({ is: error.code, says: error.says, id: key, path: record.place });
+            } else {
+              stats.unread++;
+              book.warnings.add(error.code);
+              book.remarks.push({ is: error.code, says: error.says, id: key, path: record.place, words: canonical(record) });
+            }
           }
-          if (batch.size) await flush();
-          for (const [id, path] of absent) {
-            await pause();
-            warnings.add("missing");
-            remarks.push({ is: "missing", says: missing, id, path });
-          }
+          stats.seen++;
+          if (!mine) host.progress(row);
+        };
+        const batch = new Map<string, Reading<AnyCollection>>();
+        const flush = async () => {
+          const results = await Promise.allSettled([...batch.values()].map(take));
+          batch.clear();
+          for (const result of results) if (result.status === "rejected") throw result.reason;
+          await pause(true);
+        };
+        const retained = (key: string, place: string) => absent.get(key) === place && absent.delete(key);
+        for await (const item of read({ ...input, retained })) {
+          if ("remark" in item) { await pause(); await take(item); continue; }
+          absent.delete(item.key);
+          if (batch.has(item.key)) await flush();
+          batch.set(item.key, item);
+          if (row.seen + local.seen === 0 || batch.size === 10) await flush();
+        }
+        if (batch.size) await flush();
+        for (const [id, path] of absent) {
+          await pause();
+          warnings.add("missing");
+          remarks.push({ is: "missing", says: missing, id, path });
+        }
+      };
+      for (const { store, kinds: readers, source } of await sources(host, edition, kinds, note, pause, apply, dryRun)) {
+        for (const kind of readers) {
+          const { input, read } = source(kind);
+          await apply(store, kind, input, read);
         }
       }
       return done(warnings.size || pending.size || dryRun ? "partial" : "done");

@@ -14,6 +14,61 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ## [Unreleased]
 
 See the [roadmap](ROADMAP.md) for work still planned.
+- [Projects](docs/guide/projects.md) check folder privacy before lookup and stop publishing to disputed destinations. Only team maintainers can change team repositories. Agents ask before changing bindings, including the whole vault at project creation, and opening a shared project no longer counts as reading private content.
+- PDF, Word and Markdown now share one toolbar above the preview. In narrow windows, switch between Preview and Options without leaving the export window.
+- PDF export keeps the Personal edition’s extra CSS and choice of export window until you change or reset each setting. Changing the paper size keeps your place in the preview.
+- Conflict review now shows which version is in the file without guessing who wrote it. If only one unnamed version matches, choose **Keep what is in the file** or **Use the other version**.
+
+- **New team chat** shares new questions and complete answers under each member’s name. Repeated sends appear once. Only the owner can resolve conflicts. Existing private chats, instructions, drafts and attachments stay private. Orbit filters provider keys and OAuth tokens out of prompts and keeps interrupted or credential-bearing replies out of team chats.
+
+- Memory now shows current entries, a timeline and sources. Save a selection privately, correct or undo what an agent remembered, and review an entry before sharing it.
+- [Citations](docs/guide/cite.md) use ordinary Markdown footnotes with offline search, optional register and local Zotero lookup, and bibliography formatting.
+
+Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
+
+- Bringing the remaining features of the Team and Personal plugins into the unified plugin (`Obsidian/orbit/`).
+- Enforcing edit rules across open notes, task moves, conflict choices and publication. Git holds restricted changes on this device and keeps a local copy before replacing them. Imported names need confirmation before they grant access.
+- Finishing automatic import of earlier tasks, comments, and records into the unified store.
+- Orbit now stores records in `Orbit-Ob/`. On upgrade, it copies verified records from `Orbit/` once, leaves the originals and unrelated notes in place, and reports conflicts without overwriting files. Team Git excludes both private folders.
+- Ask about selected text without inserting an agent’s name, or choose **Save and ask** in a task or decision. The @ list includes team names, skills and available tools. Note checks flag unclear names and broken links.
+- Import earlier notices without repeating alerts. Personal agent reports stay private, and only confirmed recipients see late Team notices in their Inbox.
+- Completing settings and history pages for Git sync (required for team spaces) and real-time Git backup, remaining team collaboration features, Markdown export dialog wiring, link cards, note properties, lint rules, and the split-pane file explorer (note history, interactive note blocks, and remote agent delivery have landed on `next` awaiting walkthroughs).
+- Testing AlphainO with live provider APIs, clarifying billing and API key errors, and checking that prompts for shared notes exclude private note text before the next preview ships.
+- Testing the unified plugin on real Windows, iPhone, and iPad devices.
+- Each member can select separate Pi subscription profiles on a computer. Pi keeps the login outside the vault. Orbit also separates API accounts and local model servers by member and device.
+- On a computer, each member can choose and approve separate Google or personal server models for semantic search and result ranking. Switching the paying account stops a pending search. Turning either model off withdraws its permission without affecting the other model or chat.
+
+### Added
+
+- On supported computers, search by meaning offers EmbeddingGemma 2 for local use. You can check the licence and disk space, approve or stop the download, and remove the model.
+- After migration, team maintainers can review obsolete indexes and silent device markers in Maintenance and remove the approved files in one Git commit. A changed preview stops cleanup.
+
+### Changed
+
+- The [Inbox](docs/guide/waiting.md) shows one notice at a time and expands excerpts on request. [Comments](docs/guide/comment.md) keep Resolve below Reply even for multiple passages, and the phone block selector fits on one line.
+- [Switching from earlier versions](docs/guide/earlier.md) keeps reviews, card positions and task completion dates. An earlier approval does not confirm the current note.
+- Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
+- The switch dialog names missing import and sync requirements. A task link can follow two earlier renames even when the task was edited later.
+- Earlier daily task counts and Personal word counts carry over without sharing private writing data. Daily mention totals accept a count for each person.
+- On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
+
+### Fixed
+
+- Opening a team vault no longer writes an empty day of statistics on restart. Writing counts stay private until the team’s private folder policy is settled.
+- GitHub publishing now stops when Orbit cannot verify that the note, its attachments, embeds and linked files are shared. Issues, comments and reviews also check vault links before sending.
+- Undo and conflict choices now respect who owns a saved board view, who leads a project, and who can change team settings. They cannot remove someone else’s review decision.
+- The consent notice now explains that a hosted model with an unknown price adds nothing to the estimate but still stops receiving requests when the monthly limit is reached.
+- A local model server that needs no key now works without a cloud account. Only you can check its model list. Sending content still requires separate consent.
+- Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review. Shared answers can use relevant lent sentences without exposing private sources, details or state errors.
+- Private chat summaries now cite the selected memories instead of relying on automatic matches. Shared questions exclude those selections.
+- When a colleague’s device reaches its daily request limit, the receipt names the colleague and tells you to try again after local midnight.
+- Undoing a checkbox on the board now leaves similar lines and later edits untouched.
+- Copied board links no longer include private note or folder names or keys. Orbit tells you when it leaves out a filter.
+- A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
+- PDF export checks the requested pages against the final layout even when **Options** replaces **Preview**. The vault-link warning is available on both tabs.
+- **Sync and backup** distinguishes Obsidian Sync, Git sync and Git backup. Pending conflicts count as decisions, not successful syncs.
+- Settings keep the back button beside the page name, hide the Advanced summary when expanded and fit controls and reset labels on narrow screens. Open locks identify unlocked settings. Editable dialog titles show keyboard focus, and tablets show both resize corners.
+- After local storage is cleared, Orbit waits for you to choose an identity even if the vault has only one author. It warns about missing local drafts and no longer opens that author’s private records automatically.
 
 ## [0.1.0-dev.24] — in preparation
 

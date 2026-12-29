@@ -76,11 +76,11 @@ export const privateFolder = setting({
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
   level: "advanced", agent: "asks", at: "sync/protection", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
-  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹及内置私有文件夹和 Git 忽略文件均不共享，仅旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name so matching folders at any depth stay private alongside built-in private folders and Git-ignored files, pausing uploads only if a legacy protection file cannot be read." },
+  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享，内置私有文件夹和 Git 忽略文件仍保持私密。在维护者确认额外的私有文件夹（或选择没有额外的私有文件夹）之前，或选择存在冲突、旧保护清单无法读取时，发送会暂缓。", en: "Enter one folder name. Matching folders at any depth stay private, along with the built-in English and Chinese private folder names and Git-ignored files. Sending pauses until a maintainer confirms the additional private folder or selects none, or while team choices conflict or a legacy protection file cannot be read." },
   says: {
     some: { zh: "名为 {<text>} 的文件夹也不共享。", en: "Folders named {<text>} also stay private." },
     none: { zh: "{没有额外的私有文件夹}。", en: "{No additional private folders}." },
-    undecided: { zh: "旧保护清单无法读取，额外的私有文件夹{尚未确认}。", en: "The legacy protection file could not be read, so the additional private folder is {not confirmed}." },
+    undecided: { zh: "额外的私有文件夹{尚未确认}，确认前暂缓发送。", en: "The additional private folder is {not confirmed}, so sending is paused until it is confirmed." },
   },
 });
 
@@ -103,6 +103,7 @@ export interface SentChange {
   readonly files: readonly Moving[];
 }
 export interface Guard {
+  readonly privacyReady?: boolean;
   readonly audit?: ((commit: SentChange) => Promise<void>) | undefined;
   readonly generation: number;
   readonly limit: number;
@@ -217,8 +218,8 @@ export const decideDeletions = operation({
 
 export const setupFolder = {
   says: {
-    zh: "旧保护清单无法读取，暂不发送文件。请维护者在团队设置中确认额外的私有文件夹，或选择没有额外的私有文件夹。",
-    en: "The legacy protection file could not be read, so sending is paused until a maintainer confirms the additional private folder or selects none.",
+    zh: "额外的私有文件夹尚未确认，暂不发送文件。请维护者在团队设置中确认额外的私有文件夹，或选择没有额外的私有文件夹。",
+    en: "The additional private folder is not confirmed, so sending is paused until a maintainer confirms the additional private folder or selects none.",
   },
   operation: updateSettings.id, input: { for: "team", set: { "guard.private-folder": "" } }, role: "maintainer",
 } as const;

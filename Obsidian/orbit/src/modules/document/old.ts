@@ -15,6 +15,7 @@ function verified(file: OldFile, event: EarlierMove) {
 }
 
 export const oldFiles: OldKind<typeof registeredFiles> = {
+  before: "files",
   writer: oldFileWriter, feature: oldFileWriter.team.feature, accepts: path => oldDocuments.test(path),
   inspects: path => lifecyclePath(path),
   async *read(source) {
