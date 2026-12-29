@@ -33,6 +33,21 @@ async function setup(more: kernel.Module[] = [], bounds: Bounds = allow, answer?
   return { ...desk, context, entry, run, stop, host };
 }
 
+test("only the owning module can attach an unfiltered index, and only at startup", { tags: ["ops.check-access"] }, async () => {
+  const rows = kernel.collection({ id: "local.rows", feature: "local.read", key: { id }, fields: { title: kernel.text(200) } });
+  const local = contract({ id: "local", name: words("local"), collections: [rows], reads: [notes] });
+  let loaded!: kernel.Context;
+  const reject = () => assert.fail("the caller obtained the unfiltered index");
+  const module = drive(local, context => {
+    assert.throws(() => context.index(notes, reject, reject), { code: "not-allowed" });
+    loaded = context;
+    return {};
+  });
+  const { world, orbit } = await setup([module]);
+  await world.finish(orbit.part("local").start());
+  assert.throws(() => loaded.index(rows, reject, reject), { code: "not-allowed" });
+});
+
 test("a live entry reads a row now, never a deleted row or an expired or unknown run", { tags: ["ops.check-access"] }, async () => {
   const { make, run, entry, stop, me, world } = await setup();
   const kept = await make(), gone = await make("gone");
