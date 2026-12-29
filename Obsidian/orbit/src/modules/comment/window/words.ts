@@ -46,6 +46,7 @@ export const words = {
   privateHere: ["这段讨论和你的私密笔记保存在一起。", "This discussion is kept with your private notes."],
   privateStart: ["新讨论会和你的私密笔记保存在一起。", "New discussions are kept with your private notes."],
   formerlyShared: ["这段讨论早于笔记转为私密，仍在仓库的公共记录里，不能再回复或解决。新讨论会和你的私密笔记保存在一起。", "This discussion began before the note was private. It stays in the vault's common records. You can’t reply to it or resolve it. New discussions are kept with your private notes."],
+  earlierLocation: ["这段讨论保留在原位置。请在笔记现在的位置新建讨论。", "This discussion belongs to an earlier location. Start a new discussion on the note here."],
   formerlyPrivate: ["这段讨论仍是私密的，只能阅读。新讨论会写入共享记录。", "This discussion is still private and is now read-only. New discussions go in the shared log."],
   startPrivate: ["新建私密讨论", "Start a private discussion"],
   startShared: ["新建共享讨论", "Start a shared discussion"],

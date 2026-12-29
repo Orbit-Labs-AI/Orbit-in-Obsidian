@@ -45,7 +45,8 @@ export interface Around {
   versionOf(file: FileKey): Promise<string | null>;
   readonly host: Host;
   readonly fields: FieldsService;
-  about(on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
+  about(on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[]; readonly scope: ReturnType<CurrentPrivacy> } | null;
+  begin(path: string): Promise<FileKey>;
   readonly privacy: CurrentPrivacy;
   same(one: Key, other: Key): boolean;
   readonly device?: string | null;
@@ -63,7 +64,7 @@ const both = ({ zh, en }: Name): Words => [zh, en];
 const writeKey = (about: Around["about"], on: Key, eye?: Look) => about(on, eye)?.key ?? on;
 
 function windowOf(
-  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf }: Around,
+  { host, fields, about, same, device, privacy, begin, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf }: Around,
   { stay, life, title, live, ground, screen }: Surface<any, Stay>,
   input: WindowInput,
 ): () => Child {
@@ -411,7 +412,7 @@ function windowOf(
     }
     const visibleComments = view.visible;
     const standing = standingOf(row).is, resolved = standing === "resolved";
-    const target = writeKey(about, row.on), scope = privacy(target), writable = canWrite(row);
+    const page = about(row.on), target = page?.key ?? row.on, scope = page?.scope ?? privacy(target), writable = canWrite(row);
     const canPoint = writable && scope === "shared";
     const deleter = view.deletedBeforeReply && whoOf(view.deletedBeforeReply);
     const confirmTitle = visibleComments.length === 0 ? words.confirmDeleteEmptyThread : visibleComments.length === 1 ? words.confirmDeleteOneThread : fill(words.confirmDeleteThread, { n: visibleComments.length });
@@ -430,8 +431,8 @@ function windowOf(
       deleter && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: deleter.author.kind === "me" ? words.you : deleter.label }) }),
       !writable && (scope === "unknown"
         ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
-        : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : keeping.formerlyShared,
-            exits: [{ label: row.$.private ? words.startShared : words.startPrivate, onPress: () => { on.value = target; show(null); } }] })),
+        : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : scope === "private" ? keeping.formerlyShared : words.earlierLocation,
+            exits: [{ label: scope === "private" ? words.startPrivate : words.startShared, onPress: () => attempt(async () => { on.value = page ? await begin(page.path) : target; show(null); }) }] })),
       writable && row.$.private && h(AlertBar, { key: "private", text: keeping.privateHere }),
       writable && resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
       writable && standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),

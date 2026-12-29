@@ -100,7 +100,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (!target.startsWith("file:")) return scope;
     const key = target as FileKey;
     const row = (eye ?? context).get(registeredFiles, key);
-    if (!row) return "unknown";
+    if (!row || row.gone && change !== "visibility") return "unknown";
     if (change === "visibility" && register.now?.about(key, eye).is === "deleted") return row.$.private ? "private" : "shared";
     return change === "visibility" || row.$.private === (scope === "private") ? scope : "unknown";
   };
@@ -114,12 +114,12 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return (await getStay(ui).call(ensureFile, { path })).out.file;
   };
 
-  const about = (on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[] } | null => {
+  const about = (on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[]; readonly scope: ReturnType<CurrentPrivacy> } | null => {
     void registerTick.value;
     if (!register.now || !on.startsWith("file:")) return null;
     const info = register.now.about(on as FileKey, eye);
     if (info.is === "unknown" || !info.path) return null;
-    return { path: info.path, name: noteNameOf(info.path), key: info.key, keys: info.keys };
+    return { path: info.path, name: noteNameOf(info.path), key: info.key, keys: info.keys, scope: info.is === "here" ? register.now.privacy(info.path, eye) : "unknown" };
   };
 
   const same = (one: Key, other: Key, eye?: Look): boolean => {
@@ -245,6 +245,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       choose,
       show,
       privacy: currentPrivacy,
+      begin: path => keyFor(path, ui, stay),
       release,
       versionOf: async file => {
         const text = await textOf(file);

@@ -435,9 +435,9 @@ export async function runCommentWireAppCheck() {
     const liveSel = await waitDialog(
       session,
       "Live Preview selection becomes the passage of a new comment, never the whole note",
-      snap => snap.open && snap.hasComposer && /passages of Harbour|“Harbour”中的原文/.test(snap.text),
+      snap => snap.open && snap.hasComposer && /^Second$/m.test(snap.text),
     );
-    assert.match(liveSel.text, /^Second$/m);
+    assert.match(liveSel.text, /passages of Harbour|“Harbour”中的原文/);
     await captureShot(session, shotsDir, "selection-live");
 
     await session.host.key("Escape", "Escape", 27);
@@ -463,9 +463,9 @@ export async function runCommentWireAppCheck() {
     const readSel = await waitDialog(
       session,
       "Reading view selection becomes the passage of a new comment, never the whole note",
-      snap => snap.open && snap.hasComposer && /passages of Harbour|“Harbour”中的原文/.test(snap.text),
+      snap => snap.open && snap.hasComposer && /^Synthetic$/m.test(snap.text),
     );
-    assert.match(readSel.text, /^Synthetic$/m);
+    assert.match(readSel.text, /passages of Harbour|“Harbour”中的原文/);
 
     const refusalChecks = await session.host.eval(async (otherPath: string) => {
       const w = globalThis as any;

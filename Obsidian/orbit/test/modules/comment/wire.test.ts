@@ -54,6 +54,7 @@ import {
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
+import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { readThread } from "../../../src/modules/comment/rules.ts";
 import { agentNameFrom, wireCommentModule } from "../../../src/modules/comment/wire.ts";
@@ -520,6 +521,39 @@ test("after moving a note into Private only deletion, restoration and their undo
   const changes = log("log/").split("\n").filter(line => !common.has(line)).join("\n");
   assert.ok(changes.includes(comment) && changes.includes(thread) && changes.includes(hidden.act!) && changes.includes(removed.act!));
   for (const token of [path, "Sealed plans", body, "A private word", NOTE_BODY, mine, secret.comment, secret.thread]) assert.ok(!changes.includes(token));
+});
+
+test("an older shared key linked through Private no longer offers an inbox reply after a move to another shared path", { tags: ["comment.follow-note", "inbox.comment-relevance"] }, async t => {
+  const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+  const h = await createHarness({ withGuard: true, extra: [inbox] });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(() => h.dispose());
+  const { orbit } = h.device, { me } = orbit, register = await h.getRegister();
+  const key = async (path: string) => (await h.world.finish(me.call(ensureFile, { path }))).out.file;
+  const move = async (from: string, to: string) => {
+    h.services.files.rename(from, to, { is: "other" });
+    h.services.files.flush();
+    await h.world.run();
+  };
+  const waiting = async () => (await h.world.finish(me.call(listWaiting, { of: "waiting" }))).out.entries.map(entry => entry.item);
+  const first = await key(NOTE_A), path = "Private/Dock.md";
+  const { thread } = (await h.world.finish(me.call(createComment, { on: { item: first }, text: "Before" }))).out;
+  const writer = orbit.as({ person: "me", agent: { id: "writer" } }, "agent");
+  await h.world.finish(writer.call(replyTo, { thread, text: "Needs an answer" }));
+  assert.deepEqual(await waiting(), [thread]);
+  await move(NOTE_A, path);
+  const mine = await key(path);
+  await move(path, NOTE_B);
+  assert.equal(register.keyOf(NOTE_B), undefined);
+  assert.equal(register.privacy(NOTE_B), "shared");
+  assert.equal(register.about(mine).is, "here");
+  const current = await key(NOTE_B);
+  assert.notEqual(first, current);
+  assert.equal(me.get(registeredFiles, first)?.gone, true);
+  assert.deepEqual(await waiting(), []);
+  await assert.rejects(h.world.finish(me.call(replyTo, { thread, text: "Not under the old key" })), { code: "private" });
 });
 
 test("opening all discussions from a former key uses today's write key, not the old discussion's key", { tags: ["comment.follow-note", "comment.write"] }, async t => {
