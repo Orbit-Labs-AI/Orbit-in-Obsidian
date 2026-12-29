@@ -38,7 +38,8 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
       await host.pause();
       caller.signal.throwIfAborted();
     };
-    caller.signal.addEventListener("abort", report, { once: true });
+    const ended = AbortSignal.any([caller.signal]);
+    ended.onabort = report;
     try {
       if (edition === "none") return done("skipped");
       if (caller.by.agent || (host.workspace === "team" || edition !== "personal") && (host.workspace !== "team" || !host.maintainer)) {
@@ -138,7 +139,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
       }
       return done(warnings.size || pending.size || dryRun ? "partial" : "done");
     } finally {
-      caller.signal.removeEventListener("abort", report);
+      ended.onabort = null;
       report();
     }
   };
