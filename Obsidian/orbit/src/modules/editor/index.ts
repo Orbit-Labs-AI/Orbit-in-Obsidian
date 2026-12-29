@@ -19,6 +19,7 @@ import {
   type DraftPlaceCode,
   type DraftPlaceData,
   type EditorClockPort,
+  type EditorDraftCheckpoints,
   type EditorMountedHost,
   type NoteMarksCode,
   type NoteMarksData,
@@ -28,7 +29,7 @@ import {
   type TriggerData,
 } from "../../contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
+import { implement, leaving, Refusal, type Item, type Rec } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
 import { asWritten, state, toast, type Words } from "../../ui/index.ts";
@@ -89,7 +90,11 @@ export default implement(editorModule, context => {
 
   let mounted: EditorMountedHost | undefined;
   const isOpen = (key: DraftKey) => mounted?.isOpen(key) ?? false;
-  const store = createKernelDraftPort(context, isOpen);
+  let checkpoints: EditorDraftCheckpoints | undefined;
+  const store = {
+    ...createKernelDraftPort(context, isOpen),
+    attachCheckpoints(source: EditorDraftCheckpoints) { checkpoints = source; },
+  };
   if (context.has(editorHost)) {
     mounted = context.use(editorHost).mount({
       holdDraft: () => context.work.hold("draft"),
@@ -143,18 +148,24 @@ export default implement(editorModule, context => {
   const stopTriggers = context.items(triggers, syncTriggerItems);
   const stopNoteMarks = context.items(noteMarks, syncNoteMarkItems);
   const stopNotePanels = context.items(notePanels, syncNotePanelItems);
-  const knownDrafts = new Map<string, DraftKey>();
-  const stopDraftRows = context.live(drafts, {}, rows => {
-    const next = new Map<string, DraftKey>();
-    for (const row of rows) next.set(row.key, draftPartsOf(row));
-    for (const [id, parts] of knownDrafts) {
-      if (!next.has(id)) mounted?.forgetDraft?.(parts);
+  const keys = new Map<string, DraftKey>();
+  const update = (rows: Iterable<Rec<typeof drafts>>, removed?: readonly string[]) => {
+    const gone = new Set(removed ?? keys.keys());
+    for (const row of rows) {
+      gone.delete(row.key);
+      keys.set(row.key, draftPartsOf(row));
     }
-    knownDrafts.clear();
-    for (const [id, parts] of next) knownDrafts.set(id, parts);
-  });
+    for (const id of gone) {
+      const key = keys.get(id);
+      if (key) {
+        mounted?.forgetDraft?.(key);
+        checkpoints?.remove(key);
+      }
+      keys.delete(id);
+    }
+  };
+  context.index(drafts, () => ({ rebuild: update, apply: update }), notifyDraftViews);
   context.hear(draftChanged, ({ kind }) => {
-    notifyDraftViews();
     if (kind === "saved") void mounted?.syncDrafts?.();
   });
 
@@ -172,7 +183,6 @@ export default implement(editorModule, context => {
     openDialogs.clear();
     draftRefreshers.clear();
 
-    stopDraftRows();
     stopDraftPlaces();
     stopTriggers();
     stopNoteMarks();
@@ -212,7 +222,7 @@ export default implement(editorModule, context => {
 
   return {
     gives: {
-      "editor.erase-copies": createEditorEraseCopy(context),
+      "editor.erase-copies": createEditorEraseCopy(context, checkpoints),
     },
     alarms() {
       context.work.once("tidy-drafts", "idle", () => sweepDrafts(context, isOpen));
