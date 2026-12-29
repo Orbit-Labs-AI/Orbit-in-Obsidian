@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { App } from "obsidian";
+import { clock } from "../../kit/world/platform/desktop/node.ts";
+
+async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?: string) {
+  const home = await mkdtemp(join(process.env.ORBIT_GATE_OUT ?? tmpdir(), "orbit-files-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = join(home, "vault");
+  await mkdir(root);
+  const index = new Map<string, { path: string; stat: { size: number; mtime: number } }>();
+  const calls: string[] = [];
+  const onDisk = (path: string) => existsSync(join(root, path));
+  async function seed(path: string, text: string) {
+    await writeFile(join(root, path), text, { flag: "wx" });
+    const file = { path, stat: { size: Buffer.byteLength(text), mtime: 1 } };
+    index.set(path, file);
+    return file;
+  }
+  const fault = { code: "" };
+  const read = (path: string) => {
+    calls.push(path);
+    return readFile(join(root, path), "utf8");
+  };
+  const app = {
+    workspace: { onLayoutReady() {} },
+    vault: {
+      adapter: {
+        ...(device === "desktop" ? { getBasePath() { calls.push("base"); return root; } } : {}),
+        exists: async (path: string) => onDisk(path),
+        read,
+      },
+      getAbstractFileByPath(path: string) {
+        calls.push(path);
+        return index.get(path) ?? null;
+      },
+      read: (file: { path: string }) => read(file.path),
+      create: seed,
+      async createFolder(path: string) {
+        await mkdir(join(root, path));
+        if (syncedName) await writeFile(join(root, path, syncedName), "theirs", { flag: "wx" });
+      },
+    },
+    fileManager: {
+      async renameFile(file: { path: string; stat: { size: number; mtime: number } }, to: string) {
+        if (fault.code) throw Object.assign(new Error(fault.code), { code: fault.code });
+        await rename(join(root, file.path), join(root, to));
+        index.delete(file.path);
+        file.path = to;
+        index.set(to, file);
+      },
+    },
+  };
+  const { createObsidianFiles } = await import("../../../src/platform/services/files.ts");
+  const files = createObsidianFiles({
+    app: app as unknown as App, clock, signal: t.signal, emit() {}, desktop: device === "desktop",
+    protection: { check() {}, async keep() {} },
+  });
+  t.after(() => files.dispose());
+  return { root, calls, seed, onDisk, fault, ...files.service };
+}
+
+test("normal notes remain readable but invalid and reserved names never reach vault I/O", async t => {
+  for (const device of ["phone", "desktop"] as const) {
+    const hook = device === "phone" ? registerHooks({
+      resolve(specifier, context, next) {
+        if (/^(node:)?fs(\/promises)?$/.test(specifier)) assert.fail("mobile files imported " + specifier);
+        return next(specifier, context);
+      },
+    }) : undefined;
+    try {
+      const v = await fixture(t, device);
+      await v.seed("计划.md", "one");
+      assert.equal(await v.read("计划.md"), "one");
+      v.calls.length = 0;
+      for (const path of ["/notes.md", "\\\\server\\share\\notes.md", "D:\\notes.md", "D:notes.md",
+        "Notes/../notes.md", "a\0b.md", "a\u001fb.md", ".obsidian/app.json", ".git/index", "Orbit/log.json"]) {
+        await assert.rejects(async () => v.read(path), JSON.stringify(path));
+        assert.deepEqual(v.calls, [], JSON.stringify(path));
+      }
+    } finally {
+      hook?.deregister();
+    }
+  }
+});
+
+test("a linked archive outside the desktop vault is not a destination for a note", async t => {
+  const v = await fixture(t, "desktop");
+  await v.seed("draft.md", "ours");
+  const archive = join(v.root, "..", "archive");
+  await mkdir(archive);
+  await symlink(archive, join(v.root, "Archive"), "junction");
+  await assert.rejects(async () => v.move("draft.md", "Archive/draft.md"));
+  assert.deepEqual(await readdir(archive), []);
+  assert.equal(await readFile(join(v.root, "draft.md"), "utf8"), "ours");
+});
+
+test("a case or normalization twin of an existing destination keeps both notes", async t => {
+  const v = await fixture(t, "desktop");
+  await v.seed("Draft.md", "ours");
+  await v.seed("Café.md", "theirs");
+  let aliases = 0;
+  for (const target of ["CAFÉ.md", "Café.md".normalize("NFD")]) {
+    if (!v.onDisk(target)) continue;
+    aliases++;
+    assert.equal(await v.move("Draft.md", target), false);
+    assert.equal(await readFile(join(v.root, "Café.md"), "utf8"), "theirs");
+    assert.equal(await readFile(join(v.root, "Draft.md"), "utf8"), "ours");
+  }
+  if (!aliases) return t.skip("This volume distinguishes both spellings");
+  if (v.onDisk("draft.md")) {
+    await v.move("Draft.md", "draft.md");
+    assert.equal(await readFile(join(v.root, "draft.md"), "utf8"), "ours");
+    assert.equal((await readdir(v.root)).length, 2);
+  }
+});
+
+test("a second device publishes a file before the vault index notices it", async t => {
+  for (const action of ["create", "move"]) {
+    const v = await fixture(t, "desktop", "shared.txt");
+    await v.seed("draft.md", "ours");
+    const target = "Archive/shared.txt";
+    const result = action === "move" ? await v.move("draft.md", target) : await v.write(target, null, "ours");
+    assert.equal(await readFile(join(v.root, target), "utf8"), "theirs", action);
+    assert.equal(await readFile(join(v.root, "draft.md"), "utf8"), "ours", action);
+    assert.equal(result, false, action);
+  }
+});
+
+test("only the readable tasks page is public inside Orbit on disk", async t => {
+  const v = await fixture(t, "desktop");
+  await mkdir(join(v.root, "Orbit"));
+  await v.seed("Orbit/Tasks.md", "readable");
+  assert.equal(await v.read("Orbit/Tasks.md"), "readable");
+  await assert.rejects(v.read("Orbit/private.md"), { code: "forbidden" });
+});
+
+test("a missing parent cannot make a draft disappear", async t => {
+  const v = await fixture(t, "desktop");
+  await v.seed("draft.md", "ours");
+  const target = "Archive/draft.md";
+  assert.equal(await v.move("draft.md", target), true);
+  assert.equal(await readFile(join(v.root, target), "utf8"), "ours");
+  assert.equal(v.onDisk("draft.md"), false);
+});
+
+test("a held or full destination leaves the last good note and no staging files", async t => {
+  for (const code of ["EBUSY", "ENOSPC"]) {
+    const v = await fixture(t, "desktop");
+    await v.seed("draft.md", "last good");
+    v.fault.code = code;
+    await assert.rejects(v.move("draft.md", "final.md"), { code });
+    assert.equal(await readFile(join(v.root, "draft.md"), "utf8"), "last good");
+    assert.deepEqual(await readdir(v.root), ["draft.md"]);
+  }
+});
