@@ -20,7 +20,7 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
   const comment: MayChange<typeof comments, typeof threads> = (change, by) => {
     if (change.is === "create") return yes;
     const row = change.before, credit = creditOf(by);
-    if (by.restores) {
+    if (by.restores || change.is === "change" && change.field === "reactions") {
       const parent = row.thread && change.other(threads, row.thread, "restoring");
       const kind: DiscussionChange = change.is === "change" ? "content" : "visibility";
       if (!parent || parent === "new" || parent.before.$.private !== row.$.private) return no("private");

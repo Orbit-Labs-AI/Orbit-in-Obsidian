@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { commentOf, comments, createComment, getThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import { createTask, deleteTask, tasks } from "../../../src/contracts/task.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { undo } from "../../../src/kernel/index.ts";
+import { resolveConflict, undo } from "../../../src/kernel/index.ts";
 import { desk as decisions } from "../decision/fixture.ts";
 import { Desk, TEXT } from "../agent/desk.ts";
 import { taskModules } from "../task/fixture.ts";
@@ -56,12 +56,16 @@ test("only the owner can resolve both decision discussions at once, never anothe
   assert.ok(!a.me.get(threads, first)!.resolved && !a.me.get(threads, second)!.resolved);
 });
 
-test("undo cannot change a discussion whose item was withdrawn", { tags: ["comment.in-item", "comment.resolve"] }, async t => {
+test("neither undo nor choosing a wording can change a discussion whose item was withdrawn", { tags: ["comment.in-item", "comment.resolve"] }, async t => {
   const { a, b } = await decisions();
   t.after(async () => { await a.device.close(); await b.device.close(); });
   const item = (await a.call(createTask, { title: "Print" })).out.tasks[0]!;
   const first = await a.call(createComment, { on: { item }, text: "Paper?" });
   await a.call(deleteTask, { tasks: [item] }, { expect: a.me.get(tasks, item)!.$.revision });
   await assert.rejects(a.call(undo, { act: first.act! }), { code: "deleted" });
-  assert.equal(a.me.get(comments, first.out.comment)?.said.text, "Paper?");
+  const key = first.out.comment;
+  await assert.rejects(a.call(resolveConflict, { of: comments.id, key, field: "said", take: "shown" }, {
+    expect: a.me.get(comments, key)!.$.revision,
+  }), { code: "deleted" });
+  assert.equal(a.me.get(comments, key)?.said.text, "Paper?");
 });

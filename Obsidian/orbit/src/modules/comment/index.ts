@@ -103,7 +103,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       identity: watchPoint(identityReads),
       register: options.register ?? watchPoint(fileRegister),
       anchors: options.anchors ?? watchPoint(anchorsPoint),
-      itemRule: items.load,
+      item: items.ask,
     };
     const checkPassages = async (files: readonly FileKey[], eye: Eye, row?: Thread): Promise<Destination> => {
       const targets = await Promise.all([...new Set(files)].map(file => check(file, eye, row)));

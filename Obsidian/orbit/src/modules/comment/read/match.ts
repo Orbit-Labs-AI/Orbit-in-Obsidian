@@ -4,14 +4,14 @@ import {
 } from "../../../contracts/anchor.ts";
 import {
   commentModule, comments, orderByMade, threads,
-  type Comment, type CommentKey, type CommentRead, type ItemRule, type Thread, type ThreadFilter, type ThreadKey,
+  type Comment, type CommentKey, type CommentRead, type ItemTalk, type Thread, type ThreadFilter, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import {
   pagePrivacy, registerChanged, registeredFiles,
   type FileKey, type FileRegister,
 } from "../../../contracts/document.ts";
 import type { IdentityReads } from "../../../contracts/identity.ts";
-import { createPrivateGate, itemKind, itemTalk, scopedItemLook, type PrivateGate } from "../items.ts";
+import { scopedItemLook, type PrivateGate } from "../items.ts";
 export { createPrivateGate } from "../items.ts";
 import type { Context, Eye, Key, Look, Open, Rec, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorIdentity } from "../../../shared/author.ts";
@@ -41,7 +41,7 @@ export interface ReadEnv {
   readonly identity: () => Promise<IdentityReads | undefined>;
   readonly register: () => FileRegister | undefined | Promise<FileRegister | undefined>;
   readonly anchors: () => Anchors | undefined | Promise<Anchors | undefined>;
-  readonly itemRule: (kind: string) => Promise<ItemRule | undefined>;
+  readonly item: (on: Key, eye: Look, gate: PrivateGate) => Promise<ItemTalk>;
 }
 
 export interface AuthorTools {
@@ -213,7 +213,7 @@ export async function resolveTarget(
   env: ReadEnv,
   register: FileRegister | undefined,
   gate: PrivateGate,
-  ruleLookup?: (kind: string) => Promise<ItemRule | undefined>,
+  lookup?: (key: Key) => Promise<ItemTalk>,
 ): Promise<ResolvedTarget | null> {
   if (!on) return null;
   if (threadPrivate && !gate.check()) return null;
@@ -317,9 +317,7 @@ export async function resolveTarget(
     return { on, title: safeNameOf(eye, on), path: null, is: "unknown", canReadPassages: false };
   }
 
-  const kind = itemKind(on);
-  const rule = await (ruleLookup ? ruleLookup(kind) : env.itemRule(kind));
-  const talk = itemTalk(rule, on, eye, gate);
+  const talk = await (lookup ? lookup(on) : env.item(on, eye, gate));
   if (talk.is === "missing" || "private" in talk && talk.private !== threadPrivate) return null;
   return { on, title: safeNameOf(eye, on), path: null, is: talk.is === "deleted" ? "deleted" : "here", canReadPassages: false };
 }
@@ -330,6 +328,7 @@ export async function resolveOnKeys(
   env: ReadEnv,
   register: FileRegister | undefined,
   gate: PrivateGate,
+  lookup: (key: Key) => Promise<ItemTalk>,
 ): Promise<{ readonly keys: ReadonlySet<string>; readonly allShared: boolean }> {
   const keys = new Set<string>();
   const unresolvedPaths: string[] = [];
@@ -383,8 +382,7 @@ export async function resolveOnKeys(
     }
     const colon = entry.indexOf(":");
     if (colon > 0 && !entry.includes("/") && !entry.includes("\\")) {
-      const item = entry as Key;
-      const talk = itemTalk(await env.itemRule(itemKind(item)), item, eye, gate);
+      const talk = await lookup(entry as Key);
       if (!("private" in talk) || talk.private) allShared = false;
       keys.add(entry);
       continue;

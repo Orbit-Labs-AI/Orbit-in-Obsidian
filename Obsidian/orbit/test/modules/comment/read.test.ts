@@ -239,8 +239,12 @@ test("comment.get returns missing for deleted threads, private notes, hidden ite
     gives: [give(itemRules, { id: "messages.talk", feature: "comment.in-item", data: { kind: "message" } })],
   });
   const available = new Set<Key>([SECRET_MSG, DELETED_MSG, CLOSED_MSG]);
+  const seen: string[] = [];
   const msgRule: ItemRule = {
-    of(item: Key): ItemTalk {
+    of(item, look): ItemTalk {
+      assert.ok(!("visible" in look));
+      seen.push(item);
+      if (look.by.agent && item === OPEN_MSG) return { is: "missing" };
       if (available.has(item)) return { is: "open", private: false };
       if (item === SECRET_MSG) return { is: "missing" };
       if (item === DELETED_MSG) return { is: "deleted" };
@@ -265,6 +269,17 @@ test("comment.get returns missing for deleted threads, private notes, hidden ite
 
   const open = await one!.call(createComment, { on: { item: OPEN_MSG }, text: "Allowed here" });
   assert.equal((await one!.call(getThread, { thread: open.out.thread })).out.comments[0]!.text, "Allowed here");
+
+  const agent = one!.as({ person: "me", agent: { id: "alphaino" } });
+  await assert.rejects(agent(getThread, { thread: open.out.thread }), { code: "missing" });
+  await assert.rejects(agent(replyTo, { thread: open.out.thread, text: "I cannot see this" }), { code: "missing" });
+  const personal = await one!.call(createComment, { on: { item: PRIVATE_MSG }, text: "Private message" });
+  assert.ok(one!.device.orbit.me.get(threads, personal.out.thread)?.$.private);
+  assert.ok(one!.device.orbit.me.get(comments, personal.out.comment)?.$.private);
+  await assert.rejects(agent(createComment, { on: { item: PRIVATE_MSG }, text: "No" }), { code: "missing" });
+  seen.length = 0;
+  assert.equal((await one!.call(listThreads, { on: [OPEN_MSG] })).out.all, 1);
+  assert.deepEqual(seen, [OPEN_MSG]);
 
   const goneItem = await one!.call(createComment, { on: { item: DELETED_MSG }, text: "Item gone" });
   available.delete(DELETED_MSG);
@@ -918,7 +933,10 @@ test("protected isolation: private notes, move into Private/, private tasks, hid
       identity: async () => undefined,
       register: async () => undefined,
       anchors: async () => undefined,
-      itemRule: async () => (await import("../../../src/modules/task/talk.ts")).talk,
+      item: async (on: Key) => {
+        assert.equal(on, sharedTask);
+        return { is: "open" as const, private: false };
+      },
     };
     const sharedRead = await readOneThread({ thread: tSharedTask.thread }, sharedEye, env);
     assert.equal(sharedRead.comments[0]!.text, "Public task talk");

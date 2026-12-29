@@ -44,14 +44,14 @@ export function scopedItemLook(eye: Look, gate: PrivateGate): ItemLook {
 
 type Owner = Item<{ readonly kind: string }, ItemRule>;
 export const isItem = (on: Key) => !on.startsWith("file:");
-export const itemKind = (on: Key) => on.slice(0, on.indexOf(":"));
+const itemKind = (on: Key) => on.slice(0, on.indexOf(":"));
 
 function owner(rules: readonly Owner[], kind: string) {
   const found = rules.filter(one => one.data.kind === kind);
   return found.length === 1 ? found[0] : undefined;
 }
 
-export function itemTalk(rule: ItemRule | undefined, on: Key, eye: Look, gate: PrivateGate): ItemTalk {
+function itemTalk(rule: ItemRule | undefined, on: Key, eye: Look, gate: PrivateGate): ItemTalk {
   if (!rule) return { is: "missing" };
   const talk = rule.of(on, scopedItemLook(eye, gate));
   return "private" in talk && talk.private && !gate.check() ? { is: "missing" } : talk;
@@ -81,9 +81,8 @@ export function discussions(context: Context) {
   }
 
   return {
-    load,
-    async ask(on: Key, eye: Look) {
-      return itemTalk(await load(itemKind(on)), on, eye, createPrivateGate(eye, context.me));
+    async ask(on: Key, eye: Look, gate = createPrivateGate(eye, context.me)) {
+      return itemTalk(await load(itemKind(on)), on, eye, gate);
     },
     current(on: Key, eye: Look) {
       return itemTalk(owner(rules, itemKind(on))?.code, on, eye, createPrivateGate(eye, context.me));
