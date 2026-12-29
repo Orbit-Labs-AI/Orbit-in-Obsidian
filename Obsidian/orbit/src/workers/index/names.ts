@@ -2,7 +2,7 @@ import { foldText } from "../../shared/match/fold.ts";
 import { buildQueryPlan, computeTextMasks, passesPrefilter, type QueryPlan } from "../../shared/match/query.ts";
 import { buildRanges, scoreField } from "../../shared/match/score.ts";
 import type { FieldScore } from "../../shared/match/types.ts";
-import { tokenEditBudget } from "../../shared/match/words.ts";
+import { boundedOsa, tokenEditBudget } from "../../shared/match/words.ts";
 import type { Fit, Sheet, Span } from "../../shared/search/types.ts";
 
 const FLAG_HAS_HAN = 1;
@@ -138,46 +138,6 @@ class NameMatcher {
 
 const matcher = new NameMatcher();
 
-function osaDistance(a: string, b: string, maxEdits: number): number {
-  const la = a.length;
-  const lb = b.length;
-  if (Math.abs(la - lb) > maxEdits) return maxEdits + 1;
-  if (la === 0) return lb;
-  if (lb === 0) return la;
-
-  let prev2 = new Int32Array(lb + 1);
-  let prev1 = new Int32Array(lb + 1);
-  let curr = new Int32Array(lb + 1);
-  for (let j = 0; j <= lb; j++) prev1[j] = j;
-
-  for (let i = 1; i <= la; i++) {
-    curr[0] = i;
-    let rowMin = i;
-    const ca = a.charCodeAt(i - 1);
-    for (let j = 1; j <= lb; j++) {
-      const cb = b.charCodeAt(j - 1);
-      const cost = ca === cb ? 0 : 1;
-      let val = prev1[j]! + 1;
-      const ins = curr[j - 1]! + 1;
-      if (ins < val) val = ins;
-      const sub = prev1[j - 1]! + cost;
-      if (sub < val) val = sub;
-      if (i > 1 && j > 1 && ca === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === cb) {
-        const trans = prev2[j - 2]! + 1;
-        if (trans < val) val = trans;
-      }
-      curr[j] = val;
-      if (val < rowMin) rowMin = val;
-    }
-    if (rowMin > maxEdits) return maxEdits + 1;
-    const tmp = prev2;
-    prev2 = prev1;
-    prev1 = curr;
-    curr = tmp;
-  }
-  return prev1[lb]!;
-}
-
 function matchesCase(raw: string, query: string, hit: FieldScore, spans: readonly Span[]): boolean {
   if (hit.reason === "reading") return query === query.toLowerCase();
   const trimmed = query.trim();
@@ -201,7 +161,7 @@ function matchesCase(raw: string, query: string, hit: FieldScore, spans: readonl
     if (budget <= 0) return false;
     const ok = spans.some(s => {
       const piece = raw.slice(s.from, s.to);
-      return piece.toLowerCase() !== tokLower && osaDistance(tok, piece, budget) <= budget;
+      return piece.toLowerCase() !== tokLower && boundedOsa(tok, piece, budget) <= budget;
     });
     if (!ok) return false;
   }
