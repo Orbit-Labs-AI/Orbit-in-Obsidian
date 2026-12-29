@@ -105,6 +105,7 @@ export const oldProtectedKind: OldKind<typeof protectedRules> = {
           edition: "team",
           place: file.path,
           values: {
+            privateFolder: parsed.value.privateFolder,
             paths: [...parsed.value.paths],
             allow: [...parsed.value.allow],
             topLevel: parsed.value.topLevel,
@@ -112,7 +113,6 @@ export const oldProtectedKind: OldKind<typeof protectedRules> = {
             unproven: false,
           },
         },
-        ...(parsed.value.privateFolder ? { later: { privateFolder: parsed.value.privateFolder } } : {}),
       };
     }
   },

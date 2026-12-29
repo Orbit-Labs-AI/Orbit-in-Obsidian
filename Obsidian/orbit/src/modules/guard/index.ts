@@ -54,8 +54,7 @@ function policy(context: Context) {
   const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
   if (context.get(settings, "document")?.values[excludedFolders.id] == null)
     for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
-  const legacyUnconfirmed = team && prot?.unproven === true && base?.values[privateFolder.id] === undefined;
-  let known = !legacyUnconfirmed, limit: number = deletionLimit.normal;
+  let known = true, limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
     if (value == null) return;
     if (key === excludedFolders.id && Array.isArray(value)) {
@@ -66,6 +65,13 @@ function policy(context: Context) {
       if (name === undefined) known = false;
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
+  }
+  if (prot && base?.values[privateFolder.id] === undefined) {
+    if (prot.unproven) known = false;
+    add(privateFolder.id, prot.privateFolder);
+    for (const rival of prot.$.open) {
+      if (rival.is === "other-value" && rival.field === "privateFolder") add(privateFolder.id, rival.value);
+    }
   }
   for (const module of ["guard", "document", "lifecycle"]) {
     const me = personSettings(module, !team, context.me);

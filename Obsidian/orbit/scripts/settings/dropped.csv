@@ -89,4 +89,3 @@ both,orbit-notify,openIn,remembered-instead,"Carried over once as the remembered
 team,orbit-notify,bulletinOnStart,remembered-instead,Carried over once: true leaves Activity open in the workspace; Obsidian opens again what was open.,Obsidian/orbit-notify/src/plugin.js:485
 team,orbit-projects,openIn,remembered-instead,Carried over once as the place of the Projects view; Obsidian opens a view again where it was left.,Obsidian/orbit-projects/src/settings.js:14
 both,orbit-board,projectRoot,record-not-setting,"Read once by transfer; the subfolders are offered as projects (project.md, Settings: none).",Obsidian/orbit-board/src/view-options.js:117; wt/personal/Obsidian/orbit-personal/plugins/orbit-board/src/plugin.js:296
-team,orbit-sync,signersPin,record-not-setting,"Read once from signers-pin.json at switch into device signerPin; trusted keys come from the team's own signed records, nobody pastes a fingerprint.",Obsidian/orbit-sync/src/config-sync.js:2069

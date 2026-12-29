@@ -173,6 +173,7 @@ export const protectedRules = collection({
   oldRights: guardTeamOldRights["guard.protected"],
   key: { rule: key("rule") },
   fields: {
+    privateFolder: maybe(text(200, { zh: "从旧保护清单导入的额外私有文件夹", en: "Additional private folder from the old protection list" })),
     paths: each(pathEntry, protectionLimits.maxEntries, { zh: "仅维护者可改的路径", en: "Paths only maintainers can change" }),
     allow: each(pathEntry, protectionLimits.maxEntries, { zh: "例外路径（支持 {login} 与 {person}）", en: "Exception patterns (supports {login} and {person})" }),
     topLevel: flag({ zh: "一级文件夹与根目录仅维护者可改", en: "Restrict top-level folders and vault-root items to maintainers" }),
