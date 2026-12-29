@@ -165,9 +165,18 @@ export class Live {
     };
     const details = await this.#store.range<Detail>("detail/", from, to);
     for (const tally of (await this.#store.range<Tally>("day/", from, to)).values()) include({ ...tally, details: [] });
-    for (const [key, detail] of details) rhythm.get(key.slice(7, 17) as Day)?.details.push(detail);
+    const shared = new Map<Day, Detail[]>();
+    for (const [key, detail] of details) {
+      const day = key.slice(7, 17) as Day;
+      rhythm.get(day)?.details.push(detail);
+      if (key.startsWith("detail/" + day + "/s/")) {
+        const group = shared.get(day) ?? [];
+        group.push(detail);
+        shared.set(day, group);
+      }
+    }
     for (const entry of (await this.#store.range<Rhythm>("rhythm/", from, to)).values()) if (!rhythm.has(entry.day)) include(entry);
-    for (const [day, entry] of rhythm) days.set(day, { hours: entry.hours, terms: termsOfDay(entry.details, this.#limits.keywords) });
+    for (const [day, entry] of rhythm) days.set(day, { hours: entry.hours, terms: termsOfDay(entry.details, this.#limits.keywords), sharedTerms: termsOfDay(shared.get(day) ?? [], this.#limits.keywords) });
     const { ready, notes, words } = await this.#vault();
     const past = [...(await this.#store.range<PastDay>("past/", from, to)).values()];
     return { vault: ready ? { notes, words } : null, days, past, open: (await this.pending()).rows.filter(row => row.day >= from && row.day <= to) };

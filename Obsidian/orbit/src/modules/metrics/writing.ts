@@ -50,6 +50,11 @@ export function measure(values: Amounts, note: NoteDay, n = 1) {
 
 function entries(records: Iterable<DayCount>, { me, device, who, here, private: allow = true }: Scope): Entry[] {
   const out: Entry[] = [], replaced = new Set<string>();
+  for (const row of here?.pending ?? []) {
+    if (row.apart && (!allow || who !== me)) continue;
+    replaced.add(countKey(row.day, row.from, me, device, row.apart));
+    out.push({ ...row, person: me });
+  }
   for (const [day, open] of here?.open ?? []) {
     for (const apart of [false, true]) {
       if (apart && (!allow || who !== me)) continue;

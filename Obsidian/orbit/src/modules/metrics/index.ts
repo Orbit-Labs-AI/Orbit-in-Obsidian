@@ -1,19 +1,23 @@
 import { metricsModule, shareWriting, statisticsMain } from "../../contracts/metrics.ts";
-import { release } from "../../contracts/services.ts";
-import { implement, type Json } from "../../kernel/index.ts";
+import { release, workers } from "../../contracts/services.ts";
+import { files, implement, type Json } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { answer } from "./answer.ts";
+import { Counting } from "./counting.ts";
 import type { Here } from "./here.ts";
 import { page } from "./page.ts";
+import { countHistory } from "./past.ts";
 import { writeDays } from "./update.ts";
 import { Sources } from "./sources.ts";
 
 export const createMetricsModule = (here?: Here) => implement(metricsModule, context => {
+  const local = !here && context.has(workers) && context.has(files) ? new Counting(context) : undefined;
   const sources = new Sources(context), version = context.has(release) ? context.use(release).version : null;
   return {
     operations: {
       updateDays: (tx, input) => writeDays(tx, context.workspace.kind === "team" && !context.setting(shareWriting) ? { ...input, private: true } : input, context.device),
-      listMetrics: (input, look) => answer(context, sources, input, look, here),
+      runCount: { run: (input, turn) => countHistory(context, local, input, turn) },
+      listMetrics: (input, look) => answer(context, sources, input, look, here ?? local),
       listDefinitions: async () => ({ metrics: await sources.definitions() }),
       async openStatistics(input, { by }) {
         const ui = context.use(screens), open = () => ui.open(statisticsMain, input as unknown as Json);

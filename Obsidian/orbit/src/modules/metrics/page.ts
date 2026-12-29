@@ -1,4 +1,4 @@
-import { counted, listMetrics, openStatistics, periods, recounted, type Answer, type Asked, type Metric, type MetricId, type Part } from "../../contracts/metrics.ts";
+import { counted, listMetrics, openStatistics, periods, recounted, runCount, type Answer, type Asked, type Metric, type MetricId, type Part } from "../../contracts/metrics.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { Refusal, settings, type Day, type Draw, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
@@ -88,6 +88,12 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     const single = surface.answer<Answer, Asked>(listMetrics, () => day.value && ask(1, day.value, some.value, also.value));
     const year = surface.answer<Answer, Asked>(listMetrics, () => some371.value ? ask(YEAR, now.value as Day, some371.value, "days") : null);
     stay.on(recounted, () => { again.value += 1; });
+    const count = () => {
+      if (stay.may(runCount, {}).yes) void stay.call(runCount, {}).then(undefined, error => {
+        if (!life.ended && !(error instanceof Refusal && error.code === "unread")) ground.report(error);
+      });
+    };
+    life.after(0, count);
     /** The day and its numbers change together: until they are there, everything stays as it was. */
     let last: { readonly day: Day | null; readonly answer: Answer | undefined } = { day: null, answer: undefined };
     const focus = derived(() => {
@@ -168,7 +174,7 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     };
     return () => {
       const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
-      const retry = () => { again.value += 1; };
+      const retry = () => { if (coverage?.history === "failed") count(); again.value += 1; };
       return h(Page, {
         title: words.title, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
         news: [
