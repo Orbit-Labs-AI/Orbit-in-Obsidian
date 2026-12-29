@@ -46,6 +46,7 @@ class MemoryLocal implements Local {
 interface CrashEnv {
   readonly disk: Map<string, Uint8Array>;
   readonly local: MemoryLocal;
+  readonly versions: { path: string; id: string; text: string }[];
   excluded: (path: string) => boolean;
   keepFault: Error | null;
   processHook: ((file: TFile, fn: (data: string) => string, orig: () => string) => Promise<void> | void) | null;
@@ -59,6 +60,7 @@ function createCrashEnv(): CrashEnv {
   const env: CrashEnv = {
     disk,
     local,
+    versions: [],
     excluded: path => path.startsWith("Protected/"),
     keepFault: null,
     processHook: null,
@@ -182,8 +184,13 @@ function createCrashEnv(): CrashEnv {
           check(path) {
             if (env.excluded(path)) throw new Refusal("forbidden", { en: "Protected folder", zh: "受保护文件夹" });
           },
-          keep: async () => {
+          keep: async (path, bytes, reason) => {
             if (env.keepFault) throw env.keepFault;
+            if (reason === "restore") {
+              const id = String(env.versions.length);
+              env.versions.push({ path, id, text: fromUtf8(bytes) });
+              return id;
+            }
           },
         },
         keptAside: () => {},
@@ -392,7 +399,9 @@ describe("Pages crash-safe recovery journal", () => {
     const second = env.start();
     const report = await second.ctrl.recover();
     assert.deepEqual(report.recovered, []);
-    assert.equal(report.cleared, 2);
+    assert.equal(report.cleared, 1);
+    assert.equal(report.kept[0]?.path, editedPath);
+    await report.kept[0]!.told();
     assert.equal(fromUtf8(env.disk.get(editedPath)!), "Brand new edit written by user in another app\n");
     assert.equal(fromUtf8(env.disk.get(emptiedPath)!), "");
     assert.equal(env.local.recoveryKeys().length, 0);
@@ -663,6 +672,52 @@ describe("Pages crash-safe recovery journal", () => {
     assert.equal(fromUtf8(env.disk.get(path)!), "---\ntitle: Log\nupdated: today\n---\nQuestion\nAnswer\n");
     assert.equal(env.local.recoveryKeys().length, 0);
     run.dispose();
+  });
+
+  it("keeps uncertain notes newest first with exact restore ids, retaining the journal if guard storage is full", async () => {
+    const env = createCrashEnv();
+    const journal = deviceJournal(() => env.local);
+    const was = "\uFEFF# Heading\r\nFull text\r\n";
+    for (const [at, path] of ["Earlier.md", "Later.md"].entries()) {
+      env.disk.set(path, utf8("\uFEFF# Heading\r\n"));
+      await journal.begin({ at, path, kind: "text", was, wanted: was + "More", file: { ctime: 1, mtime: 2 } });
+    }
+    const run = env.start();
+    env.keepFault = new Error("full");
+    const failed = await run.ctrl.recover();
+    assert.equal(failed.skipped.length, 2);
+    assert.equal(env.local.recoveryKeys().length, 2);
+    env.keepFault = null;
+    const report = await run.ctrl.recover();
+    assert.deepEqual(report.kept.map(({ path, id }) => ({ path, id })), [{ path: "Later.md", id: "0" }, { path: "Earlier.md", id: "1" }]);
+    assert.deepEqual(env.versions.map(item => item.text), [was, was]);
+    assert.equal(env.local.recoveryKeys().length, 2);
+    await report.kept[0]!.told();
+    assert.equal(env.local.recoveryKeys().length, 1);
+    await report.kept[1]!.told();
+    assert.equal(env.local.recoveryKeys().length, 0);
+    assert.equal(fromUtf8(env.disk.get("Later.md")!), "\uFEFF# Heading\r\n");
+    run.dispose();
+  });
+
+  it("never drops a confirmed copy because a cut, a replacement or a missing path changed its stamp", async () => {
+    for (const raw of ["", "# Heading\n", null]) {
+      const env = createCrashEnv(), path = "Changed.md";
+      const journal = deviceJournal(() => env.local);
+      const wanted = "# Heading\nAnswer\n";
+      const id = await journal.begin({ at: 42, path, kind: "text", was: "# Heading\n", wanted });
+      await journal.complete(id, { ctime: 41, mtime: 42 });
+      if (raw !== null) env.disk.set(path, utf8(raw));
+      const run = env.start();
+      const result = await run.ctrl.recover();
+      assert.equal(result.kept.length, 1);
+      assert.equal(env.versions[0]?.text, wanted);
+      assert.equal(env.disk.has(path) ? fromUtf8(env.disk.get(path)!) : null, raw);
+      assert.equal((await journal.all()).length, 1);
+      await result.kept[0]!.told();
+      assert.equal((await journal.all()).length, 0);
+      run.dispose();
+    }
   });
 
   it("refuses to touch the disk unless a separate read confirms the entire journal record", async () => {

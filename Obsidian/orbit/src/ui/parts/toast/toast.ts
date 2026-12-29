@@ -9,6 +9,7 @@ import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
+import { ItemLink } from "../item-link/item-link.ts";
 import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
@@ -108,6 +109,8 @@ export const Toast = component({
     return createElement("div", { ...ui.at("card", { tone, note: id, waits }), key: id, role: "group", "aria-labelledby": name },
       tone !== "ink" && createElement(Icon, { name: "circle-alert" }),
       createElement("p", { ...ui.at("text"), id: name },
+        note.spec.note && createElement(ItemLink, { ...note.spec.note, bare: true, to: "note" }),
+        note.spec.note && ui.say(["：", ": "]),
         note.spec.detail && !note.failed.value ? createElement(Tooltip, { says: note.spec.detail }, createElement("span", null, ui.say(text))) : ui.say(text),
         times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),

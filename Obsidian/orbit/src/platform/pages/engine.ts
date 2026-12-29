@@ -337,10 +337,11 @@ export class PagesEngine {
 
   async recover(): Promise<RecoveryReport> {
     const journal = this.#adapter.journal;
-    if (!journal || this.#adapter.signal.aborted) return { recovered: [], cleared: 0, skipped: [] };
+    if (!journal || this.#adapter.signal.aborted) return { recovered: [], kept: [], cleared: 0, skipped: [] };
     const entries = await journal.all();
-    if (!entries.length) return { recovered: [], cleared: 0, skipped: [] };
     const recovered: string[] = [];
+    const kept: RecoveryReport["kept"][number][] = [];
+    const offers = new Map<string, { bytes: Uint8Array; records: string[] }>();
     const skipped: string[] = [];
     let cleared = 0;
     for (const entry of entries) {
@@ -356,26 +357,42 @@ export class PagesEngine {
           const { path } = page;
           if (page.gone || this.#adapter.signal.aborted) return;
           const stamp = await this.#adapter.stamp?.(path);
-          if (entry.confirmed && entry.file && !sameStamp(entry.file, stamp)) {
+          const disk = await this.#adapter.readBytes(path);
+          const decode = entry.kind === "bytes" ? decodeBytes : encodeUtf8;
+          const was = decode(entry.was), wanted = entry.confirmed ? was : decode(entry.wanted);
+          if (disk ? bytesEqual(disk, was) || bytesEqual(disk, wanted) : !was.byteLength) {
             await journal.clear(entry.id);
             cleared++;
             return;
           }
-          const disk = await this.#adapter.readBytes(path);
-          const decode = entry.kind === "bytes" ? decodeBytes : encodeUtf8;
-          const was = decode(entry.was), wanted = entry.confirmed ? was : decode(entry.wanted);
-          if (disk ? !isTruncatedBytes(disk, was, wanted) : !was.byteLength) {
+          if (page.gone || page.path !== path || this.#adapter.signal.aborted) return;
+          this.#adapter.protection?.check(path);
+          const keep = async () => {
+            const previous = offers.get(path);
+            if (previous && bytesEqual(previous.bytes, was)) {
+              previous.records.push(entry.id);
+              return;
+            }
+            const id = await this.#adapter.protection?.keep(path, was, "restore");
+            if (!id) {
+              skipped.push(path);
+              return;
+            }
+            const records = [entry.id];
+            offers.set(path, { bytes: was, records });
+            kept.push({ path, id, async told() {
+              for (const record of records) await journal.clear(record);
+            } });
+          };
+          if (disk && !isTruncatedBytes(disk, was, wanted)) {
+            const text = entry.kind === "text" ? decodeUtf8(disk) : "";
+            if (was.length && !(entry.kind === "text" && (text.includes(entry.was) || entry.wanted && text.includes(entry.wanted)))) return keep();
             await journal.clear(entry.id);
             cleared++;
             return;
           }
           if (entry.file && (!disk || !stamp || stamp.ctime !== entry.file.ctime
-            || !entry.confirmed && disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime))) {
-            skipped.push(path);
-            return;
-          }
-          if (page.gone || page.path !== path || this.#adapter.signal.aborted) return;
-          this.#adapter.protection?.check(path);
+            || (entry.confirmed ? !sameStamp(entry.file, stamp) : disk.length > 0 && stamp.mtime > Math.max(entry.at, entry.file.mtime)))) return keep();
           let restored: boolean;
           if (entry.kind === "text" && this.#adapter.restoreText) {
             restored = await this.#adapter.restoreText(path, entry.was, entry.wanted, stamp, disk ? decodeUtf8(disk) : undefined);
@@ -387,7 +404,8 @@ export class PagesEngine {
           }
           const after = await this.#adapter.stamp?.(path);
           const verify = await this.#adapter.readBytes(path);
-          if (!verify || (restored ? !bytesEqual(verify, was) : isTruncatedBytes(verify, was, wanted))) {
+          if (!restored && verify && isTruncatedBytes(verify, was, wanted)) return keep();
+          if (!verify || restored && !bytesEqual(verify, was)) {
             skipped.push(path);
             return;
           }
@@ -403,7 +421,7 @@ export class PagesEngine {
         skipped.push(clean);
       }
     }
-    return { recovered, cleared, skipped };
+    return { recovered, kept, cleared, skipped };
   }
 
   flushChanges(path?: string): void {

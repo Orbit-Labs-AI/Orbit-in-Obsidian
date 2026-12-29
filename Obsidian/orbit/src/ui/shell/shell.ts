@@ -13,6 +13,7 @@ import { menu } from "../parts/menu/menu.ts";
 import { Places, type Place } from "../parts/places/places.ts";
 import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
+import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Win } from "../life.ts";
 import { pair, type Language, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";
@@ -118,6 +119,15 @@ export class Shell extends Component {
   readonly refused = (error: unknown) => { this.host.report(error, this.here); };
 
   say(text: Words) { toast(this.host.home, { key: text[1], text, tone: "warn" }); }
+
+  sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
+    const message = toast(this.host.home, {
+      text, action, lasting: !!action,
+      note: { title: path, onOpen: () => this.#notes.show(path) },
+    });
+    this.#attached?.signal.addEventListener("abort", message.close, { once: true });
+    return message.open;
+  }
 
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
