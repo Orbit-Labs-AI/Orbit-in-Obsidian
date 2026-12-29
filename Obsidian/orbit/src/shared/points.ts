@@ -1,10 +1,16 @@
 type Stop = () => void;
+interface Lifetime {
+  readonly aborted: boolean;
+  addEventListener(type: "abort", listener: Stop, options: { once: true }): void;
+  removeEventListener(type: "abort", listener: Stop): void;
+}
 type Point = { readonly code?: unknown };
 type Code<P extends Point> = Exclude<P["code"], undefined>;
 type Provider<C> = { readonly code: C | undefined; load(): Promise<C> };
 
-function observe<T>(signal: AbortSignal, subscribe: (publish: (value: T, pending?: () => Promise<T>) => T | undefined) => Stop, changed?: (value: T) => void) {
-  const { promise: ready, resolve } = Promise.withResolvers<void>();
+function observe<T>(signal: Lifetime, subscribe: (publish: (value: T, pending?: () => Promise<T>) => T | undefined) => Stop, changed?: (value: T) => void) {
+  let resolve!: Stop;
+  const ready = new Promise<void>(done => { resolve = done; });
   let turn = 0, ended = false, known = false, now: T | undefined, stop: Stop | undefined;
   const dispose = () => {
     if (ended) return;
@@ -37,7 +43,7 @@ function observe<T>(signal: AbortSignal, subscribe: (publish: (value: T, pending
 }
 
 export function watchPoint<P extends Point>(
-  from: { readonly signal: AbortSignal; items(point: NoInfer<P>, show: (items: readonly Provider<Code<NoInfer<P>>>[]) => void): Stop },
+  from: { readonly signal: Lifetime; items(point: NoInfer<P>, show: (items: readonly Provider<Code<NoInfer<P>>>[]) => void): Stop },
   point: P,
   changed?: (code: Code<P> | undefined) => void,
 ) {
@@ -47,7 +53,7 @@ export function watchPoint<P extends Point>(
 }
 
 export function watchItems<T, Caller = unknown>(
-  signal: AbortSignal,
+  signal: Lifetime,
   subscribe: (show: (items: readonly T[], caller: Caller) => void) => Stop,
   changed?: (items: readonly T[], before: readonly T[], caller: Caller) => void,
 ) {
