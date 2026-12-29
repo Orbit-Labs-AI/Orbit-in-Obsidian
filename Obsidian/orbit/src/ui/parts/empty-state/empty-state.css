@@ -21,16 +21,6 @@
     font-size: calc(var(--orbit-text) * 1.35);
   }
 
-  .orbit-empty-state[data-kind="locked"] > .orbit-empty-state-icon {
-    color: var(--orbit-warn);
-  }
-
-  .orbit-empty-state-reason {
-    color: var(--orbit-ink);
-    font-size: var(--orbit-text);
-    line-height: 1.6;
-  }
-
   .orbit-empty-state-detail {
     color: var(--orbit-soft);
     font-size: var(--orbit-side);

@@ -24,7 +24,7 @@ import type { Name, Pane } from "../kernel/index.ts";
 import { eraseCopies } from "./erase.ts";
 
 export type FieldShape = "line" | "short" | "long";
-export type TriggerWhere = "note" | FieldShape;
+export type TriggerWhere = "note" | "orbit-fence" | FieldShape;
 export type DraftKey = readonly [module: string, ...rest: string[]];
 export type SendingQuestion = "none" | "agreed" | "skipped";
 export type SettleResult = "saved" | "kept" | "only here";
@@ -234,6 +234,7 @@ export type FieldsService = (life: FieldLife) => BoundFields;
 
 export interface TriggerAsking<T = unknown> {
   readonly query: string;
+  readonly fence?: string;
   readonly note: string;
   readonly where: TriggerWhere;
   readonly sends: boolean;

@@ -13,8 +13,8 @@ import { WORDS as ITEM } from "./items.ts";
 
 const WORDS = {
   close: ["关闭说明", "Close the explanation"], actions: ["可以做什么", "What one can do"], none: ["没有", "Nothing"], ended: ["已结束 {count} 项", "{count} finished"],
-  faults: ["有 {count} 处要先处理", "{count} things have to be settled first"], loop: ["{count} 项互相等待，谁都无法开始", "{count} tasks wait for each other, so none can begin"],
-  duplicate: ["有两份内容不同的记录用了同一个编号", "Two different records have the same ID"], conflicted: ["记录有冲突，打开它来处理", "Its record is in conflict; open it and settle that"], unknownState: ["状态读不出来", "Its status can't be read"],
+  faults: ["有 {count} 处问题需要先处理", "{count} issues need attention first"], loop: ["{count} 项互相等待，谁都无法开始", "{count} tasks wait for each other, so none can begin"],
+  duplicate: ["有两份内容不同的记录用了同一个编号", "Two different records have the same ID"], conflicted: ["记录有冲突，请打开处理", "Its record has a conflict; open it to resolve"], unknownState: ["无法读取状态", "Its status can't be read"],
   waitsFor: ["等待", "waits for"], partOf: ["属于", "is part of"], contains: ["包含", "contains"], related: ["相关的是", "is related to"], cut: ["让“{a}”不再等“{b}”", "“{a}” no longer waits for “{b}”"], cutPart: ["把“{a}”移出“{b}”", "Take “{a}” out of “{b}”"],
 } as const satisfies Record<string, Words>;
 

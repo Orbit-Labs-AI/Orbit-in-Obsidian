@@ -51,10 +51,6 @@
     color: var(--orbit-crit);
   }
 
-  .orbit-toast-card[data-tone="warn"] > .orbit-icon {
-    color: var(--orbit-warn);
-  }
-
   .orbit-toast-text {
     flex: 1 1 auto;
     padding-block: 4px;

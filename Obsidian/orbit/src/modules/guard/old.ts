@@ -34,6 +34,20 @@ function remarkWords(path: string, kind: "newer" | "damaged"): Words {
     };
 }
 
+function unread(path: string, words: string, is: "newer" | "damaged") {
+  return { remark: { is, says: remarkWords(path, is), words, path }, unread: true } as const;
+}
+
+function pinRecord(place: string, text: string) {
+  const parsed = parseLegacySignersPin(text);
+  if (!parsed.ok) return unread(place, text, parsed.kind);
+  const { root, commit, fingerprints, how, at } = parsed.value;
+  return {
+    key: GUARD_SIGNER_PIN_KEY,
+    record: { from: FROM_DEV23, edition: "team", place, values: { root, commit, fingerprints, how, at } },
+  } as const;
+}
+
 export { importApprovedBuilds, importMaintainers, importProtected, importSignerPin, importSigners, guardOldOperations };
 
 /**
@@ -49,10 +63,7 @@ export const oldMaintainersKind: OldKind<typeof maintainerRoster> = {
     for await (const file of source.files()) {
       const parsed = parseLegacySyncJson(file.text);
       if (!parsed.ok) {
-        yield {
-          remark: { is: parsed.kind, says: remarkWords(file.path, parsed.kind), words: file.text, path: file.path },
-          unread: true,
-        };
+        yield unread(file.path, file.text, parsed.kind);
         continue;
       }
       if (!parsed.value.maintainers.length) continue;
@@ -92,10 +103,7 @@ export const oldProtectedKind: OldKind<typeof protectedRules> = {
     for await (const file of source.files()) {
       const parsed = parseLegacyProtectionJson(file.text);
       if (!parsed.ok) {
-        yield {
-          remark: { is: parsed.kind, says: remarkWords(file.path, parsed.kind), words: file.text, path: file.path },
-          unread: true,
-        };
+        yield unread(file.path, file.text, parsed.kind);
         continue;
       }
       yield {
@@ -127,10 +135,7 @@ export const oldSignersKind: OldKind<typeof teamSigners> = {
     for await (const file of source.files()) {
       const parsed = await parseLegacyAllowedSigners(file.text);
       if (!parsed.ok) {
-        yield {
-          remark: { is: parsed.kind, says: remarkWords(file.path, parsed.kind), words: file.text, path: file.path },
-          unread: true,
-        };
+        yield unread(file.path, file.text, parsed.kind);
         continue;
       }
       for (const entry of parsed.value) {
@@ -164,57 +169,11 @@ export const oldSignerPinKind: OldKind<typeof signerPin> = {
     let sawFile = false;
     for await (const file of source.files()) {
       sawFile = true;
-      const parsed = parseLegacySignersPin(file.text);
-      if (!parsed.ok) {
-        yield {
-          remark: { is: parsed.kind, says: remarkWords(file.path, parsed.kind), words: file.text, path: file.path },
-          unread: true,
-        };
-        continue;
-      }
-      yield {
-        key: GUARD_SIGNER_PIN_KEY,
-        record: {
-          from: FROM_DEV23,
-          edition: "team",
-          place: file.path,
-          values: {
-            root: parsed.value.root,
-            commit: parsed.value.commit,
-            fingerprints: [...parsed.value.fingerprints],
-            how: parsed.value.how,
-            at: parsed.value.at,
-          },
-        },
-      };
+      yield pinRecord(file.path, file.text);
     }
     if (!sawFile && source.device) {
       const raw = await source.device.file("orbit-sync", "signers-pin.json");
-      if (raw !== null) {
-        const parsed = parseLegacySignersPin(raw);
-        if (!parsed.ok) {
-          yield {
-            remark: { is: parsed.kind, says: remarkWords(".git/orbit-sync/signers-pin.json", parsed.kind), words: raw, path: ".git/orbit-sync/signers-pin.json" },
-            unread: true,
-          };
-          return;
-        }
-        yield {
-          key: GUARD_SIGNER_PIN_KEY,
-          record: {
-            from: FROM_DEV23,
-            edition: "team",
-            place: ".git/orbit-sync/signers-pin.json",
-            values: {
-              root: parsed.value.root,
-              commit: parsed.value.commit,
-              fingerprints: [...parsed.value.fingerprints],
-              how: parsed.value.how,
-              at: parsed.value.at,
-            },
-          },
-        };
-      }
+      if (raw !== null) yield pinRecord(".git/orbit-sync/signers-pin.json", raw);
     }
   },
 };
@@ -229,10 +188,7 @@ export const oldApprovedBuildsKind: OldKind<typeof approvedBuilds> = {
       const kind = COLLAB_PLUGINS_RE.test(file.path) ? "collaboration-plugins" : "team-plugins";
       const parsed = parseLegacyPluginManifest(file.text, kind);
       if (!parsed.ok) {
-        yield {
-          remark: { is: parsed.kind, says: remarkWords(file.path, parsed.kind), words: file.text, path: file.path },
-          unread: true,
-        };
+        yield unread(file.path, file.text, parsed.kind);
         continue;
       }
       for (const entry of parsed.value) {
