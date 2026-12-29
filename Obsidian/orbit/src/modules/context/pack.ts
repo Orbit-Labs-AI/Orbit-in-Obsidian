@@ -100,14 +100,35 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
       hidden ||= await privacy(out.key, out.path);
     }
     if (hidden && !own) throw denied();
-    const lines = [...row.lines], focus = lines.find(line => line.key === address);
-    const order = new Set([focus, lines[0], ...lines.reverse()]);
-    const text = [...order].flatMap(line => line ? [(line === focus ? "[focus] " : "") + line.text] : []);
-    if (!text.length) throw new Refusal("missing", "Not found");
-    packet.add({
-      address: row.key, why, seen, kind: "thread", title: row.resolved ? "Resolved thread" : "Thread",
-      private: hidden, revision: row.revision, changed: !!seen && seen !== row.revision && !row.current.includes(digest(seen)),
-    }, text, "\n\n", "replies");
+    const lines = row.lines;
+    if (!lines.length) throw new Refusal("missing", "Not found");
+    const focusIndex = lines.findIndex(line => line.key === address);
+    const picked = new Set<number>();
+    const order: number[] = [];
+    const pushIndex = (index: number) => {
+      if (index < 0 || index >= lines.length || picked.has(index)) return;
+      picked.add(index);
+      order.push(index);
+    };
+    pushIndex(focusIndex);
+    pushIndex(0);
+    for (let i = lines.length - 1; i >= 1; i--) pushIndex(i);
+    const batches = order.map(index => ({
+      group: 0,
+      parts: [{ order: index, text: (index === focusIndex ? "[focus] " : "") + lines[index]!.text }],
+    }));
+    packet.addGroups(
+      [{
+        citation: {
+          address: row.key, why, seen, kind: "thread", title: row.resolved ? "Resolved thread" : "Thread",
+          private: hidden, revision: row.revision, changed: !!seen && seen !== row.revision && !row.current.includes(digest(seen)),
+        },
+      }],
+      batches,
+      { kind: "thread", address: row.key, seen },
+      missing => `${missing} ${missing === 1 ? "reply" : "replies"} missing`,
+      batches.length,
+    );
     if (row.anchored) packet.omit("passage", row.key, "unavailable", "anchor lookup unavailable");
     else if (row.on && why !== "around") parents.push(related(row.on, "parent"));
   }
