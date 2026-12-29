@@ -449,7 +449,7 @@ Orbit 按纯文本读取常见的 Templater 表达式（日期、标题、简单
 ## 相关页面
 
 - [第 1 章 Orbit 的内部结构](01-architecture-kernel-store.zh-CN.md)：了解 `Orbit-Ob/` 如何存放持久文件编号与记录，以及 `lifecycle` 如何归档和删除笔记。
-- [第 2 章 同步、历史、身份与安全](02-sync-history-security.zh-CN.md)：查看共享笔记的编辑规则、私密文件夹边界和同步冲突处理。
+- [第 2 章 同步、修改记录与权限](02-sync-history-security.zh-CN.md)：查看共享笔记的编辑规则、私密文件夹边界和同步冲突处理。
 - [第 3 章 任务、决策与审阅](03-tasks-board-workflow.zh-CN.md)：了解与笔记和交互块相连的任务、决策、统计与 GitHub 发布。
 - [第 5 章 评论与消息](05-collaboration-comments-messages.zh-CN.md)：了解附着在正文旁的页边讨论、锚点追踪与 `@` 提及。
 - [参考索引](../reference/README.zh-CN.md)：查阅所有模块的完整输入字段、设置项、拒绝码与平台支持表。

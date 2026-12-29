@@ -328,6 +328,6 @@ Input, results and refusals are in the [activity reference](../reference/activit
 ## Related pages
 
 - [Chapter 6: AlphainO, search and memory](06-alphaino-agent-search-memory.md): what happens after a request reaches an agent, from the model account to the run, its limits and its answer.
-- [Chapter 2: Sync, history, identity and security](02-sync-history-security.md): how shared comments, marks and messages reach other devices, and who may read them.
-- [Chapter 3: Tasks, board and workflow](03-tasks-board-workflow.md): how a mention becomes a task, and how waiting work stands on the board.
+- [Chapter 2: Devices, history and access](02-sync-history-security.md): how shared comments, marks and messages reach other devices, and who may read them.
+- [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md): how a mention becomes a task, and how waiting work stands on the board.
 - [Reference index](../reference/README.md): every operation, field, setting and refusal code, generated from the code.

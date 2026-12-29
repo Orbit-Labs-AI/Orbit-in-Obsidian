@@ -329,5 +329,5 @@ Agent 用 `activity.list` 读同样的行，带上 `each` 时连合并的行也�
 
 - [第 6 章 AlphainO、搜索与记忆](06-alphaino-agent-search-memory.zh-CN.md)：请求到达 Agent 以后发生什么，从模型账号到运行、限额和回答。
 - [第 2 章 同步、修改记录与权限](02-sync-history-security.zh-CN.md)：共用的评论、标记和消息怎样到达其他设备，谁可以读。
-- [第 3 章 任务、看板与流程](03-tasks-board-workflow.zh-CN.md)：提及怎样变成任务，等你处理的事怎样出现在看板上。
+- [第 3 章 任务、决策与审阅](03-tasks-board-workflow.zh-CN.md)：提及怎样变成任务，等你处理的事怎样出现在看板上。
 - [参考索引](../reference/README.zh-CN.md)：由代码生成的每个操作、字段、设置和拒绝码。

@@ -356,6 +356,6 @@ Parameters and refusals are in the [usage data reference](../reference/telemetry
 
 - [Architecture of Orbit in Obsidian](../architecture.md): source layers, import rules and boundary checks for developers.
 - [Chapter 2: Devices, history and access](02-sync-history-security.md): how records reach other devices, how conflicts are settled and who may change what.
-- [Chapter 7](07-ui-design-layout-onboarding.md): settings pages, module switches, diagnostics and the guide reader.
+- [Chapter 7: Interface, settings and first steps](07-ui-design-layout-onboarding.md): settings pages, module switches, diagnostics and the guide reader.
 - [Reference index](../reference/README.md): every declared operation, field, setting and refusal code, generated from the code.
 - [Privacy and data in Orbit in Obsidian](../privacy.md): what is stored where and what may leave this device.

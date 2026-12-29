@@ -356,6 +356,6 @@ Orbit 正常运行后，**只检查**会统计旧记录，**导入旧记录**会
 
 - [Orbit in Obsidian 代码架构](../architecture.zh-CN.md)：源码分层、导入规则和边界检查，供开发者查阅。
 - [第 2 章 同步、修改记录与权限](02-sync-history-security.zh-CN.md)：记录怎样到达其他设备、冲突如何解决，以及谁可以修改什么。
-- [第 7 章](07-ui-design-layout-onboarding.zh-CN.md)：设置页、模块开关、诊断和指南阅读器。
+- [第 7 章 界面、设置与上手引导](07-ui-design-layout-onboarding.zh-CN.md)：设置页、模块开关、诊断和指南阅读器。
 - [参考索引](../reference/README.zh-CN.md)：由代码生成的每个操作、字段、设置和拒绝码。
 - [Orbit in Obsidian 隐私与数据说明](../privacy.zh-CN.md)：什么内容存在哪里，什么内容可能离开这台设备。

@@ -449,7 +449,7 @@ Export works identically in personal and team workspaces while enforcing private
 ## Related pages
 
 - [Chapter 1: How Orbit is built](01-architecture-kernel-store.md): where `Orbit-Ob/` stores lasting file keys and records, and how `lifecycle` archives or deletes notes.
-- [Chapter 2: Sync, history, identity and security](02-sync-history-security.md): edit rules on shared notes, private folder boundaries and sync conflicts.
+- [Chapter 2: Devices, history and access](02-sync-history-security.md): edit rules on shared notes, private folder boundaries and sync conflicts.
 - [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md): tasks, decisions, statistics and GitHub publishing connected to notes and blocks.
 - [Chapter 5: Comments and messages](05-collaboration-comments-messages.md): margin threads, passage anchors and `@` mentions that follow your text.
 - [Reference index](../reference/README.md): full input fields, settings, refusal codes and platform support for every module.
