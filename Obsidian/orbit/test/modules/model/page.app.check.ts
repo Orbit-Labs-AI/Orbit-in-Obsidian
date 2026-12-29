@@ -122,8 +122,8 @@ const kept = async (words: readonly string[]) => {
 };
 const readAndAgree = async () => { await press("read", t("查看并决定", "Read and decide")); await agree(); };
 const everyKey = [key, second, wrong];
-const nowhere = async () => {
-  assert.ok((await kept(["Work"])).length, "the search finds nothing at all, so it proves nothing");
+const nowhere = async (label: string) => {
+  assert.ok((await kept([label])).length, "the search finds nothing at all, so it proves nothing");
   assert.deepEqual(await kept(everyKey), []);
   const seen = await pane.run(() => document.documentElement.outerHTML + [...document.querySelectorAll("input")].map(one => one.value).join()) + await hand.run(() => JSON.stringify(localStorage) + JSON.stringify((window as any).app.plugins.plugins.orbit.running.orbit.problems.map(({ error }: any) => String(error?.stack))));
   assert.ok(!everyKey.some(one => seen.includes(one)), "a key stands in the page");
@@ -144,15 +144,6 @@ const flow: [string, () => Promise<void>][] = [
     await pane.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo"));
     await pane.picture("done");
   }],
-  ["the actions of an account stand behind one sign, and another name for the one that pays is read once more", async () => {
-    await act("Google", t("改名", "Rename"));
-    await into(text, "Work");
-    await press("save", t("保存", "Save"));
-    await closed();
-    await readAndAgree();
-    await says(t("Google，使用中", "Google, in use"));
-    await pane.picture("accounts");
-  }],
   ["another model and another level, by the words of the sentence", async () => {
     await press("the level", t("中", "Medium"));
     await press("another", t("高", "High"));
@@ -162,29 +153,29 @@ const flow: [string, () => Promise<void>][] = [
     await connect(second);
     await press("save", t("连接", "Connect"));
     await closed();
-    await act("Google", t("改名", "Rename"));
+    await act("Google 2", t("改名", "Rename"));
     await into(text, "Home");
     await press("save", t("保存", "Save"));
     await closed();
-    await act("Work", t("移除", "Remove"));
+    await act("Google", t("移除", "Remove"));
     await says(t("不能撤销", "can't be undone"));
     await pane.picture("remove");
-    await press("remove", t("移除“Work”", "Remove “Work”"));
+    await press("remove", t("移除“Google”", "Remove “Google”"));
     await closed();
-    await says(t("“Work”已经移除", "“Work” was removed"));
+    await says(t("“Google”已经移除", "“Google” was removed"));
     await pane.picture("other");
     await press("the other", t("用“Home”付费", "Pay with “Home”"));
     await readAndAgree();
   }],
   ["after a restart all of it is there, and no key stands anywhere that can be read", async () => {
-    await nowhere();
+    await nowhere("Home");
     pane = hand;
     await session.relaunch();
     await ready();
     await pastFirstPage(hand);
     await open();
     await says(t("Google，使用中", "Google, in use"));
-    await nowhere();
+    await nowhere("Home");
   }],
   ["the last one goes, its key too, and the page asks for an account", async () => {
     await act("Home", t("移除", "Remove"));
@@ -259,7 +250,7 @@ const trouble: [string, () => Promise<void>][] = [
     await hand.run(() => { Object.defineProperty(navigator, "onLine", { value: true, configurable: true }); (window as any).require("https").request = (window as any).route; });
     await press("again", "Check again");
     await closed();
-    await nowhere();
+    await nowhere("Google 5");
   }],
 ];
 
@@ -344,7 +335,16 @@ const phone: [string, () => Promise<void>][] = [
       return [services.surroundings.service.form, !!services.secrets, !!services.processes];
     }), ["phone", true, false]);
   }],
-  flow[0]!, flow[1]!,
+  flow[0]!,
+  ["the actions of an account stand behind one sign, and another name for the one that pays is read once more", async () => {
+    await act("Google", t("改名", "Rename"));
+    await into(text, "Work");
+    await press("save", t("保存", "Save"));
+    await closed();
+    await readAndAgree();
+    await says(t("Google，使用中", "Google, in use"));
+    await pane.picture("accounts");
+  }],
   ["the device budget and the length of an answer both apply on the phone", async () => {
     assert.deepEqual(await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -355,7 +355,7 @@ const phone: [string, () => Promise<void>][] = [
       return [blocked, terms?.month.limit, terms?.answer, terms?.accountLabel];
     }), [null, 7, 8000, "Work"]);
     await says("7 US dollars");
-    await nowhere();
+    await nowhere("Work");
     await press("the length", "as long as the question needs");
     await press("briefly", "Short");
     await says("AlphainO answers briefly");

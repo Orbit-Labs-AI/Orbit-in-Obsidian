@@ -184,8 +184,6 @@ export default implement(modelModule, async context => {
           const key = `consent:${digest(JSON.stringify([account, model]))}` as const;
           if (tx.get(consents, key)) tx.change(consents, key, { notice, read });
           else tx.create(consents, { account, model, notice, read }, { key });
-          const payer = `payer:${terms.provider}` as const;
-          if (tx.get(payers, payer)?.label !== read.label) tx.change(payers, payer, { label: read.label });
         },
       },
       reserveRequest: reserve,
