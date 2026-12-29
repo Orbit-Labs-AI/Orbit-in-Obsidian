@@ -38,12 +38,6 @@ async function keptTextOf(eye: Look & Archive, register: FileRegister | undefine
   return onItsWay ? { is: "on-its-way" } : tooLong ? { is: "too-long" } : { is: "missing" };
 }
 
-/** The text that a verdict was about, under any key that the note has had. A text that doesn't fit its version counts as missing. */
-export async function reviewedText(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<string | null> {
-  const found = await keptTextOf(eye, register, file, version);
-  return found.is === "text" ? found.text : null;
-}
-
 function keepText(tx: Tx, file: FileKey, { raw, version }: Seen["note"], isPrivate: boolean): void {
   const key = reviewTextKeyOf(file, version), taken = tx.fate(reviewTexts, key) === "deleted";
   const hasLive = taken
