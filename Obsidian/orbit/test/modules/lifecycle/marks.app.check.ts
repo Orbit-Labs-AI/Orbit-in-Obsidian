@@ -51,7 +51,7 @@ interface BadgeRow {
 
 const readBadges = (session: OrbitAppSession): Promise<readonly BadgeRow[]> =>
   session.host.eval(() =>
-    [...document.querySelectorAll<HTMLElement>('button.orbit-note-mark-badge[data-orbit-mark-owner="lifecycle.link-marks"]')]
+    [...document.querySelectorAll<HTMLElement>('span.orbit-note-mark-badge[data-orbit-mark-owner="lifecycle.link-marks"]')]
       .map(el => ({
         id: el.dataset["orbitMarkId"] ?? "",
         tone: el.dataset["orbitTone"] ?? "",

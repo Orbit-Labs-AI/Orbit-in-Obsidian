@@ -400,32 +400,43 @@
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
     outline-color: var(--interactive-accent);
   }
+  /* A link keeps its own look; what is said about the note behind it stands after it. */
+  .orbit-note-mark.orbit-link-state {
+    background: none;
+    text-decoration: none;
+    cursor: inherit;
+  }
   .orbit-note-mark-badge {
     position: relative;
     display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    margin-inline-start: 4px;
-    padding: 0 6px;
-    min-height: 20px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--button-radius);
-    background: var(--background-primary);
-    color: var(--text-muted);
+    align-items: baseline;
+    gap: 0.25em;
+    margin-inline-start: 0.4em;
+    border-radius: var(--radius-s);
+    color: var(--orbit-soft);
     font-family: var(--font-interface);
-    font-size: var(--font-ui-smaller);
-    line-height: var(--line-height-normal);
+    font-size: 0.8125em;
+    line-height: 1;
+    white-space: nowrap;
     vertical-align: baseline;
+  }
+  .orbit-note-mark-badge-icon {
+    align-self: center;
+  }
+  .orbit-note-mark-badge-icon > svg {
+    display: block;
+    inline-size: 1.125em;
+    block-size: 1.125em;
+  }
+  button.orbit-note-mark-badge {
     cursor: pointer;
   }
-  .orbit-note-mark-badge:hover {
-    border-color: var(--background-modifier-border-hover);
-    background: var(--background-modifier-hover);
-    color: var(--text-normal);
+  button.orbit-note-mark-badge:hover {
+    color: var(--orbit-ink);
   }
-  .orbit-note-mark-badge:focus-visible {
-    outline: 2px solid var(--background-modifier-border-focus);
-    outline-offset: 1px;
+  button.orbit-note-mark-badge:focus-visible {
+    outline: 2px solid var(--orbit-focus);
+    outline-offset: 2px;
   }
   .orbit-note-panel {
     margin-block: 6px;

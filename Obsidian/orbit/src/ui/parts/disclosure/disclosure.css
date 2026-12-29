@@ -56,8 +56,7 @@
 
   /* What one ticks in an open part stands apart, so that a finger meets one at a time. */
   .orbit-disclosure-body > .orbit-checkbox {
-    align-content: center;
-    min-block-size: var(--orbit-target);
+    padding-block: calc((var(--orbit-target) - 1.6em) / 2);
   }
 
   .orbit-disclosure-body > * + .orbit-sentence-pattern {

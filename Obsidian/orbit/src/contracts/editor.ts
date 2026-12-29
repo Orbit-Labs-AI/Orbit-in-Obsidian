@@ -347,6 +347,8 @@ export interface NoteMarkBadge {
   readonly icon?: string;
   readonly label?: string;
   readonly tone?: NoteMarkTone;
+  /** It only says something: nobody can press it, and the keyboard passes it by. */
+  readonly still?: true;
 }
 
 export interface NoteMark {
