@@ -61,7 +61,7 @@ export function settleItems(check: Check) {
       const selected = items.map(({ id, choice, to }) => {
         const item = shown.get(id);
         if (!item || !item.row.choices.includes(choice) || (choice === "attach") !== (to !== undefined)) throw changed();
-        if (item.row.files.some(link => link.is === "deleted" && vault.get(link.path))) throw changed();
+        if (item.row.files.some(link => link.is === "deleted" && (!link.path || vault.get(link.path)))) throw changed();
         return { item, choice, to };
       });
       for (const { item, choice, to } of selected) {
