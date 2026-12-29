@@ -98,19 +98,30 @@ export default class OrbitPlugin extends Plugin {
     };
     const missing = lacks();
     if (missing) return tell(missing);
-    const [{ loadTransfer }, { obsidianHost }, { state }] = await Promise.all([
+    const [{ declaredCommands, loadTransfer, loadTransferReady }, { obsidianHost }, { state }] = await Promise.all([
       import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
     ]);
     const { Switch, openSwitch } = await loadTransfer();
     if (life.signal.aborted || this.#closing) return;
-    const device = transferDevice(this.app, life.signal, this.transferSupport);
+    let prepared: Promise<void> | undefined;
+    const prepare = () => prepared ??= loadTransferReady().then(async ({ loadTransferSupport }) => {
+      const loaded = await loadTransferSupport({ details: device.details });
+      const target = this.transferSupport as Record<string, unknown>;
+      for (const [key, value] of Object.entries(loaded)) {
+        if (target[key] === undefined && value !== undefined) target[key] = value;
+      }
+    }).catch(error => {
+      prepared = undefined;
+      throw error;
+    });
+    const device = transferDevice(this.app, life.signal, this.transferSupport, prepare);
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
     let dialog: ReturnType<typeof obsidianHost> | undefined;
     const open = () => openSwitch(this.shell?.host ?? (dialog ??= obsidianHost(this.app, {
       language: state(language), leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    })), gate, sleeping, device.details);
+    })), gate, sleeping, device.details, declaredCommands);
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -159,15 +170,6 @@ export default class OrbitPlugin extends Plugin {
     if (await gate.sleep()) return pause("start");
     if (sleeping || life.signal.aborted || this.#closing) return;
     const earlier = gate.installed().length > 0;
-    if (earlier) {
-      try { await gate.awake(); }
-      catch (error) {
-        console.error(error);
-        tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未改动。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
-      }
-      if (sleeping || life.signal.aborted) return;
-      if (await gate.sleep()) return pause("list");
-    }
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
@@ -244,6 +246,18 @@ export default class OrbitPlugin extends Plugin {
           this.services = services;
           this.pages = pages;
           this.fields = editor.fields;
+          await running.orbit.still();
+          await (this.exportModule ? this.exportModule.follow(running.orbit) : this.#offerExport(running.orbit, active)).catch(error => { console.error(error); tell(exportFailed); });
+          if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
+          if (earlier) {
+            try { await gate.awake(); }
+            catch (error) {
+              console.error(error);
+              tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未改动。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
+            }
+            if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
+            if (await gate.sleep(true)) return pause("list");
+          }
           this.running = running;
           if (earlier && !this.transferSupport.carrierRunning?.()) {
             status({ zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" });
@@ -252,7 +266,6 @@ export default class OrbitPlugin extends Plugin {
               { label: { zh: "查看详情", en: "Review" }, onPress: open },
             );
           }
-          await (this.exportModule ? this.exportModule.follow(running.orbit) : this.#offerExport(running.orbit, active)).catch(error => { console.error(error); tell(exportFailed); });
         }
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;

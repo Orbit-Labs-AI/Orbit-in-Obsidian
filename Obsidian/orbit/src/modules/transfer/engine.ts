@@ -1,6 +1,6 @@
 import type { HotkeysMap, Kept, TransferSupport } from "../../contracts/transfer.ts";
 import { Refusal } from "../../kernel/index.ts";
-import { translateHotkeys } from "./commands.ts";
+import { LEGACY_COMMAND_MAP, translateHotkeys } from "./commands.ts";
 import { isLegacyPluginId, RETIRED_V001_PLUGIN_IDS } from "./plugins.ts";
 import { readSources } from "./surface.ts";
 
@@ -12,6 +12,8 @@ export interface Device {
   live(): string[];
   unsupported(): boolean;
   oldSyncActive?(): boolean;
+  commands?(): readonly string[];
+  prepare?(): Promise<void>;
   busy(): string;
   current(): boolean;
   read(path: string): Promise<string | null>;
@@ -58,6 +60,10 @@ export class Switch {
     }
   }
 
+  async prepare() {
+    await this.device.prepare?.();
+  }
+
   async inspect() {
     return { installed: this.installed(), carrierRunning: !!this.device.support.carrierRunning?.() };
   }
@@ -80,6 +86,25 @@ export class Switch {
     if (!proof.listIsLocal?.()) throw new Refusal("shared", { zh: "请先停止在设备间同步插件列表。", en: "Stop sharing the active plugin list between devices first." });
   }
 
+  async verify() {
+    this.check();
+    const turn = await this.device.support.turn?.();
+    if (turn?.is === "after") {
+      const names = turn.maintainers.join(", ");
+      throw new Refusal("turn", {
+        zh: names ? "请先由维护者（" + names + "）完成切换。" : "请先由团队维护者完成切换。",
+        en: names ? "A maintainer (" + names + ") needs to switch first." : "A team maintainer needs to switch first.",
+      });
+    }
+    const unread = await this.device.support.unread?.();
+    if (unread && unread.length > 0) {
+      throw new Refusal("unread", {
+        zh: "此版本尚不能读取：" + unread.map(one => one.zh).join("、") + "。",
+        en: "This build cannot read yet: " + unread.map(one => one.en).join(", ") + ".",
+      });
+    }
+  }
+
   async shortcuts() {
     const raw = await this.device.read(this.hotkeys);
     const map: HotkeysMap = JSON.parse(raw ?? "{}");
@@ -91,11 +116,21 @@ export class Switch {
 
   async awake() {
     const d = this.device, ids = this.installed();
-    if (!ids.length) return;
+    if (!ids.length || !d.desktop || !d.current()) return;
     const kept = await d.saved() ?? {};
-    if (kept.sources || !d.desktop || !d.current()) return;
-    const [sources, { raw, map }] = await Promise.all([readSources(d, ids), this.shortcuts()]);
-    const { next, record } = translateHotkeys(map);
+    const known = d.commands?.();
+    const available = known ? new Set(known) : undefined;
+    const readyPending = Boolean(
+      kept.pendingKeys?.length && available && kept.pendingKeys.some(oldId => {
+        const target = LEGACY_COMMAND_MAP.get(oldId)?.newFullId;
+        return target ? available.has(target) : false;
+      }),
+    );
+    if (kept.sources && !readyPending) return;
+    const sources = kept.sources ?? await readSources(d, ids);
+    const { raw, map } = await this.shortcuts();
+    const { next, record, untranslatable } = translateHotkeys(map, available);
+    const pendingKeys = untranslatable.filter(item => item.fate === "unavailable").map(item => item.oldFullId);
     if (!d.current() || await this.sleep()) throw changed();
     if (raw && Object.keys(record).length) {
       await d.replace(this.hotkeys, raw, JSON.stringify(next, null, 2), () => {
@@ -103,18 +138,22 @@ export class Switch {
       });
       await d.refreshKeys();
     }
-    await d.save({ ...kept, sources });
+    const saved: Kept = { ...kept, sources };
+    if (pendingKeys.length) saved.pendingKeys = pendingKeys;
+    else delete saved.pendingKeys;
+    await d.save(saved);
   }
 
   async take() {
     if (this.#switching) throw changed();
     this.#switching = true;
     try {
+      await this.prepare();
       const d = this.device;
       const raw = await d.read(this.path);
       const list = parseList(raw);
       const check = () => this.check();
-      check();
+      await this.verify();
       if (!list.some(id => this.owns(id)) || !list.includes("orbit")) throw changed();
       if (await this.unsupported()) throw new Refusal("unsupported", { zh: "不支持旧版 0.0.1。", en: "Version 0.0.1 is not supported." });
       await this.shortcuts();

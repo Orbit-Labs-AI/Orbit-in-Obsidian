@@ -21,10 +21,11 @@ type Manager = {
   loadPlugin(id: string, ...args: unknown[]): Promise<unknown>;
 };
 
-export function transferDevice(app: App, signal: AbortSignal, support: TransferSupport) {
-  const { plugins, appId, hotkeyManager, internalPlugins } = app as App & {
+export function transferDevice(app: App, signal: AbortSignal, support: TransferSupport, prepare?: () => Promise<void>) {
+  const { plugins, appId, hotkeyManager, internalPlugins, commands } = app as App & {
     appId: string;
     plugins: Manager;
+    commands?: { commands?: Record<string, unknown> };
     hotkeyManager: { load(): Promise<void> };
     internalPlugins?: { plugins: { sync?: { enabled: boolean; instance?: { vaultId?: string } } } };
   };
@@ -43,6 +44,8 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
   const key = config + "/previous-plugins";
   return {
     config, installed, live, read, support, desktop: !!fs.getBasePath,
+    ...(prepare ? { prepare } : {}),
+    commands: () => Object.keys(commands?.commands ?? {}).filter(id => id.startsWith("orbit:")),
     current: () => !signal.aborted,
     exists: (path: string) => adapter.exists(path),
     unsupported: () => /^0\.0\.1(?:$|[+-])/.test(plugins.manifests["orbit-personal"]?.version ?? ""),

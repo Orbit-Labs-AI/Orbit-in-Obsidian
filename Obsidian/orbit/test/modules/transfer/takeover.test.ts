@@ -4,7 +4,9 @@ import { inspect, openTransfer, transferHost, transferModule, type Kept } from "
 import { offer, Orbit } from "../../../src/kernel/index.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
 import transferImpl from "../../../src/modules/transfer/index.ts";
+import { switchSummary } from "../../../src/modules/transfer/dialog.ts";
 import { Switch, type Device } from "../../../src/modules/transfer/engine.ts";
+import { loadTransferSupport } from "../../../src/modules/transfer/ready.ts";
 import { transferDevice } from "../../../src/platform/services/transfer.ts";
 import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS, edition } from "../../../src/modules/transfer/plugins.ts";
 import { readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
@@ -206,6 +208,65 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     state = "syncing";
     assert.equal(dev.busy(), "Orbit Sync");
     assert.equal(dev.oldSyncActive(), true);
+  });
+  it("defers hotkeys for unregistered commands until a later build registers them without re-reading sources", async () => {
+    const d = setup();
+    let registered = ["orbit:board.open"];
+    const machine: Device = { ...d.machine, commands: () => registered };
+    d.files.set(keys, JSON.stringify({
+      "orbit-board:open-board": [{ modifiers: ["Mod"], key: "b" }],
+      "orbit-sync:sync-now": [{ modifiers: ["Mod", "Alt"], key: "s" }],
+    }));
+    await new Switch(machine).take();
+    await new Switch(machine).awake();
+    let current = JSON.parse(d.files.get(keys)!);
+    assert.deepEqual(current["orbit:board.open"], [{ modifiers: ["Mod"], key: "b" }]);
+    assert.equal(current["orbit:sync.run"], undefined);
+    assert.deepEqual((await d.machine.saved())?.pendingKeys, ["orbit-sync:sync-now"]);
+    machine.local = () => { throw new Error("must not re-read localStorage"); };
+    await new Switch(machine).awake();
+    registered = ["orbit:board.open", "orbit:sync.run"];
+    await new Switch(machine).awake();
+    current = JSON.parse(d.files.get(keys)!);
+    assert.deepEqual(current["orbit:sync.run"], [{ modifiers: ["Mod", "Alt"], key: "s" }]);
+    assert.equal((await d.machine.saved())?.pendingKeys, undefined);
+  });
+  it("loads TransferSupport lazily on prepare or take, never on sleep, and keeps default preview closed", async () => {
+    const d = setup();
+    let prepared = 0;
+    const support = await loadTransferSupport({ details: async () => ({ team: true, sync: false, git: true, policy: true }) });
+    assert.equal(support.carrierReady?.(), false);
+    assert.equal(support.recordsReady?.(), false);
+    const machine: Device = {
+      ...d.machine,
+      support: {},
+      prepare: async () => {
+        prepared++;
+        Object.assign(machine.support, support);
+      },
+    };
+    const gate = new Switch(machine);
+    assert.equal(await gate.sleep(), true);
+    assert.equal(prepared, 0);
+    await gate.prepare();
+    assert.equal(prepared, 1);
+    await assert.rejects(gate.verify(), { code: "preview" });
+    Object.assign(machine.support, { carrierReady: yes, recordsReady: yes, allSent: yes, listIsLocal: yes, turn: async () => ({ is: "after", maintainers: ["linwei"] }) });
+    await assert.rejects(gate.verify(), /linwei/);
+    Object.assign(machine.support, { turn: async () => ({ is: "now" }), unread: async () => [{ zh: "访问规则", en: "access rules" }] });
+    await assert.rejects(gate.verify(), /access rules/);
+  });
+  it("explains the switch in three plain sentences in both languages with real sync state and no internal jargon", () => {
+    const withGit = switchSummary({ sleeping: true, activeOldCount: 10, installedCount: 10, hasGit: true, oldSyncOn: true, obsidianSyncOn: false, carrierRunning: false });
+    assert.match(withGit[0], /10 个插件.*Orbit Sync.*10 个插件和 Obsidian Git.*设置 → 第三方插件/);
+    assert.match(withGit[1], /10 plugins.*Orbit Sync.*10 plugins and Obsidian Git.*Settings → Community plugins/);
+    assert.ok(!/dev\.23/i.test(withGit[0]) && !/dev\.23/i.test(withGit[1]));
+    const syncOff = switchSummary({ sleeping: true, activeOldCount: 10, installedCount: 10, hasGit: false, oldSyncOn: false, obsidianSyncOn: false, carrierRunning: false });
+    assert.ok(!/Orbit Sync/.test(syncOff[0]) && !/Orbit Sync/.test(syncOff[1]));
+    assert.match(syncOff[1], /no sync running/);
+    const arrived = switchSummary({ sleeping: true, activeOldCount: 0, installedCount: 10, hasGit: false, oldSyncOn: false, obsidianSyncOn: false, carrierRunning: false });
+    assert.match(arrived[0], /新旧版本都不会运行/);
+    assert.match(arrived[1], /Neither the old version nor the new Orbit is running/);
   });
 });
 
