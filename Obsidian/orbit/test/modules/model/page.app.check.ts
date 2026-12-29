@@ -41,7 +41,7 @@ const open = async (dark = false) => {
   await hand.run((own, dark) => { const { app } = window as any; app.vault.setConfig("settingsPopoutWindow", own); app.changeTheme(dark ? "obsidian" : "moonstone"); }, own, dark);
   const go = () => hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "agents" }); });
   if (own) pane = await otherWindow(session, go, folder); else await go();
-  await says(t("用哪个模型", "Which model answers"));
+  await says(t("管理模型账号", "Manage model accounts"));
 };
 const ready = async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
