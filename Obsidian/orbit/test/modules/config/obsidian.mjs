@@ -595,6 +595,28 @@ try {
     assert.equal(removed.onField, true, "after a removal the focus is not on the next Remove");
     await pressIn("撤销", ".orbit-layer[data-kind=message]");
     assert.deepEqual((await seen(id)).calls.at(-1)[1], added.calls[0][1]);
+
+    const refuse = says => screen.run(says => { window.orbitConfigE2E.standin.setRefuse(says ? () => Object.assign(new Error("offline"), { says }) : null); }, says);
+    const open = async () => { await screen.run(row => { window.orbitConfigE2E.word(row).focus(); }, id); await screen.key("Enter"); await screen.rest(200); };
+    await refuse({ zh: "这台设备现在没有网络。", en: "This device is offline." });
+    await screen.type("Later");
+    await screen.click({ x: 5, y: 5 });
+    await screen.rest(300);
+    const left = await seen(id);
+    assert.equal(left.slip, false);
+    assert.match(left.toast, /这台设备现在没有网络。“.+”里输入的“Later”还没有存下/);
+    await screen.run(() => { window.orbitConfigE2E.closeSettings(); });
+    await screen.rest(200);
+    await screen.run(path => { window.orbitConfigE2E.openPage(path); }, ["files", "files.advanced"]);
+    await screen.rest(300);
+    await open();
+    assert.equal((await seen(id)).field, "Later", "an entry that was refused is there when the list opens again");
+    await refuse(null);
+    await screen.click(await screen.at(FIELD));
+    await screen.key("Enter");
+    await screen.rest(200);
+    const taken = await seen(id);
+    assert.deepEqual([taken.calls.at(-1)[1].includes("Later"), taken.field, taken.errors], [true, "", []]);
   });
 
   await check("a field that cannot be empty says so, saves nothing, and offers the default", async () => {

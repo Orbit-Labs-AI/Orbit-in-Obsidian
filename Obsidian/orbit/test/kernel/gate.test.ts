@@ -96,7 +96,7 @@ test("a dry run shows what would change and changes nothing", async () => {
   strictEqual(orbit.store.state().length > 0 && [...orbit.store.table(tasks).all()].every(task => task.due === null), true, "one step takes all of it back");
 });
 
-test("a change names what the person saw; only that is compared", async () => {
+test("a change names what the person saw; only that is compared", { tags: ["store.atomic-staging"] }, async () => {
   const { world, orbit } = await start(5), { out: { id } } = await world.finish(orbit.me.call(createTask, { title: "Seen" }));
   const ben = orbit.as({ person: "ben" }, "window");
   await world.finish(ben.call(changeTask, { id, title: "Changed by Ben" }));
@@ -157,7 +157,7 @@ test("a call can be watched and stopped; stopped before its decision it leaves n
   }
 });
 
-test("a decision that waits, writes another part's records or throws is refused as a defect and changes nothing", async () => {
+test("a decision that waits, writes another part's records or throws is refused as a defect and changes nothing", { tags: ["ops.request-errors"] }, async () => {
   const things = collection({ id: "things", feature: "things.add", key: { id: text(40) }, fields: { name: text(20) } }), bad = (name: string) => operation({ name: `things.${name}`, does: name === "reads" ? "read" as const : "write" as const, words: { en: name, zh: name }, input: shape({}) });
   const operations = { waits: bad("waits"), steals: bad("steals"), throws: bad("throws"), reads: bad("reads"), keeps: bad("keeps") };
   const part = contract({ id: "things", words: { en: "Things", zh: "东西" }, collections: [things], reads: [tasks], operations });

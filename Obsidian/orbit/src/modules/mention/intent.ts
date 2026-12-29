@@ -14,8 +14,10 @@ export type MentionProposal = Readonly<{
   revision: string;
 }>;
 
+export type InertWhy = "nobody" | "unusable" | "waiting" | "finished";
+
 export type MentionDecision<P extends MentionProposal = MentionProposal> =
-  | Readonly<{ decision: "inert" }>
+  | Readonly<{ decision: "inert"; why: InertWhy }>
   | Readonly<{ decision: "request"; proposal: Readonly<P> }>
   | Readonly<{
       decision: "ask";
@@ -31,7 +33,7 @@ export type MentionGate = Readonly<{
 
 type ParsedProposal<P extends MentionProposal> =
   | Readonly<{ kind: "non-local" }>
-  | Readonly<{ kind: "local-inert" }>
+  | Readonly<{ kind: "local-inert"; why: "nobody" | "unusable" }>
   | Readonly<{ kind: "valid"; proposal: Readonly<P>; needsConfirm: boolean }>;
 
 type PendingAsk = Readonly<{
@@ -39,7 +41,7 @@ type PendingAsk = Readonly<{
   proposal: Readonly<MentionProposal>;
 }>;
 
-const INERT: Readonly<{ decision: "inert" }> = Object.freeze({ decision: "inert" });
+const inert = (why: InertWhy): Readonly<{ decision: "inert"; why: InertWhy }> => Object.freeze({ decision: "inert", why });
 const INVALID = Symbol("invalid");
 const UNSAFE_ID = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 const MAX_DEPTH = 32;
@@ -143,18 +145,18 @@ function parseProposal<P extends MentionProposal>(input: unknown): ParsedProposa
     || typeof record.content !== "string"
     || !Array.isArray(record.targets)
   ) {
-    return { kind: "local-inert" };
+    return { kind: "local-inert", why: "unusable" };
   }
   let actionable = 0;
   let needsConfirm = false;
   for (const target of record.targets) {
     const status = classifyTarget(target, record.actorId);
-    if (status === "invalid") return { kind: "local-inert" };
+    if (status === "invalid") return { kind: "local-inert", why: "unusable" };
     if (status === "reference") continue;
     actionable++;
     if (status === "confirm") needsConfirm = true;
   }
-  if (actionable === 0) return { kind: "local-inert" };
+  if (actionable === 0) return { kind: "local-inert", why: "nobody" };
   return { kind: "valid", proposal: snapped as Readonly<P>, needsConfirm };
 }
 
@@ -191,7 +193,8 @@ export function createMentionGate(): MentionGate {
       decision: "ask",
       proposal,
       confirm<Q extends MentionProposal>(current: Q): MentionDecision<Q> {
-        if (closed || busy || pending?.token !== token) return INERT;
+        if (busy && !closed) return inert("waiting");
+        if (closed || pending?.token !== token) return inert("finished");
         const shown = pending.proposal;
         pending = undefined;
         busy = true;
@@ -201,9 +204,10 @@ export function createMentionGate(): MentionGate {
         } finally {
           busy = false;
         }
-        if (closed || parsed.kind !== "valid") {
+        if (closed) return inert("finished");
+        if (parsed.kind !== "valid") {
           closed = true;
-          return INERT;
+          return inert(parsed.kind === "local-inert" ? parsed.why : "unusable");
         }
         if (deepEqual(shown, parsed.proposal)) {
           closed = true;
@@ -221,7 +225,8 @@ export function createMentionGate(): MentionGate {
 
   return Object.freeze({
     propose<P extends MentionProposal>(proposal: P): MentionDecision<P> {
-      if (closed || busy) return INERT;
+      if (closed) return inert("finished");
+      if (busy) return inert("waiting");
       busy = true;
       let parsed: ParsedProposal<P>;
       try {
@@ -229,16 +234,17 @@ export function createMentionGate(): MentionGate {
       } finally {
         busy = false;
       }
-      if (closed || parsed.kind === "non-local") return INERT;
+      if (closed) return inert("finished");
+      if (parsed.kind === "non-local") return inert("unusable");
       if (parsed.kind === "local-inert") {
         if (pending) {
           pending = undefined;
           closed = true;
         }
-        return INERT;
+        return inert(parsed.why);
       }
       if (pending) {
-        if (deepEqual(pending.proposal, parsed.proposal)) return INERT;
+        if (deepEqual(pending.proposal, parsed.proposal)) return inert("waiting");
         return makeAsk(parsed.proposal);
       }
       if (!parsed.needsConfirm) {

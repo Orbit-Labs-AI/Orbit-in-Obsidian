@@ -165,6 +165,20 @@ export function likeness(a: ReadonlySet<string>, b: ReadonlySet<string>): number
 export function containment(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   return a.size && b.size ? common(a, b) / a.size : 0
 }
+/**
+ * How like each block of a note is to a text, by the index of the block. It goes once through the blocks that have a word of it,
+ * so that comparing all blocks of two notes doesn't take the square of their number.
+ */
+export function likenessIn(units: Units): (words: ReadonlySet<string>) => { readonly like: (unit: Unit) => number; readonly holds: (unit: Unit) => number } {
+  const { tree, all } = units, places = new Map<string, number[]>()
+  for (const { block, index } of all) for (const word of wordsOf(tree, block)) { const at = places.get(word); if (at) at.push(index); else places.set(word, [index]) }
+  return words => {
+    const shared = new Uint32Array(all.length)
+    for (const word of words) for (const index of places.get(word) ?? []) shared[index]!++
+    const sizeOf = ({ block }: Unit) => wordsOf(tree, block).size
+    return { like: unit => (shared[unit.index] ? (2 * shared[unit.index]!) / (words.size + sizeOf(unit)) : 0), holds: unit => (shared[unit.index] ? shared[unit.index]! / words.size : 0) }
+  }
+}
 function common(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
   const [few, many] = a.size < b.size ? [a, b] : [b, a]
   let shared = 0

@@ -80,6 +80,7 @@
     background: var(--orbit-ground);
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
+    pointer-events: auto;
   }
 
   .orbit-toast[data-place="foot"] {

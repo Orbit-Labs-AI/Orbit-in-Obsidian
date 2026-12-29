@@ -9,7 +9,7 @@ import { modules } from "../kit/world/modules/index.ts";
 import { created, createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { comments, postComment } from "../kit/world/contracts/comments.ts";
 
-test("an unfinished start cannot hold quit open past the shutdown budget", async () => {
+test("an unfinished start cannot hold quit open past the shutdown budget", { tags: ["runtime.quit-flush"] }, async () => {
   const world = new World(), of = contract({ id: "stuck", words: { en: "Paused", zh: "暂停" } });
   const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, async () => {
     await new Promise<void>(() => {});
