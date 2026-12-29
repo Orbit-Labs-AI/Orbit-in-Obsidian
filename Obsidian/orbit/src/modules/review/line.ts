@@ -4,7 +4,7 @@ import { fields } from "../../contracts/editor.ts";
 import { keepSeen, oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
 import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, confirm, counted, fill, h, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, asWritten, Button, counted, fill, h, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
 } from "../../ui/index.ts";
 import { comparedWith } from "./diff.ts";
@@ -72,7 +72,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
     } }) });
     const pressOf = (step: Step): Doing["onPress"] => {
       const plainly = async ({ event }: From) => { try { await doing(step.act({ words: "", along: [] }), step.after, event); } catch (error) { tell("failed", why(error), { tone: "crit" }); } };
-      return step.words ? inWords(step) : step.says ? confirm({ title: pair(step.name), says: saidOf(step)!, tone: "main", act: { label: pair(step.name), onPress: plainly } }) : plainly;
+      return step.words ? inWords(step) : plainly;
     };
     const saidOf = ({ says }: Step): Words | undefined => says?.[0] && fill(pair(says[0].words), says[0].with ?? {});
 
@@ -134,6 +134,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       },
         h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
         sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words] => [name, typeof value === "string" ? asWritten(value) : [value.zh.trim(), value.en]]))),
+        current && first?.note && sentence(first.note, {}, "side"),
         out.others.length > 0 && sentence(words.other, {}, "side"),
         h(Native, { key: "watch", mount: watch }));
     };
