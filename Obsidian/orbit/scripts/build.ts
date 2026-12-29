@@ -10,6 +10,7 @@ import { API } from "typescript/sync";
 import { packGuide } from "./guide-pack.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
+import { validateOrbitManifest } from "./release.ts";
 import { routerModels } from "../src/shared/model/routes.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -479,6 +480,9 @@ export function measureParts(metafile: Metafile): Map<string, { bytes: number; f
 function checkOutputs(files: Map<string, Buffer>) {
   const extra = [...files.keys()].filter(file => !shipped.has(file));
   if (extra.length) throw new Error(`Unexpected build output: ${extra.join(", ")}`);
+  const raw = files.get(manifest);
+  if (!raw) throw new Error(`Missing build output: ${manifest}`);
+  validateOrbitManifest(JSON.parse(raw.toString()));
 }
 
 export async function buildPlugin(dir = root, usage = false) {

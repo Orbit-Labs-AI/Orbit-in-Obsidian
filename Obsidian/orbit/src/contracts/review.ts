@@ -332,6 +332,7 @@ export const checkReview = operation({
   what: { zh: "返回一篇笔记当前的审阅状态、轮次、理由、并发结论与版本核验结果，不依赖 Git。", en: "Returns the current review state, round, reason, any competing decision and version verification for a note, without Git." },
   input: shape({ ...targetFields, withText: maybe(flag({ zh: "同时返回调用者上次答复的版本与当前全文，用于对比", en: "Include the text that the caller last answered, or that was approved, and the present one for comparison" })) }),
   output: reviewCheckOutput, refuses: refuses("no-target"), example: { input: { path: "Notes/Plan.md" } },
+  replaces: ["personal/orbit-personal/operation/review.get"],
 });
 
 export const listReviews = operation({

@@ -14,7 +14,7 @@ const inSourcesOnly: readonly (readonly [OldPlace["in"], string])[] = [
   ["vault", "Tools/obsidian/plugins/orbit-board.json"], ["vault", "Tools/obsidian/collaboration-plugins.json"], ["vault", "Tools/obsidian/team-plugins.json"], ["vault", "Tools/obsidian/allowed_signers"],
   ["plugins", "orbit-notify/data.json"], ["plugins", "orbit-notify/delivery/22222222-2222-4222-8222-000000000001.json"], ["storage", "orbit-notify-device-id"],
   ["plugins", "orbit-notify/delivery/x/cursors.json"], ["plugins", "orbit-notify/stats-cache/days-v1.json"], ["plugins", "orbit-notify/activity/x/log.jsonl"], ["plugins", "orbit-notify/activity/x/snapshot.json"],
-  ["plugins", "orbit-notify/activity/x/stats/days.json"], ["plugins", "orbit-comments/snapshots/comment-locations.x.json"], ["plugins", "orbit-tweet-card/cache.json"], ["plugins", "orbit-split-explorer/pending-drop-x.jsonl"],
+  ["plugins", "orbit-notify/activity/x/stats/days.json"], ["plugins", "orbit-comments/snapshots/comment-locations.x.json"], ["plugins", "orbit-tweet-card/cache.json"], ["plugins", "orbit-personal/properties/last-run.json"], ["plugins", "orbit-split-explorer/pending-drop-x.jsonl"],
   ["plugins", "orbit-board/data.unreadable-1a2b.json"], ["plugins", "orbit-board/main.js"], ["plugins", "obsidian-git/data.json"],
   ["git", "kept/2026-09-15T10-00-00Z/Docs/a.md"], ["git", "held-aside/x"], ["git", "held-conflicts/x.json"], ["git", "pull.json"], ["git", "emptied.json"], ["git", "commit-token"], ["git", "index-lock"], ["git", "remote-tip"],
   ["git", "protection-last.json"], ["git", "access-last.json"], ["git", "diagnostics/2026-09-15.jsonl"],

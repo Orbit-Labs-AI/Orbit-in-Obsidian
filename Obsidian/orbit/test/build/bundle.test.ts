@@ -9,7 +9,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import { compressedBytes } from "../../src/shared/compressed-bytes.ts";
 import { buildPlugin, buildWorkers, compileBundle, measureParts, packWorker, workerShims, writePlugin } from "../../scripts/build.ts";
 import { packGuide } from "../../scripts/guide-pack.ts";
-import { fixture, linkDependencies } from "./fixture.ts";
+import { fixture, linkDependencies, pluginManifest } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
 
 const workerFiles = {
@@ -19,7 +19,7 @@ const workerFiles = {
 
 test("the bundled page helpers preserve note text and byte-order marks across saves", { tags: ["runtime.staged-startup"] }, async t => {
   const root = fixture(t, {
-    "manifest.json": "{}",
+    "manifest.json": pluginManifest,
     "src/platform/pages/text.ts": readFileSync(new URL("../../src/platform/pages/text.ts", import.meta.url), "utf8"),
     "src/shared/diff.ts": readFileSync(new URL("../../src/shared/diff.ts", import.meta.url), "utf8"),
     "src/main.ts": 'export { bare, plain, inStyle, styleOf } from "./platform/pages/text.ts";',

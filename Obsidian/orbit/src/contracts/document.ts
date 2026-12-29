@@ -106,6 +106,7 @@ export const registeredFiles = collection({
     replaces: maybe(fileKey),
   },
   quiet: ["path", "gone", "missingAt", "sameAs", "sharedKeys"],
+  replaces: ["team/orbit-identity/record/Collaboration/log/documents/<id>.json"],
 });
 
 export const fileSnapshot = collection({

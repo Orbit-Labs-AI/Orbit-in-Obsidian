@@ -111,7 +111,12 @@ export const tasks = collection({
   countsFor: { accepted: ["title", "description", "due"] },
   oldRights: { askedBy: [], acceptor: [], accepted: [], editing: [null, "participants", "asker"], editors: "remove", assignees: "remove" },
   quiet: ["rank"],
-  replaces: ["team/orbit-board/record/Collaboration/records/tasks/<uuid>.md", "personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl"],
+  replaces: [
+    "team/orbit-board/record/Collaboration/records/tasks/<uuid>.md",
+    "team/orbit-board/record/<member folder>/任务与待办.md",
+    "personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl",
+    "personal/orbit-personal/record/Orbit/任务.md",
+  ],
 });
 export type Task = Rec<typeof tasks>;
 export type TaskField = FieldOf<typeof tasks>;

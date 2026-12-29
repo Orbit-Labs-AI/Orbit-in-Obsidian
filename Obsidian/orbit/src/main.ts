@@ -405,6 +405,7 @@ export default class OrbitPlugin extends Plugin {
       active.registerEditorExtension(noteLayer);
       active.register(trackNoteCommands(this.app));
       const shell = this.shell = active.addChild(new Shell(active, modules, language));
+      const withTypes: Plugin & { registerPropertyType?(name: string, kind: string): void } = active;
       const services = await createHostServices({
         app: this.app, language: current,
         signal: this.#opening.signal,
@@ -412,6 +413,7 @@ export default class OrbitPlugin extends Plugin {
         pages: () => this.#pages?.service,
         watchEditors: refresh => onNoteEditor(refresh, refresh),
         registerEditorExtension: extension => active.registerEditorExtension(extension),
+        ...(typeof withTypes.registerPropertyType === "function" && { registerPropertyType: (name: string, kind: string) => withTypes.registerPropertyType!(name, kind) }),
       });
       if (this.#closing) {
         await services.dispose();

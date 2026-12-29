@@ -436,7 +436,7 @@ export class Orbit {
       if (id === undefined) continue;
       const times = Number(await this.host.local.read(file)) || 1;
       this.#ended.set(id, times);
-      if (!part || times < 2) continue;
+      if (!part || times < 2 || part.of.guards === true) continue;
       part.failure = new Refusal("failed", `Orbit ended ${times} times while "${id}" was starting; it stays off until you start it again`, { module: id });
       await this.host.local.remove(file);
     }

@@ -88,7 +88,7 @@ export async function alternatives(issue: ConflictIssue, seen: ConflictVersion, 
       options.set("both", { bytes: seen.bytes, selected: sha256(JSON.stringify([first.sum, second.sum])) });
     }
   }
-  if (file && current === null && seen.bytes!.length <= conflictLimits.passage) current = file.text;
+  if (file && current === null && seen.bytes!.length <= conflictLimits.passage) current = anchor ? file.text : file.raw;
   if (file) options.set("current", { bytes: seen.bytes, selected: seen.sum! });
   return { current, options };
 }

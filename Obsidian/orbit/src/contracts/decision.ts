@@ -306,7 +306,10 @@ export const conclude = operation({
   writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points", "closes", "applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
   refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated", "task-changed"),
   says: saysOf({ zh: "作出决定", en: "Decide" }),
-  replaces: ["team/orbit-decisions/operation/decision.conclude", "personal/orbit-personal/operation/choice.conclude"],
+  replaces: [
+    "team/orbit-decisions/operation/decision.conclude", "personal/orbit-personal/operation/choice.conclude",
+    "team/orbit-decisions/operation/decision.end", "team/orbit-decisions/operation/decision.tiebreak",
+  ],
 });
 
 export const applyDecision = operation({
@@ -329,6 +332,7 @@ export const reopenDecision = operation({
   writes: [writes(decisions, { fields: ["points", "asked", "closes"], only: { outcome: [null] } })],
   refuses: refuses("not-voting", "deadline", "past", "two-options", "archived", "competing", "replaced"),
   says: saysOf({ zh: "重新决定", en: "Decide again" }),
+  replaces: ["team/orbit-decisions/operation/decision.open"],
 });
 
 export const archiveDecision = operation({
