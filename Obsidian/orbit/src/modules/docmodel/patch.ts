@@ -9,7 +9,8 @@ import { dress, hash, isUnit, undress, unitsOf } from "../../shared/markdown/uni
 import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
-export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly raw?: string }
+interface FileWrite { readonly raw: string; readonly undo?: readonly Change[] }
+export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly file?: FileWrite }
 
 class Refused extends Error { readonly refusal: Refusal; constructor(refusal: Refusal) { super(refusal.why); this.refusal = refusal } }
 
@@ -106,8 +107,9 @@ function fillings(tree: MarkdownTree, from: number, to: number): readonly [Spot,
     if (last && tree.locate(block).from < tree.locate(last).to) continue
     if (run && last && tree.locate(last).parent === tree.locate(block).parent) run.push(block); else runs.push([block])
   }
-  if (!runs[0]) throw new Error("No block fills this range.")
-  return runs.map(run => spotOf(run)) as unknown as [Spot, ...Spot[]]
+  const [first, ...rest] = runs
+  if (!first) throw new Error("No block fills this range.")
+  return [spotOf(first), ...rest.map(run => spotOf(run))]
 }
 
 function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit, index: number, loose: boolean): Step {
@@ -326,7 +328,7 @@ function reads(after: MarkdownTree, landed: Landed, fresh: Step["fresh"]): boole
   })
 }
 
-export type PrepareRaw = (changes: readonly Change[], afterText: string) => string | null
+export type PrepareRaw = (changes: readonly Change[], afterText: string) => FileWrite | null
 
 interface VerifyExtra {
   readonly named?: readonly Span[]
@@ -390,18 +392,18 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
       return { refused: [{ edit: 0, why: "spills" }] }
   }
 
-  let raw: string | undefined
+  let file: FileWrite | undefined
   if (extra.prepareRaw) {
     const built = extra.prepareRaw(sorted, after.text)
     if (built === null) return { refused: [{ edit: 0, why: "broken" }] }
-    raw = built
+    file = built
   }
   const [only, more] = extra.steps ?? [], back = only && !more ? only.back(after, moves, landed) : wayBack(tree, after)
   if (extra.steps && !extra.skipBackCheck && back.length) {
     const check = planInternal(after, back, place => proveInSource(after, place), guards, undefined, true)
     if ("refused" in check) return { refused: [{ edit: 0, why: "spills" }] }
   }
-  return { changes: sorted, moves, after, back, ...(raw !== undefined && { raw }) }
+  return { changes: sorted, moves, after, back, ...(file && { file }) }
 }
 
 function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {

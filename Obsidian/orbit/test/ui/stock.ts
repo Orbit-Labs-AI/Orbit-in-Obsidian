@@ -71,6 +71,10 @@ import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "../../src/ui/parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
 import { PersonMark } from "../../src/ui/parts/person-mark/person-mark.ts";
+import { examples as notes } from "./parts/notes/examples.ts";
+import { Notes } from "../../src/ui/parts/notes/notes.ts";
+import { examples as people } from "./parts/people/examples.ts";
+import { People } from "../../src/ui/parts/people/people.ts";
 import { examples as picker } from "./parts/picker/examples.ts";
 import { Picker } from "../../src/ui/parts/picker/picker.ts";
 import { examples as plainField } from "./parts/plain-field/examples.ts";
@@ -142,6 +146,8 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "actions", declaration: FilterChip.declaration, examples: filterChip },
   { group: "fields", declaration: TextField.declaration, examples: textField },
   { group: "fields", declaration: PlainField.declaration, examples: plainField },
+  { group: "fields", declaration: Notes.declaration, examples: notes },
+  { group: "fields", declaration: People.declaration, examples: people },
   { group: "fields", declaration: Picker.declaration, examples: picker },
   { group: "fields", declaration: DateField.declaration, examples: dateField },
   { group: "fields", declaration: Switch.declaration, examples: switchExamples },
