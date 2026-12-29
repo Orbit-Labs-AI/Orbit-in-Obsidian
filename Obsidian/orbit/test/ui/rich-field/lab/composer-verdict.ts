@@ -126,7 +126,7 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
           return [...mem.values()];
         },
       };
-      const w = new WritingCtor(slowStore, ["verdict", "b2-11"]);
+      const w = new WritingCtor(slowStore, ["verdict", "b2-11"], (globalThis as any).__lab.shared.writings.clock);
       await w.load(() => {});
       w.text = "should be deleted";
       w.touch();
