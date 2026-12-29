@@ -3,7 +3,7 @@ import { oldDevice, oldVersion, type DeviceFiles, type Kept, type OldVersion, ty
 import type { OldDevice } from "../../contracts/old-records.ts";
 import { GITHUB_LOGIN } from "../../contracts/identity.ts";
 import { offer, Refusal } from "../../kernel/index.ts";
-import { plain, UUID } from "../../shared/old.ts";
+import { oldTeamConfig, plain, UUID } from "../../shared/old.ts";
 import { assertVaultPath, physicalVaultCheck } from "../host/names.ts";
 import { database, local, type Local } from "../host/local.ts";
 import { keepVersion } from "../host/versions.ts";
@@ -14,7 +14,7 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
   const instance = app as App & { appId: string };
   const check = physicalVaultCheck(adapter, vault.configDir);
   const read = async (path: string) => {
-    if (!/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$)|Tools\/obsidian\/(?:projects|sync|access|protection)\.json$)|\.md$/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
+    if (!oldTeamConfig.test(path) && !/^(?:Collaboration\/|Agent\/collaboration\/|Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$))|\.md$/i.test(path)) throw new Refusal("forbidden", oldVersion.missing);
     const personal = /^Orbit\/(?:data\/|store\.json$|projects\.json$|任务\.md$)/.test(path);
     assertVaultPath(path, { allowProtected: personal });
     const stat = await adapter.stat(path);
@@ -50,21 +50,27 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
       return GITHUB_LOGIN.test(login) ? login : null;
     },
     get ids() {
-      const keys = [this.edition === "team" ? "orbit-identity-device" : "orbit-personal-device", "orbit-notify-device-id"];
+      const keys = [
+        ...this.edition === "personal" ? [] : ["orbit-identity-device"],
+        ...this.edition === "team" ? [] : ["orbit-personal-device"],
+        "orbit-notify-device-id",
+      ];
       return [...new Set(keys.map(key => entries(key)[key]).filter((id): id is string => typeof id === "string" && UUID.test(id)))];
     },
     entries,
     async file(plugin, path) {
       const delivery = /^delivery\/([0-9a-f-]{36})(?:\/state)?\.json$/.exec(path);
       const personal = path === "data.json" && this.edition !== "team";
-      if (plugin !== "orbit-notify" || !personal && (!delivery || !this.ids.includes(delivery[1]!))) throw new Refusal("forbidden", oldDevice.missing);
-      const name = vault.configDir + "/plugins/" + plugin + "/" + path;
+      const pin = this.edition !== "personal" && plugin === "orbit-sync" && path === "signers-pin.json";
+      if (!pin && (plugin !== "orbit-notify" || !personal && (!delivery || !this.ids.includes(delivery[1]!)))) throw new Refusal("forbidden", oldDevice.missing);
+      const name = pin ? ".git/orbit-sync/signers-pin.json" : vault.configDir + "/plugins/" + plugin + "/" + path;
       const stat = await adapter.stat(name);
       if (!stat) return null;
+      if (stat.type !== "file" || stat.size > 32 * 1024 * 1024) throw new Refusal("too-large", oldDevice.missing);
       const base = (adapter as Partial<FileSystemAdapter>).getBasePath?.();
       if (base) {
         const { verifyPhysicalPath } = await import("../desktop/paths.ts");
-        await verifyPhysicalPath(base, name, { configDir: vault.configDir, allowProtected: true });
+        await verifyPhysicalPath(base, name, { configDir: vault.configDir, allowProtected: true, singleLink: true });
       }
       return adapter.read(name);
     },

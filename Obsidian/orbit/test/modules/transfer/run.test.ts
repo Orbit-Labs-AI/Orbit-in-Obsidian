@@ -4,6 +4,7 @@ import { oldKinds, oldWriter, type OldKind } from "../../../src/contracts/old-re
 import { legacyVault } from "../../../src/platform/services/transfer.ts";
 import { listRemarks, oldVersion, start, transferModule, transferStatus, updateRemark, type OldVersion } from "../../../src/contracts/transfer.ts";
 import { collection, contract, give, implement, key, offer, text } from "../../../src/kernel/index.ts";
+import { sources } from "../../../src/modules/transfer/records/source.ts";
 import { trackMoves } from "../../../src/modules/transfer/records/moves.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -50,13 +51,21 @@ test("an explicit import preserves the source, retries once per record and keeps
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
 });
 
-test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async () => {
+test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async t => {
+  const teamId = "99999999-9999-9999-9999-999999999999", soloId = "88888888-8888-8888-8888-888888888888";
+  const here: Record<string, string> = { "local-orbit-identity-device": teamId, "local-orbit-personal-device": soloId };
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { ...here, getItem: (name: string) => JSON.stringify(here[name]) } });
   const files = new Map([
     ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
     ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
     [".obsidian/plugins/orbit-notify/data.json", "earlier-notices"],
   ]);
-  const app = { vault: { configDir: ".obsidian", adapter: {
+  const app = { appId: "local", vault: { configDir: ".obsidian", adapter: {
     stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
     read: async (path: string) => files.get(path), exists: async (path: string) => files.has(path),
   } } } as unknown as Parameters<typeof legacyVault>[0];
@@ -64,11 +73,15 @@ test("a mixed vault reads Personal notification data only for the recognized sou
   const source = provider as OldVersion;
   const mixed = (await source.records(new AbortController().signal))!.host.device!;
   equal(mixed.edition, "mixed");
+  deepStrictEqual(mixed.ids, [teamId, soloId]);
+  await rejects(mixed.file("orbit-sync", "device.json"), { code: "forbidden" });
+  await rejects(mixed.file("orbit-sync", "../signers-pin.json"), { code: "forbidden" });
   equal(await mixed.file("orbit-notify", "data.json"), "earlier-notices");
   await rejects(mixed.file("orbit-identity", "data.json"), { code: "forbidden" });
   await rejects(mixed.file("orbit-notify", "../data.json"), { code: "forbidden" });
   files.delete("Orbit/store.json");
   const team = (await source.records(new AbortController().signal))!.host.device!;
+  deepStrictEqual(team.ids, [teamId]);
   await rejects(team.file("orbit-notify", "data.json"), { code: "forbidden" });
 });
 
@@ -82,4 +95,14 @@ test("old move chains follow the original document, not the new note at its form
   deepStrictEqual(paths, [...files.keys()]);
   equal(trail.moved("A.md", "2026-09-01T00:00:00Z"), "C.md");
   equal(trail.moved("A.md", "2026-09-04T00:00:00Z"), "D.md");
+  const host = { paths: () => files.keys(), read: async (path: string) => files.get(path) };
+  const scans = await sources({
+    ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
+    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : null,
+  }, "mixed", [one], () => {}, async () => {});
+  const { input } = scans[0]!.source(one);
+  equal(input.person("me"), "gh-me");
+  equal(scans[1]!.source(one).input.person("me"), "self");
+  equal(input.private("A.md"), true);
+  equal(input.file("A.md", "2026-09-01T00:00:00Z"), "file:secret");
 });

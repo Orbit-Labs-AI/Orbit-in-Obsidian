@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, open, realpath, rm } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import type { SyncDevice } from "../../../contracts/sync.ts";
+import { settingsUnavailable, type SyncDevice } from "../../../contracts/sync.ts";
 import { Refusal } from "../../../kernel/index.ts";
 import { plain } from "../../../shared/old.ts";
 import { computer } from "../disk.ts";
@@ -110,7 +110,7 @@ export function deviceSync({ root, configDir }: Device, preserve: (version: stri
     async inspect() {
       let raw: Uint8Array | null;
       try { raw = await device.read(); }
-      catch { return "unavailable"; }
+      catch { return settingsUnavailable; }
       if (!raw) return null;
       try {
         const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));

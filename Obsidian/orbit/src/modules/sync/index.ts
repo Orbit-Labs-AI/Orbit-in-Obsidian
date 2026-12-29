@@ -28,7 +28,7 @@ export default implement(syncModule, async context => {
     telling = true;
     void Promise.resolve().then(() => { telling = false; if (!context.signal.aborted) context.emit(syncChanged, null); });
   };
-  const actions = await controls(context, tell);
+  const actions = await controls(context, tell, carrier);
   const presence = editingPresence(context, () => guard);
   const look = (now: Transport) => {
     const { phase, waiting, says } = now.state;
@@ -54,7 +54,7 @@ export default implement(syncModule, async context => {
       ...review.operations,
       ...actions.operations,
       ...presence.operations,
-      syncSettle: { run: (_, turn) => actions.settle(carrier, turn.signal) },
+      syncSettle: { run: (_, turn) => actions.settle(turn.signal) },
       async openSync(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(syncPage);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -105,7 +105,7 @@ export default implement(syncModule, async context => {
     },
     gives: {
       ...review.gives,
-      "sync.boundary": { settle: signal => actions.settle(carrier, signal), pending: actions.pending },
+      "sync.boundary": { settle: actions.settle, pending: actions.pending },
       "sync.editing-item": presence.status, "sync.page": page, "sync.status-item": statusItem,
     },
   };
