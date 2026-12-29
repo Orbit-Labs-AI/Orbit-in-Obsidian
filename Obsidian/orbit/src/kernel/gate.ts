@@ -183,6 +183,8 @@ export class Gate {
   readonly #inspections = new WeakMap<Eye, Caller>();
   inspecting(eye: Eye): Caller | undefined { return this.#inspections.get(eye); }
   readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
+  readonly #reachKeys = new WeakMap<Caller, { readonly req: string; readonly sum: string }>();
+  reachRequest(caller: Caller): { readonly req: string; readonly sum: string } | undefined { return this.#reachKeys.get(caller); }
   press(plan?: string): Gesture {
     const press = Object.freeze({}) as Gesture;
     this.#presses.set(press, plan);
@@ -333,6 +335,7 @@ export class Gate {
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     if (via === "note" && !noteStep && (operation.does === "read" || !operation.inNotes)) return no("not-allowed", `${operation.id} cannot be started from a note`, "笔记中不可触发此操作");
+    if (via === "note" && operation.does !== "read" && operation.inNotes === false) return no("person-only", "Start this action directly in the window.", "请在窗口中直接执行此操作。");
     if (personOnly(operation, caller) && (by.agent || (via !== "window" && via !== "note"))) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     return { yes: true };
   }
@@ -1250,6 +1253,7 @@ export class Gate {
       try {
         const result = await this.#work.limit(60_000, signal, async turn => {
           const active = { ...caller, pressed: press, importing: pressed && !!operation.imports, signal: turn, noteStep: via === "note", hops: (caller.hops ?? 0) + 1 };
+          if (key && sum) this.#reachKeys.set(active, { req: key, sum });
           await this.#enter(living.signal, active, true);
           admit(turn);
           if (key && !this.#store.lookUp.get(reaches, key)) {
@@ -1284,6 +1288,7 @@ export class Gate {
       caller.skipped?.add(key);
       return { out };
     }
+    if (operation.id === "store.erase" && key && sum && this.#store.keys.get(key)?.sum === sum) return { out, act: this.#store.keys.get(key)!.act, ...(notice && { notice }) };
     if (!changes.length && (!key || operation.does === "read") && operation !== agree && !skips?.length) return { out, ...(notice && { notice }) };
     const proposal = this.#protect(caller, operation, changes, key);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
