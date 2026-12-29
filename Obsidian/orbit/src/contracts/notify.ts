@@ -231,10 +231,10 @@ export const checkLine = settingsPart({ id: "notify.test", feature: "notify.bann
 // How often
 
 export const groupMinutes = setting({
-  id: "notify.group-minutes", feature: "notify.folding", type: whole(5, 240), normal: 30, for: "person", agent: "may", level: "advanced", at: "notify/tuning", order: 10, when: { workspace: "team" },
-  name: { zh: "同类通知合并间隔", en: "Group repeated notifications" }, what: { zh: "将同一成员在设定时间窗口内（5 至 240 分钟）对同一篇笔记的连续修改合并为一条通知，避免高频编辑产生过多提醒。", en: "Combines repeated edits by the same member on one note within this time window (5 to 240 minutes) into a single notification." },
-  says: { some: { zh: "同一篇笔记在 {<n> 分钟}内的多次修改，只通知我一次。", en: "Several edits of one note within {<n> minutes} make one notification." } },
-  words: [{ zh: "合并 折叠 防打扰 连续通知 刷屏", en: "group fold coalesce minutes spam repeated alerts" }, { zh: "别人改一次弹十条通知", en: "getting too many notifications for rapid edits" }],
+  id: "notify.group-minutes", feature: "notify.folding", type: whole(5, 240), normal: 30, for: "person", agent: "may", level: "advanced", at: "notify/tuning", order: 10,
+  name: { zh: "同类通知合并间隔", en: "Group repeated notifications" }, what: { zh: "同一来源连续更新同一任务或笔记时，首次通知后的一段时间内不再弹出横幅。间隔可设为 5 至 240 分钟，同一讨论中的评论固定为 5 分钟。", en: "After the first banner, repeated updates to the same task or note from the same source stay quiet for 5 to 240 minutes. Comments in a thread always use a 5-minute interval." },
+  says: { some: { zh: "同一来源在 {<n> 分钟}内多次更新同一任务或笔记，只通知我一次。", en: "Show at most one banner in {<n> minutes} for updates to the same task or note from the same source." } },
+  words: [{ zh: "合并 折叠 防打扰 连续通知 刷屏", en: "group fold coalesce minutes spam repeated alerts" }, { zh: "连续修改弹出多条通知", en: "getting too many notifications for rapid edits" }],
   replaces: ["team", "personal"].map(edition => ({
     key: `${edition}/orbit-notify/setting/foldMinutes`,
     read: (old: Json) => typeof old === "number" && Number.isFinite(old) ? Math.min(240, Math.max(5, Math.round(old))) : undefined,

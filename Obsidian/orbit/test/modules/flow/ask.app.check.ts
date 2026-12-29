@@ -12,7 +12,9 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 
 const below = async (label: string, words: string) => {
   await hand.until(label, words => {
-    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1);
+    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=radio]")].filter(one =>
+      one.getClientRects().length && !one.hasAttribute("data-blocked") && one.getAttribute("aria-disabled") !== "true"
+      && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
     found?.scrollIntoView({ block: "center" });
     return !!found;
   }, words);
@@ -43,25 +45,22 @@ const steps: [string, () => Promise<void>][] = [
     await settings();
     await below("connect", "Connect an account");
     await below("the provider", "Google");
-    await into('.orbit-dialog input[type="text"]', "My key");
+    await hand.until("the provider is selected", () => document.querySelector('.orbit-dialog [role=radio][aria-checked=true]')?.textContent?.trim() === "Google");
     await into('.orbit-dialog input[type="password"]', sampleKeys.google);
     await below("save", "Connect");
-    await closed();
-    await hand.until("the account", shows, "Google, ready");
-    await below("choose", "Choose a model");
+    await hand.until("the models", () => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes("Choose a model"));
+    await hand.until("a model of the account is marked", () => !!document.querySelector(".orbit-dialog [role=option][aria-selected=true]"));
     await into('.orbit-dialog input[role="combobox"]', MODEL);
     await hand.until("the model", model => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(model), MODEL);
     await hand.key("Enter", "Enter", 13);
     await below("use it", "Use " + MODEL);
-    await closed();
-    await below("pay", "Pay with “My key”");
-    await below("read", "Read and decide");
+    await hand.until("where the words go", shows, "go to Google");
     await below("agree", "Agree");
     await closed();
   }],
   ["one press adds the first automation from the ready example, and the dialog says who answers and who pays", async () => {
     await below("add", "Add the first one");
-    await hand.until("the terms", shows, "paid by “My key”");
+    await hand.until("the terms", shows, "paid by “Google”");
     await hand.picture("1-dialog");
     await hand.clickOn(".orbit-dialog .cm-content");
     await hand.run(() => { const words = document.querySelector(".orbit-dialog .cm-content")!; getSelection()!.selectAllChildren(words); });

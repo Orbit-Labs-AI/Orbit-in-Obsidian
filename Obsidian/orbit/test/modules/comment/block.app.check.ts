@@ -8,7 +8,7 @@ const BODY = [
   "$$\na^2 + b^2\n$$", "> [!note] Mind\n> the gate", "```js\npay();\n```", "## Crew", "The crew is small.",
 ].join("\n\n") + "\n";
 const lines = Array.from({ length: 5_000 }, (_, at) => at % 40 ? "- item " + at + " with some words" : "\n## Part " + at + "\n").join("\n");
-const { session, hand, send, size, note, command, until, same, mobile } = await sideWalk("comment-block", { [NOTE]: BODY, [LONG]: lines });
+const { session, hand, finger, send, size, note, command, until, same, mobile } = await sideWalk("comment-block", { [NOTE]: BODY, [LONG]: lines });
 
 const mode = (wanted: "live" | "source" | "preview") => hand.run(async wanted => {
   const leaf = (window as any).app.workspace.getLeavesOfType("markdown")[0], state = leaf.getViewState();
@@ -167,15 +167,33 @@ await walk(session, hand, "comment-block", async () => { await until("Obsidian s
     await begin();
     const { x, y } = await hand.run(() => { const one = [...document.querySelectorAll<HTMLElement>(".cm-line")].find(line => line.innerText.includes("two boats"))!.getBoundingClientRect(); return { x: one.left + 60, y: one.top + one.height / 2 }; });
     await send("Input.synthesizeTapGesture", { x, y, duration: 50, gestureSourceType: "touch" });
-    await chosen("List item · Harbour › Fees");
+    const selection = '.orbit-note-strip button[aria-haspopup="menu"]';
+    const selected = (name: string) => until("the selected blocks: " + name, (selector, name) =>
+      document.querySelector<HTMLElement>(selector)?.innerText.trim() === name, selection, name);
+    const checkTargets = async (selector: string) => {
+      const small = await hand.run(selector => [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length).map(one => {
+        const { width, height, left, right } = one.getBoundingClientRect();
+        return { name: one.getAttribute("aria-label") ?? one.innerText, width: Math.round(width), height: Math.round(height), out: left < 0 || right > innerWidth };
+      }).filter(one => one.width < 44 || one.height < 44 || one.out), selector);
+      same("too small or cut off", small, []);
+    };
+    await selected("List item · Harbour › Fees");
     await framed("the item", ".cm-line", ["two boats"]);
-    const small = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-strip button")].filter(one => one.getClientRects().length).map(one => { const { width, height, right } = one.getBoundingClientRect(); return { name: one.getAttribute("aria-label") ?? one.innerText, width: Math.round(width), height: Math.round(height), out: right > innerWidth }; }).filter(one => one.width < 44 || one.height < 44 || one.out));
-    same("too small or cut off", small, []);
+    await checkTargets(".orbit-note-strip button");
     await hand.picture("4-phone");
-    await hand.press("larger", "The next one too");
-    await chosen("2 blocks · Harbour › Fees");
-    await hand.press("take it", "Comment");
-    await until("the box", () => (document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "").includes("three boats"));
+    await finger.tap(selection);
+    const more = '[role="menu"] [role="menuitem"][data-line="more"]';
+    await until("the selection menu offers the next block", selector => document.querySelector<HTMLElement>(selector)?.innerText.trim() === "Add the next block", more);
+    await checkTargets('[role="menu"] [role="menuitem"]');
+    await finger.tap(more);
+    await selected("2 blocks · Harbour › Fees");
+    await framed("both items", ".cm-line", ["two boats", "three boats"]);
+    const take = '.orbit-note-strip button[data-tone="main"]';
+    await until("Comment is the main action", selector => document.querySelector<HTMLElement>(selector)?.innerText.trim() === "Comment", take);
+    await checkTargets(".orbit-note-strip button");
+    await finger.tap(take);
+    await until("the box quotes both items", () => document.querySelector<HTMLElement>(".orbit-dialog .orbit-thread-passage-text")?.innerText.trim().replace(/\s+/g, " ") === "two boats three boats");
+    await unchanged();
     await hand.picture("5-phone-box");
   }],
 ], /reading 'containerEl'/);

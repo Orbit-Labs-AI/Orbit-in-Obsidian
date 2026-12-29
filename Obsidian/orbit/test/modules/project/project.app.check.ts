@@ -61,7 +61,7 @@ await walk(session, hand, "project", ready, [
   ["a task names its project, and one press opens it", async () => {
     await call("detail.open", { item: task });
     await titled(plates);
-    await hand.reach("the project in the sentence of the task", name => [...document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) .orbit-sentence-pattern [role=link]")].find(one => one.innerText.trim() === name), name);
+    await hand.reach("the project in the facts of the task", name => [...document.querySelectorAll<HTMLElement>('.orbit-dialog-body:not([inert]) .orbit-property-list[data-along="row"] [data-orbit-property="where"] [role=link]')].find(one => one.innerText.trim() === name), name);
     await titled(name);
     await stands(say("10 项任务完成了 1 项", "1 of 10 tasks done"));
     await stands(say("24 篇笔记", "24 notes"));
