@@ -299,6 +299,16 @@ test("An occurrence due on asOf itself is never treated as missed, and advancing
   assert.deepEqual(shifted.next, { scheduled: "2027-06-01", effective: "2027-06-01", shifted: false });
 });
 
+test("A completed task advances past a holiday moved onto today and visits both days of a fortnight", () => {
+  const calendar = createWorkCalendar({ region: "US" });
+  const after = (day: Day, rule: RecurrenceRule) => advanceRecurrence({ ...rule, from: "completion" },
+    { start: day, scheduled: day, asOf: day, calendar }).next?.effective;
+  assert.equal(after("2027-03-05", { frequency: "daily", onNonWorking: "previous-working-day" }), "2027-03-08");
+  const fortnight = { frequency: "weekly", interval: 2, weekdays: [1, 3] } as const;
+  assert.equal(after("2027-03-01", fortnight), "2027-03-03");
+  assert.equal(after("2027-03-03", fortnight), "2027-03-15");
+});
+
 test("Both anchors check sparse dates, even after several rejected anniversaries", () => {
   const calendar = createWorkCalendar({ region: "US" });
   for (const from of ["calendar", "completion"] as const) {

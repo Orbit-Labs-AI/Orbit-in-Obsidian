@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { act, amongOf, detailModule, itemKind, openItem, openNew, placesOf, type FieldData, type ItemData, type PartData, type Seen } from "../../../src/contracts/detail.ts";
+import { repeat } from "../../../src/contracts/repeat.ts";
 import { day, each, flag, key, long, maybe, number, one, operation, shape, text, type Key, type Revision } from "../../../src/kernel/index.ts";
 import { along, arrange, changed, commandOf, controlOf, hasValue, nameOfField, sentenceOf, ticked } from "../../../src/modules/detail/rules.ts";
 import { seeded } from "../../kit/world/world.ts";
@@ -66,6 +67,7 @@ test("the control follows from the type, also of a value that may be missing", (
   const all = { line: text(9), long: long(9), choice: one({ a: name("A"), b: name("B") }), switch: flag(), number: number(0, 9), day: maybe(day()), one: maybe(key("task")), many: each(key("task"), 9), words: each(text(9), 9) };
   deepStrictEqual(Object.values(all).map(controlOf), Object.keys(all));
   strictEqual(controlOf(maybe(one({ a: name("A") }))), "choice");
+  strictEqual(controlOf(maybe(repeat)), "repeat");
   strictEqual(controlOf(each(shape({ to: text(9) }), 9, member => member.to)), "many");
   throws(() => controlOf(shape({ a: flag() })), /no control/);
 });

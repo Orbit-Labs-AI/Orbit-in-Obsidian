@@ -361,6 +361,18 @@ export async function runCommentDeleteAppCheck() {
     assert.equal(withAgent.text.includes(SECRET_AGENT_ID), false, "raw agent.id must never appear in UI: " + withAgent.text);
     assert.ok(/\bAgent\b|智能体/.test(withAgent.text), "agent fallback display name must appear");
 
+    const changeElsewhere = (operation: string) => session.host.eval(async (op: string, thread: string) => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      const rows = orbit.part("comment").of.collections.find((one: any) => one.id === "comment.threads");
+      await orbit.me.call(orbit.named(op), { thread }, { expect: orbit.me.get(rows, thread).$.revision });
+    }, operation, ids.threadId);
+    await changeElsewhere("comment.delete-thread");
+    await waitUi(session, "a deletion outside the window removes the open thread's words", snap =>
+      snap.entries === 0 && snap.text.includes("这段讨论已删除") && !snap.text.includes("anchor") && !snap.text.includes("clearance"));
+    await changeElsewhere("comment.restore-thread");
+    await waitUi(session, "restoring elsewhere returns all entries without reopening", snap =>
+      snap.entries === 3 && snap.text.includes("anchor") && snap.text.includes("clearance"));
+
     const visualMatrix: Array<{
       readonly state: string;
       readonly size: string;
@@ -610,9 +622,13 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "confirm before offline answer", snap => snap.confirmText.includes("4 条评论"));
     await clickMatching(session, '[role="alertdialog"] button', ["删除整段讨论", "Delete thread"]);
     await waitUi(session, "thread hidden before offline answer", snap => snap.text.includes("已删除") && !snap.text.includes("未解决的讨论"));
-    await dismissToasts(session);
     await arrive("comment:laterreply02");
     await waitUi(session, "new comment brings the thread back", snap => snap.text.includes("未解决的讨论") && !snap.text.includes("已删除"));
+    const beforeExpired = (await readLogActs(session.vault)).length;
+    await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
+    await waitUi(session, "Undo explains that the thread is already back", snap => snap.toastText.includes("无需撤销"));
+    assert.equal((await readLogActs(session.vault)).length, beforeExpired);
+    await dismissToasts(session);
     await clickMatching(session, '[role="dialog"] .orbit-item-link', []);
     const shown = await waitUi(session, "exactly one explanation above the whole thread", snap =>
       snap.entries === 5 && snap.text.includes("anchor") && snap.text.includes("你曾删除这个讨论。之后有新评论，所以重新显示。"));
