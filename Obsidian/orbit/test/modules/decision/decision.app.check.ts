@@ -46,6 +46,18 @@ const matrix = async (name: string) => {
   }
   await size(1100);
 };
+const foldedSays = (fold: string, words: string, visible: readonly string[]) => hand.until(
+  `folded ${fold} says: ${words}`,
+  (fold, words, visible) => {
+    const button = document.querySelector<HTMLElement>(`.orbit-dialog .orbit-disclosure button[data-fold="${fold}"]`);
+    if (!button || button.getAttribute("aria-expanded") !== "false") return false;
+    const labelled = button.getAttribute("aria-labelledby");
+    const accessible = (labelled ? document.getElementById(labelled)?.textContent : button.innerText)?.trim() ?? "";
+    const shown = button.innerText;
+    return accessible.includes(words) && (!labelled || visible.every(part => shown.includes(part)));
+  },
+  fold, words, visible,
+);
 const into = async (selector: string) => {
   await hand.until("field " + selector, selector => !!document.querySelector(selector), selector);
   await hand.run(selector => document.querySelector(selector)?.scrollIntoView({ block: "center" }), selector);
@@ -79,7 +91,11 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
     await into(`${area} input[placeholder="${say("新选项，按回车添加", "New option, Enter to add")}"]`);
     await hand.type(text);
     await hand.key("Enter", "Enter", 13);
-    await hand.until("option " + text, (selector, text) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(text)), choice, text);
+    if (text === north) {
+      await hand.until("option " + text, (selector, text) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(text)), choice, text);
+    } else {
+      await hand.until("option " + text, (selector, text) => [...document.querySelectorAll<HTMLInputElement>(selector)].some(el => !el.hasAttribute("placeholder") && el.value === text), field, text);
+    }
   }
   for (const [index, label, words] of [
     [0, say("添加优点", "Add a point for"), say("全书轻 90 克", "The book weighs 90 g less")],
@@ -93,10 +109,14 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
     }, field, label, index);
     await hand.type(words);
     await hand.key("Enter", "Enter", 13);
-    await hand.until("saved point", (selector, text) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(text)), choice, words);
+    await hand.until("saved point", (selector, text) => [...document.querySelectorAll<HTMLInputElement>(selector)].some(el => !el.hasAttribute("placeholder") && el.value === text), field, words);
   }
   await hand.run(() => document.querySelector(".orbit-dialog .orbit-answers")?.scrollIntoView({ block: "center" }));
   await hand.press("close editing", say("编辑完了", "Done editing"));
+  await hand.until("options stand as choices", (selector, expected) => {
+    const items = [...document.querySelectorAll<HTMLElement>(selector)];
+    return items.length === 3 && expected.every(text => items.some(el => el.innerText.includes(text)));
+  }, choice, [north, south, say("全书轻 90 克", "The book weighs 90 g less"), say("贵 11%", "Costs 11% more")]);
   await hand.run(selector => (document.querySelector(selector) as HTMLElement).focus(), choice);
   await hand.key("ArrowDown", "ArrowDown", 40);
   await hand.key(" ", "Space", 32);
@@ -141,7 +161,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await hand.until("saved reason", reason => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(reason), reason);
   await hand.picture("decided");
   assert.equal(await hand.run(selector => !!document.querySelector(selector), field), false, "the add field must not reopen after confirmation");
-  assert.ok(await hand.run(name => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(name), say("1 项后续任务", "1 dependent task")));
+  await foldedSays("relations", say("1 项后续任务", "1 dependent task"), [say("关联", "Relations"), "1"]);
   await session.relaunch();
   await ready();
   await command("decision.open");

@@ -14,6 +14,18 @@ const call = (id: string, input: object) => hand.run(async (id, input) => {
   return (await orbit.me.call(orbit.named(id), input)).out;
 }, id, input);
 const show = (words: string) => hand.until(words, words => document.body.innerText.includes(words), words);
+const foldedSays = (fold: string, words: string, visible: readonly string[]) => hand.until(
+  `folded ${fold} says: ${words}`,
+  (fold, words, visible) => {
+    const button = document.querySelector<HTMLElement>(`.orbit-dialog .orbit-disclosure button[data-fold="${fold}"]`);
+    if (!button || button.getAttribute("aria-expanded") !== "false") return false;
+    const labelled = button.getAttribute("aria-labelledby");
+    const accessible = (labelled ? document.getElementById(labelled)?.textContent : button.innerText)?.trim() ?? "";
+    const shown = button.innerText;
+    return accessible.includes(words) && (!labelled || visible.every(part => shown.includes(part)));
+  },
+  fold, words, visible,
+);
 const press = (words: string) => hand.reach(words, words => [...document.querySelectorAll<HTMLElement>("button, [role=button], [role^=menuitem]")].filter(one => one.getClientRects().length > 0 && !one.closest("[inert]") && one.innerText.trim() === words).at(-1), words);
 const answer = (at: number) => hand.reach(`answer ${at}`, at => document.querySelectorAll(".orbit-dialog-body:not([inert]) button.orbit-answers-press")[at], at);
 const stands = (at: number, on: boolean) => hand.until(`answer ${at} ${on}`, (at, on) => document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) button.orbit-answers-press")[at]?.ariaChecked === String(on), at, on);
@@ -41,7 +53,7 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   await show(say("投票中", "Voting"));
   await answer(0);
   await stands(0, true);
-  await show(say("2 人中 1 人已投票", "1 of 2 have voted"));
+  await foldedSays("votes", say("2 人中 1 人已投票", "1 of 2 have voted"), [say("投票", "Votes"), "1/2"]);
   await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog [role=radio][aria-checked=true]")!.focus());
   await hand.key("ArrowDown", "ArrowDown", 40);
   await cast(decision, [options[0]!.words]);
@@ -113,7 +125,7 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   assert.deepEqual(await over(), []);
   const before = await status();
   await hand.key("Enter", "Enter", 13, 4);
-  await show(say("已决定，后续改动也已完成。", "Decided, and what follows is done."));
+  await show(say("已决定，后续修改也已完成。", "Decided, and follow-up changes are done."));
   assert.deepEqual([(await get()).state, (await get()).reason, await status()], ["applied", reason, ["in-progress", "canceled"]]);
   await hand.picture("carried-out");
   await press(say("撤销", "Undo"));
