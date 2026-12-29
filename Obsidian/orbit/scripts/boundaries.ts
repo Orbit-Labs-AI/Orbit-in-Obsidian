@@ -51,11 +51,21 @@ function vaultReads(checker: Checker, file: string, source: ts.SourceFile, error
       }
     }
   }
+  function reader(node: ts.Node): string | undefined {
+    for (let next = node.parent; next; next = next.parent) {
+      if (!ts.isFunctionLike(next)) continue;
+      if (ts.isFunctionDeclaration(next)) return next.name?.text;
+      if (ts.isArrowFunction(next) && next.parent && ts.isVariableDeclaration(next.parent)
+        && ts.isIdentifier(next.parent.name)) return next.parent.name.text;
+      break;
+    }
+    return undefined;
+  }
   function visit(node: ts.Node) {
     if (ts.isVariableDeclaration(node) && node.initializer) bind(node.name, path(node.initializer));
     if (ts.isCallExpression(node)) {
       const read = path(node.expression);
-      if (forbiddenRead(file, read)) {
+      if (read && forbiddenRead(file, read, reader(node))) {
         errors.push(`${file}: ${read}: use a privacy-checked reader (see readVaultFile in modules/review/state.ts)`);
       }
     }
