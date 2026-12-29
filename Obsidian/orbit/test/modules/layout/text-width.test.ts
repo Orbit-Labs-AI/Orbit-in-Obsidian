@@ -16,13 +16,13 @@ import {
   type ResolvedTextWidth,
 } from "../../../src/contracts/layout.ts";
 import { offer, Orbit, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
-import { screens, type Screens } from "../../../src/ui/index.ts";
+import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-function fakeScreens(getOrbit: () => Orbit): Screens {
+function fakeScreens(getOrbit: () => Orbit, language: Screens["host"]["language"]): Screens {
   return {
-    host: { language: { value: "en", peek: () => "en" } as never, report: () => {}, life: { ended: false } as never } as never,
+    host: { language, report: () => {}, life: { ended: false } as never } as never,
     stay: signal => { const orbit = getOrbit(); return orbit.stay(orbit.me, signal); },
     pressed: () => undefined,
     here: {} as never,
@@ -60,12 +60,12 @@ async function openWidthEnv(options: {
   const modules: readonly Module[] = [{ of: layoutModule, load: async () => ({ default: layoutImpl }) }];
   const mac = new Device(world, modules);
   let orbit!: Orbit;
-  const base = mac.setup();
+  const base = mac.setup(), language = signal<"en" | "zh">("en");
   orbit = await world.finish(Orbit.open(mac.host(), modules, {
-    ...base,
+    ...base, language: () => language.peek(),
     ...(options.workspace ? { workspace: options.workspace } : {}),
     environment: { device: "computer" },
-    services: [...(base.services ?? []), offer(layoutHost, host), offer(screens, fakeScreens(() => orbit))],
+    services: [...(base.services ?? []), offer(layoutHost, host), offer(screens, fakeScreens(() => orbit, language))],
   }));
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
@@ -74,7 +74,7 @@ async function openWidthEnv(options: {
     world,
     orbit,
     appliedDevice,
-    getVisible: () => visible,
+    language, getVisible: () => visible,
     getCleared: () => cleared,
     setNoteWidth(w: number | null) { activeNoteWidth = w; },
   };
@@ -93,6 +93,17 @@ describe("text width", { tags: ["layout.text-width"] }, () => {
       );
       assert.equal(one.at, `${row.page}/${row.group}`);
     }
+  });
+
+  it("redraws the status badge immediately, without a width change", async () => {
+    const env = await openWidthEnv({});
+    const badge = () => env.getVisible().find(entry => entry.id === "layout.text-width-status")?.words;
+    assert.equal(badge(), "700 px");
+    env.language.value = "zh";
+    assert.equal(badge(), "700 像素");
+    env.language.value = "en";
+    assert.equal(badge(), "700 px");
+    await env.world.finish(env.orbit.close());
   });
 
   it("resolves layered precedence note > device > person > team > normal and supports widen/narrow/reset", async () => {

@@ -84,6 +84,8 @@ test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat 
   assert.equal(formatRepeat("biweekly", "zh"), "每两周");
   assert.equal(formatDay("2026-10-08", "zh", { relative: false, base: "2026-10-05" }), "10月8日 周四");
   assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu, Oct 8");
+  assert.deepEqual((["zh", "en"] as const).map(language => formatDay("2027-01-05", language, { base: "2026-12-29" })), ["1月5日 周二", "Tue, Jan 5"], "a day soon after New Year needs no year");
+  assert.deepEqual((["zh", "en"] as const).map(language => formatDay("2027-08-05", language, { base: "2026-12-29" })), ["2027年8月5日 周四", "Thu, Aug 5, 2027"]);
 });
 
 test("picker matcher finds Chinese, pinyin, typos, non-TGH names, and personal workspace filters out all colleagues and others' agents", { tags: ["ui.solo-copy-guard"] }, () => {
