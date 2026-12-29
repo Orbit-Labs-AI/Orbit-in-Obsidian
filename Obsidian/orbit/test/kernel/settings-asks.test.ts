@@ -35,6 +35,7 @@ const ASKING_SETTINGS: Readonly<Record<string, { readonly category: Category; re
   "telemetry.send": { category: "sends-data", reason: "Sends usage telemetry off the device." },
   "sync.method": { category: "sends-data", reason: "Selects how vault data is synced off this device." },
   "sync.git": { category: "sends-data", reason: "Sends and receives vault changes through a Git remote." },
+  "git.backup": { category: "sends-data", reason: "Sends eligible vault changes to the approved Git backup destination." },
   "git.branch": { category: "sends-data", reason: "Selects which Git branch is committed and synced to the remote." },
   "git.runner": { category: "sends-data", reason: "Selects which Git runner pushes and pulls vault changes." },
   "git.ask-github-first": { category: "sends-data", reason: "Sends pre-pull network requests to GitHub." },

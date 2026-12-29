@@ -45,7 +45,7 @@ export const gitPlatforms = {
 } as const;
 
 export const gitBackup = setting({
-  id: "git.backup", feature: "git.live-backup", type: flag(), normal: false, for: "device", level: "main", when: computer,
+  id: "git.backup", agent: "asks", feature: "git.live-backup", type: flag(), normal: false, for: "device", level: "main", when: computer,
   at: "sync/method", order: 30,
   name: { en: "Back up with Git", zh: "用 Git 备份" },
   what: {
@@ -61,7 +61,7 @@ export const gitBackup = setting({
 
 const advanced = { level: "advanced", at: "sync/git" } as const;
 export const askGitHubFirst = setting({
-  ...advanced, id: "git.ask-github-first", feature: "git.ask-github", type: flag(), normal: false, for: "team", order: 20,
+  ...advanced, id: "git.ask-github-first", agent: "asks", feature: "git.ask-github", type: flag(), normal: false, for: "team", order: 20,
   when: { ...gitSync, workspace: "team" },
   name: { en: "Check GitHub before fetching", zh: "拉取前先问 GitHub" },
   what: { en: "When GitHub is connected, ask if the branch changed to avoid an unnecessary fetch.", zh: "已连接 GitHub 时，先问分支有没有变化，省去不必要的拉取。" },
@@ -73,7 +73,7 @@ export const askGitHubFirst = setting({
 });
 
 export const gitBranch = setting({
-  ...advanced, id: "git.branch", feature: "git.fixed-branch", type: text(120), normal: "", for: "device", when: gitSync, order: 30,
+  ...advanced, id: "git.branch", agent: "asks", feature: "git.fixed-branch", type: text(120), normal: "", for: "device", when: gitSync, order: 30,
   name: { en: "Synced Git branch", zh: "指定同步分支" },
   what: { en: "Leave blank to pin the branch in use at first sync. Changing branches pauses sync.", zh: "留空则固定为首次同步时的分支。切到其他分支时暂停同步。" },
   says: {
@@ -84,7 +84,7 @@ export const gitBranch = setting({
 });
 
 export const gitInterval = setting({
-  ...advanced, id: "git.check-interval", feature: "git.check-interval", type: whole(5, 120), normal: 10, for: "device", when: gitSync, order: 10,
+  ...advanced, id: "git.check-interval", agent: "may", feature: "git.check-interval", type: whole(5, 120), normal: 10, for: "device", when: gitSync, order: 10,
   name: { en: "Remote check interval", zh: "检查远程仓库的间隔" },
   what: { en: "While you work, shorter intervals bring changes in sooner.", zh: "工作时，间隔越短，别处的修改到得越快。" },
   says: { some: { en: "While you work, this computer checks for updates every {<n> seconds}.", zh: "工作时，这台电脑每 {<n> 秒}检查一次更新。" } },
@@ -93,7 +93,7 @@ export const gitInterval = setting({
 });
 
 export const gitProgram = setting({
-  ...advanced, id: "git.program", feature: "git.program", type: text(300), normal: "", for: "device", when: computer, order: 40, restarts: true,
+  ...advanced, id: "git.program", agent: "asks", feature: "git.program", type: text(300), normal: "", for: "device", when: computer, order: 40, restarts: true,
   name: { en: "Git program", zh: "Git 程序路径" },
   what: { en: "Give a path only if Orbit cannot find Git or you want another version.", zh: "只在 Orbit 找不到 Git 或需要另一个版本时填写路径。" },
   says: {
@@ -105,7 +105,7 @@ export const gitProgram = setting({
 
 const runners = { orbit: { en: "Orbit", zh: "Orbit" }, "obsidian-git": { en: "Obsidian Git", zh: "Obsidian Git" } };
 export const gitRunner = setting({
-  ...advanced, id: "git.runner", feature: "git.obsidian-git-handover", type: one(runners), normal: "orbit", for: "device", when: computer, order: 50,
+  ...advanced, id: "git.runner", agent: "asks", feature: "git.obsidian-git-handover", type: one(runners), normal: "orbit", for: "device", when: computer, order: 50,
   name: { en: "Who runs Git", zh: "由谁运行 Git" },
   what: { en: "Only one plugin can run Git automatically. Switching back restores the previous timers.", zh: "只有一个插件能自动运行 Git。交回原插件时恢复之前的定时设置。" },
   says: {
