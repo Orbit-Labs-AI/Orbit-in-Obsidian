@@ -7,7 +7,7 @@ import {
   type Found, type Listed, type WaitingSource,
 } from "../../../src/contracts/inbox.ts";
 import { createTask, finishSeen, finishTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { contract, give, implement, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Day, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { createLeavingFlush, readCachedSnapshot, readSettledSnapshots } from "../../../src/modules/inbox/entries.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -392,7 +392,7 @@ test("inbox.agent-list lets an agent read waiting entries with metadata, search,
 
 test("inbox.badge counts only actionable waiting entries and updates live as items settle", { tags: ["inbox.badge"] }, async () => {
   const { world, me, agent, finish, orbit } = await alone();
-  const dueSoon = new Date(world.now + 2 * 24 * HOUR).toISOString().slice(0, 10);
+  const dueSoon = new Date(world.now + 2 * 24 * HOUR).toISOString().slice(0, 10) as Day;
   const { tasks: [soonTask] } = await me(createTask, { title: "Soon due only", due: dueSoon });
   const { tasks: [submitted] } = await me(createTask, { title: "Needs acceptance", due: null });
   await agent(submitTask, { tasks: [submitted!], report: "Ready" }, { expect: orbit.me.get(tasks, submitted!)!.$.revision });
