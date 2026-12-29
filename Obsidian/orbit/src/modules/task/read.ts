@@ -11,6 +11,7 @@ import { compileFilter, isFilter, type FieldValue } from "../../shared/filter.ts
 import { closed, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf, concerns } from "../../shared/held.ts";
 import { previewText, stripPreview } from "../../shared/whole-text.ts";
+import { taskPassageFiles, visiblePassages } from "./passages.ts";
 import { ownAssignees, rights } from "./rights.ts";
 import { Trash } from "./trash.ts";
 import { changed, missing as missingTask, need, type Work } from "./work.ts";
@@ -196,9 +197,13 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
       const name = work.fileName(eye, key);
       return !name ? [] : [{ place: key, row: { key, name } }];
     })),
+    passages: (() => {
+      const shown = visiblePassages(eye, row.passages, file => work.fileKnown(file, eye));
+      return page(input, "passages", () => shown.shown.map(one => ({ place: one.anchor, row: one })));
+    })(),
     threads: page(input, "threads", () => threads.flat().map(row => ({ row, place: row.key }))),
     runs: page(input, "runs", () => (runsFor(work, [key], eye).get(key) ?? []).map(row => ({ row, place: row.key }))),
-    partial: missing(row) || path.some(key => missing(index.rows.get(key)!)),
+    partial: missing(row) || visiblePassages(eye, row.passages, file => work.fileKnown(file, eye)).partial || path.some(key => missing(index.rows.get(key)!)),
   };
   return bounded(result);
 }
@@ -276,7 +281,11 @@ export function reads(work: Work): Reads {
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
             prerequisites: row.prerequisites.filter(visible), related: work.sources.related(key, eye, index.related.get(key)).filter(visible), files,
-            file: row.home && work.fileName(eye, row.home.file) ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
+            file: [...new Set([
+              ...row.home && work.fileName(eye, row.home.file) ? [row.home.file] : [],
+              ...files,
+              ...taskPassageFiles(eye, row.passages).filter(file => work.fileKnown(file, eye)),
+            ])], start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
             askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,
             created: ((at: string | null) => at ? localDay(at) : null)(writtenAt(row.$.made)),

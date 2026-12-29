@@ -91,7 +91,7 @@ export const modules: readonly Module[] = [
   { of: guarded(reviewModule, recordRule(reviews, mayChangeReview), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
-  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
+  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/wire.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
   { of: uiModule, load: () => import("./ui/index.ts") },
 ];

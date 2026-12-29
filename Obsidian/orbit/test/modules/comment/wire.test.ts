@@ -303,6 +303,7 @@ async function createHarness(options: HarnessOptions = {}) {
   };
   const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], ...connected, ...options.withAnchors ? [anchorStand] : []];
   if (options.withTasks) modules.push(...registeredModules.filter(({ of }) => ["task", "project", "detail"].includes(of.id)));
+  if (options.withTasks && !options.withAnchors) modules.push(anchorStand);
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false
       ? []

@@ -1,8 +1,9 @@
+import { anchors as anchorsPoint, type Anchors, type FileKey } from "../../contracts/anchor.ts";
 import { inConflict } from "../../contracts/docmodel.ts";
 import { registeredFiles } from "../../contracts/document.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { beside, tasks, TieSources, type Beside, type FileKey, type Task, type TaskAction, type TaskKey } from "../../contracts/task.ts";
-import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
+import { askers as askersPoint, beside, openFromSelection, tasks, TieSources, type Askers, type Beside, type Task, type TaskAction, type TaskKey } from "../../contracts/task.ts";
+import { Refusal, type Context, type Eye, type Item, type Look, type Of } from "../../kernel/index.ts";
 import { conflictsIn } from "../../shared/markdown/conflict.ts";
 import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
@@ -15,21 +16,32 @@ export function requireResolved(text: string) {
   if (conflictsIn(text).length) throw new Refusal("in-conflict", inConflict);
 }
 
+export interface WorkHooks {
+  readonly anchors?: () => Anchors | undefined | Promise<Anchors | undefined>;
+  readonly askers?: () => Askers | undefined | Promise<Askers | undefined>;
+  readonly fileKnown?: (file: FileKey, eye: Look) => boolean;
+  readonly openFromSelection?: (input: Of<typeof openFromSelection.input>, eye: Eye) => Promise<Of<typeof openFromSelection.output>>;
+}
+
 export class Work {
   readonly context: Context;
   get register() { return this.sources.register; }
   readonly sources: TieSources;
+  readonly hooks: WorkHooks;
   #identity: Item<Record<string, never>, IdentityReads> | undefined;
   readonly homes = new Map<FileKey, Set<TaskKey>>();
   #beside: readonly Beside[] = [];
   #offered: readonly Item<{ readonly readable?: true }, Beside>[] = [];
+  #anchors: readonly Item<Record<string, never>, Anchors>[] = [];
+  #askers: readonly Item<Record<never, never>, Askers>[] = [];
   readonly #listed = Promise.withResolvers<void>();
 
   onBeside?: () => void;
 
-  constructor(context: Context) {
+  constructor(context: Context, hooks: WorkHooks = {}) {
     this.context = context;
     this.sources = new TieSources(context);
+    this.hooks = hooks;
     if (context.workspace.kind === "solo") context.items(identityReads, items => { this.#identity = items[0]; });
     context.items(beside, items => {
       this.#offered = items.filter(item => item.data.readable);
@@ -39,6 +51,8 @@ export class Work {
       this.#beside = sources;
       this.onBeside?.();
     });
+    context.items(anchorsPoint, items => { this.#anchors = items; });
+    context.items(askersPoint, items => { this.#askers = items; });
   }
 
   get beside() { return this.#beside; }
@@ -53,6 +67,22 @@ export class Work {
   async discussions() {
     await this.#listed.promise;
     return Promise.all(this.#offered.map(item => item.code ?? item.load()));
+  }
+
+  async anchors(): Promise<Anchors | undefined> {
+    if (this.hooks.anchors) return this.hooks.anchors();
+    const item = this.#anchors[0];
+    return item ? item.code ?? item.load() : undefined;
+  }
+
+  async askers(): Promise<Askers | undefined> {
+    if (this.hooks.askers) return this.hooks.askers();
+    const item = this.#askers[0];
+    return item ? item.code ?? item.load() : undefined;
+  }
+
+  fileKnown(file: FileKey, eye: Look): boolean {
+    return this.hooks.fileKnown ? this.hooks.fileKnown(file, eye) : Boolean(this.fileName(eye, file));
   }
 
   other(key: string, look: Look) {

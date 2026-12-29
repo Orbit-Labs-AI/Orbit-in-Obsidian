@@ -1,5 +1,6 @@
+import { createAnchor, passages as anchorPassages, quoteOf, type AnchorKey, type Evidence, type FileKey, type PersonId } from "../../contracts/anchor.ts";
 import {
-  cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  addTaskPassages, cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, openFromSelection, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Origin, type Passage, type PassageInput, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister } from "../../contracts/document.ts";
@@ -7,12 +8,13 @@ import { writeLine } from "../../contracts/task-notes.ts";
 import { Homes } from "../../shared/home.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { noProject, projects } from "../../contracts/project.ts";
-import { Refusal, type Day, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Day, type Eye, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
 import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, identities, people } from "../../shared/held.ts";
 import { applyTextEdits, checkWholeRead, wholeTextRefusal } from "../../shared/whole-text.ts";
+import { mentionTaskKey } from "./passages.ts";
 import { assignments, denied, rights, unknownPerson, wasAccepted } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
@@ -128,7 +130,50 @@ export function writes(work: Work): Writes {
     return days > 0 ? addDays(work.today, days) as Day : null;
   }
 
-  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void) {
+  type ResolvedEntry =
+    | { readonly kind: "existing"; readonly anchor: AnchorKey; readonly words: string }
+    | { readonly kind: "fresh"; readonly file: FileKey; readonly read: Evidence };
+  type PassagePlan = { readonly entries: readonly ResolvedEntry[]; readonly askedBy: PersonId | null };
+
+  async function resolvePassages(given: readonly PassageInput[], isPrivate: boolean, eye: Eye, findAsker: boolean): Promise<PassagePlan> {
+    const needsAnchors = given.some(item => !("anchor" in item));
+    const engine = needsAnchors ? await work.anchors() : undefined;
+    if (needsAnchors && !engine) throw new Refusal("anchors-off", createTask.refuses!["anchors-off"]!);
+    const entries: ResolvedEntry[] = [];
+    for (const item of given) {
+      if ("anchor" in item) {
+        const row = eye.get(anchorPassages, item.anchor);
+        if (!row || (!isPrivate && row.$.private) || (row.file && !work.fileKnown(row.file, eye))) {
+          throw new Refusal("private", createTask.refuses!.private!);
+        }
+        entries.push({ kind: "existing", anchor: item.anchor, words: item.words.slice(0, limits.passage) });
+      } else {
+        const found = await engine!.read(item.at, item.since, item.span);
+        if (!work.fileKnown(found.file, eye)) throw new Refusal("private", createTask.refuses!.private!);
+        entries.push({ kind: "fresh", file: found.file, read: found.read });
+      }
+    }
+    let askedBy: PersonId | null = null;
+    if (findAsker && entries.length) {
+      const first = entries[0]!;
+      const origin: Origin = first.kind === "existing"
+        ? first.anchor
+        : { file: first.file, version: first.read.version, place: first.read.place };
+      const provider = await work.askers();
+      askedBy = provider ? await provider.who(origin, eye) : null;
+    }
+    return { entries, askedBy };
+  }
+
+  function materializePassages(tx: Tx, entries: readonly ResolvedEntry[]): readonly Passage[] {
+    return entries.map(entry => {
+      if (entry.kind === "existing") return { anchor: entry.anchor, words: entry.words };
+      const { anchor } = tx.do(createAnchor, { file: entry.file, read: entry.read });
+      return { anchor, words: quoteOf(entry.read).slice(0, limits.passage) };
+    });
+  }
+
+  function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void, attached?: { readonly passages: readonly Passage[]; readonly askedBy: PersonId | null; readonly key?: TaskKey }) {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, due: _due, ...rest } = input;
     if (!title.trim()) refuse("untitled");
     const mine = !!personal || !!parent && (parent.$?.private ?? tx.private);
@@ -142,10 +187,11 @@ export function writes(work: Work): Writes {
     const assigneesToStore = assignments([], who, () => null, solo).change(context.device, offered).add;
     const key = tx.create(tasks, {
       ...rest, due: defaultDueDay(input, parent), title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
-      rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
+      rank: rank ?? "", archived: false, askedBy: attached ? attached.askedBy : tx.by.person, parent: parent?.key ?? null,
+      ...(attached && { passages: attached.passages }),
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
       editors: editors ? resolved(editors) : (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
-    }, { private: mine });
+    }, { private: mine, ...(attached?.key && { key: attached.key }) });
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;
   }
@@ -196,28 +242,89 @@ export function writes(work: Work): Writes {
   }
 
   return {
-    createTask(tx, { parent, subtasks = [], ...draft }) {
-      if (draft.home?.as === "line" && tx.by.agent) {
-        tx.authorize(getBlocks, { file: draft.home.file });
-        tx.authorize(patchNote);
-      }
-      if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
-        throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
-      }
-      const file = draft.home?.file ?? draft.files?.[0];
-      if (file && !parent && !draft.project && register.now) {
-        const note = register.now.about(file, tx.visible);
-        if (note.is === "here" && register.now.privacy(note.path, tx.visible) === "shared") {
-          const home = new Homes(tx.visible.all(projects)).of(note.path, register.now.keysOf(file, tx.visible)).home;
-          if (home) draft.project = home;
+    createTask: {
+      async checkUndo(act, eye) {
+        for (const step of act.do) if (step.in === tasks.id && !eye.deleted(tasks, step.id as TaskKey)) need(eye, step.id as TaskKey);
+      },
+      async look(input, eye) {
+        if (!input.passages?.length) {
+          if (input.mention !== undefined) throw new Refusal("mention-missing", createTask.refuses!["mention-missing"]!);
+          return null;
         }
-      }
-      const key = make(tx, draft, parent ? destination(tx, parent) : undefined);
-      const made = need(tx, key);
-      const next = append(tx, made);
-      const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
-      validateCreated(tx, keys);
-      return { tasks: keys, due: made.due };
+        if (input.mention !== undefined && !input.passages.some(one => "anchor" in one && one.anchor === input.mention)) {
+          throw new Refusal("mention-missing", createTask.refuses!["mention-missing"]!);
+        }
+        const isPrivate = !!input.private || Boolean(input.parent && eye.get(tasks, input.parent)?.$.private);
+        return resolvePassages(input.passages, isPrivate, eye, true);
+      },
+      do(tx, { parent, subtasks = [], passages: _given, mention, ...draft }, plan: PassagePlan | null) {
+        if (draft.home?.as === "line" && tx.by.agent) {
+          tx.authorize(getBlocks, { file: draft.home.file });
+          tx.authorize(patchNote);
+        }
+        if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
+          throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
+        }
+        const file = draft.home?.file ?? draft.files?.[0];
+        if (file && !parent && !draft.project && register.now) {
+          const note = register.now.about(file, tx.visible);
+          if (note.is === "here" && register.now.privacy(note.path, tx.visible) === "shared") {
+            const home = new Homes(tx.visible.all(projects)).of(note.path, register.now.keysOf(file, tx.visible)).home;
+            if (home) draft.project = home;
+          }
+        }
+        const resolvedPassages = plan ? materializePassages(tx, plan.entries) : undefined;
+        if (mention !== undefined) {
+          const derived = mentionTaskKey(mention);
+          const existing = tx.get(tasks, derived);
+          if (existing) {
+            if (!tx.visible.get(tasks, derived)) throw new Refusal("taken", createTask.refuses!.taken!);
+            check(tx, existing, "update");
+            if (resolvedPassages?.length) tx.change(tasks, derived, { passages: { add: resolvedPassages } });
+            return { tasks: [derived], due: existing.due };
+          }
+          if (tx.fate(tasks, derived) !== "unknown") throw new Refusal("taken", createTask.refuses!.taken!);
+          const key = make(tx, draft, parent ? destination(tx, parent) : undefined, undefined, { passages: resolvedPassages ?? [], askedBy: plan?.askedBy ?? null, key: derived });
+          const made = need(tx, key);
+          const next = append(tx, made);
+          const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
+          validateCreated(tx, keys);
+          return { tasks: keys, due: made.due };
+        }
+        const key = make(tx, draft, parent ? destination(tx, parent) : undefined, undefined, resolvedPassages ? { passages: resolvedPassages, askedBy: plan?.askedBy ?? null } : undefined);
+        const made = need(tx, key);
+        const next = append(tx, made);
+        const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
+        validateCreated(tx, keys);
+        return { tasks: keys, due: made.due };
+      },
+    },
+    addTaskPassages: {
+      async checkUndo(act, eye) {
+        for (const step of act.do) if (step.in === tasks.id && !eye.deleted(tasks, step.id as TaskKey)) {
+          const row = need(eye, step.id as TaskKey);
+          const { may, refusal } = rights(context, eye, eye.by, row);
+          if (!may("update")) throw refusal("update");
+        }
+      },
+      async look({ task, passages: given }, eye) {
+        if (!given.length) throw new Refusal("invalid", addTaskPassages.refuses!.invalid!);
+        const row = need(eye, task);
+        if (closed(row)) refuse("closed");
+        return resolvePassages(given, row.$.private, eye, false);
+      },
+      do(tx, { task }, plan: PassagePlan) {
+        const row = needVisible(tx, task);
+        if (closed(row)) refuse("closed");
+        check(tx, row, "update");
+        const resolvedPassages = materializePassages(tx, plan.entries);
+        tx.change(tasks, task, { passages: { add: resolvedPassages } });
+        return { task, anchors: resolvedPassages.map(one => one.anchor) };
+      },
+    },
+    openFromSelection(input, eye) {
+      if (!work.hooks.openFromSelection) throw new Refusal("anchors-off", openFromSelection.refuses!["anchors-off"]!);
+      return work.hooks.openFromSelection(input, eye);
     },
     splitTask: {
       async checkUndo(act, eye) { for (const { id } of act.do) if (!eye.deleted(tasks, id as TaskKey)) need(eye, id as TaskKey); },
