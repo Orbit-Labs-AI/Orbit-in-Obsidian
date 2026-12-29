@@ -159,6 +159,27 @@ async function refused(result: Promise<boolean | null>) {
   else assert.ok(outcome.reason instanceof Error && !(outcome.reason instanceof TypeError), String(outcome.reason));
 }
 
+for (const opened of [false, true]) test(`a right lost inside process leaves no journal or edit in a ${opened ? "visible" : "closed"} note`, async t => {
+  let allowed = true;
+  const run = boot(t, initial(), { before() { allowed = false; } });
+  const before = old.slice(1).replaceAll("\r\n", "\n");
+  const cm = new MemoryPane({ path, text: before, windowId: "main", onEdit() {}, onComposeEnd() {} });
+  if (opened) run.leaves.push({ view: {
+    file: run.file, editor: { cm }, lastSavedData: old.slice(1),
+    getViewType: () => "markdown", getViewData: () => cm.text, setViewData() {},
+  } });
+  assert.equal(run.controller.service.panes(path).length, opened ? 1 : 0);
+  await assert.rejects(run.controller.service.turn(path, origin, now => ({
+    write: now.raw + added,
+    check() { if (!allowed) throw fail("not-allowed"); },
+    then: saved => saved,
+  }), new AbortController().signal), { code: "not-allowed" });
+  assert.equal(run.image.raw, old);
+  assert.equal(cm.text, before);
+  assert.equal(run.image.rows.size, 0);
+  assert.equal(run.cuts.length, 0);
+});
+
 test("a dropped transaction, a cleared journal or a closed database stops the write before truncation", async t => {
   for (const fault of ["quota", "cleared", "unavailable"] as const) {
     const run = boot(t, initial(), { fault });

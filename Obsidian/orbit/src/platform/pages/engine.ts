@@ -6,6 +6,7 @@ import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contr
 import { bytesEqual, decodeBytes, decodeUtf8, encodeBytes, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
+import { originalBytes } from "../../shared/markdown/text.ts";
 import { bare, patchRaw, plain, styleOf, takeBack } from "./text.ts";
 import { Written, type Edited } from "./withdraw.ts";
 
@@ -125,6 +126,14 @@ function inMark(text: string, bom: boolean): string {
 
 function wholeClashes(words: readonly LooseWords[]): Map<string, Clash> {
   return clashKeys(words.map(({ base, text }) => ({ kind: "text", base, ours: text, theirs: "", from: 0, to: text.length })));
+}
+
+function saveRaw(panes: readonly ManagedPane[], disk: string, text: string): string {
+  for (const { pane } of panes) {
+    const restored = originalBytes(pane.state.doc, disk, text);
+    if (restored !== null) return restored;
+  }
+  return patchRaw(disk, text);
 }
 
 function recover(page: Page, found: string): string {
@@ -469,6 +478,7 @@ export class PagesEngine {
         outcome.is = "changed";
         return null;
       }
+      step.check?.();
       outcome.is = "written";
       return write;
     }, expected, () => { outcome.is = "changed"; });
@@ -502,6 +512,7 @@ export class PagesEngine {
       }
       const write = step.write === null ? null : bare(step.write);
       target = write === null ? panes[0]!.text() : plain(write);
+      if (write !== null) step.check?.();
       if (ended() || !this.#show(page, panes, target, origin.is === "orbit" ? "orbit.write" : "orbit.sync")) {
         await this.#undo(page, before, own, written, origin);
         return { answer: () => null };
@@ -531,6 +542,7 @@ export class PagesEngine {
             outcome.is = "changed";
             return null;
           }
+          step.check?.();
           outcome.is = "written";
           return write;
         }, expected, () => { outcome.is = "changed"; });
@@ -689,7 +701,7 @@ export class PagesEngine {
         const plan = this.#plan(page, disk, panes);
         const preOpen = [...clashKeys(plan.clashes)].filter(([key]) => !kept.has(key));
         if (!preOpen.length) {
-          const wanted = bare(patchRaw(disk, plan.text));
+          const wanted = bare(saveRaw(panes, disk, plan.text));
           if (wanted !== found) expected = { was: inMark(disk, bom), wanted: inMark(wanted, bom) };
         }
       }
@@ -704,7 +716,7 @@ export class PagesEngine {
         text = plan.text;
         open = [...clashKeys(plan.clashes)].filter(([key]) => !kept.has(key));
         if (open.length || !this.#settle(page, disk, panes, plan, this.#outside(page.path))) return null;
-        return Object.assign(settled, { plan, raw: patchRaw(disk, plan.text) }).raw;
+        return Object.assign(settled, { plan, raw: saveRaw(panes, disk, plan.text) }).raw;
       }, expected, () => {
         retry = true;
         delete settled.plan;

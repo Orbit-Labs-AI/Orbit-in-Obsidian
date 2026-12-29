@@ -3,10 +3,7 @@ import { pages, signal, type Origin, type PageNow, type Pages, type Pane, type S
 export { pages };
 export type { Origin, PageNow, Pages, Pane };
 
-export interface PageWork<T> {
-  readonly write: string | null;
-  then(saved: boolean): T;
-}
+export type { PageWork } from "../../kernel/index.ts";
 
 export interface PageChange {
   readonly path: string;

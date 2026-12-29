@@ -248,8 +248,9 @@ export type Origin =
   | { readonly is: "carrier" }
   | { readonly is: "other" };
 
+export interface PageWork<T> { readonly write: string | null; check?(): void; then(saved: boolean): T }
 export interface Pages {
-  turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null>;
+  turn<T>(path: string, origin: Origin, work: (now: PageNow) => PageWork<T>, signal: AbortSignal): Promise<T | null>;
   panes(path: string): readonly Pane[];
 }
 export interface NetMove {
