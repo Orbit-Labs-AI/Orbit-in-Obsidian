@@ -145,5 +145,14 @@ step("they go with the note into the other view and into a window of their own, 
   await hand.run(async () => { const { app } = window as any; await app.workspace.activeLeaf.openFile(app.vault.getAbstractFileByPath("Short.md")); });
   await still();
   assert.equal(await hand.run(() => document.querySelectorAll(".orbit-margin").length), 0);
+  const apart = await hand.run(async () => {
+    const { app } = window as any, leaf = app.workspace.openPopoutLeaf({ size: { width: 1000, height: 800 } });
+    await leaf.openFile(app.vault.getAbstractFileByPath("Long.md"));
+    for (let turn = 0; turn < 40 && !leaf.view.contentEl.querySelector(".orbit-margin [data-card]"); turn += 1) await new Promise(done => setTimeout(done, 50));
+    const strip = leaf.view.contentEl.querySelector(".orbit-margin"), found = [strip?.ownerDocument !== document, strip?.querySelectorAll("[data-card]").length > 0];
+    leaf.detach();
+    return found;
+  });
+  assert.deepEqual(apart, [true, true]);
 });
 await walk(session, hand, "margin", () => hand.until("the kernel runs", () => (window as any).app?.commands?.commands["orbit:strip.begin"]), steps);
