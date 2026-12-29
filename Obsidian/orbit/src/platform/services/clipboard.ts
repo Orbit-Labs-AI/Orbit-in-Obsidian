@@ -64,7 +64,7 @@ export function createClipboard(options: {
           throw new Refusal("failed", { en: "Could not write to the clipboard.", zh: "无法写入剪贴板。" });
         }
       }
-      throw new Refusal("off", { en: "Clipboard access is not available on this device.", zh: "此设备不支持写入剪贴板。" });
+      throw new Refusal("off", { en: "Clipboard access is not available on this device.", zh: "这台设备不支持写入剪贴板。" });
     },
   };
 }
