@@ -240,6 +240,7 @@ export const startRequest = operation({
 export interface Permit {
   readonly from: NonNullable<RequestRow["from"]>;
   readonly signal: AbortSignal;
+  readonly beyondDayLimit?: true;
   valid(): boolean;
 }
 export const permission = point<Record<never, never>, (input: NewRequest) => Permit | undefined>({

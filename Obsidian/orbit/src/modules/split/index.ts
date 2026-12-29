@@ -577,6 +577,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           if (!await host?.showExplorer?.()) throw new Refusal("missing", {
             zh: "请先启用 Obsidian 的文件列表。", en: "Enable Files in Obsidian first.",
           });
+          ui?.noticeSurface?.("split", "split.explorer", true);
           return { shown: true };
         },
       },

@@ -137,10 +137,20 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
     const name = roots.length === 1 ? shortName(roots[0]!.path) : "";
     if (name) surface.title(fill(words.title, { action: act, name }));
     const become = (ticket: string) => new Promise<Outcome>(done => {
-      stay.answer(result, { ticket }, outcome => {
+      let settled = false;
+      let stop: (() => void) | undefined;
+      const finish = (outcome: Outcome) => {
+        if (settled) return;
+        settled = true;
+        stop?.();
+        done(outcome);
+      };
+      stop = stay.answer(result, { ticket }, outcome => {
+        if (settled) return;
         waits.value = outcome.state === "retrying";
-        if (outcome.state !== "pending" && outcome.state !== "retrying") done(outcome);
+        if (outcome.state !== "pending" && outcome.state !== "retrying") finish(outcome);
       });
+      if (settled) stop();
     });
     const go = async ({ event }: From) => {
       const { plan, choices } = current.peek(), keep: string[] = [], stayAtts: string[] = [];

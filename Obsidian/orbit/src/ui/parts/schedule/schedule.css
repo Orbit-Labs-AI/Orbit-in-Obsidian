@@ -348,6 +348,10 @@
     padding-block-start: 1px;
   }
 
+  .orbit-schedule-chip > .orbit-schedule-chip-sub {
+    padding-inline-start: calc(1.125em + 4px);
+  }
+
   .orbit-schedule-chip-time {
     flex: none;
     color: var(--orbit-soft);
