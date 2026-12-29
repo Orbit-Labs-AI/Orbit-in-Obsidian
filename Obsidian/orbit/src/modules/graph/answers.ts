@@ -5,7 +5,7 @@ import {
 import type { ProjectKey } from "../../contracts/project.ts";
 import { limits, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Of } from "../../kernel/index.ts";
-import type { Day } from "../../shared/day.ts";
+type Day = NonNullable<Task["start"]>;
 import type { Plan, PlanMissing, Reason } from "../../shared/graph/read.ts";
 import { closed } from "../../shared/tasks.ts";
 import { faultsOf, goneTitles } from "./says.ts";

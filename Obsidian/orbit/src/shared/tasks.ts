@@ -1,4 +1,4 @@
-import type { Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
+import type { DeletedPlace, Prerequisite, Remainder as Place, Task, TaskKey as Key, Waiting } from "../contracts/task.ts";
 import type { ProjectKey as Project } from "../contracts/project.ts";
 import type { Day as CalendarDay } from "./day.ts";
 import { workingDayStepper } from "./days/index.ts";
@@ -245,7 +245,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
   }
 }
 
-export function taskReading<T extends Row, P extends Place = Place>(
+export function taskReading<T extends Row, P extends Place = DeletedPlace>(
   rows: Iterable<T>,
   options: {
     readonly today: string;

@@ -96,7 +96,7 @@ async function seedFixture(fixture: FixtureFile) {
     override setup(): Setup {
       return {
         ...super.setup(),
-        workspace: solo ? { kind: "solo" } : { kind: "team", name: "Coastal birds" },
+        workspace: { kind: solo ? "solo" : "team", name: solo ? "Solo" : "Coastal birds" },
       };
     }
   }
@@ -124,13 +124,16 @@ async function seedFixture(fixture: FixtureFile) {
           ? []
           : [{ to: "person", person: one.owner }];
     const initialStatus = one.status === "backlog" ? "backlog" : "todo";
+    const projectKey = one.project ? projectKeys.get(one.project) : undefined;
+    const parentKey = one.parent ? taskKeys.get(one.parent) : undefined;
+    type Day = NonNullable<Task["start"]>;
     const { out } = await world.finish(me.call(createTask, {
       title: one.title || "Untitled",
       status: initialStatus,
-      ...(one.project && projectKeys.has(one.project) && { project: projectKeys.get(one.project) }),
-      ...(one.parent && taskKeys.has(one.parent) && { parent: taskKeys.get(one.parent) }),
-      ...(one.start && { start: one.start }),
-      ...(one.due && { due: one.due }),
+      ...(projectKey && { project: projectKey }),
+      ...(parentKey && { parent: parentKey }),
+      ...(one.start && { start: one.start as Day }),
+      ...(one.due && { due: one.due as Day }),
       ...(one.estimate !== undefined && { estimate: one.estimate }),
       ...(assignees.length && { assignees }),
     }));
@@ -154,7 +157,7 @@ async function seedFixture(fixture: FixtureFile) {
       return true;
     });
     if (!readyToFinish.length) break;
-    const seen = finishSeen(readyToFinish.map(key => me.get(taskRecords, key)));
+    const seen = finishSeen(readyToFinish.map(key => me.get(taskRecords, key)!));
     await world.finish(me.call(finishTask, seen.input, { ...seen.options, press: orbit.press() }));
     for (const key of readyToFinish) doneLeft.delete(key);
   }
@@ -209,7 +212,7 @@ test("ugly.json on the real kernel gives nine tasks now, three ready, 2/20/27 fo
     assert.equal(limited.tasks.length, 3);
     const mine = (await world.finish(me.call(listNext, { mine: true }))).out;
     assert.deepEqual(mine.tasks.map(t => idOf.get(t.task)!).sort(), ["U-121", "U-123"]);
-    const guideNext = (await world.finish(me.call(listNext, { project: projectKeys.get("guide") }))).out;
+    const guideNext = (await world.finish(me.call(listNext, { project: projectKeys.get("guide")! }))).out;
     assert.ok(guideNext.all > 0 && guideNext.all < next.all);
 
     const u006 = (await world.finish(me.call(explainTask, { task: taskKeys.get("U-006")! }))).out;
