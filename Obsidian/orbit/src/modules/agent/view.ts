@@ -232,7 +232,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const one = (row: RequestSeen): Child[] => {
     const { request, state: is, why, unread } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
     const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.has(request), said = trouble.value?.request === request && trouble.value.says;
-    if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
+    if (!done && !missed && is === "answered" && ["placed", "undone"].includes(answer?.state ?? "placed")) return [];
     const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
     const reason = said || (!pending && (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
     const canAgain = Boolean(again && is === "failed" && !answer && why !== "unclear" && (!again.ready || again.ready()));
