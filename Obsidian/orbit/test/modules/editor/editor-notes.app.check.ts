@@ -322,10 +322,31 @@ export async function runEditorNotesAppCheck() {
       await new Promise(r => setTimeout(r, 150));
       const marksInTwoPanes = document.querySelectorAll(".orbit-note-mark[data-orbit-mark-id='thread:comment-1']").length;
 
+      const readingLeaf = app.workspace.getLeaf("split");
+      await readingLeaf.openFile(file, { state: { mode: "preview" } });
+      await new Promise(r => setTimeout(r, 250));
+      const readingMarks = document.querySelectorAll(".markdown-preview-view .orbit-note-mark[data-orbit-mark-id='thread:comment-1']").length;
+      const readingBadge = document.querySelector(".markdown-preview-view .orbit-note-mark-badge[data-orbit-mark-id='thread:comment-1']") as HTMLElement | null;
+      const clicksBeforeReadingBadge = (window as any).__orbitEditorNotesProbe.clicks.length;
+      readingBadge?.click();
+      const clicksAfterReadingBadge = (window as any).__orbitEditorNotesProbe.clicks.length;
+      const readingClickMode = (window as any).__orbitEditorNotesProbe.clicks.at(-1)?.mode ?? null;
+
       secondLeaf.detach();
-      return { marksInTwoPanes };
+      readingLeaf.detach();
+      return {
+        marksInTwoPanes,
+        readingMarks,
+        readingBadgeFound: Boolean(readingBadge),
+        readingBadgeDelta: clicksAfterReadingBadge - clicksBeforeReadingBadge,
+        readingClickMode,
+      };
     }, NOTE_PATH);
     assert.ok(splitAndModes.marksInTwoPanes >= 2, "marks must render in both Live Preview and Source mode split panes");
+    assert.ok(splitAndModes.readingMarks >= 1, "marks must render in Reading view");
+    assert.equal(splitAndModes.readingBadgeFound, true, "Reading view must render sibling mark badge");
+    assert.equal(splitAndModes.readingBadgeDelta, 1, "Reading view badge click must fire onClick exactly once");
+    assert.equal(splitAndModes.readingClickMode, "reading");
 
     const popoutHand = await otherWindow(session, async () => {
       await hand.run(async (notePath: string) => {
