@@ -55,7 +55,7 @@ async function moveFileWithRetry(
     if (!vault.get(src) || await proof(vault, src) !== evidence) {
       return { done: false, destination: dest, changed: true };
     }
-    const moved = await vault.move(src, dest, { links: "stay" });
+    const moved = await vault.move(src, dest, { links: "stay", evidence });
     if (moved) {
       takenKeys.add(pathKey(dest));
       return { done: true, destination: dest, changed: false };
@@ -121,8 +121,12 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
   };
 
   const trash = async (filePath: string, expected: string, attachment = false) => {
-    if (copyStore && !keptCopies.has(filePath)) {
+    const goes = vault.trashDestination?.() ?? "unknown";
+    if (row.disposal && row.disposal.goes !== goes) throw changed();
+    const withoutCopy = row.disposal?.withoutCopy.includes(filePath) ?? false;
+    if (copyStore && !keptCopies.has(filePath) && !withoutCopy) {
       const copy = await copyStore.keep(filePath);
+      if (!copy) throw new Refusal("full", copies.missing);
       await caller.call(noteCopies, { ticket, files: [{ path: filePath, copy }] }, {
         key: digest(JSON.stringify([ticket, filePath, copy])),
       });
@@ -130,7 +134,9 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
     }
     if (!isStillApproved(context, row)) return;
     if (await proof(vault, filePath, attachment ? "attachment" : "auto") !== expected) throw changed();
-    await vault.trash(filePath);
+    const copy = keptCopies.get(filePath) ?? null;
+    if (!copy && !withoutCopy && row.disposal) throw new Refusal("off", copies.missing);
+    await vault.trash(filePath, row.disposal ? { evidence: expected, copy, goes } : undefined);
   };
 
   const attempt = async (): Promise<MoveState> => {
@@ -200,7 +206,7 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
               : uniqueArchivePath(att.path, archive, vault, takenKeys);
             if (targetDest !== att.to) await route(att.path, targetDest);
             takenKeys.add(pathKey(targetDest));
-            const moved = await vault.move(att.path, targetDest, { links: "stay" });
+            const moved = await vault.move(att.path, targetDest, { links: "stay", evidence: att.evidence });
             if (!moved) leftFiles.push(att.path);
             else movedLinks.push({ from: att.path, to: targetDest });
           }

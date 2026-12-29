@@ -16,6 +16,8 @@ export const limits = { roots: 500, files: 5_000, records: 5_000, page: 200 } as
 const path = text(1000, { en: "Path in the vault", zh: "在仓库中的路径" });
 const id = text(200, { en: "Key of the linked record, from lifecycle.impact", zh: "关联记录的编号，来自 lifecycle.impact" });
 const stamp = text(40, { en: "The stamp of the preview that the person saw", zh: "本人看过的那次预览的校验值" });
+const disposal = shape({ goes: one(["vault", "system", "gone", "unknown"]), withoutCopy: list(path, limits.files) });
+export type Disposal = Of<typeof disposal>;
 const ticket = key("move", { en: "Key of an archiving or deletion", zh: "一次归档或删除的编号" });
 const said = shape({ en: text(1000), zh: text(1000) });
 const away = one({ archive: { en: "Archive", zh: "归档" }, delete: { en: "Delete", zh: "删除" } }, { en: "Archive or delete", zh: "归档或删除" });
@@ -55,7 +57,7 @@ export const moves = collection({
   id: "lifecycle.moves", feature: "lifecycle.crash-safe", name: { en: "Archivings and deletions", zh: "归档与删除" },
   key: { ticket }, shownAs: "path",
   fields: {
-    file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100),
+    file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100), disposal: maybe(disposal),
     along: list(shape({ path, to: path, evidence: maybe(text(100)) }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
     taken: list(id, limits.records),
   },
@@ -104,7 +106,7 @@ export const impact = operation({
       archive: { en: "To the archive", zh: "归档" }, vault: { en: "To the vault’s .trash folder", zh: "仓库的 .trash 文件夹" }, system: { en: "To the system trash", zh: "系统回收站" },
       gone: { en: "Deleted for good", zh: "永久删除" }, back: { en: "Back to where it was", zh: "回到原处" },
     })),
-    uncopied: maybe(whole(0, 10_000_000, { en: "Files too large for a copy, which only the trash can bring back", zh: "因太大而不留副本、只能从回收站找回的文件数" })),
+    uncopied: maybe(whole(0, 10_000_000, { en: "Files without a local copy after deletion", zh: "删除后本机无法保留副本的文件数" })),
   }),
   refuses: { outdated },
   example: { input: { path: "Plans/Launch.md", action: "archive" } },
@@ -116,7 +118,7 @@ const confirmed = {
   stay: maybe(list(path, limits.files, { en: "Attachments to leave where they are", zh: "留在原处的附件" })),
 };
 const tickets = shape({ tickets: list(ticket, limits.roots) });
-const lasting = [writes(moves, { create: true, fields: ["file", "path", "folder", "action", "destination", "evidence", "along", "taken"] })];
+const lasting = [writes(moves, { create: true, fields: ["file", "path", "folder", "action", "destination", "evidence", "disposal", "along", "taken"] })];
 const named = ({ path, paths }: { readonly path?: string | null | undefined; readonly paths?: readonly string[] | null | undefined }, language: "en" | "zh") => {
   const all = paths ?? (path ? [path] : []), first = `“${all[0] ?? ""}”`;
   return all.length < 2 ? first : language === "zh" ? `${first}等 ${all.length} 项` : `${first} and ${all.length - 1} more`;
@@ -171,9 +173,10 @@ export const deleteDialog = dialog({
 /** The host keeps the bytes before Orbit deletes a file, in the same store and under the same limits as the versions that guard keeps. */
 export interface Copies {
   /** Null: too large, or no room for thirty days. The file may then go only with the person's word. */
+  capacity?(): Promise<{ readonly bytes: number; readonly slots: number }>;
   keep(path: string): Promise<string | null>;
   /** Puts it back at its path; "taken" if something else is there. */
-  restore(id: string, signal: AbortSignal): Promise<"back" | "taken" | "missing">;
+  restore(id: string, signal: AbortSignal, path: string): Promise<"back" | "taken" | "missing">;
 }
 export const copies = service<Copies>("lifecycle.copies", { en: "This device can’t keep a copy before deleting.", zh: "这台设备无法在删除前保留副本。" }, ["lifecycle"]);
 /** Which copies belong to a deletion. The bytes never leave the device, so only the device that deleted can bring the file back. */

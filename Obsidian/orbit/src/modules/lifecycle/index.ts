@@ -112,6 +112,10 @@ export default implement(lifecycleModule, async context => {
           action,
           destination: root.destination,
           evidence: root.evidence,
+          ...(plan.disposal ? { disposal: {
+            goes: plan.disposal.goes,
+            withoutCopy: plan.disposal.withoutCopy.filter(path => path === root.path || along.some(item => item.path === path)),
+          } } : {}),
           along,
           taken: i === 0 ? takenIds : [],
         }, plan.private ? { private: true } : undefined);

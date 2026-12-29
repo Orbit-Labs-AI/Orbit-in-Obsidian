@@ -39,7 +39,8 @@ function summarySentence(action: Action, plan: ImpactOut): Child {
     ? ["系统回收站", "the system trash"]
     : plan.goes === "gone"
       ? ["永久删除", "permanent deletion"]
-      : ["仓库的 .trash 文件夹", "the vault’s .trash folder"];
+      : plan.goes === "vault" ? ["仓库的 .trash 文件夹", "the vault’s .trash folder"]
+        : ["按 Obsidian 的删除设置处理，无法确认是否可恢复", "Obsidian’s deletion setting; recovery is not guaranteed"];
   return plan.roots.length === 1 && !first.folder
     ? sentence(["将 {note} 删除（{dest}）。", "Delete {note} ({dest})."], { note: asWritten(first.path), dest: destWords })
     : sentence(["将 {n} 项（共 {files} 个文件）删除（{dest}）。", "Delete {n} items ({files} files, {dest})."], { n: asWritten(String(plan.roots.length)), files: asWritten(String(totalFiles)), dest: destWords });
@@ -120,7 +121,7 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
         text: ["预览之后内容有变化，已为你重新加载。新出现的条目已标出。", "Something changed since the preview. The list was reloaded and new items are marked."],
       }));
     }
-    if (deleting) {
+    if (deleting && !plan.uncopied) {
       children.push(h(AlertBar, {
         tone: "warn",
         text: ["删除的记录会在所有设备上隐藏，本机会为文件保留 30 天副本。", "Deleted records are hidden on all devices. This device keeps a 30-day copy of the files."],
@@ -129,7 +130,7 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
     if (plan.uncopied && plan.uncopied > 0) {
       children.push(h(AlertBar, {
         tone: "warn",
-        text: ["有文件超过 20 MB，本机不会保留副本，只能从仓库的 .trash 文件夹找回。", "Some files exceed 20 MB and will not have a local copy; bring them back from the vault’s .trash folder."],
+        text: [`删除的记录会在所有设备上隐藏。本机无法为 ${plan.uncopied} 个文件保留副本，撤销无法恢复这些文件。`, `Deleted records are hidden on all devices. Files without a local copy: ${plan.uncopied}. Undo cannot restore them.`],
       }));
     }
     if (unknown.length > 0) {

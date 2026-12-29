@@ -1,10 +1,10 @@
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveFolder, archiveNote, archiveOf, attachmentLists, inArchive, limits, moves, noteLinks, outcomes,
-  type Away, type Confirmation, type NoteLinks,
+  type Away, type Confirmation, type Disposal, type NoteLinks,
 } from "../../contracts/lifecycle.ts";
 import { pathRules, reference, type Action, type PathRule, type Reference, type References } from "../../contracts/reference.ts";
-import { surroundings } from "../../contracts/services.ts";
+import { planDeletion } from "./deletion.ts";
 import {
   digest, files, Refusal, type Context, type Eye, type FileInfo, type Files, type Item, type Look, type Rec, type Revision, type Words,
 } from "../../kernel/index.ts";
@@ -13,7 +13,6 @@ import { localDay } from "../../shared/day.ts";
 import { normalizeVaultPath, pathKey, planAttachments, type PlannedAttachment, type PrivacyState } from "./attachments.ts";
 
 export const expectedModules = ["task", "comment", "decision", "review", "project", "message", "attachments"] as const;
-const MOBILE_COPY_LIMIT = 20 * 1024 * 1024;
 const DATED_SUFFIX = /^(.*) \(archived (\d{4}-\d{2}-\d{2})\)(?: (\d+))?$/;
 
 export const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
@@ -67,6 +66,7 @@ export interface ActionPlan {
   readonly roots: readonly PlannedRoot[];
   readonly entries: readonly PlannedEntry[];
   readonly along: readonly PlannedAlong[];
+  readonly disposal?: Disposal;
   readonly answer: {
     readonly stamp: string;
     readonly roots: readonly { readonly path: string; readonly destination: string; readonly folder: boolean; readonly files: number }[];
@@ -509,8 +509,6 @@ export async function planAction(
   const allPrivacyPaths: string[] = [];
   const allRulePaths: string[] = [];
   let totalFiles = 0;
-  let uncopied = 0;
-  const isMobile = deps.context.has(surroundings) && deps.context.use(surroundings).form !== "computer";
 
   for (const root of deduped) {
     if (root.folder) {
@@ -545,7 +543,6 @@ export async function planAction(
           allPrivacyPaths.push(dest);
           allRulePaths.push(dest);
         }
-        if (action === "delete" && isMobile && child.bytes > MOBILE_COPY_LIMIT) uncopied++;
       }
       plannedRoots.push({
         path: root.path,
@@ -582,7 +579,6 @@ export async function planAction(
         allPrivacyPaths.push(dest);
         allRulePaths.push(dest);
       }
-      if (action === "delete" && isMobile && root.bytes > MOBILE_COPY_LIMIT) uncopied++;
     }
   }
 
@@ -629,10 +625,12 @@ export async function planAction(
   const records = entries.map(({ id, module, title, stays, along: sub = [] }) => ({ id, module, title, stays, along: sub }));
   const expect = [...new Set(entries.flatMap(entry => entry.revisions))];
   const rootsOut = plannedRoots.map(r => ({ path: r.path, destination: r.destination, folder: r.folder, files: r.files.length }));
-  const goes = action === "archive" ? "archive" : "vault";
+  const disposal = action === "delete" ? await planDeletion(deps.context, vault, [...allFilePaths, ...along.map(item => item.path)]) : undefined;
+  const goes = disposal?.goes ?? "archive";
+  const uncopied = disposal?.withoutCopy.length ?? 0;
   const stamp = digest(JSON.stringify([
     action, rootsOut, plannedRoots.map(r => r.evidence), keys, unknown, records, expect,
-    adjustedAttachments ?? null, attPlan.linksCount ?? null, along, isPrivate,
+    adjustedAttachments ?? null, attPlan.linksCount ?? null, along, isPrivate, disposal,
   ]));
 
   return {
@@ -641,13 +639,14 @@ export async function planAction(
     roots: plannedRoots,
     entries,
     along,
+    ...(disposal ? { disposal } : {}),
     answer: {
       stamp,
       roots: rootsOut,
       records,
       unknown,
       expect,
-      goes,
+      ...(goes === "unknown" ? {} : { goes }),
       ...(uncopied > 0 ? { uncopied } : {}),
       ...(attPlan.known && adjustedAttachments !== undefined && attPlan.linksCount !== undefined
         ? { attachments: adjustedAttachments, links: attPlan.linksCount }

@@ -204,6 +204,24 @@ test("a delete receipt exists before trash and retries merge copies without savi
   assert.equal(vault.textOf("Plans/Two.md"), "Two");
 });
 
+test("delete preview binds the actual trash setting and warns before a copy cannot fit", { tags: ["lifecycle.delete", "lifecycle.preview-impact"] }, async t => {
+  const world = new World(913);
+  let goes: "vault" | "system" | "gone" = "system";
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle], { withCopies: false });
+  t.after(() => dev.close());
+  const path = "Plan.md";
+  dev.vault.seed(path, "approved");
+  dev.vault.service.trashDestination = () => goes;
+  const { me } = await dev.open();
+  const preview = (await world.finish(me.call(impact, { action: "delete", path }))).out;
+  assert.equal(preview.goes, "system");
+  assert.equal(preview.uncopied, 1);
+  goes = "gone";
+  await assert.rejects(world.finish(me.call(deleteNote, { path, stamp: preview.stamp }, { expect: preview.expect })), { code: "outdated" });
+  assert.equal(dev.vault.textOf(path), "approved");
+  assert.equal((await world.finish(me.call(impact, { action: "delete", path }))).out.goes, "gone");
+});
+
 test("manual restore brings back one note out of an archived folder with its task, and refuses when destination is occupied", { tags: ["lifecycle.restore", "lifecycle.archive"] }, async t => {
   const world = new World(902);
   const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);

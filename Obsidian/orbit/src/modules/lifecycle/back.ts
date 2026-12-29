@@ -92,11 +92,11 @@ async function returnFiles(
     }
     if (row.action === "archive") {
       if (!item.to || !await matches(item.to)) continue;
-      if (!await vault.move(item.to, item.path, { links: "stay" })) continue;
+      if (!await vault.move(item.to, item.path, { links: "stay", evidence: item.evidence })) continue;
       moved.push({ from: item.to, to: item.path });
     } else {
       const id = copiesByPath.get(item.path);
-      if (!id || !copyStore || await copyStore.restore(id, caller.signal) !== "back") continue;
+      if (!id || !copyStore || await copyStore.restore(id, caller.signal, item.path) !== "back") continue;
     }
     if (await matches(item.path)) back.add(item.path);
   }
