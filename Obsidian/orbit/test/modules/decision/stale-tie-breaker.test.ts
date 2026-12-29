@@ -119,7 +119,7 @@ const noteModules: readonly Module[] = [
 ];
 
 test("a quick decision and a requested decision are made although the team default has gone stale", { tags: ["decision.tie-breaker", "decision.quick", "decision.request"] }, async t => {
-  const raw = "Which paper?\r\n- Smooth\r\n- Rough\r\n\r\nReduce the bid by 8 percent? #decision\r\n";
+  const raw = "Which paper?\n- Smooth\n- Rough\n\nReduce the bid by 8 percent? #decision\n";
   class Notes extends Desk {
     override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Press" } }; }
   }
@@ -132,10 +132,10 @@ test("a quick decision and a requested decision are made although the team defau
   const me = one.orbit.me;
   await one.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Diary" } }, { press: one.orbit.press() }));
   await one.finish(me.call(updateSettings, { for: "team", set: { [defaultTieBreaker.id]: "Bobby" } }, { press: one.orbit.press() }));
-  const text = raw.replaceAll("\r\n", "\n"), version = async () => (await one.finish(me.call(getBlocks, { file: DELTA }))).version;
+  const text = raw, version = async () => (await one.finish(me.call(getBlocks, { file: DELTA }))).version;
+  const asked = await one.finish(me.call(requestDecision, { path: DELTA, at: text.indexOf("Reduce"), since: await version() })).then(out => out, (error: any) => error);
   const made = await one.finish(me.call(quickDecision, { path: DELTA, at: text.indexOf("- Smooth"), end: text.indexOf("\n\n"), since: await version() }));
   assert.equal(made.shown, "placed");
   assert.equal(me.get(decisions, made.decision!)!.tieBreaker, null);
-  const asked = await one.finish(me.call(requestDecision, { path: DELTA, at: text.indexOf("Reduce"), since: await version() })).then(out => out, (error: any) => error);
   assert.notEqual(asked?.code, "voting-rules", String(asked));
 });

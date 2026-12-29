@@ -640,7 +640,7 @@ export const defaultTieBreaker = setting({
   id: "decision.tie-breaker", feature: "decision.tie-breaker", type: person, normal: "",
   for: "team", agent: "asks", level: "advanced", at: "team/team-ways", order: 10, when: { workspace: "team" },
   name: { zh: "默认平票拍板人", en: "Default tie-breaker" },
-  what: { zh: "填写已确认成员的完整编号，留空由发起人拍板。只用于新建且未指定拍板人的决策。", en: "Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice." },
+  what: { zh: "填写已确认成员的完整编号，留空由发起人拍板。只用于新建且未指定拍板人的决策。默认人选已不是已确认成员时不再沿用，由发起人拍板。", en: "Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice. A default that no longer names a confirmed member is not used, and the owner breaks ties." },
   says: { none: { zh: "新决策平票时，默认由{发起人}拍板。", en: "For new decisions, {the owner} breaks ties by default." }, some: { zh: "新决策平票时，默认由{<text>}拍板。", en: "For new decisions, {<text>} breaks ties by default." } },
   words: [{ zh: "平票 拍板 投票 决策 票数相同", en: "tie breaker vote decision equal ballots" }],
   replaces: [{ key: "team/orbit-identity/setting/team.tieBreaker" }],
