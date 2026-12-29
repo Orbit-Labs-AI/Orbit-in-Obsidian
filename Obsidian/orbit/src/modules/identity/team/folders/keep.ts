@@ -77,7 +77,7 @@ export async function keep(turn: Turn, vault: Files, me: Member, places: { reado
       if (!canRegisterPath(folder)) return false;
       const probe = `${folder}/index.md`;
       if (pathPrivacy(probe, { folder: "", ignored: false }) !== "shared") return false;
-      return register ? register.privacy(probe, turn) === "shared" : true;
+      return register ? register.privacy(probe, turn) !== "private" : true;
     };
     const before = await fromBefore(vault, me.key, shared);
     for (const which of KINDS) {
