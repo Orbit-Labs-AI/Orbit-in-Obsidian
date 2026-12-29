@@ -111,6 +111,22 @@
     gap: 4px;
   }
 
+  .orbit-picker-list[data-staged] {
+    display: flex;
+    flex-direction: column;
+    max-block-size: calc(100vh - var(--orbit-room-top) - var(--orbit-room-bottom) - var(--orbit-target) - 56px);
+  }
+
+  .orbit-picker-list[data-staged] > :not(.orbit-picker-list-listbox) {
+    flex: none;
+  }
+
+  .orbit-picker-list[data-staged] > .orbit-picker-list-foot {
+    position: sticky;
+    inset-block-end: 0;
+    background: var(--orbit-ground);
+  }
+
   .orbit-picker-list-search-wrap {
     display: flex;
     align-items: center;

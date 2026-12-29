@@ -4,6 +4,7 @@ import type { App, EventRef, MarkdownView, TAbstractFile, TFile, WorkspaceLeaf }
 import type { Protection } from "../host/protection.ts";
 import { Refusal, type Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
+import { carriedMoves } from "./carried-moves.ts";
 import type { ClashStore } from "./clash.ts";
 import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
@@ -19,6 +20,7 @@ export interface ObsidianPagesController {
   readonly service: Pages;
   readonly engine: PagesEngine;
   readonly note: PagesEngine["note"];
+  readonly carriedMoves: ReturnType<typeof carriedMoves>;
   readonly extension: Extension;
   readonly internals: PageInternalsReport;
   flush(): void;
@@ -163,6 +165,7 @@ export function probePageInternals(proto: Prototype | null | undefined): PageInt
 
 export function createObsidianPages(options: {
   readonly app: App;
+  readonly mobile: boolean;
   readonly clock: Clock;
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly signal: AbortSignal;
@@ -246,7 +249,7 @@ export function createObsidianPages(options: {
       try {
         changeEditor(cm, next, opts);
         bring(next);
-        return cm.state.doc.toString() === next;
+        return cm.state.doc.toString() === next && text() === next;
       } catch {
         return false;
       }
@@ -271,8 +274,8 @@ export function createObsidianPages(options: {
   const viewPane = (view: InternalMarkdownView, cm: Editor) => managedPane(view, cm, () => shownIn(view), next => {
     const isPreview = view.getMode?.() === "preview";
     if (!isPreview && (typeof view.data !== "string" || plain(view.data) === next)) return;
-    view.data = next;
     if (isPreview) view.setViewData?.(next, false);
+    view.data = next;
     view.loadFrontmatter?.(next);
   });
   const cardPane = (card: Card, cm: Editor) => managedPane(card, cm, () => cm.state.doc.toString(), next => {
@@ -302,6 +305,7 @@ export function createObsidianPages(options: {
     signal: AbortSignal.any([signal, stopping.signal]),
     clashes: options.clashes,
     protection: options.protection,
+    requiresLanding: !options.mobile,
     ...(options.join ? { join: options.join } : {}),
     ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
     ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
@@ -312,10 +316,11 @@ export function createObsidianPages(options: {
       return file ? app.vault.read(file) : app.vault.adapter.read(path);
     },
     readBytes: async path => await app.vault.adapter.exists(path) ? new Uint8Array(await app.vault.adapter.readBinary(path)) : null,
-    writeBytes: async (path, bytes) => {
+    writeBytes: async (path, bytes, install) => {
+      origins.markCarrier(path);
+      if (install) return install();
       const { adapter } = app.vault;
       const folder = path.slice(0, path.lastIndexOf("/"));
-      origins.markCarrier(path);
       if (!bytes) await adapter.remove(path);
       else {
         if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
@@ -645,7 +650,8 @@ export function createObsidianPages(options: {
   return {
     service: engine.service,
     engine,
-    note: (path, isSeen, bytes) => engine.note(path, isSeen, bytes),
+    note: engine.note.bind(engine),
+    carriedMoves: carriedMoves({ engine, vault: app.vault, origins }),
     extension,
     internals,
     flush: () => engine.flushChanges(),
