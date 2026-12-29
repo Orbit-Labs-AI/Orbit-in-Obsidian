@@ -57,16 +57,17 @@ test("shared agent run cannot read historical private versions of a note moved o
     id: "fake-doc",
     name: { en: "Fake register", zh: "假登记" },
     what: { en: "Classifies Private/ as private and Public/ as shared.", zh: "区分私密和共享目录。" },
-    gives: [give(fileRegister, { id: "fake-doc.register", feature: "document.register", data: null })],
+    gives: [give(fileRegister, { id: "fake-doc.register", feature: "document.files", data: {} })],
   });
   const fakeRegister: FileRegister = {
     privacy: path => path.startsWith("Private/") ? "private" : "shared",
     keyOf: () => undefined,
-    about: () => undefined,
+    about: key => ({ is: "unknown", key }),
     canonical: k => k,
     same: (a, b) => a === b,
     keysOf: () => [],
-  } as unknown as FileRegister;
+    watch: () => () => {},
+  };
 
   const mods: Module[] = [
     bridge.module,
@@ -200,7 +201,7 @@ test("store.erase scrubs pending ops.questions plans on disk so erased private p
     }),
   };
   const stubInspection: StoreInspection = {
-    async health() { return { aside: [], missing: [], waiting: 0, unwritten: 0, held: [] }; },
+    async health() { return { aside: [], missing: [], unwritten: 0, held: [] }; },
     logStats() { return { files: 0, totalBytes: 0, largestBytes: 0, limitBytes: 1_000_000, carrierKind: "none" }; },
     collections() { return []; },
     async legacyFolders() { return []; },
