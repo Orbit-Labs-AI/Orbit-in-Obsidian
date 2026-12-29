@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cardModule, openMenu } from "../../../src/contracts/card.ts";
+import { cardModule, openMenu, updateCard } from "../../../src/contracts/card.ts";
 import { bindWidth, draggedWidth } from "../../../src/modules/card/width.ts";
-
+import { actions } from "../../../src/modules/card/menu.ts";
+import type { Screens, StandPlace } from "../../../src/ui/host.ts";
+import { state, type From } from "../../../src/ui/index.ts";
+import type { Stay } from "../../../src/kernel/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
 test("a card ignores a tremor, grows on both sides in the centre and never exceeds the text", { tags: ["card.width"] }, () => {
@@ -17,6 +20,31 @@ test("menu and switch commands act on the link under the caret", { tags: ["card.
   const commands = cardModule.gives.filter(gift => gift.kind === "command").map(gift => gift.id);
   assert.ok(commands.includes(openMenu.id));
   assert.ok(commands.includes("card.toggle"));
+});
+
+test("a menu keeps the original fragment, checks the exact resize, and uses the current line at press", { tags: ["card.menu", "card.width"] }, () => {
+  const url = "https://example.org/path#section", calls: unknown[] = [];
+  let line: number | null = 7;
+  const place: StandPlace = {
+    link: { to: url, isNote: false, title: "card", label: "Guide" }, path: "Read.md",
+    in: "reading", room: state(510), isEdited: state(false), line: () => line,
+  };
+  const stay = {
+    setting: () => false,
+    may: (_: unknown, input: { width?: number }) => ({ yes: input.width !== 510 }),
+    call: (op: typeof updateCard, input: unknown) => { calls.push([op.id, input]); },
+  } as unknown as Stay;
+  const ui = { lines: () => [] } as unknown as Screens;
+  const shown = () => actions(ui, stay, place, 450, 240, 450, () => {});
+  assert.ok(!shown().some(row => row.id === "card.wider"));
+  const narrower = shown().find(row => row.id === "card.narrower")!;
+  line = 11;
+  narrower.onPress({} as From);
+  line = null;
+  narrower.onPress({} as From);
+  assert.ok(!shown().some(row => row.id === "card.plain"));
+  shown().find(row => row.id === "card.copy")!.onPress({} as From);
+  assert.deepEqual(calls, [[updateCard.id, { path: "Read.md", line: 11, url, width: 370 }], ["card.copy-link", { url }]]);
 });
 
 test("a drag previews before committing once; Escape and teardown leave the note alone", { tags: ["card.width"] }, t => {

@@ -72,7 +72,7 @@ export function putCards(context: Context, desk: CardDesk, skipped: (path: strin
                   centered: look.peek().align === "center", tablet: form === "tablet", minimum,
                   room: () => at.room.peek(), save: next => {
                     const call = apply(at, stay, { width: next });
-                    if (call) void call.catch(error => ground.report(error));
+                    if (call) void Promise.resolve(call).catch(error => ground.report(error));
                   },
                 });
               }
