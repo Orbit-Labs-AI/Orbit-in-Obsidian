@@ -108,7 +108,6 @@ const phoneSteps: TouchStep[] = [
     const typed = performance.now();
     await hand.run(() => {
       document.dispatchEvent(new Event("visibilitychange"));
-      window.dispatchEvent(new Event("pagehide"));
       try {
         for (const k of Object.keys(localStorage)) {
           if (/^orbit/i.test(k)) localStorage.removeItem(k);
