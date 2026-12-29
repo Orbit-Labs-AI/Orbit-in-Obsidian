@@ -293,9 +293,12 @@ async function createHarness(options: HarnessOptions = {}) {
     });
   });
 
-  const open = async () => {
+  const boot = async () => {
     await device.open();
     await world.finish(servicesKit.attach(device.orbit));
+  };
+  const open = async () => {
+    await boot();
     await world.finish(device.orbit.part(documentModule.id).start());
     await world.finish(device.orbit.part(editorModule.id).start());
     await world.finish(device.orbit.part(commentModule.id).start());
@@ -320,6 +323,7 @@ async function createHarness(options: HarnessOptions = {}) {
     activeNote,
     picked,
     openedDialogs,
+    boot,
     open,
     getRegister,
     async reopenIn(next: NonNullable<HarnessOptions["workspace"]>) {
@@ -430,6 +434,20 @@ for (const kind of ["solo", "team"] as const) test(`in ${kind} opening an unregi
     assert.ok(h.device.local.names("private/log/").length > 0);
   }
   for (const token of [path, item, thread, comment, reply.out.comment, "Private words", "Private answer", "Unsent private reply"]) assert.ok(!common.includes(token));
+});
+
+for (const kind of ["solo", "team"] as const) test(`the first command on a private page in ${kind} works before the next frame`, { tags: ["comment.write"] }, async t => {
+  const path = "Private/Chart.md";
+  const h = await createHarness({ withGuard: true, workspace: { kind, name: "" }, initialNote: { path, selected: false } });
+  h.services.files.put(path, NOTE_BODY);
+  h.services.files.flush();
+  await h.boot();
+  t.after(() => h.dispose());
+  await h.world.finish(h.device.orbit.part(guardModule.id).start());
+  await h.world.finish(h.device.orbit.me.call(openNew, {}));
+  assert.equal(h.openedDialogs.length, 1);
+  const item = (h.openedDialogs[0]!.input as { on: FileKey }).on;
+  assert.equal(h.device.orbit.me.get(registeredFiles, item)?.$.private, true);
 });
 
 test("a shared agent cannot open or register a private page through the owner’s window", { tags: ["comment.agent-read", "comment.write"] }, async t => {
