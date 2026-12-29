@@ -5,11 +5,15 @@ import {
 import type { ProjectKey } from "../../contracts/project.ts";
 import { limits, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Of } from "../../kernel/index.ts";
-type Day = NonNullable<Task["start"]>;
 import type { Plan, PlanMissing, Reason } from "../../shared/graph/read.ts";
 import { closed } from "../../shared/tasks.ts";
 import { faultsOf, goneTitles } from "./says.ts";
 import type { Read } from "./seat.ts";
+
+type Day = NonNullable<Task["start"]>;
+type StepsOutput = Of<typeof listSteps.output>;
+type ReasonCode = keyof typeof reasons;
+type LackCode = StepsOutput["lacks"][number];
 
 export interface Scope {
   readonly project?: ProjectKey | undefined;
@@ -23,9 +27,6 @@ export interface StepsOptions extends Scope {
   readonly to?: TaskKey | undefined;
 }
 export type CheckOptions = Scope;
-
-type ReasonCode = keyof typeof reasons;
-type LackCode = Of<typeof listSteps.output>["lacks"][number];
 
 const reasonMap: Readonly<Record<Reason["code"], ReasonCode>> = {
   late: "overdue",
@@ -50,7 +51,7 @@ function lacksOf(missing: readonly PlanMissing[]): LackCode[] {
   return lackOrder.filter(code => found.has(code));
 }
 
-function heldFrom(read: Read, plan: Plan): Of<typeof listSteps.output>["held"] {
+function heldFrom(read: Read, plan: Plan): StepsOutput["held"] {
   if (plan.kind !== "criticalPath") return null;
   const first = plan.chain[0];
   const row = first ? read.rows.get(first as TaskKey) : undefined;
@@ -61,8 +62,8 @@ function heldFrom(read: Read, plan: Plan): Of<typeof listSteps.output>["held"] {
     : null;
 }
 
-function buildSteps(read: Read, ids: readonly string[]): Of<typeof listSteps.output>["steps"] {
-  const result: Of<typeof listSteps.output>["steps"][number][] = [];
+function buildSteps(read: Read, ids: readonly string[]): StepsOutput["steps"] {
+  const result: StepsOutput["steps"][number][] = [];
   for (let i = 0; i < ids.length && result.length < limits.atOnce; i++) {
     const id = ids[i]!, row = read.rows.get(id as TaskKey);
     if (!row) continue;
@@ -75,6 +76,29 @@ function buildSteps(read: Read, ids: readonly string[]): Of<typeof listSteps.out
     });
   }
   return result;
+}
+
+function emptySteps(lacks: LackCode[] = []): StepsOutput {
+  return { chain: "longest-chain", goal: null, due: null, days: null, steps: [], held: null, lacks };
+}
+
+function stepsResult(
+  read: Read,
+  goalRow: Task | undefined,
+  tasks: readonly string[],
+  days: number | null,
+  held: StepsOutput["held"],
+  missing: readonly PlanMissing[],
+): StepsOutput {
+  return {
+    chain: days !== null ? "critical-path" : "longest-chain",
+    goal: goalRow ? { key: goalRow.key, title: goalRow.title.slice(0, limits.title) } : null,
+    due: goalRow?.due ?? null,
+    days,
+    steps: buildSteps(read, tasks),
+    held,
+    lacks: lacksOf(missing),
+  };
 }
 
 export function explain(read: Read, task: TaskKey): Explained | undefined {
@@ -104,25 +128,6 @@ export function explain(read: Read, task: TaskKey): Explained | undefined {
     waitsAll.push({ key: wait.id, title: title.slice(0, limits.title), through });
   }
 
-  const rootsAll: Explained["roots"][number][] = [];
-  for (const id of info.roots) {
-    const title = read.title(id);
-    if (title === undefined) {
-      partial = true;
-      continue;
-    }
-    rootsAll.push({ key: id, title: title.slice(0, limits.title) });
-  }
-
-  const dependentsAll: Explained["dependents"][number][] = [];
-  if (!row.archived && !closed(row)) {
-    const direct = (read.dependents.get(task) ?? [])
-      .map(key => read.rows.get(key))
-      .filter((dep): dep is Task => !!dep && !dep.archived && !closed(dep))
-      .sort((a, b) => indexOf(a.key) - indexOf(b.key));
-    for (const dep of direct) dependentsAll.push({ key: dep.key, title: dep.title.slice(0, limits.title) });
-  }
-
   const namedList = (ids: readonly string[]) => {
     const out: { key: string; title: string }[] = [];
     for (const id of ids) {
@@ -136,6 +141,16 @@ export function explain(read: Read, task: TaskKey): Explained | undefined {
     return out;
   };
 
+  const dependentsAll: Explained["dependents"][number][] = [];
+  if (!row.archived && !closed(row)) {
+    const direct = (read.dependents.get(task) ?? [])
+      .map(key => read.rows.get(key))
+      .filter((dep): dep is Task => !!dep && !dep.archived && !closed(dep))
+      .sort((a, b) => indexOf(a.key) - indexOf(b.key));
+    for (const dep of direct) dependentsAll.push({ key: dep.key, title: dep.title.slice(0, limits.title) });
+  }
+
+  const rootsAll = namedList(info.roots);
   const freesAll = namedList(info.unlocks);
   const goalsAll = namedList(info.goals);
 
@@ -202,33 +217,21 @@ export function nextTasks(read: Read, options: NextOptions = {}): Of<typeof list
   };
 }
 
-export function stepsTo(read: Read, options: StepsOptions = {}): Of<typeof listSteps.output> {
+export function stepsTo(read: Read, options: StepsOptions = {}): StepsOutput {
   const projectOf = options.projectOf ?? (key => read.project(key));
   if (options.to !== undefined) {
     const target = read.rows.get(options.to);
-    if (!target) {
-      return { chain: "longest-chain", goal: null, due: null, days: null, steps: [], held: null, lacks: ["unread"] };
-    }
-    if (options.project && projectOf(target.key) !== options.project) {
-      return { chain: "longest-chain", goal: null, due: null, days: null, steps: [], held: null, lacks: [] };
-    }
+    if (!target) return emptySteps(["unread"]);
+    if (options.project && projectOf(target.key) !== options.project) return emptySteps();
     const way = read.graph.chain(target.key), plan = read.graph.plan(target.key);
-    return {
-      chain: way.days !== null ? "critical-path" : "longest-chain",
-      goal: { key: target.key, title: target.title.slice(0, limits.title) },
-      due: target.due,
-      days: way.days,
-      steps: buildSteps(read, way.tasks),
-      held: heldFrom(read, plan),
-      lacks: lacksOf(plan.missing),
-    };
+    return stepsResult(read, target, way.tasks, way.days, heldFrom(read, plan), plan.missing);
   }
 
   if (options.project !== undefined) {
     const ends = read.graph.ends.filter(id => read.rows.has(id as TaskKey) && projectOf(id as TaskKey) === options.project);
     if (!ends.length) {
       const inLoop = read.graph.relations.cycles.some(cycle => cycle.members.some(id => read.rows.has(id as TaskKey) && projectOf(id as TaskKey) === options.project));
-      return { chain: "longest-chain", goal: null, due: null, days: null, steps: [], held: null, lacks: inLoop ? ["loop"] : [] };
+      return emptySteps(inLoop ? ["loop"] : []);
     }
     const indexOf = (id: string) => read.graph.relations.index.get(id) ?? Number.MAX_SAFE_INTEGER;
     const entries = ends.map(id => ({ id: id as TaskKey, way: read.graph.chain(id), plan: read.graph.plan(id) }));
@@ -239,29 +242,13 @@ export function stepsTo(read: Read, options: StepsOptions = {}): Of<typeof listS
     const best = entries[0]!, bestRow = read.rows.get(best.id)!;
     const missing = entries.length === 1 ? best.plan.missing : entries.flatMap(one => one.plan.missing);
     const days = allEstimated ? best.way.days : null;
-    return {
-      chain: days !== null ? "critical-path" : "longest-chain",
-      goal: { key: bestRow.key, title: bestRow.title.slice(0, limits.title) },
-      due: bestRow.due,
-      days,
-      steps: buildSteps(read, best.way.tasks),
-      held: allEstimated ? heldFrom(read, best.plan) : null,
-      lacks: lacksOf(missing),
-    };
+    return stepsResult(read, bestRow, best.way.tasks, days, allEstimated ? heldFrom(read, best.plan) : null, missing);
   }
 
   const way = read.graph.chain(), plan = read.graph.plan();
   const endKey = way.tasks.at(-1) as TaskKey | undefined;
   const endRow = endKey ? read.rows.get(endKey) : undefined;
-  return {
-    chain: way.days !== null ? "critical-path" : "longest-chain",
-    goal: endRow ? { key: endRow.key, title: endRow.title.slice(0, limits.title) } : null,
-    due: endRow?.due ?? null,
-    days: way.days,
-    steps: buildSteps(read, way.tasks),
-    held: heldFrom(read, plan),
-    lacks: lacksOf(plan.missing),
-  };
+  return stepsResult(read, endRow, way.tasks, way.days, heldFrom(read, plan), plan.missing);
 }
 
 export function check(read: Read, options: CheckOptions = {}): Of<typeof checkRelations.output> {

@@ -1,10 +1,12 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
 import { receiptScope } from "../../contracts/git-backup.ts";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
+import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
 import { transport } from "../../contracts/sync.ts";
-import { anonymous, offer as provide, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { anonymous, offer as offerService, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { syncVault } from "../obsidian-sync/borrowed.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
+import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
 import { clock } from "./clock.ts";
 import { backupProof, device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
@@ -248,14 +250,18 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       ? Platform.isIosApp ? (form === "tablet" ? "iPad" : "iPhone") : "Android"
       : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
     const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
+    const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
     const proof = backupProof(() => syncVault(app), identity);
-    const services = [...setup.services ?? [], provide(receiptScope, { current: proof.scope })];
-    if (memory.writable()) services.push(...deviceServices(identity, { name, form, called }));
-    if (git) services.push(provide(transport, git));
+    const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
+    if (git) configured.push(offerService(transport, git));
+    const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
+    const supplied = hasCustomPrivateFiles
+      ? configured
+      : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form },
-      services,
+      services: [...supplied, ...services],
     });
     await orbit.settled;
     carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); } }, lifetime.signal);

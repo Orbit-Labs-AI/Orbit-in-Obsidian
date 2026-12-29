@@ -1,5 +1,5 @@
 import {
-  collection, command, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, setting, settingsPart, shape, signal,
+  collection, command, event, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting, settingsPart, shape, signal,
   text, view, whole, writes, type Contract, type Json, type Name, type Of, type Type, type Values, type When,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
@@ -150,6 +150,18 @@ const oid = text(64);
 const receipt = shape({ at: moment(), partial: flag() });
 export const receiptLine = shape({ vault: text(64), commit: oid, at: moment(), partial: flag() });
 export type SignedReceipt = Values<typeof backupReceipts>;
+
+export function readReceipt(line: string): Of<typeof receiptLine> | null {
+  try {
+    const { vault, commit, at, partial } = receiptLine.check(JSON.parse(line), "receipt");
+    if (!/^[a-f0-9]{64}$/.test(vault) || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) return null;
+    const receipt = { vault, commit, at, partial };
+    return line === JSON.stringify(receipt) ? receipt : null;
+  } catch (error) {
+    if (error instanceof SyntaxError || error instanceof Refusal) return null;
+    throw error;
+  }
+}
 
 const recording = {
   phase: one(phases), cause: orNull(one(...stopCauses)), says: orNull(words), waiting: count, held: count,
