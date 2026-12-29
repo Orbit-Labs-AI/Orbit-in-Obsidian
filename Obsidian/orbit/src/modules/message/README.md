@@ -14,7 +14,7 @@ The message board keeps what a person and their agents write to each other outsi
 | `item.ts` | The `detail.items` contribution for opening a message in the shared item dialog, with its full Markdown body, linked notes/tasks/decisions, and actions |
 | `words.ts` | Bilingual labels, day grouping, Orbit device attribution, and verbatim `asWritten` formatting for legacy notices |
 
-Use **Write a message** on the board or in the command palette (`orbit:message.create`). The first words become the title unless you add one. **Advanced** lets you change how long the message stays on the board (1 to 90 days, default 30). After that you can still find it by search or a link.
+Use “Write a message” on the board or in the command palette (`orbit:message.create`). The first words become the title unless you add one. “Advanced” lets you change how long the message stays on the board (1 to 90 days, default 30). After that you can still find it by search or a link.
 
 Press Ctrl+Enter to send (Command+Enter on Mac). Closing the dialog or restarting Obsidian keeps the draft on this device. A refusal leaves it open for correction. Sending does not start an agent.
 
