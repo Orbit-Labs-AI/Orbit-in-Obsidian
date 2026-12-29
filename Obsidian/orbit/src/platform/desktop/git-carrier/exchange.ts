@@ -37,6 +37,7 @@ interface Parts {
   readonly signing: Pick<Settings, "signs" | "sshKey">;
   readonly guard: Guard;
   ignoresChanged(): void;
+  prepare(signal: AbortSignal): Promise<void>;
   readonly receive: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly port: CarrierPort;
   readonly now: () => number;
@@ -708,6 +709,7 @@ export class Exchange {
 
   async #send(signal: AbortSignal): Promise<boolean> {
     const { repo, folder, copy, remote, author, now, passed, port } = this.#is;
+    await this.#is.prepare(signal);
     const move = await copy.moves.plan(repo, this.#is.guard, this.#there, folder.files, new Set(this.#list("out")),
       this.#open, this.held, this.ignored, this.#conversions, this.#executable, signal);
     if (copy.points.shared && copy.moves.dirty) await copy.save();

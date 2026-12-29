@@ -95,6 +95,7 @@ export class GitCarrier implements Carrier, Transport {
   #bell = new AbortController();
   #waiters: (() => void)[] = [];
   #touched = new Set<string>();
+  readonly #leaving = new Set<(signal: AbortSignal) => Promise<unknown>>();
   readonly #moves: { from: string; to: string; folder: boolean }[] = [];
   #failures = 0;
   #busy = 0;
@@ -301,6 +302,14 @@ export class GitCarrier implements Carrier, Transport {
     this.touched(from, { folder, deleted: true });
     this.touched(to, { folder });
   }
+
+  leaving(prepare: (signal: AbortSignal) => Promise<unknown>, signal: AbortSignal): void {
+    if (signal.aborted) return;
+    this.#leaving.add(prepare);
+    signal.addEventListener("abort", () => this.#leaving.delete(prepare), { once: true });
+  }
+
+  async prepare(signal: AbortSignal): Promise<void> { for (const prepare of [...this.#leaving]) await prepare(signal); }
 
   touched(path: string, { folder = false, byOrbit = false, deleted = false } = {}): void {
     if (!this.#run && !this.#backup) return;
@@ -574,6 +583,7 @@ export class GitCarrier implements Carrier, Transport {
       const exchange = new Exchange({
         repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         ignoresChanged: () => { if (owner.#opened?.exchange === exchange) owner.#apply(true); },
+        prepare: signal => owner.prepare(signal),
         get guard() { if (!owner.#guard) throw new Trouble("unguarded"); return owner.#guard; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });

@@ -337,3 +337,42 @@ test("byline validates and exposes agent program and model in solo and team with
   );
   assert.deepEqual(tooLong.agent, { name: "AlphainO", model: null, mine: true });
 });
+
+test("a device that is gone here writes no more: author and who refuse it while its byline and an alive device of the same person stay", { tags: ["identity.remove-device", "identity.writer"] }, async () => {
+  const [annDev, padDev, bobDev] = (await Promise.all([host(), host(), host()])) as [ThisDevice, ThisDevice, ThisDevice];
+  const annMe: Me = { key: annDev.key!, device: annDev.id, person: "ann" };
+  const bobMe: Me = { key: bobDev.key!, device: bobDev.id, person: "bob" };
+  const annFirst = { name: "Ann Mac", form: "computer" as const, called: "Ann" };
+  const bobFirst = { name: "Bob Mac", form: "computer" as const, called: "Bob" };
+  const annFound = new Map([[annDev.key!, await proven(annDev, cardOf(annDev, "ann", { name: "Ann Mac", called: "Ann" }))]]);
+  const padFound = new Map([[padDev.key!, await proven(padDev, cardOf(padDev, "ann", { name: "Ann iPad", called: "Ann" }))]]);
+
+  const list = accept(rules.begin(bobMe, bobFirst), bobMe, annFound, annDev, "ann");
+  const stamp = { by: { person: rules.ME }, device: annDev.id };
+  assert.deepEqual(
+    [rules.author(list, bobMe, stamp), rules.who(list, bobMe, rules.ME, { device: annDev.id }), rules.who(list, bobMe, "ann", { device: annDev.id })],
+    ["ann", "ann", "ann"],
+  );
+
+  const gone = put(list, rules.remove(list, bobMe, annDev.key!));
+  assert.equal(rules.isGone(gone, bobMe, annDev.key!), true);
+  assert.deepEqual(
+    [rules.author(gone, bobMe, stamp), rules.who(gone, bobMe, rules.ME, { device: annDev.id }), rules.who(gone, bobMe, "ann", { device: annDev.id }), rules.who(gone, bobMe, "ann", { device: bobDev.id })],
+    [null, null, null, null],
+    "a removed device is nobody's writer, and a person whose only device is removed is nobody",
+  );
+  assert.equal(rules.byline(gone, bobMe, bobFirst, stamp, () => undefined).name, "Ann", "what it wrote keeps its byline");
+  assert.equal(rules.wasVouched(gone, bobMe, annDev.key!, annDev.id, "ann"), true, "what it vouched before stays provable");
+  assert.equal(rules.vouches(gone, bobMe, annDev.key!, annDev.id, "ann"), false);
+
+  const withPad = accept(gone, bobMe, padFound, padDev, "ann");
+  assert.deepEqual(
+    [rules.author(withPad, bobMe, { by: { person: rules.ME }, device: padDev.id }), rules.who(withPad, bobMe, "ann", { device: padDev.id }), rules.who(withPad, bobMe, "ann", { device: bobDev.id })],
+    ["ann", "ann", "ann"],
+    "the alive device of the same person still writes",
+  );
+  assert.deepEqual(
+    [rules.author(withPad, bobMe, stamp), rules.who(withPad, bobMe, rules.ME, { device: annDev.id })],
+    [null, null],
+  );
+});

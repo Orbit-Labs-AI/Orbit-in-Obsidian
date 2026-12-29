@@ -527,6 +527,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const host: Running["host"] = {
       person: who, profile: account,
       disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
+      ...(git && { leaving: (prepare, signal) => git.leaving(prepare, signal) }),
       local, device: guardedDevice, clock: time,
       privacy: vaultPrivacy(git, method, signal, tell),
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),

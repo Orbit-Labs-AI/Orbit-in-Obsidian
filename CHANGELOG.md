@@ -61,6 +61,7 @@ Internal development build for isolated tests. [Read the limitations](docs/relea
 
 ### Fixed
 
+- Open tabs that earlier builds saved into shared history while you worked alone are removed from it when Orbit opens, when such a file arrives, and before Git sends or backs up. Other people no longer receive those note paths, also after a solo vault becomes a team vault. Your other records and their signatures stay as they were. Obsidian Sync can still carry tabs that an old build saves while the vault is open; every device removes them when it opens or receives them.
 - The GitHub sign-in dialog closes when a retry reconnects the same account. When you switch accounts, Orbit stops showing the previous account as connected and removes its cached review requests, pull request status and news, even if cleanup was interrupted.
 - **Private content in shared prompts**: A colleague's request now omits private quotes from shared notes, and Orbit rejects stale context when a file moves, disappears, or changes sharing scope.
 - **Keyless local model servers**: A local model server that needs no key now works without a cloud account; only you can check its model list, and sending content still requires separate consent.
