@@ -51,7 +51,7 @@ export const hands = (more: Partial<PressHands> = {}): PressHands => ({ stands: 
 
 /** A desk with one note, two tables with a form each, and the way from a press to its effect. */
 export class Bench extends Desk {
-  constructor(pages = new MemoryPages()) { super(new World(), pages, true, [component, sample]); }
+  constructor(pages = new MemoryPages(), more: readonly Module[] = []) { super(new World(), pages, true, [component, sample, ...more]); }
   override setup(): Setup {
     const base = super.setup(), pressed = presses(() => this.orbit.press());
     return { ...base, services: [...base.services!, offer(screens, { stay: (until: AbortSignal) => this.orbit.stay(this.orbit.me, until), pressed } as never)] };

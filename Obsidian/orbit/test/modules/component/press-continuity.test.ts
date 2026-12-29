@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockDrafts, dropDraft, keepDraft } from "../../../src/contracts/component.ts";
-import { Refusal } from "../../../src/kernel/index.ts";
-import { bench, count, hands, LINE, PAGE, publish, published, row, TEXT } from "./press-desk.ts";
+import { agentEntry, contract, implement, Refusal, type AgentEntry } from "../../../src/kernel/index.ts";
+import { Bench, bench, count, hands, PAGE, publish, published, row, TEXT } from "./press-desk.ts";
+
+const drafts = { tags: ["component.drafts"] }, presses = { tags: ["component.add-row"] };
+
+async function interrupt(one: Bench, moment: "decided" | "replaced") {
+  const form = await one.form(), how = await one.ready();
+  await one.type(form);
+  one.dies(moment);
+  let returned = false;
+  void Promise.allSettled([one.send(how, form, one.aim())]).then(() => { returned = true; });
+  await one.world.run(one.world.now + 200);
+  assert.equal(returned, false);
+  assert.deepEqual(one.left, [[row.Species, "sent"]]);
+}
 
 const next = { Species: "Sandpiper", Count: "3" };
 const swapped = TEXT.replace("| Species | Count |", "| Count | Species |").replace("| Godwit | 1 |", "| 1 | Godwit |");
 
-test("a second drawing's newer words survive submitting the first drawing of the same form", async () => {
+test("a second drawing's newer words survive submitting the first drawing of the same form", drafts, async () => {
   const one = await bench(), first = await one.form(), table = one.aim();
   await one.type(first);
   const second = await one.form();
@@ -20,7 +33,7 @@ test("a second drawing's newer words survive submitting the first drawing of the
   assert.ok(count(one.file) <= 1);
 });
 
-test("changing only a form's purpose while the app is closed offers its words without filling either form", async () => {
+test("changing only a form's purpose while the app is closed offers its words without filling either form", drafts, async () => {
   const one = await bench();
   await one.type(await one.form());
   one.pages.files.set(PAGE, TEXT.replace("form: Seen", "form: Planned"));
@@ -31,21 +44,33 @@ test("changing only a form's purpose while the app is closed offers its words wi
   assert.equal(changed.draft.lost?.values.Species, row.Species);
 });
 
-test("an agent cannot see, replace or dismiss a person's device draft even if it knows the key", async () => {
-  const one = await bench(), form = await one.form();
+test("an agent cannot see, replace or dismiss a person's device draft even if it knows the key", drafts, async () => {
+  const name = { en: "Agent", zh: "智能体" };
+  const of = contract({ id: "agent", name, what: name, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const one = new Bench(undefined, [{ of, load: async () => ({ default: implement(of, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) }]);
+  one.pages.files.set(PAGE, TEXT);
+  await one.open();
+  const form = await one.form(), draft = form.id;
   await one.type(form);
-  const agent = one.agent, view = one.orbit.stay(agent, agent.signal);
-  const draft = form.id;
-  assert.equal(one.orbit.me.get(blockDrafts, draft)?.values.Species, row.Species);
-  assert.equal(view.get(blockDrafts, draft)?.values.Species, undefined);
-  assert.equal([...view.all(blockDrafts)].length, 0);
-  await assert.rejects(one.world.finish(agent.call(keepDraft, { ...form.spot, draft, values: next, sent: null })), Refusal);
-  await assert.rejects(one.world.finish(agent.call(dropDraft, { draft })), Refusal);
+  await one.world.finish(one.orbit.part("agent").start());
+  const stop = new AbortController();
+  const agent = entry.open({ from: one.orbit.me, agent: { id: "alphaino" }, signal: stop.signal, bounds: () => ({ yes: true }) });
+  const saved = one.orbit.me.get(blockDrafts, draft)!;
+  assert.equal(saved.values.Species, row.Species);
+  await assert.rejects(one.world.finish(agent.call(keepDraft, { ...form.spot, draft, values: next, sent: null }, { expect: saved.$.revision })), Refusal);
+  await assert.rejects(one.world.finish(agent.call(dropDraft, { draft }, { expect: saved.$.revision })), Refusal);
+  const read = entry.get(agent, blockDrafts, draft);
+  stop.abort();
+  assert.equal(read?.values.Species, undefined);
   await one.reopen();
   assert.equal((await one.form()).draft.values.Species, row.Species);
 });
 
-test("a block changed during the person's look cannot publish the obsolete act", async () => {
+test("a block changed during the person's look cannot publish the obsolete act", presses, async () => {
   const one = await bench(), presses = await one.ready(), words = "Send the count";
   let current = true;
   const outcome = await one.world.finish(presses.press(one.act(publish, { words }), one.press(), null, hands({
@@ -57,7 +82,7 @@ test("a block changed during the person's look cannot publish the obsolete act",
   assert.equal(outcome.done, false);
 });
 
-test("a second device can submit after swapping the columns without taking the first device's draft", async () => {
+test("a second device can submit after swapping the columns without taking the first device's draft", presses, async () => {
   const first = await bench(), presses = await first.ready(), form = await first.form(), table = first.aim();
   await first.type(form);
   const second = await bench(swapped), fresh = await second.form();
@@ -72,13 +97,9 @@ test("a second device can submit after swapping the columns without taking the f
   assert.deepEqual(first.left, [[row.Species, "typing"]]);
 });
 
-test("after a stop before the file write, changed columns keep the words and allow a fresh attempt", async () => {
-  const one = await bench(), form = await one.form(), presses = await one.ready();
-  await one.type(form);
-  one.dies("decided");
-  void one.send(presses, form, one.aim());
-  await one.world.run();
-  assert.deepEqual(one.left, [[row.Species, "sent"]]);
+test("after a stop before the file write, changed columns keep the words and allow a fresh attempt", presses, async () => {
+  const one = await bench();
+  await interrupt(one, "decided");
   assert.equal(count(one.file), 0);
   one.pages.files.set(PAGE, swapped);
   await one.reopen();
@@ -92,13 +113,9 @@ test("after a stop before the file write, changed columns keep the words and all
   assert.equal(count(one.file), 1);
 });
 
-test("ending after replacement and then renaming columns never adds a second row or declares the first unsent", async () => {
-  const one = await bench(), form = await one.form(), presses = await one.ready();
-  await one.type(form);
-  one.dies("replaced");
-  void one.send(presses, form, one.aim());
-  await one.world.run();
-  assert.deepEqual(one.left, [[row.Species, "sent"]]);
+test("ending after replacement and then renaming columns never adds a second row or declares the first unsent", presses, async () => {
+  const one = await bench();
+  await interrupt(one, "replaced");
   assert.equal(count(one.file), 1);
   const edited = one.file.replace("| Species | Count |", "| Bird | Number |");
   one.pages.files.set(PAGE, edited);
@@ -109,9 +126,13 @@ test("ending after replacement and then renaming columns never adds a second row
   assert.ok(!one.left.some(([, state]) => state === "typing"));
 });
 
-test("an editor-only row lost on restart is recovered once, even if another note save happened first", async () => {
+test("an editor-only row lost on restart is recovered once, even if another note save happened first", presses, async () => {
   const one = await bench();
   one.pages.open(PAGE);
+  let edition = 0;
+  one.pages.meanwhile = moment => {
+    if (moment === "decided") one.pages.files.set(PAGE, TEXT.replace("# Birds", "# Birds " + ++edition));
+  };
   const form = await one.form();
   await one.type(form);
   const result = await one.submit(form, one.aim());
@@ -121,7 +142,7 @@ test("an editor-only row lost on restart is recovered once, even if another note
   one.pages.files.set(PAGE, TEXT + "\nNew field notes.\n");
   await one.reopen();
   assert.ok(one.file.endsWith("New field notes.\n"));
-  assert.ok(count(one.file) === 1 || one.left.some(([word]) => word === row.Species));
   await one.fileChanged(PAGE);
-  assert.ok(count(one.file, LINE) <= 1);
+  assert.ok(count(one.file) <= 1);
+  assert.ok(count(one.file) === 1 || one.left.some(([word]) => word === row.Species));
 });
