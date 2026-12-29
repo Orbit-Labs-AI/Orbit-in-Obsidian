@@ -10,7 +10,7 @@ import { message, speaker, totals } from "./reminders.ts";
 export function daily(context: Context, dates: Dates) {
   let today: Day | undefined, stop: Stop | undefined, notice: ReturnType<typeof toast> | undefined;
   let person: Stay | undefined;
-  let unread: readonly Reminding[] = [];
+  let unread: readonly Reminding[] = [], visible: readonly Reminding[] = [];
   const told = new Set<string>();
   const watches = new Set<() => void>();
   function status(stay: Stay, render: (state: { words: string }) => void) {
@@ -20,13 +20,12 @@ export function daily(context: Context, dates: Dates) {
     refresh();
   }
   const count = () => { for (const refresh of watches) refresh(); };
-  const withdraw = () => { notice?.close(); notice = undefined; };
+  const withdraw = () => { notice?.close(); notice = undefined; visible = []; };
 
   function show() {
     if (!today || today !== dates.today || !context.setting(remind) || !unread.length) return withdraw();
-    const shared = unread.filter(one => one.private === false);
     const day = today;
-    if (shared.length && context.own.get(announced, speaker(context.me))?.day !== day) {
+    if (context.own.get(announced, speaker(context.me))?.day !== day && unread.some(one => one.private === false)) {
       context.work.once("announce", "soon", async caller => {
         if (dates.today !== day || !context.setting(remind)) return;
         const rows = unread.filter(one => one.private === false);
@@ -35,8 +34,12 @@ export function daily(context: Context, dates: Dates) {
         if (out.first) context.emit(reminded, { day, counts: totals(rows), ...(rows.length === 1 && { only: rows[0]!.item }) });
       });
     }
-    if (!context.has(screens) || !notice?.open && unread.every(row => told.has(row.reminder))) return;
+    if (!context.has(screens)) return;
+    if (notice?.open) {
+      if (visible.length === unread.length && unread.every((row, i) => row.reminder === visible[i]!.reminder && (unread.length > 1 || row.title === visible[i]!.title))) return;
+    } else if (unread.every(row => told.has(row.reminder))) return;
     const ui = context.use(screens), rows = unread, me = person ??= ui.stay(context.signal);
+    visible = rows;
     for (const row of rows) told.add(row.reminder);
     const read = async (event: Event) => {
       if (day === dates.today) await me.call(markRead, { reminders: rows.map(one => one.reminder) }, { press: ui.pressed(event) });

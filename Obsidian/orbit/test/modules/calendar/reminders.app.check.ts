@@ -23,11 +23,19 @@ await walk(session, hand, "calendar-reminders", ready, [
     await hand.until("one reminder", (status, notice) => document.querySelector(status)?.textContent?.trim() === "1"
       && document.querySelector(notice)?.textContent?.includes("Read the proofs"), status, notice);
     await hand.picture("today");
+    const same = await hand.run(async selector => {
+      const first = document.querySelector(selector), { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("task.create"), { title: "Undated draft", due: null });
+      await orbit.caughtUp();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return first === document.querySelector(selector);
+    }, notice);
     await hand.reach("Show", selector => document.querySelector(selector), notice + " .orbit-button");
     await hand.until("the task is open", () => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("Read the proofs"));
     await read();
     await hand.key("Escape", "Escape", 27);
     await hand.until("back in the workspace", () => !document.querySelector(".orbit-dialog"));
+    assert.ok(same, "an unrelated edit must not repeat the notice");
   }],
   ["the number opens the Inbox; closing the single combined notice marks both as read", async () => {
     await create("Call the printer");

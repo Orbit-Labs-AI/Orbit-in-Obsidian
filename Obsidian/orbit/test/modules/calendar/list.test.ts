@@ -110,7 +110,7 @@ test("in a team a task is up to whoever has it, and to who accepts it as long as
 });
 
 test("my reminder list starts three days before the due date, keeps overdue dates first, and skips starts and other people's tasks", { tags: ["calendar.due"] }, async () => {
-  const { call, task, on } = await desk(new Member(new World(13), [...taskModules, calendar], "gh-alice"));
+  const { call, task, on, orbit, world } = await desk(new Member(new World(13), [...taskModules, calendar], "gh-alice"));
   await task("Finished", { status: "done", due: on(0) });
   await task("Later", { start: on(0), due: on(4) });
   await task("Soon", { due: on(3) });
@@ -121,6 +121,9 @@ test("my reminder list starts three days before the due date, keeps overdue date
   assert.deepEqual(reminders.map(r => [r.title, r.stage]), [["Late", "overdue"], ["Today", "today"], ["Soon", "soon"]]);
   assert.deepEqual(counts, { overdue: 1, today: 1, soon: 1, again: 0 });
   assert.equal(unread, 3);
+  const bob = orbit.as({ person: "gh-bob", agent: { id: "helper" } }, "agent");
+  const other = await world.finish(bob.call(listReminders, {}));
+  assert.deepEqual(other.out.reminders.map(row => row.title), ["Bob"]);
 });
 
 test("reading survives a restart but does not hide a changed date today or an overdue item tomorrow", { tags: ["calendar.acknowledge", "calendar.returns"] }, async () => {
