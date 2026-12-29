@@ -1114,6 +1114,14 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     return styleType !== "none" || parent.closest("[contenteditable=true], article") !== null;
   };
 
+  /** A name with its explanation and its control, whatever the control is, stands as one line of one kind. */
+  const isNamedRow = (el: Element): boolean => {
+    if (el.getAttribute("role") !== "group") return false;
+    const inside = (attribute: string) => (el.getAttribute(attribute) ?? "").split(/\s+/).map(id => id ? doc.getElementById(id) : null).find(one => one && el.contains(one));
+    const name = inside("aria-labelledby");
+    return Boolean(name && !isHeadingEl(name) && inside("aria-describedby")) && !el.querySelector("h1, h2, h3, h4, h5, h6, [role=heading]");
+  };
+
   const collectLines = (el: Element) => {
     for (const child of el.children) {
       const box = visibleBox(child);
@@ -1136,6 +1144,10 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
       }
       if (role === "radiogroup" || role === "tablist" || role === "toolbar") {
         pushAtom(child, box, "controls");
+        continue;
+      }
+      if (isNamedRow(child)) {
+        pushAtom(child, box, "row");
         continue;
       }
       if (isRowElement(child)) {

@@ -20,8 +20,8 @@
 
   .orbit-setting-section-scope,
   .orbit-setting-section-says {
-    color: var(--orbit-ink);
-    font-size: var(--orbit-text);
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small, var(--orbit-side));
     line-height: 1.52;
   }
 

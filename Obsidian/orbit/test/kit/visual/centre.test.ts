@@ -230,6 +230,13 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       assert.deepEqual(flat.metrics.accent.items.map(i => i.words), ["New task", "Harbour"], "a flat button wears the accent; what is filled and what is no button counts");
       assert.equal(flat.metrics.lineKinds.items.filter(i => i.detail?.startsWith("controls")).length, 1, "flat buttons and tabs are one kind of line");
 
+      const named = (id: string, control: string, says = true) => '<div role="group" class="set" aria-labelledby="' + id + '-n"' + (says ? ' aria-describedby="' + id + '-w"' : "") + '><div><span class="name" id="' + id + '-n">Name ' + id + '</span><p class="what" id="' + id + '-w">What ' + id + ' does, and what follows from it.</p></div><div>' + control + "</div></div>";
+      const rowsStyle = "#root{padding:16px}.set{display:grid;grid-template-columns:1fr auto;padding:16px 0}.name{font-size:14px;font-weight:600}.what{font-size:12.5px;color:#656d76;margin:4px 0 0}button{font-size:14px;background:none;border:none}.on{color:#7c3aed}";
+      const settings = await evalCentre(screen, '<main id="root"><h1>General</h1>' + named("a", "<button>English</button>") + named("b", '<button class="on">Open</button>') + "</main>", rowsStyle, "#root", { kind: "page" });
+      assert.deepEqual(settings.metrics.lineKinds.items.map(i => i.detail?.split(" ")[0]).sort(), ["heading", "row"], "a name with its explanation and its control is one kind of line");
+      const unexplained = await evalCentre(screen, '<main id="root"><h1>General</h1>' + named("a", "<button>English</button>", false) + "</main>", rowsStyle, "#root", { kind: "page" });
+      assert.ok(unexplained.metrics.lineKinds.count > 2, "a group that does not say which words explain it is counted line by line");
+
       const exclusions = await evalCentre(
         screen,
         `<div id="root" role="dialog" aria-modal="true">

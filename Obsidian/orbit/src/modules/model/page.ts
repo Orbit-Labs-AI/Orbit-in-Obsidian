@@ -179,15 +179,20 @@ export const localRemoveName = (bytes: number, usedByOthers: boolean): Words => 
   ? { zh: "只移除我的选择（模型文件留给其他成员）", en: "Remove only my choice (model file kept for another member)" }
   : { zh: `移除本机模型（释放 ${modelSize(bytes)}）`, en: `Remove local model (free ${modelSize(bytes)})` };
 
+const offer = (size: string): Words => ({
+  zh: `下载约 ${size} 的模型后，搜索还能找到措辞不同、意思相近的内容，全部在这台设备上处理。`,
+  en: `After a download of about ${size}, search also finds passages that say the same in other words, all on this device.`,
+});
+
 function localLine(panel: LocalPanel): Line {
   const info = panel.info.peek(), progress = panel.progress.peek(), total = panel.seen.peek()?.bytes;
   const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
   const says = progress && total ? called(`${modelSize(progress.received)} / ${modelSize(total)}`)
     : info?.sha ? called(modelSize(info.bytes))
     : info?.storageBlocked ? { zh: "本机存储不可用", en: "Local storage unavailable" }
-    : info && !info.supported ? { zh: "需要 llama.cpp", en: "Needs llama.cpp" }
-    : total ? { zh: `下载 ${modelSize(total)}`, en: `Download ${modelSize(total)}` }
-    : { zh: "下载约 310 MB", en: "Download about 310 MB" };
+    : info && !info.supported ? { zh: "这台设备没有可用的 llama.cpp，搜索只按文字查找。安装 llama.cpp 后，还能找到措辞不同、意思相近的内容。", en: "This device has no llama.cpp that Orbit can use, so search goes by words. Once llama.cpp is installed, it also finds passages that say the same in other words." }
+    : total ? offer(modelSize(total))
+    : offer("310 MB");
   const act: Press = {
     opens: localSearch, input: {},
     name: progress ? { zh: "查看下载进度", en: "View download progress" } : { zh: "查看本地搜索模型", en: "Check the local search model" },
