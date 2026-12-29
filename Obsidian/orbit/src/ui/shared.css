@@ -14,20 +14,20 @@
     -webkit-line-clamp: none;
   }
 
-  :is(.orbit-bar-chart-swatch, .orbit-trend-chart-swatch, .orbit-bar-chart-fill, .orbit-bar-chart-seg)[data-tone="ai"] {
+  .orbit-chart-mark[data-tone="ai"] {
     background: var(--orbit-ai);
   }
 
-  :is(.orbit-bar-chart-swatch, .orbit-trend-chart-swatch, .orbit-bar-chart-fill, .orbit-bar-chart-seg)[data-tone="crit"] {
+  .orbit-chart-mark[data-tone="crit"] {
     background: var(--orbit-crit);
   }
 
-  :is(.orbit-bar-chart-swatch, .orbit-trend-chart-swatch, .orbit-bar-chart-fill, .orbit-bar-chart-seg)[data-tone="good"] {
+  .orbit-chart-mark[data-tone="good"] {
     background: var(--orbit-good);
   }
 
   .orbit-switch[data-on] .orbit-switch-track,
-  :is(.orbit-bar-chart-swatch, .orbit-trend-chart-swatch, .orbit-bar-chart-fill, .orbit-bar-chart-seg)[data-tone="here"],
+  .orbit-chart-mark[data-tone="here"],
   .orbit-answers-answer[data-mine] .orbit-answers-share::before,
   .orbit-loading-state-fill,
   .orbit-date-field-slip-day[data-selected],
@@ -59,7 +59,7 @@
     color: var(--orbit-ink);
   }
 
-  :is(.orbit-bar-chart-swatch, .orbit-trend-chart-swatch, .orbit-bar-chart-fill, .orbit-bar-chart-seg)[data-tone="soft"] {
+  .orbit-chart-mark[data-tone="soft"] {
     background: var(--orbit-soft);
   }
 
@@ -86,7 +86,7 @@
     background: var(--orbit-touched);
   }
 
-  :is(.orbit-bar-chart-swatch, .orbit-trend-chart-swatch, .orbit-bar-chart-fill, .orbit-bar-chart-seg)[data-tone="warn"] {
+  .orbit-chart-mark[data-tone="warn"] {
     background: var(--orbit-warn);
   }
 
