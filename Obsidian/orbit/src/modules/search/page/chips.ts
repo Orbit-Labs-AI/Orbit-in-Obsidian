@@ -46,7 +46,7 @@ export function filters(ask: Question, items: Names, apply: (next: Question) => 
   const title: Words = ["筛选和排序", "Filter and sort"];
   const options = (names: Names) => Object.entries(names).map(([id, label]) => ({ id, label }));
   const kindOptions = [
-    ...["note", "file"].map(id => ({ id, label: files[id]!, group: fileGroup })),
+    ...Object.entries(files).map(([id, label]) => ({ id, label, group: fileGroup })),
     ...Object.entries(items).map(([id, label]) => ({ id, label, group: itemGroup })),
   ];
   const open = popover({ title, draw: close => {

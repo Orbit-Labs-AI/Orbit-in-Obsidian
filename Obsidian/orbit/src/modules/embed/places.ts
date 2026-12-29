@@ -2,6 +2,7 @@ import type { PartCode, Place } from "../../contracts/detail.ts";
 import { fileRegister, noteScope, type FileRegister, type NoteScope } from "../../contracts/document.ts";
 import { listPlaces } from "../../contracts/embed.ts";
 import { files, type Context, type Eye, type Key, type Look, type Of } from "../../kernel/index.ts";
+import type { KnownItems } from "./known.ts";
 import { findItemLinks } from "../../shared/item-link.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { noteTitle } from "../../shared/path.ts";
@@ -9,7 +10,7 @@ import { asWritten, Button, FailedState, h, list, LoadingState, mount, screens, 
 
 const MAX_PLACES = 500;
 
-export function createPlaces(context: Context) {
+export function createPlaces(context: Context, known: KnownItems) {
   let register: FileRegister | undefined;
   let scope: NoteScope | undefined;
   context.defer(context.items(fileRegister, items => {
@@ -42,7 +43,7 @@ export function createPlaces(context: Context) {
       let text: string;
       try { text = await store.read(path); } catch { continue; }
       if (!text.includes("obsidian://") && !text.includes(item)) continue;
-      const hits = findItemLinks(parse(text)).filter(one => one.item === item);
+      const hits = findItemLinks(parse(text), known.blocks).filter(one => one.item === item);
       for (const hit of hits) {
         total++;
         if (places.length < MAX_PLACES) {

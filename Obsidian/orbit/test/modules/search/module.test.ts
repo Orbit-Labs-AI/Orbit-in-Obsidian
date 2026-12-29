@@ -17,6 +17,7 @@ import { scoreOf } from "../../../src/workers/index/order.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { noVectors } from "../../kit/vectors.ts";
+import { chooseKind } from "./picker.ts";
 
 const agentContract = contract({
   id: "tool",
@@ -385,5 +386,19 @@ test("workers/index.ts binds real self.onmessage and posts search answers", asyn
   } finally {
     if (previous === undefined) delete (globalThis as { self?: unknown }).self;
     else (globalThis as { self?: unknown }).self = previous;
+  }
+});
+test("the kind chosen in the picker for Text finds a passage that stands only in the body, which Notes alone leaves out", { tags: ["search.filters"] }, async () => {
+  const v = await setup(true);
+  try {
+    v.device.kit.files.seed("Notes/Tide.md", "# Tide\n\nThe old harbour lantern.\n");
+    const { question, errors } = await chooseKind({ words: "lantern" }, "text");
+    assert.deepEqual(errors, []);
+    const body = (await v.world.finish(v.orbit.me.call(find, question!))).out;
+    assert.deepEqual(body.found.map(row => [row.file, row.places.map(place => place.in)]), [["Notes/Tide.md", ["text"]]]);
+    const names = (await v.world.finish(v.orbit.me.call(find, { ...question!, kinds: ["note"] }))).out;
+    assert.deepEqual(names.found, []);
+  } finally {
+    await v.close();
   }
 });
