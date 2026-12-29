@@ -91,11 +91,22 @@ test("a second device never re-imports deleted or compacted legacy logs and gets
   assert.deepEqual(second, []);
 });
 
+async function joinedOf(device: string, log: string) {
+  return "log/" + device + "/joined." + (await hash(log)).slice(0, 20) + ".jsonl";
+}
+
+async function multiActLog(device: string, writer: string, ops: readonly string[], person = "ann") {
+  const acts = ops.map((op, i) => JSON.stringify({ v: 1, act: writer + "." + (i + 1), n: i + 1, at: "2026-12-01", by: { person }, device, via: "window", op, do: [] }) + "\n").join("");
+  const log = acts + JSON.stringify({ seal: "", of: ops.length, sum: (await hash(acts)).slice(0, 20) }) + "\n";
+  return { path: "log/" + device + "/" + writer + "-1-" + ops.length + "." + (await hash(log)).slice(0, 20) + ".jsonl", log };
+}
+
 test("a device holding the old local completion marker records the vault receipt for later devices", { tags: ["store.locate-folder"] }, async () => {
   const { path, log } = await previousLog();
+  const joined = await joinedOf("me", log);
   const late = await logOf("bob1", "bbbbbbbbbbbb", "later");
   const source = "Orbit/" + path, target = "Orbit-Ob/" + path;
-  const files = new Map([[source, log]]);
+  const files = new Map([[source, log], ["Orbit-Ob/" + joined, log]]);
   const adapter = vault(files);
   const oldDevice = projection();
   await oldDevice.write(new Map([["migration/orbit-ob/1", { collisions: ["private/conflicts/secret-note-42.json"], warned: ["private/log/me/abcdefghijkl-1-1.9aff6d12a77c1a6eb869.jsonl"] }]]));
@@ -307,4 +318,121 @@ test("legacy blanket receipts and malformed or cross-scope receipts never skip u
   assert.equal(files.get("Orbit-Ob/" + shared.path), shared.log);
   assert.equal(files.get("Orbit-Ob/private/" + priv.path), priv.log);
   assert.deepEqual(notices, []);
+});
+
+test("an earlier build backfill only receipts files held in Orbit-Ob by bytes or act ids, never a colleague's later records", { tags: ["store.locate-folder"] }, async () => {
+  const compacted = await logOf("ann1", "aaaaaaaaaaaa", "ann-first", "ann");
+  const late = await logOf("bob1", "bbbbbbbbbbbb", "bob-late", "bob");
+  const joined = await joinedOf("ann1", compacted.log);
+  const ann = vault(new Map([
+    ["Orbit/" + compacted.path, compacted.log],
+    ["Orbit-Ob/" + joined, compacted.log],
+    ["Orbit/" + late.path, late.log],
+  ]));
+  const earlierLocal = projection();
+  await earlierLocal.write(new Map([["migration/orbit-ob/1", { collisions: [], warned: [] }]]));
+  await phone(ann).migrateRoot(earlierLocal, () => assert.fail("unexpected notice"), () => {}, () => false);
+  assert.deepEqual(receiptPaths(ann.files, "Orbit-Ob/migration/orbit-ob/"), [compacted.path]);
+  assert.equal(ann.files.has("Orbit-Ob/" + late.path), false);
+
+  const said: string[] = [];
+  const bob = vault(new Map(ann.files));
+  await phone(bob).migrateRoot(projection(), words => said.push(words.en), () => {}, () => false);
+  assert.equal(bob.files.get("Orbit-Ob/" + late.path), late.log);
+  assert.equal(bob.files.has("Orbit-Ob/" + compacted.path), false);
+  assert.deepEqual(said, []);
+});
+
+test("an earlier build backfill never claims damaged, unreadable, or partially covered logs unless Orbit-Ob holds exact bytes", { tags: ["store.locate-folder"] }, async () => {
+  const heldAct = await logOf("ann1", "aaaaaaaaaaaa", "held-act", "ann");
+  const joined = await joinedOf("ann1", heldAct.log);
+  const damagedUnheld = {
+    path: "log/ann1/cccccccccccc-1-1." + (await hash(heldAct.log + "unheld")).slice(0, 20) + ".jsonl",
+    log: heldAct.log + '{"v":1',
+  };
+  const damagedHeld = {
+    path: "log/ann1/dddddddddddd-1-1." + (await hash(heldAct.log + "held")).slice(0, 20) + ".jsonl",
+    log: heldAct.log + '{"v":1',
+  };
+  const unreadable = {
+    path: "log/ann1/eeeeeeeeeeee-1-1." + (await hash("broken")).slice(0, 20) + ".jsonl",
+    log: '{"v":1,"act":"eeeeeeeeeeee.1"}\n',
+  };
+  const twoActs = await multiActLog("ann1", "aaaaaaaaaaaa", ["held-act", "missing-second-act"], "ann");
+  const files = new Map([
+    ["Orbit/" + heldAct.path, heldAct.log],
+    ["Orbit-Ob/" + joined, heldAct.log],
+    ["Orbit/" + damagedUnheld.path, damagedUnheld.log],
+    ["Orbit/" + damagedHeld.path, damagedHeld.log],
+    ["Orbit-Ob/" + damagedHeld.path, damagedHeld.log],
+    ["Orbit/" + unreadable.path, unreadable.log],
+    ["Orbit-Ob/" + unreadable.path, unreadable.log],
+    ["Orbit/" + twoActs.path, twoActs.log],
+  ]);
+  const adapter = vault(files);
+  adapter.dirs.add("Orbit-Ob/log/ann1/ffffffffffff-1-1.0123456789abcdef0123.jsonl");
+  const earlierLocal = projection();
+  await earlierLocal.write(new Map([["migration/orbit-ob/1", { collisions: [], warned: [] }]]));
+  await phone(adapter).migrateRoot(earlierLocal, () => assert.fail("unexpected notice"), () => {}, () => false);
+  assert.deepEqual(receiptPaths(files, "Orbit-Ob/migration/orbit-ob/"), [damagedHeld.path, heldAct.path].sort());
+});
+
+test("an interrupted first migration resumes cleanly at every write, rename, and local commit step", { tags: ["store.locate-folder"] }, async () => {
+  const a = await logOf("ann1", "aaaaaaaaaaaa", "one", "ann");
+  const b = await logOf("bob1", "bbbbbbbbbbbb", "two", "bob");
+  const p = await logOf("ann1", "cccccccccccc", "mine", "ann");
+  const start = () => new Map([
+    ["Orbit/README.md", renderStoreReadme("solo")],
+    ["Orbit/" + a.path, a.log],
+    ["Orbit/" + b.path, b.log],
+    ["Orbit/private/" + p.path, p.log],
+  ]);
+  const clean = (files: Map<string, string>) => [...files].filter(([path]) => path.startsWith("Orbit-Ob/")).sort(([x], [y]) => x < y ? -1 : 1);
+  const whole = vault(start());
+  await phone(whole).migrateRoot(projection(), () => {}, () => {}, () => true);
+  const wanted = clean(whole.files);
+  let cuts = 0;
+  for (let nth = 0; ; nth++) {
+    const adapter = vault(start()), local = projection();
+    let left = nth, dead = false;
+    const step = () => { if (dead || left-- <= 0) { dead = true; throw new Error("power"); } };
+    const cut = {
+      ...adapter,
+      async mkdir(d: string) { step(); return adapter.mkdir(d); },
+      async write(x: string, t: string) { if (!dead && left === 0) await adapter.write(x, t.slice(0, 5)); step(); return adapter.write(x, t); },
+      async rename(x: string, y: string) { step(); return adapter.rename(x, y); },
+      async remove(x: string) { step(); return adapter.remove(x); },
+    };
+    const dying = { ...local, read: local.read.bind(local), write: async (...args: Parameters<typeof local.write>) => { step(); return local.write(...args); } } as typeof local;
+    const died = await phone(cut).migrateRoot(dying, () => {}, () => {}, () => true).then(() => false, () => true);
+    if (!died) break;
+    cuts++;
+    const said: string[] = [];
+    await phone(adapter).migrateRoot(local, words => said.push(words.en), () => {}, () => true);
+    const got = clean(adapter.files).filter(([x]) => !/\/\.orbit-[0-9a-f-]+\.part$/.test(x));
+    const extra = clean(adapter.files).length - got.length;
+    assert.deepEqual(got, wanted);
+    assert.deepEqual(said, []);
+    assert.ok(extra <= 1);
+  }
+  assert.ok(cuts > 0);
+});
+
+test("a sleeping device moves its new lines across whether colleagues upgraded before or after those lines arrived", { tags: ["store.locate-folder"] }, async () => {
+  const old = await logOf("carol1", "cccccccccccc", "before-sleep", "carol");
+  const fresh = await logOf("carol1", "dddddddddddd", "written-while-asleep", "carol");
+  for (const mode of ["this-build", "earlier-before", "earlier-after"] as const) {
+    const vaultA = vault(new Map([["Orbit/" + old.path, old.log]])), local = projection();
+    if (mode !== "this-build") {
+      await local.write(new Map([["migration/orbit-ob/1", { collisions: [], warned: [] }]]));
+      vaultA.put("Orbit-Ob/" + old.path, old.log);
+    }
+    if (mode === "earlier-after") vaultA.put("Orbit/" + fresh.path, fresh.log);
+    await phone(vaultA).migrateRoot(local, () => {}, () => {}, () => false);
+    vaultA.put("Orbit/" + fresh.path, fresh.log);
+    await phone(vaultA).migrateRoot(local, () => {}, () => {}, () => false);
+    const carol = vault(new Map(vaultA.files));
+    await phone(carol).migrateRoot(projection(), () => {}, () => {}, () => false);
+    assert.equal(carol.files.get("Orbit-Ob/" + fresh.path), fresh.log, mode);
+  }
 });

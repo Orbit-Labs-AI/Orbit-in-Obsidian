@@ -17,6 +17,7 @@ const marker = "migration/orbit-ob/1", pages = marker + "/verified-pages";
 const receipts = "migration/orbit-ob", receiptName = /^[0-9a-f]{20}\.json$/;
 const conflict = /^private\/conflicts\/([a-zA-Z0-9_-]+)\.json$/;
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const looseDecode = new TextDecoder();
 const encode = new TextEncoder();
 
 export function sameBytes(a: Uint8Array, b: Uint8Array) {
@@ -121,7 +122,7 @@ async function identified(path: string, bytes: Uint8Array) {
   const binary = privateFileHash(path);
   if (binary) return await sha256Hex(bytes) === binary;
   if (logChecksum(path)) {
-    const log = await decodeLog(path, new TextDecoder().decode(bytes), hash);
+    const log = await decodeLog(path, looseDecode.decode(bytes), hash);
     if (!log.acts.length) return "unreadable";
     return log.warning ? "partial" : true;
   }
@@ -175,6 +176,32 @@ export function rootMigration(access: Access) {
       const sharedReceipted = await readReceipts(access, sharedDir, isSharedReceiptPath, confirm);
       const privateReceipted = await readReceipts(access, privateDir, isPrivateReceiptPath, confirm);
       const sharedBackfill: string[] = [], privateBackfill: string[] = [];
+      const held = new Map<string, Set<string>>();
+      const isHeld = async (path: string, bytes: Uint8Array, record: Awaited<ReturnType<typeof identified>>) => {
+        const target = orbitFolder + path;
+        if (await destination(access, target) === "file" && sameBytes(await access.read(target), bytes)) return true;
+        if (record !== true || !logChecksum(path)) return false;
+        const { acts, warning } = await decodeLog(path, looseDecode.decode(bytes), hash);
+        if (warning || !acts.length) return false;
+        const dir = path.slice(0, path.lastIndexOf("/"));
+        let ids = held.get(dir);
+        if (!ids) {
+          held.set(dir, ids = new Set());
+          const folder = orbitFolder + dir;
+          if (await destination(access, folder) === "folder") {
+            for (const name of await access.names(folder)) {
+              confirm();
+              const relative = dir + "/" + name;
+              if (!logChecksum(relative)) continue;
+              const file = orbitFolder + relative;
+              if (await access.type(file) !== "file") continue;
+              const { acts: present } = await decodeLog(relative, looseDecode.decode(await access.read(file)), hash);
+              for (const act of present) ids.add(act.act);
+            }
+          }
+        }
+        return acts.every(act => !!act.act && ids.has(act.act));
+      };
       for await (const path of candidates(access)) {
         confirm();
         if (oldCollisions.has(path)) continue;
@@ -184,7 +211,7 @@ export function rootMigration(access: Access) {
         if (await access.type(source) !== "file") continue;
         const bytes = await access.read(source);
         const record = await identified(path, bytes);
-        if (!record || record === "unreadable") continue;
+        if (!record || record === "unreadable" || !await isHeld(path, bytes, record)) continue;
         if (isPrivate) privateBackfill.push(path);
         else sharedBackfill.push(path);
       }
