@@ -31,7 +31,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
       {
         id: "board.saved-views", title: { zh: "保存常用的视图", en: "Keep the views you use" },
         buttonHint: { zh: "按标题，在菜单里选“存入这个视图”或“另存为…”", en: "Press the title, then choose Keep in this view or Save as…" }, featureIntro: { zh: "视图省去每次重新设置的麻烦。", en: "A view saves you from setting the same things again." }, body: { zh: "把当前的布局、筛选和排序存成一个视图，以后从标题菜单直接回到它。团队空间里可以勾选“让团队都看到”。", en: "Keep the current layout, filters and order as a view and return to it from the title menu. In a team workspace you can tick Show it to everybody in the team." },
-        selectors: [".orbit-page-title button", ".orbit-menu-line[data-line=\"board.view.save\"]", ".orbit-page-news .orbit-alert-bar"], label: { zh: "视图", en: "Views" }, labelSelector: ".orbit-button-words",
+        selectors: [".orbit-page-title button", ".orbit-menu-line[data-line=\"board.view.save\"]", ".orbit-page-news .orbit-alert-bar"],
         fallbackAnchor: ".orbit-page .orbit-page-bar", guidePage: "board", soloBody: { zh: "个人空间里视图只保存在这台设备上。", en: "In a personal workspace a view stays on this device." },
       },
     ],
