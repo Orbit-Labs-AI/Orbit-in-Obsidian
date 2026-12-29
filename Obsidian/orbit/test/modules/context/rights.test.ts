@@ -244,13 +244,15 @@ test("a task, thread or comment key cannot bring deleted words into an agent pac
   const { me } = env.orbit;
   const task = (await env.call(createTask, { title: "Quay" })).out.tasks[0]!;
   const { thread, comment } = (await env.call(createComment, { on: { item: task }, text: "Hidden root" })).out;
-  const reply = (await env.call(replyTo, { thread, text: "Separate answer" })).out.comment;
+  const reply = (await env.call(replyTo, { thread, after: comment, text: "Separate answer" })).out.comment;
   const packet = async (key: Key) => (await env.pack(makeAsk("?", [item(key)]))).sources.map(source => source.text).join("\n");
   const revision = () => me.get(threads, thread)!.$.revision;
   assert.match(await packet(task), /Hidden root/);
+  assert.ok((await packet(thread)).includes("reply to " + comment));
   await env.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, revision()] });
   for (const key of [task, thread, comment, reply]) assert.doesNotMatch(await packet(key), /Hidden root/);
   assert.match(await packet(thread), /Separate answer/);
+  assert.ok(!(await packet(thread)).includes(comment), "the deleted parent's key must not reach the model");
   await env.call(deleteThread, { thread }, { expect: revision() });
   for (const key of [task, thread, comment, reply]) assert.doesNotMatch(await packet(key), /Hidden root|Separate answer/);
   await env.call(restoreComment, { comment }, { expect: env.orbit.store.lookUp.deleted(comments, comment)!.$.revision });
