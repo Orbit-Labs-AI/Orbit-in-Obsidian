@@ -1098,7 +1098,7 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     const weight = (parseInt(cs.fontWeight, 10) || 400) >= 550 ? "bold" : "regular";
     const bg = parseRgba(cs.backgroundColor);
     const filled = bg[3] > 0.3 && rgbDist(blend(bg, rootGround), rootGround) >= 60;
-    const color = filled && kind === "controls" ? "ink" : colorBucketOf(parseRgba(cs.color));
+    const bucket = colorBucketOf(parseRgba(cs.color)), color = kind === "controls" && (filled || bucket === "accent") ? "ink" : bucket;
     const effectiveWeight = filled && kind === "controls" ? "regular" : weight;
     const words = wordsOf(el);
     if (!words || words.startsWith("<")) return;
@@ -1237,6 +1237,8 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
     return found;
   };
 
+  /** A flat button wears the accent as its color. What draws the eye away from the centre is a second ground, a frame, or a word in the accent that is no button. */
+  const isFlatButton = (el: Element, why: string) => (why === "color" || why === "svg") && isNativePressable(el) && el.tagName.toUpperCase() !== "A" && el.getAttribute("role") !== "link";
   const accentOwners = new Map<Element, { words: string; why: string }>();
   const ownerOfAccent = (el: Element): Element => {
     let cur: Element | null = el;
@@ -1296,7 +1298,7 @@ export function measureCentre(root: Element, options: MeasureCentreOptions = {})
 
       if (why) {
         const owner = ownerOfAccent(child);
-        if (!isChosen(owner) && !accentOwners.has(owner)) {
+        if (!isFlatButton(owner, why) && !isChosen(owner) && !accentOwners.has(owner)) {
           accentOwners.set(owner, { words: wordsOf(owner), why });
         }
       }
