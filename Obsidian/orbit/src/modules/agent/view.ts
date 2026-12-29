@@ -1,5 +1,5 @@
-import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
-import { programKinds } from "../../contracts/crew.ts";
+import { BUILT_IN, isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
+import { programKinds, type ProgramKind } from "../../contracts/crew.ts";
 import { answerRefusals, answers, answerStates, canRetryUndo, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
@@ -102,6 +102,8 @@ const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay
     throw error;
   }
 };
+const isProgram = (agent: string): agent is ProgramKind => Object.hasOwn(programKinds, agent);
+const agentOf = (agent: string): Words => isProgram(agent) ? both(programKinds[agent]) : agent === BUILT_IN ? ["AlphainO", "AlphainO"] : [agent, agent];
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
 function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
@@ -163,7 +165,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     own.own(answering.follow(request, whole => { latest = whole ?? latest; void draw(); }));
   } });
 
-  const keptPart = (row: KeptAnswer): Child[] => {
+  const keptPart = (row: KeptAnswer, about: Words): Child[] => {
     const { request, text, whole, state, why, $: { revision } } = row;
     const settled = state === "kept" && why !== "unclear";
     const check = why === "unclear" && isNote(row.to), inspected = inspection.value;
@@ -194,7 +196,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         note.partial && sentence(words.excerpt, {}, "side"),
         sentence(words.confirm, {}, "side"),
       ] : [],
-      h(ActionRow, { key: `decide ${request}`, label: words.about },
+      h(ActionRow, { key: `decide ${request}`, label: about },
         check && !note && h(Button, { key: "check", label: words.check, onPress: act(request, async () => {
           const current = await checkNote(stay, row);
           if (!life.ended) inspection.value = { request, revision, note: current };
@@ -218,15 +220,15 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     ];
   };
   const one = (row: RequestSeen): Child[] => {
-    const { request, state: is, why, unread } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
+    const { request, state: is, why, unread } = row, agent = agentOf(row.agent), about = fill(words.about, { agent }), answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
     const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.has(request), said = trouble.value?.request === request && trouble.value.says;
     if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
     const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
     const reason = said || (!pending && (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
     const canAgain = Boolean(again && is === "failed" && !answer && why !== "unclear" && (!again.ready || again.ready()));
     return [
-      h(ActionRow, { key: request, label: words.about },
-        h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
+      h(ActionRow, { key: request, label: about },
+        h(StateMark, { state: mark, label: fill(words.is, { agent, state: says }) }),
         reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
         missed && sentence(missed, {}, "side"),
         is === "working" && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
@@ -238,7 +240,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } }),
         end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
       isActive(is) && !pending && growing(request),
-      ...answer && (waits || pending) ? keptPart(answer) : [],
+      ...answer && (waits || pending) ? keptPart(answer, about) : [],
     ];
   };
   return () => found.value.toSorted((a, b) => a.at < b.at ? -1 : 1).flatMap(one);
