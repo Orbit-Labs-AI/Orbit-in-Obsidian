@@ -78,6 +78,7 @@ export class ModuleCoach {
       if (this.#active?.surface?.kind === change.kind && this.#active.surface.id === change.id) this.stop();
       return;
     }
+    if (this.#active?.surface?.kind === change.kind && this.#active.surface.id === change.id) return;
     if (this.#active) this.stop();
     const defs = this.#tours.filter(def => this.#here(def, change));
     if (!defs.length || !this.#deps.autoOn() || this.#suppressed(change.kind)) return;
@@ -92,8 +93,10 @@ export class ModuleCoach {
   }
 
   startSoon(module: string, frames = 24): void {
+    const def = this.#tours.find(one => one.module === module);
+    const place = def?.places?.[0] ?? (def?.viewIds[0] ? { kind: "view" as const, id: def.viewIds[0] } : undefined);
     const attempt = (left: number) => {
-      if (this.#active || this.start(module)) return;
+      if (this.#active || this.start(module, place ?? null)) return;
       if (left > 1) this.#life.frame(() => { attempt(left - 1); });
     };
     attempt(frames);

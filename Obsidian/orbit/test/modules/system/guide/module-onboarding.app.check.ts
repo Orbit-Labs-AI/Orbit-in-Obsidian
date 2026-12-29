@@ -50,7 +50,7 @@ const waitCard = async (label = "the coach card") => {
   await hand.until(label, () => { const card = document.querySelector<HTMLElement>(".orbit-coach-card"); return !!card && card.getClientRects().length > 0; });
   return await hand.run(findCard) as NonNullable<ReturnType<typeof findCard>>;
 };
-const noCard = async (label: string, ms = 800) => { await sleep(ms); const found = await hand.run(() => !!document.querySelector(".orbit-coach-card")); assert.equal(found, false, label); };
+const noCard = async (label: string, ms = 800) => { await sleep(ms); const found = await hand.run(() => { const card = document.querySelector<HTMLElement>(".orbit-coach-card"); return card ? card.innerText : null; }); assert.equal(found, null, label + (found ? ": " + found : "")); };
 const cardButton = (label: string) => [...document.querySelectorAll<HTMLElement>(".orbit-coach-card button")].find(one => one.getClientRects().length && one.innerText.trim() === label);
 const hasCardButton = (label: string) => [...document.querySelectorAll<HTMLElement>(".orbit-coach-card button")].some(one => one.getClientRects().length && one.innerText.trim() === label);
 const pressCard = (label: string) => hand.reach(`the coach button ${label}`, cardButton, label);
@@ -127,6 +127,7 @@ step("the first opening of Settings and of Export triggers their own contextual 
   await hand.until("the second Settings step", () => document.querySelector(".orbit-coach-step")?.textContent === "Step 2 of 4");
   await pressCard("Skip");
   await hand.until("the Settings card has gone", () => !document.querySelector(".orbit-coach-card"));
+  await sleep(400);
   await hand.run(() => { (window as any).app.setting?.close?.(); });
   await hand.until("the settings have closed", () => !document.querySelector(".modal.mod-settings"));
   await call("config.open");
@@ -147,6 +148,7 @@ step("the first opening of Settings and of Export triggers their own contextual 
   assert.equal(exported.target?.visible, true);
   await pressCard("Skip");
   await hand.until("the Export card has gone", () => !document.querySelector(".orbit-coach-card"));
+  await sleep(300);
   await hand.key(...ESCAPE);
   await hand.until("the export dialog has closed", () => !document.querySelector(".orbit-export-window, .orbit-dialog"));
 });
@@ -161,6 +163,7 @@ step("Reset all guides and Start from the guide bring module tours back end-to-e
   assert.equal(returned.counter, "Step 1 of 5");
   await pressCard("Skip");
   await hand.until("the card has gone", () => !document.querySelector(".orbit-coach-card"));
+  await sleep(300);
   await openGuide();
   await guideAction("Start Board and views");
   const replayed = await waitCard("the replayed Board guide");
