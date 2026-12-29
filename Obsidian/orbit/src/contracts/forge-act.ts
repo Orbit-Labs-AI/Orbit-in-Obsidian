@@ -174,12 +174,34 @@ export const facts = shape({
 });
 export type Facts = Of<typeof facts>;
 
-const problem = one(["offline", "denied", "missing", "gone", "moved", "signed-out", "rejected", "failed", "limited", "storage"]);
+export const problem = one(["offline", "denied", "missing", "gone", "moved", "signed-out", "rejected", "failed", "limited", "storage"]);
 /** Every answer says where it comes from, how old it is, whether something is missing, and why. */
 const told = { source: one(["live", "copy", "none"]), checked: many, partial: flag(), problem: maybe(problem), until: maybe(many) };
 const mode = maybe(one(["open", "copy", "refresh"]));
 const read = { does: "read", agent: "may", uses: [net, secrets] } as const;
 const state = one(["none", "unknown", "pending", "success", "failure"]);
+export const item = shape({
+  number, kind: one(["issue", "pull"]), state: one(["open", "closed", "merged"]),
+  title: text(1024), author: text(100), updated: text(40), labels: list(text(100), 100),
+  checks: state, body: maybe(text(65536)), facts: maybe(facts),
+});
+export const message = shape({
+  author: text(100), body: text(65536), at: text(40), review: maybe(text(32)), id: maybe(number), edited: maybe(text(40)),
+});
+export const reading = shape({ ...told, items: list(item, 500), conversation: list(message, 200) });
+export const copyLimit = { lists: 16, details: 20, items: 2_000, bytes: 4_000_000 };
+const snapshots = list(shape({ key: text(220), answer: reading }), copyLimit.lists + copyLimit.details);
+export type Snapshots = Of<typeof snapshots>;
+export const active = shape({
+  base: text(200), login, id: number, since: moment(), method: one(["token", "gh", "git"]),
+  source: one(["auto", "token", "gh", "git"]), temporary: flag(),
+});
+export const connection = collection({
+  id: "forge.connection", feature: "forge.account-pinned", name: { zh: "这台设备上的 GitHub 连接", en: "GitHub connection on this device" },
+  place: "device", most: 100, key: { key: key("connection") },
+  fields: { revision: number, copies: maybe(snapshots), host: maybe(text(200)), active: maybe(active),
+    blocked: flag(), old: flag(), cleared: many },
+});
 
 export const file = shape({
   path: text(1_000), before: maybe(text(1_000)), is: one(["added", "changed", "removed", "renamed"]), added: many, removed: many,
@@ -240,10 +262,23 @@ export const tellNews = setting({
   words: [{ zh: "GitHub 拉取请求 合并 通过 检查失败 通知", en: "github pull request merged approved checks failed notice" }],
 });
 export const checkRequests = operation({
-  id: "forge.check-requests", feature: "forge.alerts", does: "write", silent: true, agent: "may", uses: [net, secrets],
+  id: "forge.check-requests", feature: "forge.alerts", does: "reach", agent: "may", uses: [net, secrets],
   name: { zh: "查看 GitHub 上待处理的事", en: "See what waits on GitHub" },
   what: { zh: "查询哪些拉取请求在请你审阅，以及你自己的拉取请求有什么变化，结果保存在这台设备上。五分钟内再次调用不会重新查询。", en: "Asks which pull requests want your review and what changed on your own, and keeps it on this device. Within five minutes it doesn’t ask again." },
   input: shape({}), output: shape({ asked: flag({ zh: "这次是否询问了 GitHub", en: "Whether GitHub was asked this time" }), problem: maybe(problem) }),
+  says: (_input, language) => language === "zh" ? "查看 GitHub 上待处理的事" : "See what waits on GitHub",
+});
+export const rememberCheck = operation({
+  id: "forge.remember-check", feature: "forge.alerts", does: "write", silent: true, agent: "never",
+  name: { zh: "保存这次查看的结果", en: "Keep the reading of this check" },
+  what: { zh: "把一次 GitHub 查看读到的待审阅列表、自己的拉取请求动态和上次状态替换保存到这台设备。", en: "Replaces the stored review requests, pull request news and last seen states on this device with one reading." },
+  input: shape({
+    connection: number,
+    requests: maybe(list(shape({ repository, number, title: text(1_024), author: login, at: text(40) }), 200)),
+    news: maybe(list(shape({ repository, number, title: text(1_024), kind: one(newsKinds), at: moment() }), 50)),
+    pulls: maybe(list(shape({ repository, number, state: text(10), decision: text(10), checks: text(10), head: sha, looked: moment() }), 500)),
+  }),
+  output: shape({ changed: flag() }),
   writes: [writes(requests, { create: true, delete: true, fields: ["title", "author", "at"] }), writes(news, { create: true, delete: true }), writes(pulls, { create: true, delete: true, fields: ["state", "decision", "checks", "head", "looked"] })],
 });
 export const watchByItself = setting({
@@ -296,5 +331,5 @@ export const clearCopies = operation({
   id: "forge.clear-copies", feature: "forge.clear-cache", does: "write", silent: true, agent: "may",
   name: { zh: "清除这台设备的 GitHub 副本", en: "Clear the GitHub copies of this device" },
   what: { zh: "删除从 GitHub 读到的列表、条目和动态；连接、草稿和未确认的操作保留。", en: "Deletes lists, items and news read from GitHub. The connection, drafts and unsettled acts stay." },
-  input: shape({}), writes: [writes(requests, { delete: true }), writes(news, { delete: true }), writes(pulls, { delete: true })],
+  input: shape({}), writes: [writes(connection, { fields: ["copies", "cleared"] })],
 });

@@ -88,7 +88,7 @@ export interface Notes {
    * Opens the note in the tab that the person has chosen for this, or in a new one, unfolds what hides the place and marks it. `gone`: the note is open, but the place isn't there any more; `none`: there is no such note.
    * `current` says whether a span still belongs to the text as it stands.
    */
-  show(path: string, place?: NotePlace, how?: { readonly fresh?: boolean; readonly current?: (text: string) => boolean }): Promise<"shown" | "gone" | "none">;
+  show(path: string, place?: NotePlace | { readonly from: number; readonly to: number }, how?: ((text: string) => boolean) | { readonly fresh?: boolean; readonly current?: (text: string) => boolean }): Promise<"shown" | "gone" | "none" | void>;
 }
 
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */

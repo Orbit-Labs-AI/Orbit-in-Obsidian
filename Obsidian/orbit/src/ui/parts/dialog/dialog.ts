@@ -57,7 +57,7 @@ export function sideBySide(first: Box, wanted: number, room: Box): readonly [Box
 
 /** The control one left from. The head is drawn anew for each page, so there it is the one that looks and reads the same. */
 const standing = (left: HTMLElement, within: Element) => left.isConnected ? left
-  : [...within.querySelectorAll<HTMLElement>(left.localName)].find(one => one.className === left.className && one.textContent === left.textContent && one.ariaLabel === left.ariaLabel);
+  : [...within.querySelectorAll<HTMLElement>(left.localName)].find(one => one.className === left.className && one.textContent === left.textContent && one.ariaLabel === left.ariaLabel && one.getAttribute("aria-labelledby") === left.getAttribute("aria-labelledby"));
 
 const isKept = (value: unknown): value is Kept => typeof value === "object" && value !== null
   && ["dx", "top"].every(name => Number.isFinite((value as Record<string, unknown>)[name])) && ["width", "height"].every(name => { const size = (value as Record<string, unknown>)[name]; return size === null || Number.isFinite(size); });

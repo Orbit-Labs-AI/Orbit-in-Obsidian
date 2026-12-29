@@ -28,7 +28,7 @@ const share = operation({ ...base, id: "agent.share", does: "reach", input: shap
 const of = contract({ id: "agent", name, uses: [agentEntry], collections: [entries], operations: { create, lend, read, share } });
 const value = (title: string, lent = false, twice = false) => ({ title, lent, twice });
 
-async function start(t: TestContext, kind: "solo" | "team" = "team", person = "ada", disk = new Disk(), local = new Disk()) {
+async function start(t: TestContext, kind: "solo" | "team" = "team", person = "ada", disk = new Disk(), local = new Disk(), clock = new Time(), pick = random(123)) {
   let entry!: AgentEntry;
   const module: Module = { of, load: async () => ({ default: implement(of, context => {
     entry = context.use(agentEntry);
@@ -43,8 +43,6 @@ async function start(t: TestContext, kind: "solo" | "team" = "team", person = "a
       share: { run: async () => {} },
     } };
   }) }) };
-  const pick = random(123);
-  const clock = new Time();
   const orbit = await Orbit.open({
     disk, local, clock, privacy: { tell() {} }, hash: async data => hash(data),
     random: length => Array.from({ length }, () => pick(36).toString(36)).join(""),
@@ -117,6 +115,33 @@ test("a shared answer can create one private entry but cannot read, lend or mult
   const nextRun = open();
   await nextRun.call(create, value("Third today"));
   await assert.rejects(Promise.resolve(nextRun.call(create, value("Fourth today"))), { code: "too-many" });
+});
+
+test("shared proposal limits survive a reopen and release only entries older than a day", async t => {
+  const clock = new Time(), pick = random(14952), disk = new Disk(), local = new Disk();
+  const open = () => start(t, "team", "ada", disk, local, clock, pick);
+  const first = await open();
+  await first.me.call(create, value("By the owner"));
+  await first.open(true).call(create, value("By the private run"));
+  await first.open().call(create, value("First"));
+  await first.orbit.store.saveNow();
+  const checkpoint = [...local.data].find(([path]) => path.endsWith("kernel/head.json"));
+  assert.ok(checkpoint);
+  clock.advance(1000);
+  const second = first.open();
+  await second.call(create, value("Second"));
+  await second.call(create, value("Third"));
+  const interrupted = local.fork();
+  interrupted.data.set(...checkpoint);
+  await first.orbit.close();
+  const recovered = await start(t, "team", "ada", disk.fork(), interrupted, clock, pick);
+  await assert.rejects(Promise.resolve(recovered.open().call(create, value("Replayed"))), { code: "too-many" });
+  const next = await open();
+  const run = next.open();
+  await assert.rejects(Promise.resolve(run.call(create, value("Fourth"))), { code: "too-many" });
+  clock.advance(86_399_000);
+  await run.call(create, value("First expired"));
+  await assert.rejects(Promise.resolve(run.call(create, value("Too soon"))), { code: "too-many" });
 });
 
 test("records which lent entries a shared run read and hides lent rows from another person", async t => {

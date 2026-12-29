@@ -9,6 +9,7 @@ import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
+import { eraseCopies } from "./erase.ts";
 import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
 
 export const BUILT_IN = "alphaino";
@@ -305,6 +306,40 @@ export const creditActivity = operation({
   example: { input: { text: "fix(agent): clarify summary\n\nAssisted-by: Pi:claude-sonnet-4", person: "me" } },
 });
 
+export const purgeAnswers = operation({
+  id: "agent.purge-answers",
+  feature: "agent.answer-in-note",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的保留回答副本", en: "Remove kept answers referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上的对应保留回答。",
+    en: "Removes device-local kept answers referencing permanently erased records.",
+  },
+  input: shape({ answers: list(key("request"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(answers, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
+export const purgeRequests = operation({
+  id: "agent.purge-requests",
+  feature: "agent.progress",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理已抹除记录的请求副本", en: "Remove device requests referencing erased records" },
+  what: {
+    zh: "由 Orbit 在彻底抹除记录时清理这台设备上的对应请求。",
+    en: "Removes device-local agent requests referencing permanently erased records.",
+  },
+  input: shape({ requests: list(key("request"), 1_000) }),
+  output: shape({ removed: whole(0, 1_000) }),
+  writes: [writes(requests, { delete: true })],
+  refuses: { "not-trusted": refusals["not-trusted"] },
+});
+
 export const describeAttribution = operation({
   id: "agent.describe-attribution",
   feature: "agent.notification-attribution",
@@ -341,16 +376,21 @@ export const agentModule = contract({
   collections: [answers, requests],
   reads: [comments, threads, tasks],
   uses: [agentEntry],
-  operations: { confirmAnswer, createRequest, creditActivity, describeAttribution, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, startRequest, stopRequest, viewAnswer },
+  operations: { confirmAnswer, createRequest, creditActivity, describeAttribution, dropAnswer, keepAnswer, moveRequest, placeAnswer, purgeAnswers, purgeRequests, receiveRequest, settleRequest, startRequest, stopRequest, viewAnswer },
   signals: [requestEnded],
   points: [answering, belowAnswer, consents, desk, drivers, permission, requestsView],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
     give(counted, { id: "agent.counted", feature: "agent.activity-credit", data: { metrics: agentMetrics } }),
+    give(eraseCopies, {
+      id: "agent.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [requests.id, answers.id], label: { en: "Agent requests and kept answers", zh: "Agent 请求与保留回答" } },
+    }),
     give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
-    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
+    give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 120, as: "own" } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
     settingsPart({ id: "agent.rules", feature: "agent.rules", name: { zh: "Agent 可以做什么", en: "What agents may do" }, icon: "shield-check" }),
   ],

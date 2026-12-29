@@ -184,6 +184,10 @@ test("Obsidian Sync source follows renames, keeps deleted versions as deleted (n
   assert.deepEqual(texts.get("obsidian-sync:u1"), { is: "text", text: "" });
   assert.equal(calls.content.includes("u2"), false);
   src.dispose();
+  const reopened = obsidianSyncSource(app);
+  const restored = await reopened.read([{ id: "obsidian-sync:u5", path: "Plan.md" }], signal);
+  assert.deepEqual(restored.get("obsidian-sync:u5"), { is: "text", text: "latest\n" });
+  reopened.dispose();
 });
 
 test("Obsidian Sync source returns partial on a failed subsequent page, caches reads, and refuses versions over 1 MiB", {
@@ -382,4 +386,61 @@ test("createNoteVersions gives person kept versions, agent person-only, mobile n
   assert.equal(gitList.state, "ready");
   assert.equal(gitList.versions.length, 1);
   assert.equal(typeof desktopGit.authors, "function");
+});
+
+test("history rejects private store paths and mismatched kept copies without hiding ordinary notes", {
+  tags: ["history.sync-and-recovery-source"],
+}, async t => {
+  const local = memoryLocal(), path = "Notes/A.md", ask = { most: 10, after: null, since: null };
+  const hidden = "Orbit-Ob/private/versions/A.md";
+  const secret = await keepVersion(local, hidden, new TextEncoder().encode("private"), "module", BASE);
+  await keepVersion(local, path, new Uint8Array(), "module", BASE);
+  const source = keptSource(() => local, () => BASE);
+  t.after(() => source.dispose());
+  assert.equal((await source.list(hidden, ask, t.signal)).versions.length, 0);
+  const listed = await source.list(path, ask, t.signal);
+  const id = "kept:" + secret;
+  const texts = await source.read([...listed.versions, { id, path }], t.signal);
+  assert.deepEqual(texts.get(id), { is: "gone" });
+  assert.deepEqual(texts.get(listed.versions[0]!.id), { is: "text", text: "" });
+  const unavailable = keptSource(() => { throw new Error("not mounted"); }, () => BASE);
+  assert.equal((await unavailable.list(path, ask, t.signal)).state, "unreadable");
+  assert.deepEqual((await unavailable.read([{ id, path }], t.signal)).get(id), { is: "unreadable" });
+});
+
+test("Sync keeps a valid page but never follows a rename into private storage or a local path", {
+  tags: ["history.sync-and-recovery-source", "obsidian-sync.versions"],
+}, async t => {
+  for (const target of ["Orbit-Ob/PRIVATE/old.md", "Orbit/private/old.md", "Orbit-Ob/kept/old.md", "/Users/other/old.md", "C:\\Docs\\old.md"]) {
+    const { app, calls } = syncStub({ pages: {
+      "A.md|null": { items: [{ uid: 2, ts: BASE, path: "A.md" }, { uid: 1, ts: BASE, path: "A.md", relatedpath: target }] },
+    }, contents: { 2: "" } });
+    const source = obsidianSyncSource(app);
+    const page = await source.list("A.md", { most: 10, after: null, since: null }, t.signal);
+    assert.deepEqual(calls.history, [["A.md", null]]);
+    assert.equal(page.state, "partial");
+    assert.deepEqual((await source.read(page.versions, t.signal)).get("obsidian-sync:2"), { is: "text", text: "" });
+    assert.deepEqual((await source.read([{ id: "obsidian-sync:2", path: target }], t.signal)).get("obsidian-sync:2"), { is: "gone" });
+    source.dispose();
+  }
+});
+
+test("recovery isolates same-time snapshots by path and keeps the readable part of a failed cursor", {
+  tags: ["history.sync-and-recovery-source"],
+}, async t => {
+  const { app } = recoveryStub([{ path: "A.md", ts: BASE, data: "" }, { path: "B.md", ts: BASE, data: "other" }]);
+  const source = recoverySource(app), ask = { most: 10, after: null, since: null };
+  const page = await source.list("A.md", ask, t.signal);
+  await source.list("B.md", ask, t.signal);
+  assert.deepEqual((await source.read(page.versions, t.signal)).get("recovery:" + BASE), { is: "text", text: "" });
+  const db = { transaction: () => ({ store: { index: () => ({
+    async openCursor() {
+      return { primaryKey: 1, value: { path: "A.md", ts: BASE, data: "first" }, async continue() { throw new Error("closed"); } };
+    },
+  }) } }) };
+  const broken = recoverySource({ internalPlugins: { getEnabledPluginById: () => ({ db }) } });
+  const partial = await broken.list("A.md", ask, t.signal);
+  assert.equal(partial.state, "partial");
+  assert.deepEqual(partial.versions.map(v => v.id), ["recovery:" + BASE]);
+  assert.equal(partial.mark, null);
 });

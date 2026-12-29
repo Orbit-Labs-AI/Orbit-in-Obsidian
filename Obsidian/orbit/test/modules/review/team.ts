@@ -43,7 +43,7 @@ function answer(name: string, me: string, now: Omit<ReviewCheckOutput, "exists" 
 /** A key by the place in the list: a vault without members registers no file. */
 const keyOf = (name: string) => `review:case${Object.keys(cases).indexOf(name)}` as const, nameOf = (review: string) => Object.keys(cases).find(name => keyOf(name) === review);
 
-const { when: _alone, ...rest } = reviewModule;
+const rest = reviewModule;
 /** Orbit as a team will have it when the protected pieces of the review are in: the line and the dialog are the real ones, how a review stands is given. */
 export const modules: readonly Module[] = [{
   of: rest,

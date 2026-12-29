@@ -59,7 +59,7 @@ function undoInput(original: Operation, act: Act, mine: boolean): unknown {
 const personOnly = (operation: Operation, caller: Pick<Caller, "own">) => operation.agent === "never" && !caller.own;
 const stepCaller = (caller: Caller) => caller.own ? caller : { by: caller.by, via: caller.via, noteStep: true };
 
-const changedPlan = () => new Refusal("plan-changed", { en: "The plan changed or expired. Check it again.", zh: "方案已变更或过期，请重新确认。" });
+const changedPlan = () => new Refusal("plan-changed", { en: "The plan changed or expired. Check it again.", zh: "方案已修改或过期，请重新确认。" });
 function requirePlan(operation: Operation, options: Options): void {
   if (operation.shown && !options.dry && (!options.plan || typeof options.plan !== "string")) throw new Refusal("plan-changed", { en: "Check the plan before continuing.", zh: "请先确认方案再继续。" });
 }
@@ -80,6 +80,7 @@ export interface Eye extends Look, Archive {
 type Speak = (caller: Caller, eye: Look & Archive, key: string) => Speaker & Eye & { readonly key: string };
 export interface Doing<I = any, O = any, P = any, S = any> {
   checkUndo?(act: Act, eye: Eye): Promise<void>;
+  direct?(input: I): boolean;
   look?(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>;
   do(tx: Tx, input: I, seen: S): O;
 }
@@ -183,6 +184,8 @@ export class Gate {
   readonly #inspections = new WeakMap<Eye, Caller>();
   inspecting(eye: Eye): Caller | undefined { return this.#inspections.get(eye); }
   readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
+  readonly #reachKeys = new WeakMap<Caller, { readonly req: string; readonly sum: string }>();
+  reachRequest(caller: Caller): { readonly req: string; readonly sum: string } | undefined { return this.#reachKeys.get(caller); }
   press(plan?: string): Gesture {
     const press = Object.freeze({}) as Gesture;
     this.#presses.set(press, plan);
@@ -206,6 +209,7 @@ export class Gate {
   readonly #team: () => boolean;
   readonly #lentRuns = new Set<AgentRun>();
   readonly #sharedCreations = new Map<string, number[]>();
+  readonly #pendingProposals = new Map<string, number>();
 
   constructor(store: Store, host: Host, work: Work, report: (where: string, error: unknown, unheard?: Caller) => void, find: (name: string) => Collection | undefined, speak: Speak, enter: (owner: AbortSignal, caller: Caller, reach?: boolean) => Promise<void>, team: () => boolean = () => true) {
     this.#speak = speak;
@@ -238,14 +242,34 @@ export class Gate {
     }
   }
 
-  onChange(): void {
+  #recent(name: string, created?: number): number[] {
+    const cutoff = this.#host.clock.now() - 86_400_000;
+    const recent = (this.#sharedCreations.get(name) ?? []).filter(at => at > cutoff);
+    if (created !== undefined && created > cutoff) recent.push(created);
+    this.#sharedCreations.set(name, recent);
+    return recent;
+  }
+
+  keepProposals() {
+    const times = Array.from(this.#sharedCreations.keys(), name => [name, this.#recent(name)] as const).filter(([, at]) => at.length);
+    return times.length ? { owner: this.#store.person, times } : undefined;
+  }
+
+  onChange(act?: Act): void {
+    if (act?.proposal && act.do.length === 1 && act.do[0]?.made && act.device === this.#store.device &&
+        act.by.person === this.#store.person && this.#store.privateAct(act.act) && this.#find(act.do[0].in)?.fromShared) {
+      this.#recent(act.do[0].in, Date.parse(act.at));
+    }
     for (const run of [...this.#lentRuns]) {
       this.checkLent(run);
       if (run.signal.aborted || run.reads.signal.aborted) this.#lentRuns.delete(run);
     }
   }
 
-  async open(): Promise<void> {
+  async open(proposals?: ReturnType<Gate["keepProposals"]>): Promise<void> {
+    if (proposals?.owner === this.#store.person) {
+      for (const [name, times] of proposals.times) this.#sharedCreations.set(name, times);
+    }
     await this.#store.load(questions);
     if ([...this.#homes.values()].some(({ operation }) => operation.does === "reach" && !("legacy" in operation))) await this.#store.load(reaches);
   }
@@ -311,6 +335,7 @@ export class Gate {
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     if (via === "note" && !noteStep && (operation.does === "read" || !operation.inNotes)) return no("not-allowed", `${operation.id} cannot be started from a note`, "笔记中不可触发此操作");
+    if (via === "note" && operation.does !== "read" && operation.inNotes === false) return no("person-only", "Start this action directly in the window.", "请在窗口中直接执行此操作。");
     if (personOnly(operation, caller) && (by.agent || (via !== "window" && via !== "note"))) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     return { yes: true };
   }
@@ -613,7 +638,7 @@ export class Gate {
     return of;
   }
 
-  #protect(caller: Caller, operation: Operation, changes: readonly Change[], key?: string, committing = false): void {
+  #protect(caller: Caller, operation: Operation, changes: readonly Change[], key?: string): string | undefined {
     const { run } = caller;
     if (!run) return;
     this.checkLent(run);
@@ -621,25 +646,33 @@ export class Gate {
     if (allowedShared) {
       const limits = allowedShared.fromShared!;
       const runCount = run.created.get(allowedShared.id) ?? 0;
-      const now = this.#host.clock.now();
-      const cutoff = now - 86_400_000;
-      const dayList = (this.#sharedCreations.get(allowedShared.id) ?? []).filter(ts => ts > cutoff);
-      this.#sharedCreations.set(allowedShared.id, dayList);
-      if (runCount >= limits.perRun || dayList.length >= limits.perDay) {
+      const count = this.#recent(allowedShared.id).length + (this.#pendingProposals.get(allowedShared.id) ?? 0);
+      if (runCount >= limits.perRun || count >= limits.perDay) {
         throw new Refusal("too-many", {
           en: "This run has reached the limit for private proposals.",
           zh: "本次运行已达到私密提议的数量上限。",
         });
       }
-      if (committing) {
-        run.created.set(allowedShared.id, runCount + 1);
-        dayList.push(now);
-      }
-      return;
+      return allowedShared.id;
     }
     if (!run.reads.signal.aborted && !changes.some(c => this.#private(c.in, c.id, run))) return;
     if (run.shared || leaves(operation) || operation.does === "write" && key && !changes.length ||
       changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#store.privateRecord(c.id))) throw privateRun();
+    return undefined;
+  }
+
+  async #propose(name: string, run: AgentRun, commit: () => Promise<Act>): Promise<Act> {
+    this.#pendingProposals.set(name, (this.#pendingProposals.get(name) ?? 0) + 1);
+    run.created.set(name, (run.created.get(name) ?? 0) + 1);
+    try { return await commit(); }
+    catch (error) {
+      run.created.set(name, run.created.get(name)! - 1);
+      throw error;
+    } finally {
+      const left = this.#pendingProposals.get(name)! - 1;
+      if (left) this.#pendingProposals.set(name, left);
+      else this.#pendingProposals.delete(name);
+    }
   }
 
   #protectedModule(id: string, by: By): boolean {
@@ -1071,9 +1104,10 @@ export class Gate {
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
         const found = this.#homes.get(used.id), doing = found?.home.living?.doing.get(used.id);
-        if (!outer.with?.includes(used) || !doing || doing.look || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
+        if (!outer.with?.includes(used) || !doing || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
         requirePlan(used, options);
         const given = freeze(used.input.check(value, ""));
+        if (doing.look && !doing.direct?.(given)) throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
         allow(this.may(stepCaller(caller), used, given));
         if (used.shown) shown.push([used, given]);
         const inputs = invoked.get(used);
@@ -1105,30 +1139,40 @@ export class Gate {
       finally { this.#deciding = undefined; }
     };
     const retry = () => this.#run<O>(home, operation, input, caller, options, call, key, sum, pressed, shared);
-    const slice = reversing && reversing.steps.length > UNDO_CHUNK ? {
-      size: UNDO_CHUNK, known: this.#store.known,
-      pause: async () => { await this.#work.breathe(); stopped(); },
-    } : undefined;
+    const known = reversing && reversing.steps.length > UNDO_CHUNK ? this.#store.known : undefined;
+    const moved = () => known !== undefined && known !== this.#store.known;
+    const slice = known === undefined ? undefined : {
+      size: UNDO_CHUNK,
+      pause: async () => {
+        await this.#work.breathe();
+        stopped();
+        if (moved()) throw new Refusal("changed", "the records changed while preparing undo");
+      },
+    };
     const decision = reaching ? undefined : decide(() => doing.do(tx, input, seen));
-    let out: O;
-    if (undoing) {
-      const parts: Generator<void, O> = decision;
-      for (;;) {
-        const part = decide(() => parts.next());
-        if (part.done) { out = part.value; break; }
-        if (slice) await slice.pause();
+    let out: O, changes: readonly Change[];
+    try {
+      if (undoing) {
+        const parts: Generator<void, O> = decision;
+        for (;;) {
+          const part = decide(() => parts.next());
+          if (part.done) { out = part.value; break; }
+          if (slice) await slice.pause();
+        }
+      } else out = decision;
+      if (typeof (out as { then?: unknown } | undefined)?.then === "function") {
+        void Promise.resolve(out).catch(error => this.#report(operation.id, error));
+        throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
       }
-    } else out = decision;
-    if (typeof (out as any)?.then === "function") {
-      void Promise.resolve(out).catch(error => this.#report(operation.id, error));
-      throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
-    }
-    if (!reaching && !("legacy" in operation)) out = freeze(operation.output.check(out, "out")) as O;
-    if (!shared && tx.retryShared(readPrivate)) {
-      if (caller.run) throw privateRun();
-      return this.#run(home, operation, input, caller, options, call, key, sum, pressed, true);
-    }
-    const changes = freeze(await tx.end(readPrivate, slice).catch((error: unknown) => {
+      if (!reaching && !("legacy" in operation)) out = freeze(operation.output.check(out, "out")) as O;
+      if (!shared && tx.retryShared(readPrivate)) {
+        if (caller.run) throw privateRun();
+        return this.#run(home, operation, input, caller, options, call, key, sum, pressed, true);
+      }
+      changes = freeze(await tx.end(readPrivate, slice));
+      if (slice) await slice.pause();
+    } catch (error) {
+      if (moved()) { stopped(); return retry(); }
       if (error instanceof Refusal && error.detail && typeof error.detail === "object" && "in" in error.detail) {
         const { in: name, id, fields } = error.detail, of = this.#find(String(name));
         if (!of || !this.sees(by, of, String(id))) throw privateRead();
@@ -1139,11 +1183,8 @@ export class Gate {
         }
       }
       throw error;
-    }));
-    if (slice) {
-      await slice.pause();
-      if (slice.known !== this.#store.known) return retry();
     }
+    if (moved()) return retry();
     const busy = this.#store.busy(changes) ?? step(() => this.#openRules(changes));
     if (busy) { await busy; return retry(); }
     stopped();
@@ -1209,6 +1250,7 @@ export class Gate {
       try {
         const result = await this.#work.limit(60_000, signal, async turn => {
           const active = { ...caller, pressed: press, importing: pressed && !!operation.imports, signal: turn, noteStep: via === "note", hops: (caller.hops ?? 0) + 1 };
+          if (key && sum) this.#reachKeys.set(active, { req: key, sum });
           await this.#enter(living.signal, active, true);
           admit(turn);
           if (key && !this.#store.lookUp.get(reaches, key)) {
@@ -1243,18 +1285,21 @@ export class Gate {
       caller.skipped?.add(key);
       return { out };
     }
+    if (operation.id === "store.erase" && key && sum && this.#store.keys.get(key)?.sum === sum) return { out, act: this.#store.keys.get(key)!.act, ...(notice && { notice }) };
     if (!changes.length && (!key || operation.does === "read") && operation !== agree && !skips?.length) return { out, ...(notice && { notice }) };
-    this.#protect(caller, operation, changes, key, true);
+    const proposal = this.#protect(caller, operation, changes, key);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
     const deviceOnly = changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
-    const act = await this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
+    const commit = () => this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
+      ...(proposal && { proposal: true as const }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
       ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate, () => {
       for (const fn of saved) {
         try { fn(); } catch (error) { this.#report(operation.id, error); }
       }
     });
+    const act = proposal ? await this.#propose(proposal, caller.run!, commit) : await commit();
     this.onChange();
     if (operation === agree) {
       const id = (input as { question: string }).question;

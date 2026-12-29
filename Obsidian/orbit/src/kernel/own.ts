@@ -285,6 +285,7 @@ export function doings(
       async look({ act: id }, eye) {
         const act = await store.log.find(id);
         if (!act) throw privateRead();
+        if (act.erase || act.do.some(c => store.isErased(c.in, c.id))) throw new Refusal("erased", "erased records cannot be restored");
         const collections = new Set<string>();
         for (let i = 0; i < act.do.length; i++) {
           collections.add(act.do[i]!.in);
@@ -454,10 +455,9 @@ export function doings(
           }
           undone++;
         }
-        const partial = kept.length > 0;
         for (const { of, id, target } of created) {
           if (count++ === UNDO_CHUNK) { count = 1; yield; }
-          if (keep.has(of.id) || partial) { kept.push(target); continue; }
+          if (keep.has(of.id)) { kept.push(target); continue; }
           tx.delete(of, id);
           undone++;
         }
@@ -468,6 +468,7 @@ export function doings(
     })],
     [resolveConflict.id, looking({
       async look(input: Of<typeof choice>) {
+        if (store.isErased(input.of, input.key)) throw new Refusal("erased", "erased records have no conflicting versions");
         const of = find(input.of);
         if (!of) throw new Refusal("unknown", "unknown collection");
         await store.load(of);

@@ -129,7 +129,7 @@ export const period = (): ValueType<Period> => ({
   schema: { type: "string", examples: ["this week", "next 7 days", "until 2027-01-09"] },
   read(raw): Taken<Period> {
     const short = raw.trim().slice(0, 40);
-    return readPeriod(raw) ?? { wrong: words(`“${short}” is no day or span. Write for example today, this week, next 7 days or until 2027-01-09.`, `“${short}” 不是日期。可以写 today、this week、next 7 days 或 until 2027-01-09。`) };
+    return readPeriod(raw) ?? { wrong: words(`“${short}” is not a valid date or date range. Write for example today, this week, next 7 days or until 2027-01-09.`, `“${short}” 不是有效的日期或日期范围。可以写 today、this week、next 7 days 或 until 2027-01-09。`) };
   },
   write,
 });

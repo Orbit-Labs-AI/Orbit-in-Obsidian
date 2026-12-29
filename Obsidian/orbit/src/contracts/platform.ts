@@ -67,7 +67,7 @@ export const platformSupport = {
   },
   themes: { feature: "ui.look", name: { en: "Obsidian themes", zh: "Obsidian 主题" }, platforms: "all" },
   secrets: { feature: "config.no-secrets", name: { en: "Secure key storage", zh: "安全密钥存储" }, platforms: "all" },
-  workers: { feature: "agent.limits", name: { en: "Background work", zh: "后台任务" }, platforms: "all" },
+  workers: { feature: "agent.limits", name: { en: "Background work", zh: "后台工作" }, platforms: "all" },
   clipboard: {
     feature: "comment.copy", name: { en: "Copy to the clipboard", zh: "复制到剪贴板" },
     platforms: { mobile: { kind: "another way", says: {
@@ -173,7 +173,7 @@ export const commandLine = {
   pending: "orbit:pending",
   disabled: {
     en: "Orbit tools are off. Enable Tools in this vault before sending a request.",
-    zh: "Orbit 工具已关闭。请在此仓库启用工具后再发送请求。",
+    zh: "Orbit 工具已关闭。请在这个仓库中启用工具后再发送请求。",
   },
   unknown: {
     en: "Orbit has not replied. Check the result in Obsidian before repeating a change.",

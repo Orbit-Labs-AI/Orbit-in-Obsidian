@@ -19,7 +19,7 @@ type Operations = Pick<Implementation<typeof decisionModule>["operations"], Note
 type Turn = Eye & Speaker & { readonly key: string };
 type Point = { readonly path?: string; readonly since?: string; readonly at?: number; readonly end?: number; readonly file?: FileKey };
 type Back = { readonly by: By; readonly file: FileKey; readonly version: string; readonly reverse: NoteChange; readonly acts: readonly ActId[]; readonly decision: DecisionKey; readonly revision: string };
-const changed = () => new Refusal("changed", { en: "The note or decision has changed. Nothing was replaced.", zh: "笔记或决策有改动，这次没有替换内容。" });
+const changed = () => new Refusal("changed", { en: "The note or decision has changed. Nothing was replaced.", zh: "笔记或决策有修改，这次没有替换内容。" });
 const noNote = () => new Refusal("no-note", { en: "Open a note and put the cursor where the decision belongs.", zh: "请先打开笔记，把光标放在要插入决策的地方。" });
 const missing = () => new Refusal("missing", getDecision.refuses!.missing!);
 const samePerson = (a: By, b: By) => a.person === b.person && a.agent?.id === b.agent?.id;
@@ -56,21 +56,40 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
     if (!row || row.archived || row.$.private) throw missing();
     const syncAt = await notes.checkSync(now.path, turn);
     const file = notes.file(now.path, turn) ?? (await turn.call(ensureFile, { path: now.path })).out.file;
+    const { from, to, insert } = change;
+    const nextText = now.text.slice(0, from) + insert + now.text.slice(to);
+    notes.preflight(now.path, nextText, turn);
     const written = await door.write({
       file, key: turn.key, undo: "own step",
       make(current) {
         notes.writable(current.path, turn);
         notes.checkSyncAtCommit(syncAt);
         if (current.path !== now.path || current.version !== now.version || turn.get(decisions, decision)?.$.revision !== row.$.revision) throw changed();
+        notes.preflight(current.path, current.text.slice(0, from) + insert + current.text.slice(to), turn);
         return [change];
       },
     }, work);
-    const { from, to, insert } = change;
     const receipt = digest(JSON.stringify([file, written.version, turn.key, decision]));
     const reverse = { from, to: from + insert.length, insert: now.text.slice(from, to) };
     backs.set(receipt, { by: turn.by, file, version: written.version, decision, revision: row.$.revision, reverse, acts });
     if (backs.size > 50) backs.delete(backs.keys().next().value!);
-    await notes.record(written.path, now.text.slice(0, from) + insert + now.text.slice(to), turn);
+    try {
+      await notes.record(written.path, nextText, turn);
+    } catch (failure) {
+      backs.delete(receipt);
+      try {
+        await door.write({
+          file, key: `${turn.key}:rollback`, undo: "none",
+          make(current) {
+            if (current.path !== written.path || current.version !== written.version) throw changed();
+            return [reverse];
+          },
+        }, work);
+      } catch (rollbackError) {
+        ui?.host.report(rollbackError);
+      }
+      throw failure;
+    }
     if (ui && !turn.by.agent) {
       toast(ui.here, { key: receipt, text: ["已将决策放进笔记", "Decision added to the note"], action: {
         label: ["撤销", "Undo"], onPress: async () => { await ui.stay(context.signal).call(undoPlacement, { receipt }); },
@@ -106,6 +125,9 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
         return { shown: "dialog" as const, decision: null, path: now.path, version: now.version, receipt: null, block: "" };
       }
       if (!question || options.length < 2) throw new Refusal("needs-options", { zh: "请写下问题和至少两个选项。", en: "Enter a question and at least two options." });
+      const sample = blockText("decision:0000000000000000" as DecisionKey, question);
+      const preview = selected ? replaceSelection(selected, sample) : insertBlock(now.text, at, sample);
+      notes.preflight(now.path, now.text.slice(0, preview.from) + preview.insert + now.text.slice(preview.to), turn);
       const file = notes.file(now.path, turn) ?? (await turn.call(ensureFile, { path: now.path })).out.file;
       const team = context.workspace.kind === "team", closes = input.closes ?? addDays(localDay(context.now()), 3);
       const groups = team && context.isOn(projectModule) ? [...turn.all(projects)].filter(one => !one.archived) : [];

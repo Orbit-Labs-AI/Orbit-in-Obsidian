@@ -79,7 +79,11 @@ export function partsOf(context: Context, reads: Reviews, names: Names): Readonl
   };
   return {
     changes: { draw: changes, says: (item, stay, show) => asked(reads.versions, stay, () => ({ review: item as ReviewKey }), out => { show(!out || out.fileState !== "here" || !comparedWith(out) ? null : out.answered ? { zh: "自你上次审阅", en: "since you reviewed it" } : { zh: "自通过之后", en: "since it was approved" }); }).end },
-    people: { draw: people, says: (item, stay, show) => asked(reads.versions, stay, () => ({ review: item as ReviewKey }), out => { show(out?.people.length ? answersOf(out) : null); }).end },
-    comments: { draw: talk, says: (item, stay, show) => remarks(item as ReviewKey, stay, all => { show(all.length ? talkOf(all) : null); }) },
+    people: { draw: people, says: (item, stay, show) => asked(reads.versions, stay, () => ({ review: item as ReviewKey }), out => {
+      if (!out?.people.length) { show(null, null); return; }
+      const approved = out.people.filter(one => one.is === "approved").length;
+      show(answersOf(out), `${approved}/${out.people.length}`);
+    }).end },
+    comments: { draw: talk, says: (item, stay, show) => remarks(item as ReviewKey, stay, all => { show(all.length ? talkOf(all) : null, all.length || null); }) },
   };
 }

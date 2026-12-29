@@ -4,7 +4,7 @@ English | [简体中文](team.zh-CN.md)
 
 Guides for members who share a vault with a team. Orbit in Obsidian uses one plugin (`orbit`) for both solo and team vaults: when a vault already holds team records, the same package enters team mode automatically; when you work alone, team features stay out of sight. Team spaces require Git on desktop to share and sync records (Obsidian Sync is for personal vaults only). What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
 
-> Preview status (package `b845c33c1`, version in `Obsidian/orbit/manifest.json`): team collaboration features (members, notifications, GitHub pages, and Git sync) are still under development and are not included in the `b845c33c1` preview zip yet. Use that preview only in a new, empty test vault.
+> The current preview does not yet include member management, notifications, GitHub pages, or Git sync. Use it only in a new, empty test vault.
 
 <!-- guide:start -->
 ## Start here
@@ -21,6 +21,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
+| [Have a note approved](guide/review.md) | How does a note get its approval, and what ends it? |
 | [Ask somebody else's agent](guide/others-agents.md) | How do I give work to an agent on another person's computer? |
 
 ## Common guide pages
@@ -39,7 +40,11 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 | --- | --- |
 | [Write and rearrange](guide/write.md) | How do I insert, paste, move and reuse things while I write? |
 | [Comment on a note](guide/comment.md) | How do I write something beside a text without changing it? |
+| [Put live parts into a note](guide/live-parts.md) | How do I add a row to a table from a form in my note? |
 | [Draw diagrams and maps](guide/diagrams.md) | How do I draw a diagram, a heatmap or a map of my folders? |
+| [Cite sources](guide/cite.md) | How do I cite a work correctly, and how do I know that it exists? |
+| [Begin notes from a template](guide/templates.md) | How do I stop writing the same kind of note from nothing? |
+| [Check a note](guide/check-note.md) | Is anything broken in this note, and how do I mend it? |
 | [Make a PDF or Word document](guide/export.md) | How do I turn a note into a good-looking file? |
 
 ### Tasks and decisions
@@ -74,6 +79,7 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 
 | Page | Question |
 | --- | --- |
+| [Keep files in order](guide/files.md) | How do I archive, delete or restore a note and its tasks? |
 | [Get an earlier version back](guide/versions.md) | What did this note say before, and how do I get it back? |
 | [Keep your computers in step](guide/devices.md) | How do my notes and tasks reach my other computer or phone? |
 | [When two devices changed the same thing](guide/two-versions.md) | Both of my devices changed it: is anything lost, and which version counts? |

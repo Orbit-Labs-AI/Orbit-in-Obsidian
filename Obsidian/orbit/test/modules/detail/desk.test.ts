@@ -338,7 +338,7 @@ test("killed at any write while a new task is created, there is one task in the 
     void here.desk.create(here.blank(), "click").catch(() => {});
     await world.run();
     const dead = device.fuse.dead;
-    if (dead) device.cut("killed"); else await device.close();
+    if (dead) device.cut("killed"); else { device.fuse.left = Infinity; await device.close(); }
     const again = await begin(device);
     await world.run();
     const [waiting] = again.desk.waiting.peek();
@@ -692,22 +692,26 @@ test("a read-only text part without an empty hint appears only while it has word
   await change(key!, { description: "" });
   await world.run();
   deepStrictEqual(view.arranged.value.centre, []);
+  strictEqual(view.part(page.parts.find(one => one.name === "description")!), undefined);
   await world.finish(page.leave());
 });
 
 test("everything besides the text is a word of the one folded line, and what is empty isn't there", async () => {
-  const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page), folds = () => view.folds().map(({ id, says, waits }) => [id, says[1], waits === true]);
-  const history = ["detail.history", "History", false];
+  const here = await alone(), { make, open, world } = here, [first] = await make({ title: "First" }), [second] = await make({ title: "Second" }), [key] = await make({ title: "One", description: "Text" }), page = await open(key!), view = viewOf(here, page);
+  const folds = () => view.folds().map(({ id, says, count, waits }) => [id, says[1], count ?? null, waits === true]);
+  const history = ["detail.history", "History", null, false];
   deepStrictEqual(folds(), [history]);
   await world.finish(page.add("prerequisites", { all: [{ key: first!, title: "First", revision: here.me.get(tasks, first!)!.$.revision }] }));
-  deepStrictEqual(folds(), [["prerequisites", "waits for 1", false], history]);
+  deepStrictEqual(folds(), [["relations", "waits for 1", 1, false], history]);
+  await world.finish(page.add("related", { all: [{ key: second!, title: "Second", revision: here.me.get(tasks, second!)!.$.revision }] }));
+  deepStrictEqual(folds(), [["relations", "waits for 1, 1 related", 2, false], history]);
   await make({ title: "Part", parent: key });
   await world.finish(page.change("tags", { add: ["plates"] }));
   await world.run();
-  deepStrictEqual(folds(), [["subtasks", "1 subtask", true], ["prerequisites", "waits for 1", false], history, ["facts", "1 more fact", false]]);
+  deepStrictEqual(folds(), [["subtasks", "1 subtask", "0/1", true], ["relations", "waits for 1, 1 related", 2, false], history, ["facts", "1 more fact", 1, false]]);
   await world.finish(page.take(page.rows["subtasks"]!.peek()![0]!.tick!.step!, click));
   await world.run();
-  deepStrictEqual(folds()[0], ["subtasks", "1 subtask, all done", false]);
+  deepStrictEqual(folds()[0], ["subtasks", "1 subtask, all done", "1/1", false]);
 });
 
 test("a page that one has emptied again is not kept", async () => {

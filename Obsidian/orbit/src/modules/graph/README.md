@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Gives every view and agent one reading of task relations, readiness, deciding chains and contradictions, and draws the one-goal dependency graph layout on the board. The [contract](../../contracts/graph.ts) holds the four read operations, board layout contribution (`graph.map`), command (`graph.open`), fault labels, reason labels and skill guidance.
+Gives every view and agent one reading of task relations, readiness, deciding chains and contradictions, and draws the one-goal dependency graph layout on the board. The [contract](../../contracts/graph.ts) defines the read operations, board layout contribution (`graph.map`), command (`graph.open`), fault labels, reason labels and skill guidance.
 
 ## What it does
 

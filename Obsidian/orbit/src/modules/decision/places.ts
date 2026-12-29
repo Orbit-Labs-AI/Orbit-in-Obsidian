@@ -197,6 +197,17 @@ export class DecisionNotes {
   file(path: string, look: Look) { return this.#register()?.keyOf(path, look); }
   about(file: FileKey, look: Look) { return this.#register()?.about(file, look); }
 
+  preflight(path: string, text: string, turn: Speaker) {
+    const context = this.#context, look = context.look(turn);
+    if (this.#register()?.privacy(path, look) !== "shared" && context.workspace.kind === "team") return;
+    if (locations(text).length > 500) {
+      throw new Refusal("too-many", {
+        zh: "这篇笔记里的决策卡片已达到上限，没有修改笔记。",
+        en: "This note already has the maximum number of decision cards. Nothing was changed.",
+      });
+    }
+  }
+
   async record(path: string, text: string, turn: Speaker) {
     const context = this.#context, look = context.look(turn);
     const known = this.file(path, look);

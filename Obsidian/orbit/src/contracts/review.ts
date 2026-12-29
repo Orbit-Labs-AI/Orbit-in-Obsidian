@@ -1,3 +1,4 @@
+import { kinds as boardKinds, type KindData } from "./board.ts";
 import { comments, threads } from "./comment.ts";
 import { startsWithOrbit } from "./config.ts";
 import { detailModule, itemKind, items } from "./detail.ts";
@@ -488,7 +489,7 @@ export const openWaiting = operation({
   id: "review.open-list", feature: "review.explorer-list", does: "read", agent: "may",
   name: { zh: "在分栏中查看待审阅的笔记", en: "Show notes to review in the panes" },
   what: { zh: "把分栏视图中的文件列表换成等你审阅的笔记；再按一次换回来。", en: "Shows the notes that wait for you in place of the files of a pane; once more brings the files back." },
-  input: shape({}), output: shownWhere, replaces: ["team/orbit-split-explorer/operation/show-review"], example: { input: {}, output: { shown: "here" } },
+  input: shape({}), output: shownWhere, example: { input: {}, output: { shown: "here" } },
 });
 
 export const enoughApprovals = setting({
@@ -527,15 +528,11 @@ export const reviewItem = on.item({
     changes: on.part({ name: { zh: "有什么变化", en: "What changed" }, place: "centre", order: 100, as: "own" }),
     people: on.part({ name: { zh: "审阅人", en: "Reviewers" }, for: "team", place: "folded", order: 200, as: "own" }),
     comments: on.part({ name: { zh: "评论", en: "Comments" }, place: "folded", order: 300, as: "own" }),
-    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "rows", says: { one: { zh: "{n} 条记录", en: "{n} step" }, many: { zh: "{n} 条记录", en: "{n} steps" } }, empty: { zh: "还没有记录", en: "No steps yet" } }),
+    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "own", empty: { zh: "还没有记录", en: "No steps yet" } }),
   },
 });
 
-/** A declaration without its code doesn't compile, so what is still to build stands apart, by piece. Each piece moves its own into `reviewModule`; the last one removes this. */
-export const toBuild = {
-  "review-dialog": { operations: { openAsk }, gives: [askDialog, command(openAsk, { needs: "note", icon: "user-round-check" }), way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check" })] },
-  "review-panes": { operations: { openWaiting }, gives: [command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] })] },
-} as const;
+export const toBuild = {} as const;
 
 const metrics: readonly Metric[] = [
   { id: "review.requested", name: { zh: "提交审阅", en: "Review requests" }, unit: units.reviews, how: { zh: "提交审阅的次数，修改后再次提交的也算。", en: "How often a note was submitted for review, also again after changes." } },
@@ -544,19 +541,52 @@ const metrics: readonly Metric[] = [
   { id: "review.waiting", name: { zh: "待审阅的笔记", en: "Waiting for review" }, unit: units.notes, now: true, how: { zh: "现在等待审阅的笔记，包括修改后等待复审的。", en: "Notes that wait for a review now, also those that wait for another one after changes." } },
 ];
 
+export const reviewBoardKind: KindData = {
+  of: "review",
+  name: { zh: "审阅", en: "Reviews" },
+  icon: "file-check",
+  fields: {
+    state: { name: { zh: "状态", en: "State" }, can: ["column", "group", "order", "filter"], width: 140 },
+    path: { name: reviewFields.path, can: ["column", "order"], width: 200 },
+    turn: { name: { zh: "待处理", en: "Turn" }, for: "team", can: ["column", "group", "filter"], width: 130 },
+    can: { name: { zh: "可操作", en: "Actions" }, can: ["column"], width: 160 },
+    due: { name: { zh: "截止日期", en: "Due date" }, can: ["column", "order", "filter"], width: 120 },
+    since: { name: { zh: "更新时间", en: "Updated" }, can: ["column", "order"], width: 120 },
+    waiting: { name: { zh: "待审阅", en: "Needs review" }, can: ["filter"] },
+    mine: { name: { zh: "待我审阅", en: "My turn" }, for: "team", can: ["filter"] },
+    olderApproved: { name: { zh: "30 天前已通过", en: "Approved over 30d ago" }, can: ["filter"] },
+  },
+  chips: {
+    waiting: { name: { zh: "待审阅", en: "Needs review" }, tone: "warn", filters: { waiting: [true] } },
+    mine: { name: { zh: "待我审阅", en: "My turn" }, for: "team", filters: { mine: [true] } },
+    approved: { name: { zh: "近 30 天已通过", en: "Approved (30d)" }, filters: { state: ["approved"] } },
+  },
+  views: {
+    list: { layout: "list", group: "state", order: [{ field: "state" }, { field: "since", direction: "desc" }], fields: ["state", "turn", "can", "since"], done: 0 },
+    table: { layout: "table", group: "state", order: [{ field: "state" }, { field: "since", direction: "desc" }], fields: ["state", "path", "turn", "due", "can", "since"], done: 0 },
+    columns: { layout: "columns", group: "state", order: [{ field: "since", direction: "desc" }], fields: ["turn", "due", "can"], done: "all" },
+  },
+  states: { done: { olderApproved: [true] }, canceled: { state: ["withdrawn"] } },
+};
+
 export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git." },
-  when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files, noteLinks], collections: [reviews, reviewSeen, reviewTexts], reads: [registeredFiles, threads, comments],
-  operations: { approveReview, checkReview, giveBackReview, handIn, keepSeen, listReviews, listSteps, openReview, reopenReview, reviseReview, sendBackReview, submitReview, updateReview, withdrawReview },
+  needs: [detailModule, documentModule, editorModule], uses: [files, noteLinks], collections: [reviews, reviewSeen, reviewTexts], reads: [registeredFiles, threads, comments],
+  operations: { approveReview, checkReview, giveBackReview, handIn, keepSeen, listReviews, listSteps, openReview, openWaiting, openAsk, reopenReview, reviseReview, sendBackReview, submitReview, updateReview, withdrawReview },
   settings: [enoughApprovals, freeProperties],
   events: [reviewChanged, reviewCreated],
   gives: [
     command(approveReview, { needs: "note", icon: "check-circle" }),
+    askDialog,
+    give(boardKinds, { id: "review.board", feature: "board.kinds", data: reviewBoardKind }),
     give(counted, { id: "review.counted", feature: "metrics.personal-reviews", data: { metrics } }),
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
     give(startsWithOrbit, { id: "review.line", feature: "review.line", data: null }),
     reviewLink,
+    command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] }),
+    command(openAsk, { needs: "note", icon: "user-round-check" }),
+    way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check" }),
     give(reference, { id: "review.reference", feature: "lifecycle.reference-registry", data: {} }),
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),

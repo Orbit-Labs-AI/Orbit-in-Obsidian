@@ -55,7 +55,18 @@ export default implement(projectModule, context => {
     return row;
   }
 
-  return { gives: { "project.item": page(context, asked), "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
+  return { gives: {
+    "project.block-names": (_stay, show) => context.live(projects, {}, rows => {
+      show(rows.filter(row => !row.archived).map(row => ({
+        id: row.key,
+        words: { zh: row.name, en: row.name },
+        ...(row.formerNames.length ? { also: row.formerNames } : {}),
+      })));
+    }),
+    "project.item": page(context, asked),
+    "project.reference": projectReferences(context),
+    "project.old": oldProjects(context),
+  }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
     connectProject(tx, { project, folders: patch }) {
       folders.connect(tx, check(tx, project, "connect"), patch ?? {});

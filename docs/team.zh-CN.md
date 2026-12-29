@@ -4,7 +4,7 @@
 
 给在团队里共享仓库的成员的指南。Orbit in Obsidian 使用单个插件（`orbit`）同时支持个人仓库和团队仓库：当仓库已经包含团队记录时，同一个插件会自动进入团队模式；独自使用时，界面不显示团队功能。团队空间要求在桌面端使用 Git 共享与同步记录（Obsidian Sync 仅适用于个人仓库）。Orbit 是什么以及其他入口页面，见仓库的 [README](../README.zh-CN.md)。
 
-> 测试版状态（测试包 `b845c33c1`，版本见 `Obsidian/orbit/manifest.json`）：团队协作功能（成员、通知、GitHub 页面与 Git 同步）仍在开发中，尚未包含在 `b845c33c1` 测试包内。请仅在新建的空测试仓库中使用该测试包。
+> 当前测试包暂不包含成员管理、通知、GitHub 页面和 Git 同步功能。请仅在新建的空测试仓库中使用。
 
 <!-- guide:start -->
 ## 从这里开始
@@ -21,6 +21,7 @@
 | [和别人分担任务](guide/share-tasks.zh-CN.md) | 怎样把任务交给别人，由谁说它做完了？ |
 | [加入团队](guide/join.zh-CN.md) | 怎样加入，别人会看到我的什么？ |
 | [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
+| [请人审阅笔记](guide/review.zh-CN.md) | 一篇笔记怎样获得通过，什么会让它失效？ |
 | [请别人的 Agent 做事](guide/others-agents.zh-CN.md) | 怎样请另一个人电脑上的 Agent 做事？ |
 
 ## 通用指南页面
@@ -39,7 +40,11 @@
 | --- | --- |
 | [写作和调整内容](guide/write.zh-CN.md) | 写作时怎样插入、粘贴、移动和复用内容？ |
 | [给笔记写评论](guide/comment.zh-CN.md) | 怎样在文字旁边写下想法，而不修改正文？ |
+| [在笔记里放交互块](guide/live-parts.zh-CN.md) | 怎样用笔记里的表单给表格加一行？ |
 | [绘制示意图、热力图和文件夹图](guide/diagrams.zh-CN.md) | 怎样画示意图、热力图或文件夹图？ |
+| [引用文献](guide/cite.zh-CN.md) | 怎样正确引用一篇文献，并确认它确实存在？ |
+| [从模板开始写笔记](guide/templates.zh-CN.md) | 怎样不用每次都从头写同一类笔记？ |
+| [检查笔记](guide/check-note.zh-CN.md) | 这篇笔记有没有问题，怎样修好？ |
 | [导出 PDF 和 Word](guide/export.zh-CN.md) | 怎样把一篇笔记变成好看的文件？ |
 
 ### 任务和决策
@@ -74,6 +79,7 @@
 
 | 页面 | 回答的问题 |
 | --- | --- |
+| [整理文件](guide/files.zh-CN.md) | 怎样归档、删除或恢复一篇笔记和它的任务？ |
 | [找回以前的版本](guide/versions.zh-CN.md) | 这篇笔记以前怎么写的，怎样找回来？ |
 | [让几台设备保持同步](guide/devices.zh-CN.md) | 笔记和任务怎样到另一台电脑或手机上？ |
 | [两台设备改了同一处时](guide/two-versions.zh-CN.md) | 两台设备都改过，会不会丢内容，以哪个为准？ |

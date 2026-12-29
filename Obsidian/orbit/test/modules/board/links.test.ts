@@ -13,7 +13,7 @@ import { Looks } from "../../../src/ui/shell/looks.ts"
 import { linkAddress, readLink } from "../../../src/ui/index.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
 import { effect } from "@preact/signals"
 
@@ -24,7 +24,7 @@ const beside: readonly Module[] = [
 ]
 
 async function desk(Kind: typeof Alone = Alone, person = "ada", options: { readonly world?: World; readonly withClipboard?: boolean } = {}) {
-  const world = options.world ?? new World(17), opened: unknown[] = [], copied: string[] = [], mods = [projectMod, taskMod, ...beside, boardMod]
+  const world = options.world ?? new World(17), opened: unknown[] = [], copied: string[] = [], mods = [projectMod, anchor, taskMod, ...beside, boardMod]
   const device = new Kind(world, mods, person, { privacy: { tell() {} } })
   let orbit!: Orbit
   const setup = device.setup()
