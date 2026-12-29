@@ -214,7 +214,7 @@ export const pendingErases = collection({
     scope: one(eraseScopes),
     targets: list(reviewedTarget, eraseLimits.maxTargets),
     deleteActs: list(text(100), eraseLimits.maxTargets),
-    eraseAt: text(40, { en: "ISO-8601 time when words are erased unless undone", zh: "未撤销时彻底抹除的 ISO-8601 时间" }),
+    eraseAt: text(40, { en: "When the words are permanently erased unless you undo", zh: "若未撤销，何时彻底抹除这些内容" }),
     onNextStart: flag({ en: "Also erase on the next start of Orbit", zh: "下次启动 Orbit 时即刻抹除" }),
     label: text(eraseLimits.maxLabel),
   },
