@@ -1,6 +1,6 @@
 import {
   agentEntry, collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, text, writes,
-  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Look, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { happened } from "./activity.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";

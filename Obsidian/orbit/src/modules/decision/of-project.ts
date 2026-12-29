@@ -42,7 +42,7 @@ export function ofProject(context: Context): PartCode {
       const tell = () => {
         if (queued) return;
         queued = true;
-        queueMicrotask(() => {
+        void Promise.resolve().then(() => {
           queued = false;
           if (!made.hear.size || stay.signal.aborted) return;
           made.found = read(item as ProjectKey, stay, gone);

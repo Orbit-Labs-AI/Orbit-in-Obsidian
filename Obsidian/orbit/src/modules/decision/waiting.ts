@@ -21,13 +21,13 @@ export const reminders = {
 const INLINE_MIN_OPTIONS = 2;
 const INLINE_MAX_OPTIONS = 6;
 
-export const waitingDecisions = (context: Context, notes: DecisionNotes): WaitingSource => ({
+export const waitingDecisions = (context: Context, notes?: DecisionNotes): WaitingSource => ({
   read(eye) {
     const now = context.now(), today = localDay(now), me = eye.by.person, solo = context.workspace.kind === "solo";
     const entries: Found[] = [], rows = [...eye.all(decisions)], after = links(rows);
     let next = Infinity;
     for (const row of rows) {
-      if (notes.visible(row, eye).archived || row.$.private || after.has(row.key)) continue;
+      if ((notes ? notes.visible(row, eye).archived : row.archived) || row.$.private || after.has(row.key)) continue;
       const author = authorOf(row.$.made);
       const from = author && (!solo || author.agent)
         ? { person: author.person, agent: author.agent?.id ?? null, ...(author.agent?.model ? { model: author.agent.model } : {}) }
@@ -74,7 +74,7 @@ export const waitingDecisions = (context: Context, notes: DecisionNotes): Waitin
   steps(one, stay) {
     if (stay.workspace.kind !== "team" || !one.revision || one.hold) return [];
     const row = stay.get(decisions, one.item as DecisionKey);
-    if (!row || row.$.revision !== one.revision || notes.visible(row, stay).archived || links(stay.all(decisions)).has(row.key)) return [];
+    if (!row || row.$.revision !== one.revision || (notes ? notes.visible(row, stay).archived : row.archived) || links(stay.all(decisions)).has(row.key)) return [];
     const shown = showPoll(row, poll(row, stay, context.now()), stay.me, true);
     const item = { key: row.key, title: row.question, revision: row.$.revision };
     if (shown.reminder === "start") {
