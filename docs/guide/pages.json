@@ -4686,6 +4686,7 @@
       "features": [
         "access.lock",
         "access.note-policy",
+        "access.protect",
         "agent.notification-attribution",
         "board.faults",
         "board.menu",
