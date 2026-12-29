@@ -46,6 +46,6 @@ Under **Dependent tasks**, press **Add a task that follows** to pick an existing
 
 Run **Open decisions** from the command palette to look up past choices or tidy old ones.
 
-Open **More** to switch between **Current**, **Archive**, and **Trash**, and use **Find decisions** to search questions, options, outcomes, background, and reasons.
+Switch between **Current**, **Archive**, and **Trash** below the title, and use **Find decisions** to search questions, options, outcomes, background, and reasons. On a phone, the three are under **More**.
 
 Use **Archive** (under **All actions**) to put a decision aside while keeping it readable; it can't be edited and releases waiting tasks. Use **Delete** (also under **All actions**) to move it to **Trash**: Orbit asks first and lists open tasks that will stop waiting. Press **Restore** inside the open decision, or find it in **Archive** or **Trash** and press **Restore**, to bring it back. An agent asks before archiving, deleting, or restoring.
