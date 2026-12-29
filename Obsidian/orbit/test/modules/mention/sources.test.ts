@@ -72,7 +72,8 @@ test("SourceBook ranks team people, aliases, groups and everyone, closes on spac
     fileOf: path => ({ to: "file", path }),
     extra: ({ query, note, sends, signal }) => book.menuEntries(query, note || null, sends, signal),
   });
-  const rows = await list.find({ query: "tide", note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal });
+  const found = list.find({ query: "tide", note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal });
+  const rows = Array.isArray(found) ? found : "items" in found ? [...found.items, ...await found.more] : await found;
   const toolRow = rows.find((row): row is Extract<Row, { is: "entry" }> => row.is === "entry" && row.entry.kind === "tool");
   assert.ok(toolRow);
   assert.equal(book.outside("harbour.chart"), "charts.example");

@@ -1,5 +1,5 @@
 import {
-  days, limits, listMetrics, noteKey,
+  days, histories, limits, listMetrics, noteKey,
   type Answer, type Asked, type Coverage, type Metric, type MetricId, type Standing,
 } from "../../contracts/metrics.ts";
 import { files, Refusal, type Context, type Day, type Eye, type Name } from "../../kernel/index.ts";
@@ -27,7 +27,7 @@ function coverage(rows: Activity[], from: Day | null, here: HereDays | undefined
   if (estimated.length) says.push({ zh: `有 ${estimated.length} 天按文件时间估算，没有字数。`, en: `Note counts on ${estimated.length} ${estimated.length === 1 ? "day are" : "days are"} estimated from file times. There are no word counts for those dates.` });
   if (here?.memory) says.push({ zh: "写作统计暂存在内存中，关闭后会丢失未保存的数字。", en: "Writing counts are in memory. Unsaved counts will be lost when you close Orbit." });
   if (here?.incomplete) says.push({ zh: "有些笔记暂时无法读取，写作统计还不完整。", en: "Writing counts are incomplete because some notes could not be read." });
-  if (history === "failed") says.push({ zh: "暂时读不了 Git 历史，已有的数字保持不变。", en: "Git’s history can’t be read right now. The numbers stay as they are." });
+  if (history === "failed") says.push(histories.failed);
   if (history === "reading") says.push({ zh: "正在统计 Git 历史，数字还不完整。", en: "Counts are incomplete while Git’s history is being read." });
   if (history === "unread") says.push({ zh: "还没有统计 Git 历史。", en: "Git’s history hasn’t been counted yet." });
   if (unavailable) says.push({ zh: "部分记录暂时无法读取，统计结果可能不完整。", en: "Some records couldn’t be read, so the counts may be incomplete." });

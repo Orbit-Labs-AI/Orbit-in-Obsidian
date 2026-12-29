@@ -12,6 +12,7 @@ import { ALL_JOURNEYS, APART_JOURNEYS, journeys } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
 import { machineTag } from "./machine.ts";
 import { makeOrbitSeed, makeSeed, validateOrbitPackage } from "./seed.ts";
+import { collectShots, parseGateOutLine } from "./shots.ts";
 import type { AdapterName, JourneyId, Order, Plan, Side } from "./types.ts";
 
 const checkout = resolve(import.meta.dirname, "../../../../..");
@@ -36,7 +37,7 @@ function resolveSelection(positionals: string[], set?: string, all?: boolean): J
   return chosen as JourneyId[];
 }
 
-function makeOrders(plans: readonly Plan[], repository: string, host: string, adapter: AdapterName): Record<Side, Order> {
+function makeOrders(plans: readonly Plan[], repository: string, host: string, adapter: AdapterName, shots: boolean): Record<Side, Order> {
   const first = plans[0]!;
   return {
     here: {
@@ -44,6 +45,7 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       run: first.run,
       login: first.people.here,
       adapter,
+      ...(shots ? { shots } : {}),
       journeys: plans.map(plan => ({
         journey: plan.journey,
         words: plan.words.here,
@@ -57,6 +59,7 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       run: first.run,
       login: first.people.mini,
       adapter,
+      ...(shots ? { shots } : {}),
       journeys: plans.map(plan => ({
         journey: plan.journey,
         words: plan.words.mini,
@@ -67,21 +70,21 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
   };
 }
 
-async function playPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+async function playPair(plans: readonly Plan[], repository: string, adapter: AdapterName, shotsDir: string | null) {
   const lease = join(tmpdir(), "orbit-two-host-pair");
   await mkdir(lease);
   try {
     await writeFile(join(lease, "pid"), String(process.pid));
-    return await runPair(plans, repository, adapter);
+    return await runPair(plans, repository, adapter, shotsDir);
   } finally {
     await rm(lease, { recursive: true, force: true });
   }
 }
 
-async function runPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+async function runPair(plans: readonly Plan[], repository: string, adapter: AdapterName, shotsDir: string | null) {
   const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
   const pairs = resolve(gate, "../../../state/pairs");
-  const orders = makeOrders(plans, repository, "peer-host:", adapter);
+  const orders = makeOrders(plans, repository, "peer-host:", adapter, Boolean(shotsDir));
   const here = JSON.stringify(peerArgv(orders.here));
   const mini = JSON.stringify(peerArgv(orders.mini));
   const args = pairGateArgs({ journeys: plans.map(plan => plan.journey), here, mini, packageRound: Boolean(process.env.ORBIT_PACKAGE_ROUND) });
@@ -89,6 +92,7 @@ async function runPair(plans: readonly Plan[], repository: string, adapter: Adap
   const stop = (signal: NodeJS.Signals) => child.kill(signal);
   process.once("SIGINT", stop).once("SIGTERM", stop);
   const reports: unknown[] = [];
+  const returned: Array<{ dir: string; pair: string; side: "here" | "mini" }> = [];
   let id = "";
   let admitted: number | undefined;
   for await (const line of createInterface({ input: child.stderr })) {
@@ -96,16 +100,23 @@ async function runPair(plans: readonly Plan[], repository: string, adapter: Adap
     if (line.startsWith(marker)) reports.push(readReport(line.slice(marker.length)));
     else console.error(line);
     id ||= /^gate: pair ([0-9a-f]+)$/.exec(line)?.[1] ?? "";
+    const out = parseGateOutLine(line);
+    if (out) returned.push(out);
   }
   const file = join(pairs, `${id}.json`);
-  return { reports, activeMs: admitted ? Date.now() - admitted : 0, pair: id && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null };
+  const dirs: Partial<Record<Side, string>> = {};
+  for (const out of returned) if (!id || out.pair === id) dirs[out.side] = out.dir;
+  const shots = shotsDir
+    ? await collectShots(dirs, reports as Array<{ side?: string; shots?: readonly string[] }>, shotsDir)
+    : [];
+  return { reports, activeMs: admitted ? Date.now() - admitted : 0, pair: id && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null, shots };
 }
 
 async function playLocalRehearsal(plans: readonly Plan[], repository: string, adapter: AdapterName) {
   const scratch = await mkdtemp(join(tmpdir(), "orbit-two-host-rehearsal-"));
   const id = `rehearsal-${number()}`;
   const startedAt = Date.now();
-  const orders = makeOrders(plans, repository, "", adapter);
+  const orders = makeOrders(plans, repository, "", adapter, false);
   const reports: unknown[] = [];
   const cleanups: Record<Side, unknown> = { here: null, mini: null };
   const exits: Record<Side, number | null> = { here: null, mini: null };
@@ -180,7 +191,7 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
     first: ok ? null : { machine: exits.here ? "here" : "mini", code: 1, reason: "peer exited" },
     seconds: (Date.now() - startedAt) / 1000,
   };
-  return { reports, pair, activeMs: Date.now() - startedAt };
+  return { reports, pair, activeMs: Date.now() - startedAt, shots: [] as string[] };
 }
 
 const { values, positionals } = parseArgs({
@@ -192,6 +203,7 @@ const { values, positionals } = parseArgs({
     adapter: { type: "string", default: "dev23" },
     package: { type: "string" },
     "order-seed": { type: "string" },
+    shots: { type: "string" },
   },
   allowPositionals: true,
 });
@@ -232,15 +244,16 @@ try {
     ...(id === "day-of-work" ? { orderSeed, dayActions: makeDayActions(orderSeed, number) } : {}),
   }));
 
-  const { reports, pair, activeMs } = values.rehearse
+  const shotsDir = values.shots ? resolve(values.shots) : null;
+  const { reports, pair, activeMs, shots } = values.rehearse
     ? await playLocalRehearsal(plans, repository, adapter)
-    : await playPair(plans, repository, adapter);
+    : await playPair(plans, repository, adapter, shotsDir);
 
   if (plans.length === 1) {
     const plan = plans[0]!;
     const verdict = judge(plan, reports, pair);
     const rehearsal = values.rehearse ? judge(plan, reports, pair, { ignoreDistinctMachines: true }) : undefined;
-    const output = rehearsal ? { verdict, rehearsal, plan, reports, pair, activeMs } : { verdict, plan, reports, pair, activeMs };
+    const output = rehearsal ? { verdict, rehearsal, plan, reports, pair, activeMs, shots } : { verdict, plan, reports, pair, activeMs, shots };
     if (values["out-dir"]) {
       await mkdir(values["out-dir"], { recursive: true });
       await writeFile(join(values["out-dir"], `${plan.journey}.json`), JSON.stringify(output, null, 2) + "\n");
@@ -255,7 +268,7 @@ try {
   } else {
     const evaluated = judgeAll(plans, reports, pair);
     const rehearsal = values.rehearse ? judgeAll(plans, reports, pair, { ignoreDistinctMachines: true }) : undefined;
-    const output = rehearsal ? { ...evaluated, rehearsal, pair, activeMs } : { ...evaluated, pair, activeMs };
+    const output = rehearsal ? { ...evaluated, rehearsal, pair, activeMs, shots } : { ...evaluated, pair, activeMs, shots };
     if (values["out-dir"]) {
       await mkdir(values["out-dir"], { recursive: true });
       for (const item of evaluated.results) {

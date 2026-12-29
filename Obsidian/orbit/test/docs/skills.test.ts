@@ -16,6 +16,18 @@ interface ParsedSkill {
 
 const root = join(import.meta.dirname, "../..");
 const skillsDir = join(root, "skills");
+const bundledSkillsDir = join(skillsDir, "obsidian-skills");
+const expectedBundledFiles = [
+  "LICENSE",
+  "json-canvas/SKILL.md",
+  "json-canvas/references/EXAMPLES.md",
+  "obsidian-bases/SKILL.md",
+  "obsidian-bases/references/FUNCTIONS_REFERENCE.md",
+  "obsidian-markdown/SKILL.md",
+  "obsidian-markdown/references/CALLOUTS.md",
+  "obsidian-markdown/references/EMBEDS.md",
+  "obsidian-markdown/references/PROPERTIES.md",
+] as const;
 const expectedSkills = [
   "orbit",
   "answer-call",
@@ -157,13 +169,30 @@ function findFaults(en: string, zh: string, expectedName?: string): string[] {
   return faults;
 }
 
+function listFiles(dir: string, prefix = ""): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .flatMap(entry => entry.isDirectory() ? listFiles(join(dir, entry.name), `${prefix}${entry.name}/`) : [`${prefix}${entry.name}`])
+    .sort();
+}
+
 test("the skills directory contains exactly the expected bilingual pairs", () => {
   const actual = readdirSync(skillsDir).sort();
-  const expected = expectedSkills.flatMap(name => [`${name}.md`, `${name}.zh-CN.md`]).sort();
+  const expected = [...expectedSkills.flatMap(name => [`${name}.md`, `${name}.zh-CN.md`]), "obsidian-skills"].sort();
   assert.deepEqual(actual, expected);
   for (const name of expectedSkills) {
     assert.ok(existsSync(join(skillsDir, `${name}.md`)));
     assert.ok(existsSync(join(skillsDir, `${name}.zh-CN.md`)));
+  }
+});
+
+test("bundled MIT Obsidian format skills keep their exact nine files and license", () => {
+  assert.deepEqual(listFiles(bundledSkillsDir), [...expectedBundledFiles]);
+  const license = readFileSync(join(bundledSkillsDir, "LICENSE"), "utf8");
+  assert.ok(license.includes("Copyright (c) 2026 Steph Ango (@kepano)"));
+  assert.ok(license.includes("Permission is hereby granted, free of charge"));
+  for (const rel of listFiles(bundledSkillsDir)) {
+    assert.notEqual(rel.toLowerCase(), "readme.md");
+    assert.doesNotMatch(readFileSync(join(bundledSkillsDir, rel), "utf8"), /AGPL/i, rel);
   }
 });
 

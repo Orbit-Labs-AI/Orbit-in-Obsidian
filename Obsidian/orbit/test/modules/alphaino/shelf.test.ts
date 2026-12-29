@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { requests, stopRequest, type RequestRow } from "../../../src/contracts/agent.ts";
 import {
@@ -17,6 +19,7 @@ import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
 import { mount, screens, state, type Screens } from "../../../src/ui/index.ts";
 import { standingOfHandle, subjectsOf } from "../../../src/modules/alphaino/page/about.ts";
 import { drawAlong, inspectAttachment, MAX_FILE_BYTES } from "../../../src/modules/alphaino/page/attach.ts";
+import { chatPage } from "../../../src/modules/alphaino/page/index.ts";
 import { drawList, groupChats } from "../../../src/modules/alphaino/page/list.ts";
 import type { Around, FileCheck } from "../../../src/modules/alphaino/page/parts.ts";
 import { words } from "../../../src/modules/alphaino/page/words.ts";
@@ -44,6 +47,7 @@ async function openShelfEnv(t: TestContext, options: {
   readonly models?: readonly ModelEntry[];
   readonly probe?: FileCheck;
   readonly now?: number;
+  readonly withFields?: boolean;
 } = {}) {
   const { win, ground, host, life, clock, flushFrames, dispose } = domHost();
   const baseNow = options.now ?? Date.parse("2026-12-29T12:00:00Z");
@@ -119,6 +123,14 @@ async function openShelfEnv(t: TestContext, options: {
     offer(workers, { start() { throw new Error("unused"); } }),
     offer(surroundings, createFakeSurroundings({ signal: t.signal, emit() {} }).service),
     ...(options.withPrivateFiles === false ? [] : [offer(privateFiles, privateService)]),
+    ...(options.withFields ? [offer(fields, (() => ({
+      composer(el: HTMLElement) {
+        const area = el.ownerDocument.createElement("textarea");
+        el.append(area);
+        return { state: "idle", field: { empty: true, focus() {}, insert() {} }, settle: async () => "saved", atWork() {} };
+      },
+      show(el: HTMLElement, { text: words }: { text: string }) { el.textContent = words; return { update(next: string) { el.textContent = next; } }; },
+    })) as never)] : []),
   ];
 
   orbit = await Orbit.open(
@@ -706,4 +718,43 @@ test("every sentence in alphaino words is bilingual and non-empty", { tags: ["al
     assert.ok(zh.trim().length > 0 && en.trim().length > 0, `words.${k} must be non-empty`);
     assert.equal(/\p{Script=Han}/u.test(en), false, `words.${k} English side must not contain Han: ${en}`);
   }
+});
+
+test("chat attachment remove buttons stay in static flex flow on hover devices without overriding touch display:none", { tags: ["alphaino.attach"] }, () => {
+  const css = readFileSync(resolve(import.meta.dirname, "../../../src/modules/alphaino/page/page.css"), "utf8");
+  const media = css.match(/@media\s*\(hover:\s*hover\)\s*\{[\s\S]*?\.orbit-thread-foot\s+\.orbit-action-row\s*>\s*\.orbit-sentence-pattern\s*>\s*\.orbit-sentence-pattern-place\s*>\s*\.orbit-unfolding-action\s*\{([^}]*)\}[\s\S]*?\}/);
+  assert.ok(media, "page.css must scope attachment remove static-flow override to @media (hover: hover)");
+  assert.match(media[1]!, /position\s*:\s*static\b/);
+  assert.match(media[1]!, /inset\s*:\s*auto\b/);
+  assert.match(media[1]!, /opacity\s*:\s*1\b/);
+  assert.match(media[1]!, /background\s*:\s*none\b/);
+  assert.doesNotMatch(media[1]!, /\bdisplay\s*:/, "must not override sentence-pattern.css @media (hover: none) display: none on touch devices");
+});
+
+test("duplicating an AlphainO chat tab preserves All chats list view and header search input via screen.keep", { tags: ["alphaino.chat-list"] }, async t => {
+  const env = await openShelfEnv(t, { withPrivateFiles: true, withFields: true });
+  const { context, ui, win, wait } = env;
+  const page = chatPage(context, { list: drawList });
+  let kept: unknown = null;
+  const firstEl = win.document.createElement("div");
+  win.document.body.append(firstEl);
+  const stay1 = orbitStay(env, t);
+  await page.draw({ el: firstEl, signal: stay1.signal, input: undefined, look: null, keep(next) { kept = next; }, title() {}, close() {}, pressed: ui.pressed }, stay1);
+  await wait(40);
+  assert.equal(firstEl.querySelector(".orbit-page-second"), null, "a chat has one line above it");
+  const toList = [...firstEl.querySelectorAll<HTMLElement>(".orbit-page-bar button")].find(el => el.textContent?.trim() === "All chats");
+  assert.ok(toList, `one press leads to all chats: ${firstEl.textContent}`);
+  toList.click();
+  await wait(40);
+  assert.equal(firstEl.querySelectorAll(".orbit-page-top input").length, 1, "original tab shows list search input");
+  assert.ok(kept && typeof kept === "object" && (kept as Record<string, unknown>).view === "list", `screen.keep must save view:"list", got ${JSON.stringify(kept)}`);
+
+  const secondEl = win.document.createElement("div");
+  win.document.body.append(secondEl);
+  const stay2 = orbitStay(env, t);
+  await page.draw({ el: secondEl, signal: stay2.signal, input: undefined, look: kept as never, keep() {}, title() {}, close() {}, pressed: ui.pressed }, stay2);
+  await wait(40);
+  assert.equal(secondEl.querySelectorAll(".orbit-page-top input").length, 1, "duplicated tab preserves list search input");
+  assert.equal(secondEl.querySelector(".orbit-page-title")?.textContent?.trim(), "All chats");
+  assert.equal([...secondEl.querySelectorAll(".orbit-page-bar button")].some(el => el.textContent?.trim() === "All chats"), false, "the list is the first level and names itself once");
 });

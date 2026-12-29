@@ -1,3 +1,4 @@
+import type { FieldsService } from "../contracts/editor.ts";
 import type { NoteChoice } from "../contracts/ui.ts";
 import type { GuideSurface } from "../contracts/system-guide.ts";
 import type { ReadonlySignal } from "@preact/signals";
@@ -67,6 +68,8 @@ export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly platform?: GuidePlatform | undefined;
   hotkeys?(): GuideDeviceHotkeys;
   renderMarkdown?(markdown: string, container: HTMLElement, life: Life): Promise<void>;
+  /** The field with all that a note can hold, while the editor runs. */
+  readonly writing?: State<FieldsService | null>;
 }
 
 /** What is open in the window of notes: a note, a canvas or a PDF. */

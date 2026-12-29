@@ -20,7 +20,7 @@ type Filter = { readonly kind?: LogKind; readonly person?: string; readonly agen
 const PAGE = 100;
 const words = {
   label: ["日志", "Log"], who: ["谁", "Who"], when: ["时间", "Time"], day: ["哪一天", "Which day"],
-  search: ["搜索这一天", "Search this day"], undo: ["撤销", "Undo"], again: ["重试", "Try again"], clear: ["全部清除", "Clear all"],
+  search: ["搜索这一天", "Search this day"], filter: ["筛选", "Filter"], undo: ["撤销", "Undo"], again: ["重试", "Try again"], clear: ["全部清除", "Clear all"],
   elsewhere: ["来自其他设备和同步", "From other devices and sync"],
   oneWho: ["只看某人或某个 Agent", "Only one person or agent"], mineOrAgent: ["只看自己或某个 Agent", "Only me or one agent"], oneItem: ["只看某个条目", "Only one item"],
   report: ["复制报告…", "Copy report…"],
@@ -90,7 +90,7 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
   const empties = (of: "incidents" | "runs", by: Operation, label: Words): Line => ({
     id: by.id, label, note: words.forGood, icon: "trash-2", section: "danger", onPress: attempt(async ({ event }) => { await send({ by, input: {}, expect: revisions(of) }, event); again(); }),
   });
-  const lines = (): readonly Line[] => {
+  const narrowing = (): readonly Line[] => {
     const now = filter.peek(), entries = found.value.peek()?.entries ?? [];
     const { kind: _, ...others } = now, authors = new Map<string, Author>(), items = new Map<Key, Words>();
     for (const { by, item } of entries) {
@@ -107,6 +107,14 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
       ...items.size > 1 ? [{ id: "logs.item", label: words.oneItem, icon: "file-text", section: "open" as const, order: 11, onPress: menu(() => [...items].map(([item, label]) => ({
         id: `logs.item-${item}`, label, onPress: () => narrow({ ...now, item }),
       }))) }] : [],
+    ];
+  };
+  /** Under a finger the page has one menu, so what narrows it stands there at once and not a menu deeper. */
+  const byFinger = () => ground.host.hands.value.form === "phone";
+  const lines = (): readonly Line[] => {
+    const now = filter.peek();
+    return [
+      ...byFinger() ? narrowing() : [],
       ...stay.may(exportReport, {}).yes ? [{ id: "logs.report", label: words.report, icon: "clipboard-copy", section: "share" as const, onPress: reportDialog(here, { ...now, ...day.peek() && { day: day.peek()! }, ...run.peek() && { runs: [run.peek()!] } }) }] : [],
       { id: "logs.empty", label: words.empty, icon: "trash-2", section: "danger", onPress: menu([empties("incidents", clearIncidents, words.errors), empties("runs", clearRuns, words.agentRuns)]) },
     ];
@@ -134,6 +142,7 @@ export function logView(here: Here, head: () => Head, asked: Of<typeof openLogs.
       ...head(),
       act: { label: dayWords(day.value ?? today(), today()), icon: "calendar", tone: "quiet", onPress: pickDay },
       find: { label: words.search, value: search }, more: lines,
+      ...!byFinger() && { tools: [{ id: "logs.filter", label: words.filter, icon: "list-filter", onPress: menu(narrowing) }] },
       counts: narrowed && h(FilterChip, { label: narrowed, onRemove: () => narrow({}) }),
       news: [
         problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),

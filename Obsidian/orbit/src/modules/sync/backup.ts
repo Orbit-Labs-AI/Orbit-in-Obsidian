@@ -1,6 +1,6 @@
 import { backupChanged, backupStatus, backUpNow, gitBackup, gitModule, listBackupHolds } from "../../contracts/git.ts";
 import { heldReasons } from "../../contracts/sync.ts";
-import type { Of, Stay } from "../../kernel/index.ts";
+import type { Of, Speaker, Stay } from "../../kernel/index.ts";
 import { ActionRow, AlertBar, Button, Disclosure, fill, h, list, pair, sentence, state, type Child, type Words } from "../../ui/index.ts";
 
 type Report = Of<typeof backupStatus.output>;
@@ -20,10 +20,10 @@ export function backupSection(stay: Stay, problem: (error: unknown) => void): ()
   if (stay.workspace.kind !== "solo" || !stay.isOn(gitModule)) return () => null;
   const report = state<Report | null>(null), held = state<Held | null>(null);
   let turn = 0;
-  const show = async (cursor?: string) => {
+  const show = async (caller: Speaker = stay, cursor?: string) => {
     const at = ++turn;
     try {
-      const { out } = await stay.call(backupStatus, {});
+      const { out } = await caller.call(backupStatus, {});
       if (stay.signal.aborted || at !== turn) return;
       report.value = out.local && !stay.setting(gitBackup) ? null : out;
       held.value = null;
@@ -34,8 +34,8 @@ export function backupSection(stay: Stay, problem: (error: unknown) => void): ()
       if (!stay.signal.aborted && at === turn) problem(error);
     }
   };
-  const refresh = () => { void show(); };
-  stay.on(backupChanged, refresh);
+  const refresh = (caller: Speaker = stay) => { void show(caller); };
+  stay.on(backupChanged, (_, caller) => refresh(caller));
   stay.leaving(stay.settings([gitBackup], refresh));
   refresh();
   return () => {
@@ -55,7 +55,7 @@ export function backupSection(stay: Stay, problem: (error: unknown) => void): ()
         draw: () => [
           list({ label: ["未备份的文件", "Files not backed up"], place: "sync.backup.held", rows: files.entries,
             id: row => row.path, name: row => row.path, facts: [], more: row => pair(heldReasons[row.why]), empty: null }),
-          !!files.next && h(Button, { label: ["下一页", "Next page"], onPress: () => show(files.next!) }),
+          !!files.next && h(Button, { label: ["下一页", "Next page"], onPress: () => show(stay, files.next!) }),
         ],
       }] }),
     ];

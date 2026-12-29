@@ -15,6 +15,7 @@ export interface Disk {
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
   watch(look: (path?: string) => void, signal: AbortSignal): void;
+  leaving?(prepare: (signal: AbortSignal) => Promise<unknown>, signal: AbortSignal): void;
 }
 
 export interface Clock {
@@ -28,7 +29,7 @@ export interface Clock {
 export interface Keys {
   readonly id: string;
   sign(text: string): Promise<string>;
-  check(text: string, seal: Seal & { readonly sig: string }, act: Act): Promise<boolean>;
+  check(text: string, seal: Seal & { readonly sig: string }, act: Act, vouches?: (key: string, device: string, person: string) => boolean): Promise<boolean>;
 }
 
 export interface Carrier {

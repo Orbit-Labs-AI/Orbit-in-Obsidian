@@ -1,6 +1,6 @@
 import { Refusal, type Context, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
 import {
-  guardGit, handOverMaintainers, maintainerRoster, maintainersChanged,
+  guardGit, handOverMaintainers, keepErases as keepErasesOp, maintainerRoster, maintainersChanged,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
 } from "../../contracts/guard-team.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
@@ -18,11 +18,16 @@ export interface MaintainersPart {
   readonly maintainers: Maintainers;
   readonly snapshot: () => ResolvedRoster;
   readonly handOver: (tx: Tx, input: Of<typeof handOverMaintainers.input>) => Of<typeof handOverMaintainers.output>;
+  readonly keepErases: {
+    readonly look: () => Promise<readonly { act: string; sum: string }[] | undefined>;
+    readonly do: (tx: Tx, input: Of<typeof keepErasesOp.input>, ready: readonly { act: string; sum: string }[] | undefined) => Of<typeof keepErasesOp.output>;
+  };
   readonly refreshGit: () => Promise<void>;
 }
 
 const OID_RE = /^[0-9a-f]{40,64}$/i;
 const MAX_TERMS = 200;
+const MAX_MAINTAINERS = 100;
 
 function legacyLoginFromOld(wrote: Stamp): string | null {
   if (!wrote.old) return null;
@@ -125,6 +130,25 @@ export function createMaintainersPart(
 
   let lastFingerprint = fingerprint(state);
 
+  const isCurrentMaintainer = (person: string): boolean => {
+    const clean = normalizePerson(person);
+    if (!clean || state.verified !== true) return false;
+    if (state.maintainers.includes(clean)) return true;
+    const mapped = state.logins[normalizeLogin(clean)];
+    return !!mapped && state.maintainers.includes(mapped);
+  };
+
+  const scheduleKeepErases = (): void => {
+    if (solo || context.signal.aborted || !isCurrentMaintainer(context.me)) return;
+    if (!context.acceptedErases().size) return;
+    context.work.once("keep-erases", "soon", async turn => {
+      if (context.signal.aborted || !isCurrentMaintainer(context.me)) return;
+      const missing = await context.unbackedErases();
+      if (!missing.size || context.signal.aborted) return;
+      try { await turn.call(keepErasesOp, {}); } catch { return; }
+    });
+  };
+
   const notify = (): void => {
     for (const listener of [...listeners]) {
       try { listener(); } catch { /* listener errors must not break authority updates */ }
@@ -132,6 +156,7 @@ export function createMaintainersPart(
     if (!context.signal.aborted) {
       try { context.emit(maintainersChanged, null, caller); } catch { /* shutting down */ }
     }
+    scheduleKeepErases();
   };
 
   const recompute = (): void => {
@@ -157,15 +182,20 @@ export function createMaintainersPart(
     if (item.code) {
       identity = item.code;
       recompute();
+      scheduleKeepErases();
     } else {
       void item.load().then(loaded => {
         if (context.signal.aborted) return;
         identity = loaded;
         recompute();
+        scheduleKeepErases();
       }).catch(() => undefined);
     }
   }));
-  context.hear(identityChanged, recompute);
+  context.hear(identityChanged, () => {
+    recompute();
+    scheduleKeepErases();
+  });
 
   const refreshGit = async (): Promise<void> => {
     if (solo || context.signal.aborted || !context.has(guardGit)) return;
@@ -198,6 +228,7 @@ export function createMaintainersPart(
   if (!solo) {
     currentRecord = context.get(maintainerRoster, TEAM_ROSTER_KEY);
     recompute();
+    scheduleKeepErases();
     context.defer(context.live(maintainerRoster, { where: row => row.roster === TEAM_ROSTER_KEY }, rows => {
       currentRecord = rows[0];
       recompute();
@@ -269,26 +300,38 @@ export function createMaintainersPart(
     const existing = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
     const current = resolveRoster(existing, gitSnapshot);
     if (tx.by.agent || current.administrator !== state.administrator) throw new Refusal("denied", handOverMaintainers.refuses.denied);
-    const plan = applyHandover(current, input, tx.by.person, options.knownPerson);
+    let plan = applyHandover(current, input, tx.by.person, options.knownPerson);
     if (existing && current.needsAppointment) {
       tx.expect(existing.$.revision);
       tx.change(maintainerRoster, TEAM_ROSTER_KEY, { administrator: plan.administrator });
       return { maintainers: [...plan.members], diverged: false };
     }
+    const actor = normalizePerson(tx.by.person);
+    const erased = [...context.acceptedErases()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).slice(0, 10_000).map(([act, sum]) => ({ act, sum }));
+    const keptAdministrator = erased.length > 0 && !plan.members.includes(actor);
+    if (keptAdministrator) {
+      const members = Object.freeze([...new Set([...plan.members, actor])].sort());
+      if (members.length > MAX_MAINTAINERS) {
+        throw new Refusal("invalid", { zh: "团队维护者人数超过限额。", en: "Too many team maintainers." });
+      }
+      plan = { ...plan, members, written: members };
+    }
     const at = new Date(context.now()).toISOString();
     const changedMembers = !samePeople(current.maintainers, plan.members);
+    const recordTerm = changedMembers || (erased.length > 0 && plan.administrator !== current.administrator);
 
-    let termsPatch: Record<string, { at: string; before: string[]; after: string[] } | null> | undefined;
-    if (changedMembers) {
+    type TermPatch = { at: string; before: string[]; after: string[]; erased?: { act: string; sum: string }[] };
+    let termsPatch: Record<string, TermPatch | null> | undefined;
+    if (recordTerm) {
       const currentTerms = existing?.terms ?? {};
       const entries = Object.entries(currentTerms);
-      const patch: Record<string, { at: string; before: string[]; after: string[] } | null> = {};
+      const patch: Record<string, TermPatch | null> = {};
       if (entries.length >= MAX_TERMS) {
         entries.sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1));
         for (const [oldKey] of entries.slice(0, entries.length - (MAX_TERMS - 1))) patch[oldKey] = null;
       }
       const key = `${at}|${context.device}|${entries.length}_${++termSeq}`.slice(0, 120);
-      patch[key] = { at, before: [...current.maintainers], after: [...plan.members] };
+      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], ...(erased.length ? { erased } : {}) };
       termsPatch = patch;
     }
 
@@ -307,7 +350,7 @@ export function createMaintainersPart(
       });
     } else {
       const initialTerms = termsPatch
-        ? Object.fromEntries(Object.entries(termsPatch).filter((entry): entry is [string, { at: string; before: string[]; after: string[] }] => entry[1] !== null))
+        ? Object.fromEntries(Object.entries(termsPatch).filter((entry): entry is [string, TermPatch] => entry[1] !== null))
         : {};
       tx.create(maintainerRoster, {
         administrator: plan.administrator,
@@ -319,13 +362,61 @@ export function createMaintainersPart(
         source: "store",
       }, { key: TEAM_ROSTER_KEY });
     }
-    return { maintainers: [...plan.members], diverged: plan.diverged };
+    return { maintainers: [...plan.members], diverged: plan.diverged, ...(keptAdministrator ? { keptAdministrator: true } : {}) };
+  };
+
+  const keepErases: MaintainersPart["keepErases"] = {
+    async look() {
+      if (solo || maintains(context.me) !== true) return undefined;
+      const missing = await context.unbackedErases();
+      if (!missing.size) return undefined;
+      return [...missing]
+        .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+        .slice(0, 10_000)
+        .map(([act, sum]) => ({ act, sum }));
+    },
+    do(tx, _input, ready) {
+      const actor = normalizePerson(tx.by.person);
+      if (tx.by.agent || maintains(actor) !== true) throw new Refusal("denied", keepErasesOp.refuses.denied);
+      if (!ready?.length) return { count: 0 };
+      const existing = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
+      const current = resolveRoster(existing, gitSnapshot);
+      if (current.verified !== true || !current.maintainers.includes(actor)) {
+        throw new Refusal("denied", keepErasesOp.refuses.denied);
+      }
+      const at = new Date(context.now()).toISOString();
+      const slotKey = `erased:${context.device}`.slice(0, 120);
+      const entry = { at, before: [...current.maintainers], after: [...current.maintainers], erased: [...ready] };
+      if (existing) {
+        const currentTerms = existing.terms ?? {};
+        const entries = Object.entries(currentTerms);
+        const patch: Record<string, typeof entry | null> = { [slotKey]: entry };
+        if (!(slotKey in currentTerms) && entries.length >= MAX_TERMS) {
+          entries.sort((a, b) => (a[1].at < b[1].at ? -1 : a[1].at > b[1].at ? 1 : a[0] < b[0] ? -1 : 1));
+          const drop = entries.find(([k]) => k.startsWith("erased:")) ?? (current.administrator === actor ? entries[0] : undefined);
+          if (drop) patch[drop[0]] = null;
+        }
+        tx.change(maintainerRoster, TEAM_ROSTER_KEY, { terms: patch });
+      } else {
+        tx.create(maintainerRoster, {
+          administrator: current.administrator,
+          members: [...current.maintainers],
+          written: [...current.maintainers],
+          terms: { [slotKey]: entry },
+          logins: { ...current.logins },
+          genesis: current.genesis,
+          source: current.source ?? "store",
+        }, { key: TEAM_ROSTER_KEY });
+      }
+      return { count: ready.length };
+    },
   };
 
   return {
     maintainers: api,
     snapshot: () => state,
     handOver,
+    keepErases,
     refreshGit,
   };
 }

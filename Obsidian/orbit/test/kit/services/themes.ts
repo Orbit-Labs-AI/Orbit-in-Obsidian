@@ -90,6 +90,14 @@ export class ObsidianThemes {
     this.done.push(step);
     work();
   }
+  /** A file where a folder would have to be: the disk answers as a real one does. */
+  #belowFile(path: string): string | undefined {
+    for (const file of this.files.keys()) if (path !== file && path.startsWith(file + "/")) return file;
+    return undefined;
+  }
+  #enotdir(path: string): Error {
+    return Object.assign(new Error("ENOTDIR: not a directory, scandir '" + path + "'"), { code: "ENOTDIR" });
+  }
   readonly app = {
     customCss: this.customCss,
     vault: {
@@ -97,15 +105,17 @@ export class ObsidianThemes {
       configDir: ".obsidian",
       getConfig: (key: string) => this.config[key],
       adapter: {
-        exists: async (path: string) => this.files.has(path) || this.folders.has(path),
-        read: async (path: string) => { const text = this.files.get(path); if (text === undefined) throw new Error("ENOENT " + path); return text; },
+        exists: async (path: string) => { if (this.#belowFile(path)) throw this.#enotdir(path); return this.files.has(path) || this.folders.has(path); },
+        read: async (path: string) => { if (this.#belowFile(path)) throw this.#enotdir(path); const text = this.files.get(path); if (text === undefined) throw new Error("ENOENT " + path); return text; },
         write: (path: string, text: string) => this.#change("write " + path, () => {
+          if (this.#belowFile(path)) throw this.#enotdir(path);
           if (!this.folders.has(path.slice(0, path.lastIndexOf("/")))) throw new Error("ENOENT " + path);
           this.files.set(path, text);
         }),
-        remove: (path: string) => this.#change("remove " + path, () => { if (!this.files.delete(path)) throw new Error("ENOENT " + path); }),
-        mkdir: (path: string) => this.#change("mkdir " + path, () => { this.folders.add(path); }),
+        remove: (path: string) => this.#change("remove " + path, () => { if (this.#belowFile(path)) throw this.#enotdir(path); if (!this.files.delete(path)) throw new Error("ENOENT " + path); }),
+        mkdir: (path: string) => this.#change("mkdir " + path, () => { if (this.#belowFile(path)) throw this.#enotdir(path); this.folders.add(path); }),
         rmdir: (path: string) => this.#change("rmdir " + path, () => {
+          if (this.#belowFile(path)) throw this.#enotdir(path);
           if ([...this.files.keys(), ...this.folders].some(one => one.startsWith(path + "/"))) throw new Error("ENOTEMPTY " + path);
           this.folders.delete(path);
         }),

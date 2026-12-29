@@ -11,8 +11,12 @@ const teamFile = /^(?:Collaboration|Agent\/collaboration)\/(?:team\/)?team\.json
 const admin = (path: string, event?: string) => event === "admin:decision" && adminReceipts.test(path);
 const flags = /^(?:Collaboration|Agent\/collaboration)\/(?:log\/)?flags\/.+\.json$/;
 const unread = { zh: "旧决策或选票不完整，已保留原文供核对。", en: "This decision or ballot is incomplete. Its original text is kept to check." };
+const pendingPack = { en: "Part of this decision is missing. Wait for the event pack before importing it.", zh: "这项决策的记录不完整，请等事件包到达后再导入。" };
+const holdValues: RecordValues = { question: "", several: false, own: false, majority: false, archived: false, background: "", reason: "", priority: "none", missingPack: true };
 const asText = (value: unknown) => typeof value === "string" ? value : "";
 const validTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(timeOf(value));
+const latestAt = (list: readonly OldEvent[], fallback: string) =>
+  list.reduce((latest, event) => validTime(event.at) && (!validTime(latest) || timeOf(event.at) > timeOf(latest)) ? event.at : latest, fallback);
 type Row = Reading<typeof decisions>;
 type Snapshot = OldRecord<typeof decisions>;
 type RecordValues = Values<typeof decisions>;
@@ -190,38 +194,55 @@ export const oldDecisions: OldKind<typeof decisions> = {
         }
       }
       const signed = (event: OldEvent) => delegated.has(event.id) ? { ...event, actor: delegated.get(event.id)! } : event;
-      const snapshot = { from: "team:decision", place: first.path, made: oldAuthor(source, first) };
-      const record: Snapshot = { ...snapshot, ...oldAuthor(source, signed(last)), rev: 1, values };
-      const also: Snapshot[] = [];
       const since = events.reduce((at, e) => ["title", "options", "mode", "allowOther"].some(name => name in e.patch)
         ? Math.max(at, timeOf(e.at)) : at, 0);
+      const tie = flagsOf.findLast(f => f.flag === "tiebreak");
+      const tiePerson = !closed && tie ? source.person(tie.actor) : null;
+      const validTie = Boolean(tie && tiePerson && tie.actor === (breaker || first.actor) && timeOf(tie.at) > since &&
+        values.options?.some(option => option.id === tie.choice));
+      const holdMissingPack = Boolean(
+        source.incompleteJournal && !closed && !validTie && input.status === "open" && !outcome
+        && values.closes && source.now && timeOf(values.closes) <= source.now(),
+      );
+      const recordValues: RecordValues = holdMissingPack ? { ...values, missingPack: true } : values;
+      const snapshot = { from: "team:decision", place: first.path, made: oldAuthor(source, first) };
+      const recordAt = latestAt(events, last.at);
+      const record: Snapshot = { ...snapshot, ...oldAuthor(source, signed(last)), ...(validTime(recordAt) && timeOf(recordAt) > 0 && { at: recordAt }), rev: 1, values: recordValues };
+      const also: Snapshot[] = [];
       const ballots: Record<string, readonly Cast[]> = Object.create(null);
       for (const group of (votes.get(id) ?? []).sort((a, b) => a[0]!.entityId.localeCompare(b[0]!.entityId))) {
         const vote = ballot(source, id, group, values, since);
         if (!vote) { yield problem(group[0]!.path, group.map(e => e.text).join("\n"), id); continue; }
         ballots[vote.person] = [vote.cast];
-        also.push({ ...snapshot, ...oldAuthor(source, vote.head), rev: also.length + 2, values: { ...values, ballots: { ...ballots } } });
+        const voteAt = latestAt(group, vote.head.at);
+        also.push({ ...snapshot, ...oldAuthor(source, vote.head), ...(validTime(voteAt) && timeOf(voteAt) > 0 && { at: voteAt }), rev: also.length + 2, values: { ...recordValues, ballots: { ...ballots } } });
       }
       if (closed && outcome) {
         const closer = events.findLast(e => e.patch.outcome === input.outcome);
         if (!closer?.actor || !source.person(closer.actor)) { yield original(); continue; }
-        also.push({ ...snapshot, ...oldAuthor(source, signed(closer)), rev: also.length + 2, values: { ...values, ballots, outcome } });
+        const closedAt = latestAt(events.filter(e => Boolean(e.patch.outcome)), closer.at);
+        also.push({ ...snapshot, ...oldAuthor(source, signed(closer)), ...(validTime(closedAt) && timeOf(closedAt) > 0 && { at: closedAt }), rev: also.length + 2, values: { ...recordValues, ballots, outcome } });
       }
-      const tie = flagsOf.findLast(f => f.flag === "tiebreak");
       if (!closed && tie) {
-        const person = source.person(tie.actor);
-        if (person && tie.actor === (breaker || first.actor) && timeOf(tie.at) > since &&
-          values.options?.some(option => option.id === tie.choice)) {
-          also.push({ ...snapshot, by: { person }, at: tie.at, rev: also.length + 2, values: {
-            ...values, ballots, tieBreaker: person, outcome: { options: [tie.choice], tie: true, wording: wordingOf({ ...values, options: values.options }) },
+        if (validTie && tiePerson) {
+          also.push({ ...snapshot, by: { person: tiePerson }, at: tie.at, rev: also.length + 2, values: {
+            ...recordValues, ballots, tieBreaker: tiePerson, outcome: { options: [tie.choice], tie: true, wording: wordingOf({ ...values, options: values.options ?? [] }) },
           } });
         } else yield original();
       }
       const purge = removed.get(id);
       const safe = purge && purge.actor === first.actor && timeOf(purge.at) >= timeOf(last.at);
       if (safe) removed.delete(id);
+      if (holdMissingPack) yield { waiting: true, remark: { is: "missing-pack", says: pendingPack, field: "decision", id, path: last.path, words: last.text } };
       yield { key: `decision:${id}`, record, also, ...(safe && { deletedAt: purge.at, deletedRev: also.length + 2 }) };
       votes.delete(id);
+    }
+    for (const [id, place] of source.pendingDecisions ?? []) {
+      votes.delete(id);
+      if (!UUID.test(id)) continue;
+      const key = `decision:${id}` as const;
+      if (!source.imported?.(key)) continue;
+      yield { key, hold: true, record: { from: "team:decision", place, values: holdValues } };
     }
     for (const receipt of [...receipts.values(), ...removed.values()]) yield problem(receipt.path, receipt.words);
     for (const [id, groups] of votes) for (const group of groups) yield problem(group[0]!.path, group.map(e => e.text).join("\n"), id);

@@ -411,6 +411,56 @@ test("history rejects private store paths and mismatched kept copies without hid
   assert.deepEqual((await unavailable.read([{ id, path }], t.signal)).get(id), { is: "unreadable" });
 });
 
+test("Obsidian Sync source drops previous-path uploads at or after the rename boundary and keeps it across pages", {
+  tags: ["history.sync-and-recovery-source", "obsidian-sync.versions"],
+}, async t => {
+  const pages = {
+    "Moved.md|null": { items: [{ uid: 510, ts: BASE + 5 * HOUR, path: "Moved.md", relatedpath: "Old.md" }], more: false },
+    "Old.md|510": {
+      items: [
+        { uid: 512, ts: BASE + 6 * HOUR, path: "Old.md" },
+        { uid: 511, ts: BASE + 5.5 * HOUR, path: "Old.md" },
+        { uid: 509, ts: BASE + 4 * HOUR, path: "Old.md" },
+      ],
+      more: true,
+    },
+    "Old.md|509": {
+      items: [
+        { uid: 513, ts: BASE + 7 * HOUR, path: "Old.md" },
+        { uid: 508, ts: BASE + 3 * HOUR, path: "Old.md" },
+      ],
+      more: false,
+    },
+  };
+  const { app } = syncStub({ pages, contents: { 509: "pre", 508: "base" } });
+  const source = obsidianSyncSource(app);
+  t.after(() => source.dispose());
+  const first = await source.list("Moved.md", { most: 1, after: null, since: null }, t.signal);
+  assert.equal(first.state, "ready");
+  assert.deepEqual(first.versions.map(v => v.id), ["obsidian-sync:509"]);
+  assert.ok(first.next);
+  const second = await source.list("Moved.md", { most: 10, after: first.next, since: null }, t.signal);
+  assert.equal(second.state, "ready");
+  assert.deepEqual(second.versions.map(v => v.id), ["obsidian-sync:508"]);
+
+  const textual = syncStub({
+    pages: {
+      "New.md|null": { items: [{ uid: "rename-r", ts: BASE + 5 * HOUR, path: "New.md", relatedpath: "Prev.md" }], more: false },
+      "Prev.md|rename-r": {
+        items: [
+          { uid: "late-b", ts: BASE + 6 * HOUR, path: "Prev.md" },
+          { uid: "older-a", ts: BASE + 4 * HOUR, path: "Prev.md" },
+        ],
+        more: false,
+      },
+    },
+  });
+  const other = obsidianSyncSource(textual.app);
+  t.after(() => other.dispose());
+  const listed = await other.list("New.md", { most: 10, after: null, since: null }, t.signal);
+  assert.deepEqual(listed.versions.map(v => v.id), ["obsidian-sync:older-a"]);
+});
+
 test("Sync keeps a valid page but never follows a rename into private storage or a local path", {
   tags: ["history.sync-and-recovery-source", "obsidian-sync.versions"],
 }, async t => {

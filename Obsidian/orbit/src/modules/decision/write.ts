@@ -7,7 +7,7 @@ import { ensureFile } from "../../contracts/document.ts";
 import { members } from "../../contracts/identity.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
-import { digest, Refusal, updateSettings, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, updateSettings, type By, type Context, type FieldOf, type May, type Implementation, type Of, type OldRecord, type Stamp, type Tx } from "../../kernel/index.ts";
 import { countSeen, isTied, proposalKey, taskRead, type ProposalReads } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
 import { answerId, blocked, breakerOf, eligible, known, managesDecision, ownerOf, personOf, poll, settled, type Who } from "./poll.ts";
@@ -29,7 +29,7 @@ type Earlier = (of: typeof decisions, key: DecisionKey) => { before: Decision } 
 type Known = { before: Decision; wrote: (field: FieldOf<typeof decisions>, member?: string) => Stamp | null };
 type DecisionChange =
   | Known & { is: "delete" | "restore" }
-  | { is: "create"; set: Partial<Pick<Decision, "replaces" | "asked" | "ballots" | "objections" | "applied" | "outcome" | "same">>; other: Earlier }
+  | { is: "create"; set: Partial<Pick<Decision, "replaces" | "asked" | "ballots" | "objections" | "applied" | "outcome" | "same" | "missingPack">>; other: Earlier }
   | Known & { is: "change"; field: FieldOf<typeof decisions>; new?: unknown; other: Earlier };
 /** `restores`: an undo or the choice of a version, which puts an earlier value back and which no operation of this module has checked. */
 type Actor = By & { readonly solo: boolean; readonly maintains: boolean; readonly now: number; readonly restores: boolean };
@@ -46,9 +46,10 @@ export function mayChangeDecision(change: DecisionChange, by: Actor, who?: Who):
   if (!by.solo && !known(by.person)) return denied("unknown-person");
   if (change.is === "create") {
     const { set } = change;
-    if (by.solo && set.asked || set.applied || set.outcome || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
+    if (by.solo && set.asked || set.applied || set.outcome || set.missingPack || set.same?.length || Object.keys(set.ballots ?? {}).length || Object.keys(set.objections ?? {}).length) return denied("draft-first");
   } else {
     const row = change.before, field = change.is === "change" ? change.field : "archived";
+    if (row.missingPack || (change.is === "change" && field === "missingPack")) return denied("not-voting");
     const personal = field === "ballots" || field === "objections";
     const count = { wrote: (_: unknown, _key: unknown, field: FieldOf<typeof decisions>, member?: string) => change.wrote(field, member) };
     if (by.agent && field !== "archived" && field !== "applied" && (personal || field === "same" || field === "outcome" || row.outcome ||
@@ -103,6 +104,7 @@ function clean(tx: Tx, row: Decision) {
 function editable(tx: Tx, key: DecisionKey, team = false) {
   const row = read(tx, key);
   if (row.archived) refuse("archived");
+  if (row.missingPack) refuse("not-voting");
   if (team && blocked(row)) refuse("competing");
   if (row.$.open.some(one => !("field" in one) || ["question", "options", "outcome", "same"].includes(one.field.split("/")[0]!))) refuse("competing");
   clean(tx, row);
@@ -166,6 +168,7 @@ function active(tx: Tx, key: DecisionKey, wording?: string) {
   const row = read(tx, key);
   if (!known(tx.by.person)) refuse("unknown-person");
   if (row.archived) refuse("archived");
+  if (row.missingPack) refuse("not-voting");
   if (blocked(row)) refuse("competing");
   if (wording !== undefined && wordingOf(row) !== wording) refuse("reworded");
   for (const other of tx.visible.all(decisions)) if (other.replaces.includes(key)) refuse("replaced");
@@ -258,7 +261,35 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
     setTieBreaker(tx, { tieBreaker }) {
       tx.do(updateSettings, { for: "team", set: { [defaultTieBreaker.id]: tieBreaker ? confirmed(tieBreaker) : "" } });
     },
-    importTeam: oldDecisionWriter.take, importSolo: oldDecisionWriter.take,
+    importTeam(tx, item) {
+      if (item.hold) {
+        if (item.record.from !== "team:decision" || item.private) return "nothing-new";
+        const key = oldDecisionWriter.destination(tx.visible, decisions.key.key.check(item.key, "key"), item.record.from, false);
+        const row = tx.visible.get(decisions, key);
+        if (!row || row.$.private || !row.$.made.old || tx.visible.fate(decisions, key) === "deleted" || row.missingPack) return "nothing-new";
+        const origin = tx.oldOrigin(decisions, key, item.record.from, false);
+        if (!origin) return "nothing-new";
+        const holdRecord: OldRecord<typeof decisions> = {
+          from: origin.from, place: item.record.place,
+          ...(origin.bound && { bound: origin.bound }),
+          ...(item.record.edition ? { edition: item.record.edition } : origin.edition ? { edition: origin.edition } : {}),
+          ...(origin.rev !== undefined && { rev: origin.rev }),
+          ...(origin.at !== undefined && { at: origin.at }),
+          ...(origin.by && { by: origin.by }),
+          ...(origin.made && { made: origin.made }),
+          ...(origin.marks && { marks: origin.marks }),
+          ...(origin.unresolved && { unresolved: origin.unresolved }),
+          values: {
+            question: row.question, several: row.several, own: row.own, majority: row.majority,
+            archived: row.archived, background: "", reason: "", priority: row.priority, missingPack: true,
+          },
+        };
+        const result = tx.takeOver(decisions, key, holdRecord, field => field === "missingPack", false);
+        return key === item.key ? result : { key, outcome: result };
+      }
+      return oldDecisionWriter.take(tx, item);
+    },
+    importSolo: oldDecisionWriter.take,
     vote(tx, { decision, wording, options, words }) {
       if (!options.length && !words?.trim()) refuse("nothing-chosen");
       return cast(tx, decision, wording, options, words?.trim(), who);
@@ -440,23 +471,33 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
     },
     archiveDecision(tx, input) {
       for (const key of input.decisions) {
-        clean(tx, owned(tx, read(tx, key)));
+        const row = owned(tx, read(tx, key));
+        if (row.missingPack) refuse("not-voting");
+        clean(tx, row);
         tx.change(decisions, key, { archived: true });
       }
       return input;
     },
     deleteDecision(tx, input) {
-      for (const key of input.decisions) tx.delete(decisions, owned(tx, read(tx, key)).key);
+      for (const key of input.decisions) {
+        const row = owned(tx, read(tx, key));
+        if (row.missingPack) refuse("not-voting");
+        tx.delete(decisions, row.key);
+      }
       return input;
     },
     restoreDecision(tx, input) {
       for (const key of input.decisions) {
         if (tx.visible.fate(decisions, key) === "deleted") {
-          if (team) owned(tx, tx.visible.deleted(decisions, key) ?? refuse("not-owner"));
+          const gone = tx.visible.deleted(decisions, key);
+          if (gone?.missingPack) refuse("not-voting");
+          if (team) owned(tx, gone ?? refuse("not-owner"));
           tx.restore(decisions, key);
         }
         else {
-          clean(tx, owned(tx, read(tx, key)));
+          const row = owned(tx, read(tx, key));
+          if (row.missingPack) refuse("not-voting");
+          clean(tx, row);
           tx.change(decisions, key, { archived: false });
         }
       }

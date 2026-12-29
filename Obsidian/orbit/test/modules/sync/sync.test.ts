@@ -4,12 +4,15 @@ import { legacyVault } from "../../../src/platform/services/transfer.ts";
 import { start } from "../../../src/contracts/transfer.ts";
 import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
+import { goingRule, listCrossings, type Going } from "../../../src/contracts/access.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
+import { backupStatus, gitModule } from "../../../src/contracts/git.ts";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
   chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncNow, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, takeHeld, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
-import { offer, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Operation, type PageData } from "../../../src/kernel/index.ts";
+import { contract, implement, offer, operationEnded, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Module, type Operation, type PageData, type Stay } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { backupLine } from "../../../src/modules/sync/backup.ts";
 import { page } from "../../../src/modules/sync/page.ts";
@@ -20,6 +23,7 @@ import { steps, waysOut } from "../../../src/modules/sync/ways-out.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { shared } from "../../platform/desktop/git-carrier/two.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { Home } from "../access/home.ts";
 
 const settled: CarrierState = { phase: "settled", waiting: 0, since: "2026-12-29T10:04:00.000Z", says: null, cause: null };
 class Road implements Transport {
@@ -60,8 +64,8 @@ class Road implements Transport {
   async now() { this.rounds++; }
 }
 
-async function open(t: TestContext, { phone = false, team = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
-  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id) || !!previous && of.id === "transfer"), "me");
+async function open(t: TestContext, { phone = false, team = false, git = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
+  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id) || git && of.id === gitModule.id || !!previous && of.id === "transfer"), "me");
   device.setup = () => ({
     person: previous ? "gh-ada" : "me", language, workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer", ...(previous && { role: "maintainer" as const }) },
     services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : [], ...previous ? legacyVault(previous, () => ({ me: "gh-ada", team: true })) : []],
@@ -74,6 +78,14 @@ async function open(t: TestContext, { phone = false, team = false, language = ()
   const call = async <I, O>(operation: Operation<I, O>, input: NoInfer<I>) => (await world.finish(orbit.me.call(operation, input))).out;
   return { world, road, device, orbit, call };
 }
+const settle = async (world: World, dom: ReturnType<typeof domHost>) => {
+  for (let i = 0; i < 3; i++) {
+    await world.run();
+    dom.flushFrames();
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+  dom.flushFrames();
+};
 const now = (more: Partial<Status>): Status => ({ by: ["git"], phase: "settled", waiting: 0, says: null, since: null, cause: null, file: null, ownCommits: null, held: 0, asks: 0, ...more });
 
 test("whoever knows nothing of Git reads what to do at every stop", { tags: ["sync.panel"] }, () => {
@@ -183,6 +195,104 @@ test("the sync panel gives an apart branch one warning and releases its rights l
   strictEqual(el.querySelectorAll(".orbit-state-mark").length, 0);
   screen.close();
   strictEqual(listeners, 0);
+});
+
+test("the sync panel reads the backup state as it opens, and a failed call is never shown", { tags: ["sync.panel"] }, async t => {
+  const { world, orbit } = await open(t, { git: true });
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  strictEqual(base.isOn(gitModule), true, "the backup section of the panel is there to read");
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  const asked: string[] = [];
+  const call: Stay["call"] = (operation, input, options) => { asked.push(operation.id); return base.call(operation, input, options); };
+  await page(screen, { ...base, call });
+  await world.run();
+  dom.flushFrames();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  dom.flushFrames();
+  ok(asked.includes(backupStatus.id), "the panel asked for the backup state");
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent ?? null, null);
+});
+
+test("a rights change on the sync panel of a maintainer lists the crossings without a failed call", { tags: ["sync.panel"] }, async t => {
+  const { world, orbit } = await open(t, { team: true, carrier: "git" });
+  orbit.setRole("maintainer");
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  const ended: string[] = [];
+  base.on(operationEnded, ({ op, result }) => { if (op === listCrossings.id) ended.push(result); });
+  await page(screen, base);
+  await settle(world, dom);
+  orbit.rightsChanged();
+  await settle(world, dom);
+  deepStrictEqual(ended, ["done"], "the change of rights was read");
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent ?? null, null);
+});
+
+test("a role that drops before the next picture neither reads the crossings nor shows a failed call", { tags: ["sync.panel"] }, async t => {
+  const { world, orbit } = await open(t, { team: true, carrier: "git" });
+  orbit.setRole("maintainer");
+  const dom = domHost(), end = new AbortController(), base = orbit.stay(orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => orbit.press(), close: () => end.abort() };
+  const ended: string[] = [];
+  base.on(operationEnded, ({ op, result }) => { if (op === listCrossings.id) ended.push(result); });
+  await page(screen, base);
+  await settle(world, dom);
+  const before = ended.length;
+  orbit.rightsChanged();
+  await world.run();
+  orbit.setRole(null);
+  await settle(world, dom);
+  deepStrictEqual(ended.slice(before), [], "nothing was read after the role dropped");
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent ?? null, null);
+});
+
+test("a crossing that the access module records is listed on the open panel of a maintainer, without a failed call", { tags: ["sync.panel"] }, async t => {
+  let port: Going | undefined;
+  const of = contract({ id: "auditor", name: { zh: "检查", en: "Check" } });
+  const auditor: Module = { of, load: async () => ({ default: implement(of, context => {
+    context.defer(context.items(goingRule, items => { port = items[0]?.code; }));
+    return {};
+  }) }) };
+  const path = "Closed/Note.md", road = new Road(), one = new Home({ [path]: "Original" }, { team: true, more: [auditor], only: ["access", "document", "docmodel", "guard", "sync"] });
+  const setup = one.setup();
+  one.setup = () => ({ ...setup, services: [...setup.services!, offer(transport, road)] });
+  await one.open();
+  t.after(() => one.close());
+  await one.world.finish(one.orbit.part("auditor").start());
+  await one.world.finish(one.orbit.part("sync").start());
+  await one.press(updateSettings, { set: { "sync.git": true }, for: "device" });
+  one.orbit.setRole("maintainer");
+  await one.press(updateSettings, { for: "team", set: { [privateFolder.id]: "" } });
+  await one.world.run();
+  await one.protect(path, { locked: true });
+  const dom = domHost(), end = new AbortController(), base = one.orbit.stay(one.orbit.me, end.signal);
+  t.after(() => { end.abort(); dom.dispose(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: {}, signal: end.signal, host: dom.host, title() {}, pressed: () => one.orbit.press(), close: () => end.abort() };
+  const ended: string[] = [];
+  base.on(operationEnded, ({ op, result }) => { if (op === listCrossings.id) ended.push(result); });
+  await page(screen, base);
+  await settle(one.world, dom);
+  const before = ended.length;
+  await one.world.finish(port!.audit!({ commit: "first", person: "lin", at: one.world.now, files: [{ path, gone: false, ignored: false, tracked: true }] }));
+  await settle(one.world, dom);
+  deepStrictEqual(ended.slice(before), ["done"], "the crossing was read by the page, not by the drawing");
+  deepStrictEqual(dom.errors, []);
+  strictEqual(el.querySelector(".orbit-alert-bar")?.textContent ?? null, null);
+  ok(el.textContent?.includes("Review permissions for 1 changes"), "the crossing is listed: " + el.textContent?.slice(0, 400));
 });
 
 test("a branch needs a decision once and both actions name only the head shown", { tags: ["sync.exact-commit", "sync.status-op"] }, async t => {

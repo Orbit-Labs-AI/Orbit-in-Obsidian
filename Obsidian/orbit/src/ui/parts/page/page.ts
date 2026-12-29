@@ -109,7 +109,7 @@ export const Page = component({
       text: () => turn() === TURNS.names ? pointed?.querySelector(".orbit-segmented-name")?.textContent ?? null : null,
     });
   };
-  let measured = "", watched = false, from: HTMLElement | null = null;
+  let measured = "", measuredSize = "", watched = false, from: HTMLElement | null = null;
   let queuedBottom: End | null = null;
   let barSizes: ReturnType<typeof ui.life.sizes> | null = null;
   let barChanges: ReturnType<typeof ui.life.changes> | null = null;
@@ -182,9 +182,10 @@ export const Page = component({
     const words = title.current!.querySelector<HTMLElement>(".orbit-button-words") ?? title.current!;
     return words.scrollWidth > words.clientWidth + 1;
   };
+  const writing = (at: HTMLElement) => Boolean(at.querySelector(".orbit-page-find")?.contains(at.ownerDocument.activeElement));
   const narrow = (at: HTMLElement, line: RefObject<HTMLElement | null>, mark: "fold" | "turn", from: number, most: number, fits: () => boolean) => {
     /** A field in which somebody writes is never hidden, not even while this measures: it goes over the line instead. */
-    const writes = mark === "fold" && at.querySelector(".orbit-page-find")?.contains(at.ownerDocument.activeElement);
+    const writes = mark === "fold" && writing(at);
     for (let next = from; next <= most; next += 1) {
       if (writes && next >= FOLDS.search) at.toggleAttribute("data-finding", true);
       at.dataset[mark] = String(next);
@@ -196,9 +197,11 @@ export const Page = component({
     if (!at || !line?.clientWidth) return;
     /** A phone shows the title, the search, More and the main act on every page alike, and below them only what is chosen. */
     const phone = ui.host.hands.peek().form === "phone";
-    const now = `${phone} ${line.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font} ${line.textContent} ${second.current?.textContent}`;
-    if (measured === now) return;
+    const size = `${phone} ${line.clientWidth} ${ui.ground.win.peek().getComputedStyle(at).font}`;
+    const now = `${size} ${line.textContent} ${second.current?.textContent}`;
+    if (measured === now || writing(at) && measuredSize === size) return;
     measured = now;
+    measuredSize = size;
     narrow(at, bar, "fold", phone ? FOLDS.tools : 0, FOLDS.seek, () => !cut());
     narrow(at, second, "turn", phone ? TURNS.views : 0, TURNS.views, () => true);
     if (!title.current!.querySelector("button") && cut()) title.current!.tabIndex = 0;
@@ -232,7 +235,7 @@ export const Page = component({
     if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
   };
   ui.life.effect(() => { void ui.host.hands.value; fold(); });
-  ui.life.effect(() => { void ui.host.css?.value; measured = ""; fold(); });
+  ui.life.effect(() => { void ui.host.css?.value; measured = ""; measuredSize = ""; fold(); });
   ui.drawn(() => {
     fold();
     if (root.current && barSizes) barSizes.add(root.current);
@@ -250,7 +253,7 @@ export const Page = component({
       seek();
     });
     ui.life.size(top.current, fold);
-    ui.life.on(top.current.ownerDocument.fonts as EventTarget, "loadingdone", () => { measured = ""; fold(); });
+    ui.life.on(top.current.ownerDocument.fonts as EventTarget, "loadingdone", () => { measured = ""; measuredSize = ""; fold(); });
     hint(ui.ground, ui.life, title.current, { text: () => !title.current?.querySelector("button") && cut() ? ui.say(ui.props.value.title) : null });
   });
   let seen: readonly Line[] = [];

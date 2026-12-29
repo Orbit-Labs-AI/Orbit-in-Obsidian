@@ -23,11 +23,11 @@ const open = async (screen: Screen, width: number, given: Given = {}, height = 8
     Object.assign(window, { stand: held });
     orbit.stand("graph", () => orbit.dependencyGraph(held.props()), `position:absolute;inset:0 auto 0 0;width:${width}px;overflow:auto`);
   }, given, width);
-  await screen.rest(100);
+  await screen.rest();
 };
-const press = async (screen: Screen, at: string, index = 0) => { await screen.click(await screen.at(at, index)); await screen.rest(100); };
+const press = async (screen: Screen, at: string, index = 0) => { await screen.click(await screen.at(at, index)); await screen.rest(); };
 const calls = (screen: Screen) => screen.run(() => stand.calls), chosen = (screen: Screen) => screen.run(() => stand.chosen.value), title = (screen: Screen) => screen.run(root => document.querySelector(`${root}-heading`)!.textContent, root);
-const choose = async (screen: Screen, id: string | null) => { await screen.run((id: string | null) => { stand.chosen.value = id; }, id); await screen.rest(80); };
+const choose = async (screen: Screen, id: string | null) => { await screen.run((id: string | null) => { stand.chosen.value = id; }, id); await screen.rest(); };
 const focus = (screen: Screen) => screen.run(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? null);
 /** The cards whose name stands in sight, from the left and then from above. */
 const seen = (screen: Screen) => screen.run(root => {

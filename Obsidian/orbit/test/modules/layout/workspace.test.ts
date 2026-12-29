@@ -607,8 +607,9 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
       in: tabHandoff.id, id: key, made: true, seen: [], set: { key, person: orbit.person, device: orbit.store.device, deviceName: "Desk", form: "computer", paths: ["Old.md"] },
     }] }));
     await world.finish(orbit.leaving());
-    assert.deepEqual(orbit.me.get(tabHandoff, key)?.paths, ["Old.md"]);
-    assert.ok(!dev.disk.names().some(name => dev.disk.peek(name)?.includes("Notes/New.md")));
+    const row = orbit.me.get(tabHandoff, key);
+    assert.deepEqual([row?.paths, row?.$.private], [["Notes/New.md"], true]);
+    assert.ok(!dev.disk.names("log/").some(name => dev.disk.peek(name)?.includes("Notes/New.md")));
     await world.finish(orbit.close());
   });
 
@@ -803,5 +804,32 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     assert.equal(savedHere?.active, "Notes/a.md");
 
     await world.finish(b.orbit.close());
+  });
+
+  it("solo personal startup views stay out of shared history and never leak to a future team", async () => {
+    const world = new World(398);
+    const modules: readonly Module[] = [
+      { of: guardModule, load: async () => ({ default: guardImpl }) },
+      { of: layoutModule, load: async () => ({ default: layoutImpl }) },
+    ];
+    const soloDev = new Device(world, modules);
+    const fake1 = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const first = await bootDevice(world, fake1, { device: soloDev, workspace: { kind: "solo", name: "Mine" } });
+    await world.finish(first.orbit.me.call(setStartupViews, {
+      scope: "person",
+      entries: [{ kind: "note", target: "Private/Diary.md", place: "tab" }],
+    }, { press: first.orbit.press() }));
+    await world.finish(first.orbit.still());
+    await world.finish(first.orbit.close());
+
+    const sharedFiles = soloDev.disk.names("log/").filter(name => (soloDev.disk.peek(name) ?? "").includes("Diary"));
+    assert.deepEqual(sharedFiles, []);
+    const privateFiles = soloDev.disk.names("private/log/").filter(name => (soloDev.disk.peek(name) ?? "").includes("Diary"));
+    assert.ok(privateFiles.length > 0);
+
+    const fake2 = createFakeWorkspaceHost({ hasStoredWorkspace: true });
+    const second = await bootDevice(world, fake2, { device: soloDev, workspace: { kind: "solo", name: "Mine" } });
+    assert.deepEqual(fake2.getStartupOpened().map(entry => entry.target), ["Private/Diary.md"]);
+    await world.finish(second.orbit.close());
   });
 });

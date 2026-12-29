@@ -64,7 +64,7 @@ export const collaborationPages: readonly Page[] = [
       topic(["alphaino.enter-sends"], "怎样发送", "how a message is sent"),
       topic(["memory.most-along"], "一次提问带上几条记忆", "how many memories accompany a question"),
       topic(["model.longest-answer"], "一次回答多长", "how long an answer may get"),
-      topic(["agent.at-once"], "同时运行几个分工子任务", "how many Swarm subtasks run at once"),
+      topic(["agent.at-once"], "同时运行几个 Swarm 子任务", "how many Swarm subtasks run at once"),
       topic(["agent.daily-remote"], "每天接收多少成员请求", "daily requests from members"),
       topic(["agent.minutes"], "最长多久", "how long one may take"),
       topic(["agent.try-again"], "中断后怎么办", "what follows a break"),

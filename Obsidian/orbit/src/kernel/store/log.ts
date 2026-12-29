@@ -1,12 +1,14 @@
 import { privateFolder } from "../../shared/orbit-root.ts";
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
-import type { PendingEraseDeviceInfo, RedactResult } from "./erase.ts";
+import { targetKey, type PendingEraseDeviceInfo, type RedactResult } from "./erase.ts";
+import { ATTEST_OPS, type EraseRights, type KeyVouch } from "./erase-auth.ts";
 import { anonymous, wasUnpublished, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
 import { Directory } from "./directory.ts";
+import { rewriteLog, SCRUBBED, withoutCollections, type Reseal } from "./scrub-legacy.ts";
 
 const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]\d*)-([1-9]\d*)|joined)\.([0-9a-f]{20})\.jsonl$/;
 async function publish(disk: Host["disk"], name: string, text: string): Promise<void> {
@@ -41,7 +43,12 @@ interface Content { readonly acts: Act[]; readonly warning: string; readonly tex
 
 export const logChecksum = (path: string) => NAME.exec(path)?.[5];
 
-export async function decodeLog(name: string, raw: string, hash: Host["hash"], accept?: (act: Act, seal: Seal, previous: string) => string | undefined): Promise<Content> {
+export async function decodeLog(
+  name: string,
+  raw: string,
+  hash: Host["hash"],
+  accept?: (act: Act, seal: Seal, previous: string, group: string, damaged: boolean) => Promise<string | undefined> | string | undefined,
+): Promise<Content> {
   const shortHash = async (text: string) => (await hash(text)).slice(0, 20);
   const text = raw.replaceAll("\r\n", "\n"), sum = logChecksum(name);
   const damaged = !sum || await shortHash(text) !== sum;
@@ -52,12 +59,15 @@ export async function decodeLog(name: string, raw: string, hash: Host["hash"], a
     if (seal === "newer") newer++;
     if (typeof seal === "string" || !("seal" in seal)) continue;
     const begin = i - seal.of;
-    if (begin < start || await shortHash(lines.slice(begin, i).join("\n") + "\n") !== seal.sum) continue;
+    if (begin < start) continue;
+    const group = lines.slice(begin, i).join("\n") + "\n";
+    if (await shortHash(group) !== seal.sum) continue;
     for (let j = start; j < begin; j++) broken.add(j + 1);
     for (let j = begin; j < i; j++) {
       const entry = decoded[j]!;
       if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
-      const denied = accept?.(entry, seal, foreign);
+      const checked = accept?.(entry, seal, foreign, group, damaged);
+      const denied = typeof checked === "object" && checked !== null ? await checked : checked;
       if (denied) { foreign = denied; continue; }
       acts.push(entry);
     }
@@ -75,7 +85,7 @@ class Writer {
   stored = 0;
   mine: ActId | undefined;
   recovered = 0;
-  staging = "";
+  readonly staging = new Set<string>();
   writing: Promise<void> | undefined;
   readonly queue: { draft: Pending; signal: AbortSignal | undefined; done(act: Act): void; fail(error: unknown): void }[] = [];
   constructor(folder: string, name: string) { this.folder = folder; this.name = name; }
@@ -124,6 +134,8 @@ export class Log {
   get reported() { return [...this.unread].filter(([, reason]) => !reason.startsWith(HIDDEN)); }
   readonly #joined = new Set<string>();
   readonly pendingRemovals = new Set<string>();
+  readonly signed = new WeakSet<Act>();
+  rights: EraseRights | undefined;
   readonly changed = new Set<string>();
   copied = false;
   origins = new Seen();
@@ -171,20 +183,29 @@ export class Log {
       const limit = Math.min(LIMIT, this.#carried(writer) ? this.#host.carrier?.most ?? LIMIT : LIMIT);
       writer.name ||= this.#host.random(12);
       const from = writer.stored + 1, batch: Act[] = [], raw: string[] = [];
-      let size = 0;
+      let size = 0, staged = "";
       try {
-        for (const { draft, signal } of writer.queue) {
-          if (signal?.aborted) break;
+        for (let i = 0; i < writer.queue.length; i++) {
+          const item = writer.queue[i]!;
+          if (item.signal?.aborted) break;
           const number = from + batch.length;
-          const { v, ...rest } = draft;
+          const { v, ...rest } = item.draft;
           const act = { v, act: writer.name + "." + number, ...rest, ...(!writer.stored && !batch.length && writer.mine && { after: writer.mine }) };
-          const line = JSON.stringify(act) + "\n";
-          size += bytes(line);
-          if (batch.length && size > Math.min(FULL, limit)) break;
-          if (typeof readLine(line) === "string") throw new Refusal("invalid", "this act could not be read again");
+          let line: string;
+          try { line = JSON.stringify(act) + "\n"; }
+          catch { writer.queue.splice(i--, 1); item.fail(new Refusal("invalid", "this act could not be read again")); continue; }
+          if (typeof readLine(line) === "string") {
+            writer.queue.splice(i--, 1);
+            item.fail(new Refusal("invalid", "this act could not be read again"));
+            continue;
+          }
+          const next = size + bytes(line);
+          if (batch.length && next > Math.min(FULL, limit)) break;
+          size = next;
           batch.push(act);
           raw.push(line);
         }
+        if (!batch.length) continue;
         const { keys, local } = this.#host;
         let sum: string, text: string, length: number;
         for (;;) {
@@ -200,7 +221,7 @@ export class Log {
         const to = from + batch.length - 1;
         const name = `${writer.folder}/${this.#device}/${writer.name}-${from}-${to}.${await this.#hash(text)}.jsonl`;
         if (this.#stop.aborted || writer.queue.slice(0, batch.length).some(item => item.signal?.aborted)) continue;
-        writer.staging = name;
+        writer.staging.add(staged = name);
         await writeWhole(local, ORIGIN + sum, this.#device);
         let disk: Host["disk"] | undefined;
         try {
@@ -229,33 +250,70 @@ export class Log {
       } catch (error) {
         if (!(error instanceof Refusal) || error.code === "uncertain") { writer.name = this.#host.random(12); writer.stored = 0; }
         for (const item of writer.queue.splice(0, Math.max(1, batch.length))) item.fail(error instanceof Refusal ? error : new Refusal("failed", writer === this.personal ? "the private change could not be saved" : String(error)));
-      } finally { writer.staging = ""; }
+      } finally { writer.staging.delete(staged); }
     }
     for (const item of writer.queue.splice(0)) item.fail(new Refusal(this.copied ? "read-only" : "cancelled", "the store stopped"));
     writer.writing = undefined;
   }
 
   async #hash(text: string): Promise<string> { return (await this.#host.hash(text)).slice(0, 20); }
+  fullHash(text: string): Promise<string> { return this.#host.hash(text); }
 
-  async #read(name: string): Promise<Content | string> {
+  async *sharedChanges(targets: ReadonlyMap<string, unknown>, handovers?: Act[], vouches?: KeyVouch, signed: WeakSet<Act> = this.signed): AsyncIterable<Act> {
+    for (const name of this.files.keys()) {
+      if (!name.startsWith("log/")) continue;
+      const content = await this.#read(name, targets, vouches, signed);
+      if (typeof content === "string" || content.warning) continue;
+      for (const act of content.acts) {
+        if (handovers && ATTEST_OPS.has(act.op) && !act.by.agent && signed.has(act)) handovers.push(act);
+        if (!act.erase && (!act.redacted || signed.has(act)) &&
+          act.do.some(change => targets.has(targetKey(change)))) yield act;
+      }
+    }
+  }
+
+  async sharedMarkers(ids: ReadonlySet<ActId>, vouches?: KeyVouch, signed: WeakSet<Act> = this.signed): Promise<Act[]> {
+    const found = new Map<ActId, Act>();
+    for (const [name, file] of [...this.files]) {
+      if (!name.startsWith("log/")) continue;
+      if (found.size === ids.size) break;
+      if (![...ids].some(id => !found.has(id) && file.holds.has(id))) continue;
+      const content = await this.#read(name, undefined, vouches, signed);
+      if (typeof content === "string" || content.warning) continue;
+      for (const act of content.acts) if (act.erase && ids.has(act.act)) found.set(act.act, act);
+    }
+    return [...found.values()];
+  }
+
+  async #read(name: string, verify?: ReadonlyMap<string, unknown> | true, vouches?: KeyVouch, signed?: WeakSet<Act>): Promise<Content | string> {
     let raw: string | undefined;
     const writer = this.#writer(name);
     try {
       if (writer === this.personal) raw = await this.#host.local.read(name);
       raw ??= await this.#host.disk.read(name);
     } catch (error) { return writer === this.personal ? "private file cannot be read" : `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
-    return raw === undefined ? "missing file" : this.decode(name, raw, true);
+    return raw === undefined ? "missing file" : this.decode(name, raw, true, verify, vouches, signed);
   }
-  async decode(name: string, raw: string, learn = false): Promise<Content> {
-    const writer = this.#writer(name);
-    return decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous) => {
+  async decode(name: string, raw: string, learn = false, verify?: ReadonlyMap<string, unknown> | true, vouches: KeyVouch | undefined = this.rights?.vouches, signed: WeakSet<Act> = this.signed): Promise<Content> {
+    const writer = this.#writer(name), fileDevice = NAME.exec(name)?.[1];
+    return decodeLog(name, raw, text => this.#host.hash(text), (entry, seal, previous, group, damaged) => {
       if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
-      if (learn && seal.sum && this.#markers.has(seal.sum)) {
-        if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
-        this.origins.add(...splitId(entry.act));
-        this.captured.add(seal.sum);
+      const finish = (): undefined => {
+        if (learn && seal.sum && this.#markers.has(seal.sum)) {
+          if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
+          this.origins.add(...splitId(entry.act));
+          this.captured.add(seal.sum);
+        }
+        return undefined;
+      };
+      if (!damaged && writer === this.shared && seal.seal && seal.sig && entry.device === fileDevice && this.#host.keys &&
+        (entry.erase || entry.redacted || verify === true || verify && (ATTEST_OPS.has(entry.op) || entry.do.some(c => c.made && verify.has(targetKey(c)))))) {
+        return this.#host.keys.check(PURPOSE + group, { ...seal, sig: seal.sig }, entry, vouches).then(ok => {
+          if (ok) signed.add(entry);
+          return finish();
+        });
       }
-      return undefined;
+      return finish();
     });
   }
 
@@ -307,7 +365,7 @@ export class Log {
     }
     const fresh: string[] = [];
     for (const name of names) {
-      if (name === this.#writer(name).staging || !/\.jsonl$/i.test(name)) continue;
+      if (this.#writer(name).staging.has(name) || !/\.jsonl$/i.test(name)) continue;
       if (!name.startsWith(this.#writer(name).folder + "/") || name.split("/").some(part => !part || part === "." || part === ".." || /[\\\0]/.test(part))) { this.unread.set(name, "unrecognised log name"); continue; }
       if (changed || audit || !this.files.get(name)?.directory || this.unread.has(name)) fresh.push(name);
     }
@@ -353,8 +411,10 @@ export class Log {
   async *all(failed?: () => void): AsyncIterable<readonly Act[]> {
     for (const name of [...this.files.keys()]) {
       const content = await this.#read(name);
-      if (typeof content === "string") { this.unread.set(name, content); failed?.(); }
-      else {
+      if (typeof content === "string") {
+        if (this.files.has(name)) this.unread.set(name, content);
+        failed?.();
+      } else {
         if (!content.warning) this.unread.delete(name);
         yield content.acts.flatMap(act => this.#view(act, this.#writer(name) === this.personal) ?? []);
       }
@@ -364,14 +424,18 @@ export class Log {
   async find(id: ActId): Promise<Act | undefined> { return (await this.findAll(new Set([id]))).get(id); }
 
   async findAll(ids: ReadonlySet<ActId>): Promise<Map<ActId, Act>> {
-    const found = new Map<ActId, Act>();
+    const found = new Map<ActId, Act>(), partial = new Set<ActId>();
     for (const [name, file] of [...this.files]) {
-      if (found.size === ids.size) break;
-      if (![...ids].some(id => !found.has(id) && file.holds.has(id))) continue;
+      if (found.size === ids.size && !partial.size) break;
+      if (![...ids].some(id => (!found.has(id) || partial.has(id)) && file.holds.has(id))) continue;
       const content = await this.#read(name);
       if (typeof content !== "string") for (const act of content.acts) if (ids.has(act.act)) {
         const seen = this.#view(act, this.#writer(name) === this.personal);
-        if (seen) found.set(act.act, seen);
+        if (!seen) continue;
+        const prev = found.get(act.act);
+        if (!prev || seen.do.length > prev.do.length) found.set(act.act, seen);
+        if (seen.do.length < act.do.length) { if (!prev || prev.do.length < act.do.length) partial.add(act.act); }
+        else partial.delete(act.act);
       }
     }
     return found;
@@ -454,6 +518,7 @@ export class Log {
         return preferredName;
       }
     }
+    if (this.#writer(oldName) === this.shared) return;
     const wanted = new Set(sourceActs.map(act => act.act));
     for (const [name, file] of this.#ownAll(this.personal)) {
       if (name === oldName || this.#local.has(name) !== isLocal) continue;
@@ -465,19 +530,38 @@ export class Log {
     return undefined;
   }
 
-  async redactOwn(redactAct: (act: Act) => Act, signal?: AbortSignal): Promise<RedactResult> {
+  async #markersArrived(ids: ReadonlySet<ActId>): Promise<boolean> {
+    const missing = new Set(ids);
+    for (const [name, file] of this.files) {
+      if (!missing.size) break;
+      if (!name.startsWith("log/") || ![...missing].some(id => file.holds.has(id)) || !this.#arrived(name, file)) continue;
+      const content = await this.#read(name);
+      if (typeof content === "string" || content.warning) continue;
+      for (const act of content.acts) if (act.erase && this.#view(act, false)) missing.delete(act.act);
+    }
+    return !missing.size;
+  }
+
+  async redactOwn(
+    redactAct: (act: Act, mine: boolean) => Act,
+    scopes: { readonly private: boolean; readonly shared: boolean },
+    signal?: AbortSignal,
+  ): Promise<RedactResult> {
     for (const pending of [...this.pendingRemovals]) if (!this.files.has(pending)) this.pendingRemovals.delete(pending);
     if (this.copied) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: this.pendingRemovals.size };
     let rewrittenFiles = 0, removedFiles = 0;
-    for (const [oldName] of this.#ownAll(this.personal)) {
+    const writers = [...(scopes.private ? [this.personal] : []), ...(scopes.shared ? [this.shared] : [])];
+    for (const writer of writers) for (const [oldName] of this.#ownAll(writer)) {
       if (signal?.aborted || this.#stop.aborted) break;
-      const content = await this.#read(oldName);
+      const mine = writer === this.personal;
+      const content = await this.#read(oldName, writer === this.shared ? true : undefined);
       if (typeof content === "string" || content.warning) { this.#keep(oldName, content); continue; }
-      if (!content.acts.length || !content.acts.every(act => this.owns(act))) continue;
+      if (!content.acts.length || !content.acts.every(act => this.owns(act) && (writer === this.personal || this.signed.has(act)))) continue;
       const lines = content.text.split("\n");
       const parsed = lines.map(readLine);
       const outGroups: string[] = [];
       const newOriginSums: string[] = [];
+      const markers = new Set<ActId>();
       let start = 0, fileChanged = false, invalid = false;
       for (let i = 0; i < parsed.length; i++) {
         const seal = parsed[i];
@@ -495,8 +579,11 @@ export class Log {
         if (invalid) break;
         let groupChanged = false;
         const nextActs = groupActs.map(act => {
-          const next = redactAct(act);
-          if (next !== act) groupChanged = true;
+          const next = redactAct(act, mine);
+          if (next !== act) {
+            groupChanged = true;
+            for (const id of next.redacted?.by ?? []) markers.add(id);
+          }
           return next;
         });
         if (!groupChanged) {
@@ -534,12 +621,11 @@ export class Log {
       if (!newName || newName === oldName) continue;
       const isLocal = this.#local.has(oldName);
       const targetDisk = isLocal ? this.#host.local : this.#host.disk;
-      let replacement = await this.#findReplacement(oldName, newName, newText, content.acts, isLocal, redactAct);
+      let replacement = await this.#findReplacement(oldName, newName, newText, content.acts, isLocal, act => redactAct(act, mine));
       if (!replacement) {
         if (signal?.aborted || this.#stop.aborted) break;
         const writtenMarkers: string[] = [];
-        const prevStaging = this.personal.staging;
-        this.personal.staging = newName;
+        writer.staging.add(newName);
         try {
           for (const sum of newOriginSums) {
             if (!this.#markers.has(sum) && !this.captured.has(sum)) {
@@ -559,7 +645,7 @@ export class Log {
           }
           throw error;
         } finally {
-          this.personal.staging = prevStaging;
+          writer.staging.delete(newName);
         }
         const readBack = await targetDisk.read(newName);
         const verified = readBack !== undefined ? await this.decode(newName, readBack, true) : undefined;
@@ -573,12 +659,13 @@ export class Log {
         for (const sum of writtenMarkers) this.captured.add(sum);
         rewrittenFiles++;
         replacement = newName;
-        if (!isLocal && this.#carried(this.personal)) void Promise.resolve().then(this.#nudge);
+        if (!isLocal && this.#carried(writer)) void Promise.resolve().then(this.#nudge);
       }
       const carrier = this.#host.carrier;
-      const carried = !isLocal && this.#carried(this.personal) && !!carrier && carrier.kind !== "none";
+      const carried = !isLocal && this.#carried(writer) && !!carrier && carrier.kind !== "none";
       const replacementFile = this.files.get(replacement);
-      const canRemove = !!replacementFile && (!carried || this.#arrived(replacement, replacementFile));
+      const canRemove = !!replacementFile && (!carried || this.#arrived(replacement, replacementFile)
+        && (writer === this.personal || await this.#markersArrived(markers)));
       if (canRemove) {
         await targetDisk.remove(oldName);
         this.files.delete(oldName);
@@ -593,43 +680,91 @@ export class Log {
     return { rewrittenFiles, removedFiles, pendingRemovals: this.pendingRemovals.size };
   }
 
+  async scrubShared(never: ReadonlySet<string>, signal?: AbortSignal): Promise<number> {
+    if (this.copied || !never.size) return 0;
+    const { disk, local, keys } = this.#host, keep = withoutCollections(never), marks = [...never].map(id => JSON.stringify(id));
+    const reseal: Reseal = async (body, of, sum, acts, was) => {
+      const { sig } = was.seal;
+      if (!sig) return { seal: "", of, sum };
+      if (keys && was.seal.seal === keys.id) {
+        const genuine = await Promise.all(was.acts.map(act => keys.check(PURPOSE + was.body, { ...was.seal, sig }, act)));
+        if (!genuine.every(Boolean)) throw new Refusal("not-allowed", "a log group claims this device's key without its signature");
+        return { seal: keys.id, of, sum, sig: await keys.sign(PURPOSE + body) };
+      }
+      return acts.every(act => act.op === SCRUBBED) ? { seal: "", of, sum } : undefined;
+    };
+    let scrubbed = 0;
+    for (const oldName of new Set([...this.files.keys(), ...await disk.list(this.shared.folder)])) {
+      signal?.throwIfAborted();
+      if (this.#writer(oldName) !== this.shared || !/\.jsonl$/i.test(oldName) || this.shared.staging.has(oldName)) continue;
+      const entries = this.unread.has(oldName) ? undefined : this.files.get(oldName)?.directory?.entries;
+      if (entries && !entries.some(([, targets]) => targets.some(([of]) => never.has(of)))) continue;
+      const raw = await disk.read(oldName);
+      if (raw === undefined || !marks.some(mark => raw.includes(mark))) continue;
+      const result = await rewriteLog(raw.replaceAll("\r\n", "\n"), keep, text => this.#hash(text), reseal);
+      if (result === "unchanged") continue;
+      const newName = typeof result === "string" ? undefined : this.#replacementName(oldName, await this.#hash(result.text));
+      if (typeof result === "string" || !newName) throw new Refusal("failed", `${oldName} holds open tabs that cannot be removed safely`);
+      const mine = (await this.decode(oldName, raw)).acts.every(act => this.owns(act));
+      if (await disk.read(newName) !== result.text) {
+        if (mine) for (const sum of result.sums) if (!this.captured.has(sum)) await writeWhole(local, ORIGIN + sum, this.#device);
+        this.shared.staging.add(newName);
+        try { await publish(disk, newName, result.text); }
+        finally { this.shared.staging.delete(newName); }
+      }
+      const verified = await this.decode(newName, await disk.read(newName) ?? "", true);
+      if (verified.warning || verified.text !== result.text) throw new Refusal("failed", "the shared log could not be rewritten safely");
+      if (mine) for (const sum of result.sums) this.captured.add(sum);
+      this.#keep(newName, verified);
+      await disk.remove(oldName);
+      this.files.delete(oldName);
+      this.pendingRemovals.delete(oldName);
+      this.changed.add(oldName);
+      scrubbed++;
+    }
+    if (scrubbed) void Promise.resolve().then(this.#nudge);
+    return scrubbed;
+  }
+
   async eraseStatus(
-    needsRedact: (act: Act) => boolean,
-    eraseAtOf: (act: Act) => string,
+    needsRedact: (act: Act, mine: boolean) => boolean,
+    eraseAtOf: (act: Act, mine: boolean) => string,
   ): Promise<{ readonly pendingOwnRemovals: number; readonly pendingDevices: readonly PendingEraseDeviceInfo[]; readonly restoredBackupFiles: number }> {
     let pendingOwnRemovals = 0;
     let restoredBackupFiles = 0;
     const peerClean = new Map<string, Set<ActId>>();
     const peerDirty = new Map<string, { readonly dirtyActs: ActId[]; readonly since: string }[]>();
     for (const name of this.files.keys()) {
-      if (!name.startsWith("private/log/")) continue;
       const device = NAME.exec(name)?.[1];
       if (!device) continue;
       const content = await this.#read(name);
       if (typeof content === "string" || content.warning) continue;
-      const dirty = content.acts.filter(needsRedact);
+      const mine = this.#writer(name) === this.personal;
+      const dirty = content.acts.filter(act => needsRedact(act, mine));
       if (device === this.#device) {
         if (dirty.length) pendingOwnRemovals++;
         continue;
       }
+      const peer = this.#writer(name).folder + "/" + device;
       if (!dirty.length) {
-        const clean = peerClean.get(device) ?? new Set<ActId>();
+        const clean = peerClean.get(peer) ?? new Set<ActId>();
         for (const act of content.acts) clean.add(act.act);
-        peerClean.set(device, clean);
+        peerClean.set(peer, clean);
       } else {
         let since = "";
         for (const act of dirty) {
-          const at = eraseAtOf(act);
+          const at = eraseAtOf(act, mine);
           if (!since || at < since) since = at;
         }
-        const list = peerDirty.get(device) ?? [];
+        const list = peerDirty.get(peer) ?? [];
         list.push({ dirtyActs: dirty.map(a => a.act), since });
-        peerDirty.set(device, list);
+        peerDirty.set(peer, list);
       }
     }
     const pendingDevices: PendingEraseDeviceInfo[] = [];
-    for (const [device, entries] of peerDirty) {
-      const clean = peerClean.get(device);
+    for (const [peer, entries] of peerDirty) {
+      const device = peer.slice(peer.lastIndexOf("/") + 1);
+      const clean = peerClean.get(peer);
       let files = 0, since = "";
       for (const entry of entries) {
         if (clean && entry.dirtyActs.every(id => clean.has(id))) {
@@ -639,7 +774,7 @@ export class Log {
           if (!since || entry.since < since) since = entry.since;
         }
       }
-      if (files > 0) pendingDevices.push({ device, scope: "private", files, since });
+      if (files > 0) pendingDevices.push({ device, scope: peer.startsWith("private/") ? "private" : "shared", files, since });
     }
     pendingDevices.sort((a, b) => a.device < b.device ? -1 : a.device > b.device ? 1 : 0);
     return { pendingOwnRemovals, pendingDevices, restoredBackupFiles };
