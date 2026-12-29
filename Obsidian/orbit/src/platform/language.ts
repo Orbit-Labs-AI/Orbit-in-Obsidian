@@ -2,7 +2,10 @@ import { getLanguage } from "obsidian";
 import type { LanguageChoice } from "../contracts/ui.ts";
 import type { Language } from "../kernel/index.ts";
 
+export function readLocale(choice: LanguageChoice = "obsidian"): string {
+  return choice === "obsidian" ? getLanguage() : choice;
+}
+
 export function readLanguage(choice: LanguageChoice = "obsidian"): Language {
-  if (choice !== "obsidian") return choice === "zh-CN" ? "zh" : "en";
-  return getLanguage().toLowerCase().startsWith("zh") ? "zh" : "en";
+  return readLocale(choice).toLowerCase().startsWith("zh") ? "zh" : "en";
 }

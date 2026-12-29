@@ -62,6 +62,7 @@ const names: Readonly<Record<string, string>> = {
   ".md": "The Markdown file extension",
   ".ics": "The calendar file extension",
   "YYYY-MM-DD": "The required date input format",
+  "owner/name": "The required GitHub repository format",
   "@all": "The literal mention that notifies everyone",
   "reftable": "The name of Git's reference storage format",
   "gh": "The executable for GitHub's command line",

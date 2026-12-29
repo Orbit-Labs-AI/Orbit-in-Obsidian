@@ -662,6 +662,8 @@ export class TieSources {
     });
   }
 
+  address(key: string) { return this.#sources.get(key.split(":", 1)[0]!)?.address?.(key); }
+
   read(key: string, look: Look) { return this.#sources.get(key.split(":", 1)[0]!)?.read(key, look); }
 
   reader(look: Look) {
@@ -685,6 +687,7 @@ export class TieSources {
 }
 
 export interface TieSource {
+  address?(key: string): string | undefined;
   read(key: string, look: Look): { readonly title: string; readonly state: "open" | "finished" | "canceled" } | undefined;
   forIndex?(look: Look): (key: string) => ReturnType<TieSource["read"]>;
   watch?(watch: Watch, refresh: () => void): Stop;
@@ -721,7 +724,7 @@ export function stepBetween(from: Status, to: Status): TaskStep | null {
 }
 
 export const defaultDue = setting({
-  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 7, for: "person", level: "main", agent: "may", at: "general/basics", order: 50,
+  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 7, for: "person", level: "main", agent: "may", at: "general/basics", order: 30,
   name: { zh: "新任务的截止日期", en: "Due date of a new task" }, short: { zh: "新任务几天后截止", en: "New tasks are due after" },
   what: { zh: "新建任务未填写截止日期时默认设为几天后，创建时可改或清空；设为 0 则不默认设置，子任务不会自动带上。", en: "Days ahead used as the default due date when creating a task without one, editable or clearable before creating; 0 sets none, and subtasks get none by themselves." },
   words: [

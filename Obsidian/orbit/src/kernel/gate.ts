@@ -904,6 +904,7 @@ export class Gate {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
       }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
+      () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined,
       (operation, input) => allow(this.may(caller, operation, input)));
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {

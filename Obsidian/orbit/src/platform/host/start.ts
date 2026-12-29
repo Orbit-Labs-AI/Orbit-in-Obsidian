@@ -115,17 +115,14 @@ async function askSharing(language: Options["language"], signal: AbortSignal, te
   button(zh ? "还有其他人使用" : "Others use it too", "team");
 }
 
-async function askMove(offer: { from: string; samePath: boolean; device: string; accept(): Promise<boolean>; decline(): Promise<void> }, options: Options, signal: AbortSignal, tell: Tell) {
+async function askMove(offer: { question: { en: string; zh: string }; samePath: boolean; device: string; accept(): Promise<boolean>; decline(): Promise<void> }, options: Options, signal: AbortSignal, tell: Tell) {
   const { Notice, ButtonComponent } = await import("obsidian");
   if (signal.aborted) return;
   const key = "orbit:move:" + offer.device;
   if (sessionStorage.getItem(key)) return;
   sessionStorage.setItem(key, "asked");
   const zh = options.language() === "zh", fragment = document.createDocumentFragment();
-  const question = offer.samePath
-    ? { en: "Did you restore the vault that was here?", zh: "你恢复了原来位于这里的仓库吗？" }
-    : { en: `Did this vault move here from ${offer.from}?`, zh: `此仓库是从 ${offer.from} 移来的吗？` };
-  fragment.createDiv({ text: zh ? question.zh + "如果是，请接续原来的草稿和密钥。" : question.en + " If so, bring your drafts and key with it." });
+  fragment.createDiv({ text: offer.question[options.language()] });
   const actions = fragment.createDiv({ cls: "setting-item-control" });
   const notice = new Notice(fragment, 30_000);
   signal.addEventListener("abort", () => { notice.hide(); notice.containerEl.remove(); }, { once: true });

@@ -9,7 +9,7 @@ import { parsePageRange } from "./pdf/layout.ts";
 import { PdfPreview, type PdfPreviewInfo } from "./pdf/preview.ts";
 import { settingsKey } from "./pdf/settings.ts";
 import { describeWarnings, type WordInspectionResult } from "./run.ts";
-import { themeForLanguage } from "./word/themes.ts";
+import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "./word/themes.ts";
 
 export type Format = "pdf" | "docx";
 type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
@@ -129,7 +129,8 @@ export class ExportSession {
 
   async #inspect() {
     const [found, formula] = await Promise.all([this.#module.inspect(this.files, this.title), this.#module.adapter.formulas()]);
-    this.look.value = { found, formula, theme: themeForLanguage(found.doc.meta.language) };
+    const theme = mergeTheme(themeForLanguage(found.doc.meta.language), { paper: { size: defaultPaperForLanguage(this.#module.adapter.paperLocale()) } });
+    this.look.value = { found, formula, theme };
   }
 
   async #print() {

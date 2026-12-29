@@ -1,3 +1,4 @@
+import { watchPoint } from "../../../shared/points.ts"
 import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, cameOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { ensureFile, type FileKey } from "../../../contracts/document.ts"
@@ -10,7 +11,7 @@ import { asWritten, derived, fill, state, toast, type From, type Line as MenuLin
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
 import { localDay } from "../../../shared/day.ts"
-import { noteNameOf } from "../../../shared/note-name.ts"
+import { noteTitle as noteNameOf } from "../../../shared/path.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { BoardCache, sameDeleted } from "../cache.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
@@ -186,12 +187,7 @@ export class Board {
     })
     life.own(stay.rights(() => { this.#now = new WeakMap(); shared?.bumpRights(); show(this.#rights, this.#rights.peek() + 1) }))
     if (typeof stay.items === "function") {
-      life.own(stay.items(identityReads, all => {
-        const item = all[0]
-        if (!item) { this.#identity.value = undefined; return }
-        if (item.code) { this.#identity.value = item.code; return }
-        void item.load().then(code => { if (!life.ended) this.#identity.value = code }, () => {})
-      }))
+      life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code }).dispose)
     }
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => { this.#identityTick.value += 1 })

@@ -144,7 +144,7 @@ export function createObsidianSettingsTab(
       type: "group",
       ...(group.id ? { id: group.id } : {}),
       ...(group.heading ? { heading: group.heading } : {}),
-      ...(group.plain ? { cls: "orbit-settings-plain" } : {}),
+      cls: "orbit-settings-plain",
       items: group.rows.map(toItem),
     };
     return def;

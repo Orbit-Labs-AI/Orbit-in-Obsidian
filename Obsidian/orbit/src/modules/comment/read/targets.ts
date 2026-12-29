@@ -7,10 +7,9 @@ import {
 import type { IdentityReads } from "../../../contracts/identity.ts";
 import { tasks, type TaskKey } from "../../../contracts/task.ts";
 import type { Context, Eye, Key, Look, Rec } from "../../../kernel/index.ts";
-import { noteNameOf } from "../../../shared/note-name.ts";
 import type { PrivacyCheck } from "../privacy.ts";
 import type { CommentIdentity } from "../rules.ts";
-import { normalizePath, samePath, sliceSafe, type PrivateGate } from "./scope.ts";
+import { normalizePath, noteNameOf, samePath, sliceSafe, type PrivateGate } from "./scope.ts";
 
 export interface ResolvedTarget {
   readonly on: Key;

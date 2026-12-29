@@ -54,10 +54,12 @@ export class Tx {
   get private(): boolean { return this.#private ?? false; }
   readonly #shared: boolean;
   readonly #saved: (() => void)[];
+  readonly #shown: (() => Tx["shown"]) | undefined;
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], authorize?: (operation: Operation, input?: unknown) => void) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = [], shown?: () => Tx["shown"], authorize?: (operation: Operation, input?: unknown) => void) {
     this.#shared = shared;
     this.#saved = saved;
+    this.#shown = shown;
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -70,6 +72,7 @@ export class Tx {
     this.#read = read;
   }
 
+  get shown(): { readonly id: string; readonly preview: boolean } | undefined { this.#check(); return this.#shown?.(); }
   onSaved(fn: () => void): void { this.#check(); this.#saved.push(fn); }
   readPrivate(): boolean { this.#check(); return this.#read.readPrivate(); }
   get visible(): Look {

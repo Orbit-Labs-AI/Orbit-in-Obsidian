@@ -1,3 +1,4 @@
+import { noteTitle as nameOf } from "../../../shared/path.ts";
 import { statuses, type Status } from "../../../contracts/task.ts";
 import { DECISION, DUE, ID_END, NOTE_ID, signs, STATE, urgency, V4, visible } from "../../../shared/task-signs.ts";
 import { readYaml } from "../../../shared/markdown/yaml.ts";
@@ -83,7 +84,6 @@ function propertiesOf(lines: readonly Line[]) {
   return { found, body: end + 1 };
 }
 
-const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 const former = (seed: string) => sha256(seed).slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
 const given = (value: unknown) => value === null ? undefined : typeof value === "number" ? String(value) : value;
 

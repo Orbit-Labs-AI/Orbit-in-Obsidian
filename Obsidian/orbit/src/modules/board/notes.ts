@@ -1,7 +1,7 @@
 import { openBoard, type Name } from "../../contracts/board.ts"
 import type { FileKey, FileRegister, FileState } from "../../contracts/document.ts"
 import { Refusal, type Files, type Look } from "../../kernel/index.ts"
-import { noteNameOf } from "../../shared/note-name.ts"
+import { noteTitle as noteNameOf } from "../../shared/path.ts"
 import type { Place } from "./belongs.ts"
 
 /** Notes as one person or one run may see them, from the register alone. A note that nothing refers to has no key yet; until then its path stands for it. */

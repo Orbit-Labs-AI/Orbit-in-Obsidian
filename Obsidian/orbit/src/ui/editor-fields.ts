@@ -34,7 +34,7 @@ import {
 } from "./rich-field/index.ts";
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
-import { Component, look, Notice, type InternalApp } from "./rich-field/internals.ts";
+import { Component, look, MarkdownView, Notice, type InternalApp, type MarkdownPostProcessor } from "./rich-field/internals.ts";
 import { renderWith } from "./rich-field/rendered.ts";
 import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
@@ -44,6 +44,7 @@ export interface EditorServiceOptions {
   readonly registerEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly registerEditorExtension?: (extension: NoteExtension) => void;
+  readonly registerMarkdownPostProcessor?: (processor: MarkdownPostProcessor) => void;
   readonly merge?: MergeThree;
   readonly banner?: BannerHost;
   readonly button?: ButtonHost;
@@ -112,8 +113,16 @@ export function createEditorServices(
     options.report?.(module && !where.startsWith(module + ".") ? module + "." + where : where, error);
   };
   const calls = new EditorCalls(report, options.language);
-  const noteHost = createNoteHost(calls);
+  const noteHost = createNoteHost(calls, {
+    fileAt: path => app.vault.getAbstractFileByPath(path),
+    showLine(root, line) {
+      const view = app.workspace.getLeavesOfType("markdown").map(leaf => leaf.view).find(view => view instanceof MarkdownView && view.previewMode.containerEl === root.parentElement?.parentElement);
+      if (view instanceof MarkdownView) view.previewMode.applyScroll(line);
+      return !!view;
+    },
+  });
   options.registerEditorExtension?.(noteHost.extension);
+  options.registerMarkdownPostProcessor?.(noteHost.postProcessor);
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
@@ -141,6 +150,7 @@ export function createEditorServices(
         noteHost.syncNotePanels();
       };
       syncTriggers();
+      const renamed = app.vault.on("rename", () => noteHost.notesRenamed());
       noteHost.activate({
         triggers: () => [...triggerSuggest.all],
         noteMarks: () => runtime.noteMarks?.() ?? [],
@@ -242,6 +252,7 @@ export function createEditorServices(
           modEnterHandler = undefined;
         }
         openFields.clear();
+        app.vault.offref(renamed);
         stopRendering();
         noteHost.deactivate();
         triggerSuggest.close();

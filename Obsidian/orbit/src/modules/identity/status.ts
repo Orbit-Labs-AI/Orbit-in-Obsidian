@@ -26,7 +26,7 @@ export function drawStatus(
       const words = pending(reads.here(), unanswered);
       show(words ? { words: stay.say({ zh: words[0], en: words[1] }), tone: "attention" } : { words: "" });
     };
-    if (language) stay.signal.addEventListener("abort", language.subscribe(update), { once: true });
+    if (language) stay.leaving(language.subscribe(update));
     else update();
     stay.on(identityChanged, update);
     stay.live(known, {}, update);
