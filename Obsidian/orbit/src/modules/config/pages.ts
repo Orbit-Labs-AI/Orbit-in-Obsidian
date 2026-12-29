@@ -45,7 +45,6 @@ export const PAGES: readonly Page[] = [
       topic(["calendar.holidays"], "法定节假日标记", "public holiday markers"),
       topic(["compose.leave"], "移走内容后原处留下什么", "what stays after moving text"),
       topic(["metrics.share-writing"], "写作字数是否计入团队统计", "whether writing counts towards team statistics"),
-      topic(["detail.open-notes"], "从条目打开的笔记用哪个标签页", "which tab a note opens in"),
       topic(["system.module-guides"], "模块操作引导", "module guides")
     ],
     "lead": words("设置界面语言、窗口外观、新任务的默认截止日期与正文宽度。这些设置只影响显示和默认值，不会修改笔记内容。", "Set the interface language, window appearance, default due date of new tasks, and note text width. They affect display and defaults only and never change your notes.")
@@ -264,8 +263,7 @@ export const PAGES: readonly Page[] = [
         })
     ],
     "advanced": [
-      topic(["notify.group-minutes", "notify.quiet-hours"], "多次修改怎样合成一条通知，以及免打扰时段", "how several edits become one notification, and quiet hours"),
-      topic(["activity.open-on-start"], "启动时是否显示动态", "whether activity opens on startup")
+      topic(["notify.group-minutes", "notify.quiet-hours"], "多次修改怎样合成一条通知，以及免打扰时段", "how several edits become one notification, and quiet hours")
     ],
     "lead": words("管理这台设备的系统通知横幅、需要提醒的事件类型与通知合并间隔。修改这些设置不会删除已有的收件箱记录。", "Manage system notification banners on this device, which events notify you, and how repeated notifications are grouped. Changing these settings never deletes Inbox items.")
   },

@@ -15,6 +15,7 @@
 - `store.layout`（`store.layout-status`、`store.collection-readiness`）：报告当前 `Orbit-Ob/` 统一存储布局、工作区模式、检测到的旧版目录以及各记录集就绪状态。
 - `store.ensure-readme`（`store.readme`）：生成双语说明笔记 `Orbit-Ob/README.md`，且不会覆盖已有文件。
 - `store.erase-preview`（`store.erase-dialog`）：列出待核对的私密或共享目标、来自 `store.erase-dependents` 的关联记录、独占附件、本机副本数量及适用于当前环境的外部限制。
+- `store.open-erase`（`store.erase-dialog`）：用同样的检查预览后，为“更多”菜单或对话行中的一条记录打开共用确认弹窗；本人按下“彻底抹除”前不写入任何内容，且只允许窗口中的本人调用。
 - `store.erase`（`store.erase-private`）：仅允许本人在窗口中直接点击触发；提交私密抹除操作、清理本机映像与请求回执、按组改写本机日志文件并原样保留未改动组的 Ed25519 签名、移除不再被引用的私密附件，并运行 `store.erase-copies` 清理器。只保存在本机的日志在验证替换文件后立即移除原件。每台设备启动或唤醒时都会重试未完成的本机清理，包括关闭期间收到的抹除操作。
 - `store.erase`（`store.erase-shared`）：只有作者或身份已核实的维护者可以彻底抹除共享任务、评论或讨论。每台设备验证抹除操作的签名，只改写自己写入的文件。Git 必须先送达带签名的抹除操作和替换文件，才能移除原文件。已有的 Git 历史保持不变。
 - `store.schedule-erase` 与 `store.cancel-erase`（`store.erase-private`）：通过调度器与唤醒事件管理本机 `store.pending-erases` 排期；撤销软删除、修改目标记录或新增未经核对的关联记录都会取消对应排期。发现新的关联记录时，无论立即抹除还是定时抹除，都须重新预览。
@@ -23,3 +24,5 @@
 ## 界面
 
 - 在“维护”设置页提供 `store.state` 入口，并打开仅由设计系统组件构成的 `store.diagnostics` 对话框。
+- 提供 `store.erase-menu`，放在每条可彻底删除记录的“更多”菜单最后（“删除”除外），并放在对话行的“删除”之前；只有记录类型可彻底删除且本人有权时才出现，绝不会提供给 Agent。
+- 只要还有设备尚未跟上彻底抹除，存储页就会用一行 `store.erase-status` 说明设备、日志类型和起始时间。

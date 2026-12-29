@@ -8,11 +8,11 @@ export const countedReviews = (reads: Reviews): CountedSource => ({
     for (const row of look.all(reviews)) {
       const { held: { requests, decisions } } = reads.standing(look, [row], null), apart = row.$.private ? { private: true as const } : {};
       const asks = requests.filter(one => one.kind === "submit" || one.kind === "revise");
-      for (const { at, by, agent } of asks) if (at) found.push({ metric: "review.requested", at, by: { person: by, ...(agent && { agent: { id: agent } }) }, ...apart });
+      for (const { at, by, agent } of asks) if (at && by) found.push({ metric: "review.requested", at, by: { person: by, ...(agent && { agent: { id: agent } }) }, ...apart });
       const over = new Set(decisions.flatMap(one => one.supersedes.filter(id => decisions.some(old => old.id === id && old.by === one.by))));
       for (const { id, kind, at, by, round } of decisions) {
-        if (!at || over.has(id)) continue;
-        const asked = asks.findLast(one => one.round === round && one.by !== by);
+        if (!at || !by || over.has(id)) continue;
+        const asked = asks.findLast(one => one.round === round && one.by && one.by !== by);
         found.push({ metric: kind === "approve" ? "review.approved" : "review.sent-back", at, by: { person: by }, ...apart, ...(asked && { to: [asked.by], bond: "review" as const }) });
       }
     }

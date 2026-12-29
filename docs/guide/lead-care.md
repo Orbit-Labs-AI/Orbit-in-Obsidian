@@ -31,7 +31,7 @@ Open the sync page, expand the file list (the source device appears when known),
 
 ## When somebody leaves
 
-Open **Identity and devices**, choose **Show members**, and mark the person with **Has left the team**. That mark alone does not stop their devices.
+Open **Identity and devices**, choose **Members**, and mark the person with **Has left the team**. That mark alone does not stop their devices.
 
 Under **Identity and devices**, choose **Remove** on each of their devices. Removal stops the device here at once and on every other device that trusts yours after syncing; any of your devices that still lets it in is listed with both names so you can remove it there too. Everything they wrote stays, and a removal cannot be undone even by restoring their name.
 
