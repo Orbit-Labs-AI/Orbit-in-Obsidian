@@ -6,6 +6,7 @@ import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.
 import {
   ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
 } from "../../ui/index.ts";
+import { backupSection } from "./backup.ts";
 import { follow } from "./follow.ts";
 import { calm, said, stillHere, together, troubled, turns, type Said, type Status } from "./said.ts";
 import { steps, type Step } from "./ways-out.ts";
@@ -31,6 +32,7 @@ export const page: Draw = (screen, stay) => {
     surface.title(title);
     const now = state<Status | null>(null), held = state<Held | null>(null), waiting = state<readonly Waiting[]>([]), offset = state(0);
     const failure = state<Words | null>(null), told = state<Words | null>(null), busy = (error: unknown) => { failure.value = why(error); };
+    const backup = backupSection(stay, busy);
     const nothing = () => { held.value = null; };
     follow(stay, syncStatus, () => ({}), next => { now.value = calm(now.peek(), next); }, busy);
     const again = follow(stay, syncHeld, () => ({ offset: offset.peek() }), next => { held.value = next; }, nothing);
@@ -137,6 +139,7 @@ export const page: Draw = (screen, stay) => {
     return () => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
+      const summary = backup();
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
       const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
       return h(Page, {
@@ -148,17 +151,17 @@ export const page: Draw = (screen, stay) => {
             label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
             onPress: attempt(() => stay.call(showConflicts, {})),
           },
-          more: [
+          tools: [
             ...sync && !status.holds && !status.paused ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
             ...status.paused ? [{ id: "sync.resume", label: ["继续同步", "Resume sync"] as Words, icon: "play", onPress: attempt(() => stay.call(syncResume, {})) }] : [],
             ...status.by.length ? [{ id: "sync.settings", ...configure }] : [],
           ],
         } : status.paused ? {
           act: { label: ["继续同步", "Resume sync"], icon: "play", onPress: attempt(() => stay.call(syncResume, {})) },
-          more: [{ id: "sync.settings", ...configure }],
+          tools: [{ id: "sync.settings", ...configure }],
         } : sync && !status.holds ? {
           act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
-          more: [
+          tools: [
             { id: "sync.pause-hour", label: ["暂停一小时", "Pause for an hour"], icon: "clock", onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) },
             { id: "sync.pause", label: ["暂停", "Pause"], icon: "pause", onPress: attempt(() => stay.call(syncPause, {})) },
             { id: "sync.settings", ...configure },
@@ -178,7 +181,7 @@ export const page: Draw = (screen, stay) => {
         kind: "off", icon: "git-branch", reason: ["需要 Git 同步", "Git sync required"], detail: pair(status.teamGit),
         ...(computer && { primary: { label: settings, onPress: openSetting } }),
       }),
-      !status.by.length && !status.damaged && !status.teamGit && none(computer),
+      !summary && !status.by.length && !status.damaged && !status.teamGit && none(computer),
       out && stopped(status, out),
       settled && [
         stands(said(status)),
@@ -186,7 +189,8 @@ export const page: Draw = (screen, stay) => {
       ],
       through && waiting.value.map(question),
       own && branch(status),
-      through && held.value && held.value.total > 0 && apart(held.value));
+      through && held.value && held.value.total > 0 && apart(held.value),
+      summary);
     };
   });
 };

@@ -8,6 +8,7 @@ import {
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { backupLine } from "../../../src/modules/sync/backup.ts";
 import { editingWords } from "../../../src/modules/sync/presence.ts";
 import { calm, item, said, type Status } from "../../../src/modules/sync/said.ts";
 import { statusItem } from "../../../src/modules/sync/status-item.ts";
@@ -180,6 +181,14 @@ test("a burst of changes is told once, and nobody listens after the module has e
   strictEqual(told, 1);
   await device.close();
   strictEqual(road.watched, 0);
+});
+
+test("the backup section distinguishes a computer's partial receipt from a completed local backup", { tags: ["sync.panel", "git.live-backup"] }, () => {
+  strictEqual(backupLine({ local: null, receipt: null }), null);
+  const at = "2026-12-29T10:04:00.000Z";
+  ok(backupLine({ local: null, receipt: { at, partial: true } })?.[1].includes("partial"));
+  const local = { phase: "settled" as const, cause: null, says: null, waiting: 0, held: 0, branch: "private/history", separate: true, last: { at, commit: "a".repeat(40) } };
+  strictEqual(backupLine({ local, receipt: null })?.[1], "Last backup to private/history: " + at + ".");
 });
 
 test("a shared workspace never counts personal Sync or an unconfigured computer as a team carrier", { tags: ["sync.method-choice", "sync.settled-check"] }, async t => {
