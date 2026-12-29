@@ -159,7 +159,7 @@ test("restoring one old version is an ordinary edit", { tags: ["sync.exact-commi
   assert.equal(await again.read("Plan.md"), "intermediate");
 });
 
-test("a checkout after incoming bytes are prepared invalidates the landing", { tags: ["sync.exact-commit"] }, async t => {
+test("a checkout after incoming bytes are prepared invalidates the landing", { tags: ["git.fixed-branch", "sync.exact-commit"] }, async t => {
   const s = await shared(t);
   let active = false;
   const a = await s.add("A", { async passed(step) {
@@ -248,7 +248,7 @@ test("a partial failed scan cannot prove another edit or a deleted folder delive
   assert.deepEqual(await Promise.all(["a.txt", "b.txt", "Sub/c.txt"].map(s.there)), ["new", "new", null]);
 });
 
-test("a busy file or a refused backup holds that file but does not stop a neighbour", { tags: ["sync.skipped-files"] }, async t => {
+test("a busy file or a refused backup holds that file but does not stop a neighbour", { tags: ["git.busy-files", "sync.skipped-files"] }, async t => {
   const s = await shared(t, { "open.txt": "old", "full.txt": "old" });
   const a = await s.add("A", { guard: { ...simpleGuard, async beforeWrite(path) {
     if (path === "full.txt") throw Object.assign(new Error("full"), { code: "full" });

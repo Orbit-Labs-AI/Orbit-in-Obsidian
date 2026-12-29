@@ -49,7 +49,7 @@ test("a kill after moving a note and before receiving its changed text resumes a
 });
 
 for (const boundary of ["planned", "displaced", "installed", "indexed"]) {
-  test("restart recovers a kill at " + boundary + " without a person intervening", { tags: ["sync.exact-commit"], skip: process.platform === "win32" }, async t => {
+  test("restart recovers a kill at " + boundary + " without a person intervening", { tags: ["git.interrupted-pull", "sync.exact-commit"], skip: process.platform === "win32" }, async t => {
     const s = await shared(t, { "work.txt": "base" }), a = await s.add("A"), b = await s.add("B");
     await Promise.all([a.now(), b.now()]);
     await b.stop();

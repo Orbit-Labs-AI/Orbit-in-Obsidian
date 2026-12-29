@@ -62,7 +62,7 @@ test("a refused push leaves the work here, says so, and goes out when the server
   assert.equal(await there("Plan.md"), "two");
 });
 
-test("somebody else moves the branch ten times: nothing is forced, everything arrives", async t => {
+test("somebody else moves the branch ten times: nothing is forced, everything arrives", { tags: ["git.auto-cycle"] }, async t => {
   const { add, seed, at, server } = await shared(t);
   let left = 10;
   const ann = await add("Ann", { async passed(step) {

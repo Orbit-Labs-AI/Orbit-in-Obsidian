@@ -54,6 +54,7 @@ export const waysOut: Readonly<Record<StopCause, WayOut>> = {
   plugins: you("重新启动 Obsidian，然后再试一次。", "Restart Obsidian, then try again."),
   unguarded: alone("保护模块启动后会自动继续。如果一直不动，请在 Orbit 设置里检查“保护”是否已开启。", "It goes on once protection has started. If it doesn't, check in Orbit's settings that Protection is on."),
   policy: alone("不用做什么。", "There is nothing to do."),
+  "name-clash": helper("请让能修改远端仓库的人把下列冲突的名称改成不同的名字，然后点“立即同步”。", "Ask someone who can change the repository on the server to give the conflicting files or folders below different names. Then choose Sync now."),
   "unread-log": alone("检查未同步的日志文件和磁盘空间。Orbit 会重试。", "Check the held log files and available disk space. Orbit will retry.", "again"),
   locked: alone("完成那边的操作或关闭另一个 Obsidian 窗口后，会自动继续。", "It goes on once the other program is done or the other Obsidian window is closed.", "again"),
   volume: helper("将仓库和 Git 目录放在同一块支持硬链接的磁盘上，再试一次。", "Keep the vault and Git directory on the same volume with hard link support, then retry."),
