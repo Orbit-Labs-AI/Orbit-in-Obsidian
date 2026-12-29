@@ -25,6 +25,8 @@ export interface HarnessOptions {
   readonly onOpen?: (input: Json | undefined) => void;
   /** The window in which views are drawn, and the boxes in them; without them nothing is drawn. */
   readonly drawnIn?: { readonly host: Host; readonly fields: FieldsService };
+  readonly noteMargin?: Screens["noteMargin"];
+  readonly menuLines?: Screens["lines"];
   readonly texts?: Readonly<Record<string, string>>;
 }
 
@@ -123,7 +125,8 @@ export async function createHarness(options: HarnessOptions = {}) {
       openedDialogs.push({ id: what.id, input });
       options.onOpen?.(input);
     },
-    lines: () => [],
+    lines: options.menuLines ?? (() => []),
+    ...options.noteMargin ? { noteMargin: options.noteMargin } : {},
   });
 
   const guard: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };

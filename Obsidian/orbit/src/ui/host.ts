@@ -97,7 +97,11 @@ export interface NoteMargin {
   readonly life: Life;
   /** Somebody points at the strip or works in it. */
   readonly inUse: Live<boolean>;
-  /** Brings the words of this card into the window. */
+  /** A mouse rests in the strip, and nobody types or drags. */
+  readonly rests: Live<boolean>;
+  /** Checks what room this pane has for cards of this width, even while no card is shown yet. */
+  roomNow(width: number): "free" | "moves" | "none";
+  /** Brings the words of this card (or "foot:" for the unlocated list) into the window. */
   scrollTo(card: string): void;
 }
 export interface MarginOwner {

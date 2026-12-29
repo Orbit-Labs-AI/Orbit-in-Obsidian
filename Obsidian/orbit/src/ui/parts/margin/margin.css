@@ -59,7 +59,7 @@
   .orbit-margin-grip:focus-visible { outline: 2px solid var(--orbit-focus); outline-offset: -2px; }
 
   .orbit-margin-by { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
-  .orbit-margin-name { overflow: hidden; color: var(--orbit-ink); font-weight: var(--font-medium); text-overflow: ellipsis; white-space: nowrap; }
+  .orbit-margin-name { overflow: hidden; color: var(--orbit-ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 
   .orbit-margin-text {
     display: -webkit-box;
@@ -116,7 +116,3 @@
     .orbit-margin-mark { align-items: flex-start; block-size: 44px; }
   }
 }
-
-.cm-scroller[data-orbit-margin],
-.markdown-preview-view[data-orbit-margin],
-.orbit-margin-ground[data-orbit-margin] { padding-inline-end: var(--orbit-margin-room) !important; }

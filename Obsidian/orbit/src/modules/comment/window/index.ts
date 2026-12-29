@@ -1,4 +1,4 @@
-import { openNew, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { openNew, toggleMargin, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import { Refusal, type Draw, type Key, type Look, type Stay } from "../../../kernel/index.ts";
 import { AlertBar, asWritten, derived, h, mount, type Child, type Surface } from "../../../ui/index.ts";
 import { discussionOf, type WindowInput } from "../discussion.ts";
@@ -28,11 +28,19 @@ export interface Shell {
   open(input: WindowInput): Promise<unknown>;
   /** Shows the list beside the notes: of the open note, of the one at this path or of everything. */
   list(input: { readonly all?: boolean | null; readonly path?: string | null }): Promise<unknown>;
+  /** Expands or collapses the comments beside the open note; null where none is open, false where nothing can stand beside it. */
+  toggleMargin(): boolean | null;
   /** What an agent wants to show, for the person to open. */
   offer(open: () => Promise<unknown>): void;
 }
 
-export const commentWindow = ({ here, open, list, offer, about: locate }: Shell) => ({
+export const commentWindow = ({ here, open, list, offer, toggleMargin: expand, about: locate }: Shell) => ({
+  async toggleMargin() {
+    const done = expand();
+    if (done === null) throw new Refusal("no-note", toggleMargin.refuses["no-note"]);
+    if (!done) await list({});
+    return { shown: "here" } as const;
+  },
   async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
     const target = on ? { on: writeKey(locate, on, eye) } : await here(eye);
     if (!target) throw new Refusal("no-note", openNew.refuses["no-note"]);

@@ -1,5 +1,5 @@
 import { createElement, createRef } from "preact";
-import { component, derived, state, type Child, type Live, type State } from "../../component.ts";
+import { component, derived, state, together, type Child, type Live, type State } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import type { End, Life } from "../../life.ts";
 import { clamp } from "../../place.ts";
@@ -17,7 +17,7 @@ export interface MarginCard {
   /** What stands there while there is only room for a mark, such as the number of comments, and what a screen reader says of it. */
   readonly mark: { readonly text: string; readonly name: Words; readonly tone?: "warn" | undefined };
   /** What it says while nobody has opened it. */
-  readonly brief: { readonly by: string; readonly at?: string | undefined; readonly text: string; readonly facts?: readonly Words[] | undefined };
+  readonly brief: { readonly by?: string | null | undefined; readonly at?: string | undefined; readonly text: string; readonly facts?: readonly Words[] | undefined };
   /** The whole of it, while it is open. */
   readonly draw: () => Child;
 }
@@ -51,7 +51,7 @@ export interface MarginLines {
   onMoved(run: () => void): End;
 }
 
-const MARK_PX = 24, FINGER_PX = 44, GUESS_PX = 84, STEP_PX = 10, MARK_EDGE_PX = 4;
+const MARK_PX = 24, FINGER_PX = 44, GUESS_PX = 84, STEP_PX = 10, MARK_EDGE_PX = 4, REST_MS = 400, TYPE_QUIET_MS = 800;
 
 /** Changes the width of the text and keeps the first line that can be seen where it is. */
 function still({ scroller, text }: MarginLines, change: () => void) {
@@ -60,6 +60,8 @@ function still({ scroller, text }: MarginLines, change: () => void) {
   change();
   if (first && before !== undefined && scroller.scrollTop > 0) scroller.scrollTop += first.getBoundingClientRect().top - before;
 }
+
+const inLayer = (node: Node | null): boolean => node instanceof Element && Boolean(node.closest(".orbit-menu, .orbit-popover"));
 
 export const Margin = component({
   id: "margin",
@@ -71,6 +73,8 @@ export const Margin = component({
     /** What the strip finds out for its owner. */
     room: s.own<State<Room>>(),
     inUse: s.own<State<boolean>>(),
+    /** A mouse rests in the strip, and nobody types or selects. */
+    rests: s.own<State<boolean>>(),
     /** A press on a card or a mark; null when the person turns back to the text. */
     onOpen: s.act<[card: string | null, from: From]>(),
     onWidth: s.act<[width: number]>(),
@@ -90,17 +94,22 @@ export const Margin = component({
   },
 }, ui => {
   const { life, ground } = ui, props = ui.props.peek(), root = createRef<HTMLElement>(), grip = createRef<HTMLElement>();
-  const { content, lines, room, inUse } = props;
+  const { content, lines, room, inUse, rests } = props, over = state(false), typed = state(0);
   const pane = state({ width: 0, height: 0 }), text = state<number | null>(null), pulled = state<number | null>(null), near = state<readonly string[]>([]), ends = state(false), finger = state(false);
   const width = derived(() => pulled.value ?? clamp(content.value?.width ?? LEAST_WIDTH, LEAST_WIDTH, MOST_WIDTH));
   const asMarks = derived(() => room.value === "none" || (content.value?.collapsed ?? true));
   const stands = derived(() => content.value !== null && lines.value !== null);
   const drawn = new Map<string, HTMLElement>(), heights = new Map<string, number>();
-  let tops: ReadonlyMap<string, number | null> = new Map(), placed: ReadonlyMap<string, number> = new Map(), bottom = 0, drewAt = 0, hadFocus = false;
+  let tops: ReadonlyMap<string, number | null> = new Map(), placed: ReadonlyMap<string, number> = new Map(), bottom = 0, drewAt = 0, hadFocus = false, lastTypedAt = 0;
 
   const pressed = (at: HTMLElement, event: Event): From => ({ at, event, ground, life });
   const heightOf = (id: string) => asMarks.peek() ? finger.peek() ? FINGER_PX : MARK_PX : heights.get(id) ?? GUESS_PX;
   const put = (element: HTMLElement, top: number) => { const value = `${Math.round(top)}px`; if (element.style.insetBlockStart !== value) element.style.insetBlockStart = value; };
+  const hasSelection = () => {
+    const sel = root.current?.ownerDocument.getSelection();
+    return Boolean(sel && !sel.isCollapsed && sel.toString().length > 0);
+  };
+  const menuOpen = () => Boolean(root.current?.ownerDocument.querySelector(".orbit-menu, .orbit-popover"));
   /** Draws what stands in the window or within one height of it. */
   const pick = () => {
     const now = lines.peek();
@@ -142,22 +151,41 @@ export const Margin = component({
   const start = (now: MarginLines, own: Life) => {
     const { scroller } = now, win = ground.win.peek();
     finger.value = win.matchMedia("(pointer: coarse)").matches;
-    own.size(scroller, size => { pane.value = size; });
+    pane.value = { width: scroller.clientWidth, height: scroller.clientHeight };
+    own.size(scroller, size => { pane.value = size; pick(); });
     own.size(now.text, () => { text.value = now.width(); measure(); });
     own.effect(() => { room.value = roomFor(pane.value.width, text.value, width.value); });
     own.effect(() => { const cards = content.value?.cards ?? []; now.places.give(cards); void asMarks.value; measure(); });
     own.effect(() => { void content.value?.open; arrange(); });
     own.effect(() => {
       const need = asMarks.value || room.value !== "moves" ? "" : `${width.value + 2 * GUTTER}px`;
-      if (scroller.style.getPropertyValue("--orbit-margin-room") !== need) still(now, () => { scroller.style.setProperty("--orbit-margin-room", need); scroller.toggleAttribute("data-orbit-margin", need !== ""); });
+      if (scroller.style.getPropertyValue("padding-inline-end") !== need) still(now, () => {
+        if (need) scroller.style.setProperty("padding-inline-end", need, "important");
+        else scroller.style.removeProperty("padding-inline-end");
+      });
     });
-    own.own(() => { scroller.removeAttribute("data-orbit-margin"); scroller.style.removeProperty("--orbit-margin-room"); near.value = []; });
+    own.own(() => { scroller.style.removeProperty("padding-inline-end"); near.value = []; });
     own.own(now.onMoved(measure));
     own.on(scroller, "scroll", () => { if (Math.abs(scroller.scrollTop - drewAt) > pane.peek().height / 2) pick(); }, { passive: true });
-    own.on(scroller, "pointerdown", event => { if (content.peek()?.open != null && !asMarks.peek() && !root.current?.contains(event.target as Node)) ui.props.peek().onOpen(null, pressed(scroller, event)); });
+    own.on(scroller, "keydown", () => { lastTypedAt = ground.clock.now(); if (over.peek()) typed.value += 1; }, { capture: true });
+    own.on(win.document, "focusin", event => {
+      const target = event.target as Node | null;
+      if (inUse.peek() && !over.peek() && !root.current?.contains(target) && !inLayer(target)) inUse.value = false;
+    }, { capture: true });
+    own.on(scroller, "pointerdown", event => {
+      const target = event.target as Node | null;
+      if (content.peek()?.open != null && !asMarks.peek() && !root.current?.contains(target) && !inLayer(target)) ui.props.peek().onOpen(null, pressed(scroller, event));
+    });
   };
   life.effect(() => { if (!stands.value) return; const now = lines.value!, own = life.child(); start(now, own); return () => own.end(); });
-  life.effect(() => { if (!stands.value) inUse.value = false; });
+  life.effect(() => { if (!stands.value) together(() => { inUse.value = over.value = false; }); });
+  life.effect(() => {
+    void typed.value;
+    rests.value = false;
+    if (!over.value) return;
+    const wait = Math.max(REST_MS, TYPE_QUIET_MS - (ground.clock.now() - lastTypedAt));
+    return life.after(wait, () => { if (over.peek() && !hasSelection() && ground.clock.now() - lastTypedAt >= TYPE_QUIET_MS) rests.value = true; });
+  });
 
   ui.drawn(() => {
     const now = new Map([...root.current?.querySelectorAll<HTMLElement>(":scope > [data-card]") ?? []].map(element => [element.dataset.card!, element] as const));
@@ -200,10 +228,13 @@ export const Margin = component({
     return side - width.value - Math.min(48, Math.max(GUTTER, (side - width.value) / 2));
   };
   const mark = ({ id, mark }: MarginCard, stop: boolean) => createElement("div", { ...ui.at("seat"), key: `mark:${id}`, "data-card": id },
-    createElement("button", { ...ui.at("mark", { tone: mark.tone }), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-label": ui.say(mark.name), onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) }, createElement("span", ui.at("pill"), mark.text)));
-  const card = ({ id, brief, draw, mark }: MarginCard, isOpen: boolean, stop: boolean) => createElement("div", { ...ui.at("card", { open: isOpen, tone: mark.tone }), key: id, "data-card": id, ...isOpen && { tabIndex: -1, role: "group", "aria-label": ui.say(mark.name) } },
+    createElement("button", { ...ui.at("mark", { tone: mark.tone }), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-labelledby": ui.id(`mark-${id}`), onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) },
+      createElement("span", { id: ui.id(`mark-${id}`), hidden: true, class: "orbit" }, ui.say(mark.name)),
+      createElement("span", ui.at("pill"), mark.text)));
+  const card = ({ id, brief, draw, mark }: MarginCard, isOpen: boolean, stop: boolean) => createElement("div", { ...ui.at("card", { open: isOpen, tone: mark.tone }), key: id, "data-card": id, ...isOpen && { tabIndex: -1, role: "group", "aria-labelledby": ui.id(`card-${id}`) } },
+    isOpen && createElement("span", { id: ui.id(`card-${id}`), hidden: true, class: "orbit" }, ui.say(mark.name)),
     isOpen ? draw() : createElement("button", { ...ui.at("brief"), type: "button", "data-line": id, tabIndex: stop ? 0 : -1, "aria-expanded": "false", onClick: (event: MouseEvent) => openIt(id, pressed(event.currentTarget as HTMLElement, event)) },
-      createElement("span", ui.at("by"), createElement("span", ui.at("name"), brief.by), brief.at && createElement(Time, { at: brief.at })),
+      (brief.by || brief.at) && createElement("span", ui.at("by"), brief.by && createElement("span", ui.at("name"), brief.by), brief.at && createElement(Time, { at: brief.at })),
       createElement("span", ui.at("text"), brief.text),
       brief.facts?.length ? createElement("span", ui.at("facts"), brief.facts.map(fact => ui.say(fact)).join(ui.host.language.value === "zh" ? "，" : ", ")) : null));
 
@@ -212,13 +243,16 @@ export const Margin = component({
     if (!now || !lines.value) return null;
     const marks = asMarks.value, shown = new Set(near.value), cards = now.cards.filter(({ id }) => shown.has(id)), first = cards.find(({ id }) => id !== now.open)?.id;
     return createElement("section", {
-      ...ui.at("", { as: marks ? "marks" : "cards" }), ref: root, "aria-label": ui.say(["正文旁边", "Beside the text"]), style: { insetInlineEnd: `${Math.round(edge())}px`, ...!marks && { inlineSize: `${width.value}px` } }, onKeyDown: step,
-      onPointerEnter: (event: PointerEvent) => { if (event.pointerType === "mouse") inUse.value = true; },
-      onPointerLeave: () => { inUse.value = root.current?.contains(root.current.ownerDocument.activeElement) ?? false; },
+      ...ui.at("", { as: marks ? "marks" : "cards" }), ref: root, "aria-labelledby": ui.id("label"), style: { insetInlineEnd: `${Math.round(edge())}px`, ...!marks && { inlineSize: `${width.value}px` } }, onKeyDown: step,
+      onPointerEnter: (event: PointerEvent) => { if (event.pointerType === "mouse") { inUse.value = true; over.value = event.buttons === 0 && !hasSelection(); } },
+      onPointerDown: () => { over.value = false; },
+      onPointerLeave: () => { over.value = false; const active = root.current?.ownerDocument.activeElement ?? null; inUse.value = Boolean(root.current?.contains(active) || inLayer(active) || menuOpen()); },
       onFocusIn: () => { inUse.value = true; },
-      onFocusOut: (event: FocusEvent) => { if (!root.current?.contains(event.relatedTarget as Node | null)) inUse.value = root.current?.matches(":hover, :has([aria-haspopup][aria-expanded=true])") ?? false; },
+      onFocusOut: (event: FocusEvent) => { const next = event.relatedTarget as Node | null; if (!root.current?.contains(next) && !inLayer(next)) inUse.value = Boolean(over.peek() || menuOpen()); },
     },
-      !marks && createElement("div", { ...ui.at("grip"), ref: grip, role: "separator", tabIndex: 0, "aria-orientation": "vertical", "aria-label": ui.say("width"), "aria-valuenow": width.value, "aria-valuemin": LEAST_WIDTH, "aria-valuemax": MOST_WIDTH, onKeyDown: pull }),
+      createElement("span", { id: ui.id("label"), hidden: true, class: "orbit" }, ui.say(["正文旁边", "Beside the text"])),
+      !marks && createElement("span", { id: ui.id("width"), hidden: true, class: "orbit" }, ui.say("width")),
+      !marks && createElement("div", { ...ui.at("grip"), ref: grip, role: "separator", tabIndex: 0, "aria-orientation": "vertical", "aria-labelledby": ui.id("width"), "aria-valuenow": width.value, "aria-valuemin": LEAST_WIDTH, "aria-valuemax": MOST_WIDTH, onKeyDown: pull }),
       !marks && now.head && createElement("header", { ...ui.at("head"), "data-card": "head:" }, now.head()),
       cards.map(one => marks ? mark(one, one.id === first) : card(one, one.id === now.open, one.id === first)),
       ends.value && now.foot && createElement("footer", { ...ui.at("foot"), "data-card": "foot:" }, now.foot()));

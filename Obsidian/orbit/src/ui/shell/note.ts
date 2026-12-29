@@ -141,7 +141,7 @@ export function inNotes(app: App, life: Life, open: (view: MarkdownView, path: L
         known.look?.();
         return;
       }
-      const own = life.child(), path = state(view.file.path), here = state((win ?? activeWindow) as Win), one = open(view, path, own, here);
+      const own = life.child(), path = state(view.file.path), here = state((win ?? app.workspace.containerEl.ownerDocument.defaultView) as Win), one = open(view, path, own, here);
       all.set(view, { own, path, win: here, look: one?.look?.bind(one) });
     });
     for (const [view, { own }] of all) if (!seen.has(view)) { all.delete(view); own.end(); }

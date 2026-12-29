@@ -47,6 +47,8 @@ export interface SideNeed {
 export interface SidePlace extends CommentPlace {
   /** The threads of all notes and items, or those of the open note. */
   list(everywhere: boolean): void;
+  /** Whether it can be seen now. */
+  readonly seen: Live<boolean>;
 }
 
 interface Open { readonly path: string; readonly key: FileKey | null }
@@ -173,6 +175,7 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
 
     life.seen(el, now => { seen.value = now; });
     life.own(enter({
+      seen,
       list(everywhere) { filter.where.value = everywhere ? "everywhere" : "note"; listOf(); },
       show(wanted) {
         if (!seen.peek() || !isHere(el)) return false;
