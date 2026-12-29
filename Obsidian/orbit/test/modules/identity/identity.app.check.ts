@@ -6,48 +6,48 @@ import { Seat } from "./seats.ts";
 
 const [langArg = "en", shotsDir] = process.argv.slice(2);
 const zh = langArg === "zh";
-const FORBIDDEN_SOLO = /\b(?:member|colleague|sign[- ]?in|log[- ]?in|login|team)\b|成员|同事|团队|登录/i;
+const FORBIDDEN_SOLO = /\b(?:members?|colleagues?|sign(?:s|ed|ing|ature|[- ]?in)?|log[- ]?in|teams?|keys?|requests?)\b|成员|同事|团队|登录|密钥|签名|请求/i;
 
 const L = zh
   ? {
-      title: "身份与设备",
-      unsigned: "这台设备不能请其他设备上的 Agent 做事",
+      notYet: "暂时还不能把另一台设备上的 Orbit 连进来。",
+      thisDevice: "这台设备",
       myDevices: "我的设备",
       removed: "已移除",
       rename: "改名",
-      save: "保存",
       remove: "移除",
       removeConfirm: "移除设备",
       deviceName: "工作室 Mac",
       agentName: "港口 AlphainO",
-      myName: "林",
-      myNameLabel: "我的名字",
+      agentLater: "灯塔 AlphainO",
+      empty: "名字不能为空。",
+      long: "最多 40 个字符，现在有 41 个。",
       advanced: "高级",
       statusWaitingOne: "iPad 是你的吗？",
-      threeSteps: "按顺序完成三步",
       elsewhereUnknown: "状态未知",
-      itsMine: "是我的",
-      offlineNote: "更早的离线备份",
+      oldRecords: "早先 Personal 版的记录",
+      wrote: "是我写的",
+      takeBack: "收回",
     }
   : {
-      title: "Identity and devices",
-      unsigned: "This device can’t ask agents on other devices",
+      notYet: "Orbit on another device can’t be connected yet.",
+      thisDevice: "This device",
       myDevices: "My devices",
       removed: "Removed",
       rename: "Rename",
-      save: "Save",
       remove: "Remove",
       removeConfirm: "Remove device",
       deviceName: "Studio Mac",
       agentName: "Harbour AlphainO",
-      myName: "Lin",
-      myNameLabel: "My name",
+      agentLater: "Lighthouse AlphainO",
+      empty: "The name can’t be empty.",
+      long: "At most 40 characters. This has 41.",
       advanced: "Advanced",
       statusWaitingOne: "Is iPad yours?",
-      threeSteps: "three steps in order",
       elsewhereUnknown: "State unknown",
-      itsMine: "It’s mine",
-      offlineNote: "older offline backup",
+      oldRecords: "Records from the earlier Personal version",
+      wrote: "I wrote that",
+      takeBack: "Take it back",
     };
 
 async function peerLogs(name: string, form: "tablet" | "phone"): Promise<readonly (readonly [string, string])[]> {
@@ -161,6 +161,33 @@ const clickRowAction = async (rowName: string, actionLabel: string) => {
   await hand.click(pos.x, pos.y);
 };
 
+const slipText = () => hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "");
+const slipOpens = () => hand.until("the slip with the name opens", () => Boolean(document.querySelector('[role="dialog"] input')));
+const slipCloses = () => hand.until("the slip closes", () => !document.querySelector('[role="dialog"]'));
+const pageHas = (label: string, words: string) =>
+  hand.until(label, text => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes(text), words);
+
+const typeOver = async (words: string) => {
+  const all = { key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: process.platform === "darwin" ? 4 : 2, commands: ["selectAll"] };
+  for (const type of ["keyDown", "keyUp"]) await session.host.cdp!.send("Input.dispatchKeyEvent", { type, ...all });
+  if (words) await hand.type(words);
+  else await hand.key("Backspace", "Backspace", 8);
+};
+
+const focused = () => hand.run(() => {
+  const at = document.activeElement as HTMLElement | null;
+  return { row: at?.closest<HTMLElement>(".orbit-setting-item")?.innerText ?? "", words: at?.innerText.trim() ?? "" };
+});
+
+const tabTo = async (rowName: string, words: string, back: boolean) => {
+  for (let step = 0; step < 30; step++) {
+    await hand.key("Tab", "Tab", 9, back ? 8 : 0);
+    const at = await focused();
+    if (at.row.includes(rowName) && at.words === words) return;
+  }
+  assert.fail(`Tab never reaches "${words}" of "${rowName}"`);
+};
+
 const injectVaultFiles = async (files: readonly (readonly [string, string])[]) => {
   await hand.run(async (entries: readonly (readonly [string, string])[]) => {
     const { vault } = (window as any).app;
@@ -200,10 +227,18 @@ const steps: [string, () => Promise<void>][] = [
       await hand.run(() => {
         (window as any).app.commands.executeCommandById("orbit:identity.open");
       });
-      await hand.until("identity page renders", text => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes(text), "AlphainO");
+      await pageHas("identity page renders", "AlphainO");
       const text = await pageText();
-      assert.match(text, new RegExp(L.unsigned));
+      assert.ok(text.includes(L.notYet), text);
       assert.doesNotMatch(text, FORBIDDEN_SOLO);
+      assert.equal(text.includes(L.advanced), false, "an empty Advanced is not drawn");
+      const offered = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-setting-item")].map(row => ({
+        words: [...row.querySelectorAll<HTMLElement>(".orbit-setting-item-main > span")].map(one => one.innerText.trim()),
+        buttons: [...row.querySelectorAll<HTMLElement>("button")].map(one => one.innerText.trim()),
+      })));
+      assert.equal(offered.length, 2);
+      assert.deepEqual(offered[0], { words: ["AlphainO"], buttons: [L.rename] });
+      assert.deepEqual([offered[1]!.words[1], offered[1]!.buttons], [L.thisDevice, [L.rename]]);
       const statusHidden = await hand.run(() => {
         const item = document.querySelector<HTMLElement>(".orbit-status-item");
         return !item || item.style.display === "none" || item.textContent?.trim() === "";
@@ -218,77 +253,58 @@ const steps: [string, () => Promise<void>][] = [
     },
   ],
   [
-    "rename device and local agent through trusted confirm dialogs",
+    "rename the device by mouse and the agent by keyboard, typing right after the slip opens",
     async () => {
-      await clickRowAction(zh ? "这台设备 ·" : "This device ·", L.rename);
-      await hand.until("rename device dialog opens", () => Boolean(document.querySelector('[role="alertdialog"] input')));
-      await hand.run(() => {
-        const input = document.querySelector<HTMLInputElement>('[role="alertdialog"] input')!;
-        input.focus();
-        input.select();
-      });
-      await hand.type(L.deviceName);
-      await hand.press("save device name", L.save);
-      await hand.until("renamed device appears", name => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes(name), L.deviceName);
+      await clickRowAction(L.thisDevice, L.rename);
+      await slipOpens();
+      await typeOver(L.deviceName);
+      await hand.picture("rename-light-1100");
+      await hand.key("Enter", "Enter", 13);
+      await slipCloses();
+      await pageHas("renamed device appears", L.deviceName);
 
-      await clickRowAction("AlphainO", L.rename);
-      await hand.until("rename agent dialog opens", () => Boolean(document.querySelector('[role="alertdialog"] input')));
-      await hand.run(() => {
-        const input = document.querySelector<HTMLInputElement>('[role="alertdialog"] input')!;
-        input.focus();
-        input.select();
-      });
-      await hand.type(L.agentName);
-      await hand.press("save agent name", L.save);
-      await hand.until("renamed agent appears", name => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes(name), L.agentName);
+      await tabTo("AlphainO", L.rename, true);
+      await hand.key("Enter", "Enter", 13);
+      await slipOpens();
+      await typeOver(L.agentName);
+      await hand.key("Enter", "Enter", 13);
+      await slipCloses();
+      await pageHas("renamed agent appears", L.agentName);
+      const after = await focused();
+      assert.ok(after.row.includes(L.agentName) && after.words === L.rename, `the focus is back on the button, not on ${JSON.stringify(after)}`);
+      assert.equal(await hand.run(() => document.querySelectorAll(".orbit-toast").length), 0, "the row says it, no notice does");
     },
   ],
   [
-    "collapsed disclosure persists across refresh and Advanced holds export name and honest offline note",
+    "a name that can't be is refused in the slip in plain words, and a press outside stores one that can",
     async () => {
+      await clickRowAction(L.thisDevice, L.rename);
+      await slipOpens();
+      for (const [name, said] of [["", L.empty], ["x".repeat(41), L.long]] as const) {
+        await typeOver(name);
+        await hand.key("Enter", "Enter", 13);
+        await hand.until("the slip says what is wrong", text => (document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "").includes(text), said);
+      }
+      assert.doesNotMatch(await slipText(), FORBIDDEN_SOLO);
+      await hand.picture("too-long-light-1100");
+      for (let press = 0; press < 2; press++) await hand.key("Escape", "Escape", 27);
+      await slipCloses();
+      assert.ok((await pageText()).includes(L.deviceName));
+
       await hand.press("collapse My devices", L.myDevices);
-      await hand.until(
-        "My devices collapsed",
-        title => {
-          const btn = [...document.querySelectorAll<HTMLButtonElement>(".orbit-page button[aria-expanded]")].find(b => b.innerText.includes(title));
-          return btn?.getAttribute("aria-expanded") === "false";
-        },
-        L.myDevices,
-      );
-
-      const advPos = await hand.run(label => {
-        const btn = [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(b => b.innerText.includes(label));
-        if (!btn) return null;
-        btn.scrollIntoView({ block: "center" });
-        const r = btn.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-      }, L.advanced);
-      assert.ok(advPos, "Advanced disclosure button not found");
-      await hand.click(advPos.x, advPos.y);
-      await hand.until("Advanced opened", note => (document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "").includes(note), L.offlineNote);
-
-      const inputPos = await hand.run(() => {
-        const input = document.querySelector<HTMLInputElement>(".orbit-page input");
-        if (!input) return null;
-        input.scrollIntoView({ block: "center" });
-        input.focus();
-        input.select();
-        const r = input.getBoundingClientRect();
-        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      await clickRowAction("AlphainO", L.rename);
+      await slipOpens();
+      await typeOver(L.agentLater);
+      const outside = await hand.run(() => {
+        const { left, bottom } = document.querySelector(".orbit-page")!.getBoundingClientRect();
+        return { x: left + 12, y: bottom - 12 };
       });
-      assert.ok(inputPos, "My name input missing in Advanced");
-      await hand.click(inputPos.x, inputPos.y);
-      await hand.type(L.myName);
-      await hand.press("save export name", L.save);
-      await new Promise(resolve => setTimeout(resolve, 350));
-
-      const stillCollapsed = await hand.run(title => {
-        const btn = [...document.querySelectorAll<HTMLButtonElement>(".orbit-page button[aria-expanded]")].find(b => b.innerText.includes(title));
-        return btn?.getAttribute("aria-expanded") === "false";
-      }, L.myDevices);
-      assert.equal(stillCollapsed, true, "collapsed Disclosure stayed collapsed across live refresh");
-      await hand.picture("advanced-light-1100");
+      await hand.click(outside.x, outside.y);
+      await slipCloses();
+      await pageHas("a press outside stores the name", L.agentLater);
+      assert.equal((await pageText()).includes(L.deviceName), false, "what is folded stays folded when the page reads anew");
       await hand.press("re-open My devices", L.myDevices);
+      await pageHas("My devices open again", L.deviceName);
     },
   ],
   [
@@ -307,7 +323,7 @@ const steps: [string, () => Promise<void>][] = [
       );
       const settingsText = await hand.run(() => document.querySelector<HTMLElement>(".vertical-tab-content-container")?.innerText ?? "");
       assert.ok(settingsText.includes(L.deviceName));
-      assert.ok(settingsText.includes(L.agentName));
+      assert.ok(settingsText.includes(L.agentLater) && settingsText.includes(L.thisDevice), settingsText);
       assert.doesNotMatch(settingsText, FORBIDDEN_SOLO);
       await new Promise(resolve => setTimeout(resolve, 400));
       await hand.picture("settings-overview-light-1100");
@@ -329,12 +345,11 @@ const steps: [string, () => Promise<void>][] = [
         L.statusWaitingOne,
       );
       await hand.until(
-        "identity page shows waiting iPad and three-step order",
-        (stepsText: string) => {
+        "identity page shows waiting iPad with its code",
+        () => {
           const text = document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "";
-          return text.includes("iPad") && text.includes(stepsText) && /[0-9A-Z]{4} [0-9A-Z]{4} [0-9A-Z]{4}/.test(text);
+          return text.includes("iPad") && /[0-9A-Z]{4} [0-9A-Z]{4} [0-9A-Z]{4}/.test(text);
         },
-        L.threeSteps,
       );
       const multiText = await pageText();
       assert.doesNotMatch(multiText, FORBIDDEN_SOLO);
@@ -364,7 +379,7 @@ const steps: [string, () => Promise<void>][] = [
     },
   ],
   [
-    "renamed device, renamed agent, export name, and removed device survive Obsidian relaunch",
+    "renamed device, renamed agent and removed device survive Obsidian relaunch",
     async () => {
       await session.relaunch();
       await ready();
@@ -378,9 +393,37 @@ const steps: [string, () => Promise<void>][] = [
           return text.includes(dev) && text.includes(ag) && text.includes(rem);
         },
         L.deviceName,
-        L.agentName,
+        L.agentLater,
         L.removed,
       );
+    },
+  ],
+  [
+    "old records are asked about only when somebody comes from one, and the answer can be taken back",
+    async () => {
+      assert.equal((await pageText()).includes(L.advanced), false);
+      await hand.run(async () => {
+        const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+        const before = app.workspace.activeLeaf;
+        await orbit.me.call(orbit.named("identity.open"), { source: "old:personal:me" });
+        before.detach();
+      });
+      await pageHas("Advanced appears", L.advanced);
+      await hand.run(title => {
+        [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(one => one.innerText.includes(title))!.scrollIntoView({ block: "center" });
+      }, L.advanced);
+      await hand.press("open Advanced", L.advanced);
+      await pageHas("the old records stand there", L.oldRecords);
+      for (const [now, then] of [[L.wrote, L.takeBack], [L.takeBack, L.wrote]] as const) {
+        await clickRowAction(L.oldRecords, now);
+        await hand.until(`"${now}" turns into "${then}"`, (row: string, words: string) => {
+          const rows = [...document.querySelectorAll<HTMLElement>(".orbit-page .orbit-setting-item")];
+          const buttons = [...rows.find(one => one.innerText.includes(row))!.querySelectorAll<HTMLElement>("button")];
+          return buttons.length === 1 && buttons[0]!.innerText.trim() === words;
+        }, L.oldRecords, then);
+      }
+      assert.doesNotMatch(await pageText(), FORBIDDEN_SOLO);
+      await hand.picture("old-records-light-1100");
     },
   ],
 ];

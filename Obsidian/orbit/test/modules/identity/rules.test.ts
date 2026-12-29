@@ -136,7 +136,7 @@ test("alone no word about others stands in a command, tool, field or refusal", {
   assert.deepEqual(words.match(/成员|同事|队友|团队|名册|指派|协作|\b(member|colleague|teammate|team|roster|assign)\w*/gi), null);
 });
 
-test("old by-lines keep every letter, never leak internal IDs, and no old label can be asked", { tags: ["identity.writer", "identity.explain"] }, () => {
+test("old by-lines keep every letter, never leak internal IDs, and no old label can be asked", { tags: ["identity.writer"] }, () => {
   const { readOldAuthors: read, agentOfHarness: label, oldDisplayName } = rules;
   assert.deepEqual(read({ edition: "team", authors: ["agent", "Bob"], agent: { harness: "Pi+", model: "M" } }), [
     { person: "gh-bob", agent: { id: "old:Pi+", model: "M" } },
