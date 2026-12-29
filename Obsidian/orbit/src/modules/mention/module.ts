@@ -82,11 +82,9 @@ export const createMentionModule = (
           if (!screen.el || !box) return;
           const { item } = screen.input as { readonly item: Key };
           const stop = box.under(item, screen.el);
-          let ended = false;
-          const end = () => { if (ended) return; ended = true; stop(); };
-          if (screen.signal.aborted || stay.signal.aborted) { end(); return; }
-          screen.signal.addEventListener("abort", end, { once: true });
-          stay.signal.addEventListener("abort", end, { once: true });
+          const over = AbortSignal.any([screen.signal, stay.signal]);
+          if (over.aborted) { stop(); return; }
+          over.onabort = () => { over.onabort = null; stop(); };
         },
       },
       "mention.on-task": mentionPart,
