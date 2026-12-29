@@ -1,13 +1,12 @@
-# Orbit in Obsidian
+# Orbit in Obsidian (package guide)
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
+This page documents the unified `orbit` package (version in [`manifest.json`](manifest.json)) for developers and maintainers. For an overview, installation, and user guides, start at the [repository README](../../README.md).
+
+The `orbit` plugin loads on desktop and phone from Obsidian `1.15.0`. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Identity and devices](src/modules/identity/README.md) lets you compare device codes and start anew without losing drafts. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The npm registry has no `1.15` typings, so the type check uses the preceding release, `1.14.4`, to exclude newer APIs.
 
 When a legacy Orbit plugin is enabled, the unified package shows only a status line and the [switch dialog](src/modules/transfer/README.md). It will not start a second board or sync service. The old switches are in “Settings → Community plugins”. If you turned Orbit off, turn it on there and choose “Switch back to legacy plugins”.
-
-The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Identity and devices](src/modules/identity/README.md) lets you compare device codes and start anew without losing drafts. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
 [Obsidian Sync](src/platform/obsidian-sync/README.md) reports the state of this device in “Sync and backup”. On a new device Orbit waits while Sync brings in records. If the download stalls, you can start without waiting.
 
@@ -103,7 +102,7 @@ To divide the tests, `npm test -- --share 2/4 --times last/round.json --out resu
 
 The last two commands need Obsidian Desktop. The [isolated harness](../orbit-collab-core/docs/testing.md) checks imports and looks for leftover nodes, listeners and globals after reloads in `lifecycle.mjs`. Run `npm run test:apps` to build Orbit once and run every `test/**/*.app.check.ts` in a fresh profile and synthetic vault. The walkthrough in `test/e2e/person.app.check.ts` goes first when present. The rest run two at a time. To change the limit and keep the results, use `npm run test:apps -- --at-once 1 --json results/apps.json`. The report links to log excerpts and failure screenshots under its own folder. Outside a Git checkout, set `ORBIT_COMMIT` to the full commit ID.
 
-For a packaged build, use `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER` from the repository root. Point both directories at the unpacked plugin, not a vault. The two Macs need Obsidian and `gate` on the path. The phone and tablet checks use Obsidian mobile mode, not a physical iPhone or iPad. Android emulation is deferred. The runner checks the supplied bytes, prioritizes changed app checks and writes `round.md` and `round.json`. An unavailable host is not a pass. The report separates elapsed time from time spent running checks.
+For a packaged build, use `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER` from the repository root. Point both directories at the unpacked plugin, not a vault. The two Macs need Obsidian and `gate` on the path. The phone and tablet checks use Obsidian mobile mode, not a physical iPhone or iPad. Android emulation is deferred. The package includes the six two-host journeys in `--set all`. Use `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full` separately for the additional day-of-work stress case. The runner checks the supplied bytes, prioritizes changed app checks and writes `round.md` and `round.json`. An unavailable host is not a pass. The report separates elapsed time from time spent running checks.
 
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: they start at Orbit’s defaults while the dialog reads its last options from `orbit-pdf`, and a change counts at once for “Export to PDF”. `node Obsidian/orbit/test/modules/export/dialog.app.check.ts` exports by real clicks: a PDF with chosen paper and pages, a Word document, each note of a folder, and Word on a phone.
 
