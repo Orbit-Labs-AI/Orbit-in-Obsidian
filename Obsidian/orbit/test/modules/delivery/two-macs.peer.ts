@@ -7,8 +7,9 @@ import { git, noreply, prepareProfile } from "../../../../orbit-collab-core/e2e/
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
 import { openAndPlaceCursor, pollUntil } from "../../../../orbit-collab-core/e2e/lib.mjs";
 import { guideOffSettings, seedGuideOffProfile } from "../../e2e/app.ts";
-import { Hand, pastFirstPage, shows } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders, type Asking } from "../../kit/accounts.ts";
+import { agentsPage } from "../../kit/model-account.ts";
 import { OrbitAdapter, resolvePendingIdentity } from "../../kit/two-host/app.ts";
 import { machineTag } from "../../kit/two-host/machine.ts";
 import { startOrbitTeam } from "../../kit/two-host/team-guard.ts";
@@ -62,7 +63,6 @@ const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const roleName = order.role === "alice" ? "Alice" : "Bob";
 const deviceName = order.role === "alice" ? "Alice Mac" : "Bob Mac";
 const agentName = order.role === "alice" ? "Alice’s helper" : "Bob’s helper";
-const keyLabel = order.role === "alice" ? "Alice key" : "Bob key";
 const otherDeviceName = order.role === "alice" ? "Bob Mac" : "Alice Mac";
 const otherAgentName = order.role === "alice" ? "Bob’s helper" : "Alice’s helper";
 
@@ -194,7 +194,7 @@ async function launch(firstBoot: boolean): Promise<void> {
   host = new Host({ name: order.role, home, userdata, vault, port, log: logFile }, { log });
   await host.launch({ earlyAttach: !firstBoot });
   await host.openVault();
-  await host.eval(seedGuideOffProfile, guideOffSettings(), false);
+  if (firstBoot) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
   hand = new Hand((method, params) => host!.cdp!.send(method, params), undefined, 15_000);
   await hand.run(() => { localStorage.setItem("language", "en"); });
   await hand.run(routeToStandIn, standIn.port, Object.values(hosts));
@@ -215,55 +215,6 @@ async function launch(firstBoot: boolean): Promise<void> {
     await startOrbitTeam((operation, input, press) => callOp(operation, input, press), { canFound: order.role === "alice" });
   }
   await openAndPlaceCursor(host, NOTE, NOTE_QUOTE);
-}
-
-async function connectModelAccount(): Promise<void> {
-  const pressBelow = async (label: string, words: string) => {
-    await hand.until(label, words => {
-      const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1);
-      found?.scrollIntoView({ block: "center" });
-      return Boolean(found);
-    }, words);
-    await hand.press(label, words);
-  };
-  const into = async (selector: string, text: string) => {
-    await hand.until("field " + selector, sel => {
-      const found = [...document.querySelectorAll<HTMLInputElement>(sel)].at(-1);
-      found?.focus();
-      found?.select();
-      return Boolean(found && document.activeElement === found);
-    }, selector);
-    await hand.type(text);
-  };
-  const closed = () => hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
-
-  await hand.run(async () => {
-    const { app } = window as any;
-    const { orbit } = app.plugins.plugins.orbit.running;
-    app.vault.setConfig("settingsPopoutWindow", false);
-    await orbit.me.call(orbit.named("config.open"), { page: "agents" });
-  });
-  await pressBelow("connect", "Connect an account");
-  await pressBelow("provider", "Google");
-  await into('.orbit-dialog input[type="text"]', keyLabel);
-  await into('.orbit-dialog input[type="password"]', sampleKeys.google);
-  await pressBelow("save", "Connect");
-  await closed();
-  await hand.until("account ready", shows, "Google, ready");
-  await pressBelow("choose model", "Choose a model");
-  await into('.orbit-dialog input[role="combobox"]', MODEL);
-  await hand.until("model option", model => Boolean(document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(model)), MODEL);
-  await hand.key("Enter", "Enter", 13);
-  await pressBelow("use model", "Use " + MODEL);
-  await closed();
-  await pressBelow("pay with key", `Pay with “${keyLabel}”`);
-  await pressBelow("read terms", "Read and decide");
-  await hand.until("disclosure", shows, "go to Google");
-  await pressBelow("agree", "Agree");
-  await closed();
-  await hand.until("model in use", () => !document.querySelector(".orbit-setting-state[data-tone=warn]") && document.body.innerText.includes("Google, in use"));
-  await hand.run(() => { (window as any).app.setting.close(); });
-  await hand.until("settings closed", () => !document.querySelector(".modal-container .vertical-tab-content"));
 }
 
 async function setupIdentityAndPair(): Promise<{ myKey: string; myPerson: string; myDevice: string; otherKey: string; otherPerson: string }> {
@@ -1101,7 +1052,20 @@ try {
     await git(vault, ["pull", "--ff-only", "origin", "collab"], home);
     await launch(true);
   }
-  await connectModelAccount();
+  await hand.run(async () => {
+    const { app } = window as any;
+    const { orbit } = app.plugins.plugins.orbit.running;
+    app.vault.setConfig("settingsPopoutWindow", false);
+    await orbit.me.call(orbit.named("config.open"), { page: "agents" });
+  });
+  await agentsPage({ hand: () => hand, providers }).connectAndUse({
+    key: sampleKeys.google,
+    model: MODEL,
+    byKey: true,
+    submitByEnter: true,
+  });
+  await hand.run(() => { (window as any).app.setting.close(); });
+  await hand.until("settings closed", () => !document.querySelector(".modal-container .vertical-tab-content"));
   const pairing = await setupIdentityAndPair();
   report.pairing = pairing;
   const storyOut: Record<string, unknown> = {};
