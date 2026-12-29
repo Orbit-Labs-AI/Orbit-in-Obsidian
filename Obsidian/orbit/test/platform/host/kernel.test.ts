@@ -20,7 +20,7 @@ async function vault(t: TestContext) {
   let scans = 0;
   async function computerHost(): Promise<Host> {
     const local = projection(), files = computer(root);
-    const disk = { ...files, async list(folder: string) { scans++; return files.list(folder); }, watch() {} };
+    const disk = { ...files, async list(...args: Parameters<typeof files.list>) { scans++; return files.list(...args); }, watch() {} };
     return { random, hash, local, ...offline(disk), device: await device(local), clock: new Time(), lacks: null, form: "computer" };
   }
   return { root, computerHost, get scans() { return scans; } };

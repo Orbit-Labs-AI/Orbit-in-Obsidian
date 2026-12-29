@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dropAnswer } from "../../../src/contracts/answer.ts";
-import { deleteComment } from "../../../src/contracts/comment.ts";
+import { deleteComment, threads } from "../../../src/contracts/comment.ts";
 import { TASK } from "./bench.ts";
 import { Desk, refused, SECRET, TEXT } from "./desk.ts";
 import { DONE, LINE, NOTE, NOW, NoteDesk } from "./note-desk.ts";
@@ -119,7 +119,7 @@ test("an old Undo refuses to claim a comment that another action already removed
   const desk = await new Desk().open(), sent = await desk.ask(await desk.question());
   const old = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), [answer] = desk.by(TEXT);
   assert.ok(old && answer);
-  await desk.soon(desk.orbit.me.call(deleteComment, { comment: answer.comment }, { expect: answer.$.revision, press: desk.orbit.press() }));
+  await desk.soon(desk.orbit.me.call(deleteComment, { comment: answer.comment }, { expect: [answer.$.revision, desk.orbit.me.get(threads, answer.thread!)!.$.revision], press: desk.orbit.press() }));
   await assert.rejects(desk.soon(old(desk.orbit.press())));
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
 });

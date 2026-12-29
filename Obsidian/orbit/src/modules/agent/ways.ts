@@ -39,5 +39,5 @@ export function wayTo(request: RequestKey, { to, text, press, inverse }: Pick<Ke
   if (!to) return null;
   if (isNote(to)) return noteWay(to, text, press ? `${key}/${press}` : key);
   if (to.how === "reply") return threadWay(replyTo, { thread: to.thread, ...(to.after !== null && { after: to.after }), text, comment }, key);
-  return threadWay(createComment, { on: to.on, text, comment }, key);
+  return threadWay(createComment, { on: "at" in to.on ? { passages: [to.on] } : to.on, text, comment }, key);
 }

@@ -10,7 +10,7 @@ import type { HistoryAnswer, TrailStart, Wanted } from "../../shared/passage/ind
 import { createNoteManager, watchLatest, type NoteState } from "./notes.ts";
 import {
   choicesOf, fileOfPlace, nameOf, normalizeText, pick, projectNow, projectWas, sameEvidence, shownOf,
-  spotSpan, stepOf, textAtSpot, toStanding, toStoredStep, trail, validEvidence,
+  readEvidence, spotSpan, stand, stepOf, textAtSpot, toStanding, toStoredStep, trail, validEvidence,
   type EngineStanding, type GoneLast, type HistoryStatus,
 } from "./rules.ts";
 
@@ -119,6 +119,17 @@ export function createAnchorModule(options: AnchorOptions = {}) {
       },
       see: (file, rawText, edits) => notes.see(file, rawText, edits),
       versionOf: rawText => notes.versionOfRaw(rawText),
+      async locate(file, version, read) {
+        const snapshot = await notes.snapshotAt(file, version);
+        if (!snapshot) return null;
+        const standing = stand(snapshot.tree, version, {
+          read: readEvidence(read), old: null, chosen: null, step: null, seen: null, others: [],
+        }, { sameFile: one => notes.same(one, file) });
+        return {
+          span: standing.is === "here" ? spotSpan(snapshot.tree, standing).span : null,
+          changed: standing.is !== "here" || standing.words !== "same",
+        };
+      },
     };
 
     context.defer(() => {

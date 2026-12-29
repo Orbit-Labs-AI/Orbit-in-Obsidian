@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commentModule, createComment, replyTo } from "../../../src/contracts/comment.ts";
+import { createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
@@ -264,7 +264,7 @@ test("packs a comment thread with replies and the passage or note it hangs on, a
 
     const created = await env.call(createComment, { on: { item: file }, text: "Should we raise 60 to 120?" });
     const threadKey = created.out.thread;
-    const seenBeforeReply = env.orbit.me.get(commentModule.collections![1]!, threadKey)!.$!.revision;
+    const seenBeforeReply = env.orbit.me.get(threads, threadKey)!.$.revision;
     await env.call(replyTo, { thread: threadKey, text: "同意，建议提到 120，同时保留突发上限。" });
 
     const ask = makeAsk("@AlphainO summarize this discussion", [

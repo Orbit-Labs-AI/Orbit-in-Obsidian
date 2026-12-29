@@ -1,7 +1,7 @@
 import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { authModule, keyEntry } from "../../../src/contracts/auth.ts";
-import { commentOf, comments, createComment, deleteComment, replyTo, type CommentKey } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, replyTo, threads, type CommentKey } from "../../../src/contracts/comment.ts";
 import { readDiscussion } from "../../../src/contracts/context.ts";
 import { choose, chooseAccount, createConsent, exchanges, modelModule, status } from "../../../src/contracts/model.ts";
 import { net, secrets } from "../../../src/contracts/services.ts";
@@ -41,7 +41,7 @@ async function wired() {
   await lab.soon(me.call(replyTo, { thread, text: WORDS, comment: asking }));
   return {
     lab, providers, old, asking, deny: () => { isDenied = true; },
-    remove: (comment: CommentKey) => { void me.call(deleteComment, { comment }, { expect: me.get(comments, comment)!.$.revision }); },
+    remove: (comment: CommentKey) => { const row = me.get(comments, comment)!; void me.call(deleteComment, { comment }, { expect: [row.$.revision, me.get(threads, row.thread!)!.$.revision] }); },
     /** Asks; `meanwhile` happens so long after the key was asked for. */
     async ask(after: number, meanwhile: () => void) {
       const request = lab.on(asking);

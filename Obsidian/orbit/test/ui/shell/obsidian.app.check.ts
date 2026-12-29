@@ -5,7 +5,8 @@ import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
 import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [scenario = "ways", shots] = process.argv.slice(2), pictures = shots && join(shots, scenario + "-");
+export const appParts = ["ways", "states", "offered", "lost", "team", "restart", "note", "phone", "detail"] as const;
+const [scenario = appParts[0], shots] = process.argv.slice(2), pictures = shots && join(shots, scenario + "-");
 
 async function ready(hand: Hand) { await hand.until("the kernel runs", () => { const { plugins } = (window as any).app.plugins; return plugins.orbit?.running && document.querySelector('[aria-label="Open the sample list"], [aria-label="打开样例清单"]') || plugins.orbit?.running && (window as any).app.isMobile; }); }
 async function choose(hand: Hand, words: string) {
