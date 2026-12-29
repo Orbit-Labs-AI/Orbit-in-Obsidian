@@ -1,13 +1,4 @@
 @layer orbit.parts {
-  .orbit-text-field {
-    display: grid;
-    gap: 2px;
-  }
-
-  .orbit-text-field-label {
-    color: var(--orbit-soft);
-  }
-
   .orbit-text-field-input {
     inline-size: 100%;
     min-block-size: var(--orbit-target);
@@ -19,7 +10,8 @@
     color: var(--orbit-ink);
   }
 
-  .orbit-text-field > .orbit-text-field-input:focus {
+  .orbit-text-field > .orbit-text-field-input:focus,
+  .orbit-text-field[data-size="title"] > .orbit-text-field-input:focus-visible {
     outline: none;
     border-block-end-color: var(--orbit-here);
     background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
@@ -27,11 +19,6 @@
 
   .orbit-text-field[data-wrong] > .orbit-text-field-input {
     border-color: var(--orbit-crit);
-  }
-
-  .orbit-text-field-problem {
-    min-block-size: 1.5em;
-    color: var(--orbit-crit);
   }
 
   .orbit-text-field[data-size="title"] > .orbit-text-field-input {

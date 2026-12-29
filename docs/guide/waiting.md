@@ -2,7 +2,7 @@
 
 English | [简体中文](waiting.zh-CN.md)
 
-The **Inbox** collects everything that waits for you in one sidebar list. It holds none of those matters itself and remembers only what you have read, put away, or put off.
+The **Inbox** collects everything that waits for you in one sidebar list. It holds none of those matters itself and remembers only what you have read, put away, or snoozed.
 
 ## Open the inbox
 

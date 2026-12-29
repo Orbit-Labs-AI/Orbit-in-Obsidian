@@ -94,7 +94,7 @@ export const updateLink = operation({
     "no-note": noNote,
     "no-block": { zh: "这种条目没有实时块。", en: "This kind of item has no live block." },
     "not-alone": { zh: "它在句子、标题或表格里，只能是链接。", en: "It stands in a sentence, a heading or a table, where it can only be a link." },
-    moved: { zh: "这个条目已经不在原处，什么也没有改。", en: "The item no longer stands there. Nothing was changed." },
+    moved: { zh: "这个条目已不在原处，未作任何修改。", en: "The item no longer stands there. Nothing was changed." },
   },
   example: { input: { file: "Projects/Delta.md", at: "/k3f9x2ab", item: "task:it12bhwxblp5xmmv", as: "card" } },
 });
