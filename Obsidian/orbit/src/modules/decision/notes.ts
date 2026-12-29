@@ -4,16 +4,15 @@ import {
 } from "../../contracts/decision.ts";
 import { openNew } from "../../contracts/detail.ts";
 import type { ManagedWork, NoteChange, NoteText } from "../../contracts/docmodel.ts";
-import { ensureFile, type FileKey } from "../../contracts/document.ts";
+import type { FileKey } from "../../contracts/document.ts";
 import { projectModule, projects } from "../../contracts/project.ts";
 import { clipboard } from "../../contracts/services.ts";
 import { tasks } from "../../contracts/task.ts";
 import { digest, Refusal, undo, type ActId, type By, type Context, type Eye, type Implementation, type Speaker } from "../../kernel/index.ts";
-import { addDays, localDay } from "../../shared/day.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { blockText, insertBlock, listSelection, replaceSelection, requestAt } from "./placement.ts";
 import { DecisionNotes } from "./places.ts";
-import { quickForm } from "./quick.ts";
+import { defaultClose, incomplete, quickForm } from "./quick.ts";
 
 type Operations = Pick<Implementation<typeof decisionModule>["operations"], NoteOperation>;
 type Turn = Eye & Speaker & { readonly key: string };
@@ -50,24 +49,29 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
     return { now, at, end, door };
   };
 
+  const next = (text: string, { from, to, insert }: NoteChange) => text.slice(0, from) + insert + text.slice(to);
+  const make = (turn: Turn, syncAt: number, path: string, version: string, decision: DecisionKey, revision: string | undefined, change: NoteChange, adding: boolean) =>
+    (current: NoteText) => {
+      notes.writable(current.path, turn);
+      notes.checkSyncAtCommit(syncAt);
+      const row = turn.get(decisions, decision);
+      if (current.path !== path || current.version !== version || !row || revision !== undefined && row.$.revision !== revision) throw changed();
+      if (adding) notes.preflight(path, next(current.text, change), turn);
+      return [change];
+    };
+
   const put = async <Input>(turn: Turn, work: ManagedWork<Input>, now: NoteText, change: NoteChange, decision: DecisionKey, block: string, acts: readonly ActId[]) => {
     const door = await notes.door(turn);
     const row = turn.get(decisions, decision);
     if (!row || row.archived || row.$.private) throw missing();
     const syncAt = await notes.checkSync(now.path, turn);
-    const file = notes.file(now.path, turn) ?? (await turn.call(ensureFile, { path: now.path })).out.file;
+    const file = await notes.ensure(now.path, turn);
     const { from, to, insert } = change;
-    const nextText = now.text.slice(0, from) + insert + now.text.slice(to);
+    const nextText = next(now.text, change);
     notes.preflight(now.path, nextText, turn);
     const written = await door.write({
       file, key: turn.key, undo: "own step",
-      make(current) {
-        notes.writable(current.path, turn);
-        notes.checkSyncAtCommit(syncAt);
-        if (current.path !== now.path || current.version !== now.version || turn.get(decisions, decision)?.$.revision !== row.$.revision) throw changed();
-        notes.preflight(current.path, current.text.slice(0, from) + insert + current.text.slice(to), turn);
-        return [change];
-      },
+      make: make(turn, syncAt, now.path, now.version, decision, row.$.revision, change, true),
     }, work);
     const receipt = digest(JSON.stringify([file, written.version, turn.key, decision]));
     const reverse = { from, to: from + insert.length, insert: now.text.slice(from, to) };
@@ -124,12 +128,13 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
         quickForm(context, ui, { path: now.path, at, since: now.version });
         return { shown: "dialog" as const, decision: null, path: now.path, version: now.version, receipt: null, block: "" };
       }
-      if (!question || options.length < 2) throw new Refusal("needs-options", { zh: "请写下问题和至少两个选项。", en: "Enter a question and at least two options." });
+      if (!question || options.length < 2) throw new Refusal("needs-options", { zh: incomplete[0], en: incomplete[1] });
       const sample = blockText("decision:0000000000000000" as DecisionKey, question);
-      const preview = selected ? replaceSelection(selected, sample) : insertBlock(now.text, at, sample);
-      notes.preflight(now.path, now.text.slice(0, preview.from) + preview.insert + now.text.slice(preview.to), turn);
-      const file = notes.file(now.path, turn) ?? (await turn.call(ensureFile, { path: now.path })).out.file;
-      const team = context.workspace.kind === "team", closes = input.closes ?? addDays(localDay(context.now()), 3);
+      const plan = (body: string) => selected ? replaceSelection(selected, body) : insertBlock(now.text, at, body);
+      const preview = plan(sample);
+      notes.preflight(now.path, next(now.text, preview), turn);
+      const file = await notes.ensure(now.path, turn);
+      const team = context.workspace.kind === "team", closes = input.closes ?? defaultClose(context);
       const groups = team && context.isOn(projectModule) ? [...turn.all(projects)].filter(one => !one.archived) : [];
       const project = groups.find(row => row.note === file || row.files.includes(file)) ??
         groups.flatMap(row => Object.values(row.folders).filter(folder => folder && now.path.startsWith(folder + "/")).map(folder => ({ row, folder })))
@@ -141,7 +146,7 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
         const decision = made.out.decisions[0]!;
         if (made.act) acts.push(made.act);
         const block = blockText(decision, question);
-        const change = selected ? replaceSelection(selected, block) : insertBlock(now.text, at, block);
+        const change = plan(block);
         const placed = await put(turn, { operation: quickDecision, input, turn }, now, change, decision, block, acts);
         return { shown: "placed" as const, ...placed };
       } catch (failure) {
@@ -170,13 +175,7 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
       const syncAt = await notes.checkSync(now.path, turn);
       const written = await door.write({
         file, key: turn.key, undo: "own step",
-        make(current) {
-          notes.writable(current.path, turn);
-          notes.checkSyncAtCommit(syncAt);
-          const row = turn.get(decisions, decision);
-          if (current.path !== now.path || current.version !== version || !row || acts.length && row.$.revision !== revision) throw changed();
-          return [reverse];
-        },
+        make: make(turn, syncAt, now.path, version, decision, acts.length ? revision : undefined, reverse, false),
       }, { operation: undoPlacement, input, turn });
       await restored(turn, acts);
       backs.delete(input.receipt);
