@@ -1,7 +1,7 @@
 /** Lengths are in letters, so everything grows with the text. Below the first the picture gives way to rows, from the second on the explanation stands beside it. */
 export const NARROW = 37.1, BESIDE = 64.2;
 /** How far the lanes of lines lie apart, and what an arrowhead needs in front of a card. */
-export const LANE = 0.3125, HEAD = 0.8125;
+export const LANE = 0.375, HEAD = 0.8125;
 const LEAST = 11, MOST = 20.625;
 
 /** Where the middle of a lane stands in the space before a column. */

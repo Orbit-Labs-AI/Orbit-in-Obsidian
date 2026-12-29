@@ -6,7 +6,7 @@ The [English](../../../README.md) and [Simplified Chinese](../../../README.zh-CN
 
 ## Plates
 
-A plate joins several screens of the same demonstration on one PNG 2400 px wide, with equal outer edges and one corner radius, hairline, shadow and gap throughout. Every plate exists twice: the file ending in -en.png shows English screens and the file ending in -zh.png shows Chinese screens. Text inside the screens is at least 13 px at the 1200 px size used on the page.
+A plate joins several screens of the same demonstration on one PNG 2400 px wide, with equal outer edges and one corner radius, hairline, shadow and gap throughout. Every plate exists twice: the file ending in -en.png shows English screens and the file ending in -zh.png shows Chinese screens. The windows keep their real size: on a page 1200 px wide, their text is as large as in Obsidian.
 
 | Plate | What it shows |
 | --- | --- |
@@ -62,6 +62,6 @@ The vault, the people, the notes, the tasks, the comments, the answers and the f
 
 The diagrams come from small Python drawing scripts, with one layout for all four files of a name. They are checked on GitHub’s light and dark grounds at 1200 px for overlap, clipping and contrast before they go in. The banner and the golden O are drawn from the Orbit Brand path with the letters turned into shapes, so every system shows the same shapes.
 
-The plates are captured from the development build in an isolated Obsidian profile with the synthetic vault, then cropped and joined by a Headless Chrome page at 2400 px. The screen text and the captions come from the same demonstration data.
+The plates are captured from the development build in an isolated Obsidian profile with the synthetic vault. A Headless Chrome page then joins the windows at 2400 px, without scaling or cropping them. The screen text and the captions come from the same demonstration data.
 
 To change a picture, change its text or layout in the script, render the English and Chinese files in both colour schemes, and check them again at the width at which the page shows them.

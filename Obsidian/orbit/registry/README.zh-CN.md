@@ -40,6 +40,11 @@
 
 2026-12-30 03:37 负责人批准退役全部 29 个剩余旧键：15 个旧看板显示设置、上次打开的项目、第三方插件同步设置与快照记录、保存的 Obsidian Git 数值、4 个页面标记属性，以及 3 个操作和命令（都不带）。它们在 `old/<module>.jsonl` 中的记录使用 `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"`。磁盘上的既有文件保持不变，本决定不涵盖这 29 个之外的任何键。
 
+<a id="owner-2026-12-30-0341"></a>
+## 2026-12-30 03:41 负责人决定：旧数据不必带入新版
+
+2026-12-30 03:41 负责人决定：所有功能都要迁移到新版，旧数据和旧版本兼容不必考虑（功能是要迁移过来重构的，只是很多就数据处理和版本兼容不用考虑）。因此，接管只提供没有已知问题的部分。据此退役一个旧键：`team/orbit-sync/setting/signersPin`，即旧设备信任的签名密钥。这项功能由操作 `guard.pin-signers` 继续提供。退役的键在 `old/guard.jsonl` 中的记录使用 `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0341"`，旧文件仍留在 `.git/orbit-sync` 中。
+
 ## 导入模块的功能清单
 
 不要创建空的 `features.ts`，也不要用占位内容填充。模块的功能清单在 `<staging>/features/<module>.jsonl` 中准备好后，运行以下命令导入：

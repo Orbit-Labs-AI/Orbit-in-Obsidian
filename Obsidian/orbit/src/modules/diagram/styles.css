@@ -117,21 +117,19 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
 
   .orbit-diagrams-tools {
     position: absolute;
-    top: 6px;
-    right: 6px;
+    top: 2px;
+    right: 2px;
     z-index: 2;
     display: flex;
-    padding: 2px;
-    border-radius: 8px;
+    border-radius: 6px;
     opacity: 0;
     pointer-events: none;
     background: var(--orbit-diagram-bg);
-    box-shadow: 0 0 0 1px var(--orbit-diagram-edge), var(--shadow-s);
     transition: opacity 100ms ease;
   }
 
   /* The place at the very corner is that of Obsidian's sign for the source. */
-  .cm-embed-block .orbit-diagrams-tools { right: 40px; }
+  .cm-embed-block .orbit-diagrams-tools { right: 30px; }
   @media (hover: hover) {
     :is(.mermaid, .orbit-diagrams-frame):hover > .orbit-diagrams-tools { opacity: 1; pointer-events: auto; }
   }

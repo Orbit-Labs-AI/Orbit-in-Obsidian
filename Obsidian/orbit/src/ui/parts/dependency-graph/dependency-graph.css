@@ -279,7 +279,7 @@
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 5;
+    -webkit-line-clamp: 3;
     overflow-wrap: anywhere;
   }
 
@@ -329,13 +329,17 @@
 
   .orbit-dependency-graph[data-narrow] :is(.orbit-dependency-graph-heading, .orbit-dependency-graph-change) {
     display: flex;
-    align-items: flex-start;
+    align-items: baseline;
     min-inline-size: 0;
     max-inline-size: 100%;
   }
 
+  .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-change > .orbit-icon {
+    align-self: center;
+  }
+
   .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-day {
-    margin: 0.25em 0 0 0.5em;
+    margin-inline-start: 0.5em;
   }
 
   .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-says {
