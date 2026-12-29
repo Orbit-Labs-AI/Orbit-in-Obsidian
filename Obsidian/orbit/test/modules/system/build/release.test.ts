@@ -1,5 +1,5 @@
 import { Device, World } from "../../../kit/world/world.ts";
-import { offer, type Setup } from "../../../../src/kernel/index.ts";
+import { offer, Refusal, type Setup } from "../../../../src/kernel/index.ts";
 import { builds, checkBuild, newer, releaseNotes, restartBuild, type BuildHost } from "../../../../src/contracts/system-build.ts";
 import { systemModule } from "../../../../src/contracts/system.ts";
 import { net } from "../../../../src/contracts/services.ts";
@@ -49,6 +49,46 @@ test("official metadata is bound to the exact tag and is never fetched from a su
   equal(newer("0.1.0", "0.1.0-dev.99"), true);
   equal(newer("0.1.0-dev.99", "0.1.0"), false);
   equal(newer("0.1.0", "0.1.1-dev.1"), false);
+});
+
+test("release metadata never follows an unchecked redirect to another origin or clear text", { tags: ["system.verified-build-delivery"] }, async () => {
+  for (const location of ["http://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/latest", "https://not-official.invalid/asset", "https://github.com/elsewhere/release.json"]) {
+    const f = fixture(), seen: string[] = [];
+    const manual: Pick<Net, "fetch" | "online"> = { online: true, async fetch(request, signal) {
+      seen.push(request.url);
+      if (request.redirect === "manual") return { status: 302, headers: { location }, body: new Uint8Array() };
+      return f.network.fetch(request, signal);
+    } };
+    await rejects(official(manual, version, new AbortController().signal, hash), { code: "invalid" });
+    deepStrictEqual(seen, [root + "release.json"]);
+  }
+});
+
+test("a verified prerelease without a stable release stays current and switching off the network means offline", { tags: ["system.release-announcements"] }, async () => {
+  const world = new World(), f = fixture();
+  let off = false;
+  const host = {
+    version, hash, async installed() { return version; }, accepts: () => true,
+    rollback: () => undefined, changed: () => () => {}, async verify() {},
+  } as unknown as BuildHost;
+  class Here extends Device {
+    override setup(): Setup {
+      return { ...super.setup(), services: [offer(builds, host), offer(net, {
+        online: true, streams: false, async open() { throw Error("no streams"); },
+        async fetch(request, signal) {
+          if (off) throw new Refusal("off", "network disabled");
+          if (request.url.includes("/latest/")) return { status: 404, headers: {}, body: new Uint8Array() };
+          return f.network.fetch(request, signal);
+        },
+      })] };
+    }
+  }
+  const device = new Here(world, [{ of: systemModule, load: () => import("../../../../src/modules/system/index.ts") }]);
+  const orbit = await device.open();
+  equal((await world.finish(orbit.me.call(checkBuild, {}))).out.phase, "current");
+  off = true;
+  equal((await world.finish(orbit.me.call(checkBuild, {}))).out.phase, "offline");
+  await device.close();
 });
 
 test("a changed descriptor, an incomplete or duplicate sum, extra executable and wrong sizes never unlock a restart", {

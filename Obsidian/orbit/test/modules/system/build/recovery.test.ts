@@ -1,7 +1,7 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { BuildMemory, markAttempt, type BuildStorage } from "../../../../src/platform/services/system-build.ts";
+import { beginBuild, BuildMemory, markAttempt, type BuildStorage } from "../../../../src/platform/services/system-build.ts";
 import type { Release, BuildFile } from "../../../../src/contracts/system-build.ts";
 import { MemoryDisk, World } from "../../../kit/world/world.ts";
 
@@ -61,6 +61,46 @@ async function setup() {
   await active.stage(bad.receipt, good.receipt.version);
   return { disk, owner, storage, install, interrupt: (at: number) => { moved = 0; cut = at; } };
 }
+
+test("launch never waits for a stale restore marker or broken profile", { tags: ["system.build-rollback"] }, async () => {
+  const app = {
+    vault: { configDir: ".obsidian", adapter: {}, getName: () => "test" }, workspace: {},
+    loadLocalStorage: () => { throw Error("unavailable profile"); }, saveLocalStorage() {},
+  } as unknown as Parameters<typeof beginBuild>[0];
+  const boot = beginBuild(app, bad.receipt.version, () => true, true, new AbortController().signal);
+  equal(boot.entry[1].version, bad.receipt.version);
+  await boot.attached(false);
+});
+
+test("saving skips deferred tabs and saves loaded notes before the layout", { tags: ["system.deferred-reload"] }, async () => {
+  const calls: string[] = [];
+  const app = {
+    vault: { configDir: ".obsidian", adapter: {}, getName: () => "test" },
+    workspace: {
+      getLeavesOfType: () => [{ isDeferred: true, view: {} }, { view: { save() { calls.push("note"); } } }],
+      requestSaveLayout: () => ({ run() { calls.push("layout"); } }),
+    },
+    loadLocalStorage() {}, saveLocalStorage() {},
+  } as unknown as Parameters<typeof beginBuild>[0];
+  const boot = beginBuild(app, good.receipt.version, () => true, false, new AbortController().signal);
+  await boot.entry[1].save();
+  deepStrictEqual(calls, ["note", "layout"]);
+});
+
+test("the running bytes are archived offline without a check for updates", { tags: ["system.build-rollback"] }, async () => {
+  const { owner, storage, install } = await setup();
+  install(good);
+  await storage.save(undefined!);
+  const memory = owner();
+  await memory.started(good.receipt.version);
+  equal((await storage.load())?.good.contents["main.js"], good.contents["main.js"]);
+});
+
+test("mere attachment cannot promote a build that breaks ten seconds later", { tags: ["system.build-rollback"] }, async () => {
+  const { owner, storage } = await setup();
+  await owner().started(bad.receipt.version);
+  equal((await storage.load())?.good.receipt.version, good.receipt.version);
+});
 
 test("only the set which reached ready is kept; one failure or a sleeping takeover is not a rollback", {
   tags: ["system.build-rollback", "system.verified-build-delivery"],
