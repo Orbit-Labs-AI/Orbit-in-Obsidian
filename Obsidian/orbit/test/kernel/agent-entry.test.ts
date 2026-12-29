@@ -616,14 +616,14 @@ for (const way of ["rights", "answer", "read", "items", "show"]) test("the autom
   const more = async (caller: kernel.Caller) => { await caller.call(add, { title: "more" }); };
   const chain = drive(of, ctx => {
     const emit = () => { if (++steps < 100) ctx.emit(ping, "more"); };
-    if (way === "rights") ctx.rights(emit);
-    else if (way === "items") ctx.items(list, emit);
-    else if (way === "show") ctx.live(notes, {}, () => { if (++steps < 100) void orbit.show("chain.second", {}, end.signal).catch(error => errors.push(error.code)); });
-    else ctx.answer(titles, {}, () => { if (way === "answer") emit(); });
     ctx.hear(ping, async (_, caller) => {
       if (way === "items") ctx.give(list, String(steps));
       await more(caller);
     });
+    if (way === "rights") ctx.rights(emit);
+    else if (way === "items") ctx.items(list, emit);
+    else if (way === "show") ctx.live(notes, {}, () => { if (++steps < 100) void orbit.show("chain.second", {}, end.signal).catch(error => errors.push(error.code)); });
+    else ctx.answer(titles, {}, () => { if (way === "answer") emit(); });
     return { views: { "chain.second": (_: unknown, stay: kernel.Stay) => more(stay) }, operations: {
       titles: async (_: unknown, eye: kernel.Eye) => {
         const count = String([...eye.all(notes)].length);
