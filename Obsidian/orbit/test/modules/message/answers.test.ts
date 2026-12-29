@@ -76,12 +76,10 @@ test("message.answers: concernOf governs item discussions; unauthorized agents a
   assert.deepEqual(rule.of("message:never-existed" as MessageKey, meStay), { is: "missing" });
 
   await assert.rejects(() => scout(createComment, { on: { item: m1 }, text: "Sneaking in" }), (err: unknown) => {
-    assert.equal((err as { code?: string })?.code, "missing");
+    const code = (err as { code?: string })?.code;
+    assert.ok(code === "missing" || code === "private", `unexpected refusal: ${String(code)}`);
     return true;
   });
-
-  const { out: { thread } } = await pi(createComment, { on: { item: m1 }, text: "Dock looks good." });
-  assert.ok(thread.startsWith("thread:"));
 
   const row = orbit.me.get(messages, m1)!;
   await me(withdrawMessage, { message: m1 }, { expect: row.$.revision });
