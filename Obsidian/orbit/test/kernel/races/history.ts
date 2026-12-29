@@ -1,11 +1,13 @@
 import { comments } from "../../../src/contracts/comment.ts";
 import { createDecision, decisions } from "../../../src/contracts/decision.ts";
 import { decisionDrafts, keepDecisionDraft, listDecisionDrafts } from "../../../src/contracts/decision-drafts.ts";
+import type { FileKey } from "../../../src/contracts/document.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { World, type Cut } from "../../kit/world/world.ts";
 import type { Kind } from "../../kit/world/carriers.ts";
 import { minutes, team, type Desk } from "./team.ts";
 
+export const sweep = 32;
 type Fault = "torn publication" | "last text wins" | "other account";
 type Action = "task" | "comment" | "draft" | "note";
 type Step = { at: number } & (
@@ -22,7 +24,7 @@ export function history(seed: number): Plan {
     { at: pair[0], do: "note" }, { at: pair[1], do: "note" },
     { at: at(), do: "task" }, { at: at(), do: "comment" },
     { at: at(), do: "draft" }, { at: at(), do: "jump", by: w.pick([-1, 1]) * (1 + w.below(14)) * 86_400_000 },
-    { at: at(), do: "decision", cut: w.pick(["killed", "power"]), after: (seed >>> 0) % 16 },
+    { at: at(), do: "decision", cut: w.pick(["killed", "power"]), after: (seed >>> 0) % sweep },
   ];
   const mixed = steps.map(step => ({ step, order: w.random() })).sort((a, b) => a.order - b.order).map(({ step }) => step);
   mixed.splice(1 + w.below(mixed.length), 0, { at: at(), do: w.pick(["git", "sync", "cloud"] as const) });
@@ -42,7 +44,7 @@ function view(desk: Desk) {
   ].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-async function verify(desks: Desk[], words: Word[]) {
+async function verify(desks: Desk[], words: Word[], file: FileKey) {
   const views: string[] = [];
   for (const desk of desks) {
     for (const row of desk.orbit.me.all(decisionDrafts)) {
@@ -53,7 +55,9 @@ async function verify(desks: Desk[], words: Word[]) {
   for (const desk of desks) {
     const { world, orbit, disk } = desk;
     const { drafts } = (await world.finish(orbit.me.call(listDecisionDrafts, {}))).out;
-    const note = await desk.vault.service.read(minutes);
+    const state = (await desk.register()).about(file, orbit.me);
+    if (state.is !== "here" || state.path !== minutes) return "lost note";
+    const note = await desk.vault.service.read(state.path);
     const shared = view(desk);
     views.push(JSON.stringify([shared, note]));
     for (const { kind, text, author, interrupted } of words) {
@@ -78,10 +82,17 @@ async function verify(desks: Desk[], words: Word[]) {
 export async function explore(plan: Plan, fault?: Fault) {
   const { world, desks, meet, file, close, hub } = await team(plan.seed, plan.size, fault === "last text wins");
   const words: Word[] = [];
-  let cut = 0, partial = 0, duplicate = 0;
+  let boundary: { cut: Cut; after: number } | undefined;
+  let writes = 0, partial = 0, duplicate = 0;
+  let delayed: (() => void) | undefined;
   try {
     for (const step of plan.steps) {
       const desk = desks[step.at]!, { orbit, disk, person } = desk;
+      if (delayed && ["git", "sync", "cloud", "duplicate"].includes(step.do)) {
+        delayed();
+        delayed = undefined;
+        await world.run();
+      }
       switch (step.do) {
         case "jump":
           desk.skew += step.by;
@@ -99,13 +110,14 @@ export async function explore(plan: Plan, fault?: Fault) {
           const { from, path } = world.pick(choices), content = from.disk.peek(path)!;
           if (step.do === "partial") {
             disk.put(path, content.slice(0, world.below(content.length)));
+            delayed = () => desk.disk.put(path, content);
             partial++;
           } else {
             disk.put(path, content);
+            await world.run();
+            disk.put(path, content);
             duplicate++;
           }
-          await world.run();
-          disk.put(path, content);
           await world.run();
           continue;
         }
@@ -142,28 +154,30 @@ export async function explore(plan: Plan, fault?: Fault) {
         }
         case "decision": {
           await world.finish(orbit.me.call(keepDecisionDraft, { question: text }, { press: orbit.press() }));
+          const before = desk.fuse.used;
           desk.fuse.left = step.after;
           let sent = false;
           const pending = orbit.me.call(createDecision, { question: text, options: [{ words: "Yes" }, { words: "No" }], voters: ["ann", "bob"] }, { press: orbit.press() });
           const finished = pending.then(() => { sent = true; }, (error: unknown) => ({ error }));
           await world.run();
-          if (desk.fuse.dead) cut++;
+          writes = desk.fuse.used - before;
+          if (desk.fuse.dead) boundary = { cut: step.cut, after: step.after };
           else {
             const rejected = await world.finish(finished);
             if (rejected) throw rejected.error;
           }
           word.interrupted = !sent;
-          desk.cut(step.cut);
-          await desk.open();
+          await desk.restart(step.cut);
           break;
         }
       }
     }
+    delayed?.();
     for (const desk of [...desks, ...desks]) await meet(desk, "git");
     const arrived = desks.reduce((n, desk) => n + words.filter(word =>
       word.kind !== "draft" && word.author !== desk && desk.disk.names().some(path => desk.disk.peek(path)!.includes(word.text))).length, 0);
     const leaked = words.some(word => word.kind === "draft" && [...hub.files.values()].some(file => file.includes(word.text)));
-    return { failure: leaked ? "private word shared" : await verify(desks, words), typed: words.length, arrived, cut, partial, duplicate };
+    return { failure: leaked ? "private word shared" : await verify(desks, words, file), typed: words.length, arrived, cut: Number(!!boundary), boundary, writes, partial, duplicate };
   } finally {
     await close();
   }
