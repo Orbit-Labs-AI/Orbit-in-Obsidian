@@ -63,7 +63,19 @@
       min-block-size: var(--orbit-target);
     }
 
+    /* The room of a finger lies around each word alike, so that all words stand at one distance. */
+    .orbit-disclosure[data-as="tabs"] .orbit-disclosure-line {
+      gap: 2px;
+      margin-inline-start: -9px;
+    }
+
+    .orbit-disclosure-tab {
+      justify-content: center;
+      padding-inline: 9px;
+    }
+
     .orbit-disclosure-tab[data-open] {
+      background-origin: content-box;
       background-position: 0 calc(100% - 7px);
     }
   }
