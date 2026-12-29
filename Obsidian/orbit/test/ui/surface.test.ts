@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { effect, signal } from "@preact/signals";
 import { one, shape, text, whole, type Json } from "../../src/kernel/index.ts";
+import { long } from "../../src/ui/long.ts";
 import { Looks } from "../../src/ui/shell/looks.ts";
 import type { Ground } from "../../src/ui/component.ts";
 import type { Host } from "../../src/ui/host.ts";
@@ -113,7 +114,7 @@ function fakeKernel() {
 const viewType = shape({ search: text(60), tab: one("active", "past"), order: shape({ by: text(16), limit: whole(1, 100) }) });
 const normal = { search: "", tab: "active", order: { by: "title", limit: 20 } } as const;
 
-test("a tab keeps each field that still fits and forgets removed fields, without trusting the old shape", () => {
+test("a tab keeps each field that still fits and forgets removed fields, without trusting the old shape", { tags: ["ui.move-window"] }, () => {
   const { life, ground } = fakeHost(), { screen, stay } = fakeKernel();
   const look = { search: "半句", tab: "deleted", order: { by: "day", limit: -1 }, removed: "old" };
   const saved: Json[] = [];
@@ -127,7 +128,7 @@ test("a tab keeps each field that still fits and forgets removed fields, without
   assert.equal(saved.length, 2);
 });
 
-test("a copied tab starts with the same controls but keeps its own changes across a restart", () => {
+test("a copied tab starts with the same controls but keeps its own changes across a restart", { tags: ["ui.move-window"] }, () => {
   const storage = fakeKeep(), looks = new Looks(storage);
   const tab = (key?: string) => {
     const { life, ground } = fakeHost(), { screen, stay } = fakeKernel();
@@ -146,6 +147,19 @@ test("a copied tab starts with the same controls but keeps its own changes acros
   const restart = new Looks(storage);
   assert.deepEqual(restart.open(first.key, () => {}).value, { ...normal, search: "map" });
   assert.deepEqual(restart.open(copy.key, () => {}).value, { ...normal, search: "map copy" });
+});
+
+test("a long list draws the focus outside the visible slice and follows its key after a removal", { tags: ["ui.chunked-lists"] }, () => {
+  const { life, ground } = fakeHost();
+  const keys = signal(Array.from({ length: 10_000 }, (_, i) => String(i)));
+  const rows = long({ life, ground }, keys, { guess: signal(30) });
+  const last = () => rows.drawn(rows.index("9999"));
+  assert.ok(last().length < 30);
+  assert.deepEqual(last().at(-1), { index: 9999, away: 9999 * 30 });
+  keys.value = keys.value.slice(1);
+  assert.equal(rows.index("0"), -1);
+  assert.deepEqual(last().at(-1), { index: 9998, away: 9998 * 30 });
+  life.end();
 });
 
 test("bindSurface ends life on leaving, module abort, or screen abort, and ignores already-aborted signals", () => {

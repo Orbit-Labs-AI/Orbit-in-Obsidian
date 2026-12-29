@@ -196,7 +196,7 @@ export const table: readonly Proof[] = [
     await screen.rest(800);
     assert.equal(await screen.run(() => document.querySelector(".orbit-layer[data-kind=hint]")), null);
   } },
-  { name: "of ten thousand rows few are in the page, one that changes draws one, and scrolling either way draws none again", async run({ screen }) {
+  { tags: ["ui.chunked-lists"], name: "of ten thousand rows few are in the page, one that changes draws one, and scrolling either way draws none again", async run({ screen }) {
     await screen.run(stand, 10_000);
     await screen.rest(100);
     const seen = await screen.run(async () => {

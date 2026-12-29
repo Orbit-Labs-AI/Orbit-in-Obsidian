@@ -316,7 +316,7 @@ export const schedule: readonly Proof[] = [
     },
   },
   {
-    name: "schedule pointer drag moves across days, timeline resize lengthens bar, and external change mid-drag cancels cleanly",
+    tags: ["ui.components"], name: "schedule pointer drag moves across days, timeline resize lengthens bar, and external change mid-drag cancels cleanly",
     async run({ screen }) {
       await screen.run(mountSample, { mode: "month" });
       await screen.rest(60);
