@@ -5,6 +5,7 @@ import { addressKey, CJK, noWish, sameAddress, type Address, type Choice, type T
 import { isOpaqueId } from "../../shared/author.ts";
 import { createMatchIndex } from "../../shared/match/index.ts";
 import { asWritten, fill, type Host, type Words } from "../../ui/index.ts";
+import { watchPickerRoom } from "../../ui/parts/picker/room.ts";
 import { fold, written, type Names } from "./names.ts";
 import { goesOn, type HeadingRow, type NoteRow, type Notes } from "./notes.ts";
 import type { FileKey } from "../../contracts/document.ts";
@@ -57,6 +58,7 @@ export function listOf({ host, notes, agents, names, fileOf, register }: Known):
   return {
     notAfter: new RegExp(`(?!${CJK})[\\p{L}\\p{N}_@/\\\\.+-]`, "u"),
     find({ query, inside, signal, sends, asksAgents }) {
+      watchPickerRoom(host, signal);
       const [note] = inside;
       if (note?.is === "note") return within(note, query, inside, signal);
       const mine = agents().filter(row => !row.place || sends && asksAgents);
@@ -74,13 +76,18 @@ export function listOf({ host, notes, agents, names, fileOf, register }: Known):
         parent.append(made);
         return made;
       };
-      line.classList.add("mod-complex");
+      line.classList.add("mod-complex", "orbit-picker-mention");
       const sign = host.icon(ICONS[row.is]);
       if (sign) add(add(line, "suggestion-icon"), "suggestion-flair").append(sign);
       const content = add(line, "suggestion-content");
-      add(content, "suggestion-title", row.is === "says" ? say(row.says) : "title" in row ? row.title : row.is === "agent" ? titleOf(row) : row.name);
-      const note = row.is === "agent" ? [detailOf(agents(), row) || row.place?.on, say(row.can ? words.agent : words.cannot)].filter(Boolean).join(" · ") : row.is === "heading" ? say(fill(words.heading, { level: row.level })) : row.is === "paragraph" ? say(["段落", "Paragraph"]) : row.is === "sentence" ? say(["句子", "Sentence"]) : row.is === "note" ? row.folder : "";
-      if (note) add(content, "suggestion-note", note);
+      const title = row.is === "says" ? say(row.says) : "title" in row ? row.title : row.is === "agent" ? titleOf(row.place ?? row) : row.name;
+      add(content, "suggestion-title", title).title = title;
+      const note = row.is === "agent" ? agentNote(agents(), row, say)
+        : row.is === "heading" ? say(fill(words.heading, { level: row.level }))
+        : row.is === "paragraph" ? say(["段落", "Paragraph"])
+        : row.is === "sentence" ? say(["句子", "Sentence"])
+        : row.is === "note" ? row.folder : "";
+      if (note) add(content, "suggestion-note", note).title = note;
     },
     into: row => row.is === "note" || row.is === "heading" || row.is === "paragraph" && row.parts.length > 0,
     text(row, { query }: TriggerAsking<Row>) {
@@ -97,12 +104,20 @@ export function listOf({ host, notes, agents, names, fileOf, register }: Known):
     },
   };
 }
-const titleOf = (row: AgentRow): string => isOpaqueId(row.name) ? words.agent[1] : row.name;
+const titleOf = ({ name }: { readonly name: string }): string => isOpaqueId(name) ? words.agent[1] : name;
+const label = (one: AgentRow, value?: string): string => value && !isOpaqueId(value, [one.agent.person, one.agent.agent, one.place?.device]) ? value.trim() : "";
+
+function agentNote(agents: readonly AgentRow[], row: AgentRow, say: (words: Words) => string): string {
+  const remote = row.place && !row.place.mine, owner = remote && label(row, row.owner);
+  const detail = detailOf(agents, row);
+  const who = owner && !detail && say(fill(words.owner, { owner }));
+  return [who, detail || label(row, row.place?.on), say(!row.can ? words.cannot : remote ? words.ready : words.agent)].filter(Boolean).join(" · ");
+}
 
 function detailOf(agents: readonly AgentRow[], row: AgentRow): string {
   const peers = agents.filter(other => fold(titleOf(other)) === fold(titleOf(row)));
   if (peers.length < 2) return "";
-  const label = (one: AgentRow, value?: string): string => value && !isOpaqueId(value, [one.agent.person, one.agent.agent]) ? value.trim() : "";
+
   const owner = label(row, row.owner), device = label(row, row.device);
   const sameOwner = peers.filter(other => fold(label(other, other.owner)) === fold(owner));
   if (owner && sameOwner.length === 1) return owner;
