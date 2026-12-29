@@ -60,7 +60,16 @@
 3. 点**选择模型**，挑一个模型后点**使用这个模型**；再在**回答与费用**下把 **每月费用限额（估算）** 设为你在本机可接受的上限。
    这时你会看到所选模型和费用估算显示在 **Agent** 页面顶部的摘要句中。
 
-<!-- SVG: agent-collaboration-flow -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: agent-collaboration-flow -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/agent-collaboration-flow-zh-dark.svg">
+    <img src="../assets/readme/agent-collaboration-flow-zh-light.svg" alt="一次提问分四步：选中笔记里的一句话并输入 @AlphainO；它在这台设备上找到一篇笔记、一项任务和一条记忆，私密笔记不会用在别人能看到的回答里；第一次发送之前列出发给谁、发什么、谁付费和价格，由你同意；回答附上出处，可以放进笔记，也可以撤销。" width="100%">
+  </picture><br>
+  <em>从选中一句话到带出处的回答：找资料在本机完成，发送要你同意，写进笔记也由你决定。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 4. 打开 `Autumn Survey.md`，选中一句关于盐度的文字，从命令面板运行**就这里问 AlphainO**（或者在段落里输入 `@` 选中 AlphainO 后点**提问**）。
    这时你会看到 Orbit 在首次对外发送前暂停，列出接收方、付费账号与预估费用。
@@ -92,7 +101,16 @@
 
 走完这篇教程后，两台设备会通过 Obsidian Sync 双向同步，电脑同时向 Git 做自动实时备份且不覆盖双向同步。你还会亲手解决一次冲突，并从修改记录里找回旧段落。大约需要 20 分钟，需要两台设备都已开通 Obsidian Sync，且电脑上的仓库文件夹已经初始化 Git 并推送过一次远端。
 
-<!-- SVG: sync-privacy-boundary -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: sync-privacy-boundary -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/sync-privacy-boundary-zh-dark.svg">
+    <img src="../assets/readme/sync-privacy-boundary-zh-light.svg" alt="六类内容各能走多远：笔记和附件、任务与评论可以到你的其他设备和团队成员；私密记录只在个人仓库里随你到其他设备，不进入团队的 Git；搜索索引、草稿和 API 密钥留在这台设备上；提问时附上的原文在你同意以后才发给你选的模型服务。" width="100%">
+  </picture><br>
+  <em>笔记和共享记录随同步方式到达别处，私密记录停在团队的 Git 之前，索引和密钥不离开这台设备。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 1. 在两台设备的 Obsidian Sync 中连接同一个远程仓库，等第二台设备完成首次下载后再开始编辑。
    这时你会看到 `Autumn Survey.md` 和 `Orbit-Ob/` 已经同时出现在两台设备上。
@@ -128,7 +146,16 @@
 
 走完这篇教程后，你会先排查笔记里的排版缺陷，确认私密草稿、页边评论和仓库路径都不会被带出，再把干净的 PDF 和 Word 文件存到电脑上。大约需要 15 分钟，只需准备一篇带标题、至少一条内部链接和一条页边评论（或一份放在 `private` 文件夹里的笔记）的报告草稿。
 
-<!-- SVG: export-gate -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: export-gate -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-zh-dark.svg">
+    <img src="../assets/readme/export-gate-zh-light.svg" alt="左边是仓库里的笔记，右边是导出的文件。正文一字不改；统计图固定成当时的结果；内部链接改成文字，PDF 可以另选；提及去掉 @。隐藏注释、页边评论和私密嵌入留在仓库里。导出之前会列给你看。" width="100%">
+  </picture><br>
+  <em>交出去的只有该交的内容，留下了什么在导出之前就能看到。</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 1. 打开 `Autumn Survey.md`，加上一条指向另一篇笔记的链接（如 `[[Station B Raw Notes]]`），再选中一句话运行**评论选中的文字或整篇笔记**并点**评论**留下一条页边评论。
    这时你会看到评论挂在正文旁的页边，Markdown 原文保持不变。

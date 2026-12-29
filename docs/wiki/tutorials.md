@@ -60,7 +60,16 @@ At the end of this walkthrough, your device keychain holds one model account wit
 3. Press **Choose a model**, pick a model, and press **Use this model**. Then under **Answers and spending**, set **Monthly cost limit (estimated)** to an amount you are comfortable spending on this device.
    You should see the chosen model and spending estimate appear in the summary sentence at the top of **Agents**.
 
-<!-- SVG: agent-collaboration-flow -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: agent-collaboration-flow -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/agent-collaboration-flow-en-dark.svg">
+    <img src="../assets/readme/agent-collaboration-flow-en-light.svg" alt="One question in four steps. You select a sentence in a note and type @AlphainO. It finds a note, a task and a memory on this device; a private note is left out if others see the answer. Before the first request you see who receives what, who pays and at what price, and agree. The answer names its source and can be put into the note or undone." width="100%">
+  </picture><br>
+  <em>From a selected sentence to an answer with sources: the search happens on this device, sending needs your agreement, and you decide what enters the note.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 4. Open `Autumn Survey.md`, select a sentence about salinity, and run **Ask AlphainO about this** from the command palette (or type `@` in a paragraph, pick AlphainO, and press **Ask**).
    You should see Orbit pause before the first outbound call and display who will receive the text, which account pays and the estimated price.
@@ -92,7 +101,16 @@ For details on local models, Pi subscriptions and memory timelines, see [Choose 
 
 At the end of this walkthrough, two devices sync through Obsidian Sync while your computer keeps automatic Git backups without pulling over Obsidian Sync. You will also resolve a conflicting edit and restore an earlier paragraph from edit history. Plan about 20 minutes. You need Obsidian Sync on both devices and a Git repository initialized in the vault folder on your computer with a pushed remote.
 
-<!-- SVG: sync-privacy-boundary -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: sync-privacy-boundary -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/sync-privacy-boundary-en-dark.svg">
+    <img src="../assets/readme/sync-privacy-boundary-en-light.svg" alt="How far six kinds of things travel. Notes, attachments, tasks and comments reach your other devices and team members. Private records reach your other devices only in a personal vault and never the team's Git. The search index, drafts and API keys stay on this device. Passages in a question go to the model service you chose only once you agree." width="100%">
+  </picture><br>
+  <em>Notes and shared records travel with sync, private records stop before the team's Git, and the index and keys never leave this device.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 1. Connect both devices to the same remote vault inside Obsidian Sync and wait until the initial download finishes on the second device.
    You should see `Autumn Survey.md` and `Orbit-Ob/` present on both devices before you start editing.
@@ -128,7 +146,16 @@ For every sync state and conflict rule, see [Keep your computers in step](../gui
 
 At the end of this walkthrough, you have checked a report note for broken markup, confirmed that private drafts, margin comments and vault paths stay out, and saved clean PDF and Word files on your computer. Plan about 15 minutes. You need a note with at least one heading, one internal link to another note, and one margin comment (or a separate note inside a `private` folder).
 
-<!-- SVG: export-gate -->
+<!-- markdownlint-disable MD033 -->
+<!-- picture: export-gate -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/export-gate-en-dark.svg">
+    <img src="../assets/readme/export-gate-en-light.svg" alt="On the left the note in the vault, on the right the exported file. The text goes out letter by letter, a chart keeps its result of now, an internal link becomes words, with other choices for PDF, and a mention loses its @. Hidden comments, margin comments and private embeds stay in the vault. The list is shown before the export." width="100%">
+  </picture><br>
+  <em>Only what is meant for others goes out, and you see beforehand what stays.</em>
+</p>
+<!-- markdownlint-enable MD033 -->
 
 1. Open `Autumn Survey.md`, add a link to another note such as `[[Station B Raw Notes]]`, and add a quick margin comment by selecting a sentence and running **Comment on the selection or the note** then **Comment**.
    You should see the comment stand in the margin beside the text without altering the Markdown body.
