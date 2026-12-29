@@ -10,9 +10,9 @@ export interface Said { /** None while Orbit is at work: that is neither good no
 
 /** Whose turn it is with a file that isn't in step. */
 export const turns: Readonly<Record<HeldWhy, "you" | "orbit" | "rule">> = {
-  emptied: "you", uncertain: "you", checkout: "you", clash: "you", many: "you", unexpected: "you",
+  rights: "you", emptied: "you", uncertain: "you", checkout: "you", clash: "you", many: "you", unexpected: "you",
   later: "orbit", open: "orbit", busy: "orbit", restore: "orbit",
-  rights: "rule", protected: "rule", "top-level": "rule", "team-file": "rule", "unverified-device": "rule", attributes: "rule",
+  protected: "rule", "top-level": "rule", "team-file": "rule", "unverified-device": "rule", attributes: "rule",
   unsigned: "rule", "move-blocked": "rule", "kept-copy": "rule", private: "rule", excluded: "rule", "shared-before": "rule", unknown: "rule", "too-large": "rule", hidden: "rule", name: "rule", "type-off": "rule", "other-types-off": "rule", full: "rule",
 };
 

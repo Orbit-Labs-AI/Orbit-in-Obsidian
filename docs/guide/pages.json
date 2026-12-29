@@ -1116,9 +1116,11 @@
           "zh": "查看问题",
           "for": "everybody",
           "from": [
-            "lint"
+            "lint",
+            "mention"
           ],
           "owns": [
+            "mention.unclear",
             "lint.check",
             "lint.in-text",
             "lint.list",
@@ -2309,11 +2311,14 @@
           "zh": "阅读消息和报告",
           "for": "everybody",
           "from": [
-            "message"
+            "message",
+            "notify"
           ],
           "owns": [
             "message.board",
             "message.report",
+            "message.old-messages",
+            "notify.personal-device-migration",
             "message.from-orbit",
             "message.waiting",
             "message.find",
@@ -4049,6 +4054,7 @@
           "owns": [
             "access.rules",
             "access.lock",
+            "access.protect",
             "access.explorer-hints",
             "card.respect-rules"
           ]
@@ -4785,6 +4791,8 @@
       "features": [
         "access.lock",
         "access.note-policy",
+        "access.protect",
+        "access.rules",
         "agent.notification-attribution",
         "board.faults",
         "board.menu",

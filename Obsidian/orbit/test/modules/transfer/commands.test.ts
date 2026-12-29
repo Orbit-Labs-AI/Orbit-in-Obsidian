@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
+import type { Way } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
 import {
   LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, translateExportedShortcuts, translateHotkeys,
 } from "../../../src/modules/transfer/commands.ts";
@@ -110,4 +112,14 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.ok(res.untranslatable.some(u => u.oldFullId === "orbit-sync:sync-now" && u.fate === "unavailable" && u.targetId === "orbit:sync.run"));
     assert.ok(res.untranslatable.some(u => u.oldFullId === "orbit-personal:show-history" && u.fate === "unavailable" && u.targetId === "orbit:history.open"));
   });
+});
+
+it("a shortcut of dev.23 leads to the command that takes its place", { tags: ["comment.side-view", "comment.write"] }, () => {
+  const given = modules.flatMap(({ of }) => (of.gives ?? []).flatMap(one => "kind" in one && one.kind === "command" ? [one] : []));
+  const led = given.filter(({ id }) => id.startsWith("comment.")).flatMap(({ id, data }) => ((data as Way).replaces ?? []).map(old => {
+    const [, plugin, , command] = old.split("/");
+    return [old, LEGACY_COMMAND_MAP.get(plugin + ":" + command)?.newFullId, "orbit:" + id] as const;
+  }));
+  assert.ok(led.length > 5);
+  assert.deepEqual(led.filter(([, now, wanted]) => now !== wanted), []);
 });

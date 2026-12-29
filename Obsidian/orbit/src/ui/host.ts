@@ -72,6 +72,27 @@ export interface Picked {
   /** More than one with several cursors. Empty: words are selected, but nobody can say for certain where they stand in the note. */
   readonly spans: readonly { readonly from: number; readonly to: number }[];
 }
+/**
+ * A note in which somebody points at a place without selecting it: a selection would open the source of tables and formulas,
+ * and the text would move. All offsets are counted as in `Picked`.
+ */
+export interface NotePointing {
+  readonly ground: Ground;
+  /** Ends with its owner, and when the note, its pane or its mode goes. */
+  readonly life: Life;
+  readonly text: Live<string>;
+  /** Where somebody begins: at the cursor, in the reading view at the first line in sight. */
+  readonly begin: number;
+  /** Above the text of this pane, for what can be done meanwhile. It can take the keyboard, so that nobody writes into the note. */
+  readonly strip: HTMLElement;
+  /** What scrolls: here the presses are heard. */
+  readonly place: HTMLElement;
+  /** Frames this place, and with `reveal` brings it into sight; null takes the frame away. */
+  frame(span: { readonly from: number; readonly to: number } | null, reveal: boolean): void;
+  /** The character under the pointer; null beside the text. */
+  at(event: MouseEvent): number | null;
+}
+
 export interface Cursor {
   readonly path: string;
   readonly text: string;
@@ -97,7 +118,9 @@ export interface Notes {
    * Opens the note in the tab that the person has chosen for this, or in a new one, unfolds what hides the place and marks it. `gone`: the note is open, but the place isn't there any more; `none`: there is no such note.
    * `current` says whether a span still belongs to the text as it stands.
    */
-  show(path: string, place?: NotePlace | { readonly from: number; readonly to: number }, how?: ((text: string) => boolean) | { readonly fresh?: boolean; readonly current?: (text: string) => boolean }, target?: { readonly beside?: "here" | "tab" | "split" | "window"; readonly page?: number }): Promise<"shown" | "gone" | "none" | void>;
+  show(path: string, place?: NotePlace | { readonly from: number; readonly to: number }, how?: ((text: string) => boolean) | { readonly fresh?: boolean; readonly quiet?: boolean; readonly current?: (text: string) => boolean }, target?: { readonly beside?: "here" | "tab" | "split" | "window"; readonly page?: number }): Promise<"shown" | "gone" | "none" | void>;
+  /** Lets the person point at a place of this note where it is open; null where it isn't. */
+  point?(path: string, owner: Life): NotePointing | null;
 }
 
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
@@ -112,7 +135,11 @@ export interface NoteMargin {
   readonly life: Life;
   /** Somebody points at the strip or works in it. */
   readonly inUse: Live<boolean>;
-  /** Brings the words of this card into the window. */
+  /** A mouse rests in the strip, and nobody types or drags. */
+  readonly rests: Live<boolean>;
+  /** Checks what room this pane has for cards of this width, even while no card is shown yet. */
+  roomNow(width: number): "free" | "moves" | "none";
+  /** Brings the words of this card (or "foot:" for the unlocated list) into the window. */
   scrollTo(card: string): void;
 }
 export interface MarginOwner {

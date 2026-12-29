@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values } from "../../contracts/detail.ts";
+import { history, noRoom, type Act, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values } from "../../contracts/detail.ts";
 import type { ComposerHandle } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Day, Key, Name, Open, Revision, Stamp } from "../../kernel/index.ts";
@@ -18,6 +18,11 @@ import { both, idOf, inside, Opened, pair, sentOf, text, View, words, type Close
 import { BlankView } from "./blank-view.ts";
 
 export { BlankView, pair, sentOf, type DetailForm };
+
+export const momentOf = (at: string): Words => {
+  const time = new Date(at);
+  return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
+};
 
 function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>, begun?: ReadonlySet<string>) {
   const values = shownOf(page.now.value)?.values ?? {};
@@ -41,6 +46,7 @@ function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focuse
 export class PageView extends View {
   readonly page: Page;
   /** What was asked for under Add: a text that has no words yet, or a part that is being changed. */
+  readonly historyAt = state<{ act: string } | null>(null);
   readonly #begun = state<ReadonlySet<string>>(new Set());
   /** What a link leads to stands open, whatever this person has folded. */
   readonly #unfolded = state<Unfolded>(undefined);
@@ -162,8 +168,9 @@ export class PageView extends View {
     if (this.otherAccount || !field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${this.otherAccount ? "other:" : ""}${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
+        ...(/^(task|decision):/.test(page.key) && { askAbout: page.key, asksAgents: true }),
         shape, get label() { return screen.say(label); }, draft: this.draft(name), base, get hint() { return hint ? screen.say(pair(hint)) : ""; },
-        send: async (typed, { base: from }) => screen.sent(await page.save(name, typed, (from ?? base) as Text)),
+        send: async (typed, { base: from, picks }) => screen.sent(await page.save(name, typed, (from ?? base) as Text, picks)),
         ...(shape === "long" && { onTick: async tick => {
           const now = page.text(name), next = now && ticked(now.text, tick);
           if (!next) return { failed: screen.say(words.moved) };
@@ -189,20 +196,19 @@ export class PageView extends View {
       nameOf: id => stay.nameOf(id),
     });
   }
+  authorName(input: AuthorInput): Words { return authorLabel(this.#author(input)); }
+
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
     const by = authorOf(stamp), at = writtenAt(stamp);
-    const when = at ? (() => {
-      const time = new Date(at);
-      return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
-    })() : null;
+    const when = at ? momentOf(at) : null;
     if (!by) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
     const named = this.#author(stamp);
     if (this.workspace === "solo" && named.you) return when ?? words.unknownOrigin;
     const who = authorLabel(named);
     return when ? fill(words.wroteBy, { who, when }) : who;
   }
-  version({ path, field }: Rival, { value }: Version): Words {
+  version({ path, field }: Pick<Rival, "path" | "field">, { value }: Version): Words {
     const described = this.page.code.version?.(this.page.key, path, value, this.page.stay);
     if (described !== undefined) return asWritten(described);
     const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
@@ -234,9 +240,13 @@ export class PageView extends View {
   }
 
   lineWords(line: Line, linked = false): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "at" in one ? momentOf(one.at) : "day" in one ? inside(both(language => formatDay(one.day, language)))! : this.authorName(one)]])));
   }
   line(line: Line, at: number): Child {
+    const read = line.read;
+    if (read && this.page.parts.some(part => part.name === history.id)) return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line), exits: [{
+      label: ["阅读全文", "Read all"], onPress: () => { this.historyAt.value = { act: read }; this.#unfolded.value = history.id; },
+    }] });
     const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: beside => { this.go(one.item, beside); } })]] : []));
     return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, true), places, tone: line.tone ?? "ink" });
   }
@@ -555,7 +565,7 @@ export class PageView extends View {
           key: here ? `${name}:${here}:${turn}` : name,
           of: { module: part.module ?? page.data.kind, load },
           ui: screen.ui,
-          input: { item: page.key, at: here },
+          input: name === history.id ? this : { item: page.key, at: here },
           cause: words.failed,
           density: "inline",
           onClose: () => { screen.close(); },
@@ -613,6 +623,7 @@ export class PageView extends View {
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
+      page.report.value && this.line(page.report.value, -1),
       page.question.value ? this.question() : editing ? h(ActionRow, { key: "editing", label: words.doable }, h(Button, { tone: "main", icon: "check", label: words.edited, onPress: () => { this.finish(editing); } })) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false), this.isPhone())),
       h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, as: "tabs", folds: this.folds(attached), open: this.#unfolded }),
     ];

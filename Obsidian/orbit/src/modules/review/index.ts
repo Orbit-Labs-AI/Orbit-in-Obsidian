@@ -1,3 +1,4 @@
+import { talk } from "./talk.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
@@ -45,6 +46,7 @@ export const reviewWithRoster = (roster: MemberRoster = () => []) => implement(r
       ...openWaitingOperation(context, reads, names, panes),
     },
     gives: {
+      "review.talk": talk,
       "review.ask": askDialogDraw(context, reads, names, roster),
       "review.board": reviewBoardCode(context, reads, () => register.now),
       "review.counted": countedReviews(reads),

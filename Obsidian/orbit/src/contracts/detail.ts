@@ -1,10 +1,11 @@
-import { collection, contract, flag, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
+import { collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
+import type { Meant } from "./mention.ts";
 import type { Face } from "./ui.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Json, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
-export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string }
+export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string; readonly names?: Meant }
 
 declare const made: unique symbol;
 export interface Act { readonly [made]: true; readonly by: AnyOperation; readonly input: unknown; readonly expect: readonly Revision[] }
@@ -151,9 +152,8 @@ export const itemKind = <const K extends string>(kind: K) => ({
 });
 
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
-/** A name says the same in both languages, such as several people or a part of a sentence. */
-export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
-export interface Line { readonly of?: string; readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
+export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string; readonly agent?: string } | { readonly day: Day } | { readonly at: string };
+export interface Line { readonly of?: string; readonly words: Name; readonly read?: string; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
 export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number | Name>> }
@@ -226,6 +226,7 @@ export interface PartCode {
 /** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly face?: Face; readonly refused?: Name }
 export interface ItemCode {
+  readonly report?: (item: Key, stay: Stay) => Promise<Line | null>;
   readonly version?: (item: Key, path: string, value: unknown, stay: Stay) => string | undefined;
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;
   readonly now?: (item: Key, stay: Stay) => ItemNow;
@@ -341,18 +342,22 @@ export const openNotes = setting({
 
 export const sideView = view({ id: "detail.side", feature: "detail.side", name: { zh: "详情", en: "Details" }, icon: "panel-right", place: "side", input: shape({ item: maybe(item), at: inPlace.at }) });
 
-const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(20_000);
+export const history = give(parts, {
+  id: "detail.history", feature: "task.history",
+  data: { on: "every", name: { zh: "历史", en: "History" }, place: "folded", order: 10_000, as: "own" },
+});
+const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(1_200_010);
 export const listChanges = operation({
-  id: "detail.list-changes", feature: "task.history", does: "read", agent: "may",
+  id: "detail.list-changes", feature: "detail.item", does: "read", agent: "may",
   name: { zh: "查看条目的历史", en: "List the changes of an item" },
   what: { zh: "谁在什么时候把哪个字段从什么改成了什么，以及附上的理由；新的在前。", en: "Who changed which field from what to what, when, and the reason that was given; the latest first." },
-  input: shape({ item, after: maybe(text(200, { zh: "上一次回答的 more", en: "`more` of the answer before" })), limit: maybe(whole(1, 100)) }),
+  input: shape({ item, act: maybe(text(80, { zh: "只看这一次修改", en: "Only this change" })), after: maybe(text(200, { zh: "上一次回答的 more", en: "`more` of the answer before" })), limit: maybe(whole(1, 100)) }),
   output: shape({
     changes: list(shape({
-      act: text(80), at: orNull(moment()), by: orNull(by, { zh: "不能查证时为 null", en: "Null where it can't be verified" }), did: text(200, { zh: "做了什么，例如 task.submit", en: "What was done, such as task.submit" }), reason: text(20_000),
-      fields: list(shape({ field: text(60), name: text(200), from: value, to: value }), 60),
+      act: text(80), source: one(["here", "away", "import"]), what: one(["created", "changed", "deleted", "restored"]), at: orNull(moment()), by: orNull(by, { zh: "不能查证时为 null", en: "Null where it can't be verified" }), did: text(200, { zh: "做了什么，例如 task.submit", en: "What was done, such as task.submit" }), reason: text(20_000),
+      fields: list(shape({ field: text(60), name: text(200), from: value, to: value, known: flag({ zh: "能查证原来的值", en: "The old value can be verified" }) }), 60),
     }), 100),
-    more: orNull(text(200)),
+    more: orNull(text(200)), partial: flag({ zh: "有一部分历史还无法读取", en: "Some history is unavailable" }),
   }),
   refuses: { missing: { zh: "找不到这一条", en: "This item can't be found" } },
   example: { input: { item: "task:it12bhwxblp5xmmv", limit: 10 } },
@@ -362,17 +367,13 @@ export const showing = signal<{ readonly item: Key; readonly open: boolean }>({ 
 
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
 
-export const toBuild = {
-  "task-past": { operations: { listChanges } },
-} as const;
-
 export const detailModule = contract({
   id: "detail", name: { zh: "详情", en: "Details" }, what: { zh: "不论从哪里点开，条目都在同一个弹窗里打开。", en: "Opens any item in one dialog, the same from everywhere." },
   collections: [blanks],
-  operations: { copyLink, dropBlank, keepBlank, openItem, openNew, openNote },
+  operations: { copyLink, dropBlank, keepBlank, listChanges, openItem, openNew, openNote },
   settings: [openNotes],
   signals: [showing],
-  gives: [copyLinkMenu, sideView, itemLink],
+  gives: [copyLinkMenu, history, sideView, itemLink],
   needs: [editorModule],
   points: [items, parts],
   skill: {

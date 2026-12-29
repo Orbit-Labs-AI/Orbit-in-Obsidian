@@ -251,6 +251,41 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-setting-item-code {
+    flex: 0 0 100%;
+    margin: -2px 0 6px;
+    font-family: var(--font-monospace);
+    font-size: 1.375em;
+    letter-spacing: 0.04em;
+    line-height: 1.4;
+    user-select: all;
+  }
+
+  /* First one compares, then one answers. */
+  @container orbit (inline-size < 510px) {
+    .orbit-setting-item-code + .orbit-setting-item-note,
+    .orbit-setting-item-body:has(> .orbit-setting-item-code) > .orbit-setting-item-acts {
+      margin-block-start: 0;
+    }
+
+    .orbit-setting-item-body:has(> .orbit-setting-item-code) > .orbit-setting-item-acts {
+      order: 1;
+    }
+  }
+
+  .orbit-setting-group {
+    max-inline-size: 45em;
+    margin-block-start: 1.5em;
+  }
+
+  .orbit-setting-group-name {
+    margin: 0;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-weight: 500;
+    line-height: 1.6;
+  }
+
   .orbit-setting-item-acts {
     display: flex;
     flex-wrap: wrap;

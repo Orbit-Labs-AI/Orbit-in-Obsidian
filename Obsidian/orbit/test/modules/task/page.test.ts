@@ -1,11 +1,12 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { cameOf, act, items, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
+import { cameOf, act, items, listChanges, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
+import { meantKey, noWish, TRIGGER } from "../../../src/contracts/mention.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, listDeleted, reopenTask, submitTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Page, type Note } from "../../../src/modules/detail/page.ts";
 import { contract, implement, type Module, type Orbit, type Refusal, type Stay } from "../../../src/kernel/index.ts";
-import { encode } from "../../kernel/store/adapter.ts";
+import { dataset, encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as Member, taskModules } from "./fixture.ts";
@@ -32,6 +33,91 @@ async function desk(person = "ada", Kind: typeof Alone = Alone, world = new Worl
 const answer = (step: Step, words = "", along: readonly Seen[] = step.along?.items ?? []) => step.act({ words, along });
 const refused = (code: string) => (error: Refusal) => { strictEqual(error.code, code); return true; };
 const field = (name: string) => taskItem.fields[name]!.write as (item: Seen, change: unknown) => Act;
+
+test("opening the acceptance page reads the one report, not the history of 50, 10,000 or 50,000 other acts", { tags: ["task.history"] }, async t => {
+  const { files } = await dataset(50_000, 500);
+  const small = await dataset(50, 50);
+  for (const size of [50, 10_000, 50_000]) {
+    const { world, device, me, make, orbit, code } = await desk("ada", Member);
+    for (const [name, body] of size === 50 ? small.files : files.slice(0, size / 500)) device.disk.put(name, body);
+    await world.finish(orbit.store.look());
+    const key = (await make({ title: "Table of contents" }))[0]!;
+    await world.finish(me.call(submitTask, { tasks: [key], report: "The links work." }));
+    const read = device.disk.read.bind(device.disk);
+    let bytes = 0, reads = 0;
+    device.disk.read = async path => {
+      const body = await read(path);
+      if (path.startsWith("log/")) { reads++; bytes += Buffer.byteLength(body ?? ""); }
+      return body;
+    };
+    const start = performance.now();
+    const page = new Page({ stay: me, during: signal => orbit.stay(me, signal), pressed: () => orbit.press(), report: error => { throw error; }, tell() {}, wait: () => () => {} }, key, taskItem, code, []);
+    await world.run();
+    t.diagnostic(JSON.stringify({ size, ms: performance.now() - start, bytes, reads }));
+    strictEqual(page.report.peek()?.with?.["words"], "The links work.");
+    strictEqual(reads, 1);
+    ok(bytes < 2_000);
+    await page.leave();
+    await device.close();
+  }
+});
+
+test("a saved task remembers a chosen spelling with its target, but pasted text adds no identity", { tags: ["mention.names"] }, async t => {
+  const { me, world, orbit, make, code, device } = await desk("ada", Member);
+  t.after(() => device.close());
+  const key = (await make({ title: "Pier" }))[0]!;
+  const page = new Page({ stay: me, during: signal => orbit.stay(me, signal), pressed: () => orbit.press(), report: error => { throw error; }, tell() {}, wait: () => () => {} }, key, taskItem, code, []);
+  await world.run();
+  const target = { to: "person", person: "bob" } as const;
+  const text = "@Bob and @Eve";
+  const saved = await world.finish(page.save("title", text, page.text("title")!, [{ trigger: TRIGGER, value: JSON.stringify({ target, wish: noWish, ask: false }), text: "@Bob ", from: 0, to: 5 }]));
+  ok("done" in saved);
+  deepStrictEqual(Object.entries(me.get(tasks, key)!.names), [[meantKey("@Bob", target), target]]);
+  await page.leave();
+});
+
+test("the open page pairs Accept with a 280-character report and replaces it with the reason on return", { tags: ["task.history"] }, async () => {
+  const { me, world, orbit, make, code } = await desk("ada", Member);
+  const key = (await make({ title: "Proofs" }))[0]!;
+  const page = new Page({ stay: me, during: signal => orbit.stay(me, signal), pressed: () => orbit.press(), report: error => { throw error; }, tell() {}, wait: () => () => {} }, key, taskItem, code, []);
+  const report = "读".repeat(279) + "🌿" + "Final note";
+  const { act } = await world.finish(me.call(submitTask, { tasks: [key], report }));
+  await world.run();
+  strictEqual((page.now.peek() as Here).next, "accept");
+  deepStrictEqual([page.report.peek()?.read, page.report.peek()?.with?.["words"]], [act, "读".repeat(279) + "🌿…"]);
+  await world.finish(me.call(updateTask, { tasks: [key], status: "todo", reason: "Check the spine" }));
+  await world.run();
+  strictEqual(page.report.peek()?.with?.["words"], "Check the spine");
+  await page.leave();
+});
+
+test("one entry covers the whole edit; the before value can be taken as a fresh change and an old press is refused", { tags: ["task.history"] }, async () => {
+  const { make, me, world, orbit, code } = await desk("ada", Member);
+  const key = (await make({ title: "First", description: "Long ".repeat(5000), tags: ["initial"] }))[0]!;
+  const change = await world.finish(me.call(updateTask, { tasks: [key], set: { title: "Second", priority: "high", tags: { add: ["added"], remove: ["initial"] } }, reason: "The schedule changed." }));
+  const read = (after?: string) => world.finish(me.call(listChanges, { item: key, limit: 1, ...(after && { after }) }));
+  const { changes, more } = (await read()).out;
+  strictEqual(changes.length, 1);
+  const latest = changes[0]!;
+  deepStrictEqual([latest.act, latest.did, latest.by?.person, latest.reason], [change.act, "task.update", "ada", "The schedule changed."]);
+  const title = latest.fields.find(one => one.field === "title")!;
+  deepStrictEqual([title.from, title.to], ["First", "Second"]);
+  const tags = latest.fields.find(one => one.field === "tags")!;
+  deepStrictEqual([tags.from, tags.to], [["initial"], ["added"]]);
+  const older = (await read(more!)).out;
+  strictEqual(older.more, null);
+  strictEqual(older.changes[0]!.fields.find(one => one.field === "description")!.to, "Long ".repeat(5000));
+  const page = new Page({ stay: me, during: signal => orbit.stay(me, signal), pressed: () => orbit.press(), report: error => { throw error; }, tell() {}, wait: () => () => {} }, key, taskItem, code, []);
+  await world.run();
+  const seen = page.item!;
+  ok(await world.finish(page.change("title", title.from, undefined, seen)));
+  strictEqual(me.get(tasks, key)?.title, "First");
+  strictEqual((await read()).out.changes[0]!.did, "task.update");
+  await world.finish(me.call(updateTask, { tasks: [key], set: { title: "Written elsewhere" } }));
+  strictEqual(await world.finish(page.change("title", title.from, undefined, seen)), false);
+  strictEqual(me.get(tasks, key)?.title, "Written elsewhere");
+  await page.leave();
+});
 
 test("every field of a task that is set on its page is stored by its operation, and clearing it leaves nothing behind", { tags: ["task.estimate"] }, async () => {
   const { on, open, make, me, world } = await desk(), [key, other] = [(await make({ title: "One" }))[0]!, (await make({ title: "Other" }))[0]!];
@@ -356,6 +442,8 @@ test("an imported deleted task without writer or time says unknown in a team and
       by: { person: "gh-bob" }, via: "window", op: "task.import",
       do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "old.md", sum: sum1 } }],
     }));
+    const imported = (await world.finish(orbit.me.call(listChanges, { item: key }))).out.changes[0]!;
+    deepStrictEqual([imported.by, imported.at, imported.reason, imported.source], [null, null, "", "import"]);
     const sum2 = await orbit.store.hash(["old.md", null, null, null, null]);
     await world.finish(orbit.store.commit({
       by: { person: "gh-bob" }, via: "window", op: "task.import",

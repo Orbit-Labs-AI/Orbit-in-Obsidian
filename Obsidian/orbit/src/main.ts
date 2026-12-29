@@ -355,7 +355,7 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/services/layout-host.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer, trackNoteCommands }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer, onNoteEditor, trackNoteCommands }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       active.register(trackNoteCommands(this.app));
@@ -365,6 +365,7 @@ export default class OrbitPlugin extends Plugin {
         signal: this.#opening.signal,
         versions: () => this.#home?.host.versions,
         pages: () => this.#pages?.service,
+        watchEditors: refresh => onNoteEditor(refresh, refresh),
         registerEditorExtension: extension => active.registerEditorExtension(extension),
       });
       if (this.#closing) {

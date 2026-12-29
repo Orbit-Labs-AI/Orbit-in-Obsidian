@@ -400,7 +400,7 @@ export const agentModule = contract({
       feature: "store.erase-copies",
       data: { collections: [requests.id, answers.id], label: { en: "Agent requests and kept answers", zh: "Agent 请求与保留回答" } },
     }),
-    give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
+    give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: { name: { zh: "Agent 请求", en: "Agent requests" } } }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 120, as: "own" } }),
     give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy", sends: askProgram } }),

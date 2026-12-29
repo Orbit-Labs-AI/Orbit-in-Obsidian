@@ -15,7 +15,7 @@ import { historyPart } from "./history.ts";
 import { options } from "./options.ts";
 import type { ProposalReads } from "./proposal.ts";
 import { people } from "./people.ts";
-import { ownerOf, poll, showPoll, type Poll } from "./poll.ts";
+import { managesDecision, poll, showPoll, type Poll } from "./poll.ts";
 import { answer, links, stateOf, waiting } from "./read.ts";
 import { votes, votesSay } from "./votes.ts";
 
@@ -27,7 +27,7 @@ const restored = { zh: "已恢复", en: "Restored" };
 const given = (outcome: Outcome) => outcome.words ? { words: outcome.words } : { outcome: outcome.options };
 
 function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null): Step[] {
-  const { key, $: { revision } } = row, item = seen(row), which = { decisions: [key] }, steps: Step[] = [], owner = !current || current.owner === stay.me;
+  const { key, $: { revision } } = row, item = seen(row), which = { decisions: [key] }, steps: Step[] = [], owner = !current || managesDecision(row, stay);
   const outcome = current ? current.outcome : standing(row), wording = wordingOf(row);
   if (current && !deleted && !row.archived) {
     const { state } = current, info = showPoll(row, current, stay.me, true), mine = info.ballots.find(one => one.voter === stay.me);
@@ -43,7 +43,7 @@ function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null
   if (deleted || row.archived) steps.push({ id: "restore", name: restore, after: restored, item, icon: "archive-restore", act: () => act(restoreDecision, which, [revision]) });
   if (deleted) return steps;
   if (!row.archived) {
-    if (outcome || current?.state === "tie" || current?.state === "unanswered") steps.push({
+    if ((!current || current.owner === stay.me) && (outcome || current?.state === "tie" || current?.state === "unanswered")) steps.push({
       id: "reopen", name: reopenDecision.name, item, icon: "rotate-ccw", ...!outcome && { rare: true }, after: current && row.asked ? { zh: "重新开放投票，三天后截止", en: "The vote is open again, for three days" } : decisionStates.open,
       act: () => act(reopenDecision, { decision: key, ...current && row.asked && { closes: addDays(localDay(current.now), 3) } }, [revision]),
     });
@@ -81,7 +81,7 @@ function follow(stay: Stay, tell: () => void) {
 
 export function page(context: Context, receipts: ProposalReads): ItemCode {
   const team = context.workspace.kind === "team";
-  const manages = (row: Decision, stay: Stay) => !row.archived && (!team || ownerOf(row) === stay.me);
+  const manages = (row: Decision, stay: Stay) => !row.archived && (!team || managesDecision(row, stay));
   const watchers = new Map<DecisionKey, Set<() => void>>();
   context.hear(turned, ({ decision }) => { for (const tell of watchers.get(decision) ?? []) tell(); });
   const who = people(context);

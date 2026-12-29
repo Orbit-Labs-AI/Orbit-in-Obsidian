@@ -3,7 +3,8 @@ import {
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
-import { recordRule } from "./access.ts";
+import { recordRule } from "./access-records.ts";
+import { placeRules } from "./access-touches.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
@@ -18,6 +19,8 @@ export { guardReasons, type GuardReason };
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
   version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true; topLevelChange?: true; tip?: string;
+  previous?: string; from?: string;
+  before?: () => Promise<string | null>; after?: () => Promise<string | null>;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -89,9 +92,17 @@ export const deletionDecided = signal<null>({
 });
 
 
+
 export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces, scope?: "history") => Promise<ReadonlyMap<string, GuardReason>>;
+export interface SentChange {
+  readonly commit: string;
+  readonly person: string | null;
+  readonly at: number;
+  readonly files: readonly Moving[];
+}
 export interface Guard {
+  readonly audit?: ((commit: SentChange) => Promise<void>) | undefined;
   readonly generation: number;
   readonly limit: number;
   excluded(path: string): boolean;
@@ -246,6 +257,7 @@ export const guardModule = contract({
     give(oldKinds, { id: "guard.old-signer-pin", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
     give(oldKinds, { id: "guard.old-signers", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
     protectedPathsDialog,
+    give(placeRules, { id: "guard.places", feature: "guard.protected-paths", data: {} }),
     { ...recordRule(protectedRules, "owner"), id: "guard.protected" },
     give(maintainers, { id: "guard.roster", feature: "guard.maintainer-chain", data: {} }),
     { ...recordRule(teamSigners, "owner"), id: "guard.signers" },

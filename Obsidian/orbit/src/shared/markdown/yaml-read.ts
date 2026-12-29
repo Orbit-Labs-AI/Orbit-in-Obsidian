@@ -74,6 +74,12 @@ export function parseYamlValue(text: string, options?: ReadYamlOptions): ParseVa
   return convertDocValue(parsed.core.doc, limits);
 }
 
+export function readFrontmatter(text: string): YamlMap {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  const parsed = match && readYaml(match[1]!);
+  return parsed?.ok && parsed.values ? parsed.values : {};
+}
+
 export function readYaml(text: string, options?: ReadYamlOptions): ReadYamlResult {
   const limits = resolveLimits(options?.limits);
   const parsed = parseCore(text, limits);

@@ -1,19 +1,18 @@
 import { itemSources } from "./search.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
+import { itemRules } from "./comment-items.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
-import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { createAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
-import { noteMarks } from "./editor.ts";
+import { drafts, noteMarks } from "./editor.ts";
 import { versionMarks } from "./history.ts";
 import { waiting } from "./inbox.ts";
 import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
-import { decisions } from "./decision.ts";
-import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -97,15 +96,8 @@ export const comments = collection({
     said,
     reactions: byPerson(one(["like", "dislike"])),
   },
-});
-
-export const selections = collection({
-  id: "comment.selections",
-  feature: "comment.drafts",
-  name: { zh: "尚未发出的评论所选的原文", en: "Passages of comments that aren’t sent yet" },
-  key: { selection: key("selection") },
-  place: "device",
-  fields: { file: maybe(key("file")), reads: list(evidence, mostPassages) },
+  countsFor: { said: [], reactions: ["said"] },
+  oldStates: ["reactions"],
 });
 
 export type Thread = Rec<typeof threads>;
@@ -162,7 +154,6 @@ export function visibleComment(look: CommentLookup, id: CommentKey): Comment | u
   const row = look.get(comments, id);
   return row?.thread && !visibleThread(look, row.thread) ? undefined : row;
 }
-export type SelectionRow = Rec<typeof selections>;
 
 const threadKey = key("thread", { zh: "哪段讨论", en: "Which thread" });
 const commentKey = key("comment", { zh: "哪条评论", en: "Which comment" });
@@ -176,6 +167,17 @@ const start = (value: string): string => {
   return chars.length > 80 ? chars.slice(0, 79).join("") + "…" : value;
 };
 
+export const discussionPrivacy = (path?: string) => ({
+  zh: `Orbit 无法确认${path ? `“${path}”` : "这篇笔记"}的讨论对谁可见。私密文件夹中的笔记和 Git 忽略的笔记不会共享。未发送任何内容，草稿仍在本机。`,
+  en: `Orbit can’t confirm who can see this discussion on ${path ? `“${path}”` : "this note"}. Notes in a private folder or ignored by Git stay private. Nothing was sent. Your draft stays on this device.`,
+});
+
+export const itemRefusals = {
+  missing: { zh: "找不到这个条目。", en: "Item not found." },
+  deleted: { zh: "这个条目已删除，只能查看已有讨论。", en: "This item was deleted. You can still read the discussion." },
+  closed: { zh: "这个条目的讨论只能查看。", en: "Discussions on this item are read-only." },
+} as const;
+
 export const commentRefusals = {
   empty: { zh: "还没有写内容", en: "Nothing is written yet" },
   taken: { zh: "这个编号下已有另一条评论，这次没有写入；你的文字还在", en: "Another comment stands under this key. Nothing was written, and your words are still here" },
@@ -183,9 +185,8 @@ export const commentRefusals = {
   ...notSelected,
   "other-note": { zh: "一段讨论里的原文都要在同一篇笔记里", en: "All passages of a thread stand in one note" },
   "other-passage": { zh: "这段讨论没有指向这处原文", en: "This thread doesn’t point at that passage" },
-  "person-only": { zh: "窗口中的选择只由人来定", en: "Only a person chooses in the window" },
   "too-many": { zh: "一段讨论最多指向 20 处原文", en: "A thread points at 20 passages at most" },
-  private: { zh: "无法确认这段讨论的共享范围。请检查笔记和共享设置，再试一次。", en: "Orbit can’t confirm who can see this discussion. Check the note and its sharing settings, then try again." },
+  private: discussionPrivacy(),
   privatePassage: { zh: "私密笔记暂不支持标注原文。可以改为评论整篇笔记。", en: "Passages are not available on private notes yet. You can comment on the whole note." },
   "other-thread": { zh: "这条评论不在这段讨论里", en: "That comment isn’t in this thread" },
   "not-yours": { zh: "只有写评论的人或其 Agent 的主人可以删除或恢复", en: "Only the author or the owner of the agent that wrote it can delete or restore this" },
@@ -196,6 +197,7 @@ export const commentRefusals = {
 } as const satisfies Record<string, Name>;
 
 const deleteRefuses = {
+  ...itemRefusals,
   private: commentRefusals.private,
   "not-yours": commentRefusals["not-yours"],
   "old-record": commentRefusals["old-record"],
@@ -210,6 +212,7 @@ const chosen = [
   shape({ selection: key("selection") }, { zh: "窗口中选好的原文", en: "What was chosen in the window" }),
 ] as const;
 const notChosen = {
+  ...itemRefusals,
   "no-passage": commentRefusals["no-passage"],
   stale: commentRefusals.stale,
   unproven: commentRefusals.unproven,
@@ -266,7 +269,7 @@ export const replyTo = operation({
   }),
   output: shape({ comment: commentKey }),
   writes: [writes(comments, { create: true }), writes(threads, { fields: ["last", "resolved"], only: { resolved: [null] } })],
-  refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"], "other-passage": commentRefusals["other-passage"] },
+  refuses: { ...itemRefusals, empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"], "other-passage": commentRefusals["other-passage"] },
   says: ({ text: body }, language) => language === "zh" ? `回复：“${start(body)}”` : `Reply: "${start(body)}"`,
   replaces: ["team/orbit-identity/operation/comment.reply", "personal/orbit-personal/operation/comment.reply"],
   example: { input: { thread: "thread:k7m2q9xd4p", text: "Confirmed against the latest sheet." } },
@@ -288,43 +291,20 @@ export const addPassage = operation({
   example: { input: { thread: "thread:k7m2q9xd4p", on: { passages: [{ at: "file:k7m2q9xd4p/p/k3f9x2ab", since: "a1b2c3d4e5" }] } } },
 });
 
-export const setSelection = operation({
-  id: "comment.set-selection",
-  feature: "comment.drafts",
-  does: "write",
-  silent: true,
-  agent: "may",
-  name: { zh: "记住所选的原文", en: "Remember the passages that were chosen" },
-  what: { zh: "由 Orbit 自己调用，只留在本机，重启后草稿仍指向当时读到的文字。", en: "Called by Orbit itself; stays on this device, so that a draft still points at the words that were read after a restart." },
-  input: shape({ selection: maybe(key("selection")), file: key("file"), reads: list(evidence, mostPassages) }),
-  output: shape({ selection: key("selection") }),
-  writes: [writes(selections, { create: true, fields: ["file", "reads"] })],
-  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"], private: commentRefusals.private },
-});
-
-export const forgetSelection = operation({
-  id: "comment.forget-selection",
-  feature: "comment.drafts",
-  does: "write",
-  silent: true,
-  agent: "may",
-  name: { zh: "放下未使用的选区", en: "Release an unused selection" },
-  what: { zh: "只移除本机上没有草稿的选区。", en: "Remove a selection on this device only if no draft uses it." },
-  input: shape({ selection: key("selection") }),
-  writes: [writes(selections, { delete: true })],
-  refuses: { "person-only": commentRefusals["person-only"] },
-});
-
 export const resolveThread = operation({
   id: "comment.resolve",
   feature: "comment.resolve",
   does: "write",
   agent: "may",
   name: { zh: "解决讨论", en: "Resolve a thread" },
-  what: { zh: "把读过的讨论关上；你没看到的回复会让它重新打开。", en: "Closes a thread as you read it; a reply that you hadn’t seen opens it again." },
-  input: shape({ thread: threadKey }),
+  what: { zh: "解决读过的讨论。可同时解决同一条目里有权限的其他讨论，请提供每段的版本。没看到的回复会让讨论保持未解决。", en: "Resolve what you read. To include other threads on the same item, give each revision. Unseen replies keep their threads open." },
+  input: shape({ thread: threadKey, also: maybe(list(threadKey, 999, { zh: "一起解决的同条目讨论", en: "Other threads of this item to resolve together" })) }),
   writes: [writes(threads, { fields: ["resolved"], only: { resolved: [true] } })],
-  refuses: { private: commentRefusals.private },
+  refuses: {
+    ...itemRefusals, private: commentRefusals.private,
+    "other-item": { zh: "只能一起解决同一条目的讨论。", en: "Only threads on the same item can be resolved together." },
+    "not-allowed": { zh: "你不能一起解决这些讨论。", en: "You cannot resolve these threads together." },
+  },
   says: (_, language) => language === "zh" ? "把讨论标为已解决" : "Resolve the thread",
   replaces: ["team/orbit-identity/operation/comment.resolve", "personal/orbit-personal/operation/comment.resolve"],
   example: { input: { thread: "thread:k7m2q9xd4p" } },
@@ -339,7 +319,7 @@ export const reopenThread = operation({
   what: { zh: "让已解决的讨论继续。", en: "Lets a resolved thread go on." },
   input: shape({ thread: threadKey }),
   writes: [writes(threads, { fields: ["resolved"], only: { resolved: [null] } })],
-  refuses: { private: commentRefusals.private },
+  refuses: { ...itemRefusals, private: commentRefusals.private },
   says: (_, language) => language === "zh" ? "重新打开讨论" : "Reopen the thread",
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
@@ -401,7 +381,7 @@ export const restoreThread = operation({
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
 
-export const created = event({
+const created = event({
   id: "comment.created",
   of: comments,
   feature: "comment.agent-read",
@@ -409,7 +389,7 @@ export const created = event({
   is: "created",
 });
 
-export const updated = event({
+const updated = event({
   id: "comment.updated",
   of: comments,
   feature: "comment.agent-read",
@@ -418,7 +398,7 @@ export const updated = event({
   fields: ["said"],
 });
 
-export const resolved = event({
+const resolved = event({
   id: "comment.resolved",
   of: threads,
   feature: "comment.agent-read",
@@ -428,7 +408,7 @@ export const resolved = event({
   to: { resolved: [true] },
 });
 
-export const reopened = event({
+const reopened = event({
   id: "comment.reopened",
   of: threads,
   feature: "comment.agent-read",
@@ -463,6 +443,7 @@ export const openNew = operation({
   what: { zh: "打开撰写框：选中了文字就评论它，否则评论整篇笔记；此时还没有写入任何内容。", en: "Opens the box: on what is selected, else on the whole note. Nothing is written yet." },
   input: shape({
     on: maybe(text<Key>(400, { zh: "整篇笔记或条目；不写则用当前的选择", en: "A whole note or an item; without it, what is selected now" })),
+    path: maybe(text(1_100, { zh: "哪篇笔记；不写则为当前打开的", en: "Which note; the open one without it" })),
   }),
   output: shape({ shown: one(["here", "offered"]) }),
   refuses: {
@@ -481,15 +462,17 @@ export const openThread = operation({
   agent: "may",
   name: { zh: "打开讨论", en: "Open a thread" },
   what: { zh: "打开讨论所在的笔记或条目，停在这段讨论或其中一条评论。", en: "Shows the note or item of a thread and stops at the thread or at one comment in it." },
-  input: shape({ thread: threadKey, comment: maybe(commentKey) }),
+  input: shape({ thread: threadKey, comment: maybe(commentKey), fromLink: maybe(flag()) }),
   output: shape({ shown: one(["here", "offered"]) }),
-  refuses: { "other-thread": commentRefusals["other-thread"] },
+  refuses: { "other-thread": commentRefusals["other-thread"], private: commentRefusals.private },
   replaces: ["team/orbit-identity/operation/comment.open", "personal/orbit-personal/operation/comment.open"],
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
 
+export const commentLink = way("link", openThread, { id: "comment.link", input: { fromLink: true } });
+
 /** What is to be read or written, and about what: the same wherever it is shown. */
-export const placeInput = shape({
+const placeInput = shape({
   on: maybe(text(400)),
   selected: maybe(flag()),
   selection: maybe(key("selection")),
@@ -497,7 +480,6 @@ export const placeInput = shape({
   comment: maybe(key("comment")),
   anchor: maybe(key("anchor")),
 });
-export type Wanted = Of<typeof placeInput>;
 
 export const commentWindowDialog = dialog({
   id: "comment.window",
@@ -541,36 +523,15 @@ export const commentPassages = point<Record<string, never>, CommentPassages>({
   eager: true,
 });
 
-/** What the owner of an item says about talking on it, to this reader and at this moment. Comment knows none of these rules. */
-export type ItemTalk =
-  | { readonly is: "open"; readonly private: boolean }
-  /** It can be read; the words say why nothing can be added. */
-  | { readonly is: "closed"; readonly private: boolean; readonly says: Name }
-  /** `missing` also where the item isn't meant for this reader: he doesn't learn that it exists. */
-  | { readonly is: "missing" | "deleted" };
-/** The records as this reader may see them: `eye` in a read, `tx.visible` inside a write. `tx` itself also sees what isn't meant for him, therefore it doesn't fit here. */
-export type ItemLook = Pick<Look, "by" | "get" | "all" | "fate" | "wrote"> & { readonly visible?: never };
-export interface ItemRule {
-  /** Answers at once and from records alone, because it is asked again inside the act that writes. */
-  of(item: Key, look: ItemLook): ItemTalk;
-}
-/** Nobody starts because of this point. `load()` starts the owner, whose records are open only while it runs, so whoever asks awaits it first. Inside a write `code` answers; without it the item is missing. */
-export const itemRules = point<{ readonly kind: string }, ItemRule>({
-  id: "comment.items",
-  feature: "comment.in-item",
-  name: { zh: "谁能在条目里讨论", en: "Who may talk about an item" },
-});
-
 export const threadStates = {
   open: { zh: "未解决", en: "Open" },
   resolved: { zh: "已解决", en: "Resolved" },
   all: { zh: "全部", en: "All" },
 } as const satisfies Record<string, Name>;
-export const reactions = {
+const reactions = {
   like: { zh: "赞同", en: "Like" },
   dislike: { zh: "不赞同", en: "Dislike" },
 } as const satisfies Record<string, Name>;
-export type Reaction = keyof typeof reactions;
 
 const cursorGone: Name = {
   zh: "翻页位置已失效，请不带 after 从头重新获取。",
@@ -607,7 +568,7 @@ const where = {
 };
 
 /** One filter for the sidebar, the margin and agents. */
-export const threadFilter = {
+const threadFilter = {
   on: maybe(list(text(1_100), 100, { zh: "哪些笔记或条目：笔记的路径或持久编号（file:…），或条目，例如 task:…；改名前的路径也认。不写则为全部", en: "Which notes or items: a note by its path or lasting key (file:…), or an item such as task:…; a path from before a rename counts too. All without it" })),
   state: maybe(one(threadStates, { zh: "哪种状态；不写则为未解决", en: "Which state; open without it" })),
   with: maybe(one({ me: { zh: "我参与的", en: "Mine" }, agents: { zh: "有 Agent 参与的", en: "With agents" } }, { zh: "有谁参与", en: "Who took part" })),
@@ -735,7 +696,10 @@ export const listWordings = operation({
   what: { zh: "一条评论每一版的文字、作者和时间，新的在前。", en: "Every wording of a comment with who wrote it and when, the latest first." },
   input: shape({ comment: commentKey, after, most: maybe(whole(1, 50, { zh: "最多几版；不写则为 20", en: "How many at most; 20 without it" })) }),
   output: shape({ wordings: list(shape({ by: writer, at: orNull(moment()), text: wording }), 50), more }),
-  refuses: { missing: { zh: "找不到这条评论", en: "This comment can’t be found" }, deleted: reads.deleted },
+  refuses: {
+    missing: { zh: "找不到这条评论", en: "This comment can’t be found" }, deleted: reads.deleted,
+    private: { zh: "私密评论以前的文字只有你能查看。", en: "Earlier wordings of a private comment are shown to you only." },
+  },
   example: { input: { comment: "comment:k7m2q9xd4p" } },
 });
 
@@ -776,8 +740,11 @@ export const openList = operation({
   does: "read",
   agent: "may",
   name: { zh: "在侧边栏显示评论", en: "Show comments in the sidebar" },
-  what: { zh: "在侧边栏列出当前笔记的讨论；all 为 true 时列出所有笔记和条目的讨论。", en: "Lists the threads of the open note in the sidebar; with all, those of every note and item." },
-  input: shape({ all: maybe(flag({ zh: "所有笔记和条目", en: "Of every note and item" })) }),
+  what: { zh: "在侧边栏列出当前笔记的讨论；给出 path 时先打开那篇笔记，all 为 true 时列出所有笔记和条目的讨论。", en: "Lists the threads of the open note in the sidebar; with path it opens that note first, with all it lists those of every note and item." },
+  input: shape({
+    all: maybe(flag({ zh: "所有笔记和条目", en: "Of every note and item" })),
+    path: maybe(text(1_100, { zh: "哪篇笔记；不写则为当前打开的", en: "Which note; the open one without it" })),
+  }),
   output: shown,
   example: { input: {}, output: { shown: "here" } },
 });
@@ -802,7 +769,7 @@ export const openOnBlock = operation({
   agent: "may",
   name: { zh: "选择一个块并评论", en: "Choose a block and comment on it" },
   what: { zh: "在当前笔记里用键盘或指针选定一个或几个相邻的块，然后打开撰写框；此时还没有写入任何内容。", en: "Lets the person choose one block or several in a row with keys or the pointer, then opens the box. Nothing is written yet." },
-  input: shape({}),
+  input: shape({ path: maybe(text(1_100, { zh: "哪篇笔记；不写则为当前打开的", en: "Which note; the open one without it" })) }),
   output: shown,
   refuses: { "no-note": openNew.refuses["no-note"] },
   example: { input: {}, output: { shown: "here" } },
@@ -883,38 +850,49 @@ export const commentModule = contract({
   id: "comment",
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
-  collections: [comments, selections, threads],
-  reads: [passages, registeredFiles, seen, tasks, decisions],
+  collections: [comments, threads],
+  reads: [drafts, passages, registeredFiles, seen],
   operations: {
     addPassage,
     createComment,
     deleteComment,
     deleteThread,
-    forgetSelection,
     getThread,
     importTeamComments: oldCommentsWriter.team,
     importSoloComments: oldCommentsWriter.solo,
     importTeamThreads: oldThreadsWriter.team,
     importSoloThreads: oldThreadsWriter.solo,
     listThreads,
+    listWordings,
     openThread,
+    openList,
     openNew,
+    openOnBlock,
+    reactTo,
     reopenThread,
     replyTo,
     resolveThread,
     restoreComment,
     restoreThread,
-    setSelection,
+    toggleMargin,
+    updateComment,
   },
   points: [below, commentPassages, itemRules],
   events: [created, deleted, reopened, resolved, restored, updated],
-  settings: [showResolved],
+  follows: { sameAuthor: { event: updated, runs: "everywhere", feature: "comment.edit" } },
+  settings: [collapseMargin, marginWidth, showInMargin, showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
+    commentLink,
+    way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square" }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
+    way("menu", openNew, { id: "comment.new-here", at: "editor", group: "open", icon: "message-square-plus" }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
     give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
+    way("menu", openOnBlock, { id: "comment.on-block-here", at: "editor", group: "open", icon: "text-select" }),
+    command(openList, { id: "comment.open-all", name: { zh: "在侧边栏显示全部评论", en: "Show all comments in the sidebar" }, input: { all: true }, icon: "messages-square" }),
+    command(openList, { icon: "messages-square", replaces: ["team/orbit-comments/command/show-sidebar", "personal/orbit-personal/command/show-sidebar"] }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",
@@ -922,18 +900,22 @@ export const commentModule = contract({
       replaces: [
         "team/orbit-comments/command/comment-document",
         "team/orbit-comments/command/comment-selection",
-        "team/orbit-comments/command/comment-structure",
         "personal/orbit-personal/command/comment-document",
         "personal/orbit-personal/command/comment-selection",
-        "personal/orbit-personal/command/comment-structure",
       ],
+    }),
+    command(openOnBlock, {
+      icon: "text-select", needs: "note", hotkey: "Mod+Shift+K",
+      replaces: ["team/orbit-comments/command/comment-structure", "personal/orbit-personal/command/comment-structure"],
     }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
+    commentSideView,
+    command(toggleMargin, { needs: "note", icon: "panel-right", replaces: ["team/orbit-comments/command/toggle-margin", "personal/orbit-personal/command/toggle-margin"] }),
     give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },
@@ -994,7 +976,7 @@ export const commentModule = contract({
     collapse: { zh: "收起页边", en: "Collapse the margin" },
     expand: { zh: "展开页边", en: "Expand the margin" },
     "pick-block": { zh: "选择要评论的块", en: "Choose the block to comment on" },
-    "pick-keys": { zh: "↑ ↓ 换块，← → 缩小或扩大，按住 Shift 连选，回车评论，Esc 取消", en: "↑ ↓ another block, ← → smaller or larger, Shift adds, Enter comments, Esc cancels" },
+    "pick-keys": { zh: "↑ ↓ 换块，← 选外面一层，→ 选里面一层，按住 Shift 连选，回车评论，Esc 取消", en: "↑ ↓ another block, ← larger, → smaller, Shift adds, Enter comments, Esc cancels" },
     then: { zh: "评论时", en: "When it was commented on" },
     now: { zh: "现在", en: "Now" },
     "last-certain": { zh: "最后一次确定时", en: "When it was last certain" },
@@ -1018,4 +1000,5 @@ export const retired = [
   ...["team/orbit-identity", "personal/orbit-personal"].map(plugin => (
     { key: `${plugin}/operation/comment.select`, why: "A passage is named by a place that was read with docmodel.get, so there is nothing to look up before a comment is written." }
   )),
+  { key: "team/orbit-comments/view/settings:orbit-comments", why: "Comment settings live in Orbit’s own settings page under Comments." },
 ] as const;

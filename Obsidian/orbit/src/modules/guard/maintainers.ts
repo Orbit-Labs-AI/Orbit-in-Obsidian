@@ -223,7 +223,8 @@ export function createMaintainersPart(
   };
 
   const maintained = (wrote: Stamp): boolean | null => {
-    const resolvedAuthor = typeof identity?.author === "function" ? identity.author(wrote)
+    if (identity && typeof identity.author !== "function") return null;
+    const resolvedAuthor = identity ? identity.author(wrote)
       : wrote.device === context.device && wrote.by?.person === context.me ? context.me : null;
     if (solo) {
       if (!resolvedAuthor) return null;

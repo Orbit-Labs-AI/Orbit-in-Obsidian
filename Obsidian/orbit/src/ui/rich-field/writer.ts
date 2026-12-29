@@ -6,7 +6,7 @@ import type { Writing, Writings } from "./drafts.ts";
 import { noteOf, OrbitField, type Inner } from "./field.ts";
 import { frameBarParent, resolveFrame, setAccessibleLabel, syncFrameError } from "./frame.ts";
 import { Component, Notice } from "./internals.ts";
-import { addPicks, dropPicks, lapsePicks, partitionPicks, picksOf, pickStands, retiredPicks } from "./picks.ts";
+import { addPicks, dropPicks, lapsedOf, lapsePicks, partitionPicks, picksOf, pickStands, retiredPicks } from "./picks.ts";
 import {
   fieldLife,
   type ActionButton,
@@ -21,6 +21,7 @@ import {
 import { bring, mergePicks, remapAllPicks } from "./remap.ts";
 import { draw } from "./show.ts";
 import type {
+  AfterSave,
   Asked,
   Base,
   Draft,
@@ -267,7 +268,7 @@ export abstract class Writer extends Component {
       { ...options, get label() { return words.label; }, get hint() { return words.hint ?? ""; }, ...(frame ? { frame } : {}) },
       {
         triggers: this.shared.triggers,
-        sends: this.action === "send", asksAgents: this.options.asksAgents === true,
+        sends: this.action === "send" || !!this.options.askAbout, asksAgents: this.options.asksAgents === true,
         clock: this.clock,
         onUpdate: (typed, update) => this.#mirror(typed, update),
       },
@@ -361,11 +362,41 @@ export abstract class Writer extends Component {
     else new Notice(message, durationMs);
   }
 
-  async send(action = this.action): Promise<void> {
-    await this.#beginSend(action, 0);
+  #lineKey = "";
+  protected drawStrip(field: OrbitField, strip: HTMLElement, button?: HTMLButtonElement): void {
+    const { state } = field.view, item = this.options.askAbout;
+    const save = item ? { item, run: (after: AfterSave) => {
+      const shown = field.text;
+      return this.send("save-and-ask", async (text, sending) => {
+        if (text === shown) await after(text, sending);
+      });
+    } } : undefined;
+    // This runs at every key, and joining the text costs more the longer it is: only a trigger that looks at it pays, once.
+    let whole: string | undefined;
+    const lines = [...this.shared.triggers].flatMap(trigger => {
+      if (!trigger.strip) return [];
+      const own = (picks: readonly Picked[]): readonly Picked[] => picks.filter(pick => pick.trigger === trigger.id);
+      const now = { ...(save && { save }), get text() { return whole ??= field.text; }, picks: own(picksOf(state)), lapsed: own(lapsedOf(state)) };
+      const key = trigger.going ? trigger.going(now) : now.picks.map(({ id, value }) => `${id} ${value}`).join("\n");
+      return key ? [{ trigger, now, key }] : [];
+    });
+    const all = lines.map(({ trigger, key }) => `${trigger.id} ${key}`).join("\n");
+    if (all === this.#lineKey && (!all || strip.firstChild)) return;
+    this.#lineKey = all;
+    strip.empty();
+    const change = (id: string, value: string): void => {
+      this.revalue(field.view, id, value);
+      this.life.after(0, () => { if (strip.doc.activeElement === strip.doc.body) field.view.focus(); });
+    };
+    for (const { trigger, now } of lines) trigger.strip!(now.picks, strip.createDiv(), change, now);
+    if (button && lines.length && field.view.hasFocus) this.life.after(0, () => button.scrollIntoView({ block: "nearest" }));
   }
 
-  async #beginSend(action: string, retries: number): Promise<void> {
+  async send(action = this.action, after?: AfterSave): Promise<void> {
+    await this.#beginSend(action, 0, after);
+  }
+
+  async #beginSend(action: string, retries: number, after?: AfterSave): Promise<void> {
     const { writing, options } = this;
     if (writing.away || writing.theirs) return;
     if (writing.loaded && !writing.read().trim() && !options.base && !this.empty) return;
@@ -373,7 +404,7 @@ export abstract class Writer extends Component {
     const loadVersion = writing.loadVersion;
     writing.failed = undefined;
     writing.mergedNotice = false;
-    const away = this.#carry(action, sendEpoch, loadVersion, retries);
+    const away = this.#carry(action, sendEpoch, loadVersion, retries, after);
     writing.away = away;
     writing.tell();
     await away;
@@ -384,6 +415,7 @@ export abstract class Writer extends Component {
     sendEpoch: number,
     loadVersion: number,
     retries: number,
+    after?: AfterSave,
   ): Promise<void> {
     const { writing, options } = this;
     const release = (): void => {
@@ -561,6 +593,9 @@ export abstract class Writer extends Component {
       });
       writing.away = undefined;
       if (forgotten) this.sent(now);
+      if (after && forgotten && !this.gone && now?.text === text && question !== "skipped") {
+        await after(text, { key, picks: going, lapsed, base, action, question });
+      }
       if (question !== "skipped" && going.length > 0) {
         this.hear(told, result.made);
       }

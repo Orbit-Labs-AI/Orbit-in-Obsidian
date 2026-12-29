@@ -1,13 +1,87 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ItemCode, ItemNow } from "../../../src/contracts/detail.ts";
-import { archiveProject, createProject, updateProject } from "../../../src/contracts/project.ts";
+import { listChanges, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
+import { archiveProject, createProject, projects, updateProject } from "../../../src/contracts/project.ts";
 import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, editDescription, finishTask, getDescription, getTask, listDeleted, listTasks, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { agentEntry, contract, implement, type AgentEntry, type Key, type Speaker } from "../../../src/kernel/index.ts";
 import { commentModule, comments, createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { Device, taskModules } from "./fixture.ts";
+
+test("only the words of the act that still sets this field are visible, and only with access to the whole act", async () => {
+  const { orbit, world, device, hidden, agent } = await guarded();
+  const bob = orbit.stay(agent, new AbortController().signal);
+  const ids = await world.finish(Promise.all(Array.from({ length: 20 }, (_, n) => orbit.me.call(createTask, { title: "Proof " + n }).then(done => done.out.tasks[0]!))));
+  const key = ids[0]!, last = ids.at(-1)!;
+  const read = () => world.finish(bob.said(tasks, key, "status"));
+  assert.equal(await read(), null);
+  const { act } = await world.finish(orbit.me.call(submitTask, { tasks: ids, report: "All pages are numbered." }));
+  await world.finish(orbit.me.call(updateTask, { tasks: [key], set: { title: "First page" }, reason: "Renamed" }));
+  const report = await read();
+  assert.deepEqual([report?.act, report?.did, report?.by.person, report?.words], [act, "task.submit", "ada", "All pages are numbered."]);
+  const pending = bob.said(tasks, key, "status");
+  for (const id of ids.slice(1)) hidden.add(id);
+  assert.equal(await world.finish(pending), null);
+  assert.equal(await read(), null);
+  assert.equal((await world.finish(orbit.me.said(tasks, key, "status")))?.words, report?.words);
+  const changes = await world.finish(bob.past({ records: [key], most: 10 }));
+  const visible = changes.acts.find(one => one.act.act === act);
+  assert.deepEqual(visible?.act.do.map(target => target.id), [key]);
+  assert.deepEqual([visible?.act.out, visible?.act.words], [undefined, undefined]);
+  assert.equal(visible?.happened.filter(({ event }) => event.id === "task.submitted").length, 1);
+  assert.ok(!JSON.stringify(changes).includes(last));
+  assert.doesNotMatch(JSON.stringify(changes), /All pages are numbered/);
+  assert.deepEqual((await world.finish(bob.past({ most: 1, records: [last], acts: [act!] }))).acts, []);
+  assert.equal((await world.finish(agent.call(getTask, { task: key }))).out.said, null);
+  const history = (await world.finish(agent.call(listChanges, { item: key }))).out;
+  assert.equal(history.changes.find(one => one.act === act)?.reason, "");
+  assert.doesNotMatch(JSON.stringify(history), /All pages are numbered/);
+  hidden.clear();
+  const all = await world.finish(bob.past({ records: [key], most: 10 }));
+  const submitted = all.acts.find(one => one.act.act === act);
+  assert.equal(submitted?.happened.filter(({ event }) => event.id === "task.submitted").length, 20);
+  await world.finish(orbit.me.call(updateTask, { tasks: [key], status: "in-progress" }));
+  assert.equal(await read(), null);
+  await device.close();
+});
+
+test("a guarded history opens the guard's inputs before it decides whether a cold task is visible", async () => {
+  const world = new World(), rights = contract({ id: "access", guards: true, words: { zh: "权限", en: "Access" } });
+  const guard = { of: rights, load: async () => ({ default: implement(rights, context => ({ guard: {
+    reads: of => of === tasks ? [projects] : [],
+    sees: (by, of, id) => {
+      if (of !== tasks || by.person === "ada") return true;
+      const project = context.get(tasks, id as TaskKey)?.project;
+      return !!project && context.get(projects, project)?.name === "Public";
+    },
+    may: () => ({ yes: true }),
+  } })) }) };
+  const device = new Device(world, [...taskModules.filter(m => m.of.id !== "access"), guard], "ada");
+  const a = await device.open();
+  const { project } = (await world.finish(a.me.call(createProject, { name: "Public" }))).out;
+  const [key] = (await world.finish(a.me.call(createTask, { title: "Open", project }))).out.tasks;
+  await world.finish(a.me.call(createTask, { title: "Not published" }));
+  await device.close();
+  const b = await device.open();
+  const bob = b.stay(b.as({ person: "bob" }, "window"), new AbortController().signal);
+  assert.equal(b.store.has(tasks), false);
+  const seen = await world.finish(bob.past({ most: 10 }));
+  assert.deepEqual(seen.acts.flatMap(({ act }) => act.do.filter(one => one.in === tasks.id).map(one => one.id)), [key]);
+  await device.close();
+});
+
+test("approval words are no longer current after an edit to the title they covered", async () => {
+  const { orbit, world, device } = await guarded();
+  const key = (await world.finish(orbit.me.call(createTask, { title: "One" }))).out.tasks[0]!;
+  await world.finish(orbit.store.commit({ op: "task.finish", via: "window", by: orbit.me.by, words: "Approved", do: [
+    orbit.store.table(tasks).change(key, { status: "done", accepted: true }),
+  ] }));
+  await world.finish(orbit.me.call(updateTask, { tasks: [key], set: { title: "Two" } }));
+  assert.equal(orbit.me.get(tasks, key)?.accepted, null);
+  assert.equal(await world.finish(orbit.me.said(tasks, key, "accepted")), null);
+  await device.close();
+});
 
 async function guarded() {
   const world = new World(), hidden = new Set<string>();
@@ -89,6 +163,9 @@ test("a hidden child cannot be identified in an open-below refusal, a page, a co
   const { out } = await world.finish(orbit.me.call(createTask, { title: "Book", subtasks: [{ title: "Confidential child" }] }));
   const parent = out.tasks[0]!, child = out.tasks[1]!;
   hidden.add(child);
+  const page = await world.finish(orbit.stay(bob, new AbortController().signal).past({ records: [parent], most: 10 }));
+  assert.deepEqual(page.acts[0]?.act.do.map(change => change.id), [parent]);
+  assert.doesNotMatch(JSON.stringify(page), /Confidential child/);
   await assert.rejects(world.finish(bob.call(updateTask, { tasks: [child], set: { title: "Leaked" } })), { code: "missing" });
   assert.equal(orbit.me.get(tasks, child)?.title, "Confidential child");
   const read = async () => (await world.finish(bob.call(getTask, { task: parent }))).out;
