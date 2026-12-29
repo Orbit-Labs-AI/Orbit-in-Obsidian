@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { closedBy } from "../../../src/shared/search/closed.ts";
 import { keepSearch, SearchKeep } from "../../../src/modules/search/keep.ts";
 import { closedFolders, find, searchMoved, searchStatus, type Answer } from "../../../src/contracts/search.ts";
+import { pathPrivacy, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { noteScope } from "../../../src/contracts/document.ts";
 import { workers } from "../../../src/contracts/services.ts";
 import { contract, files, give, implement, offer } from "../../../src/kernel/index.ts";
@@ -30,7 +31,9 @@ function setup(mobile = false, scope = true) {
       finally { loading--; }
     },
   };
+  let crash!: () => void;
   pool.register("index", worker => {
+    crash = () => worker.fail("crash");
     const post = createIndex({
       readQuestion, now: clock.now, send: worker.post, later: (ms, run) => world.later(ms, run),
       nameFit: () => null, scoreOf: () => 0,
@@ -45,6 +48,7 @@ function setup(mobile = false, scope = true) {
   const progress: string[] = [];
   const keep = new SearchKeep({ vault, workers: pool.service, mobile, signal: life.signal, work, now: clock.now,
     moved(notes) { if (notes.read < notes.all) progress.push(keep.status().state); } });
+  keep.guard({ privacy: path => path === "Unknown.md" ? "unknown" : pathPrivacy(path, { folder: "Personal", ignored: false }) });
   if (scope) keep.scope({
     why: path => excluded.has(path) ? "excluded" : null,
     watch(listener) { tell = listener; return () => { tell = undefined; }; },
@@ -65,11 +69,11 @@ function setup(mobile = false, scope = true) {
     assert.deepEqual(errors, []);
     work.end();
   };
-  return { world, disk, pool, keep, reads, sent, excluded, steps, find, end, progress, peak: () => peak, lists: () => lists, tell: () => tell?.() };
+  return { world, disk, pool, keep, reads, sent, excluded, steps, find, end, progress, crash: () => crash(), peak: () => peak, lists: () => lists, tell: () => tell?.() };
 }
 
 test("closed folder prefixes respect boundaries, case and normalization, and no hidden part is ever admitted", () => {
-  const closed = closedBy(["Fotos/Übung/", "Secret", "A\\B"]);
+  const closed = closedBy(["Fotos//Übung/", "./Secret", "A\\B"]);
   for (const path of ["FOTOS/ÜBUNG/z.md", "Fotos/U\u0308bung/1.md", "fotos/übung", "secret/file.md", ".obsidian/a", "x/.hidden", "a/b/x.md", "../Public.md", "/absolute", ""]) assert.ok(closed(path), path);
   for (const path of ["Other/Fotos/Übung/z.md", "Fotos/Übungen/a.md", "Secretariat/report.md", "A/BB/1.md", "Public.md"]) assert.ok(!closed(path), path);
 });
@@ -193,6 +197,7 @@ test("large listings and removals travel in groups of at most 500; only an open 
 test("a first kernel call observes the real eager scope and filters files before the worker starts", async () => {
   const v = setup(true, false), name = { en: "Notes", zh: "笔记" };
   v.disk.seed("Allowed.md", "hit"); v.disk.seed("Excluded.md", "hit");
+  const guard = contract({ id: "guard", name, points: [transferGuard], gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })] });
   const notes = contract({ id: "document", name, points: [noteScope],
     gives: [give(noteScope, { id: "document.scope", feature: "document.scan-scope", data: {} })] });
   const module = contract({ id: "search", name, settings: [closedFolders], operations: { find }, signals: [searchMoved] });
@@ -203,7 +208,8 @@ test("a first kernel call observes the real eager scope and filters files before
     }
   }
   const device = new Vault(v.world, [
-    { of: notes, load: async () => ({ default: implement(notes, () => ({ gives: { "document.scope": {
+    { of: guard, load: async () => ({ default: implement(guard, () => ({ gives: { "guard.check": { privacy: () => "shared" } as unknown as Guard } })) }) },
+    { of: notes, load: async () => (await v.world.pause(15), { default: implement(notes, () => ({ gives: { "document.scope": {
       why: path => path === "Excluded.md" ? "excluded" : null, watch: () => () => {},
     } } })) }) },
     { of: module, load: async () => ({ default: implement(module, async context => {
@@ -212,12 +218,100 @@ test("a first kernel call observes the real eager scope and filters files before
     }) }) },
   ]);
   const orbit = await device.open();
-  await v.world.finish(orbit.part("document").start());
   const end = await v.world.finish(orbit.me.call(find, { words: "hit" }));
   assert.ok(end.out.complete);
   assert.deepEqual(end.out.found.map(f => f.file), ["Allowed.md"]);
   assert.doesNotMatch(JSON.stringify(v.sent), /Excluded/);
   await device.close();
+  v.end();
+});
+
+test("private and unknown folders never enter a shared worker, counts, unread list or status", async () => {
+  const v = setup(true);
+  for (const path of ["Private/Salary.md", "私有/日记.md", "私人/Plan.md", "Personal/Hidden.md", "Unknown.md", "Public/Plan.md"]) v.disk.seed(path, "hit");
+  const search = v.find();
+  await v.world.run(v.world.now + 100);
+  const answer = await search;
+  assert.deepEqual(answer.found.map(row => row.file), ["Public/Plan.md"]);
+  assert.deepEqual(answer.looked, { notes: 1, of: 1 });
+  assert.equal(answer.left.length, 0);
+  assert.deepEqual(v.keep.status().notes, { read: 1, all: 1 });
+  assert.doesNotMatch(JSON.stringify(v.sent), /Salary|日记|Hidden|私人|Unknown/);
+  v.end();
+});
+
+test("a fresh worker after a crash in an open view receives the whole list before the next query", async () => {
+  const v = setup(true), view = new AbortController();
+  v.disk.seed("One.md", "hit"); v.disk.seed("Two.md", "hit");
+  await v.world.finish(v.keep.open(view.signal));
+  assert.equal((await v.world.finish(v.find())).all.found, 2);
+  v.crash();
+  await v.world.run(v.world.now + 2);
+  assert.equal(v.keep.status().state, "failed");
+  assert.equal((await v.world.finish(v.find())).all.found, 2);
+  view.abort(); v.end();
+});
+
+test("cancelling a cold phone search drops outstanding reads ahead of a narrow search", async () => {
+  const v = setup(true), cancel = new AbortController();
+  for (let i = 0; i < 700; i++) v.disk.seed("Noise/" + i + ".md", "hit");
+  v.disk.seed("Target/Only.md", "hit");
+  const search = v.keep.find({ words: "hit" }, cancel.signal);
+  const done = assert.rejects((async () => { for await (const page of search) assert.ok(!page.complete); })(), { code: "stopped" });
+  await v.world.run(v.world.now + 45);
+  cancel.abort();
+  const count = v.reads.length;
+  await v.world.run(v.world.now + 100);
+  await done;
+  assert.equal(v.reads.length, count);
+  const next = v.keep.find({ words: "hit", path: "Target" }, new AbortController().signal);
+  const end = await v.world.finish((async () => { let s = await next.next(); while (!s.done) s = await next.next(); return s.value; })());
+  assert.equal(end.all.found, 1);
+  assert.deepEqual(v.reads.slice(count), ["Target/Only.md"]);
+  v.end();
+});
+
+test("a folder move during the listing sweep invalidates paths visited before the pause", async () => {
+  const v = setup(true), view = new AbortController();
+  v.keep.folders(["Closed"]);
+  v.disk.seed("Alpha/secret.md", "hit");
+  for (let i = 0; i < 600; i++) v.disk.seed("Public/" + i + ".md", "other");
+  const opening = v.keep.open(view.signal);
+  assert.ok(v.disk.rename("Alpha", "Closed"));
+  const change = v.keep.changed({ files: [], moved: [{ from: "Alpha", to: "Closed", folder: true, origin: { is: "other" } }] });
+  await v.world.finish(Promise.all([opening, change]));
+  assert.equal(v.keep.status().notes.all, 600);
+  view.abort(); v.end();
+});
+
+test("a lost privacy provider closes the worker, and unchanged folder settings do not discard it", async () => {
+  const v = setup(true), view = new AbortController();
+  v.disk.seed("Page.md", "hit");
+  v.keep.folders(["./Local"]);
+  await v.world.finish(v.keep.open(view.signal));
+  assert.equal((await v.world.finish(v.find())).all.found, 1);
+  v.keep.folders(["local/"]);
+  assert.equal(v.pool.terminated.length, 0);
+  v.keep.guard(undefined);
+  assert.equal(v.pool.activeCount, 0);
+  assert.equal(v.keep.status().state, "failed");
+  assert.equal((await v.world.finish(v.find())).complete, false);
+  view.abort(); v.end();
+  v.keep.scope({ why: () => null, watch() { return assert.fail("must not subscribe after shutdown"); } });
+  assert.ok(v.keep.closed("Page.md"));
+});
+
+test("a cached hit renamed into a closed folder is gone before the batched rename event arrives", async () => {
+  const v = setup(true), view = new AbortController();
+  v.keep.folders(["Closed"]);
+  v.disk.seed("Visible/secret.md", "hit");
+  await v.world.finish(v.keep.open(view.signal));
+  assert.equal((await v.world.finish(v.find())).all.found, 1);
+  assert.equal(v.disk.rename("Visible", "Closed"), true);
+  const next = await v.world.finish(v.find());
+  assert.equal(next.all.found, 0);
+  assert.deepEqual(next.found, []);
+  view.abort();
   v.end();
 });
 

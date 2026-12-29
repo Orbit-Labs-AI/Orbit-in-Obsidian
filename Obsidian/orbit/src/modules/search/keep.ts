@@ -1,16 +1,17 @@
 import { settingsTab } from "../../contracts/config.ts";
 import { noteScope, type NoteScope } from "../../contracts/document.ts";
+import { policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { closedFolders, limits, searchMoved, type Answer, type FindInput } from "../../contracts/search.ts";
 import { workers, type Workers } from "../../contracts/services.ts";
-import { files, filesChanged, Refusal, type Context, type FileChange, type Files, type Stop } from "../../kernel/index.ts";
-import { closedBy } from "../../shared/search/closed.ts";
+import { files, filesChanged, Refusal, type Context, type FileChange, type Files, type Point, type Stop } from "../../kernel/index.ts";
+import { closedBy, folderNames } from "../../shared/search/closed.ts";
 import { atOnce, type NamedFile, type ToIndex } from "../../shared/search/types.ts";
 import { SearchLine } from "./line.ts";
 import { IndexStatus, unavailable } from "./status.ts";
 
 interface Home {
   readonly vault: Pick<Files, "all" | "get" | "read">;
-  readonly workers: Workers;
+  readonly workers: Workers | undefined;
   readonly mobile: boolean;
   readonly signal: AbortSignal;
   readonly work: {
@@ -29,7 +30,11 @@ const same = (old: NamedFile, next: NamedFile) =>
 
 export class SearchKeep {
   readonly #home: Home;
-  readonly #line: SearchLine;
+  readonly #line: SearchLine | undefined;
+  #privacy: Pick<Guard, "privacy"> | undefined;
+  #folders = new Set<string>();
+  #failed = false;
+  #onReset: (() => void) | undefined;
   readonly #status: IndexStatus;
   readonly #files = new Map<string, NamedFile>();
   readonly #wanted = new Set<string>();
@@ -47,7 +52,10 @@ export class SearchKeep {
   constructor(home: Home) {
     this.#home = home;
     this.#status = new IndexStatus(home.mobile);
-    this.#line = new SearchLine(home.workers, home, {
+    this.#line = home.workers && new SearchLine(home.workers, home, {
+      ended: () => {
+        if (this.#awake) { this.#failed = true; this.#clear(); }
+      },
       started: () => {
         this.#files.clear();
         this.#wanted.clear();
@@ -59,6 +67,7 @@ export class SearchKeep {
         if (message.is === "holds") {
           if (this.#status.update(message)) this.#home.moved(message.notes);
         } else {
+          if (!this.#requests && !this.#ahead) { this.#drop(); return; }
           for (const path of message.paths) if (this.#files.has(path)) this.#wanted.add(path);
           this.#scheduleRead();
         }
@@ -70,45 +79,64 @@ export class SearchKeep {
     });
     home.signal.addEventListener("abort", () => {
       this.#unwatch?.();
+      this.#unwatch = undefined;
       home.work.forget(ahead);
       home.work.forget(release);
       this.#drop();
     }, { once: true });
   }
 
+  onReset(run: () => void) { this.#onReset = run; }
+
+  guard(value: Pick<Guard, "privacy"> | undefined) {
+    if (this.#home.signal.aborted || this.#privacy === value) return;
+    this.#privacy = value;
+    this.policyChanged();
+  }
+
   scope(value: NoteScope | undefined) {
-    if (value === this.#scope) return;
+    if (this.#home.signal.aborted || value === this.#scope) return;
     this.#unwatch?.();
     this.#scope = value;
-    this.#unwatch = value?.watch(() => this.#changedPolicy());
-    this.#changedPolicy();
+    this.#unwatch = value?.watch(() => this.policyChanged());
+    this.policyChanged();
   }
 
   folders(value: readonly string[]) {
+    const folders = folderNames(value);
+    if (folders.size === this.#folders.size && [...folders].every(folder => this.#folders.has(folder))) return;
+    this.#folders = folders;
     this.#hidden = closedBy(value);
-    this.#changedPolicy();
+    this.policyChanged();
   }
 
   closed(path: string) {
-    return this.#home.signal.aborted || this.#hidden(path) || this.#scope?.why(path) !== null;
+    return this.#home.signal.aborted || this.#hidden(path) || this.#scope?.why(path) !== null || this.#privacy?.privacy(path) !== "shared";
   }
 
+  get #available() { return !!this.#scope && !!this.#privacy && !!this.#line && !this.#home.signal.aborted; }
+
   status() {
-    return this.#status.show(!!this.#scope, this.#awake, !!this.#listing || !!this.#wanted.size || !!this.#reading);
+    return this.#status.show(this.#available && !this.#failed, this.#awake, !!this.#listing || !!this.#wanted.size || !!this.#reading);
   }
 
   #drop() {
+    this.#clear();
+    this.#line?.rest();
+  }
+
+  #clear() {
     this.#version++;
     this.#awake = false;
     this.#listing = undefined;
     this.#reading = undefined;
-    this.#line.rest();
+    this.#onReset?.();
     this.#files.clear();
     this.#wanted.clear();
     this.#status.clear();
   }
 
-  #changedPolicy() {
+  policyChanged() {
     const active = this.#awake;
     this.#drop();
     if (active) this.#home.moved({ read: 0, all: 0 });
@@ -116,7 +144,7 @@ export class SearchKeep {
   }
 
   #warm() {
-    if (!this.#scope || this.#home.signal.aborted || (!this.#ahead && !this.#views)) return;
+    if (!this.#available || (!this.#ahead && !this.#views)) return;
     this.#home.work.once("search:list", this.#views ? "soon" : "idle", () => this.#refresh());
   }
 
@@ -130,7 +158,7 @@ export class SearchKeep {
     if (signal.aborted || this.#home.signal.aborted) return;
     this.#views++;
     this.#home.work.forget(release);
-    signal.addEventListener("abort", () => { this.#views--; this.#release(); }, { once: true });
+    signal.addEventListener("abort", () => { this.#views--; this.#release(); }, { once: true, signal: this.#home.signal });
     await this.#refresh();
   }
 
@@ -152,7 +180,7 @@ export class SearchKeep {
     let files: NamedFile[] = [], gone: string[] = [];
     const flush = () => {
       if (!files.length && !gone.length) return;
-      this.#line.send({ do: "files", files, gone });
+      this.#line!.send({ do: "files", files, gone });
       files = [];
       gone = [];
     };
@@ -175,7 +203,8 @@ export class SearchKeep {
   }
 
   async #list(version: number) {
-    this.#line.send({ do: "hold", room: this.#status.room, ahead: this.#ahead });
+    this.#line!.send({ do: "hold", room: this.#status.room, ahead: this.#ahead });
+    this.#failed = false;
     this.#awake = true;
     const seen = new Set<string>();
     let batch: string[] = [], checked = 0;
@@ -204,7 +233,7 @@ export class SearchKeep {
 
   #refresh() {
     if (this.#listing) return this.#listing;
-    if (!this.#scope || this.#home.signal.aborted) return Promise.resolve();
+    if (!this.#available) return Promise.resolve();
     const version = this.#version;
     const listing = this.#list(version).finally(() => { if (this.#listing === listing) this.#listing = undefined; });
     return this.#listing = listing;
@@ -212,12 +241,24 @@ export class SearchKeep {
 
   async changed(change: FileChange) {
     if (!this.#awake) return;
-    if (change.moved.some(move => move.folder) || change.files.length + change.moved.length * 2 > atOnce) {
+    const folder = change.moved.some(move => move.folder);
+    if (this.#listing && (folder || change.files.length + change.moved.length * 2 > atOnce)) {
+      this.#drop();
+      await this.#refresh();
+    } else if (folder) {
       await this.#refresh();
     } else {
-      const paths = new Set(change.files.map(file => file.path));
-      for (const { from, to } of change.moved) { paths.add(from); paths.add(to); }
-      this.#send(paths, true);
+      const version = this.#version;
+      for (let i = 0; i < change.files.length; i += atOnce) {
+        this.#send(change.files.slice(i, i + atOnce).map(file => file.path), true);
+        if (i + atOnce < change.files.length) await this.#home.work.breathe();
+        if (version !== this.#version) return;
+      }
+      for (let i = 0; i < change.moved.length; i += atOnce / 2) {
+        this.#send(change.moved.slice(i, i + atOnce / 2).flatMap(move => [move.from, move.to]), true);
+        if (i + atOnce / 2 < change.moved.length) await this.#home.work.breathe();
+        if (version !== this.#version) return;
+      }
     }
     if (!this.#home.signal.aborted) this.#home.moved(this.status().notes);
   }
@@ -254,28 +295,37 @@ export class SearchKeep {
     if (!current()) return;
     if (text === null) this.#status.unread.add(path);
     else this.#status.unread.delete(path);
-    this.#line.send({ do: "text", path, changed, bytes, text });
+    this.#line!.send({ do: "text", path, changed, bytes, text });
   }
 
   sendItems(message: Extract<ToIndex, { do: "items" }>) {
-    if (this.#awake) this.#line.send(message);
+    if (this.#awake) this.#line!.send(message);
   }
 
   async *find(input: FindInput, signal: AbortSignal, set: string | null = null): AsyncGenerator<Answer, Answer> {
     this.#home.work.forget(release);
     this.#requests++;
+    const cancel = () => {
+      if (!this.#ahead && (this.#wanted.size || this.#reading)) this.#drop();
+    };
+    signal.addEventListener("abort", cancel, { once: true });
     try {
       while (!this.#home.signal.aborted && !signal.aborted) {
         const version = this.#version;
-        if (!this.#scope) return unavailable();
+        if (!this.#available) return unavailable();
         if (!this.#views || !this.#awake || this.#listing) await this.#refresh();
         if (version !== this.#version) continue;
-        const pages = this.#line.find(input, signal, set);
+        const pages = this.#line!.find(input, signal, set);
         try {
           for (;;) {
             const step = await pages.next();
             if (version !== this.#version) break;
-            if (step.value.found.some(hit => hit.file && this.closed(hit.file))) { this.#changedPolicy(); break; }
+            const stale = step.value.found.some(({ file }) => {
+              if (!file) return false;
+              const sent = this.#files.get(file), live = this.#file(file);
+              return !sent || !live || !same(sent, live);
+            });
+            if (stale) { this.policyChanged(); break; }
             if (step.done) return step.value;
             yield step.value;
           }
@@ -285,7 +335,9 @@ export class SearchKeep {
       }
       throw new Refusal("stopped", { zh: "搜索已停止。", en: "Search stopped." });
     } finally {
+      signal.removeEventListener("abort", cancel);
       this.#requests--;
+      if (!this.#requests) cancel();
       this.#release();
     }
   }
@@ -293,7 +345,7 @@ export class SearchKeep {
 
 export async function keepSearch(context: Context) {
   const keep = new SearchKeep({
-    vault: context.use(files), workers: context.use(workers),
+    vault: context.use(files), workers: context.has(workers) ? context.use(workers) : undefined,
     mobile: !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer",
     signal: context.signal, now: context.now, work: context.work,
     moved: notes => context.emit(searchMoved, notes),
@@ -301,14 +353,25 @@ export async function keepSearch(context: Context) {
   keep.folders(context.setting(closedFolders));
   context.hear(filesChanged, change => keep.changed(change));
   context.defer(context.settings([closedFolders], () => keep.folders(context.setting(closedFolders))));
-  const first = Promise.withResolvers<void>();
-  const ready = () => first.resolve();
-  context.signal.addEventListener("abort", ready, { once: true });
-  context.defer(context.items(noteScope, items => {
-    keep.scope(items.length === 1 ? items[0]?.code : undefined);
-    ready();
-  }));
-  await first.promise;
-  context.signal.removeEventListener("abort", ready);
+  context.hear(policyChanged, () => keep.policyChanged());
+  const bind = <D, C>(point: Point<D, C>, set: (code: C | undefined) => void) => {
+    const first = Promise.withResolvers<void>();
+    let ticket = 0;
+    const stop = () => { ticket++; first.resolve(); };
+    context.signal.addEventListener("abort", stop, { once: true });
+    context.defer(context.items(point, items => {
+      const current = ++ticket;
+      const one = items.length === 1 ? items[0] : undefined;
+      set(one?.code);
+      if (!one || one.code) { first.resolve(); return; }
+      void one.load().then(code => {
+        if (ticket === current) { set(code); first.resolve(); }
+      }, error => {
+        if (ticket === current) { set(undefined); first.reject(error); }
+      });
+    }));
+    return first.promise;
+  };
+  await Promise.all([bind(noteScope, code => keep.scope(code)), bind(transferGuard, code => keep.guard(code))]);
   return keep;
 }
