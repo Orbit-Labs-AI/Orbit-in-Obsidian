@@ -214,7 +214,6 @@ export const stays = [
   { kind: "operation", id: "tool.save-skill", gate: "never", zone: "agent", rule: "only-person-knows", why: "The person chooses where to save the instructions for an outside program." },
   { kind: "operation", id: "tool.undo-steps", gate: "asks", zone: "agent", rule: "rights", why: "Taking back or restoring a whole answer can change work done by another agent run." },
   { kind: "operation", id: "tool.view-access", gate: "never", zone: "agent", rule: "rights", why: "Reveals the connection key that grants a program access to the vault." },
-  { kind: "operation", id: "transfer.handback", gate: "never", zone: "core", rule: "irreversible", why: "Disables Orbit, restores the legacy plugin list outside the undoable store, and reloads Obsidian." },
   { kind: "operation", id: "transfer.keep-both", gate: "never", zone: "core", rule: "only-person-knows", why: "Resolves an ambiguous legacy duplicate-ID collision by importing the second record under a new ID." },
   { kind: "operation", id: "transfer.start", gate: "never", zone: "core", rule: "irreversible", why: "One-time vault takeover importing legacy records and historical authors into the shared store." },
   { kind: "confirm", id: "src/modules/alphaino/page/use.ts#usesOf.withPrivateCheck", zone: "agent", rule: "private-to-shared", why: "Ask once before placing an answer based on private sources where teammates could read it. Never ask in a solo workspace or for a private destination." },

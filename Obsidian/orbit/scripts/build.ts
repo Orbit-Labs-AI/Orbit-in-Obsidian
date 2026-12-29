@@ -4,12 +4,13 @@ import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, wri
 import { builtinModules, isBuiltin, SourceMap } from "node:module";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { gzipSync } from "node:zlib";
 import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { partCaps } from "./bundle-caps.ts";
-import { packText } from "./pack-text.ts";
+import { packBytes, packText } from "./pack-text.ts";
+import { PINYIN_TABLE } from "../src/shared/match/pinyin-data.ts";
+import { T2S_SIMP, T2S_TRAD } from "../src/shared/match/t2s-data.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 import { routerModels } from "../src/shared/model/routes.ts";
@@ -362,6 +363,20 @@ export function createWorkerBundlePlugin(dir = root) {
 
 export const receiver = "http://127.0.0.1:8411";
 
+function packWorker(source: string) {
+  const tables = [PINYIN_TABLE, T2S_SIMP, T2S_TRAD].map(value => ({ value, at: source.indexOf(value) }))
+    .filter(table => table.at >= 0).sort((a, b) => a.at - b.at);
+  if (!tables.length) return packBytes(source);
+  const parts: string[] = [];
+  let offset = 0;
+  for (const { value, at } of tables) {
+    parts.push(packBytes(source.slice(offset, at)), value);
+    offset = at + value.length;
+  }
+  parts.push(packBytes(source.slice(offset)));
+  return parts;
+}
+
 type InputSizes = Metafile["outputs"][string]["inputs"];
 
 function packMain(source: string, mappings: string, inputs: InputSizes) {
@@ -402,7 +417,7 @@ export async function compileBundle(dir = root, usage = false) {
   if (usage && (typeof version !== "string" || !version)) throw new Error("A usage build needs a manifest version");
   const workers = await buildWorkers(dir);
   const packed = Object.fromEntries(Object.entries(workers.sources).map(([id, source]) =>
-    [id, gzipSync(source, { level: 9 }).toString("base64")]));
+    [id, packWorker(source)]));
   const table = join(dir, "src/platform/text-table.ts"), pack = existsSync(table);
   const result = await build({
     inject: pack ? [table] : [], sourcemap: pack ? "external" : false, sourcesContent: false,

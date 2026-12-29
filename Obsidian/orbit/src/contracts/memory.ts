@@ -436,7 +436,7 @@ export const memoryItem = on.item({
     replaces: on.field(f.replaces, { name: { zh: "之前的情况", en: "Before that" }, in: "rows" }),
   },
   sentences: [
-    { has: ["until"], words: { zh: "从{since}起，到{until}为止。", en: "Holds from {since} until {until}." } },
+    { has: ["until"], words: { zh: "从{since}起，到{until}为止。", en: "Starts on {since}, ends on {until}." } },
     { words: { zh: "从{since}起，{until}。", en: "Holds from {since}, with {until}." } },
   ],
   parts: {

@@ -41,4 +41,10 @@ export const examples: readonly Example[] = [
   { name: ["Git 的设置", "Settings for Git"], shows: ["locked", "wrong", "long"], draw: () => createElement(PropertyList, { label: ["Git 的设置", "Settings for Git"], properties: settings }) },
   { name: ["只能看的信息", "Facts to read"], shows: ["read"], draw: () => createElement(PropertyList, { label: ["这项任务的来历", "Where this task comes from"], properties: facts }) },
   { name: ["在侧边栏里", "In a sidebar"], shows: ["narrow"], draw: () => createElement("div", { class: "orbit", style: { maxInlineSize: "280px" } }, createElement(PropertyList, { label: ["任务的属性", "Properties of the task"], properties: task() })) },
+  { name: ["并排的一行控制", "Controls in a row"], shows: ["row"], draw: () => createElement(PropertyList, { label: ["任务的属性", "Properties of the task"], along: "row", properties: [
+    { id: "state", name: ["状态", "Status"], change: { options: states, value: status }, sign: createElement(StateMark, { state: status.value as "todo", words: "none" }) },
+    { id: "who", name: ["负责人", "Assignee"], change: { options: people, value: who }, sign: createElement(PersonMark, { name: "沈以宁" }) },
+    { id: "due", name: ["截止日期", "Due date"], icon: "calendar", change: { options: days, value: due } },
+    { id: "priority", name: ["优先级", "Priority"], icon: "flag", change: { options: levels, value: priority }, missing: ["选优先级", "Priority"] },
+  ] }) },
 ];
