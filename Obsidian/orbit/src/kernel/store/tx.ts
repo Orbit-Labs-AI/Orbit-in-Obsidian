@@ -130,7 +130,7 @@ export class Tx {
     if (more.private && of.place === "device") separate();
     const type = Object.values(of.key)[0]!, id = more.key === undefined ? this.fresh(type) : type.check(more.key, "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
-    if (this.#store.privateRecord(id) && !more.private) separate();
+    if (of.place !== "device" && this.#store.privateRecord(id) && !more.private) separate();
     const edit = this.#edit(of, id, more.private ?? false);
     edit.made = true;
     this.#write(edit, values, true);
