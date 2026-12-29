@@ -31,7 +31,7 @@ const openNote = () => hand.run(async () => {
   app.commands.executeCommandById("orbit:comment.open-new");
 });
 const looks = async (name: string) => {
-  for (const [lang, dark, width] of [["en", false, 0], ["zh", true, 0], ["en", true, 390], ["zh", false, 390]] as const) {
+  for (const [lang, dark, width] of [["en", false, 0], ["zh", true, 0], ["en", true, 360], ["zh", false, 360]] as const) {
     if (width) await send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 2, mobile: false }); else await send("Emulation.clearDeviceMetricsOverride", {});
     await hand.run((lang: string, dark: boolean) => {
       document.body.classList.toggle("theme-dark", dark);
@@ -116,6 +116,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.split("the pilot").length - 1), 1);
     assert.equal(await hand.run(shows, "AlphainO · Answered"), false);
     await hand.clickOn('[role="dialog"] [data-entry]:nth-of-type(2)').catch(() => {});
+    await hand.until("Undo beside the answer", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].some(one => one.textContent!.trim() === "Undo the answer"));
     const undo = await hand.run(() => { const { left, top, width, height } = [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.textContent!.trim() === "Undo the answer")!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...undo });
     await new Promise(done => setTimeout(done, 900));
@@ -167,7 +168,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.textContent!.trim() === "Undo the answer")!.focus(); });
     await hand.key("Enter", "Enter", 13);
     await said("The answer was taken back");
-    await hand.until("only the questions stand there", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2);
+    await hand.until("the partial reply is gone", () => !document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("Half as much"));
     await hand.picture("6-partial-undone");
   }],
 ], restart: [
@@ -204,16 +205,16 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("The answer was taken back");
     await reads("only the answer is gone", text => text.trim() === "# Harbour fees of May\n\n" + LINE);
   }],
-  ["an answer that a person has changed since stays, and the page says why", async () => {
+  ["an answer that a person has shortened since stays, and the page says why", async () => {
     await askOnTask(task, "below");
-    await standIn("say", "All of them pay.");
+    await standIn("say", "All of them pay. Nine berth here.");
     await standIn("finish");
-    await reads("the answer", text => text.includes("All of them pay."));
+    await reads("the answer", text => text.includes("All of them pay. Nine berth here."));
     await said("Undo the answer");
-    await edit("All of them pay.", "All but three of them pay.");
+    await edit("All of them pay. Nine berth here.", "Nine berth here.");
     await hand.press("undo", "Undo the answer");
-    await said("The answer was changed after it was written, so it stays as it is");
-    assert.ok((await note()).includes("All but three of them pay."));
+    await said("The answer, or the text around it, was changed after it was written, so it stays as it is");
+    assert.ok((await note()).includes("\n\nNine berth here."));
     await hand.picture("9-task-undo-refused");
   }],
 ], decide: [

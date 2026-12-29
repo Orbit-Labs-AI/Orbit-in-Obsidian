@@ -1,11 +1,11 @@
-import { agentModule, BUILT_IN, drivers, type Handoff, type Why } from "../../../src/contracts/agent.ts";
+import { agentModule, BUILT_IN, drivers, requests, requestsView, type Handoff, type RequestsShown, type Why } from "../../../src/contracts/agent.ts";
 import { answering, type Answering, type Draft } from "../../../src/contracts/answer.ts";
 import { authModule } from "../../../src/contracts/auth.ts";
 import { boardModule } from "../../../src/contracts/board.ts";
 import { commentModule } from "../../../src/contracts/comment.ts";
 import { config } from "../../../src/contracts/config.ts";
 import { contextModule } from "../../../src/contracts/context.ts";
-import { detailModule } from "../../../src/contracts/detail.ts";
+import { detailModule, parts, type PartCode } from "../../../src/contracts/detail.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
@@ -15,14 +15,17 @@ import { mentionModule } from "../../../src/contracts/mention.ts";
 import { modelModule } from "../../../src/contracts/model.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
-import { contract, give, implement, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, type Draw, type Key, type Module } from "../../../src/kernel/index.ts";
 
 export interface StandIn {
   readonly asked: { readonly request: string; readonly ask: Handoff["ask"] }[];
   say(whole: string): void;
   finish(): void;
 }
-const standIn = contract({ id: "standin", gives: [give(drivers, { id: "standin.driver", feature: "agent.request", data: { agent: BUILT_IN } })] });
+const standIn = contract({ id: "standin", gives: [
+  give(drivers, { id: "standin.driver", feature: "agent.request", data: { agent: BUILT_IN } }),
+  give(parts, { id: "standin.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "main", order: 91, as: "own" } }),
+] });
 
 /** The program that would answer: the words come from the walk, by `window.standIn`, and the real answer writer puts them in their place. */
 const driver = implement(standIn, context => {
@@ -30,7 +33,25 @@ const driver = implement(standIn, context => {
   context.items(answering, ([item]) => { writer = item?.load(); });
   const page: StandIn = { asked: [], say: whole => now?.draft.say(whole), finish: () => now?.end(now.draft.finish()) };
   Object.assign(globalThis, { standIn: page });
-  return { gives: { "standin.driver": {
+  let view: Draw | undefined;
+  context.items(requestsView, ([item]) => { view = item?.code?.draw; });
+  const isOn = (item: Key) => ({ where: ({ on }: { readonly on: readonly Key[] }) => on.includes(item) });
+  /** A page that shows requests whose answer belongs into a note, by the same view with which a note shows its own. */
+  const onTask: PartCode = {
+    rows: (item, stay, show) => stay.live(requests, isOn(item), rows => { show(rows.map(({ request }) => ({ key: request, title: "" }))); }),
+    draw(screen, stay) {
+      const drawn = new Set<Key>();
+      stay.live(requests, isOn((screen.input as { readonly item: Key }).item), rows => {
+        for (const { request } of rows) if (!drawn.has(request)) {
+          drawn.add(request);
+          const el = screen.el.ownerDocument.createElement("div");
+          screen.el.append(el);
+          void view!({ ...screen, el, input: { on: request, done: true } satisfies RequestsShown }, stay);
+        }
+      });
+    },
+  };
+  return { gives: { "standin.on-task": onTask, "standin.driver": {
     terms: async ({ ask: { wish } }) => ({ model: wish.model ?? "stand-in", thinking: wish.thinking, account: "nobody", destination: "nowhere.example", seal: "s", source: "1" }),
     async run(handoff: Handoff) {
       const draft = (await writer!).begin(handoff);

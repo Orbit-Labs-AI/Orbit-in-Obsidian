@@ -111,7 +111,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const keptPart = ({ request, text, whole, $: { revision } }: KeptAnswer): Child[] => {
     const seen = looks.value.get(request), press = seen && pressOf(seen, reviewed.get(request)), replaces = seen?.how === "instead", isOther = !!seen?.now && seen.now !== seen.was, body = markdown(`text ${revision}`, text);
     return [
-      replaces && isOther && sentence(words.changed, {}, "side"),
+      replaces && isOther && trouble.value?.request !== request && sentence(words.changed, {}, "side"),
       ...seen?.now && (replaces || isOther) ? [sentence(words.now, {}, "side"), markdown(`now ${seen.now}`, seen.now)] : [],
       replaces && sentence(words.instead, {}, "side"),
       whole || replaces ? body : h(Disclosure, { key: `part ${request}`, title: words.part, place: `agent.${request}` }, body),

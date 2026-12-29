@@ -349,6 +349,19 @@ test("in a note that nobody has open, Undo takes nothing that isn't whole and in
   }
 });
 
+test("in a note that nobody has open, an answer of one paragraph that somebody has shortened stays", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const left of ["Nine berth here.", "All of them pay. Nine berth here"]) {
+    const desk = await new NoteDesk().open(), { files } = desk.notes;
+    desk.words = "All of them pay. Nine berth here.";
+    const sent = await desk.askNote();
+    await desk.go();
+    const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), now = files.get(NOTE)!.replace(desk.words, left);
+    files.set(NOTE, now);
+    await assert.rejects(desk.soon(undo!(desk.orbit.press())), refused("changed"));
+    assert.equal(files.get(NOTE), now);
+  }
+});
+
 test("in a note that nobody has open, Undo takes a whole answer of several blocks back although its neighbours were edited", { tags: ["agent.answer-in-note"] }, async () => {
   for (const change of [(text: string) => text.replace("Nobody", "Somebody"), (text: string) => "Intro.\n\n" + text.replace("# Delta", "# Gamma"), (text: string) => text.replace(LINE, "The limit is 31 days.")]) {
     const desk = await new NoteDesk().open(), { files } = desk.notes;
