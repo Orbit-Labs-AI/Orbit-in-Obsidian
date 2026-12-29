@@ -280,6 +280,33 @@ describe("judge of the one door into notes", () => {
   const records = (kit: MemoryPages) => [...kit.files].filter(([key]) => key.startsWith("device:private/conflicts/"))
     .map(([, record]) => JSON.parse(record) as { path: string; ours: string; theirs: string });
 
+  it("keeps the person's words from before a turn, once, when another program deletes the note mid-turn", async () => {
+    for (const [eventDuringTurn, closeDuringTurn, writeTo] of [
+      [true, false, "orbit-words"], [false, false, "orbit-words"],
+      [true, true, "orbit-words"], [true, false, "base line\n"],
+    ] as const) {
+      const { world, kit } = open("base line\n");
+      const pane = kit.openPane(path);
+      pane.type("mine-", 0);
+      kit.beforeProcess = async target => {
+        kit.beforeProcess = null;
+        if (closeDuringTurn) void kit.detachPane(pane);
+        kit.files.delete(target);
+        if (eventDuringTurn) await kit.engine.onFileDeleted(target);
+      };
+      assert.equal(await kit.service.turn(path, orbit, () => ({ write: writeTo, then: saved => saved }), never()), null);
+      if (!eventDuringTurn) {
+        kit.delete(path);
+        await kit.engine.settled();
+      }
+      await kit.engine.settled();
+      await world.run(world.now + 500);
+      assert.deepEqual(records(kit).map(record => record.ours), ["mine-base line\n"], JSON.stringify({ eventDuringTurn, closeDuringTurn, writeTo }));
+      assert.deepEqual(kit.outlived, [path], JSON.stringify({ eventDuringTurn, closeDuringTurn, writeTo }));
+      kit.dispose();
+    }
+  });
+
   it("keeps unsaved words on the disk when their note is deleted, and tells the person once", async () => {
     const { kit } = open("one\n\ntwo\n");
     const pane = kit.openPane(path);
