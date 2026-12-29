@@ -2,7 +2,7 @@
 
 English | [简体中文](privacy.zh-CN.md)
 
-Orbit keeps your notes as ordinary Markdown files inside your vault and disables network requests and external processes by default (`host.offline-default`). Nothing leaves your device until you enable a feature that requires it, such as AlphainO, link cards, Obsidian Sync, Git sync/backup, or GitHub. Default community builds exclude all usage-data code; optional `--usage` direct builds explain their opt-out switch on the first screen before anything can be sent (and no public receiver server is open).
+Orbit keeps your notes as ordinary Markdown files inside your vault and disables network requests and external processes by default (`host.offline-default`). Nothing leaves your device until you enable a feature that requires it, such as AlphainO, link cards, Obsidian Sync, Git sync/backup, or GitHub. The community build has no usage-data sender. In a direct build that includes one, [usage reporting](#usage-data) is off by default.
 
 ## What is stored where
 
@@ -21,14 +21,13 @@ Removing a vault folder deletes its notes and `Orbit-Ob/` records; Obsidian may 
 
 ## Usage data
 
-Orbit separates community builds from optional direct usage-data builds:
+The community build (`npm run build`) omits the sender, its settings and the upload address. The build check in `Obsidian/orbit/scripts/distribution.ts` rejects a community bundle that includes them.
 
-- Community build (`npm run build`, default): contains no usage-data code, no settings (`telemetry.send`, `telemetry.sent`), and no upload URL. `Obsidian/orbit/scripts/distribution.ts` checks the compiled bundle automatically and fails if any marker appears.
-- Direct build (`--usage`): includes the opt-out sender for daily summaries (`Obsidian/orbit/src/modules/telemetry/`). However, the collector program (`Obsidian/orbit/server/telemetry/pulse.ts`) listens on `127.0.0.1` only and has not been opened publicly yet (status as of 2026-12-29). No usage data is sent before that server is opened.
+A direct build made with `--usage` includes the sender. Orbit neither counts usage for these reports nor sends them until the first-run page has shown you the disclosure and you turn on **Send usage data**. Reading the notice alone leaves reporting off.
 
 ### Exact fields in a usage-data message
 
-When the receiver is live, a `--usage` build sends daily summaries to `/v1/days` using the `v: 1` format defined in `Obsidian/orbit/src/shared/usage.ts`. Devices retry unsent summaries for up to 14 days. The server accepts summaries up to 15 days old.
+After you opt in, Orbit can send a daily summary when online. It uses the `v: 1` format in `Obsidian/orbit/src/shared/usage.ts` and may retry a queued summary for up to 14 days.
 
 | Field | What it holds |
 | --- | --- |
@@ -46,8 +45,8 @@ Usage-data messages never include note text, titles, file paths, prompts, commen
 
 In builds compiled with `--usage`, open Settings → Orbit in Obsidian → Maintenance:
 
-- See what usage data was sent (`telemetry.sent`): shows every message sent in the last 30 days word for word, every queued message, and today's counts.
-- Send usage data by itself (`telemetry.send`): switching this off stops sending immediately and clears all unsent data.
+- **See what was sent** shows today’s counts, queued summaries and the last 30 days of results. **May have arrived** means Orbit cannot confirm receipt.
+- Turn off **Send usage data** to stop counting, cancel any current request and clear the queue. This cannot recall a message already delivered.
 
 ## AlphainO and model providers
 

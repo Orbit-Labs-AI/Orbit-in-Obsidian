@@ -78,7 +78,7 @@ describe("card.look dialog in Chrome", () => {
           };
           const renderer = {
             explain,
-            draw: (of: any, opts?: any) => configRows.drawSettingRow(orbit.host, settingsStayObj, of, opts?.as ?? "lines", opts?.feature ?? of.name, "⌘", opts?.onChanged),
+            draw: (of: any, opts?: any) => configRows.drawSettingRow(orbit.host, settingsStayObj, of, opts?.feature ?? of.name, undefined, opts?.onChanged),
           };
           return {
             me: "ada",
@@ -138,13 +138,13 @@ describe("card.look dialog in Chrome", () => {
 
         const soloText = soloBox.innerText;
         const hasTeamWordInSolo = /\b(team|maintainer|member)\b/i.test(soloText);
-        const checkboxCount = soloBox.querySelectorAll('input[type="checkbox"]').length;
-        const lineRowCount = soloBox.querySelectorAll(".orbit-setting-line").length;
+        const switchCount = soloBox.querySelectorAll('[role="switch"]').length;
+        const nonSwitchRowCount = soloBox.querySelectorAll(".orbit-setting-row:not([data-small])").length;
 
-        const countsCheckbox = [...soloBox.querySelectorAll("label")].find(l => l.textContent?.includes("Counts of X posts"))?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        const countsSwitch = [...soloBox.querySelectorAll(".orbit-switch")].find(s => s.textContent?.includes("Counts of X posts"))?.querySelector<HTMLButtonElement>('[role="switch"]');
         const countsBeforeSample = Boolean(soloBox.querySelector(".orbit-card-stats"));
         const countsBeforeNote = Boolean(noteBox.querySelector(".orbit-card-stats"));
-        countsCheckbox?.click();
+        countsSwitch?.click();
         await frame();
         const countsAfterSample = Boolean(soloBox.querySelector(".orbit-card-stats"));
         const countsAfterNote = Boolean(noteBox.querySelector(".orbit-card-stats"));
@@ -204,8 +204,8 @@ describe("card.look dialog in Chrome", () => {
 
         return {
           hasTeamWordInSolo,
-          checkboxCount,
-          lineRowCount,
+          switchCount,
+          nonSwitchRowCount,
           countsBeforeSample,
           countsBeforeNote,
           countsAfterSample,
@@ -218,8 +218,8 @@ describe("card.look dialog in Chrome", () => {
       }, files.url);
 
       assert.equal(report.hasTeamWordInSolo, false);
-      assert.equal(report.lineRowCount, 7);
-      assert.equal(report.checkboxCount, 8);
+      assert.equal(report.nonSwitchRowCount, 7);
+      assert.equal(report.switchCount, 8);
       assert.equal(report.countsBeforeSample, true);
       assert.equal(report.countsBeforeNote, true);
       assert.equal(report.countsAfterSample, false);

@@ -16,7 +16,7 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/tsconfig.mobile.json": readFileSync(new URL("../../tsconfig.mobile.json", import.meta.url)),
     "Obsidian/orbit/manifest.json": pluginManifest,
     "Obsidian/orbit/src/main.ts": 'export default "桌面"',
-    "Obsidian/orbit/src/modules/index.ts": "export declare const modules: readonly unknown[];",
+    "Obsidian/orbit/src/modules/index.ts": 'import type { Module } from "../kernel/index.ts";\nexport const modules: readonly Module[] = [];',
     "Obsidian/orbit/src/modules/usage.ts": "export declare function usageBuild(parts: readonly unknown[], version: string): { version: string };",
     "Obsidian/orbit/src/modules/config/finds.ts": "export const FINDS: readonly unknown[] = [];",
     "Obsidian/orbit/src/modules/config/pages.ts": "export const PAGES: readonly unknown[] = [];",
@@ -27,7 +27,6 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/src/shared/compressed-bytes.ts": readFileSync(new URL("../../src/shared/compressed-bytes.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/guide/book.ts": readFileSync(new URL("../../src/shared/guide/book.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/model/routes.ts": "export const routerModels: readonly string[] = [];",
-    "Obsidian/orbit/src/kernel/brand.ts": readFileSync(new URL("../../src/kernel/brand.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/day.ts": readFileSync(new URL("../../src/shared/day.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/registry.ts": readFileSync(new URL("../../src/shared/registry.ts", import.meta.url)),
     "Obsidian/orbit/src/shared/usage.ts": readFileSync(new URL("../../src/shared/usage.ts", import.meta.url)),
@@ -50,7 +49,9 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/test/first.test.mjs": 'throw new Error("first batch failed")',
   });
   const dir = join(root, "Obsidian/orbit");
-  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true, filter: path => !/\/(?:check-web\.ts|check-settings\.ts|settings)$/.test(path) });
+  cpSync(new URL("../../src/kernel", import.meta.url), join(dir, "src/kernel"), { recursive: true });
+  cpSync(new URL("../../src/shared/orbit-root.ts", import.meta.url), join(dir, "src/shared/orbit-root.ts"));
+  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true, filter: path => !path.endsWith("check-web.ts") });
   cpSync(new URL("../../../orbit-testkit/process-guard.mjs", import.meta.url), join(root, "Obsidian/orbit-testkit/process-guard.mjs"));
   symlinkSync(fileURLToPath(new URL("../../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
   const options = { cwd: root, env: gitEnvironment(), encoding: "utf8", timeout: 20_000 };

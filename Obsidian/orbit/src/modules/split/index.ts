@@ -128,12 +128,12 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   const ui = optionalService<Screens>(context, screens);
   const lists = optionalService<ListHost>(context, listHost);
   let actor: Speaker | undefined;
-  const stayActor = () => ui ? ui.stay(context.signal) : context.own;
-  const finding = watchFinding(engine, host, () => (actor ??= stayActor()) as never, () => sidebar?.flush() ?? Promise.resolve());
-  const moving = fileMoves(engine, followChanges, ui && {
+  const actions = ui && {
     get actor() { return actor ??= ui.stay(context.signal); },
-    report: error => ui.host.report(error),
-  });
+    report: (error: unknown) => ui.host.report(error),
+  };
+  const finding = watchFinding(engine, host, actions);
+  const moving = fileMoves(engine, followChanges, actions);
 
   if (team) context.hear(policyChanged, async (_, caller) => {
     await followChanges(caller, [], [], true);
@@ -380,7 +380,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           const owner = (path: string) => resolved.paneFor(path, engine.classifier.sectionOf(path, true), true);
           const target = pane ?? (folder ? owner(folder) : resolved.catchAllId);
           const targetPane = resolved.visible.find(p => p.id === target) ?? resolved.visible.find(p => p.id === resolved.catchAllId)!;
-          const memberFolder = context.workspace.kind === "team" ? (finding.currentMemberFolder() ?? host?.currentMemberFolder) : undefined;
+          const memberFolder = context.workspace.kind === "team" ? finding.currentMemberFolder() : undefined;
           const targetFolder = resolveNewItemFolder({
             ...(folder !== undefined ? { requestedFolder: folder } : {}),
             activeScope: dState.scope[targetPane.id] ?? null,

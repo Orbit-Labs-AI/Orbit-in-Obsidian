@@ -17,7 +17,7 @@ registerHooks({
         shortCircuit: true,
         source: `
           export class FileView { file = null; containerEl = null; contentEl = null; }
-          export class MarkdownView extends FileView { editor = null; getMode() { return "source"; } getViewData() { return ""; } setEphemeralState() {} }
+          export class MarkdownView extends FileView { editor = null; getMode() { return "source"; } getViewData() { return ""; } getViewType() { return "markdown"; } setEphemeralState() {} }
           export class TFile { constructor(path) { this.path = path; } }
           export const Platform = { isMobile: true };
         `,
@@ -122,9 +122,10 @@ class FakeLeaf {
     this.view = view;
   }
   getRoot() { return {}; }
+  getViewState() { return { pinned: false }; }
 }
 
-function makeApp() {
+function makeApp(tab: "known" | "current" | "new" = "known") {
   const workspace = new FakeWorkspace();
   const vaultHandlers = new Set<() => void>();
   const vault = {
@@ -134,7 +135,7 @@ function makeApp() {
   };
   const clock = fakeClock();
   const life = new Life({ win: signal({} as never), clock, report: err => { throw err; } });
-  const { notes } = openNote({ workspace, vault } as never, { life, clock: { now: () => 0, after: () => () => undefined }, tab: () => "known" }, new Sections(), () => { throw new Error("nobody points here"); });
+  const { notes } = openNote({ workspace, vault } as never, { life, clock: { now: () => 0, after: () => () => undefined }, tab: () => tab }, new Sections(), () => { throw new Error("nobody points here"); });
   return { workspace, vault, life, notes };
 }
 
@@ -151,6 +152,40 @@ test("a mobile window request opens the PDF in a new tab at the requested page",
     await notes.show(file.path, undefined, undefined, { beside: "window", page: 12 });
     assert.deepEqual(opened, [["tab", "Harbour/Tides.pdf", { active: true, eState: { subpath: "#page=12" } }]]);
   } finally { life.end(); }
+});
+
+test("detail.open-mode: notes.show reuses the showing tab, the current tab or a new tab as chosen", { tags: ["detail.open-mode"] }, async () => {
+  const setup = (tab: "known" | "current" | "new") => {
+    const { workspace, vault, life, notes } = makeApp(tab);
+    const TFileCtor = TFile as unknown as new (p: string) => InstanceType<typeof TFile>;
+    const fileA = new TFileCtor("Notes/A.md"), fileB = new TFileCtor("Notes/B.md");
+    const leafA = new FakeLeaf(fileA, makePane("A", fileA), "source");
+    const acted: unknown[] = [], opened: unknown[] = [];
+    Object.assign(leafA, { openFile: async (file: InstanceType<typeof TFile>) => { acted.push(["openFile", file.path]); leafA.view.file = file; } });
+    workspace.leaves = [leafA];
+    workspace.activeLeaf = leafA;
+    workspace.emit("active-leaf-change", leafA);
+    Object.assign(workspace, {
+      getLeaf: (where: string | boolean) => { opened.push(where); return { view: {}, openFile: async (file: InstanceType<typeof TFile>) => { opened.push(file.path); } }; },
+      revealLeaf() {}, setActiveLeaf() {},
+    });
+    Object.assign(vault, { getAbstractFileByPath: (path: string) => path === fileA.path ? fileA : path === fileB.path ? fileB : null });
+    return { workspace, life, notes, fileA, fileB, leafA, opened, acted };
+  };
+  const known = setup("known");
+  await known.notes.show("Notes/A.md");
+  assert.deepEqual(known.opened, [], "known reuses the tab that shows the note");
+  await known.notes.show("Notes/B.md");
+  assert.deepEqual(known.opened, ["tab", "Notes/B.md"], "known uses a new tab when no tab shows the note");
+  known.life.end();
+  const current = setup("current");
+  await current.notes.show("Notes/B.md");
+  assert.deepEqual([current.opened, current.acted], [[], [["openFile", "Notes/B.md"]]], "current uses the current tab");
+  current.life.end();
+  const fresh = setup("new");
+  await fresh.notes.show("Notes/A.md");
+  assert.deepEqual(fresh.opened, ["tab", "Notes/A.md"], "new uses a new tab even when the note is showing");
+  fresh.life.end();
 });
 
 test("caret is null before anyone sets a cursor and never guesses 0", () => {

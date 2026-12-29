@@ -248,14 +248,23 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
       await until(screen, "explanation closed", () => !document.querySelector(".orbit-dependency-graph-explains"));
       await screen.rest(180);
       const tap = async (selector: string) => {
-        const { x, y } = await screen.at(selector);
-        await screen.send("Input.synthesizeTapGesture", { x, y });
+        const point = await screen.run((selector: string) => {
+          const name = document.querySelector<HTMLElement>(selector)!;
+          name.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+          const box = name.getBoundingClientRect();
+          const x = box.left + box.width / 2, y = box.top + box.height / 2;
+          if (!name.contains(document.elementFromPoint(x, y))) throw new Error("Tap would miss " + selector);
+          return { x, y };
+        }, selector);
+        await screen.touch("touchStart", point);
+        await screen.touch("touchEnd");
         await screen.rest(180);
       };
       const u006Key = keys.get("U-006")!;
       await tap(`[data-map] [data-id="${u006Key}"] [data-open]`);
-      await until(screen, "first finger tap chooses and explains without opening dialog", () =>
-        Boolean(document.querySelector(".orbit-dependency-graph-explains")) && !document.querySelector(".orbit-dialog"));
+      await until(screen, "first finger tap chooses and explains without opening dialog", (id: string) =>
+        document.querySelector<HTMLElement>("[data-map] [data-chosen]")?.dataset.id === id &&
+        Boolean(document.querySelector(".orbit-dependency-graph-explains")) && !document.querySelector(".orbit-dialog"), u006Key);
       await screen.rest(160);
       await tap(`[data-map] [data-id="${u006Key}"] [data-open]`);
       await until(screen, "second tap on chosen card opens task dialog", () => Boolean(document.querySelector(".orbit-dialog")));
