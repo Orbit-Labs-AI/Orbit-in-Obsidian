@@ -406,10 +406,10 @@ export function createObsidianPages(options: {
         await app.vault.process(file, found => {
           if (!rename) options.protection.check(path, origin);
           if (file.path !== path || origin.is !== "orbit" && saved !== found)
-            throw new Refusal("changed", { en: "This note changed. Save it again.", zh: "笔记已变化，请重新保存。" });
+            throw new Refusal("changed", { en: "This note has changed. Save it again.", zh: "这篇笔记已被修改，请重新保存。" });
           const wanted = work(found);
           if (wanted === null) return found;
-          if (saved !== found) throw new Refusal("changed", { en: "This note changed. Save it again.", zh: "笔记已变化，请重新保存。" });
+          if (saved !== found) throw new Refusal("changed", { en: "This note has changed. Save it again.", zh: "这篇笔记已被修改，请重新保存。" });
           if (origin.is === "orbit") retire = origins.markOrbit(file.path, origin.by, origin.module);
           return wanted;
         });

@@ -10,8 +10,9 @@ const credential = /\b(?:gh[pousr]_[a-zA-Z0-9]{30,}|github_pat_[\w]{50,}|AKIA[A-
 const privateKey = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----/;
 const passwordUrl = /https?:\/\/[^\s/:]+:(?!(?:pass(?:word)?|secret|token)@|\$\{|\$[A-Z_][A-Z0-9_]*@|\d{1,5}["'`),;\]}])[^\s/@"`<>]+@(?!(?:[\w-]+\.)*(?:invalid|test|localhost|example(?:\.(?:com|net|org))?)(?![\w-]|\.\w))/;
 const sensitive = value => credential.test(value) || privateKey.test(value) || passwordUrl.test(value);
-const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
-const isMerge = () => existsSync(resolve(git("rev-parse", "--git-path", "MERGE_HEAD").trim()));
+const git = (args, { cwd = process.cwd(), ...options } = {}) =>
+  execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30000, ...options });
+const isMerge = () => existsSync(resolve(git(["rev-parse", "--git-path", "MERGE_HEAD"]).trim()));
 
 export function checkTitle(title, max = 120) {
   if (title.length > max || title !== title.trim() || !subject.test(title)) {
@@ -41,9 +42,9 @@ export function checkFile(name, added, contents) {
   }
 }
 
-function* readBatch(blobs) {
+function* readBatch(blobs, cwd) {
   const input = blobs.map(blob => blob.oid).join("\n") + "\n";
-  const all = execFileSync("git", ["cat-file", "--batch"], { input, maxBuffer: 64 * 1024 * 1024, timeout: 30000 });
+  const all = git(["cat-file", "--batch"], { cwd, input, encoding: null, maxBuffer: 64 * 1024 * 1024 });
   let offset = 0;
   for (const { oid, name } of blobs) {
     const line = all.indexOf(10, offset);
@@ -55,17 +56,17 @@ function* readBatch(blobs) {
   }
 }
 
-function* contents(changes) {
+function* contents(changes, cwd) {
   if (!changes.length) return;
   const input = changes.map(change => change.oid).join("\n") + "\n";
-  const sizes = execFileSync("git", ["cat-file", "--batch-check=%(objectsize)"], { input, encoding: "utf8", timeout: 30000 });
+  const sizes = git(["cat-file", "--batch-check=%(objectsize)"], { cwd, input });
   const lengths = sizes.trim().split(/\r?\n/).map(Number);
   let batch = [], bytes = 0;
   for (const [index, change] of changes.entries()) {
     const length = lengths[index];
     const invalid = !Number.isSafeInteger(length) || length > 32 * 1024 * 1024;
     if (invalid || batch.length === 200 || bytes + length > 48 * 1024 * 1024) {
-      if (batch.length) yield* readBatch(batch);
+      if (batch.length) yield* readBatch(batch, cwd);
       if (invalid) throw new Error(`Missing or oversized blob: ${change.name}`);
       batch = [];
       bytes = 0;
@@ -73,7 +74,7 @@ function* contents(changes) {
     batch.push(change);
     bytes += length;
   }
-  yield* readBatch(batch);
+  yield* readBatch(batch, cwd);
 }
 
 function scan(changes, blobs = contents(changes)) {
@@ -83,9 +84,10 @@ function scan(changes, blobs = contents(changes)) {
   }
 }
 
-export function checkTracked() {
-  const entries = git("ls-files", "--stage", "-z").split("\0").filter(Boolean);
-  scan(entries.map(entry => ({ oid: entry.split(" ", 2)[1], name: entry.slice(entry.indexOf("\t") + 1), added: false })));
+export function checkTracked(cwd = process.cwd()) {
+  const entries = git(["ls-files", "--stage", "-z"], { cwd }).split("\0").filter(Boolean);
+  const changes = entries.map(entry => ({ oid: entry.split(" ", 2)[1], name: entry.slice(entry.indexOf("\t") + 1), added: false }));
+  scan(changes, contents(changes, cwd));
 }
 
 function readChanges(raw, index) {
@@ -100,7 +102,7 @@ function readChanges(raw, index) {
 }
 
 function checkTree(range) {
-  const raw = git("diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z", ...range, "--").split("\0");
+  const raw = git(["diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z", ...range, "--"]).split("\0");
   scan(readChanges(raw, 0).changes);
 }
 
@@ -115,14 +117,14 @@ function checkSpaces(range, ...options) {
 
 function storedMessage(file) {
   const text = readFileSync(file, "utf8").split(/^. -{24} >8 -{24}$/m)[0];
-  return execFileSync("git", ["stripspace", "--strip-comments"], { input: text, encoding: "utf8", timeout: 30000 });
+  return git(["stripspace", "--strip-comments"], { input: text });
 }
 
 function install() {
   const config = spawnSync("git", ["config", "--get", "core.hooksPath"], { timeout: 10000 });
   if (config.error) throw config.error;
   if (config.status !== 1) throw new Error("Cannot use the default hooks folder; check core.hooksPath");
-  const folder = join(resolve(git("rev-parse", "--git-common-dir").trim()), "hooks");
+  const folder = join(resolve(git(["rev-parse", "--git-common-dir"]).trim()), "hooks");
   mkdirSync(folder, { recursive: true });
   if (!lstatSync(folder).isDirectory()) throw new Error("The hooks folder must not be a link");
   const hook = mode => `#!/bin/sh\nexec node "$(dirname "$0")/orbit-repo-check.mjs" ${mode}\n`;
@@ -143,14 +145,14 @@ function install() {
 }
 
 function checkStaged() {
-  const branch = git("branch", "--show-current").trim();
+  const branch = git(["branch", "--show-current"]).trim();
   if (permanent.has(branch) && !isMerge()) throw new Error(`Start a topic branch instead of committing on ${branch}`);
   checkTree(["--cached"]);
   checkSpaces(["--cached"]);
 }
 
 function revision(ref) {
-  return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").trim();
+  return git(["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]).trim();
 }
 
 export function checkRange(from, to) {
@@ -158,8 +160,8 @@ export function checkRange(from, to) {
   const head = revision(to);
   if (spawnSync("git", ["merge-base", "--is-ancestor", base, head], { timeout: 30000 }).status !== 0) throw new Error("BASE has to be an ancestor of HEAD");
   // Traverse every parent, but inspect each merge's tree against its first parent, including merge-only edits.
-  const raw = git("log", "--format=tformat:%H%x00%P%x00%B", "--raw", "-z", "--no-abbrev", "--no-renames",
-    "--no-color", "--no-notes", "--no-show-signature", "--diff-merges=first-parent", base + ".." + head, "--").split("\0");
+  const raw = git(["log", "--format=tformat:%H%x00%P%x00%B", "--raw", "-z", "--no-abbrev", "--no-renames",
+    "--no-color", "--no-notes", "--no-show-signature", "--diff-merges=first-parent", base + ".." + head, "--"]).split("\0");
   const commits = [];
   for (let i = 0; i < raw.length - 1;) {
     const commit = raw[i++], parents = raw[i++], message = raw[i++];

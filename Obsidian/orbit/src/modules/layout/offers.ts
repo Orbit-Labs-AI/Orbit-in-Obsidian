@@ -38,7 +38,7 @@ const w = {
   more: ["更多", "More"],
   remove: ["删除这个布局", "Delete this layout"],
   removeAsk: ["不再向团队提供“{name}”？", "Stop offering “{name}” to the team?"],
-  removeSay: ["谁都不会再看到它。已经用上它的人，窗口不变。", "Nobody sees it any more. The windows of those who use it stay as they are."],
+  removeSay: ["谁都不会再看到它。已经用上它的人，窗口不变。", "Nobody will see it anymore. The windows of those who use it stay as they are."],
   removed: ["团队不再有“{name}”这个布局。", "“{name}” is no longer offered to the team."],
   applied: ["窗口换成了“{name}”。", "Your window now has the layout “{name}”."],
   kept: ["你的窗口布局没有变。", "Your window layout stays as it is."],

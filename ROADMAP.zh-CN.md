@@ -9,15 +9,13 @@ updated: 2026-12-29
 
 本路线图按面向使用者的结果列出计划，不承诺未经确认的发布日期。具体进度见 GitHub 里程碑 [0.1.0-dev.24](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)。
 
-截至 2026-12-29（提交 `a512d0133`）的模块覆盖统计：65 个模块中，36 个已在真实 Obsidian 走查，11 个已进入安装包，16 个已在分支完成构建，0 个仅停留在设计阶段，2 个尚未开始；1,270 项旧功能中，包内已声明 752 项，测试覆盖 692 项，走查实测 300 项，已确认移除 35 项，待完成 483 项。
-
 ## 当前
 
 - 用单一插件覆盖个人仓库与团队仓库，并补齐旧版任务、评论与设置的迁移能力（[#24](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/24)）。
 - 团队空间要求使用 Git，个人仓库支持 Obsidian Sync、可选 Git 同步与实时备份、两者并用或完全不同步（[#25](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/25)）。
 - 将全部功能迁为统一内核上的可插拔模块，并维护完整的功能与术语登记表（[#26](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/26)、[#27](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/27)、[#28](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/28)、[#29](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/29)）。
 - 完成统一设置分页、共享组件库、富文本输入框、看板视图、依赖图以及多尺寸界面核查（[#33](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/33)、[#34](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/34)、[#35](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/35)、[#36](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/36)、[#40](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/40)、[#41](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/41)）。
-- 使用真实模型服务商接口实测 AlphainO，在下一个预览包发布前核验已合入 `next` 的私密提示词修复（`dcbbe5a208`），并清查修复高优先级问题（[#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42)、[#47](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/47)）。
+- 使用真实服务商接口测试 AlphainO，并修复高优先级问题。下一个预览包发布前，验证 `next` 上的修复能否防止私人笔记内容进入共享笔记的提示词（[#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42)、[#47](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/47)）。
 - 完成对外文档、协作规范、CI 检查与公开发布准备（[#39](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/39)、[#49](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/49)）。
 
 ## 下一步

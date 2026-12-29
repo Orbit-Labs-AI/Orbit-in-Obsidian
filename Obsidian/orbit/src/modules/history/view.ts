@@ -1,22 +1,25 @@
 import { openItem } from "../../contracts/detail.ts";
+import { checkName, createNote } from "../../contracts/document.ts";
 import {
   getVersion, keepLook, listVersions, restoreVersion, sources, versionMarks,
   type SourceId, type VersionInfo, type VersionMark,
 } from "../../contracts/history.ts";
-import { taskModule, tasks } from "../../contracts/task.ts";
+import { taskModule, tasks, type Task, type FileKey } from "../../contracts/task.ts";
 import { Refusal, type Draw, type Key, type Name, type Of, type Press } from "../../kernel/index.ts";
 import { FileText } from "../../shared/markdown/text.ts";
-import { hash } from "../../shared/markdown/units.ts";
+import { textVersionOf } from "./texts.ts";
+import { WORDS } from "./view-words.ts";
 import type { Notes } from "../../ui/host.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, derived, Diff, Disclosure, EmptyState, FailedState, fill, FilterChip, h, list,
   LoadingState, menu, mount, Page, PersonMark, state, Time, toast,
   type Decision, type Line, type Option, type Passage, type Words,
 } from "../../ui/index.ts";
-import { diffPassages, highlightChange, locateChangeInNow, type RestorePassage } from "./place.ts";
+import { diffPassages, highlightChange, locateChangeInNow, restorePassage, type RestorePassage } from "./place.ts";
 import {
-  analyzeProperties, authorLabelOf, availablePeople, buildDisplayRows, DEFAULT_FILTERS, filterVersions,
-  previousVersionOf, type CompareMode, type DiffLayout, type DisplayRow, type HistoryFilters, type TimeRange,
+  analyzeProperties, authorLabelOf, availablePeople, buildDayGroups, buildDisplayRows, copyNoteTitle,
+  dayKeyOf, DEFAULT_FILTERS, filterVersions, findUndoKeptId, folderOf, previousVersionOf,
+  type CompareMode, type DiffLayout, type DisplayRow, type HistoryFilters, type TimeRange,
 } from "./rows.ts";
 
 type ListOut = Of<typeof listVersions.output>;
@@ -34,60 +37,9 @@ const pair = ({ zh, en }: Name): Words => [zh, en];
 const whyOf = (error: unknown): Words =>
   error instanceof Refusal ? pair(error.says) : ["暂时无法完成操作，请重试。", "That did not work. Try again."];
 
-const textVersionOf = (raw: string): string => hash(new FileText(raw).text, 10);
-
-const WORDS = {
-  title: ["修改记录", "Note history"],
-  back: ["返回列表", "Back"],
-  refresh: ["刷新", "Refresh"],
-  loadMore: ["加载更多版本", "Load more versions"],
-  compareLabel: ["对比方式", "Compare mode"],
-  comparePrevious: ["与上一版对比", "With previous"],
-  compareNow: ["与当前笔记对比", "With note now"],
-  layoutLabel: ["对比排版", "Diff layout"],
-  layoutInline: ["单栏", "Inline"],
-  layoutSplit: ["双栏", "Split"],
-  sinceLastLook: ["上次查看后", "Since last look"],
-  hideProps: ["隐藏仅改属性", "Hide property-only"],
-  allTime: ["全部时间", "All time"],
-  day: ["24 小时内", "Last 24h"],
-  week: ["7 天内", "Last 7d"],
-  month: ["30 天内", "Last 30d"],
-  allPeople: ["全部成员", "Everyone"],
-  allSources: ["全部来源", "All sources"],
-  restoreWhole: ["恢复这个版本", "Restore this version"],
-  restored: ["已恢复旧版本，先前的内容已在这台设备上保留 30 天。", "Restored the earlier version. What was there is kept on this device for 30 days."],
-  highlight: ["在笔记中高亮", "Highlight in the note"],
-  highlighted: ["已在笔记中定位到这处修改。", "Highlighted this change in the note."],
-  bringBack: ["恢复这段文字", "Bring back this passage"],
-  commentsTitle: ["这个版本上的评论（{n}）", "Comments written on this version ({n})"],
-  openThread: ["打开讨论", "Open thread"],
-  sourcesTitle: ["历史来源说明（{n}）", "History source status ({n})"],
-  sourcesList: ["历史来源", "History sources"],
-  taskHistory: ["任务历史", "Task history"],
-  noNote: ["请先选择一篇笔记以查看修改记录。", "Choose a note to browse its edit history."],
-  emptyList: ["还没有符合条件的修改记录。", "No matching versions yet."],
-  clearFilters: ["清除筛选", "Clear filters"],
-  propOnly: ["这个版本仅修改了笔记属性：{keys}。", "Only note properties changed in this version: {keys}."],
-  propOnlyNoKeys: ["这个版本仅修改了笔记属性。", "Only note properties changed in this version."],
-  initialVersion: ["（初始版本）", "(Initial version)"],
-  earlierVersion: ["旧版本", "Earlier version"],
-  selectedVersion: ["所选版本", "Selected version"],
-  currentNote: ["当前笔记", "Current note"],
-  versionsList: ["版本列表", "Version history"],
-  newBadge: ["新", "New"],
-  expand: ["展开", "Expand"],
-  collapse: ["收起", "Collapse"],
-  timeCol: ["时间", "Time"],
-  authorCol: ["作者", "Author"],
-  sourceCol: ["来源", "Source"],
-} as const satisfies Record<string, Words>;
-
-export interface HistoryViewDeps {
-  readonly notes?: () => Notes | undefined;
-  readonly readCurrent?: (path: string) => Promise<string | null>;
-  readonly isVisible?: (el: HTMLElement) => boolean;
-  readonly taskForNote?: (path: string) => Key | null;
+interface HistoryViewDeps {
+  readonly notes: () => Notes | undefined;
+  readonly fileKeys: (path: string, stay: Parameters<Draw>[1]) => readonly FileKey[];
 }
 
 function readInput(raw: unknown): { readonly path: string; readonly version?: string | undefined } {
@@ -109,20 +61,14 @@ function readKeptLayout(raw: unknown): DiffLayout {
   return raw === "inline" || raw === "split" ? raw : "auto";
 }
 
-export function findNoteTask(stay: Parameters<Draw>[1], path: string): Key | null {
-  try {
-    if (!stay.isOn(taskModule)) return null;
-    for (const row of stay.all(tasks)) {
-      const record = row as unknown as { readonly key?: Key; readonly on?: string; readonly path?: string };
-      if ((record.path ?? record.on) === path && record.key) return record.key;
-    }
-  } catch {
-    return null;
+export function findNoteTask(rows: Iterable<Pick<Task, "key" | "home">>, files: readonly FileKey[]): Key | null {
+  for (const { home, key } of rows) {
+    if (home?.as === "note" && files.includes(home.file)) return key;
   }
   return null;
 }
 
-export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
+export function createHistoryView(deps: HistoryViewDeps): Draw {
   return (screen, stay) => {
     mount(screen, stay, surface => {
       const initial = readInput(screen.input);
@@ -159,6 +105,7 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
       const goneNotice = state<{ readonly words: Words; readonly restore: RestorePassage } | null>(null);
       const marks = state<readonly VersionMark[]>([]);
       const restoring = state(false);
+      const copying = state(false);
       const taskKey = state<Key | null>(null);
 
       let latestMarks: { readonly source: SourceId; readonly mark: string }[] = [];
@@ -188,7 +135,7 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
       const tryMarkSeen = async () => {
         const path = notePath.peek();
         if (!path || !latestMarks.length || seenSentForPath === path) return;
-        const visible = deps.isVisible ? deps.isVisible(screen.el) : defaultVisible(screen.el);
+        const visible = defaultVisible(screen.el);
         if (!visible || surface.life.ended) return;
         seenSentForPath = path;
         try {
@@ -199,10 +146,8 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
       };
 
       const readCurrentNote = async (path: string): Promise<string | null> => {
-        if (deps.readCurrent) return deps.readCurrent(path);
-        const notes = deps.notes?.();
-        if (notes) return notes.text(path);
-        return null;
+        const text = await deps.notes()?.text(path);
+        return text == null ? null : new FileText(text).text;
       };
 
       const loadMarks = async (path: string) => {
@@ -292,7 +237,8 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           const liveText = await readCurrentNote(out.path);
           if (!surface.life.ended) currentText.value = liveText;
 
-          taskKey.value = deps.taskForNote ? deps.taskForNote(out.path) : findNoteTask(stay, out.path);
+          const keys = deps.fileKeys(out.path, stay);
+          taskKey.value = keys.length && stay.isOn(taskModule) ? findNoteTask(stay.all(tasks), keys) : null;
 
           if (!append) {
             const pick = (selectedId.peek() && merged.some(v => v.id === selectedId.peek()))
@@ -326,6 +272,8 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
         marks: marks.value,
         expandedIds: expandedIds.value,
       }));
+
+      const dayGroups = derived(() => buildDayGroups(displayRows.value, host.clock.now()));
 
       const newCount = derived(() => versions.value.filter(v => v.isNew).length);
       const people = derived(() => isTeam ? availablePeople(versions.value) : []);
@@ -364,6 +312,40 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
         }
       };
 
+      const runOpenAsNew = async () => {
+        const target = selectedVersion.peek();
+        const path = notePath.peek();
+        if (!target || !path || copying.peek()) return;
+        const text = loadedTexts.peek().get(target.id);
+        if (text === undefined) return;
+        copying.value = true;
+        notice.value = null;
+        try {
+          const dir = folderOf(path);
+          let title = copyNoteTitle(path, target.at, 0);
+          for (let attempt = 0; attempt < 20; attempt += 1) {
+            const candidate = copyNoteTitle(path, target.at, attempt);
+            const { out } = await stay.call(checkName, { title: candidate, ...(dir ? { path: dir } : {}) });
+            if (out.problem !== "taken") {
+              title = candidate;
+              break;
+            }
+          }
+          const { out } = await stay.call(createNote, {
+            title,
+            ...(dir ? { path: dir } : {}),
+            text,
+          });
+          if (surface.life.ended) return;
+          await deps.notes()?.show(out.path);
+          toast(surface.ground, { text: fill(WORDS.openedAsNew, { path: out.path }) });
+        } catch (err) {
+          if (!surface.life.ended) notice.value = whyOf(err);
+        } finally {
+          if (!surface.life.ended) copying.value = false;
+        }
+      };
+
       const runRestore = async (passage?: RestorePassage) => {
         const target = selectedVersion.peek();
         const path = notePath.peek();
@@ -372,31 +354,41 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
         restoring.value = true;
         notice.value = null;
         try {
+          const beforeVersions = versions.peek();
           const since = textVersionOf(nowText);
-          await stay.call(restoreVersion, {
+          const { out } = await stay.call(restoreVersion, {
             path,
             version: target.id,
             since,
             ...(passage ? { passage } : {}),
           });
           if (surface.life.ended) return;
-          toast(surface.ground, { text: WORDS.restored });
           goneNotice.value = null;
           seenSentForPath = "";
           await loadList(false);
+          if (surface.life.ended) return;
+          const undoVersionId = findUndoKeptId(beforeVersions, versions.peek());
+          toast(surface.ground, {
+            key: "history.restore:" + path,
+            text: WORDS.restored,
+            ...(undoVersionId ? {
+              action: {
+                label: WORDS.undo,
+                onPress: async () => {
+                  await stay.call(restoreVersion, { path, version: undoVersionId, since: out.version });
+                  if (surface.life.ended) return;
+                  toast(surface.ground, { key: "history.restore:" + path, text: WORDS.undone });
+                  seenSentForPath = "";
+                  await loadList(false);
+                },
+              },
+            } : {}),
+          });
         } catch (err) {
           if (!surface.life.ended) notice.value = whyOf(err);
         } finally {
           if (!surface.life.ended) restoring.value = false;
         }
-      };
-
-      const onDecidePassage = async (passage: Passage, choice: Decision["choice"]) => {
-        if (choice === "after") return;
-        await runRestore({
-          now: { from: passage.after.from, to: passage.after.from + passage.after.text.length },
-          then: { from: passage.before.from, to: passage.before.from + passage.before.text.length },
-        });
       };
 
       const highlightFirstChange = async (beforeText: string, afterText: string) => {
@@ -407,7 +399,7 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
         const first = hunks[0];
         if (!first) return;
         const location = locateChangeInNow(beforeText, afterText, nowRaw, first);
-        const notes = deps.notes?.();
+        const notes = deps.notes();
         if (location.is === "gone") {
           goneNotice.value = { words: location.words, restore: location.restore };
           return;
@@ -489,6 +481,30 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           h(FilterChip, { key: "props", label: WORDS.hideProps, on: hideProperties }),
         ];
 
+        const primaryActions = (before: string, after: string) => h(ActionRow, {
+          key: "acts",
+          label: WORDS.title,
+          end: nowText !== null ? h(Button, {
+            label: WORDS.restoreWhole,
+            icon: "rotate-ccw",
+            tone: "main",
+            blocked: restoring.value ? WORDS.restoreWhole : undefined,
+            onPress: () => void runRestore(),
+          }) : undefined,
+        },
+          isNarrow && h(Button, { label: WORDS.back, icon: "arrow-left", onPress: () => { mobileView.value = "list"; } }),
+          !isNarrow && nowText !== null && mode !== "now" && h(Button, {
+            label: WORDS.highlight,
+            icon: "search",
+            onPress: () => void highlightFirstChange(before, after),
+          }),
+          h(Button, {
+            label: WORDS.openAsNew,
+            icon: "file-plus-2",
+            blocked: copying.value ? WORDS.openAsNew : undefined,
+            onPress: () => void runOpenAsNew(),
+          }));
+
         const renderDetail = () => {
           if (!active) return [h(EmptyState, { key: "empty", reason: WORDS.emptyList, density: "inline" })];
           if (diffLoading.value) return [h(LoadingState, { key: "loading", label: WORDS.title })];
@@ -512,20 +528,7 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           const propKeys = analysis.changedKeys.join(", ");
 
           return [
-            h(ActionRow, { key: "acts", label: WORDS.title },
-              isNarrow && h(Button, { label: WORDS.back, icon: "arrow-left", onPress: () => { mobileView.value = "list"; } }),
-              nowText !== null && !isCompareNow && h(Button, {
-                label: WORDS.highlight,
-                icon: "search",
-                onPress: () => void highlightFirstChange(rawBefore, rawAfter),
-              }),
-              nowText !== null && h(Button, {
-                label: WORDS.restoreWhole,
-                icon: "rotate-ccw",
-                tone: "main",
-                blocked: restoring.value ? WORDS.restoreWhole : undefined,
-                onPress: () => void runRestore(),
-              })),
+            !isNarrow && primaryActions(rawBefore, rawAfter),
             goneNotice.value && h(AlertBar, {
               key: "gone",
               tone: "warn",
@@ -569,7 +572,11 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
                 names: isCompareNow
                   ? { before: WORDS.earlierVersion, after: WORDS.currentNote }
                   : { before: prev ? WORDS.earlierVersion : WORDS.initialVersion, after: WORDS.selectedVersion },
-                ...(isCompareNow ? { decide: onDecidePassage } : {}),
+                ...(isCompareNow ? {
+                  decide: async (passage: Passage, choice: Decision["choice"]) => {
+                    if (choice === "before") return runRestore(restorePassage(passage, rawBefore.length - diffBefore.length, rawAfter.length - diffAfter.length));
+                  },
+                } : {}),
               }),
           ];
         };
@@ -578,20 +585,28 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           label: WORDS.versionsList,
           place: "history.versions",
           rows: displayRows.value,
+          group: row => dayKeyOf(row.primary.at),
+          groups: dayGroups.value,
           id: row => row.id,
-          name: row => row.primary.message ?? (authorLabelOf(row.primary.by) || say(pair(sources[row.primary.source]))),
+          name: row => {
+            const parts: string[] = [];
+            const who = authorLabelOf(row.primary.by);
+            if (who) parts.push(who);
+            parts.push(say(pair(sources[row.primary.source])));
+            if (row.primary.message) parts.push(row.primary.message);
+            return parts.join(" · ");
+          },
           sign: row => row.primary.by ? h(PersonMark, { name: authorLabelOf(row.primary.by) || "?", seal: true }) : null,
           unread: row => row.hasNew,
           onOpen: row => selectRow(row),
-          more: row => {
+          after: row => {
             const parts: string[] = [];
             if (row.hasNew) parts.push(say(WORDS.newBadge));
-            parts.push(say(pair(sources[row.primary.source])));
             if (row.folded.length) parts.push("+" + row.folded.length);
             if (row.marks.length) parts.push(String(row.marks.length));
-            return parts.join(" · ");
+            return parts.length ? parts.join(" · ") : null;
           },
-          facts: [{ id: "at", name: WORDS.timeCol, width: 96, end: true, draw: row => h(Time, { at: row.primary.at }) }],
+          facts: [{ id: "at", name: WORDS.timeCol, width: 84, end: true, draw: row => h(Time, { at: row.primary.at }) }],
           actions: row => row.folded.length
             ? [{
               id: "fold",
@@ -635,12 +650,14 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
 
         const showListOnly = isNarrow && mobileView.value === "list";
         const showDetailOnly = isNarrow && mobileView.value === "detail";
-
+        const mobileFoot = showDetailOnly && active && activeText !== undefined && !diffLoading.value && !diffError.value
+          ? primaryActions(prevText ?? "", activeText) : undefined;
         return h(Page, {
           title: path ? asWritten(path) : WORDS.title,
           tools: headTools, wide: true,
           ...(path && !error.value ? { views: { label: WORDS.compareLabel, value: compareMode, options: compareOptions }, counts, more } : {}),
           ...(!isNarrow && path && !error.value && (!loading.value || all.length > 0) ? { margin: [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null] } : {}),
+          ...(mobileFoot ? { foot: mobileFoot } : {}),
         },
         !path
           ? h(EmptyState, { reason: WORDS.noNote })
@@ -661,6 +678,3 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
     });
   };
 }
-
-export const drawHistory: Draw = createHistoryView();
-export default drawHistory;
