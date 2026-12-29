@@ -26,7 +26,7 @@ const allowed: Record<string, readonly string[]> = {
   "src/ui/rich-field/plain.ts": ["addEventListener"],
   "src/modules/docmodel/draft.ts": ["addEventListener"],
   "src/modules/export/pdf/engine.ts": ["window", "globalThis", "setTimeout", "document", "innerHTML", "MutationObserver", "addEventListener"],
-  "src/modules/export/pdf/layout.ts": ["navigator", "document"],
+  "src/modules/export/pdf/layout.ts": ["document"],
 };
 
 /** What a source takes from the wrong window, starts beside its life, or tells Obsidian to show as a hint. */

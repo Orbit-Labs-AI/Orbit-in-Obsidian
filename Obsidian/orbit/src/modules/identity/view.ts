@@ -101,11 +101,8 @@ const IdentityPage = component(
     const read = state<{ readonly info: Here; readonly rows: readonly DeviceRow[]; readonly places: readonly Place[] } | null>(null);
     const error = state<unknown>(null);
     const oldMe = state<"mine" | "open" | null>(null);
-    const agentsOpen = state(true);
-    const elsewhereOpen = state(true);
-    const devicesOpen = state(true);
-    const removedOpen = state(true);
 
+    const fold = (id: string, says: Words, draw: () => Child) => h(Disclosure, { key: id, label: says, place: `identity.${id}`, folds: [{ id, says, waits: true, draw }] });
     let refreshSerial = 0;
     const refresh = async () => {
       const at = ++refreshSerial;
@@ -299,10 +296,10 @@ const IdentityPage = component(
           h(Button, { label: mine ? joinWords.change : joinWords.join, tone: mine ? "quiet" : "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }),
           !!mine && comparing.copy(),
           rows.some(available) && comparing.open(() => { mode.value = "devices"; })),
-        h(
-          Disclosure,
-          { key: "agents", title: W.localAgentsHead, open: agentsOpen },
-          page.agents.map(({ id, name, beside, turn }) => h(
+        fold(
+          "agents",
+          W.localAgentsHead,
+          () => page.agents.map(({ id, name, beside, turn }) => h(
             SettingItemRow,
             { key: id, icon: "sparkles", name: asWritten(name), ...beside && { beside } },
             h(
@@ -316,18 +313,20 @@ const IdentityPage = component(
             ),
           )),
         ),
-        page.elsewhere.length > 0 && h(
-          Disclosure,
-          { key: "elsewhere", title: W.remoteAgentsHead, open: elsewhereOpen },
-          page.elsewhere.map(({ place, beside }) => h(SettingItemRow, { key: `${place.key}:${place.agent}`, icon: "sparkles", name: asWritten(place.name), beside })),
+        page.elsewhere.length > 0 && fold(
+          "elsewhere",
+          W.remoteAgentsHead,
+          () => page.elsewhere.map(({ place, beside }) => h(SettingItemRow, { key: `${place.key}:${place.agent}`, icon: "sparkles", name: asWritten(place.name), beside })),
         ),
-        h(Disclosure, { key: "devices", title: W.myDevices, open: devicesOpen }, page.devices.map(line => lineOf(line, info, page.leads))),
+        fold("devices", W.myDevices, () => page.devices.map(line => lineOf(line, info, page.leads))),
         rows.length === 1 && h(SettingIntro, { key: "hint", text: info.key ? W.oneDeviceHint : W.notYetHint }),
-        page.removed.length > 0 && h(
-          Disclosure,
-          { key: "removed", title: W.removedDevices, open: removedOpen },
-          page.removed.map(line => lineOf(line, info, page.leads)),
-          h(SettingIntro, { text: W.vaultCopy }),
+        page.removed.length > 0 && fold(
+          "removed",
+          W.removedDevices,
+          () => [
+            ...page.removed.map(line => lineOf(line, info, page.leads)),
+            h(SettingIntro, { text: W.vaultCopy }),
+          ],
         ),
         h(
           Advanced,

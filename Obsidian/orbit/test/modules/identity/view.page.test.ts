@@ -40,7 +40,7 @@ class Page {
     await this.screen.run((row: string, words: string) => {
       document.querySelector("[data-aim]")?.removeAttribute("data-aim");
       const place = row ? [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.innerText.startsWith(row)) : document.body;
-      const found = [...place?.querySelectorAll<HTMLElement>("button") ?? []].filter(one => one.getClientRects().length > 0).find(one => one.innerText.trim() === words || one.getAttribute("aria-label") === words);
+      const found = [...place?.querySelectorAll<HTMLElement>("button") ?? []].filter(one => one.getClientRects().length > 0).find(one => { const t = one.innerText.trim(); return t === words || one.getAttribute("aria-label") === words || t.startsWith(`${words}:`) || t.startsWith(`${words}：`); });
       if (!found) throw new Error(`no "${words}" in "${row}"`);
       found.dataset.aim = "";
     }, row, words);

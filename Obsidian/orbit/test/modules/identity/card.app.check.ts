@@ -64,12 +64,13 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
     assert.doesNotMatch(await front(), /2 open tasks/);
     await hand.picture("board");
   }],
-  ["my own name says at once why it stands there, and leads to my identity", async () => {
+  ["my own card counts all the open tasks and leads to my identity", async () => {
     await discussion();
     await hand.reach("my name", () => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].find(one => one.innerText.trim().endsWith("Me")));
     await says("It was written on this device.");
     const words = await front();
-    assert.doesNotMatch(words, /Why this name|tasks/);
+    assert.match(words, /3 open tasks/);
+    assert.match(words, /Why this name/);
     assert.doesNotMatch(words, TEAM);
     await hand.picture("me");
     await hand.press("my identity", "Identity and devices");

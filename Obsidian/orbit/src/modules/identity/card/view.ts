@@ -27,7 +27,7 @@ export const drawCard: Draw = (screen, stay) => {
         now.missing[0] ? h(AlertBar, { key: "missing", tone: "warn", text: fill(W.missing, { why: now.missing[0].why }), exits: [{ label: W.again, onPress: () => { turn.value += 1; } }] }) : null,
         lines.length > 0 && h(ActionRow, { key: "lines", label: asWritten(now.name) },
           lines.map(({ says, open }, at) => h(Button, { key: says, label: asWritten(says), tone: at ? "quiet" : "main", onPress: () => go(open()) }))),
-        lines.length > 0 ? h(Disclosure, { key: "why", title: W.whyTitle, place: "identity.card.why" }, because) : because,
+        lines.length > 0 ? h(Disclosure, { key: "why", label: W.whyTitle, place: "identity.card.why", folds: [{ id: "why", says: W.whyTitle, draw: () => because }] }) : because,
       ];
     };
   });

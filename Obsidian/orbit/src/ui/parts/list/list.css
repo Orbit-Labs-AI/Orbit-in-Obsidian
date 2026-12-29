@@ -63,6 +63,12 @@
     background: var(--orbit-bed);
   }
 
+  @media (hover: hover) {
+    .orbit-list[data-dense] .orbit-list-line[data-kind="row"] {
+      padding-block: 0.0625em;
+    }
+  }
+
   .orbit-list-line:hover {
     --orbit-bed: var(--orbit-near);
   }
@@ -147,6 +153,13 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* What one can do with a row comes with the row one points at or is in. A finger points at nothing, so there it stays. */
+  @media (hover: hover) {
+    .orbit-list-line:not(:hover, :focus-within, [data-chosen]) > .orbit-list-actions {
+      opacity: 0;
+    }
+  }
+
   .orbit-list-actions {
     display: grid;
     justify-items: end;
@@ -218,6 +231,10 @@
   }
 
   @media (hover: none) {
+    .orbit-list-line {
+      min-block-size: 44px;
+    }
+
     .orbit-list-line:not([data-kind="group"]) {
       padding-block: 0.65em;
     }
