@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { activityMain, listActivity, markSeen, openOnStart } from "../../../src/contracts/activity.ts";
 import { vaultHistory, type VaultHistory } from "../../../src/contracts/services.ts";
-import { transport, type CarrierState, type Transport } from "../../../src/contracts/sync.ts";
+import { gitCarries, transport, type CarrierState, type Transport } from "../../../src/contracts/sync.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { offer, Orbit, updateSettings, type Given, type Json, type Setup } from "../../../src/kernel/index.ts";
 import { cleanFilters } from "../../../src/modules/activity/page.ts";
@@ -116,6 +116,7 @@ test("when enabled, startup waits for initial sync, opens unseen Activity once w
   const first = await device.open();
   await world.finish(first.part("activity").start());
   await world.finish(first.part("sync").start());
+  await world.finish(first.me.call(updateSettings, { for: "device", set: { [gitCarries.id]: true } }));
   await world.run(world.now + 1_000);
   const base = (await world.finish(first.me.call(listActivity, { git: false }))).out;
   await world.finish(first.me.call(markSeen, { arrived: base.arrived }));
@@ -130,6 +131,7 @@ test("when enabled, startup waits for initial sync, opens unseen Activity once w
   const catchUp = second.caughtUp();
   await world.run(world.now + 1_000);
   await catchUp;
+  assert.equal(second.me.setting(gitCarries), true);
   assert.equal(device.opened.length, 0, "waits while initial sync is still working");
 
   const taskCall = second.as({ person: "gh-ada", agent: { id: "alphaino" } }, "agent").call(createTask, { title: "Review mooring plan" });
