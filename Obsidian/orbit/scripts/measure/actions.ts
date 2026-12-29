@@ -34,9 +34,15 @@ export async function actions(host: Host, meter: Meter, cycles: number, leaveBoa
     await hand.until("dialog closed", s => !document.querySelector(s), open);
   };
   const closeBoard = async () => {
-    await host.eval(() => {
-      for (const leaf of (window as any).app.workspace.getLeavesOfType("orbit-board")) leaf.detach();
-    });
+    await host.eval(selector => {
+      const row = document.querySelector(selector);
+      const leaves: { detach(): void }[] = [];
+      (window as any).app.workspace.iterateAllLeaves((leaf: any) => {
+        if (row && leaf.view.containerEl.contains(row)) leaves.push(leaf);
+      });
+      if (leaves.length !== 1) throw new Error("Expected one open board, found " + leaves.length);
+      leaves[0]!.detach();
+    }, row);
     await hand.until("board closed", s => !document.querySelector(s), row);
   };
   const openSettings = (step: Step) => step("settings", () => host.eval(variant => {
@@ -78,9 +84,19 @@ export async function actions(host: Host, meter: Meter, cycles: number, leaveBoa
   if (!bare) await thousand(host);
   if (leaveBoard) { await board(ready); return; }
   await settled(host, meter);
+  let drawn: { elements: number; rows: number; inWindow: number } | undefined;
   const times = await traceActions(host, async step => {
     if (!bare) {
       await board(step);
+      drawn = await host.eval(selector => {
+        const lines = [...document.querySelectorAll(selector)];
+        const root = lines[0]!.closest(".workspace-leaf-content")!;
+        const inWindow = lines.filter(line => {
+          const rect = line.getBoundingClientRect();
+          return rect.width && rect.height && rect.top < innerHeight && rect.bottom > 0;
+        }).length;
+        return { elements: root.getElementsByTagName("*").length, rows: lines.length, inWindow };
+      }, row);
       await task(step);
       await write(step);
       await closeDialog();
@@ -108,5 +124,5 @@ export async function actions(host: Host, meter: Meter, cycles: number, leaveBoa
   }
   await settled(host, meter);
   const after = await memory(host, meter);
-  return { times, before, cycles, after };
+  return { times, drawn, before, cycles, after };
 }

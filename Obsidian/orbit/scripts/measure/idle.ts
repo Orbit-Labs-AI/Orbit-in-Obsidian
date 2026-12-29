@@ -6,7 +6,7 @@ function instrument() {
   const w = window as any;
   if (w.orbitCost) return;
   const counts = w.orbitCost = {
-    active: false, reads: 0, programs: 0,
+    ready: false, active: false, reads: 0, programs: 0,
     sites: {} as Record<string, number>, timers: {} as Record<string, number>,
   };
   const site = () => new Error().stack?.match(/(?:plugin:|\/plugins\/|\/_plugin\/[^/]+\/)(orbit[-\w]*)(?::\d+:\d+)?/)?.[0] ?? "host";
@@ -29,6 +29,9 @@ function instrument() {
   }
   const children = w.require("child_process");
   count(children.ChildProcess.prototype, "spawn", "programs");
+  if (!wrapped.has(children.ChildProcess.prototype.spawn) || !wrapped.has(w.require("fs").readFileSync)) {
+    throw new Error("Missing process or file counter");
+  }
   for (const method of ["spawnSync", "execFileSync", "execSync"]) count(children, method, "programs");
   for (const method of ["setInterval", "setTimeout"]) {
     const original = w[method];
@@ -41,6 +44,7 @@ function instrument() {
       }, ms, ...args);
     };
   }
+  counts.ready = true;
 }
 
 export const probe = "(" + instrument.toString() + ")();";
@@ -52,6 +56,7 @@ export async function idle(host: Host, meter: Meter, board: boolean, ms: number)
   const start = await meter(host);
   await host.eval(board => {
     if (!!document.querySelector(".orbit-page, .orbit-board-task-row") !== board) throw new Error("Wrong board state at idle start");
+    if (!(window as any).orbitCost?.ready) throw new Error("Idle counters did not install");
     (window as any).orbitCost.active = true;
   }, board);
   await delay(ms);

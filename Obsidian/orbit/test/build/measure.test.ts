@@ -16,6 +16,9 @@ test("a competing app, suite or burst of work invalidates the sample, not our pr
   const ours = [row(5, 1, "node gate"), row(6, 5, "node measure"), row(7, 1, "/MacOS/Obsidian --user-data-dir=/tmp/one"), row(8, 7, "git")];
   const other = [row(9, 1, "/MacOS/Obsidian --user-data-dir=/tmp/one-more"), row(10, 5, "node --test"), row(11, 1, "python", 1)];
   assert.deepEqual(competitors([...ours, ...other], [row(11, 1, "python", 0.8)], "/tmp/one", 6), [9, 10, 11]);
+  const check = row(12, 1, "/bin/node -e console.log(JSON.stringify((function probe(available, countProcesses) {", 0.02);
+  assert.deepEqual(competitors([...ours, check], ours, "/tmp/one", 6), []);
+  assert.deepEqual(competitors([...ours, check], [...ours, check], "/tmp/one", 6), [12]);
 });
 
 test("count source once, including authored style sheets but not generated copies or test tools", () => {
@@ -98,6 +101,7 @@ test("idle counters ignore setup, catch a previously scheduled callback, and cou
   const children = { ChildProcess: { prototype: { spawn() { return 1; } } } };
   const w: any = { require: (name: string) => name === "child_process" ? children : fs, setTimeout: (action: () => void) => action };
   runInNewContext(probe, { window: w });
+  assert.equal(w.orbitCost.ready, true);
   const callback = w.setTimeout(() => fs.readFileSync("private.md"), 2000);
   callback();
   w.orbitCost.active = true;
@@ -108,6 +112,9 @@ test("idle counters ignore setup, catch a previously scheduled callback, and cou
   assert.equal(w.orbitCost.timers["host setTimeout 2000"], 1);
   assert.equal(calls.length, 2);
   assert.ok(!JSON.stringify(w.orbitCost).includes("private.md"));
+  const missing: any = { require: (name: string) => name === "child_process" ? children : { promises: {} } };
+  assert.throws(() => runInNewContext(probe, { window: missing }), /counter/);
+  assert.notEqual(missing.orbitCost.ready, true);
 });
 
 test("a five-minute observation cannot supply the tenth minute or be counted twice", () => {

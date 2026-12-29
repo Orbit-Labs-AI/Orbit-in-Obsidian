@@ -9,7 +9,7 @@ import { Hand, pastFirstPage } from "../../test/e2e/hand.ts";
 import { writePlugin } from "../build.ts";
 import { compileMeter, exclusive, memory, settled, type Meter } from "./machine.ts";
 import { actions } from "./actions.ts";
-import { candidateTasks, legacyTasks } from "./tasks.ts";
+import { candidateTasks, legacyTasks, thousand } from "./tasks.ts";
 import { idle, probe } from "./idle.ts";
 import { budgets, summarize } from "./summary.ts";
 import type { packages } from "./size.ts";
@@ -38,8 +38,8 @@ async function seed(root: string) {
 }
 
 async function profile(root: string, seed: string, build: Packages, variant: Variant) {
-  const dir = mkdtempSync(join(root, variant + "-"));
-  const vault = join(dir, "vault-cost"), home = join(dir, "home"), userdata = join(dir, "profile");
+  const dir = mkdtempSync(join(root, "run-"));
+  const vault = join(dir, "vault-cost"), home = join(dir, "h"), userdata = join(dir, "profile");
   mkdirSync(home);
   writeFileSync(join(home, ".gitconfig"), "");
   await prepareProfile(userdata);
@@ -131,35 +131,53 @@ async function withApp<T>(device: E2EDevice, run: (host: Host) => Promise<T>, co
 
 export async function measure(root: string, build: Packages, plan: Plan) {
   const meter = compileMeter(root), original = await seed(root);
-  const rows = [];
+  type Row = {
+    variant: Variant; round: number;
+    cold: Awaited<ReturnType<typeof launch>>; warm: Awaited<ReturnType<typeof launch>>;
+    quiet?: Awaited<ReturnType<typeof idle>>;
+    exercise?: Awaited<ReturnType<typeof actions>>;
+  };
+  const rows: Row[] = [];
+  const queued: { fixture: Awaited<ReturnType<typeof profile>>; row: Row }[] = [];
   const verify = plan.mode === "verify", exercising = plan.mode === "exercise" || verify;
   const board = plan.mode === "board", counting = board || plan.mode === "closed";
+  const isolated = <T>(device: E2EDevice, work: () => Promise<T>) => verify ? work() : exclusive(device.userdata, work);
   let corpus: string | undefined;
   for (let round = 1; round <= plan.runs; round++) for (const variant of plan.variants) {
     const fixture = await profile(root, original, build, variant);
     const { device, ids } = fixture;
     corpus ??= fixture.corpus;
     if (corpus !== fixture.corpus) throw new Error("Markdown differs between vaults");
-    const work = async () => {
-      const needTasks = counting || exercising;
+    const row = await isolated(device, async () => {
       const cold = await withApp(device, async host => {
         const opened = await launch(host, meter, variant, ids, true);
-        if (variant === "candidate" && needTasks) await candidateTasks(host);
+        if (variant === "candidate" && plan.mode !== "start") await candidateTasks(host);
         return opened;
       });
-      if (variant === "legacy" && needTasks) await legacyTasks(device);
+      if (variant === "legacy" && plan.mode !== "start") await legacyTasks(device);
       return withApp(device, async host => {
         const warm = await launch(host, meter, variant, ids, false, counting || verify);
-        if (counting && board) await actions(host, meter, 0, true);
-        const quiet = counting || verify ? await idle(host, meter, board, verify ? 1000 : plan.minutes * 60_000) : undefined;
-        const exercise = exercising ? await actions(host, meter, verify ? 1 : 20) : undefined;
-        return { round, variant, cold, warm, quiet, exercise };
+        const result: Row = { round, variant, cold, warm };
+        if (board) await actions(host, meter, 0, true);
+        if (counting && !board && variant !== "bare") await thousand(host);
+        if (counting || verify) result.quiet = await idle(host, meter, board, verify ? 1000 : plan.minutes * 60_000);
+        return result;
       }, counting || verify);
-    };
-    const one = verify ? await work() : await exclusive(device.userdata, work);
-    rmSync(fixture.dir, { recursive: true, force: true });
-    console.error(verify ? "Verified " + variant + ": " + Object.keys(one.exercise!.times).join(", ") : JSON.stringify(one));
-    rows.push(one);
+    });
+    if (!verify) console.error(JSON.stringify(row));
+    rows.push(row);
+    if (exercising) queued.push({ fixture, row });
+    else rmSync(fixture.dir, { recursive: true, force: true });
+  }
+  for (const { fixture, row } of queued) {
+    const { device, ids, dir } = fixture;
+    row.exercise = await isolated(device, () => withApp(device, async host => {
+      await launch(host, meter, row.variant, ids, false);
+      return actions(host, meter, verify ? 1 : 20);
+    }));
+    console.error(verify ? "Verified " + row.variant + ": " + Object.keys(row.exercise!.times).join(", ") :
+      JSON.stringify({ round: row.round, variant: row.variant, exercise: row.exercise }));
+    rmSync(dir, { recursive: true, force: true });
   }
   if (verify) return { verified: plan.variants };
   const observations = rows.map(({ variant, cold, warm, quiet, exercise }) => {
@@ -167,6 +185,7 @@ export async function measure(root: string, build: Packages, plan: Plan) {
     if (!counting) for (const [phase, start] of Object.entries({ cold, warm })) {
       for (const key of ["usableMs", "answerMs", "quietMs", "heap", "footprint"] as const) values[phase + "." + key] = start[key];
     }
+    if (exercise?.drawn) values.boardElements = exercise.drawn.elements;
     if (exercise) for (const [name, interval] of Object.entries(exercise.times)) {
       values[name + ".visibleMs"] = interval.visibleMs;
       values[name + ".blockMs"] = interval.blockMs;
@@ -177,6 +196,8 @@ export async function measure(root: string, build: Packages, plan: Plan) {
     }
     const window = quiet ?? exercise;
     if (window) {
+      values.retainedHeap = window.after.heap;
+      values.retainedFootprint = window.after.footprint;
       values.heapGrowth = window.after.heap - window.before.heap;
       values.footprintGrowth = window.after.footprint - window.before.footprint;
     }

@@ -35,7 +35,7 @@ if (import.meta.main) {
     const time = Date.now();
     const base = process.env["ORBIT_E2E_TMP"] ?? tmpdir();
     mkdirSync(base, { recursive: true });
-    const root = mkdtempSync(join(base, "orbit-cost-"));
+    const root = mkdtempSync(join(base, "cost-"));
     try {
       const build = await packages(values.legacy ?? extract(root));
       const runs = Number(values.runs);

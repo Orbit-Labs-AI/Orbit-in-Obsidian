@@ -44,6 +44,7 @@ export function competitors(rows: ProcessRow[], previous: ProcessRow[], profile:
   const used = new Map(previous.map(row => [row.pid, row.cpuSeconds]));
   return rows.filter(row => {
     if (harness.has(row.pid) || mine.has(row.pid) || mine.has(row.ppid)) return false;
+    if (!used.has(row.pid) && row.cpuSeconds < 0.05 && row.command.includes("node -e console.log(JSON.stringify((function probe(")) return false;
     if (/^(?:\S*\/)?(?:node|npm|esbuild)(?:\s|$)|\/MacOS\/Obsidian(?:\s|$)/.test(row.command)) return true;
     if (/^\/(?:System|usr|sbin|Library\/Apple)\//.test(row.command)) return false;
     return row.cpuSeconds - (used.get(row.pid) ?? row.cpuSeconds) > 0.15;

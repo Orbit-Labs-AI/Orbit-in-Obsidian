@@ -26,13 +26,17 @@ const startup = (prefix: string, usable: number, answer: number, quiet: number):
 });
 
 export function budgets(exercising: boolean, minutes: number) {
+  const retained = { retainedHeap: { overBare: 30 * MiB }, retainedFootprint: { overBare: 100 * MiB } };
   if (minutes) return {
+    ...retained,
     cpuMs: { overBare: minutes * 20 }, wakeups: { overBare: minutes * 2 }, interrupts: { overBare: minutes * 12 },
     reads: { overBare: minutes * 2 }, programs: { overBare: 0 },
     heapGrowth: { absolute: 2 * MiB }, footprintGrowth: { absolute: 10 * MiB },
   } satisfies Limits;
   const limits = { ...startup("cold", 150, 450, 2000), ...startup("warm", 30, 150, 300) };
   if (exercising) {
+    Object.assign(limits, retained);
+    limits.boardElements = { absolute: 1000 };
     for (const [name, absolute] of Object.entries({ board: 150, task: 100, write: 35, comment: 200, settings: 120, search: 100 })) {
       limits[name + ".visibleMs"] = { absolute };
       limits[name + ".blockMs"] = { absolute: 50 };
