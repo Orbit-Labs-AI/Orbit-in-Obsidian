@@ -4,7 +4,7 @@ import type { FileKey } from "../../contracts/document.ts";
 import { putAway, type RequestKey } from "../../contracts/mention.ts";
 import type { Stop, Watch } from "../../kernel/index.ts";
 
-export interface Left { readonly isActive: boolean; readonly passage: string | null }
+export interface Left { readonly isActive: boolean; readonly failed: boolean; readonly passage: string | null }
 export type AllLeft = ReadonlyMap<RequestKey, Left>;
 
 const isOpen = ({ state }: RequestSeen, answer: KeptAnswer | undefined): boolean =>
@@ -17,7 +17,7 @@ export function leftOn(stay: Watch, files: readonly FileKey[], show: (left: AllL
   let became = new Map<RequestKey, KeptAnswer>(), away = new Set<RequestKey>();
   const tell = (): void => show(new Map([...found.values()].flat().toSorted((a, b) => a.at < b.at ? -1 : 1).flatMap(row => {
     const answer = became.get(row.request);
-    return isOpen(row, answer) && !away.has(row.request) ? [[row.request, { isActive: isActive(row.state), passage: passageOf(answer?.to) }] as const] : [];
+    return isOpen(row, answer) && !away.has(row.request) ? [[row.request, { isActive: isActive(row.state), failed: row.state === "failed" && !answer && row.why !== "unclear", passage: passageOf(answer?.to) }] as const] : [];
   })));
   const stops = [
     stay.live(answers, {}, rows => { became = new Map(rows.map(row => [row.request, row])); tell(); }),
