@@ -173,9 +173,9 @@ export function footShelf(ground: Ground, life: Life, seen: () => boolean): Shel
 }
 
 /** Takes back the message about a matter that is settled, wherever it stands. */
-export function untoast(host: Host, key: string) {
+export function untoast(host: Host, key: string, but?: unknown) {
   const { corners, feet } = shelvesOf(host);
-  for (const shelf of [...corners.values(), ...[...feet.values()].map(foot => foot.shelf)]) for (const note of shelf.notes.peek()) if (note.spec.key === key) shelf.close(note);
+  for (const shelf of [...corners.values(), ...[...feet.values()].map(foot => foot.shelf)]) if (shelf !== but) for (const note of shelf.notes.peek()) if (note.spec.key === key) shelf.close(note);
 }
 
 /**
@@ -185,6 +185,8 @@ export function untoast(host: Host, key: string) {
 export function toast(ground: Ground, spec: ToastSpec): { close: End } {
   const { host } = ground;
   if (host.life.ended) return { close() {} };
-  const foot = shelvesOf(host).feet.get(ground.view), shelf = foot && !isCovered(ground) && foot.seen() ? foot.shelf : cornerOf(ground), note = shelf.add(spec);
+  const foot = shelvesOf(host).feet.get(ground.view), shelf = foot && !isCovered(ground) && foot.seen() ? foot.shelf : cornerOf(ground);
+  if (spec.key !== undefined) untoast(host, spec.key, shelf);
+  const note = shelf.add(spec);
   return { close: () => note.shelf?.close(note) };
 }
