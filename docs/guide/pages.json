@@ -4736,7 +4736,6 @@
         "decision.state",
         "diagram.cache",
         "diagram.fit",
-        "diagram.language",
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
@@ -4887,7 +4886,6 @@
     {
       "why": "It concerns only records of an earlier Orbit and ends with them.",
       "features": [
-        "diagram.old-crop",
         "sync.merge-tasks"
       ]
     },
