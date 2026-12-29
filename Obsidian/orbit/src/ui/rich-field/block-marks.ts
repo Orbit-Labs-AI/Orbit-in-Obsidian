@@ -115,7 +115,11 @@ export function draw(el: HTMLElement, source: string, marks: readonly Placed[], 
     }
     if (!mark.badge || !endsHere) continue;
     const badge = new MarkBadgeWidget(owner, mark.id, mark.badge).render(doc);
-    if (last) last.after(badge); else stands.at(-1)!.append(badge);
+    if (last) last.after(badge);
+    else {
+      const box = stands.at(-1)!;
+      (box.querySelector(":scope > p:only-child") ?? box).append(badge);
+    }
     stand(badge, placed);
   }
   return { stands, ends };

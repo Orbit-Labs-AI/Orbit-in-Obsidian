@@ -66,7 +66,8 @@ const line = (at: number) => "- item " + at + " asks for the plan and the *plan*
 const LIST = Array.from({ length: 2000 }, (_, at) => line(at)).join("\n") + "\n", BIG = "# Big\n\n" + (para + "\n\n").repeat(4500) + "End\n";
 
 const session = await openOrbitApp({ name: "reading-marks", deadlineMs: 170_000, seedFiles: {
-  "Cases.md": CASES.map(([source]) => source.replace(/[«»]/g, "")).join("\n\n") + TAIL, "Six.md": six(), "Big.md": BIG, "List.md": LIST, "Emb.md": "plan inside the plan\n", "Once.md": "all of the plan\n", "Other.md": "other\n\n# plan\n",
+  "Cases.md": CASES.map(([source]) => source.replace(/[«»]/g, "")).join("\n\n") + TAIL, "Six.md": six(), "Big.md": BIG, "List.md": LIST,
+  "Proof.md": "Please check this draft.\n\n- Check the date\n- Send the plan\n\nCopyright &copy; our team.\n", "Emb.md": "plan inside the plan\n", "Once.md": "all of the plan\n", "Other.md": "other\n\n# plan\n",
   "Press.md": "Please see [[Other]] for more words of this line.\n\n- [ ] buy milk\n", "Parts.md": "![[Parts of it#One]]\n\n![[Parts of it]]\n", "Parts of it.md": "# One\n\nfirst budget\n\n# Two\n\nsecond budget\n",
 } });
 await installWith(session.pluginDir, resolve(import.meta.dirname, "reading-marks-contributor.ts"), "modules", true);
@@ -203,12 +204,15 @@ const steps: readonly (readonly [string, () => Promise<void>])[] = [
     await open("Big.md", [{ id: "far", from: 500_007, to: 500_030 }]);
     const got = await hand.run(async () => {
       const host = [...readingProbe.hosts.values()].find(one => one.note === "Big.md")!, before = host.rectOf("far");
+      let scrolled = false;
+      const off = host.onViewport(() => { scrolled = true; });
       host.scrollTo(500_007);
       await new Promise(done => setTimeout(done, 400));
       const at = host.rectOf("far");
-      return { before, seen: !!at && at.top > 0 && at.top < innerHeight, spans: host.visible().length < 60 };
+      off();
+      return { scrolled, before, seen: !!at && at.top > 0 && at.top < innerHeight, spans: host.visible().length < 60 };
     });
-    assert.deepEqual(got, { before: null, seen: true, spans: true });
+    assert.deepEqual(got, { scrolled: true, before: null, seen: true, spans: true });
   }],
   ["in 1 MB a change costs what it costs without marks, and a list of 100 kB with 200 marks opens at once", async () => {
     const far = Array.from({ length: 200 }, (_, at) => ({ id: String(at), from: 7 + at * 5000, to: 30 + at * 5000 }));
@@ -216,6 +220,35 @@ const steps: readonly (readonly [string, () => Promise<void>])[] = [
     const none = { big: await measure("Big.md", []), list: await measure("List.md", []) }, many = { big: await measure("Big.md", far), list: await measure("List.md", items) };
     console.log("ms the window stands still:", JSON.stringify({ none, many }));
     assert.ok(many.big.changes <= none.big.changes + 30 && many.list.opens <= none.list.opens + 200 && many.list.changes <= none.list.changes + 50, JSON.stringify({ none, many }));
+  }],
+  ["at phone width an icon badge fits on the line and a doubtful block has a dotted outline", async () => {
+    await hand.run(() => {
+      const { workspace } = (window as any).app;
+      workspace.leftSplit.collapse();
+      workspace.rightSplit.collapse();
+    });
+    await size(360, 780);
+    const badge = { text: "1", icon: "message-square", label: "1 comment" };
+    await open("Proof.md", [{ id: "draft", stretch: "this «draft»" }, { id: "task", kind: "block", stretch: "«- Send the plan»", badge }, { id: "owner", stretch: "«our team»", badge }]);
+    for (const theme of ["light", "dark"]) {
+      await hand.run((theme: string) => {
+        document.body.classList.remove("theme-light", "theme-dark");
+        document.body.classList.add("theme-" + theme);
+      }, theme);
+      await new Promise(done => setTimeout(done, 250));
+      await hand.picture("phone-" + theme);
+    }
+    const seen = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".markdown-preview-view .orbit-note-mark-line")].map(block => {
+      const badge = block.querySelector<HTMLElement>(".orbit-note-mark-badge")!, high = block.offsetHeight;
+      const fits = badge.offsetHeight <= parseFloat(getComputedStyle(block).lineHeight);
+      badge.style.setProperty("display", "none", "important");
+      const grows = high - block.offsetHeight;
+      badge.style.removeProperty("display");
+      return { id: block.dataset["orbitMarkId"], dotted: getComputedStyle(block).outlineStyle === "dotted", grows, fits };
+    }));
+    assert.deepEqual(seen, [{ id: "task", dotted: false, grows: 0, fits: true }, { id: "owner", dotted: true, grows: 0, fits: true }]);
+    await hand.reach("badge on the doubtful block", () => document.querySelector('.orbit-note-mark-badge[data-orbit-mark-id="owner"]'));
+    await hand.until("the doubtful mark opens", () => readingProbe.presses.join() === "owner");
   }],
 ];
 await walk(session, hand, "marks in Reading view", async () => { await size(1100, 800); await ready(); }, steps);
