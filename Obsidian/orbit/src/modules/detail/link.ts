@@ -1,6 +1,6 @@
 import { itemLink, type Place } from "../../contracts/detail.ts";
 import { clipboard } from "../../contracts/services.ts";
-import type { Context } from "../../kernel/index.ts";
+import type { By, Context } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { linkAddress, toast, type Words } from "../../ui/index.ts";
 
@@ -11,10 +11,12 @@ export function itemAddress(input: Place, vault: string): string {
   return linkAddress(itemLink, payload, vault);
 }
 
-export async function copyItemLink(context: Pick<Context, "workspace" | "use" | "has">, input: Place): Promise<string> {
-  const address = itemAddress(input, context.workspace.name);
-  await context.use(clipboard).write({ text: address });
-  const here = context.has(screens) ? context.use(screens).here : undefined;
-  if (here?.host) toast(here, { key: "detail.copy-link", text: words.copied });
-  return address;
+export async function copyItemLink(context: Pick<Context, "workspace" | "use" | "has">, input: Place, by: By): Promise<{ readonly link: string }> {
+  const link = itemAddress(input, context.workspace.name);
+  if (!by.agent) {
+    await context.use(clipboard).write({ text: link });
+    const here = context.has(screens) ? context.use(screens).here : undefined;
+    if (here?.host) toast(here, { key: "detail.copy-link", text: words.copied });
+  }
+  return { link };
 }

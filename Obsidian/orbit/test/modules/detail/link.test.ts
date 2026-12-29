@@ -64,9 +64,10 @@ test("detail.copy-link writes obsidian://orbit links via ui-links and copyLinkMe
   const alice = await openMember(world, "ada", { withClipboard: true });
   const [taskKey] = (await world.finish(alice.me.call(createTask, { title: "Print labels" }))).out.tasks as [TaskKey];
 
-  await world.finish(alice.me.call(copyLink, { item: taskKey }, { press: alice.orbit.press() }));
+  const { out: personOut } = await world.finish(alice.me.call(copyLink, { item: taskKey }, { press: alice.orbit.press() }));
   strictEqual(alice.copied.length, 1);
   const link = alice.copied[0]!;
+  strictEqual(personOut.link, link);
   ok(link.startsWith("obsidian://orbit?open=item&"));
   deepStrictEqual(readLink(itemLink, link), { item: taskKey });
   strictEqual(link, itemAddress({ item: taskKey }, alice.orbit.me.workspace.name));
@@ -81,7 +82,9 @@ test("detail.copy-link writes obsidian://orbit links via ui-links and copyLinkMe
   ok(withClip.some(line => line.id === copyLinkMenu.id && line.section === "share" && line.icon === "link"));
 
   const agent = alice.orbit.as({ person: "ada", agent: { id: "claude", model: "test" } }, "agent");
-  await rejects(world.finish(agent.call(copyLink, { item: taskKey })), (err: unknown) => err instanceof Refusal);
+  const { out: agentOut } = await world.finish(agent.call(copyLink, { item: taskKey, at: "comments/comment:c1" }));
+  strictEqual(agentOut.link, placeLink);
+  strictEqual(alice.copied.length, 1, "agent copyLink returns the link and never writes to the local clipboard");
   alice.close();
 
   const noClip = await openMember(world, "ada", { withClipboard: false });

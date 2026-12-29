@@ -467,9 +467,10 @@ export const listViews = operation({
 })
 
 export const copyViewLink = operation({
-  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "never", uses: [clipboard],
-  name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "链接打开这个视图；没有保存过的样子写在链接里。", en: "The link opens this view; how it looks stands in the link if it isn't saved." },
+  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "may", uses: [clipboard],
+  name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "返回这个视图的链接，本人调用时也放进剪贴板；没有保存过的样子写在链接里。", en: "Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved." },
   input: shape({ of: kindOf, start, view: maybe(boardView) }),
+  output: shape({ link: text(100_000, { zh: "视图的链接", en: "The link to the view" }) }),
   says: (_, language) => language === "zh" ? "复制视图的链接" : "Copy a link to the view",
 })
 

@@ -135,20 +135,31 @@ test("board.copy-link names saved views by ID only, strips search and team field
   const { out: { view: deletedKey } } = await world.finish(alice.me.call(createView, { name: "Gone", view: { layout: "table" }, shared: true }))
   await world.finish(alice.me.call(deleteView, { view: deletedKey }, { expect: [alice.me.get(views, deletedKey)!.$.revision] }))
 
-  await world.finish(alice.me.call(copyViewLink, { start: sharedKey, view: { layout: "columns", filters: { priority: ["high"] }, search: "secret-search-term" } }, { press: alice.orbit.press() }))
+  const { out: savedOut } = await world.finish(alice.me.call(copyViewLink, { start: sharedKey, view: { layout: "columns", filters: { priority: ["high"] }, search: "secret-search-term" } }, { press: alice.orbit.press() }))
   const savedAddr = alice.copied.at(-1)!
+  strictEqual(savedOut.link, savedAddr)
   ok(savedAddr.startsWith("obsidian://orbit?open=board&"))
   ok(!savedAddr.includes("secret-search-term"), "search never enters saved view link")
   ok(!savedAddr.includes("view="), "saved view link names view by ID only")
   deepStrictEqual(readLink(boardLink, savedAddr), { start: sharedKey })
 
-  await world.finish(alice.me.call(copyViewLink, { view: { layout: "table", filters: { priority: ["urgent"] }, search: "must-not-leak" } }, { press: alice.orbit.press() }))
+  const { out: unsavedOut } = await world.finish(alice.me.call(copyViewLink, { view: { layout: "table", filters: { priority: ["urgent"] }, search: "must-not-leak" } }, { press: alice.orbit.press() }))
   const unsavedAddr = alice.copied.at(-1)!
+  strictEqual(unsavedOut.link, unsavedAddr)
   ok(!unsavedAddr.includes("must-not-leak"), "search never enters unsaved view link")
   deepStrictEqual(readLink(boardLink, unsavedAddr), { view: { layout: "table", filters: { priority: ["urgent"] } } })
 
-  await world.finish(alice.me.call(copyViewLink, { start: "today" }, { press: alice.orbit.press() }))
+  const { out: todayOut } = await world.finish(alice.me.call(copyViewLink, { start: "today" }, { press: alice.orbit.press() }))
+  strictEqual(todayOut.link, alice.copied.at(-1)!)
   deepStrictEqual(readLink(boardLink, alice.copied.at(-1)!), { start: "today" })
+
+  const clipBeforeAgent = alice.copied.length
+  const agent = alice.orbit.as({ person: "ada", agent: { id: "claude", model: "test" } }, "agent")
+  const { out: agentSaved } = await world.finish(agent.call(copyViewLink, { start: sharedKey, view: { layout: "columns", filters: { priority: ["high"] }, search: "agent-secret" } }))
+  strictEqual(agentSaved.link, savedAddr)
+  const { out: agentUnsaved } = await world.finish(agent.call(copyViewLink, { view: { layout: "table", filters: { priority: ["urgent"] }, search: "agent-query" } }))
+  strictEqual(agentUnsaved.link, unsavedAddr)
+  strictEqual(alice.copied.length, clipBeforeAgent, "agent copyViewLink returns the link and never writes to the local clipboard")
 
   await rejects(world.finish(alice.me.call(updateView, { view: sharedKey, first: true })), (err: unknown) => err instanceof Refusal && err.code === "maintainers-only")
 

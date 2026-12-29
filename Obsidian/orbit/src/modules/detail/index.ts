@@ -26,7 +26,7 @@ export default implement(detailModule, context => {
   };
   return {
     operations: {
-      copyLink: { async run(input) { await copyItemLink(context, input); } },
+      copyLink: { async run(input, turn) { return await copyItemLink(context, input, turn.by); } },
       keepBlank(tx, { blank, by, values, sent }) {
         if (own(tx, blank)) tx.change(blanks, blank, { values, sent });
         else tx.create(blanks, { by, workspace, values, sent }, { key: blank });

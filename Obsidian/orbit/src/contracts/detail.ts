@@ -270,10 +270,12 @@ export const dropBlank = operation({
 });
 
 export const copyLink = operation({
-  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "never", uses: [clipboard],
+  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "may", uses: [clipboard],
   name: { zh: "复制链接", en: "Copy link" },
-  what: { zh: "把条目的链接放进剪贴板；写了位置，打开后就停在那里。", en: "Puts a link to the item into the clipboard; with a place it opens there." },
-  input: place, says: ({ item }, language, nameOf) => language === "zh" ? `复制“${nameOf(item)}”的链接` : `Copy a link to ${nameOf(item)}`,
+  what: { zh: "返回条目的链接，本人调用时也放进剪贴板；写了位置，打开后就停在那里。", en: "Returns a link to the item and puts it in the clipboard for a person; with a place it opens there." },
+  input: place,
+  output: shape({ link: text(100_000, { zh: "条目的链接", en: "The link to the item" }) }),
+  says: ({ item }, language, nameOf) => language === "zh" ? `复制“${nameOf(item)}”的链接` : `Copy a link to ${nameOf(item)}`,
 });
 export const copyLinkMenu = way("menu", copyLink, { id: "detail.copy-link-menu", at: "item", group: "copy", icon: "link" });
 

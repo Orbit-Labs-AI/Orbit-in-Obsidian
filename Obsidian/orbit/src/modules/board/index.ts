@@ -34,10 +34,13 @@ export default implement(boardModule, context => {
       copyViewLink: {
         async run(input, turn) {
           const payload = viewLinkInput(turn, info(), input)
-          const address = linkAddress(boardLink, payload, context.workspace.name)
-          await context.use(clipboard).write({ text: address })
-          const here = context.has(screens) ? context.use(screens).here : undefined
-          if (here?.host) toast(here, { key: "board.copy-link", text: words.copied })
+          const link = linkAddress(boardLink, payload, context.workspace.name)
+          if (!turn.by.agent) {
+            await context.use(clipboard).write({ text: link })
+            const here = context.has(screens) ? context.use(screens).here : undefined
+            if (here?.host) toast(here, { key: "board.copy-link", text: words.copied })
+          }
+          return { link }
         },
       },
       async openBoard(input, { by }) {
