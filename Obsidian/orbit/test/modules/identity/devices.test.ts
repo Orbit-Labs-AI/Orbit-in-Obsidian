@@ -5,6 +5,7 @@ import {
   devices,
   getIdentity,
   identityChanged,
+  known,
   linkRecords,
   listAgents,
   listDevices,
@@ -14,6 +15,7 @@ import {
   unlinkRecords,
   update,
   updateAgent,
+  updateKnown,
 } from "../../../src/contracts/identity.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
@@ -284,7 +286,7 @@ test("verdict 1 #2 and verdict 2 #3: restored backup keeps own removals in next 
   assert.equal(await mayStart(mac, await phone.ask(mac)), "gone");
 });
 
-test("verdict 2 #6: unconfirmed rows stop nobody, removing clears said, stopped self can be freed by hand, and waiting rows surface peer stops", { tags: ["identity.remove-device", "identity.trust"] }, async t => {
+test("verdict 2 #6: unconfirmed rows stop nobody, removing a device leaves standing what it said, stopped self can be freed by hand, and waiting rows surface peer stops", { tags: ["identity.remove-device", "identity.trust"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "iPad", "iPhone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pair(mac, pad, phone);
@@ -304,7 +306,9 @@ test("verdict 2 #6: unconfirmed rows stop nobody, removing clears said, stopped 
   await meet(mac, pad);
   assert.deepEqual(mac.identity.here().stoppedBy, ["iPad"]);
   await mac.press(removeDevice, { key: pad.host.key! });
-  assert.deepEqual(mac.identity.here().stoppedBy, [], "removing a device clears what it had said");
+  assert.deepEqual(mac.identity.here().stoppedBy, ["iPad"], "only a hand here lifts it");
+  assert.equal(mac.identity.answers("alphaino"), false);
+  await mac.press(confirmDevice, { seen: [pad.host.key!] });
   assert.equal(mac.identity.answers("alphaino"), true);
 
   const [m2, p2, ph2] = (await seats(t, "Mac2", "iPad2", "iPhone2")) as [Seat, Seat, Seat];
@@ -342,7 +346,7 @@ test("two devices remove each other: both stop on the third until a hand decides
   await meet(phone, pad);
   await meet(mac, phone, pad);
   assert.deepEqual([await pad.is(mac), await pad.is(phone)], ["stopped", "stopped"]);
-  assert.deepEqual(mac.identity.here().stoppedBy, []);
+  assert.deepEqual(mac.identity.here().stoppedBy, ["iPhone"], "the iPad passes on what it has heard");
 
   const { stoppedBy } = (await pad.devices()).find(row => row.source === mac.host.key)!;
   assert.deepEqual(stoppedBy, [phone.host.key]);
@@ -566,7 +570,7 @@ test("a flood of 1,001 valid signed cards never breaks getIdentity or listDevice
   assert.equal(rows.some(r => r.source === pad.host.key && r.is === "mine"), true);
 });
 
-test("astra review: recovered removal clears peer stops and survives same-owner renewal, equal-number offline rename keeps switch-off, copied local list on fresh host starts empty, waiting shows peer stops, and renewal emits identityChanged", { tags: ["identity.remove-device", "identity.trust", "identity.agents"] }, async t => {
+test("astra review: removing a device lifts none of its stops, a recovered removal survives same-owner renewal, equal-number offline rename keeps switch-off, copied local list on fresh host starts empty, waiting shows peer stops, and renewal emits identityChanged", { tags: ["identity.remove-device", "identity.trust", "identity.agents"] }, async t => {
   const [mac, pad, phone] = (await seats(t, "Mac", "Tablet", "Phone")) as [Seat, Seat, Seat];
   await mac.press(updateAgent, agent);
   await pair(mac, pad, phone);
@@ -575,7 +579,7 @@ test("astra review: recovered removal clears peer stops and survives same-owner 
   assert.equal(await mac.is(pad), "stopped");
   const beforeRemoveLocal = new Map(mac.local.data);
   await mac.press(removeDevice, { key: phone.host.key! });
-  assert.equal(await mac.is(pad), "mine");
+  assert.equal(await mac.is(pad), "stopped");
 
   const afterRemoveDisk = new Map(mac.disk.data);
   await mac.orbit.close();
@@ -584,7 +588,7 @@ test("astra review: recovered removal clears peer stops and survives same-owner 
   await mac.open();
   await mac.press(confirmDevice, {});
   assert.equal(await mac.is(phone), "gone");
-  assert.equal(await mac.is(pad), "mine", "recovered removal clears removed phone's stop on tablet");
+  assert.equal(await mac.is(pad), "stopped", "what the phone had said stays until a hand answers it");
 
   await mac.press(renewDevice, { before: "me" });
   await mac.restart();
@@ -647,7 +651,10 @@ async function restore(seat: Seat, state: ReturnType<typeof snapshot>, renewOnCo
   await seat.open({ renewOnCopy });
 }
 
-const published = (seat: Seat) => seat.orbit.me.get(devices, seat.host.key!)!;
+const published = (seat: Seat, of = seat) => seat.orbit.me.get(devices, of.host.key!)!;
+
+const withoutNewFields = (data: string) => data.split("\n").map(line => line && JSON.stringify(JSON.parse(line, (_, value) =>
+  Array.isArray(value) ? value.filter(one => !Array.isArray(one) || typeof one[0] !== "string" || !/^(home|agents|heard)\b/.test(one[0])) : value))).join("\n");
 
 test("a tablet that first sees both branches of a restored Mac uses every signed removal and switch, even behind two renames", { tags: ["identity.remove-device", "identity.agents", "identity.devices"] }, async t => {
   const [mac, pad, phone] = await seats(t, "Mac", "iPad", "iPhone") as [Seat, Seat, Seat];
@@ -724,17 +731,230 @@ for (const during of ["open", "sync"]) {
   });
 }
 
-test("an unreadable publication at a hand renewal leaves the same owner with an empty list and a warning", { tags: ["identity.trust", "identity.devices"] }, async t => {
+async function loseMiddleFile(mac: Seat) {
+  const before = new Set(mac.disk.data.keys());
+  await mac.press(update, { device: "Work Mac" });
+  const middle = [...mac.disk.data.keys()].filter(path => !before.has(path));
+  await mac.press(update, { device: "Desk Mac" });
+  await mac.orbit.close();
+  for (const path of middle) mac.disk.data.delete(path);
+  await mac.open();
+  assert.ok(published(mac).$.open.some(one => one.is === "incomplete"));
+}
+
+const forge = (mac: Seat, by: Seat) =>
+  smuggle(by, mac.host.key!, { line: published(by, mac).line.replace("Mac", "Mäc"), signature: published(by, mac).signature });
+
+test("starting anew keeps the list beside a version nobody can check, and begins empty with a warning when an own file is missing", { tags: ["identity.trust", "identity.devices"] }, async t => {
   const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
   await pair(mac, pad);
-  const old = published(mac);
-  await smuggle(mac, old.key, { line: old.line, signature: "unreadable" });
+  await forge(mac, mac);
   await mac.press(renewDevice, { before: "me" });
   await mac.restart();
-  assert.equal(await mac.is(pad), "waiting");
-  assert.equal(mac.identity.here().restoredConflict, true);
+  assert.deepEqual([await mac.is(pad), mac.identity.here().restoredConflict], ["mine", false]);
+
+  await loseMiddleFile(mac);
+  await mac.press(renewDevice, { before: "me" });
+  await mac.restart();
+  assert.deepEqual([await mac.is(pad), mac.identity.here().restoredConflict], ["waiting", true]);
   assert.deepEqual(JSON.parse(published(mac).line).knows, []);
   assert.equal(await mayStart(mac, await pad.ask(mac)), "waiting");
+});
+
+const unsettled: Readonly<Record<string, (mac: Seat, phone: Seat) => Promise<unknown>>> = {
+  "while two versions of its card stand side by side": async mac => {
+    const before = snapshot(mac);
+    await mac.press(update, { device: "Work Mac" });
+    const newer = snapshot(mac);
+    await restore(mac, before);
+    await mac.press(update, { device: "Desk Mac" });
+    await restore(mac, { ...snapshot(mac), disk: new Map([...newer.disk, ...mac.disk.data]) });
+    assert.equal(mac.identity.here().restoredConflict, true);
+  },
+  "after its memory was put back": async mac => {
+    const { local } = snapshot(mac);
+    await mac.press(update, { device: "Work Mac" });
+    await restore(mac, { ...snapshot(mac), local });
+    assert.equal(mac.identity.here().restoredConflict, true);
+  },
+  "under a version nobody can check": forge,
+  "beside a version nobody can check": async (mac, phone) => {
+    await mac.press(update, { device: "Work Mac" });
+    await forge(mac, phone);
+  },
+  "with one of its own files lost": loseMiddleFile,
+};
+for (const [state, unsettle] of Object.entries(unsettled)) {
+  test(`a removal and a switch-off leave the Mac at once ${state}`, { tags: ["identity.remove-device", "identity.agents"] }, async t => {
+    const [mac, pad, phone] = await seats(t, "Mac", "iPad", "iPhone") as [Seat, Seat, Seat];
+    await pair(mac, pad, phone);
+    await mac.press(updateAgent, agent);
+    await pad.press(updateAgent, agent);
+    await meet(mac, pad, phone);
+    const offers = () => pad.identity.places().some(place => place.key === mac.host.key);
+    await unsettle(mac, phone);
+    await meet(mac, pad, phone);
+    assert.equal(offers(), mac.identity.answers(agent.agent), "the iPad offers what answers");
+    await mac.press(removeDevice, { key: phone.host.key! });
+    await meet(mac, pad);
+    assert.equal(await mayStart(pad, await phone.ask(pad)), "stopped");
+    await mac.press(confirmDevice, {});
+    await meet(mac, pad);
+    assert.equal(offers(), true);
+    await unsettle(mac, phone);
+    await mac.press(updateAgent, { ...agent, answers: false });
+    await meet(mac, pad);
+    assert.equal(offers(), false);
+  });
+}
+
+const farewells: Readonly<Record<string, (mini: Seat, mac: Seat) => Promise<unknown>>> = {
+  removed: (mini, mac) => mini.press(removeDevice, { key: mac.host.key! }),
+  unlinked: (mini, mac) => mini.press(unlinkRecords, { source: mac.host.key! }),
+  "started anew": async (mini, mac) => {
+    const key = mac.host.key!;
+    await mac.press(renewDevice, { before: "me" });
+    await mac.restart();
+    await meet(mac, mini);
+    await yes(mini, mac);
+    await mini.press(removeDevice, { key });
+  },
+};
+for (const [how, end] of Object.entries(farewells)) {
+  test(`the phone that a Mac had removed stays stopped at the mini after the Mac was ${how}, until a hand there says still mine`, { tags: ["identity.remove-device", "identity.trust"] }, async t => {
+    const [mac, mini, pad, phone] = await seats(t, "Mac", "Mac mini", "iPad", "iPhone") as [Seat, Seat, Seat, Seat];
+    await pair(mac, mini, phone);
+    await pair(mini, pad, phone);
+    await mini.press(updateAgent, agent);
+    const before = snapshot(mini), key = mac.host.key!;
+    await mac.press(removeDevice, { key: phone.host.key! });
+    await meet(mac, mini);
+    await end(mini, mac);
+    assert.equal(await mayStart(mini, await phone.ask(mini)), "stopped");
+    await meet(mini, pad);
+    assert.equal(await pad.is(phone), "stopped", "the iPad knows only the mini and hears it there");
+    await restore(mini, { ...snapshot(mini), local: before.local });
+    assert.equal(await mini.is(phone), "stopped", "the card of the mini remembers it");
+    const { stoppedBy } = (await mini.devices()).find(row => row.source === phone.host.key)!;
+    assert.ok(stoppedBy.includes(key));
+    await mini.press(trustDevice, { key: phone.host.key!, seen: stoppedBy });
+    await meet(mini, pad);
+    assert.deepEqual([await mini.is(phone), await pad.is(phone)], ["mine", "stopped"]);
+  });
+}
+
+test("an old accusation that a late device repeats costs no second press, and a removal by its own hand still counts", { tags: ["identity.remove-device", "identity.trust"] }, async t => {
+  const [mac, mini, pad, phone] = await seats(t, "Mac", "Mac mini", "iPad", "iPhone") as [Seat, Seat, Seat, Seat];
+  await pair(mac, mini, pad, phone);
+  await phone.press(removeDevice, { key: pad.host.key! });
+  await meet(mac, phone);
+  assert.equal(await mac.is(pad), "stopped");
+  await mac.press(trustDevice, { key: pad.host.key!, seen: [phone.host.key!] });
+  await meet(mac, mini, phone);
+  assert.deepEqual([await mac.is(pad), await mini.is(pad)], ["mine", "stopped"]);
+  await mini.press(removeDevice, { key: pad.host.key! });
+  await meet(mac, mini);
+  assert.deepEqual((await mac.devices()).find(row => row.source === pad.host.key)!.stoppedBy, [mini.host.key]);
+});
+
+test("starting anew before the sync has finished keeps the typed names and still takes in what the former key had removed", { tags: ["identity.trust", "identity.remove-device", "identity.agents"] }, async t => {
+  const [mac, pad, phone] = await seats(t, "Mac", "iPad", "iPhone") as [Seat, Seat, Seat];
+  await pair(mac, pad, phone);
+  await mac.press(update, { device: "Desk Mac", called: "Ada" });
+  await mac.press(updateAgent, { ...agent, name: "Ben" });
+  const backup = snapshot(mac);
+  await mac.press(removeDevice, { key: phone.host.key! });
+  const newer = new Map(mac.disk.data);
+  await restore(mac, backup);
+  await mac.press(renewDevice, { before: "me" });
+  await mac.restart();
+  const { name, called, agents } = mac.identity.here();
+  assert.deepEqual([name, called, agents], ["Desk Mac", "Ada", [{ id: agent.agent, name: "Ben", answers: false }]]);
+  await mac.press(updateAgent, agent);
+  for (const [path, data] of newer) mac.disk.data.set(path, data);
+  mac.disk.notify();
+  await mac.rest();
+  assert.equal(await mayStart(mac, await phone.ask(mac)), "gone");
+  assert.equal(await mayStart(mac, await pad.ask(mac)), "start");
+});
+
+test("from the press on start anew until Orbit has opened again this session writes and signs nothing about devices", { tags: ["identity.trust", "identity.devices"] }, async t => {
+  const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
+  await pair(mac, pad);
+  await mac.press(renewDevice, { before: "other" });
+  const key = mac.host.key!, list = () => [...mac.local.data].filter(([path]) => path.includes(known.id));
+  const before = list();
+  await pad.press(update, { device: "Pad" });
+  await meet(mac, pad);
+  assert.equal(mac.orbit.me.get(devices, key), undefined);
+  await assert.rejects(mac.press(update, { device: "Late" }), refused("over"));
+  assert.deepEqual(list(), before);
+  await mac.restart();
+  assert.equal(mac.identity.here().restoredConflict, false);
+  await meet(mac, pad);
+  await pad.press(trustDevice, { key, person: mac.person });
+  assert.equal(await mayStart(pad, await mac.ask(pad), person => person === mac.person), "off");
+});
+
+test("names and old answers from a package that could not sign are taken over, and no right with them", { tags: ["identity.me", "identity.writer", "identity.devices"] }, async t => {
+  const old = await Seat.at("Mac", { unsigned: true });
+  await old.press(update, { device: "Desk Mac", called: "Ada" });
+  await old.press(updateAgent, { ...agent, name: "Ben" });
+  await old.press(linkRecords, { source: oldName("personal/tasks", "me") });
+  await old.orbit.close();
+  const before = [...old.local.data].map(([path, data]) => [path, path.includes(known.id) ? withoutNewFields(data) : data] as const);
+  for (const unsigned of [true, false]) {
+    const mac = unsigned ? old : await Seat.at("Mac");
+    if (!unsigned) await mac.orbit.close();
+    await mac.secrets.write(new Map([["person", old.person]]));
+    mac.local.data = new Map(before);
+    mac.disk.data = new Map(old.disk.data);
+    await mac.open();
+    t.after(() => mac.orbit.close());
+    const { name, called, agents } = mac.identity.here();
+    assert.deepEqual([name, called, agents.map(one => one.name)], ["Desk Mac", "Ada", ["Ben"]], String(unsigned));
+    assert.equal(mac.identity.byline({ by: { person: "me" }, device: null, old: { from: "personal/tasks" } }).you, true);
+    assert.deepEqual([mac.identity.answers(agent.agent), (await mac.devices()).length], [false, 1]);
+  }
+});
+
+test("a trusted device that calls hundreds of unknown keys gone makes nobody deaf", { tags: ["identity.remove-device", "identity.trust"] }, async t => {
+  const [mac, pad, phone] = await seats(t, "Mac", "iPad", "iPhone") as [Seat, Seat, Seat];
+  await pair(mac, pad, phone);
+  const strangers = () => Array.from({ length: 300 }, () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url"));
+  for (const gone of [strangers(), strangers()]) {
+    const card = JSON.parse(published(phone).line);
+    const { line, signature } = await phone.host.sign("identity", JSON.stringify({ ...card, n: card.n + 1, gone }));
+    await smuggle(phone, phone.host.key!, { line, signature });
+    await meet(mac, phone);
+  }
+  await pad.press(removeDevice, { key: phone.host.key! });
+  await meet(mac, pad);
+  assert.equal(await mac.is(phone), "stopped");
+  await mac.press(update, { device: "Desk Mac" });
+  assert.equal(mac.identity.here().name, "Desk Mac");
+});
+
+test("a card of equal number switches no agent on again, and a caller of somebody else changes nothing in the list", { tags: ["identity.agents", "identity.trust"] }, async t => {
+  const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
+  await pair(mac, pad);
+  await mac.press(updateAgent, agent);
+  await meet(mac, pad);
+  const saved = snapshot(mac);
+  await mac.press(updateAgent, { ...agent, answers: false });
+  await meet(mac, pad);
+  await restore(mac, saved);
+  await mac.press(update, { device: "Laptop" });
+  await restore(pad, { ...snapshot(pad), disk: new Map(mac.disk.data) });
+  assert.deepEqual(pad.identity.places(), []);
+
+  await mac.press(update, { device: "Desk Mac" });
+  await pad.orbit.close();
+  pad.disk.data = new Map(mac.disk.data);
+  await pad.open({ settle: false });
+  await pad.orbit.as({ person: "bob" }, "command-line").call(updateKnown, {});
+  await pad.rest();
+  assert.equal(await pad.is(mac), "mine");
 });
 
 test("starting anew as myself reads the hidden removal before keeping my tablet, and never reuses a backup from before that press", { tags: ["identity.trust", "identity.remove-device", "identity.agents"] }, async t => {
