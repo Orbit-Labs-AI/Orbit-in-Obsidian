@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
+import { patchNote } from "../../../src/contracts/docmodel.ts";
 import type { NoteChange } from "../../../src/contracts/docmodel.ts";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
-import { handOver, listChanges, runs, RUNS, saveHandover, saveRun, tidyAll, undoTidy, updatePeople } from "../../../src/contracts/property.ts";
+import { creditNote, handOver, listChanges, runs, RUNS, saveHandover, saveRun, tidyAll, undoTidy, updatePeople } from "../../../src/contracts/property.ts";
 import type { RunKey, Tidied } from "../../../src/contracts/property.ts";
 import { contract, implement, Refusal, signal } from "../../../src/kernel/index.ts";
 import type { Caller, Context, Module, Values } from "../../../src/kernel/index.ts";
@@ -143,7 +143,7 @@ test("alone nobody owns a note, so nothing in it is kept from an agent", { tags:
   await desk.close();
 });
 
-test("the module itself writes the owner, and an agent needs the right to edit for every other line that it writes with it", { tags: ["property.transfer-owner"] }, async () => {
+test("the module itself writes the owner and the lines beside it", { tags: ["property.transfer-owner"] }, async () => {
   const swap = (text: string, was: string, insert: string): NoteChange => { const from = text.indexOf(was); return { from, to: from + was.length, insert }; };
   const bring: Bring = (_, notes) => ({ handOver: { async run(input, turn) {
     await (await notes).write({ file: input.path, undo: "own step", make: ({ text }) => [swap(text, "2026-12-28", "2026-12-29"), swap(text, "Owner: ada", `Owner: ${input.to}`)] }, { operation: handOver, input, turn });
@@ -181,19 +181,25 @@ const typed = signal<{ readonly path: string }>("host.pageChanged");
 let press: () => void;
 const keys = contract({ id: "keyboard", name: { en: "Keyboard", zh: "键盘" }, what: { en: "Somebody types.", zh: "有人打字。" } });
 const keyboard: Module = { of: keys, load: async () => ({ default: implement(keys, context => { press = () => context.emit(typed, { path: DELTA }); return {}; }) }) };
-test("Orbit hears the first words that a person types, before anybody has opened anything of this module", { tags: ["property.edit-credit"] }, async () => {
-  const heard: string[] = [];
-  const desk = new PropertyDesk(({ hear, work }) => {
-    hear(typed, ({ path }, turn) => work.after(1500, path, (job: Caller) => { heard.push(`${path} ${job.may(getBlocks, { file: path }).yes}`); }, turn));
-    return {};
+test("Orbit hears the first words that a person types, before anybody has opened anything of this module, and writes the date without a step in his undo or a line in the log", { tags: ["property.edit-credit"] }, async () => {
+  const desk = new PropertyDesk(({ hear, work }, notes) => {
+    hear(typed, ({ path }, turn) => work.after(1500, path, async (job: Caller) => { await job.call(creditNote, { path }); }, turn));
+    return { creditNote: { async run(input, turn) {
+      await (await notes).write({ file: input.path, undo: "none", make: ({ text }) => { const from = text.indexOf("2026-12-28"); return [{ from, to: from + 10, insert: "2026-12-29" }]; } }, { operation: creditNote, input, turn });
+      return { path: input.path, added: null, updated: "2026-12-29", agents: null, types: null, people: null, unclear: [] };
+    } } };
   }, "solo", new World(), [keyboard]);
-  desk.pages.files.set(DELTA, BODY);
+  desk.pages.files.set(DELTA, NEW + BODY);
   await desk.open();
   await desk.world.finish(desk.orbit.part(keyboard.of.id).start());
   desk.orbit.me.items(startsWithOrbit, () => {});
   await desk.world.run();
+  const pane = desk.pages.open(DELTA), log = () => desk.disk.names("log/").map(name => desk.disk.peek(name)).join("");
+  pane.type({ from: pane.text.length, to: pane.text.length, insert: "More.\n" });
+  const before = log(), steps = pane.steps;
   press();
   await desk.world.run(desk.world.now + 2000);
-  assert.deepEqual(heard, [`${DELTA} true`]);
+  assert.equal(pane.text, NEW.replace("28", "29") + BODY + "More.\n");
+  assert.deepEqual([pane.steps, log()], [steps, before]);
   await desk.close();
 });
