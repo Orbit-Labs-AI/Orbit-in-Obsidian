@@ -12,6 +12,7 @@ import { most, neverMoves } from "./left-out.ts";
 import type { Rename } from "./renames.ts";
 import { isKeptCopy, keptName } from "./aside.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
+import { retiredFolders, type OldFile } from "../../services/obsolete.ts";
 
 interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
 interface Read { readonly seen: Seen; readonly bytes?: Buffer }
@@ -176,6 +177,33 @@ export class Folder {
     if (!await this.eligible(path)) return false;
     const now = await this.#exactPath(path) ? await stat(join(this.#root, path)) : null, seen = this.files.get(path);
     return now ? seen?.stamp === stamp(now) : !seen;
+  }
+
+  async retired(signal: AbortSignal, allowed: (path: string) => boolean) {
+    const files: OldFile[] = [];
+    const cache = new Map<string, Promise<Set<string> | null>>();
+    let total = 0;
+    for (const dir of retiredFolders) {
+      if (!await this.#exactPath(dir, cache)) continue;
+      if (!await this.eligible(dir + "/probe")) throw busy();
+      const names = await this.#entries(join(this.#root, dir), cache);
+      for (const name of names ?? []) {
+        signal.throwIfAborted();
+        if (!name.endsWith(".json")) continue;
+        const path = dir + "/" + name, seen = this.files.get(path);
+        if (!seen || !allowed(path)) continue;
+        const file = join(this.#root, path), entry = await stat(file);
+        if (!entry?.isFile() || stamp(entry) !== seen.stamp || !await this.eligible(path)) throw busy();
+        if (entry.nlink !== 1n) continue;
+        total += seen.bytes;
+        if (files.length >= 2_000 || total > 32 * 1024 * 1024) throw busy();
+        const read = await this.#read(file, path);
+        if (!read?.bytes || read.seen.stamp !== seen.stamp || read.seen.oid !== seen.oid) throw busy();
+        files.push({ path, identity: seen.stamp + ":" + seen.oid, bytes: seen.bytes, modified: Number(entry.mtimeMs),
+          linked: false, text: new TextDecoder("utf-8", { fatal: true }).decode(read.bytes) });
+      }
+    }
+    return files;
   }
 
   async frozen(path: string) {

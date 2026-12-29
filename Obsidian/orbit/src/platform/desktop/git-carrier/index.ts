@@ -7,7 +7,8 @@ import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPor
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
 import { DesktopGuard } from "../guard-git.ts";
-import { Exchange, type NoteHost, type Step } from "./exchange.ts";
+import { Exchange, type ExclusiveCleanup, type NoteHost, type Step } from "./exchange.ts";
+import type { DeviceSummary } from "../../../contracts/transfer.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
@@ -64,7 +65,7 @@ export interface BackupLoop {
 }
 
 const pauses = { retry: 30_000, retries: 600_000, hold: 120_000 } as const;
-interface Opened { readonly checks: RemoteChecks; readonly repo: GitRepository; readonly exchange: Exchange; readonly release: () => Promise<void> }
+interface Opened { readonly checks: RemoteChecks; readonly repo: GitRepository; readonly exchange: Exchange; readonly release: Awaited<ReturnType<typeof ownWorktree>> }
 
 type Decision = { head: string; follow: boolean; signal: AbortSignal; accepted: boolean; done(accepted: boolean): void };
 
@@ -270,6 +271,47 @@ export class GitCarrier implements Carrier, Transport {
 
   online(): void { this.#failures = 0; this.#arm(0); }
 
+  #cleaning: Promise<boolean> | undefined;
+  readonly cleanup = {
+    ready: () => Boolean(this.#run && this.#opened && this.#guard && !this.onHold && !this.#cleaning &&
+      this.state.phase === "settled" && !this.state.waiting && !this.state.ownCommits),
+    watch: (tell: () => void) => this.watch(tell),
+    review: async (view: DeviceSummary, signal: AbortSignal) => {
+      const opened = this.#opened;
+      if (!opened || !this.cleanup.ready()) throw new Trouble("held");
+      return opened.exchange.cleanup(view, signal, async (stop, work) => {
+        const run = this.#run;
+        if (this.#cleaning || !run || this.#opened !== opened || this.#holds !== 1) return false;
+        const held = AbortSignal.any([stop, run.signal]);
+        this.#holds++;
+        try {
+          this.#cleaning = this.#underLock(opened, held, work);
+          return await this.#cleaning;
+        } finally {
+          this.#cleaning = undefined;
+          this.#holds--;
+          this.#arm(0, { all: true });
+        }
+      });
+    },
+  };
+
+  async #underLock(opened: Opened, signal: AbortSignal, work: Parameters<ExclusiveCleanup>[1]) {
+    await this.#round;
+    const unlock = await takeLock(opened.repo.folder, this.#is.clock, signal);
+    if (!unlock) return false;
+    try {
+      const verify = async () => {
+        await unlock.verify();
+        await opened.release.verify();
+        signal.throwIfAborted();
+        if (this.#opened !== opened || this.#holds !== 2) throw new Trouble("held");
+      };
+      await verify();
+      return await work(signal, verify);
+    } finally { await unlock(); }
+  }
+
   async hold(_why: Name, signal: AbortSignal): Promise<void> {
     if (signal.aborted) return;
     this.#holds++;
@@ -472,6 +514,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   async #close(): Promise<void> {
+    if (this.#cleaning) await Promise.allSettled([this.#cleaning]);
     const old = this.#opened;
     this.#opened = undefined;
     if (!old) return;

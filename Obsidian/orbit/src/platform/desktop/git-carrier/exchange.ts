@@ -12,6 +12,10 @@ import { Trouble } from "./trouble.ts";
 import type { DesktopGuard } from "../guard-git.ts";
 import { untracked } from "./aside.ts";
 import type { WorkingCopy } from "./working-copy.ts";
+import type { DeviceSummary } from "../../../contracts/transfer.ts";
+import { reviewCleanup } from "../../services/obsolete.ts";
+
+export type ExclusiveCleanup = (stop: AbortSignal, work: (held: AbortSignal, verify: () => Promise<void>) => Promise<boolean>) => Promise<boolean>;
 
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
 export interface NoteHost {
@@ -733,6 +737,47 @@ export class Exchange {
       if (first && copy.head) return this.#send(signal);
     }
     return true;
+  }
+
+  cleanup(view: DeviceSummary, signal: AbortSignal, exclusive: ExclusiveCleanup) {
+    const { copy, guard, folder, repo, remote, author, team, signing, waits, now } = this.#is;
+    const generation = () => {
+      this.#authorized();
+      if (!this.#tip || this.#tip !== copy.head || copy.points.shared !== this.#tip || copy.pending ||
+          this.#apart.size || this.waiting || this.#touched.size || this.#refresh || this.#dirty || this.ownCommits) throw new Trouble("moved");
+      return this.#tip + ":" + guard.generation;
+    };
+    const allowed = (path: string) => this.#there.has(path) && this.#there.get(path) === folder.files.get(path)?.oid &&
+      !this.#links.has(path) && !this.#executable.has(path) && !this.held.has(path) && !waits(path) &&
+      !shareIssue(path, this.ignored(path), guard);
+    return reviewCleanup({
+      async read(stop) {
+        const before = generation(), files = await folder.retired(stop, allowed);
+        if (before !== generation()) throw new Trouble("moved");
+        return { generation: before, files };
+      },
+      commit: (expected, paths, approve, stop) => exclusive(stop, async (held, stillHeld) => {
+        const names = [...paths], tip = this.#tip;
+        if (generation() !== expected || !names.every(allowed) || !await approve()) return false;
+        const changes = names.map(path => ({ path, gone: true, tracked: true, ignored: false, byOrbit: true as const, version: this.#there.get(path)! }));
+        if ((await guard.going(changes, held)).size) return false;
+        const plan = await team.prepare(repo, signing, names, held);
+        if (!plan.sign && plan.required.size) return false;
+        const at = now(), message = commitTitle("sync", at, names);
+        const committed = await repo.build(tip, names.map(path => ({ path, bytes: null })), { author, at, message }, held, {
+          expected: tip, remote: remote.push, branch: remote.branch, sign: plan.sign,
+          approve: async () => {
+            await copy.publishing(held);
+            if (await repo.staged(copy.head, held) || (await folder.inUse(names)).size) return false;
+            if (!await this.#approved(names, held) || !await approve()) return false;
+            await stillHeld();
+            return generation() === expected && names.every(allowed);
+          },
+        });
+        if (committed) guard.delivered("going");
+        return !!committed;
+      }),
+    }, view, now(), signal);
   }
 
   async #approved(paths: string[], signal: AbortSignal, history?: string[]) {
