@@ -9,7 +9,7 @@ import {
 import { fileRegister } from "../../../src/contracts/document.ts";
 import { listWaiting } from "../../../src/contracts/inbox.ts";
 import { transferGuard, type Guard } from "../../../src/contracts/guard.ts";
-import { contract, give, implement, type Draw, type Module, type Orbit, type Setup } from "../../../src/kernel/index.ts";
+import { contract, give, implement, Orbit as Kernel, type Draw, type Module, type Orbit, type Setup } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { World } from "../../kit/world/world.ts";
@@ -27,7 +27,7 @@ const guardModule = (): Module => ({
   load: async () => ({ default: implement(guardContract, () => ({ gives: { "guard.check": { privacy: () => "shared", excluded: () => false } as unknown as Guard } })) }),
 });
 
-async function drive<T>(world: World, work: PromiseLike<T>, span = 50, turns = 40): Promise<T> {
+async function drive<T>(world: World, work: PromiseLike<T>, span = 1, turns = 300): Promise<T> {
   let done: { readonly value: T } | { readonly error: unknown } | undefined;
   Promise.resolve(work).then(value => { done = { value }; }, error => { done = { error }; });
   for (let turn = 0; turn < turns && !done; turn += 1) await world.run(world.now + span);
@@ -51,8 +51,11 @@ async function openTeam(t: TestContext, options: { readonly gate?: boolean } = {
   const base = device.setup.bind(device);
   device.setup = (): Setup => ({ ...base(), workspace: { kind: "team", name: "Harbour" }, language: "en" });
   device.vault.seed(note, body, 1000);
-  const orbit = await device.open();
+  const orbit = await world.finish(Kernel.open(device.host(), device.modules, device.setup()));
+  device.orbit = orbit;
   t.after(() => device.close());
+  await drive(world, orbit.caughtUp());
+  await drive(world, orbit.part("document").start());
   await drive(world, orbit.part("review").start());
   await ready(world, orbit);
   return { world, device, orbit, release };
@@ -61,7 +64,7 @@ async function openTeam(t: TestContext, options: { readonly gate?: boolean } = {
 async function ready(world: World, orbit: Orbit) {
   let register: unknown;
   const stop = orbit.me.items(fileRegister, items => { if (items[0]?.code) register = items[0].code; });
-  for (let turn = 0; turn < 60 && !register; turn += 1) await world.run(world.now + 20);
+  for (let turn = 0; turn < 300 && !register; turn += 1) await world.run(world.now + 1);
   stop();
   assert.ok(register, "document register did not start");
 }
@@ -69,7 +72,7 @@ async function ready(world: World, orbit: Orbit) {
 async function rosterOf(world: World, orbit: Orbit): Promise<Members> {
   let found: Members | undefined;
   const stop = orbit.me.items(membersPoint, ([item]) => { if (item?.code) found = item.code; });
-  for (let turn = 0; turn < 60 && !found; turn += 1) await world.run(world.now + 20);
+  for (let turn = 0; turn < 300 && !found; turn += 1) await world.run(world.now + 1);
   stop();
   assert.ok(found, `identity did not start at ${world.now}: ${JSON.stringify(orbit.parts())} ${JSON.stringify(orbit.problems.map(one => [one.where, String(one.error)]))}`);
   return found;
