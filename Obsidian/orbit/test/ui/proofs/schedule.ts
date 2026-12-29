@@ -226,7 +226,7 @@ export const schedule: readonly Proof[] = [
       await screen.rest(80);
       assert.equal(await screen.run(() => heldSched.moves.length), 1);
       assert.deepEqual(await screen.run(() => heldSched.moves[0]), {
-        id: "t4", kind: "move", to: "2026-12-30", deltaDays: 1, start: undefined, due: "2026-12-30", trusted: true,
+        id: "t4", kind: "move", to: "2026-12-30", deltaDays: 1, due: "2026-12-30", trusted: true,
       });
 
       const from2 = await screen.at('.orbit-schedule-cell[data-day="2026-12-30"] [data-schedule-item="t4"]');
