@@ -78,7 +78,7 @@ export default implement(deliveryModule, context => {
     const answer = context.get(comments, expected), made = answer?.$.made, agent = made?.by?.agent;
     return !!answer?.thread && !answer.$.private && !answer.$.open.length && answer.after === route.comment
       && answer.thread === context.get(comments, route.comment)?.thread && made?.device === route.to.device
-      && made.by?.person === context.me && agent?.id === route.to.agent && agent.session === row.run;
+      && made?.by?.person === context.me && agent?.id === route.to.agent && agent.session === row.run;
   };
 
   const process = async (caller: Speaker, sent: Letter) => {
