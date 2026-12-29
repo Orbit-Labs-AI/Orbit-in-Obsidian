@@ -241,7 +241,7 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;
@@ -279,7 +279,7 @@ export default class OrbitPlugin extends Plugin {
         if (this.#closing || this.ready !== opening) return;
         const { recovered, kept } = await pages.recover();
         if (!this.#closing && this.ready === opening) {
-          shell.attach(running.orbit);
+          shell.attach(running.orbit, runtime.layout);
           if (recovered.length) shell.sayNote(recovered[0]!, recovered.length === 1
             ? ["已恢复笔记。", "Note recovered."]
             : [`已恢复 ${recovered.length} 篇笔记。`, `Recovered ${recovered.length} notes.`]);

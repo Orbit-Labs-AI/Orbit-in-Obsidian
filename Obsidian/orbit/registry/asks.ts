@@ -172,15 +172,6 @@ export const goes = [
   { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
   { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
 
-  { kind: "operation", id: "layout.apply-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.delete-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.open-device-tabs", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.publish-team-layout", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; stays inside team vault." },
-  { kind: "operation", id: "layout.reset-sidebar-defaults", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
-  { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
-  { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.offerDrawn.remove", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
 
   { kind: "operation", id: "editor.focus-panel", gate: "never", zone: "content", instead: "Keep keyboard focus inside the window instead of exposing it as a public operation." },

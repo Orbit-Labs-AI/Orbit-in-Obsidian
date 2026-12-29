@@ -16,6 +16,7 @@ import {
 } from "../../../src/contracts/layout.ts";
 import { offer, Orbit, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
+import { WindowStatusBar } from "../../../src/ui/shell/status-bar.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -60,12 +61,14 @@ async function openWidthEnv(options: {
   const mac = new Device(world, modules);
   let orbit!: Orbit;
   const base = mac.setup(), language = signal<"en" | "zh">("en");
+  const statusBar = new WindowStatusBar(), ui = fakeScreens(() => orbit, language);
   orbit = await world.finish(Orbit.open(mac.host(), modules, {
     ...base, language: () => language.peek(),
     ...(options.workspace ? { workspace: options.workspace } : {}),
     environment: { device: "computer" },
-    services: [...(base.services ?? []), offer(layoutHost, host), offer(screens, fakeScreens(() => orbit, language))],
+    services: [...(base.services ?? []), offer(layoutHost, { ...host, statusBar }), offer(screens, ui)],
   }));
+  statusBar.attach(orbit.me, host, ui);
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
 
@@ -135,6 +138,19 @@ describe("text width", { tags: ["layout.text-width"] }, () => {
 
     await env.world.finish(env.orbit.close());
     assert.ok(env.getCleared() >= 1);
+  });
+
+  it("Reset wins when the width slider is still saving its preview", async () => {
+    const env = await openWidthEnv({ workspace: { kind: "solo", name: "Mine" } });
+    const slider = env.getVisible().find(entry => entry.id === "layout.text-width-status")!.slider!;
+    slider.onPreview(20);
+    slider.onCommit(20);
+    await env.world.finish(env.orbit.me.call(resetTextWidth, { scope: "device" }));
+    await env.world.finish(env.orbit.still());
+    const { textWidth } = (await env.world.finish(env.orbit.me.call(layoutStatus, {}))).out;
+    assert.equal(textWidth.source, "normal");
+    assert.equal(env.appliedDevice.at(-1), null);
+    await env.world.finish(env.orbit.close());
   });
 
   it("migrates legacy device localStorage width once and parses note editor-width values", async () => {

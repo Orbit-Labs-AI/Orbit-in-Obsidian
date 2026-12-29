@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { Seat } from "../identity/seats.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-/** Where the pictures go, then the parts to walk: `bar`, `alone`, `team en`, `team zh`. Each stands alone, so that they can run side by side. */
 const [shots, ...parts] = process.argv.slice(2);
 const seedFiles: Record<string, string> = {
   "Notes/plain.md": "# Plain note\n\nOrdinary body text for readable width checks.\n",
@@ -35,17 +35,16 @@ const closeDialogs = async () => {
   }
 };
 
-/** How often this device has written its open tabs into the records that travel. */
-const handedOn = () => hand.run(async () => {
+const handedOn = (folder = "Orbit/log") => hand.run(async folder => {
   const { adapter } = (window as any).app.vault, texts: string[] = [];
   const walkThrough = async (folder: string): Promise<void> => {
     const { files, folders } = await adapter.list(folder);
     for (const file of files) texts.push(await adapter.read(file));
     for (const one of folders) await walkThrough(one);
   };
-  if (await adapter.exists("Orbit/log")) await walkThrough("Orbit/log");
+  if (await adapter.exists(folder)) await walkThrough(folder);
   return texts.join("\n").split("\n").filter(line => line.includes('"op":"layout.save-tab-handoff"') && !line.includes("remote-mac")).length;
-});
+}, folder);
 
 const checkDialogLayout = async (label: string, width: number, dark: boolean, forbidTeam: boolean) => {
   await hand.run(d => (window as any).app.changeTheme(d ? "obsidian" : "moonstone"), dark);
@@ -71,6 +70,119 @@ const checkDialogLayout = async (label: string, width: number, dark: boolean, fo
 
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
+
+const turn = (on: boolean) => hand.run(async on => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("runtime.switch-module"), { module: "layout", on, for: "device" }, { press: orbit.press() });
+  await orbit.still();
+}, on);
+
+step("menus: switching layout on adds no native menu entries; one folder action works", async () => {
+  const listeners = () => hand.run(() => {
+    const { workspace } = (window as any).app;
+    return ["file-menu", "files-menu", "editor-menu"].map(event => workspace._[event].length);
+  });
+  await turn(false);
+  const before = await listeners();
+  await turn(true);
+  assert.deepEqual(await listeners(), before);
+  const row = await hand.run(() => {
+    const box = document.querySelector<HTMLElement>('.nav-folder-title[data-path="Notes"]')!.getBoundingClientRect();
+    return { x: box.left + 50, y: box.top + box.height / 2 };
+  });
+  await hand.click(row.x, row.y, "right");
+  await hand.until("folder menu", () => document.querySelector(".menu .menu-item"));
+  const entries = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item-title")].map(one => one.innerText));
+  assert.equal(entries.filter(text => text === "Export…").length, 1, entries.join(", "));
+  assert.ok(entries.indexOf("Export…") < entries.indexOf("Delete"), entries.join(", "));
+  await hand.picture("folder-menu");
+  await hand.press("export the folder", "Export…");
+  await hand.until("one export dialog", () => document.querySelectorAll(".orbit-dialog").length === 1);
+  await closeDialogs();
+});
+
+step("unload: changes to an open note reach no stale metadata listener while Orbit is off or after reloading", async () => {
+  const count = () => hand.run(() => (window as any).app.metadataCache._.changed.length);
+  const before = await count();
+  await turn(false);
+  const off = await count();
+  await turn(true);
+  assert.equal(off, before - 1, "turning off layout releases its metadata listener");
+  assert.equal(await count(), before, "the listener returns only once");
+  await hand.run(async () => {
+    const { app } = window as any;
+    const file = app.vault.getAbstractFileByPath("Notes/plain.md");
+    await app.workspace.getLeaf("tab").openFile(file);
+    await app.plugins.disablePlugin("orbit");
+    await app.vault.modify(file, "---\neditor-width: 42\n---\n# Changed while off");
+  });
+  await hand.until("metadata caught up while off", () => {
+    const { app } = window as any;
+    return app.metadataCache.getCache("Notes/plain.md")?.frontmatter?.["editor-width"] === 42;
+  });
+  await hand.run(async () => { await (window as any).app.plugins.enablePlugin("orbit"); });
+  await ready();
+  await hand.run(async () => {
+    const { app } = window as any;
+    await app.vault.modify(app.vault.getAbstractFileByPath("Notes/plain.md"), "---\neditor-width: 55\n---\n# Changed again");
+  });
+  await hand.until("only the current listener applies the new width", () => {
+    const badge = document.querySelector<HTMLElement>(".orbit-text-width-badge");
+    return badge?.dataset.source === "note" && badge.innerText === "1250 px, this note";
+  });
+  assert.equal(session.host.consoleErrors.length, 0, session.host.consoleErrors[0]?.slice(0, 240));
+});
+
+step("sidebar: resetting twice seeds each declared panel once; Undo restores the old right side", async () => {
+  await hand.run(() => {
+    const app = (window as any).app;
+    for (const type of ["orbit-inbox.main", "orbit-notify-inbox"]) for (const leaf of app.workspace.getLeavesOfType(type)) leaf.detach();
+  });
+  await settle();
+  const before = await inRight();
+  const reset = () => hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("layout.reset-sidebar-defaults"), {});
+    await orbit.still();
+  });
+  await reset();
+  await hand.until("one new Inbox", () => (window as any).app.workspace.getLeavesOfType("orbit-inbox.main").length === 1);
+  await hand.press("restore the sidebar before reset", "Undo");
+  await hand.until("the reset is undone", () => !(window as any).app.workspace.getLeavesOfType("orbit-inbox.main").length);
+  assert.deepEqual(await inRight(), before);
+  await reset();
+  await reset();
+  await settle();
+  const right = await inRight();
+  assert.equal(right.filter(type => type === "orbit-inbox.main" || type === "orbit-notify-inbox").length, 1, right.join(", "));
+  const hasComments = await hand.run(() => Boolean((window as any).app.viewRegistry.getViewCreatorByType("orbit-comment.side")));
+  assert.equal(right.filter(type => type === "orbit-comment.side" || type === "orbit-comments-sidebar").length, hasComments ? 1 : 0, right.join(", "));
+  await hand.run(() => { (window as any).app.workspace.rightSplit.expand(); });
+  await settle();
+  await hand.picture("sidebar-reset");
+});
+
+step("startup: a personal list opens again without duplicating an open note", async () => {
+  const target = "Notes/Weekly plan.md";
+  await hand.run(async target => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("layout.set-startup-views"), { scope: "person", entries: [{ kind: "note", place: "tab", target }] });
+  }, target);
+  for (const close of [true, false, true]) {
+    await turn(false);
+    if (close) await hand.run(target => {
+      for (const leaf of (window as any).app.workspace.getLeavesOfType("markdown")) if (leaf.view.file?.path === target) leaf.detach();
+    }, target);
+    await turn(true);
+    await hand.until("one weekly plan tab", target => (window as any).app.workspace.getLeavesOfType("markdown").filter((leaf: any) => leaf.view.file?.path === target).length === 1, target);
+  }
+  await hand.picture("startup-tab");
+  await hand.run(async target => {
+    const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("layout.set-startup-views"), { scope: "person", entries: [] });
+    for (const leaf of app.workspace.getLeavesOfType("markdown")) if (leaf.view.file?.path === target) leaf.detach();
+  }, target);
+});
 
 step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-note editor-width overrides leaf, and hiding setting works", async () => {
   await hand.until("status bar text-width slider mounted", () =>
@@ -129,6 +241,30 @@ step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-not
     await orbit.me.call(orbit.named("config.update"), { set: { "layout.status-bar-entries": [] }, for: "device" });
   });
   await hand.until("clearing hidden list restores slider", () => Boolean(document.querySelector(".orbit-status-bar-host .orbit-text-width")));
+
+  const desk = await Seat.at("iPad", { form: "tablet", language: "en" });
+  try {
+    for (const [file, body] of desk.disk.data) {
+      const path = join(session.vault, "Orbit", file);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, body, { flag: "wx" });
+    }
+  } finally { await desk.orbit.close(); }
+  await hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.store.look(); });
+  const item = '[data-status-id="identity.status"]';
+  await hand.until("the other module appears once", item => document.querySelectorAll(item).length === 1, item);
+  await turn(false);
+  await hand.until("only the slider disappears", item => !document.querySelector(".orbit-text-width-slider") && document.querySelectorAll(item).length === 1, item);
+  assert.ok(await hand.run(item => {
+    const entry = document.querySelector<HTMLElement>(item)!;
+    entry.focus();
+    return entry.tabIndex === 0 && entry.getAttribute("role") === "button" && document.activeElement === entry;
+  }, item));
+  await hand.picture("bar-without-layout");
+  await hand.key("Enter", "Enter", 13);
+  await hand.until("Enter opens the page", () => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes("iPad"));
+  await turn(true);
+  await hand.until("one slider and one entry after switching back", item => document.querySelectorAll(".orbit-text-width-slider").length === 1 && document.querySelectorAll(item).length === 1, item);
 });
 
 /** As a person comes to the dialog: the word Orbit in the status bar, then the line of its menu. */
@@ -145,6 +281,12 @@ const dialogSays = () => hand.run(() => document.querySelector<HTMLElement>(".or
 const inRight = () => hand.run(() => { const types: string[] = [], see = (node: any) => { if (node?.type === "leaf") types.push(node.state?.type); for (const one of node?.children ?? []) see(one); }; see((window as any).app.workspace.getLayout().right); return types; });
 
 step("alone: the dialog says in one sentence what will stand here, then shows the notes of another device and opens them", async () => {
+  await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("layout.save-tab-handoff"), { deviceName: "Here", form: "computer", paths: ["Notes/plain.md"] });
+  });
+  assert.equal(await handedOn(), 0, "no tab handoff in the shared log");
+  assert.ok(await handedOn("Orbit/private/log") > 0, "the private log carries open tabs");
   await openByMenu("Window layout and tabs");
   assert.match(await dialogSays(), /When you close Obsidian on another device, or leave it for ten minutes/);
   for (const [dark, width] of [[false, 1100], [true, 760], [false, 360]] as const) await checkDialogLayout(`solo-empty-${dark ? "dark" : "light"}-${width}`, width, dark, true);
@@ -155,14 +297,28 @@ step("alone: the dialog says in one sentence what will stand here, then shows th
       by: { person: orbit.person }, via: "sync", op: "layout.save-tab-handoff",
       do: [{ in: "layout.tab-handoff", id: key, made: true, seen: [], set: { key, person: orbit.person, device: "remote-mac", deviceName: "Studio Mac", form: "computer",
         paths: ["Notes/Weekly plan.md", "Notes/plain.md", "Notes/missing.md"], active: "Notes/plain.md", savedAt: new Date(Date.now() - 7_200_000).toISOString() } }],
-    });
+    }, undefined, undefined, true);
   });
   await hand.until("the notes of Studio Mac", () => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("Notes open on Studio Mac"));
   for (const [dark, width] of [[false, 1100], [true, 760], [true, 360]] as const) await checkDialogLayout(`solo-tabs-${dark ? "dark" : "light"}-${width}`, width, dark, true);
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
   await settle();
+  const openNotes = () => hand.run(() => {
+    const files: string[] = [];
+    const visit = (node: any) => {
+      if (node.type === "leaf" && node.state?.type === "markdown") files.push(node.state.state.file);
+      for (const child of node.children ?? []) visit(child);
+    };
+    visit((window as any).app.workspace.getLayout().main);
+    return files;
+  });
+  const before = await openNotes();
   await hand.press("open them beside mine", "Open alongside");
   await hand.until("the dialog has closed and the message counts", () => !document.querySelector(".orbit-dialog") && /Opened 2 notes; 1 more are not on this device/.test(document.body.innerText));
+  assert.deepEqual((await openNotes()).sort(), [...before, "Notes/Weekly plan.md", "Notes/plain.md"].sort());
+  await hand.press("undo the opened tabs", "Undo");
+  await hand.until("the handoff can be opened again", () => document.querySelector<HTMLElement>(".status-bar")?.innerText.includes("Studio Mac"));
+  assert.deepEqual(await openNotes(), before, "all original tabs, including deferred notes, return in order");
 });
 
 for (const language of ["en", "zh"] as const) step(`team ${language}: one offer stands in the middle with its sketch, the other by its name; Apply shows the window, Undo restores it exactly`, async () => {
@@ -191,9 +347,13 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
         offer("offer-review", 9, "bob", "Review setup", side(240, ["file-explorer"]), side(280, ["bookmarks"]), []),
       ] });
     });
-    await hand.until("the status bar says that offers wait", words => document.querySelector<HTMLElement>(".status-bar")?.innerText.includes(words), zh ? "2 个窗口布局" : "2 window layouts");
-
-    await openByMenu(zh ? "窗口布局和标签页" : "Window layout and tabs");
+    const notice = zh ? "团队新布局：Writing setup" : "New team layout: Writing setup";
+    await hand.until("one line about the newest layout", words => document.body.innerText.includes(words), notice);
+    assert.doesNotMatch(await hand.run(() => document.querySelector<HTMLElement>(".status-bar")?.innerText ?? ""), /window layout|窗口布局/i);
+    await hand.picture(`team-${language}-notice`);
+    await hand.run(() => (window as any).app.commands.executeCommandById("orbit:layout.open-offers"));
+    await hand.until("the command opens the layout dialog", () => Boolean(document.querySelector(".orbit-dialog")));
+    await settle();
     const says = await dialogSays();
     assert.match(says, zh ? /^Writing setup[^]*，alice ?给了团队这个窗口布局/ : /^Writing setup[^]*Offered to the team by alice, /);
     assert.doesNotMatch(says, /digest|bob/, "nothing that only the program understands, and one offer at a time");
@@ -225,6 +385,7 @@ for (const language of ["en", "zh"] as const) step(`team ${language}: one offer 
       await hand.until("the former layout is back", before => JSON.stringify((({ left, right }) => ({ left, right }))((window as any).app.workspace.getLayout())) === before, before);
       await session.relaunch();
       await ready();
+      assert.ok(!await hand.run(words => document.body.innerText.includes(words), notice), "no repeat on restart");
       assert.equal(await handedOn(), alone, "in a team no open tab goes into the shared log, also not after leaving and starting again");
     } else await closeDialogs();
   }

@@ -24,6 +24,7 @@ import {
   type Stay,
 } from "../../../src/kernel/index.ts";
 import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
+import { WindowStatusBar } from "../../../src/ui/shell/status-bar.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -156,7 +157,7 @@ async function boot(options: {
   ];
   const mac = new Device(world, modules);
   let orbit!: Orbit;
-  const fakeScreens = createFakeScreens(() => orbit, opened, reported);
+  const fakeScreens = createFakeScreens(() => orbit, opened, reported), statusBar = new WindowStatusBar();
   const baseSetup = mac.setup();
   orbit = await world.finish(Orbit.open(mac.host(), modules, {
     ...baseSetup,
@@ -164,10 +165,11 @@ async function boot(options: {
     environment: { device: (options.desktop ?? true) ? "computer" : "phone" },
     services: [
       ...(baseSetup.services ?? []),
-      offer(layoutHost, host),
+      offer(layoutHost, { ...host, statusBar }),
       offer(screens, fakeScreens),
     ],
   }));
+  statusBar.attach(orbit.me, host, fakeScreens);
   await world.finish(orbit.part("layout").start());
   await world.finish(orbit.still());
   return { world, orbit, state, opened, reported };
@@ -325,7 +327,7 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     await phone.world.finish(phone.orbit.close());
   });
 
-  it("clears layout status items cleanly when layout is switched off and isolates a failing item", async () => {
+  it("switching off layout removes its slider, not other modules’ live, keyboard-operable items", async () => {
     const broken = makeGuest({
       id: "broken",
       itemId: "broken.state",
@@ -338,20 +340,26 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
       itemId: "good.state",
       order: 15,
       name: { zh: "正常项", en: "Good item" },
+      withOpens: true,
       onStart: (_stay, show) => { show({ words: "Healthy" }); },
     });
 
-    const { world, orbit, state, reported } = await boot({ guests: [broken.module, good.module] });
+    const { world, orbit, state, reported, opened } = await boot({ guests: [broken.module, good.module] });
     assert.deepEqual(state.visible.map(e => e.id), ["good.state", "layout.text-width-status"]);
     assert.equal(reported.length, 1);
 
-    const clearsBefore = state.clears;
     await world.finish(orbit.me.call(switchModule, { module: "layout", on: false, for: "device" }, { press: orbit.press() }));
     await world.finish(orbit.still());
-    assert.equal(state.visible.length, 0);
-    assert.ok(state.clears > clearsBefore);
-    assert.equal(good.stopped(), true);
-
+    assert.deepEqual(state.visible.map(entry => [entry.id, entry.clickable]), [["good.state", true]]);
+    assert.equal(good.stopped(), false);
+    state.handlers?.onPress("good.state", {} as Event);
+    await world.finish(Promise.resolve());
+    assert.deepEqual(opened, [good.targetView]);
+    await world.finish(orbit.me.call(switchModule, { module: "layout", on: true, for: "device" }, { press: orbit.press() }));
+    await world.finish(orbit.still());
+    assert.deepEqual(state.visible.map(entry => entry.id), ["good.state", "layout.text-width-status"]);
+    assert.equal(good.stopped(), false);
     await world.finish(orbit.close());
+    assert.equal(good.stopped(), true);
   });
 });

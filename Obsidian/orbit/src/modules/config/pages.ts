@@ -67,10 +67,23 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "窗口",
           "en": "Window"
-        }
+        },
+        "parts": [
+          {
+            "part": "layout.window",
+            "after": "layout.status-bar-entries"
+          }
+        ]
       }
     ],
     "advanced": [
+      {
+        "of": [
+          "layout.window"
+        ],
+        "zh": "窗口布局和标签页",
+        "en": "window layout and tabs"
+      },
       {
         "of": [
           "layout.status-bar-entries"

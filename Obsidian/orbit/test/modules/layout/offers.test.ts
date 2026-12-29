@@ -45,7 +45,7 @@ describe("what an offered window layout would change", { tags: ["layout.team-sid
 });
 
 describe("what waits for a person", { tags: ["layout.account-tabs", "layout.team-sidebars"] }, () => {
-  const tab = (device: string, savedAt: string) => ({ key: `me--${device}`, person: "me", device, deviceName: device, form: "computer", paths: ["Notes/A.md"], savedAt });
+  const tab = (device: string, savedAt: string) => ({ $: { private: true }, key: `me--${device}`, person: "me", device, deviceName: device, form: "computer", paths: ["Notes/A.md"], savedAt });
   const offer = (id: string, publishedAt: string) => ({ id, publishedAt, startupViews: [], digest: id });
   const asked = (kind: "solo" | "team", desktop: boolean, own: object = {}) => {
     const found = waiting({ me: "me", workspace: { kind, name: "V" } }, "here", desktop, own as never, [offer("old", "2026-12-01"), offer("new", "2026-12-20")] as never, [tab("here", "2026-12-20"), tab("studio", "2026-12-21"), tab("mini", "2026-12-22")] as never);
