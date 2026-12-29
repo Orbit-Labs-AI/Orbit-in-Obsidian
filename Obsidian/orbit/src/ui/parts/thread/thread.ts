@@ -139,6 +139,8 @@ export const Thread = component({
     /** What it is about, in the order in which it was pointed at; none for a whole note. */
     passages: s.preset(s.own<readonly ThreadPassage[]>(), []),
     status: s.preset(s.choice("open", "resolved", "working", "waiting"), "open"),
+    /** "exchange": one person and his agent. Question and answer stand as text on the ground, the names are only read aloud, and what one can do with an answer is one quiet line below it. */
+    look: s.preset(s.choice("talk", "exchange"), "talk"),
     place: s.optional(s.text()),
     empty: s.optional(s.own<ThreadEmpty>()),
     onResolve: s.optional(s.act()),
@@ -182,6 +184,7 @@ export const Thread = component({
     exchange: ["人与 Agent 同场讨论，带原文锚点与折叠步骤", "People and agents together with passage anchor and folded steps"],
     passages: ["几处原文：没变的、改过的和找不到的，各说各的", "Several passages: the same, changed and lost, each for itself"],
     streaming: ["流式回答进行中，上翻阅读时不跳走", "Live streaming answer without jumping scrolled readers"],
+    questions: ["与 Agent 一问一答：问与答直接写在页面上，没有头像和边框，操作在回答下面一行", "Question and answer with an agent: text on the ground without marks or frames, the acts in one line below the answer"],
     long: ["长讨论随页面滚动，按需绘制，回复框固定在可见区域底部", "Long threads scroll with the page, draw only nearby entries and keep Reply in view"],
     resolved: ["已解决讨论收起为一行，展开可直接阅读而不重新打开", "Resolved thread collapsed to one line, expandable for reading without reopening"],
     empty: ["空白讨论与快捷起步提示", "Empty thread ready to start"],
@@ -404,28 +407,31 @@ export const Thread = component({
     applyPendingFocus(status);
   };
 
-  const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined) => {
+  const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined, newest?: boolean) => {
     if (!actions?.length) return null;
-    const finger = ui.ground.win.value.matchMedia("(hover: none)").matches;
-    const waiting = actions.filter(({ stays }) => stays), quiet = actions.filter(({ stays }) => !stays);
+    const finger = ui.ground.win.value.matchMedia("(hover: none)").matches, line = newest !== undefined, most = finger ? 2 : 3;
+    const waiting = line ? actions.slice(0, most) : actions.filter(({ stays }) => stays);
+    const quiet = line ? actions.slice(most) : actions.filter(({ stays }) => !stays);
+    const toward = line ? "end" : "start";
     const sign = ({ id, icon, label, blocked, danger, onPress }: ThreadEntryAction) =>
-      createElement(UnfoldingAction, { key: id, icon, label, words: finger ? "icon" : "unfold", toward: "start", blocked, tone: danger ? "danger" : undefined, onPress });
-    return createElement("div", ui.at("entry-actions"),
+      createElement(UnfoldingAction, { key: id, icon, label, words: finger ? line ? "shown" : "icon" : "unfold", toward, blocked, tone: danger ? "danger" : undefined, onPress });
+    const more = () => createElement(UnfoldingAction, {
+      key: "more", icon: "ellipsis", label: ui.words("moreActions"), words: "icon", toward,
+      onPress: menu(quiet.map(({ id, icon, label, blocked, danger, section, onPress }) => ({ id, icon, label, blocked, section: section ?? (danger ? "danger" : "other"), onPress })), { label: ui.words("entryActions") }),
+    });
+    return createElement("div", ui.at("entry-actions", { line, newest: newest === true }),
       waiting.map(sign),
-      quiet.length > 0 && createElement("div", ui.at("entry-quiet"), !finger
+      quiet.length > 0 && (line ? more() : createElement("div", ui.at("entry-quiet"), !finger
         ? createElement(Toolbar, { label: ui.words("entryActions"), actions: quiet.map(({ id, icon, label, blocked, danger, onPress }) => ({ id, icon, label, blocked, tone: danger ? "danger" as const : undefined, onPress })) })
-        : quiet.length === 1 ? sign(quiet[0]!) : createElement(UnfoldingAction, {
-          key: "more", icon: "ellipsis", label: ui.words("moreActions"), words: "icon", toward: "start",
-          onPress: menu(quiet.map(({ id, icon, label, blocked, danger, section, onPress }) => ({ id, icon, label, blocked, section: section ?? (danger ? "danger" : "other"), onPress })), { label: ui.words("entryActions") }),
-        })));
+        : quiet.length === 1 ? sign(quiet[0]!) : more())));
   };
 
   const drawEntry = (entry: ThreadEntry, lang: "zh" | "en", isUnreadStart: boolean, away: number | null) => {
-    const { author } = entry;
+    const { author } = entry, { look, entries } = ui.props.value, plain = look === "exchange";
     const stepsOpen = Boolean(openSteps.value[entry.id]);
     const summaryOpen = Boolean(openSummaries.value[entry.id]);
     return createElement("div", {
-      ...ui.at("item", { away: away !== null }),
+      ...ui.at("item", { away: away !== null, first: entry.id === entries[0]?.id }),
       style: { insetBlockStart: away === null ? null : `${away}px` },
       key: entry.id,
       "data-id": entry.id,
@@ -448,7 +454,8 @@ export const Thread = component({
       tabIndex: 0,
       "aria-labelledby": author ? ui.id(`by-${entry.id}`) : undefined,
     },
-    author && createElement("header", ui.at("entry-head"),
+    author && plain && createElement("span", { class: "orbit", id: ui.id(`by-${entry.id}`), "data-unseen": "" }, author.name),
+    author && !plain && createElement("header", ui.at("entry-head"),
       createElement("span", { ...ui.at("who"), id: ui.id(`by-${entry.id}`) },
         createElement(PersonMark, {
           name: author.name,
@@ -496,7 +503,7 @@ export const Thread = component({
           onClick: () => { openBodies.value = { ...openBodies.peek(), [entry.id]: !expanded }; },
         }, ui.say(expanded ? "showLess" : "showMore")));
     })(),
-    !author && drawEntryActions(entry.actions),
+    plain ? drawEntryActions(entry.actions, entry.id === entries.findLast(one => one.actions?.length)?.id) : !author && drawEntryActions(entry.actions),
     entry.block && createElement("div", ui.at("entry-block"), entry.block),
     entry.reactions && entry.reactions.length > 0 && createElement("div", ui.at("reactions"),
       entry.reactions.map(r => createElement("button", {
@@ -533,7 +540,7 @@ export const Thread = component({
   const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
     createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
 
-  return ({ label, entries, firstUnread, passages, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
+  return ({ label, entries, firstUnread, passages, status, look, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
     const lang = ui.host.language.value;
     const drawStream = () => {
       const { above, below } = rows.span.value;
@@ -544,18 +551,20 @@ export const Thread = component({
       },
       createElement("div", { ...ui.at("spacer"), ref: rows.above, style: { blockSize: `${above}px` }, "aria-hidden": "true" }),
       entries.length === 0
-        ? createElement(EmptyState, {
+        ? [createElement(EmptyState, {
+          key: "empty",
           density: "inline",
           reason: empty?.reason ?? ["还没有评论，可以从下面写下第一条。", "No entries yet. Start the thread below."],
-          exits: empty?.starters?.slice(0, 2).map(starter => ({ label: starter.label, onPress: starter.onPick })),
-        })
+          exits: look === "talk" ? empty?.starters?.slice(0, 2).map(starter => ({ label: starter.label, onPress: starter.onPick })) : undefined,
+        }), look === "exchange" && empty?.starters?.length && createElement("div", { ...ui.at("starters"), key: "starters" },
+          empty.starters.slice(0, 3).map((starter, at) => createElement(Button, { key: at, label: starter.label, onPress: starter.onPick })))]
         : rows.drawn(focused).map(({ index, away }) => drawEntry(entries[index]!, lang, entries[index]!.id === firstUnread, away)),
       createElement("div", { ...ui.at("spacer"), ref: rows.below, style: { blockSize: `${below}px` }, "aria-hidden": "true" }));
     };
 
     const open = status === "resolved" && resolvedOpen.value;
     const region = {
-      ...ui.at(undefined, { status, open }), ref: rootRef, role: "region", "aria-labelledby": ui.id("label"),
+      ...ui.at(undefined, { status, look, open }), ref: rootRef, role: "region", "aria-labelledby": ui.id("label"),
       onKeyDown, onPointerDown: releaseHold, onClick: releaseHold, onInput: releaseHold, onCompositionStart: releaseHold,
     };
     const name = createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label));

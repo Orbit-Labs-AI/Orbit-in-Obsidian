@@ -1,4 +1,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { rmSync } from "node:fs";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { setTimeout as delay } from "node:timers/promises";
 import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
@@ -9,9 +14,11 @@ import { jobFailed, windowsJob } from "./windows-job.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
 const GRACE_MS = 300;
+const wholly = { recursive: true, force: true, maxRetries: 3, retryDelay: 50 } as const;
 
 interface Group {
   readonly child: ChildProcessWithoutNullStreams;
+  readonly folder: string | undefined;
   force: boolean;
   failed: boolean;
   finishing?: Promise<boolean>;
@@ -85,13 +92,16 @@ class ProcessGroups {
   };
 
   readonly #endAllGroups = (): void => {
-    for (const pid of this.#groups.keys()) this.stopPid(pid, true);
+    for (const [pid, { folder }] of this.#groups) {
+      this.stopPid(pid, true);
+      if (folder) rmSync(folder, wholly);
+    }
   };
 
-  readonly trackGroup = (pid: number, child: ChildProcessWithoutNullStreams): void => {
+  readonly trackGroup = (pid: number, child: ChildProcessWithoutNullStreams, folder?: string): void => {
     if (pid !== child.pid || pid <= 0 || this.#groups.has(pid)) throw new Error("Invalid process group owner");
     if (!this.#groups.size) process.once("exit", this.#endAllGroups);
-    this.#groups.set(pid, { child, force: false, failed: false });
+    this.#groups.set(pid, { child, folder, force: false, failed: false });
   };
 
   readonly untrackGroup = (pid: number): void => {
@@ -110,25 +120,48 @@ function startFailure(command: ProcessOpenCommand, error: unknown): Refusal {
   return new Refusal("failed", { en: "Could not start the external process.", zh: "无法启动外部进程。" });
 }
 
+async function ownFolder(files: ProcessOpenCommand["files"] = {}): Promise<string> {
+  const folder = await realpath(await mkdtemp(join(tmpdir(), "orbit-program-")));
+  try {
+    for (const [name, text] of Object.entries(files)) {
+      if (basename(name) !== name) throw new Error("A file of a program has a plain name");
+      await writeFile(join(folder, name), text, { mode: 0o600, flag: "wx" });
+    }
+    return folder;
+  } catch (error) {
+    await rm(folder, wholly);
+    throw error;
+  }
+}
+
+/** The end of what a program says beside its answer. A character that arrives in two pieces stays whole. */
+function lastWords() {
+  const decoder = new StringDecoder("utf8");
+  let text = "";
+  const add = (more: string): string => text = (text + more).slice(-DEFAULT_STDERR_LIMIT);
+  return { take: (chunk: Buffer): void => { add(decoder.write(chunk)); }, end: (): string => add(decoder.end()).toWellFormed() };
+}
+
 export function createDesktopProcesses(options: {
   readonly signal: AbortSignal;
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
-  readonly defaultCwd?: string;
+  readonly vault?: string;
 }): ProcessesController {
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
-    let child: ChildProcessWithoutNullStreams;
+    let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
-      const { path, args, cwd, env } = await entry(command, options.defaultCwd, mode);
-      child = await spawnProgram(path, args, {
-        ...(cwd !== undefined ? { cwd } : {}), env, signal,
-      });
+      const start = await entry(command, options.vault, mode);
+      at = start.at;
+      folder = command.cwd ?? (own = await ownFolder(command.files));
+      child = await spawnProgram(start.path, start.args, { cwd: folder, env: start.env, signal });
     } catch (error) {
+      if (own) await rm(own, wholly);
       throw startFailure(command, error);
     }
 
     const pid = child.pid;
-    if (pid) trackGroup(pid, child);
+    if (pid) trackGroup(pid, child, own);
     let failure: Refusal | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reaping: Promise<boolean> | undefined;
@@ -177,41 +210,38 @@ export function createDesktopProcesses(options: {
           }
           untrackGroup(pid);
         }
+        // What can't be removed now goes when the system clears its temporary files; the answer of the program counts all the same.
+        if (own) await rm(own, wholly).catch(() => undefined);
         if (failure) reject(failure);
         else resolve(code ?? -1);
       });
     });
     if (signal.aborted) onAbort();
-    return { child, ended };
+    return { child, ended, folder, at };
   }
 
   return manageProcesses({ ...options, windows: process.platform === "win32" }, {
     async run(command, signal, limit) {
       const chunks: Buffer[] = [];
       let total = 0;
-      let err = "";
-      const { child, ended } = await launch("run", command, signal, chunk => {
+      const err = lastWords();
+      const { child, ended, at } = await launch("run", command, signal, chunk => {
         total += chunk.byteLength;
         if (total > limit) throw outputLimit();
         chunks.push(chunk);
-      }, chunk => { err = (err + chunk.toString("utf8")).slice(-DEFAULT_STDERR_LIMIT); });
+      }, err.take);
       child.stdin.end(command.input);
       const code = await ended;
       const out = Buffer.concat(chunks, total);
-      return { code, out: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), err };
+      return { code, out: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), err: err.end(), program: at };
     },
     async open(command, signal, receive) {
-      let errText = "";
-      const { child, ended } = await launch(
-        "open", command,
-        signal,
-        chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)),
-        chunk => { errText = (errText + chunk.toString("utf8")).slice(-DEFAULT_STDERR_LIMIT); },
-      );
-      const err = ended.then(() => errText, () => errText);
+      const words = lastWords();
+      const { child, ended, folder } = await launch("open", command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), words.take);
       return {
         ended,
-        err,
+        folder: Promise.resolve(folder),
+        err: ended.then(words.end, words.end),
         async write(data) {
           if (signal.aborted || !child.stdin.writable) throw stoppedProcess();
           await new Promise<void>((resolve, reject) => {

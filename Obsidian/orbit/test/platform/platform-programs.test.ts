@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { entry, environment } from "../../src/platform/desktop/program.ts";
 import { test } from "node:test";
 import { createDesktopProcesses, finishGroup, stopPid } from "../../src/platform/desktop/processes.ts";
@@ -32,11 +32,11 @@ test("desktop Forge accepts only prompt-free GitHub probes, outside the vault an
   ]) {
     const approved = await entry(command, vault);
     assert.deepEqual(approved.args, command.args);
-    assert.notEqual(approved.cwd, vault);
+    assert.equal(dirname(approved.at), bin);
     assert.equal(approved.env.PATH, bin);
     for (const [key, value] of Object.entries(command.env)) assert.equal(approved.env[key], value);
     await assert.rejects(entry(command, vault, "open"), { code: "forbidden" });
-    for (const change of [{ cwd: vault }, { env: {} }, { env: { ...command.env, PATH: bin } }, { env: { ...command.env, LD_PRELOAD: "other" } }])
+    for (const change of [{ cwd: vault }, { files: { "extra.txt": "unrequested" } }, { env: {} }, { env: { ...command.env, PATH: bin } }, { env: { ...command.env, LD_PRELOAD: "other" } }])
       await assert.rejects(entry({ ...command, ...change }, vault), { code: "forbidden" });
   }
   for (const command of [
@@ -91,7 +91,7 @@ test("a batch wrapper tells the person to choose an executable or interpreter en
 });
 
 test("neither interactive nor ordinary launches accept an inline command, a shell, or a script from the vault", { tags: ["agent.programs"] }, async t => {
-  const host = createDesktopProcesses({ signal: t.signal, maxConcurrent: 1, defaultCwd: import.meta.dirname });
+  const host = createDesktopProcesses({ signal: t.signal, maxConcurrent: 1, vault: import.meta.dirname });
   t.after(() => host.dispose());
   for (const command of [
     { program, args: ["-e", "process.exit(0)"] }, { program, args: ["--eval=0"] },

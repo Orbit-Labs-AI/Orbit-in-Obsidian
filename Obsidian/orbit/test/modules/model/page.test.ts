@@ -76,7 +76,9 @@ for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a
 test("connecting, choosing and agreeing follow each other, and only the one account there is pays without being chosen", { tags: ["model.why-not", "model.account-in-use", "model.disclosure"] }, async () => {
   const it = await open(), next = async () => dialogFor(await it.blocked()), payer = async () => onlyPayer(await it.blocked(), "google", await it.payers(), account => [...it.orbit.me.all(consents)].some(row => row.account === account && row.notice));
   const work = await it.connect("Work"), { models } = (await it.world.finish(it.orbit.me.call(listModels, {}))).out;
-  deepStrictEqual([...new Map(models.toReversed().map(({ provider, model }) => [provider, model])).values()].sort(), ["anthropic/claude-opus-5-5", "google/gemini-4-argon", "openai/gpt-6.2-sol"], "the usual model of each provider comes first");
+  const first = new Map(models.toReversed().map(({ provider, model }) => [provider, model]));
+  deepStrictEqual(["anthropic", "google", "openai"].map(name => first.get(name)), ["anthropic/claude-opus-5-5", "google/gemini-4-argon", "openai/gpt-6.2-sol"], "the usual model of each provider comes first");
+  ok(first.has("deepseek"), "additional providers remain selectable");
   deepStrictEqual([await next() === choosing, await payer()], [true, null]);
   await it.press(choose, { model: neon.model, level: neon.level });
   strictEqual(await payer(), work);
