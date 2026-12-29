@@ -76,15 +76,17 @@ export const copyReport = operation({
 export const problems = dialog({ id: "system.problems", name, icon: "activity", feature: health, size: "small" });
 export const logDialog = dialog({ id: "system.device-report", name: deviceLog.name!, icon: "scroll-text", feature: log, size: "medium" });
 
+const [guideView, guideCommand, readerPart] = readerContract.gives;
+
 export const systemModule = contract({
   id: "system", name, what: { zh: "有事需要你处理时，告诉你原因和下一步。", en: "Explains what needs attention and what you can do." },
   collections: [deviceLog], signals: [diagnostic],
-  operations: { ...careContract.operations, ...readerContract.operations, copyReport, flush, recent, stats },
+  operations: { ...careContract.operations, copyReport, flush, ...readerContract.operations, recent, stats },
   gives: [
-    ...careContract.gives, ...readerContract.gives, logDialog,
+    ...careContract.gives, logDialog, readerPart, guideView,
     give(startsWithOrbit, { id: "system.listen", feature: log, data: null }),
     settingsPart({ id: "system.log", feature: log, name: logDialog.name, icon: logDialog.icon, at: "maintenance/tools" }),
-    problems,
+    guideCommand, problems,
     settingsPart({ id: "system.state", feature: health, name, icon: "activity", warnsWhenWaiting: true }),
     give(statusItems, { id: "system.status", feature: health, when: { device: "computer" },
       data: { id: "system.status", feature: health, name, icon: "activity", opens: problems } }),
