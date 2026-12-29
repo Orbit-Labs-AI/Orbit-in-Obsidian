@@ -99,7 +99,7 @@ export class Switch {
     const unread = await this.device.support.unread?.();
     if (unread && unread.length > 0) {
       throw new Refusal("unread", {
-        zh: "此版本尚不能读取：" + unread.map(one => one.zh).join("、") + "。",
+        zh: "当前版本尚不能读取：" + unread.map(one => one.zh).join("、") + "。",
         en: "This build cannot read yet: " + unread.map(one => one.en).join(", ") + ".",
       });
     }
