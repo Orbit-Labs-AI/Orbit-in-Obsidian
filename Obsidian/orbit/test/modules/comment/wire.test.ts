@@ -55,7 +55,7 @@ const NOTE_A = "Notes/Harbour.md";
 const NOTE_B = "Notes/Tide.md";
 const NOTE_BODY = "# Harbour\n\nOriginal synthetic note.\n";
 
-test("selected words become a selection that is fixed as the command runs, several cursors several passages, and the same words again find what was begun", { tags: ["comment.write", "comment.drafts"] }, async () => {
+test("selected words become a selection that is fixed as the command runs, several cursors several passages, and the same words again find what was begun", async () => {
   const h = await createHarness({ seed: 31, initialNote: { path: NOTE_A, selected: true }, withAnchors: true, onOpen: () => { h.picked.now = []; } });
   h.services.files.put(NOTE_A, NOTE_BODY);
   h.services.files.flush();
@@ -91,7 +91,7 @@ test("selected words become a selection that is fixed as the command runs, sever
   }
 });
 
-test("a live draft keeps its passage through other selections and a missing passage can be chosen again only for one's own draft", { tags: ["comment.drafts"] }, async () => {
+test("a live draft keeps its passage through other selections and a missing passage can be chosen again only for one's own draft", async () => {
   const h = await createHarness({ seed: 32, withAnchors: true });
   try {
     await h.open();

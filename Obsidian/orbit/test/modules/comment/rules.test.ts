@@ -33,7 +33,7 @@ const row = (comment: string, after: string | null = null) => ({
   after: after as CommentKey | null,
 });
 
-test("deterministic comment and thread keys follow from sending key alone", { tags: ["comment.send-once"] }, () => {
+test("deterministic comment and thread keys follow from sending key alone", () => {
   assert.equal(commentOf("request:1/reply"), commentOf("request:1/reply"));
   assert.equal(commentOf("request:1/reply"), sourceOf("comment", "request:1/reply"));
   assert.notEqual(commentOf("request:1/reply"), commentOf("request:2/reply"));
@@ -45,7 +45,7 @@ test("deterministic comment and thread keys follow from sending key alone", { ta
   assert.notEqual(threadOf(first), threadOf(commentOf("sending-2")));
 });
 
-test("draft keys isolate drafts by person and target kind", { tags: ["comment.drafts"] }, () => {
+test("draft keys isolate drafts by person and target kind", () => {
   const all = [
     draftOf("a", { reply: "thread:1" }),
     draftOf("b", { reply: "thread:1" }),
@@ -57,7 +57,7 @@ test("draft keys isolate drafts by person and target kind", { tags: ["comment.dr
   assert.deepEqual(all[0], ["comment", "a", "reply", "thread:1"]);
 });
 
-test("durable target keys accept record keys and reject file paths", { tags: ["comment.follow-note", "comment.write"] }, () => {
+test("durable target keys accept record keys and reject file paths", { tags: ["comment.follow-note"] }, () => {
   assert.equal(isDurableKey("file:k7m2q9xd4p"), true);
   assert.equal(isDurableKey("task:it12bhwxblp5xmmv"), true);
   assert.equal(isDurableKey("decision:abc-123_x"), true);
@@ -72,7 +72,7 @@ test("durable target keys accept record keys and reject file paths", { tags: ["c
   assert.equal(isDurableKey(""), false);
 });
 
-test("sameAgain detects matching retries and rejects divergent wording, actor, parent, disputes or old records", { tags: ["comment.send-once"] }, () => {
+test("sameAgain detects matching retries and rejects divergent wording, actor, parent, disputes or old records", () => {
   const base = {
     thread: "thread:t1",
     after: "comment:p1",
@@ -138,7 +138,7 @@ test("sameAgain detects matching retries and rejects divergent wording, actor, p
   }), false);
 });
 
-test("sameSending requires live thread, exact kind, and settled non-old records for roots and replies", { tags: ["comment.send-once", "comment.write", "comment.reply"] }, () => {
+test("sameSending requires live thread, exact kind, and settled non-old records for roots and replies", { tags: ["comment.reply"] }, () => {
   const on: Key<"file"> = "file:note1";
   const otherOn: Key<"file"> = "file:note2";
   const threadId: ThreadKey = "thread:t1";
@@ -234,7 +234,7 @@ test("sameSending requires live thread, exact kind, and settled non-old records 
   assert.equal(unsettled(makeThread({ open: [{ is: "other-value", field: "on", value: otherOn, wrote }] }), ["on"]), true);
 });
 
-test("comment write operations declare private refusal and keep plan titles well-formed across surrogate pairs", { tags: ["comment.write", "comment.reply", "comment.resolve"] }, () => {
+test("comment write operations declare private refusal and keep plan titles well-formed across surrogate pairs", { tags: ["comment.reply"] }, () => {
   for (const op of [createComment, replyTo, resolveThread, reopenThread]) {
     assert.ok(op.refuses && "private" in op.refuses, op.id);
   }
@@ -248,7 +248,7 @@ test("comment write operations declare private refusal and keep plan titles well
   }
 });
 
-test("mention offsets must fit whole UTF-16 characters without splitting surrogates", { tags: ["comment.write"] }, () => {
+test("mention offsets must fit whole UTF-16 characters without splitting surrogates", () => {
   const says = (text: string, from: number, to: number) => namesFit({ text, names: [{ from, to, target: null }] });
   assert.equal(says("@Bo, look", 0, 3), true);
   assert.equal(says("@Bo", 0, 4), false);
@@ -258,7 +258,7 @@ test("mention offsets must fit whole UTF-16 characters without splitting surroga
   assert.equal(says("🐋 @Bo", 3, 6), true);
 });
 
-test("authorship edit rules keep personal words out of agent reach", { tags: ["comment.authorship", "comment.edit"] }, () => {
+test("authorship edit rules keep personal words out of agent reach", { tags: ["comment.authorship"] }, () => {
   assert.equal(mayChange(stamped(ann), ann), true);
   assert.equal(mayChange(stamped(hers), ann), true);
   assert.equal(mayChange(stamped(hers), hers), true);
@@ -283,7 +283,7 @@ test("authorship edit rules keep personal words out of agent reach", { tags: ["c
   assert.equal(mayChange(nullDevice as any, ann, () => true, "dev-1"), false);
 });
 
-test("standingOf distinguishes open, resolved and resolved before an unseen reply", { tags: ["comment.resolve"] }, () => {
+test("standingOf distinguishes open, resolved and resolved before an unseen reply", () => {
   assert.deepEqual(standingOf({ resolved: true, $: { open: [] } }), { is: "resolved" });
   assert.deepEqual(standingOf({ resolved: null, $: { open: [] } }), { is: "open" });
   assert.deepEqual(standingOf({
