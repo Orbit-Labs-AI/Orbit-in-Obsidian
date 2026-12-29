@@ -1,5 +1,6 @@
 import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { openNotes } from "../../contracts/detail.ts";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";

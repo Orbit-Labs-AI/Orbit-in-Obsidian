@@ -4,6 +4,7 @@ import { asWritten, Button, confirm, fill, h, inlay, menu, openDialog, toast, ty
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
 import type { Saved } from "./page.ts";
+import type { Pair, Seat } from "./pair.ts";
 import { commandOf } from "./rules.ts";
 import { BlankView, pair, PageView, sentOf, type DetailForm } from "./view.ts";
 
@@ -12,22 +13,34 @@ const words = { created: ["已新建“{title}”", "Created “{title}”"], sa
   full: ["这台设备存不下刚写的内容", "This device has no room for what you just wrote"], fullSays: ["关闭后，它只保留到 Obsidian 退出为止。需要保留时可一键复制文字。", "If you close this, it is kept only until Obsidian quits. Copy the text first if you need it."], leave: ["仍然关闭", "Close anyway"], copy: ["复制文字", "Copy text"], copied: ["已复制未保存的文字", "Copied unsaved text"], copyFailed: ["未能复制到剪贴板", "Could not copy to clipboard"] } satisfies Record<string, Words>;
 const TEXT = "input, textarea, [contenteditable='true'], .cm-content";
 
-export class Screen implements Stage {
+/** From this width of the window on, two dialogs can both be read. */
+const PAIR_FROM_PX = 1_040;
+
+export class Screen implements Stage, Seat {
   readonly ui: Screens;
   readonly writing: FieldsService;
+  readonly pair: Pair;
+  readonly #near: () => Seat | null;
   desk!: Desk;
   #form: DetailForm | null = null;
   readonly #pages = new WeakMap<Shown, PageView>();
   readonly #leaving = new Map<Shown, Promise<boolean>>();
 
-  constructor(ui: Screens, writing: FieldsService) { this.ui = ui; this.writing = writing; }
+  constructor(ui: Screens, writing: FieldsService, pair: Pair, near: () => Seat | null) { this.ui = ui; this.writing = writing; this.pair = pair; this.#near = near; }
+
+  get open(): boolean { return this.#form?.layer.open ?? false; }
+  get roomy(): boolean { return (this.#form?.layer.element.ownerDocument.defaultView?.innerWidth ?? 0) >= PAIR_FROM_PX; }
+  front(): void { this.#form?.layer.focus(); }
 
   say(words: Words): string { return this.ui.host.language.peek() === "zh" ? words[0] : words[1]; }
   sent(saved: Saved) { return sentOf(saved, one => this.say(one)); }
 
   show(shown: Shown, how: "open" | "into" | "instead"): void {
     const spec = this.#spec(shown), form = this.#form;
-    if (how === "open" || !form?.layer.open) openDialog(this.ui.here, this.ui.host.life, spec);
+    if (how === "open" || !form?.layer.open) {
+      const near = this.#near();
+      if (near instanceof Screen && near.#form) near.#form.beside(spec); else openDialog(this.ui.here, this.ui.host.life, spec);
+    }
     else if (how === "into") form.go(spec);
     else form.instead(spec);
   }
@@ -68,7 +81,7 @@ export class Screen implements Stage {
   close(): void { this.#form?.layer.close("done"); }
 
   tell({ key, title, says, tone, lasting, item, undo, blank, created }: Told): void {
-    const action = undo ? { label: words.undo, onPress: ({ event }: From) => undo(event) } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
+    const action = undo ? { label: words.undo, onPress: ({ event }: From) => undo(event) } : item ? { label: words.open, onPress: () => this.pair.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
     const name = title ? asWritten(title) : words.untitled;
     toast(this.ui.here, { key, text: created ? fill(words.created, { title: name }) : fill(/[?!.…？！。]$/.test(title) ? words.asked : words.said, { title: name, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
   }
@@ -99,6 +112,7 @@ export class Screen implements Stage {
     const { layer } = form, { desk } = this;
     if (this.#keyed === layer) return;
     this.#keyed = layer;
+    for (const sign of ["pointerdown", "focusin"] as const) layer.life.on(layer.element, sign, () => { this.pair.use(desk); }, { capture: true });
     layer.life.on(layer.element, "keydown", event => {
       const target = event.target as Element, row = target.closest<HTMLElement>('[role="row"][data-id]'), inside = target.closest(TEXT) ? "text" : row ? "row" : "page", top = desk.top;
       const mod = event.metaKey || event.ctrlKey, composing = event.isComposing || event.keyCode === 229;

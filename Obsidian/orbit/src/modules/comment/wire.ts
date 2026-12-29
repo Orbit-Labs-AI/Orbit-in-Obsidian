@@ -224,7 +224,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const show = async (on: Key, span: Evidence["span"], version?: string | null) => {
     const path = about(on)?.path;
     if (path === undefined) throw new Refusal("no-note", nameOf(words.noteUnknown));
-    await getScreens().notes.show(path, span ?? undefined, text => !!version && anchors.now?.versionOf(text) === version);
+    const { notes, here } = getScreens(), at = await notes.show(path, span ? { span } : undefined, { current: text => !!version && anchors.now?.versionOf(text) === version });
+    if (at === "gone") toast(here, { key: "comment:place", text: words.placeGone, tone: "warn" });
   };
   const choose = async (next: Meant) => {
     if (currentPrivacy(next.on) !== "shared") throw new Refusal("private", commentRefusals.private);

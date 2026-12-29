@@ -1,7 +1,7 @@
 import { collection, contract, flag, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
-import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
+import type { AnyOperation, Day, Done, Draw, Each, Gesture, Json, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string }
 
@@ -223,8 +223,8 @@ export const openItem = operation({
   id: "detail.open", feature: "detail.item", does: "read", agent: "may",
   name: { zh: "打开条目", en: "Open an item" },
   what: { zh: "在弹窗里打开一个条目，并停在指定的位置。使用者正在看别的内容时只给出提示，由他自己打开。", en: "Shows an item in the dialog, at the place that is named. While the person looks at something else it is only offered, and he opens it himself." },
-  input: shape({ ...inPlace, among: maybe(list(item, 2 * NEIGHBOURS + 1, { zh: "它在列表里的前后各条，按列表的顺序，供上一条、下一条使用", en: "Its neighbours in the list it was opened from, in that order, for previous and next" })) }),
-  output: shape({ shown: one({ dialog: { zh: "在弹窗里", en: "In the dialog" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  input: shape({ ...inPlace, beside: maybe(flag({ zh: "在已打开的条目旁边再开一个；放不下时在同一处打开，并可返回", en: "In a second dialog beside the one that is open; without room it opens in its place, with the way back" })), among: maybe(list(item, 2 * NEIGHBOURS + 1, { zh: "它在列表里的前后各条，按列表的顺序，供上一条、下一条使用", en: "Its neighbours in the list it was opened from, in that order, for previous and next" })) }),
+  output: shape({ shown: one({ dialog: { zh: "在弹窗里", en: "In the dialog" }, side: { zh: "在侧边栏里", en: "At the side" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   refuses: { "no-view": { zh: "没有启用能打开它的模块", en: "No module that shows it is on" } },
   example: { input: { item: "task:it12bhwxblp5xmmv", at: "subtasks" }, output: { shown: "dialog" } },
 });
@@ -291,16 +291,17 @@ export const openNote = operation({
 export const openNotes = setting({
   id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", agent: "may", at: "general/work", order: 20, normal: "known",
   type: one({ known: { zh: "已打开它的标签页", en: "The tab that shows it" }, current: { zh: "当前标签页", en: "The current tab" }, new: { zh: "新标签页", en: "A new tab" } }),
+  replaces: ["team/orbit-notify", "personal/orbit-notify"].map(plugin => ({ key: `${plugin}/setting/openIn`, read: (old: Json) => old === "current" ? "current" as const : old === "tab" ? "new" as const : old === "reuse" ? "known" as const : undefined })),
   name: { zh: "从条目打开笔记", en: "Open notes from items" }, short: { zh: "笔记打开在", en: "Notes open in" },
   what: { zh: "按住 Ctrl 或 ⌘ 点按，总是用新标签页。", en: "With Ctrl or ⌘ held, always in a new tab." },
   words: [
     { zh: "标签页 打开方式 新标签 当前", en: "tab open mode new current reuse" },
-    { zh: "点通知时把正在看的笔记换掉了", en: "a click on a notice replaces the note I am reading" },
+    { zh: "点消息时把正在看的笔记换掉了", en: "a click on a message replaces the note I am reading" },
   ],
   says: {
-    known: { zh: "从条目和通知打开的笔记，用{已打开它的标签页}。", en: "A note opened from an item or a notice uses {the tab that shows it already}." },
-    current: { zh: "从条目和通知打开的笔记，用{当前标签页}。", en: "A note opened from an item or a notice uses {the current tab}." },
-    new: { zh: "从条目和通知打开的笔记，用{新标签页}。", en: "A note opened from an item or a notice uses {a new tab}." },
+    known: { zh: "在这台设备上，从条目和消息打开的笔记，用{已打开它的标签页}。", en: "On this device, a note opened from an item or a message uses {the tab that shows it already}." },
+    current: { zh: "在这台设备上，从条目和消息打开的笔记，用{当前标签页}。", en: "On this device, a note opened from an item or a message uses {the current tab}." },
+    new: { zh: "在这台设备上，从条目和消息打开的笔记，用{新标签页}。", en: "On this device, a note opened from an item or a message uses {a new tab}." },
   },
 });
 
@@ -328,11 +329,6 @@ export const showing = signal<{ readonly item: Key; readonly open: boolean }>({ 
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
 
 export const toBuild = {
-  "detail-beside": {
-    operations: { openNote }, settings: [openNotes], gives: [sideView],
-    takes: { "detail.open": { beside: maybe(flag({ zh: "在已打开的条目旁边再开一个；放不下时在同一处打开，并可返回", en: "In a second dialog beside the one that is open; without room it opens in its place, with the way back" })) } },
-    shown: { side: { zh: "在侧边栏里", en: "At the side" } },
-  },
   "board-links": { operations: { copyLink } },
   "task-past": { operations: { listChanges } },
 } as const;
@@ -340,7 +336,8 @@ export const toBuild = {
 export const detailModule = contract({
   id: "detail", name: { zh: "详情", en: "Details" }, what: { zh: "不论从哪里点开，条目都在同一个弹窗里打开。", en: "Opens any item in one dialog, the same from everywhere." },
   collections: [blanks],
-  operations: { dropBlank, keepBlank, openItem, openNew },
+  operations: { dropBlank, keepBlank, openItem, openNew, openNote },
+  settings: [openNotes],
   signals: [showing],
   gives: [itemLink],
   needs: [editorModule],

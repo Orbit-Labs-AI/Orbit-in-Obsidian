@@ -13,7 +13,7 @@ const literal = (word: string) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
 export function locate(text: string, { span, line, block, words }: NotePlace): Span | null {
   if (span) return 0 <= span.from && span.from <= span.to && span.to <= text.length ? span : null;
   const starts = [0, ...[...text.matchAll(/\n/g)].map(({ index }) => index + 1)], start = line === undefined ? undefined : starts[line];
-  const [named] = block === undefined ? [] : parse(text).named(block);
+  const tree = block === undefined ? null : parse(text), [marked] = tree?.named(block!) ?? [], named = marked && tree!.locate(marked);
   const parts = words?.trim().split(/\s+/).map(literal) ?? [];
   if (parts[0]) {
     const found = [...text.matchAll(new RegExp(parts.join("\\s+"), "g"))].map(({ index, 0: { length } }): Span => ({ from: index, to: index + length }));
