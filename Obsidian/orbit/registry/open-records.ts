@@ -22,7 +22,6 @@ export const openRecords = [
   { id: "lifecycle.moves", zone: "core", why: "Written once when a person has approved, and never changed." },
   { id: "lifecycle.outcomes", zone: "core", why: "The device that moves the file notes what became of it." },
   { id: "mention.links", zone: "talk", why: "Says which task takes care of a mention; the task has a rule of its own." },
-  { id: "ops.questions", zone: "core", why: "The kernel decides itself who may answer a question." },
   { id: "project.projects", zone: "work", why: "The project module checks the roles of the project before each change." },
   { id: "review.reviews", zone: "work", why: "The review module lets only a person give or take back a verdict." },
   { id: "review.texts", zone: "work", why: "Written together with a verdict and never changed." },
