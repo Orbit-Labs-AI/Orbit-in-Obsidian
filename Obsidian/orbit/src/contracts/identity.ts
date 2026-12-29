@@ -849,7 +849,7 @@ export const rosterNote = setting({
     { zh: "名单 成员表 通讯录 花名册 找不到成员", en: "roster member list directory expected people" },
     { zh: "艾特时搜不到新加入的成员", en: "new member missing in mention picker" },
   ],
-  replaces: [{ key: "team/orbit-board/setting/scope.rosterSource" }],
+  replaces: [{ key: "team/orbit-board/setting/rosterSource" }],
 });
 
 export const identityModule = contract({
@@ -875,8 +875,8 @@ export const identityModule = contract({
     listAgents,
     listDevices,
     openIdentity,
-    openMembers,
     openCard,
+    openMembers,
     removeDevice,
     renewDevice,
     setDevice,
@@ -893,8 +893,8 @@ export const identityModule = contract({
     identityLink,
     give(members, { id: "identity.members", feature: "identity.members", data: {}, when: team }),
     command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
-    command(openMembers, { when: team }),
     command(openMembers, { id: "identity.open-groups", input: { groups: true }, name: { zh: "查看小组", en: "Show groups" }, when: team }),
+    command(openMembers, { when: team }),
     overview,
     page,
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
