@@ -32,6 +32,15 @@ export interface TeamGuardOutcome {
   canBegin: boolean | null;
 }
 
+export async function startOrbitTeam(
+  call: GuardCall,
+  options: { folder?: string; canFound?: boolean } = {}
+): Promise<TeamGuardOutcome> {
+  const cfg = await call("config.update", { set: { "sync.git": true }, for: "device" }, true);
+  if (!cfg.ok) throw new Error("config.update sync.git failed: " + cfg.error);
+  return ensureTeamGuard(call, options);
+}
+
 export async function ensureTeamGuard(call: GuardCall, options: { folder?: string; canFound?: boolean } = {}): Promise<TeamGuardOutcome> {
   const first = await call<GuardStatusValue>("guard.status", {}, false);
   if (!first.ok) throw new Error("guard.status failed: " + first.error);
