@@ -15,7 +15,7 @@ function escaped(text: string, at: number): boolean {
   return (count & 1) === 1
 }
 
-export function codeEnds(text: string): Map<number, number> {
+export function codeEnds(text: string, mode: "spans" | "candidates" = "spans"): Map<number, number> {
   const ends = new Map<number, number>()
   if (!text.includes("`")) return ends
   const byWidth = new Map<number, number[]>()
@@ -47,7 +47,7 @@ export function codeEnds(text: string): Map<number, number> {
     if (c < list.length) {
       const end = list[c]! + run.openWidth
       ends.set(run.openIndex, end)
-      pos = end
+      if (mode === "spans") pos = end
     }
   }
   return ends
