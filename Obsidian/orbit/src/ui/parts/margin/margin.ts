@@ -62,7 +62,7 @@ function still({ scroller, text }: MarginLines, change: () => void) {
   if (first && before !== undefined && scroller.scrollTop > 0) scroller.scrollTop += first.getBoundingClientRect().top - before;
 }
 
-const inLayer = (node: Node | null): boolean => node instanceof Element && Boolean(node.closest(".orbit-menu, .orbit-popover"));
+const inLayer = (node: Node | null): boolean => Boolean((node as Element | null)?.closest?.(".orbit-menu, .orbit-popover"));
 
 export const Margin = component({
   id: "margin",
