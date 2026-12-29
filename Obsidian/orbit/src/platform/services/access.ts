@@ -57,7 +57,8 @@ export class DeviceAccess {
   #forgeMember: string | undefined;
   #takeRotation: ((name: string) => Promise<boolean>) | undefined;
   #canVerify = false;
-  #forgeBlocked = false;
+  #githubHost = false;
+  #cliBlocked = false;
   #forgeSignIn = new AbortController();
 
   constructor(usage?: Subscription) { this.#usage = usage; }
@@ -85,14 +86,15 @@ export class DeviceAccess {
     this.#forgeMember = undefined;
     this.#takeRotation = undefined;
     this.#canVerify = false;
-    this.#forgeBlocked = true;
+    this.#githubHost = false;
+    this.#cliBlocked = true;
     this.#forgeSignIn.abort();
     this.#forgeSignIn = new AbortController();
   }
 
   attach(orbit: Orbit) {
     this.dispose();
-    this.#forgeBlocked = false;
+    this.#cliBlocked = false;
     const me = orbit.me;
     if (orbit.parts().some(part => part.id === "forge") && orbit.part("forge").of.collections?.includes(connection)) {
       this.#forgeMember = orbit.person;
@@ -112,14 +114,14 @@ export class DeviceAccess {
       };
       orbit.store.live(connection, { where: row => row.key === key }, ([row], act) => {
         seen = row?.$.last.act;
-        rotation = !this.#forgeBlocked && act?.op === rotate.id && act.device === orbit.store.device
+        rotation = this.#githubHost && act?.op === rotate.id && act.device === orbit.store.device
           && act.by.person === orbit.person && !act.by.agent ? act.act : undefined;
         observed.resolve();
         observed = Promise.withResolvers<void>();
         const active = row?.active;
         if (!row || row.blocked || !active?.temporary || active.base !== github || active.source === "token" || active.method === "token") {
           this.#endTemporary();
-        } else if (!this.#forgeBlocked && this.#active.has("verify")) {
+        } else if (!this.#cliBlocked && this.#active.has("verify")) {
           this.#endTemporary();
           this.preference("forge.cli", true);
         }
@@ -132,14 +134,15 @@ export class DeviceAccess {
       const forge = rows.find(row => row.id === "forge")?.values;
       const source = forge?.[deviceAccess.forge.processes];
       const address = forge?.["forge.api-address"];
-      const defaultHost = address === undefined || (typeof address === "string" && address.replace(/\/+$/, "").toLowerCase() === github);
-      this.#forgeBlocked = !defaultHost || source === "token";
-      if (this.#forgeBlocked) {
-        this.#endTemporary();
+      this.#githubHost = address === undefined || (typeof address === "string" && address.replace(/\/+$/, "").toLowerCase() === github);
+      const blockCli = !this.#githubHost || source === "token";
+      if (blockCli) {
+        if (!this.#githubHost || !this.#cliBlocked) this.#endTemporary();
         this.#forgeSignIn.abort();
         this.#forgeSignIn = new AbortController();
       }
-      this.preference(deviceAccess.forge.processes, !this.#forgeBlocked && (source === "auto" || source === "gh" || source === "git"));
+      this.#cliBlocked = blockCli;
+      this.preference(deviceAccess.forge.processes, !this.#cliBlocked && (source === "auto" || source === "gh" || source === "git"));
     }));
     if (orbit.parts().some(part => part.id === "model")) {
       const life = new AbortController();
@@ -178,7 +181,7 @@ export class DeviceAccess {
       this.#endTemporary();
       if (changed) this.preference("connection", false);
       this.preference("connection", present);
-      if (changed && !present && await this.#takeRotation?.(name) && !this.#forgeBlocked) {
+      if (changed && !present && await this.#takeRotation?.(name) && this.#githubHost) {
         this.#canVerify = true;
         this.preference("verify", true);
       }
@@ -328,7 +331,7 @@ export class DeviceAccess {
         ...(service.windows !== undefined ? { windows: service.windows } : {}),
         run: async (command, stop) => {
           if (permission === deviceAccess.forge.processes) {
-            if (who.by.agent || this.#forgeBlocked || !isForgeCredentialProbe(command)) throw closed();
+            if (who.by.agent || this.#cliBlocked || !isForgeCredentialProbe(command)) throw closed();
             if (this.#active.has(permission)) return service.run(command, this.#scope(who, stop, permission));
             const signal = this.#scope(who, stop);
             if (!who.pressed || who.operation !== "forge.change-account") throw closed();

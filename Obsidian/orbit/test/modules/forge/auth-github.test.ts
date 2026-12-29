@@ -7,6 +7,7 @@ import {
   identityGate, memberScope, openConnect, readGitHub, retryConnection, type Entry, type GitHubConsumers,
 } from "../../../src/contracts/forge.ts";
 import { getAccount, hostAddress, signInWith } from "../../../src/contracts/forge-act.ts";
+import { oldSecret } from "../../../src/contracts/transfer.ts";
 import { confirmDevice, getIdentity, identityModule, removeDevice, trustDevice } from "../../../src/contracts/identity.ts";
 import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
 import { deviceServices } from "../../../src/platform/host/kernel.ts";
@@ -24,24 +25,26 @@ import { forgeModules, start } from "./fixture.ts";
 const tokenA = "synthetic-first-entry";
 const tokenB = "synthetic-second-entry";
 
-async function packaged(t: TestContext) {
+async function packaged(t: TestContext, gitPassword = tokenA) {
   const world = new World(), device = new Device(world, forgeModules, "ada"), fake = new FakeGitHub();
   const access = new DeviceAccess(), calls: string[] = [];
   const network = access.net(fake.controller.service);
+  const saved: string[] = [];
   const vault = access.secrets({ for: () => ({
     get: async () => undefined,
-    set: async (_, value) => assert.equal(value, null),
+    set: async (_, value) => { if (value !== null) saved.push(value); },
   }) });
   const programs = access.processes({
     windows: true,
     run: async command => {
       calls.push(command.program);
-      return { code: 0, out: new TextEncoder().encode(command.program === "git.exe" ? "password=" + tokenA + "\n" : ""), err: "" };
+      return { code: 0, out: new TextEncoder().encode(command.program === "git.exe" ? "password=" + gitPassword + "\n" : ""), err: "" };
     },
     open: () => assert.fail(),
   });
   const orbit = device.orbit = await world.finish(Orbit.open(device.host(), forgeModules, {
-    ...device.setup(), services: [offer(net, network), offer(secrets, vault), offer(processes, programs)],
+    ...device.setup(), services: [offer(net, network), offer(secrets, vault), offer(processes, programs),
+      offer(oldSecret, { get: async () => JSON.stringify({ base: "https://api.github.com", token: tokenB }) })],
   }));
   t.after(() => { access.dispose(); return device.close(); });
   access.attach(orbit);
@@ -58,16 +61,17 @@ async function packaged(t: TestContext) {
   const request = { url: "https://api.github.com/repos/" + repo, why: "GitHub", most: 1024, headers: { authorization: "Bearer " + tokenA } };
   const denied = (error: unknown) => error instanceof Refusal && error.code === "off";
   const closed = () => assert.rejects(api.open(request, me.signal), denied);
-  return { world, orbit, me, entry, discover, calls, closed, api, request, denied, fake, access, vault, who };
+  return { world, orbit, me, entry, discover, calls, closed, api, request, denied, fake, access, vault, who, saved };
 }
 
 test("the packaged host permits GitHub reads only during a verified desktop sign-in and never stores the CLI token", { tags: ["auth.github-auto", "host.offline-default"] }, async t => {
-  const { world, orbit, me, entry, discover, calls, fake, closed, api, request, denied } = await packaged(t);
+  const { world, orbit, me, entry, discover, calls, fake, closed, api, request, denied, saved } = await packaged(t);
   await world.finish(entry.opened());
   assert.deepEqual(calls, []);
   await closed();
   assert.deepEqual(await discover(), { login: "alice" });
   assert.deepEqual(calls, ["gh.exe", "git.exe"]);
+  assert.equal(saved.length, 0);
   const { out } = await world.finish(me.call(readGitHub, { repository: repo, mode: "refresh" }));
   assert.equal(out.source, "live");
   assert.equal(out.items.length, 1);
@@ -106,6 +110,36 @@ test("a rejected, cleared or blocked desktop connection cannot authorize reposit
   await world.finish(me.call(updateSettings, { for: "device", set: { [signInWith.id]: "token" } }, { press: orbit.press() }));
   await closed();
 });
+
+for (const old of [false, true]) {
+  test("token-only mode verifies " + (old ? "an earlier" : "a new") + " personal token once without running a CLI", { tags: ["auth.github-secret"] }, async t => {
+    const { world, orbit, me, entry, calls, fake, saved } = await packaged(t);
+    await world.finish(me.call(updateSettings, { for: "device", set: { [signInWith.id]: "token" } }, { press: orbit.press() }));
+    const login = old ? "bob" : "alice";
+    let result = await world.finish(entry.change(old ? { old: true } : tokenA, me, orbit.press()));
+    if (old) {
+      assert.ok("ticket" in result);
+      assert.equal(result.name, login);
+      assert.equal(saved.length, 0);
+      result = await world.finish(entry.change({ accept: result.ticket }, me, orbit.press()));
+    }
+    assert.deepEqual(result, { login });
+    assert.deepEqual(fake.requests.map(r => [r.method, r.path, r.user]), [["GET", "/user", login]]);
+    assert.equal(saved.length, 1);
+    assert.deepEqual(calls, []);
+  });
+}
+
+for (const end of ["no desktop credential", "null change"]) {
+  test("no verification remains after " + end, { tags: ["host.offline-default"] }, async t => {
+    const { world, orbit, me, entry, discover, api, request, denied } = await packaged(t, "");
+    assert.deepEqual(await world.finish(entry.change(tokenA, me, orbit.press())), { login: "alice" });
+    if (end === "null change") await world.finish(entry.change(null, me, orbit.press()));
+    else await discover();
+    assert.equal(api.online, false);
+    await assert.rejects(api.open({ ...request, url: "https://api.github.com/user" }, me.signal), denied);
+  });
+}
 
 for (const end of ["disconnect", "host change", "token only", "401"]) {
   test("desktop verification closes after " + end, { tags: ["host.offline-default"] }, async t => {
