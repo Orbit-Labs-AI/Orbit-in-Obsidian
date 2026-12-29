@@ -1,3 +1,4 @@
+import { documentModule } from "../../../src/contracts/document.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
@@ -11,7 +12,7 @@ import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
 
 async function desk(t: TestContext, fake = new FakeGitHub()) {
   const world = new World();
-  const device = new Device(world, [...taskModules, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }], "alice");
+  const device = new Device(world, [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }], "alice");
   const values = new Map<string, string>();
   const vault: Secrets = {
     get: async name => values.get(name),

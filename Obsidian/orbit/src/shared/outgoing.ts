@@ -1,5 +1,9 @@
+import { parse } from "./markdown/parser.ts";
 import { apply, areSafeChanges } from "./markdown/text.ts";
 import type { Change, Span } from "./markdown/tree.ts";
+import { composeCuts, mapCutsToTextSpans } from "./outgoing/compose.ts";
+import { runSinglePass } from "./outgoing/pass.ts";
+import { extractAddresses, extractHeading, normalize, refKey } from "./outgoing/helpers.ts";
 
 /**
  * What leaves the vault is the author's own text with named edits on it. Whatever no cut names goes out letter by letter,
@@ -40,6 +44,8 @@ export interface Ways {
   readonly embed?: (of: NoteRef) => string | null;
   /** What a live block shows now, as Markdown. The same rules clean it. */
   readonly freeze?: (block: string, info: string) => string | null;
+  /** Ways for links, pictures, and nested embeds inside an embedded note. */
+  readonly inside?: (of: NoteRef) => Ways;
 }
 
 export interface Cut extends Change {
@@ -93,3 +99,64 @@ export function listTaken({ cuts }: Pick<Outgoing, "cuts">): readonly { readonly
   add(cuts);
   return [...lines].map(([kind, what]) => ({ kind, what }));
 }
+
+const MAX_FIXPOINT_PASSES = 6;
+
+function runOutgo(
+  raw: string,
+  ways: Ways | undefined,
+  ancestors: ReadonlySet<string>,
+  depth: number,
+  isNested: boolean,
+): Outgoing {
+  const source = normalize(raw);
+  const tree = parse(source);
+  const pass1 = runSinglePass(source, tree, ways, ancestors, depth, isNested, [], runOutgo);
+  let cuts = pass1.cuts;
+  const files = [...pass1.files];
+  const notes = [...pass1.notes];
+  const seenNoteKeys = new Set(notes.map(refKey));
+  let text = cuts.length ? apply(source, cuts) : source;
+  let outTree = cuts.length ? parse(text) : tree;
+
+  if (cuts.length > 0) {
+    for (let round = 0; round < MAX_FIXPOINT_PASSES; round++) {
+      const resolvedSpans: Span[] = [];
+      for (const item of mapCutsToTextSpans(cuts)) {
+        if (item.cut.goes !== undefined || item.cut.does === "brought in") {
+          resolvedSpans.push({ from: item.tFrom, to: item.tTo });
+        }
+      }
+      const nextPass = runSinglePass(text, outTree, ways, ancestors, depth, isNested, resolvedSpans, runOutgo);
+      if (nextPass.cuts.length === 0) break;
+      const composed = composeCuts(text, cuts, nextPass.cuts);
+      const nextText = apply(source, composed);
+      if (nextText === text) break;
+      cuts = composed;
+      for (const f of nextPass.files) files.push(f);
+      for (const n of nextPass.notes) {
+        const k = refKey(n);
+        if (!seenNoteKeys.has(k)) {
+          seenNoteKeys.add(k);
+          notes.push(n);
+        }
+      }
+      text = nextText;
+      outTree = parse(text);
+    }
+  }
+
+  return {
+    source,
+    cuts,
+    text,
+    heading: extractHeading(outTree),
+    files,
+    notes,
+    addresses: extractAddresses(text, outTree),
+  };
+}
+
+/** Clean a note for leaving the vault: every difference from `source` is a named `Cut`, verified by `isWhole`. */
+export const outgo: Outgo = (raw: string, ways?: Ways): Outgoing =>
+  runOutgo(raw, ways, new Set<string>(), 0, false);

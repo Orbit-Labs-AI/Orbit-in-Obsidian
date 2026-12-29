@@ -47,7 +47,9 @@
 @import "./parts/timeline/timeline.css";
 @import "./parts/table/table.css";
 @import "./parts/columns/columns.css";
+@import "./ties.css";
 @import "./parts/dependency-graph/dependency-graph.css";
+@import "./parts/plane/plane.css";
 @import "./parts/property-list/property-list.css";
 @import "./parts/page/page.css";
 @import "./parts/tree-table/tree-table.css";
