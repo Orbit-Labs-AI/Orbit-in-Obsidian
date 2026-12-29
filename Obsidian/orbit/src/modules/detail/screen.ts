@@ -8,7 +8,7 @@ import { commandOf } from "./rules.ts";
 import { BlankView, pair, PageView, sentOf, type DetailForm } from "./view.ts";
 
 type Told = Parameters<DeskPorts["tell"]>[0];
-const words = { created: ["已新建“{title}”", "Created “{title}”"], said: ["“{title}”：{says}", "{title}: {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"],
+const words = { created: ["已新建“{title}”", "Created “{title}”"], said: ["“{title}”：{says}", "{title}: {says}"], asked: ["“{title}”{says}", "“{title}” {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"],
   full: ["这台设备存不下刚写的内容", "This device has no room for what you just wrote"], fullSays: ["关闭后，它只保留到 Obsidian 退出为止。需要保留时可一键复制文字。", "If you close this, it is kept only until Obsidian quits. Copy the text first if you need it."], leave: ["仍然关闭", "Close anyway"], copy: ["复制文字", "Copy text"], copied: ["已复制未保存的文字", "Copied unsaved text"], copyFailed: ["未能复制到剪贴板", "Could not copy to clipboard"] } satisfies Record<string, Words>;
 const TEXT = "input, textarea, [contenteditable='true'], .cm-content";
 
@@ -70,7 +70,7 @@ export class Screen implements Stage {
   tell({ key, title, says, tone, lasting, item, undo, blank, created }: Told): void {
     const action = undo ? { label: words.undo, onPress: ({ event }: From) => undo(event) } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
     const name = title ? asWritten(title) : words.untitled;
-    toast(this.ui.here, { key, text: created ? fill(words.created, { title: name }) : fill(words.said, { title: name, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
+    toast(this.ui.here, { key, text: created ? fill(words.created, { title: name }) : fill(/[?!.…？！。]$/.test(title) ? words.asked : words.said, { title: name, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
   }
 
   draw(draw: Draw, el: HTMLElement, life: Life, stay: Stay, input: unknown): void {

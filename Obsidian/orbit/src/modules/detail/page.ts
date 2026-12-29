@@ -288,7 +288,7 @@ export class Page {
     this.#clear(step.id);
     try {
       const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event);
-      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, undoing, event) });
+      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; } finally { this.#doing.delete(doing); }
   }

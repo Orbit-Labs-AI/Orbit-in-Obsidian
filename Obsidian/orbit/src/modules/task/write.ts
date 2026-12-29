@@ -1,5 +1,5 @@
 import {
-  cancelTask, createTask, defaultDue, finishTask, limits, restoreTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  cancelTask, createTask, defaultDue, finishTask, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Day, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
@@ -321,16 +321,16 @@ export function writes(work: Work): Writes {
         return { tasks: [...made, ...keys] };
       },
     },
-    cancelTask: {
-      async look({ tasks: keys, skip }, eye) {
+    cancelTask: (tx, input) => apply(tx, input.tasks, "cancel", { status: "canceled", accepted: null, repeat: null }, input.reason),
+    skipTask: {
+      async look({ tasks: keys }, eye) {
         unique(keys);
-        return skip ? repeating(eye, keys) : null;
+        return repeating(eye, keys);
       },
-      do(tx, input, repeats: Repeating | null) {
+      do(tx, input, repeats: Repeating) {
         const made: TaskKey[] = [];
         apply(tx, input.tasks, "cancel", row => {
-          if (!repeats) return { status: "canceled", accepted: null, repeat: null };
-          if (!row.repeat) throw new Refusal("not-repeating", cancelTask.refuses!["not-repeating"]!);
+          if (!row.repeat) throw new Refusal("not-repeating", skipTask.refuses!["not-repeating"]!);
           const next = follow(work, tx, row, repeats);
           if (next) made.push(next);
           return { status: "canceled", accepted: null };

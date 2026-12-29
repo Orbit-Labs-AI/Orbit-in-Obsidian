@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cancelTask, createTask, deleteTask, getDescription, getTask, listTasks, reopenTask, splitTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../src/contracts/task.ts";
+import { cancelTask, createTask, deleteTask, getDescription, getTask, listTasks, reopenTask, skipTask, splitTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../src/contracts/task.ts";
 import { undo } from "../../../src/kernel/index.ts";
 import { localDay } from "../../../src/shared/day.ts";
 import { only, two } from "./fixture.ts";
@@ -65,7 +65,7 @@ test("The finisher may edit but does not gain the maker's right to delete; reope
 
 test("Skip consumes one occurrence, cancel ends the rule, and a single undo also removes a new task", async () => {
   const { alice, key } = await two({ due: "2027-01-31", repeat: { from: "due", rule: { frequency: "monthly", end: { count: 3 } } } });
-  const { act, out } = await alice.me(cancelTask, { tasks: [key], skip: true }, seen(alice, key));
+  const { act, out } = await alice.me(skipTask, { tasks: [key] }, seen(alice, key));
   const next = all(alice).find(row => row.key !== key)!;
   assert.deepEqual(out.tasks, [next.key, key]);
   assert.deepEqual([alice.get(key).status, next.due, next.$.made.act], ["canceled", "2027-02-28", act]);
@@ -82,7 +82,7 @@ test("Skip consumes one occurrence, cancel ends the rule, and a single undo also
   await alice.me(cancelTask, { tasks: [other] });
   assert.equal(alice.get(other).repeat, null);
   await alice.me(reopenTask, { tasks: [other] });
-  await assert.rejects(alice.me(cancelTask, { tasks: [other], skip: true }), only("not-repeating"));
+  await assert.rejects(alice.me(skipTask, { tasks: [other] }), only("not-repeating"));
 });
 
 test("An agent can create, split, set and end repeat rules directly while respecting rights; patch still rejects repeat", async () => {
