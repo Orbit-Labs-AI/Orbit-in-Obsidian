@@ -223,7 +223,7 @@ export const choice = shape({
   take: text(100),
   original: flag(),
   by: text<PersonId>(80),
-  at: moment(),
+  at: maybe(moment()),
   text: text(400),
 });
 export type Choice = Of<typeof choice>;
@@ -235,7 +235,7 @@ const passageWas = shape({
   length: size,
   headings: list(text(300), 6),
   pointedBy: text<PersonId>(80),
-  at: moment(),
+  at: maybe(moment()),
 });
 export type PassageWas = Of<typeof passageWas>;
 
