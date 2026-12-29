@@ -84,6 +84,7 @@ export const stays = [
   { kind: "operation", id: "compose.set-work", gate: "never", zone: "content", rule: "internal", why: "Keeps on this device how far a move between notes has come, so that it can go on after a crash." },
   { kind: "operation", id: "compose.tell-moved", gate: "never", zone: "content", rule: "rights", why: "Comments and tasks of other people follow this record, so only the module that has just written both notes may make it." },
   { kind: "operation", id: "decision.conclude", gate: "never", zone: "work", rule: "final-acts", why: "Concludes a decision; one press by a person with Undo." },
+  { kind: "operation", id: "decision.keep-placements", gate: "never", zone: "work", rule: "internal", why: "Records only the decision positions found in a changed note on this device." },
   { kind: "operation", id: "decision.object", gate: "never", zone: "work", rule: "final-acts", why: "Raises or withdraws a personal objection to a vote outcome." },
   { kind: "operation", id: "decision.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens a concluded decision; opening a final act again stays with a person." },
   { kind: "operation", id: "decision.vote", gate: "never", zone: "work", rule: "final-acts", why: "Casts or changes the person’s own vote." },

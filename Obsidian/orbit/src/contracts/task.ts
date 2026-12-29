@@ -634,6 +634,12 @@ export class TieSources {
     return (key: string) => byKind.get(key.split(":", 1)[0]!)?.(key);
   }
 
+  related(task: TaskKey, look: Look, recorded: Iterable<Related> = []): Related[] {
+    const all = new Set(recorded);
+    for (const source of this.#sources.values()) for (const key of source.related?.(task, look) ?? []) all.add(key);
+    return [...all];
+  }
+
   watch(watch: Watch, refresh: () => void): Stop {
     let stops: Stop[] = [];
     const bind = () => {
@@ -650,6 +656,7 @@ export class TieSources {
 
 export interface TieSource {
   address?(key: string): string | undefined;
+  related?(task: TaskKey, look: Look): readonly Related[];
   read(key: string, look: Look): { readonly title: string; readonly state: "open" | "finished" | "canceled" } | undefined;
   forIndex?(look: Look): (key: string) => ReturnType<TieSource["read"]>;
   watch?(watch: Watch, refresh: () => void): Stop;

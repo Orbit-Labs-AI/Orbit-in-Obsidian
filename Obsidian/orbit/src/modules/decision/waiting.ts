@@ -1,6 +1,7 @@
 import { decisions, standing, vote, wordingOf, type DecisionKey } from "../../contracts/decision.ts";
 import { act } from "../../contracts/detail.ts";
 import type { Found, WaitingSource } from "../../contracts/inbox.ts";
+import type { DecisionNotes } from "./places.ts";
 import { digest, type Context } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
@@ -18,13 +19,13 @@ export const reminders = {
   again: { zh: "再看一次这个决定", en: "Look at this decision again" },
 };
 
-export const waitingDecisions = (context: Context): WaitingSource => ({
+export const waitingDecisions = (context: Context, notes: DecisionNotes): WaitingSource => ({
   read(eye) {
     const now = context.now(), today = localDay(now), me = eye.by.person, solo = context.workspace.kind === "solo";
     const entries: Found[] = [], rows = [...eye.all(decisions)], after = links(rows);
     let next = Infinity;
     for (const row of rows) {
-      if (row.archived || row.$.private || after.has(row.key) || blocked(row)) continue;
+      if (notes.visible(row, eye).archived || row.$.private || after.has(row.key) || blocked(row)) continue;
       const current = solo ? null : poll(row, eye, now), author = authorOf(row.$.made);
       if (current?.count.nextChangeAt) next = Math.min(next, current.count.nextChangeAt);
       const outcome = current ? current.outcome : standing(row);
@@ -48,7 +49,7 @@ export const waitingDecisions = (context: Context): WaitingSource => ({
   steps(one, stay) {
     if (stay.workspace.kind !== "team" || !one.revision) return [];
     const row = stay.get(decisions, one.item as DecisionKey);
-    if (!row || row.$.revision !== one.revision || row.several || row.archived || links(stay.all(decisions)).has(row.key)) return [];
+    if (!row || row.$.revision !== one.revision || row.several || notes.visible(row, stay).archived || links(stay.all(decisions)).has(row.key)) return [];
     const shown = showPoll(row, poll(row, stay, context.now()), stay.me, true);
     if (shown.reminder !== "vote" && shown.reminder !== "revote") return [];
     const item = { key: row.key, title: row.question, revision: row.$.revision }, wording = wordingOf(row);
