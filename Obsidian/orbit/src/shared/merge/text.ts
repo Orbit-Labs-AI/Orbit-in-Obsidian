@@ -69,7 +69,7 @@ export function mergeText(input: Three<string>, kind: Kind, work: Work): Draft {
   const base = input[0], note = kind === "note", byLine = kind === "lines"
   const conflicts: Draft["conflicts"] = []
   let text = "", from = 0
-  const pieces = cut(note ? footnotes(input) : input, note, work)
+  const pieces = cut(note ? footnotes(input, work) : input, note, work)
   const sets = byLine ? [] : moves(pieces, note, work)
   for (const [i, piece] of pieces.entries()) {
     const v = sets[i] ?? each(piece.v, (s, side) => read(s, side, note))

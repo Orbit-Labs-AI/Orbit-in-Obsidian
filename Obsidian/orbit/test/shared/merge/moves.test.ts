@@ -119,15 +119,12 @@ test("either choice about a deleted annotated section leaves no dangling footnot
   for (const [ours, theirs] of [[annotateFirst(false), annotateSecond], [annotateSecond, annotateFirst(false)]] as const) {
     const result = merge("note", { base: repeated, ours, theirs })
     assert.equal(result.clashes.length, 1)
+    const clash = result.clashes[0]!
+    assert.ok(clash.ours.includes("See details.") && clash.theirs.includes("See details."))
     for (const side of ["ours", "theirs"] as const) {
-      const text = apply(result.text, result.clashes[0]!, side)
-      assert.ok(text)
-      assert.ok(text.includes(first + "[^2]") && text.includes("[^2]: note for section 1"), text)
-      const kept = (side === "ours" ? ours : theirs) === annotateSecond
-      assert.equal(text.includes(second + "[^1]"), kept, text)
-      assert.equal(text.includes("[^1]: note for section 2"), kept, text)
-      assert.equal(text.split("[^1]").length, kept ? 3 : 1, text)
-      assert.equal(text.split("[^2]").length, 3, text)
+      const source = side === "ours" ? ours : theirs
+      const expected = source === annotateSecond ? source : source.replaceAll("[^1]", "[^2]")
+      assert.equal(apply(result.text, clash, side), expected)
     }
   }
 })

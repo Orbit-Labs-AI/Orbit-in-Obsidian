@@ -1,5 +1,6 @@
 import { parse } from "../markdown/parser.ts"
-import type { Three } from "./types.ts"
+import { link } from "./align.ts"
+import type { Three, Work } from "./types.ts"
 
 type Ref = { label: string; from: number; to: number; definition?: boolean }
 type Line = { from: number; to: number; refs: { at: number; label: string }[]; plain: string }
@@ -44,7 +45,7 @@ function lines(side: ReturnType<typeof scan>, names: Map<string, string>, rename
   return rows
 }
 
-export function footnotes(v: Three<string>): Three<string> {
+export function footnotes(v: Three<string>, work: Work): Three<string> {
   const [base, a, b] = v
   if (!a.includes("]:") || !b.includes("]:") || !a.includes("[^") || !b.includes("[^")) return v
   const left = scan(a), right = scan(b)
@@ -67,17 +68,22 @@ export function footnotes(v: Three<string>): Three<string> {
   }
   if (!names.size) return v
   const x = lines(left, names, false), y = lines(right, names, true)
-  const shared = new Map<string, Line[]>()
-  for (const row of x.toReversed()) {
-    if (!row.refs.length) continue
-    const list = shared.get(row.plain) ?? []
-    list.push(row)
-    shared.set(row.plain, list)
+  const original = base.split("\n")
+  function aligned(text: string, rows: Line[]) {
+    const at = new Map(rows.map(row => [row.from, row])), sites = new Map<number, Line>()
+    let from = 0
+    const plain = text.split("\n").map((line, i) => {
+      const row = at.get(from)
+      from += line.length + 1
+      if (row?.refs.length) sites.set(i, row)
+      return row?.plain ?? line
+    })
+    return link(original, plain, work, true).map(i => sites.get(i))
   }
-  for (const row of y) {
-    if (!row.refs.length) continue
-    const peer = shared.get(row.plain)?.pop()
-    if (peer) peer.refs = row.refs = [...peer.refs, ...row.refs].sort((a, b) => a.at - b.at)
+  const ours = aligned(a, x), theirs = aligned(b, y)
+  for (const [i, row] of ours.entries()) {
+    const peer = theirs[i]
+    if (row && peer) row.refs = peer.refs = [...row.refs, ...peer.refs].sort((a, b) => a.at - b.at)
   }
   const apply = (s: string, rows: Line[]) => {
     let result = "", start = 0

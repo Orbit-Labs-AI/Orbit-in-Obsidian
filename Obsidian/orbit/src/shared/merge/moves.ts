@@ -42,30 +42,37 @@ export function moves(pieces: Piece[], note: boolean, work: Work) {
     for (const [piece, v] of visible.entries()) {
       const old = v[0], fresh = v[side]
       const to = link(old.map(r => r.text), fresh.map(r => r.text), work)
-      const match = (r: Row, j: number, limit: number) => {
-        const q = fresh[j]!
-        let end = j + 1
-        while (end < limit && fresh[end]!.rank > q.rank) end++
-        peer.set(r, block(q, fresh[end - 1]!.index + 1))
-      }
-      for (const [i, j] of to.entries()) if (j >= 0) match(old[i]!, j, j + 1)
+      for (const [i, j] of to.entries()) if (j >= 0) peer.set(old[i]!, block(fresh[j]!))
       for (const [i, m, j, n] of gaps(to, fresh.length)) {
+        const after: Row[] = []
+        for (let k = j; k < n; k++) {
+          const row = fresh[k]!, r = base.get(row.text)
+          if (!r || r.literal || r.kind === "|" || row.literal || !unique.get(row.text)) after.push(row)
+          else if (i === m) moved.set(r, { row, piece, at: i })
+        }
         if (i === m) {
-          for (let k = j; k < n; k++) {
-            const row = fresh[k]!, r = base.get(row.text)
-            if (r && !r.literal && r.kind !== "|" && !row.literal && unique.get(row.text)) moved.set(r, { row, piece, at: i })
-          }
           const prev = old[i - 1]
-          if (prev?.kind && prev.rank < fresh[j]!.rank) match(prev, j - 1, n)
-        } else if (j === n) {
-          for (let k = i; k < m; k++) peer.set(old[k]!, [])
-        } else if (m - i === n - j) {
-          for (let k = i; k < m; k++) match(old[k]!, j + k - i, j + k - i + 1)
+          if (prev?.kind && prev.rank < fresh[j]!.rank) {
+            let end = j + 1
+            while (end < n && fresh[end]!.rank > prev.rank) end++
+            peer.set(prev, block(fresh[j - 1]!, fresh[end - 1]!.index + 1))
+          }
+          continue
+        }
+        const before = old.slice(i, m)
+        if (!after.length) {
+          for (const r of before) peer.set(r, [])
+        } else if (before.length === after.length) {
+          for (const [i, r] of before.entries()) peer.set(r, block(after[i]!))
         } else {
-          const before = old.slice(i, m), after = fresh.slice(j, n)
           const plain = (rows: Row[]) => rows.every((r, k) => !r.kind && !r.literal && r.index === rows[0]!.index + k)
           if (plain(before) && plain(after)) rewrapped.push({ before, after })
-          else if (m === i + 1) match(old[i]!, j, n)
+          else if (before.length === 1) {
+            const q = after[0]!
+            let end = 1
+            while (end < after.length && after[end]!.rank > q.rank && after[end]!.index === q.index + end) end++
+            peer.set(before[0]!, block(q, after[end - 1]!.index + 1))
+          }
         }
       }
     }
@@ -91,26 +98,28 @@ export function moves(pieces: Piece[], note: boolean, work: Work) {
       own.moved.set(prev, { row: q, piece, at: at - 2 })
     }
   }
-  const edits = new Map<Row, string>()
-  const remove = (rows: Row[]) => { for (const r of rows) edits.set(r, "") }
-  for (const r of new Set([...a.moved.keys(), ...b.moved.keys()])) {
+  const edits = new Map<Row, string>(), removed = new Set<Row>()
+  const remove = (rows: Row[]) => { for (const r of rows) removed.add(r) }
+  const render = (r: Row) => removed.has(r) ? "" : edits.get(r) ?? r.text
+  const moved = new Set([...a.moved.keys(), ...b.moved.keys()])
+  for (const r of [...moved].sort((x, y) => y.rank - x.rank)) {
     const left = a.moved.get(r), right = b.moved.get(r)
     if (left && right) {
       const first = left.piece < right.piece || left.piece === right.piece && left.at <= right.at
       remove(block((first ? right : left).row))
     } else {
       const target = (left ?? right)!.row, rows = (left ? b : a).peer.get(r)
-      if (!rows || rows.some(q => q.literal || edits.has(q))) continue
+      if (!rows || removed.has(target) || edits.has(target) || rows.some(q => q.literal)) continue
       if (join(rows) === join(block(r))) continue
       if (!rows.length) remove(block(target))
-      else edits.set(target, join(rows.slice(0, rows.findLastIndex(q => q.text.trim()) + 1)))
+      else edits.set(target, rows.slice(0, rows.findLastIndex(q => q.text.trim()) + 1).map(render).join(""))
       remove(rows)
     }
     remove(block(r))
   }
-  if (edits.size) for (const v of sets) {
-    for (const [side, rows] of v.entries()) if (rows.some(r => edits.has(r))) {
-      const value = rows.map(r => edits.get(r) ?? r.text).join("")
+  if (removed.size) for (const v of sets) {
+    for (const [side, rows] of v.entries()) if (rows.some(r => removed.has(r) || edits.has(r))) {
+      const value = rows.map(render).join("")
       v[side] = read(value, side, note)
     }
   }
