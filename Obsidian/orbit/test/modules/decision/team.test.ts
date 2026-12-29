@@ -1,16 +1,70 @@
 import { test } from "node:test";
 import { taskRead } from "../../../src/modules/decision/proposal.ts";
 import assert from "node:assert/strict";
+import { rowOf } from "../../../scripts/settings/all.ts";
 import {
-  applyDecision, archiveDecision, conclude, correctWording, decisions, objectToDecision, reopenDecision, reword,
-  startVote, turned, updateDecision, vote, withdraw,
+  applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, objectToDecision, reopenDecision, reword,
+  defaultTieBreaker, setTieBreaker, startVote, turned, updateDecision, vote, withdraw,
 } from "../../../src/contracts/decision.ts";
 import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
-import { resolveConflict } from "../../../src/kernel/index.ts";
+import { members, type Member, type Members } from "../../../src/contracts/identity.ts";
+import { contract, give, implement, resolveConflict, updateSettings } from "../../../src/kernel/index.ts";
 import { ballotWriter } from "../../../src/modules/decision/ballots.ts";
 import { only } from "../task/fixture.ts";
 import { asks, desk } from "./fixture.ts";
+
+test("the released team default and its setter keep their keys while team.json stores tieBreaker", { tags: ["decision.tie-breaker"] }, () => {
+  assert.deepEqual(defaultTieBreaker.replaces, [{ key: "team/orbit-identity/setting/team.tieBreaker" }]);
+  assert.deepEqual(rowOf(defaultTieBreaker).replaces, [{ edition: "team", plugin: "orbit-identity", key: "tieBreaker" }]);
+  assert.deepEqual(setTieBreaker.replaces, ["team/orbit-identity/operation/team.set"]);
+});
+
+test("a maintained team default is captured only on new decisions and never replaces the draft's own choice", { tags: ["decision.tie-breaker"] }, async t => {
+  const bob: Member = { key: "bob", name: "Bobby", also: ["B"], ids: ["bob", "earlier"], hue: 0, me: false, left: false, stands: "confirmed" };
+  let roster: Member[] = [bob];
+  const directory: Members = {
+    list: () => roster, of: id => roster.find(person => person.ids.includes(id)) ?? null,
+    groups: () => [], folder: () => null,
+  };
+  const of = contract({ id: "identity", points: [members], gives: [give(members, { id: "identity.members", feature: "identity.members", data: {} })] });
+  const { a, b, ask, meet, decision, world } = await desk({}, [{ of, load: async () => ({ default: implement(of, () => ({ gives: { "identity.members": directory } })) }) }]);
+  t.after(async () => { await a.device.close(); await b.device.close(); });
+  const set = (tieBreaker: string) => a.call(setTieBreaker, { tieBreaker });
+  const agent = a.orbit.as({ person: a.me.me, agent: { id: "helper" } }, "agent");
+  const team = (value: string) => ({ for: "team" as const, set: { [defaultTieBreaker.id]: value } });
+  await assert.rejects(b.call(setTieBreaker, { tieBreaker: "bob" }));
+  await assert.rejects(b.call(updateSettings, team("bob")));
+  a.orbit.setRole("maintainer");
+  await assert.rejects(world.finish(agent.call(setTieBreaker, { tieBreaker: "bob" })), only("person-only"));
+  for (const id of ["Bobby", "B", "earlier", "me", "missing"]) await assert.rejects(set(id), only("voting-rules"));
+  await set("bob");
+  assert.equal(a.me.setting(defaultTieBreaker), "bob");
+  assert.equal((await a.get(decision)).poll?.tieBreaker, "ann");
+  const captured = await ask({ open: true }), custom = await ask({ tieBreaker: "ann" });
+  await meet();
+  assert.equal(b.me.setting(defaultTieBreaker), "bob");
+  const byMember = (await b.call(createDecision, { question: "Where next?" })).out.decisions[0]!;
+  assert.equal(b.me.get(decisions, byMember)?.tieBreaker, "bob");
+  assert.equal((await b.get(captured)).poll?.tieBreaker, "bob");
+  assert.equal((await b.get(custom)).poll?.tieBreaker, "ann");
+  await assert.rejects(b.call(updateSettings, { for: "person", set: team("ann").set }));
+  roster = [{ ...bob, left: true }];
+  await assert.rejects(ask(), only("voting-rules"));
+  roster = [{ ...bob, stands: "disputed" }];
+  await assert.rejects(set("bob"), only("voting-rules"));
+  roster = [bob, { ...bob, key: "other", ids: ["other", "bob"] }];
+  await assert.rejects(set("bob"), only("voting-rules"));
+  await set("");
+  assert.equal((await a.get(await ask())).poll?.tieBreaker, "ann");
+  assert.equal((await a.get(captured)).poll?.tieBreaker, "bob");
+  roster = [bob];
+  await a.call(updateSettings, team("Bobby"));
+  await assert.rejects(ask(), only("voting-rules"));
+  assert.equal((await a.get(await ask({ tieBreaker: "ann" }))).poll?.tieBreaker, "ann");
+  await a.call(updateSettings, team("bob"));
+  assert.equal((await a.get(await ask())).poll?.tieBreaker, "bob");
+});
 
 test("offline votes merge once under their own names, survive restart, and only the named voter breaks a tie", { tags: ["decision.vote","decision.state","decision.tie","decision.tie-breaker","decision.start-end"] }, async () => {
   const { a, b, decision, world, meet, open, start } = await desk({ tieBreaker: "bob", quorum: 2 });

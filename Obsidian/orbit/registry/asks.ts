@@ -141,6 +141,7 @@ export const stays = [
   { kind: "operation", id: "decision.purge-draft", gate: "never", zone: "work", rule: "internal", why: "Permanently deletes a discarded decision draft after its 10-second Undo window; only the module calls it." },
   { kind: "operation", id: "decision.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens a concluded decision; opening a final act again stays with a person." },
   { kind: "operation", id: "decision.restore-draft", gate: "never", zone: "work", rule: "only-person-knows", why: "Restores a discarded decision draft within 10 seconds only for the account that wrote it." },
+  { kind: "operation", id: "decision.set-tie-breaker", gate: "never", zone: "work", rule: "rights", why: "Only a maintainer may choose or clear the default tie-breaker for new team decisions." },
   { kind: "operation", id: "decision.vote", gate: "never", zone: "work", rule: "final-acts", why: "Casts or changes the person’s own vote." },
   { kind: "operation", id: "decision.withdraw-vote", gate: "never", zone: "work", rule: "final-acts", why: "Takes back the person’s own vote." },
   { kind: "operation", id: "delivery.allow", gate: "never", zone: "agent", rule: "rights", why: "Only the owner may let a trusted device wake this agent once or for later requests, or withdraw that permission." },
