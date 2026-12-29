@@ -76,7 +76,7 @@ const box = (high: string, wide: string, draw: ReturnType<typeof list>) => creat
 const manyTasks = entries("list-many", many), tasks = entries("list"), narrow = entries("list-narrow"), apart = entries("list-apart", TASKS.filter(task => ["T-104", "T-106", "T-108"].includes(task.id))), picked = entries("list-chosen", TASKS.filter(task => task.project === "guide" && task.state !== "done"));
 
 export const examples: readonly Example[] = [
-  { name: ["目录：两个项目的任务", "A table of contents: the tasks of two projects"], shows: ["rest", "done"], draw: () => list<Task>({ ...tasks, heads: true }) },
+  { name: ["目录：两个项目的任务", "A table of contents: the tasks of two projects"], shows: ["rest", "done"], draw: () => list<Task>({ ...tasks, rows: TASKS.filter(task => task.id !== "T-108"), heads: true }) },
   { name: ["收件箱", "An inbox"], shows: ["unread"], draw: () => list<News>({ label: ["收件箱", "Inbox"], empty: ["都看过了。", "All read."], place: "inbox", rows: NEWS, id: news => news.id, name: news => said(news)[0], title: said, facts: newsFacts, group: news => news.day, groups: [{ id: "today", name: ["今天", "Today"] }, { id: "before", name: ["更早", "Earlier"] }], unread: news => news.fresh, actions: read, onOpen: () => {} }) },
   { name: ["搜索结果", "Search hits"], shows: ["found"], draw: () => list<Hit>({ label: ["搜索结果", "Search hits"], empty: ["没有找到。", "Nothing found."], place: "hits", rows: HITS, id: hit => hit.id, name: hit => hit.note, facts: hitFacts, more: hit => hit.text, onOpen: () => {} }) },
   { name: ["筛选后只剩几项子任务", "A filter has left only some subtasks"], shows: ["apart"], draw: () => list<Task>({ ...apart, group: undefined }) },
