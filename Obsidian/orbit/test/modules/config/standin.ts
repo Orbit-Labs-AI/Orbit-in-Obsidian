@@ -71,7 +71,7 @@ export function loadRegisterSettings(ids?: readonly string[]): readonly Setting[
       ...(row.restarts ? { restarts: true } : {}),
     }));
   }
-  return out;
+  return ids ? ids.flatMap(id => out.filter(row => row.id === id)) : out;
 }
 
 export function createStandinStay(options: StandinOptions = {}): {

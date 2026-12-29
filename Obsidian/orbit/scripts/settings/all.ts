@@ -38,7 +38,9 @@ export function rowOf(option: Setting): RegisterSetting {
   const replaces = (option.replaces ?? []).map(({ key }) => {
     const match = /^(team|personal)\/([^/]+)\/setting\/(.+)$/.exec(key);
     if (!match) throw new Error(`${option.id}: invalid old setting key ${key}`);
-    return { edition: match[1]!, plugin: match[2]!, key: match[3]! };
+    const [, edition, plugin, field] = match as [string, string, string, string];
+    const nested = plugin === "orbit-board" && (field === "watchedFolders" || field === "excludedFolders");
+    return { edition, plugin, key: nested ? "scope." + field : field };
   });
   return {
     ...option, page, group, replaces, type: describe(option.type.json, option),

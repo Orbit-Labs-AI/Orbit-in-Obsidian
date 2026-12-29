@@ -264,10 +264,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "lifecycle.archive-folder", "lifecycle.archive-days", "lifecycle.attachment-lists"
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "归档位置、保留天数和附件清单",
+        "en": "archive location, retention and attachment lists"
       },
       {
         "of": [

@@ -262,7 +262,7 @@ export const excludedFolders = setting({
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },
-  what: { zh: "Orbit 不在这些文件夹里寻找任务和提及，也不创建或修改笔记。仍可阅读和评论。", en: "Orbit looks for no tasks or mentions here and does not create or change notes. You can still read and comment." },
+  what: { zh: "你仍可阅读和评论，但 Orbit 不在这些文件夹里查找任务和提及，也不创建或修改笔记。", en: "You can still read and comment, but Orbit neither scans these folders for tasks or mentions nor creates or changes notes there." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
     one: { zh: "Orbit 不写入{<first>}里的笔记。", en: "Orbit leaves notes in {<first>} unchanged." },

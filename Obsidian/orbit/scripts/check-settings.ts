@@ -376,13 +376,13 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
       const pageIdsFromFile = pages.map(p => p.id);
       const contractPageIds = Object.keys(places);
       if (JSON.stringify(pageIdsFromFile) !== JSON.stringify(contractPageIds)) {
-        fail(`contracts/config.ts places keys (${contractPageIds.join(",")}) differ from pages.jsonl (${pageIdsFromFile.join(",")})`);
+        fail(`contracts/config.ts places keys (${contractPageIds.join(",")}) differ from pages.ts (${pageIdsFromFile.join(",")})`);
       }
       for (const page of pages) {
         const expected = places[page.id] ?? [];
         const actual = (page.groups ?? []).map((g: any) => g.id);
         if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-          fail(`contracts/config.ts places[${page.id}] (${expected.join(",")}) differs from pages.jsonl (${actual.join(",")})`);
+          fail(`contracts/config.ts places[${page.id}] (${expected.join(",")}) differs from pages.ts (${actual.join(",")})`);
         }
       }
     }
@@ -491,7 +491,8 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
         const at = `${ctx} says.${key}.${language}`;
         const raw = entry[language];
         checkSentence(raw, value, language, at);
-        if (s.for === "device" && !(language === "zh" ? /这台设备/ : /\bthis device\b/i).test(raw)) {
+        const computer = s.when?.device === "computer" && (language === "zh" ? /这台电脑/ : /\bthis computer\b/i).test(raw);
+        if (s.for === "device" && !computer && !(language === "zh" ? /这台设备/ : /\bthis device\b/i).test(raw)) {
           fail(`${at}: holds on this device only and doesn't say so`);
         }
         sentenceCount += 1;
@@ -548,7 +549,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     else for (const w of s.words) if (!w?.zh?.trim() || !w?.en?.trim()) fail(`${ctx}: words entry missing zh/en`);
 
     const place = groups.get(`${s.page}/${s.group}`);
-    if (!place) fail(`${ctx}: no group "${s.page}/${s.group}" in pages.jsonl`);
+    if (!place) fail(`${ctx}: no group "${s.page}/${s.group}" in pages.ts`);
     else {
       place.used = true;
       if (place.group.as === "lines" && s.page !== "team" && !s.short) fail(`${ctx}: stands in lines and has no short name`);
@@ -652,7 +653,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
 
   for (const part of parts) {
     const ctx = `parts.jsonl (${part.id})`, place = groups.get(`${part.page}/${part.group}`);
-    if (!place?.group.parts?.some((one: any) => one.part === part.id)) fail(`${ctx}: pages.jsonl doesn't have it in ${part.page}/${part.group}`);
+    if (!place?.group.parts?.some((one: any) => one.part === part.id)) fail(`${ctx}: pages.ts doesn't have it in ${part.page}/${part.group}`);
     for (const field of ["why", "does"]) if (!part[field]?.trim()) fail(`${ctx}: missing ${field}`);
     const alone = place?.page.when?.workspace !== "team";
     for (const [key, entry] of Object.entries<any>({ name: part.name, ...part.says, ...part.captions, ...part.notes })) for (const language of ["zh", "en"] as const) {
@@ -664,31 +665,31 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     for (const [key, entry] of Object.entries<any>(part.says)) for (const language of ["zh", "en"] as const) checkSentence(entry[language] ?? "", "Minimal", language, `${ctx} says.${key}.${language}`);
   }
 
-  for (const [at, { group, used }] of groups) if (!used && !group.parts) fail(`pages.jsonl: nothing stands in ${at}`);
+  for (const [at, { group, used }] of groups) if (!used && !group.parts) fail(`pages.ts: nothing stands in ${at}`);
   const settingsById = new Map(register.map(x => [x.data.id, x.data]));
   for (const page of pages) {
     if ((page.groups ?? []).some((g: any) => g.level === "advanced") !== Boolean(page.advanced?.length)) {
-      fail(`pages.jsonl: ${page.id} doesn't say what waits in Advanced`);
+      fail(`pages.ts: ${page.id} doesn't say what waits in Advanced`);
     }
     for (const entry of [page.name, ...page.what, ...page.advanced ?? [], ...(page.groups ?? []).map((g: any) => g.name)].filter(Boolean)) {
-      checkForbidden(entry.zh, `pages.jsonl ${page.id}`);
-      checkForbidden(entry.en, `pages.jsonl ${page.id}`);
+      checkForbidden(entry.zh, `pages.ts ${page.id}`);
+      checkForbidden(entry.en, `pages.ts ${page.id}`);
     }
     const idsOf = (groups: readonly any[]) => [...register.filter(x => x.data.page === page.id && groups.some(g => g.id === x.data.group)).map(x => x.data.id), ...groups.flatMap(g => (g.parts ?? []).map((one: any) => one.part))];
     const main = (page.groups ?? []).filter((g: any) => g.level === "main"), rest = (page.groups ?? []).filter((g: any) => g.level === "advanced");
     for (const [where, topics, ids] of [["its line", page.what, [...page.parts ?? [], ...idsOf(main.length ? main : rest)]], ["Advanced", page.advanced ?? [], idsOf(rest)]] as const) {
-      for (const id of ids) if (!topics.some((topic: any) => speaksOf(topic, id))) fail(`pages.jsonl: ${where} of ${page.id} doesn't speak of ${id}`);
+      for (const id of ids) if (!topics.some((topic: any) => speaksOf(topic, id))) fail(`pages.ts: ${where} of ${page.id} doesn't speak of ${id}`);
     }
     const everything = [...page.parts ?? [], ...idsOf(page.groups ?? [])];
-    for (const topic of [...page.what, ...page.advanced ?? []]) if (!everything.some(id => speaksOf(topic, id))) fail(`pages.jsonl: ${page.id} speaks of ${topic.en}, which isn't on it`);
+    for (const topic of [...page.what, ...page.advanced ?? []]) if (!everything.some(id => speaksOf(topic, id))) fail(`pages.ts: ${page.id} speaks of ${topic.en}, which isn't on it`);
     const partsHere = [...(page.parts ?? []), ...(page.groups ?? []).flatMap((g: any) => (g.parts ?? []).map((one: any) => one.part))];
     if (page.tells && settingsById.get(page.tells)?.page !== page.id && !partsHere.includes(page.tells)) {
-      fail(`pages.jsonl: ${page.id} tells ${page.tells}, which isn't on it`);
+      fail(`pages.ts: ${page.id} tells ${page.tells}, which isn't on it`);
     }
     for (const group of page.groups ?? []) {
       for (const { part, after } of group.parts ?? []) {
         if (after !== "ui.look" && after !== "identity.workspace" && !settingsById.has(after)) {
-          fail(`pages.jsonl: ${part} after ${after}, which is no setting`);
+          fail(`pages.ts: ${part} after ${after}, which is no setting`);
         }
       }
     }
@@ -697,7 +698,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const commandIds = new Set<string>(commandRows.filter(x => x.id).map(x => x.id));
   const everyValue = (s: RegisterSetting): readonly unknown[] | null => s.type.kind === "flag" ? [true, false] : s.type.kind === "one" ? Object.keys(s.type.options ?? {}) : null;
   for (const f of finds) {
-    const ctx = `finds.jsonl (${f.id})`;
+    const ctx = `finds.ts (${f.id})`;
     for (const entry of f.kind === "moved" ? [f.name, f.now] : [f.says, ...(f.causes ?? []).flatMap((c: any) => [c.says, c.fix, c.looks]).filter(Boolean)]) {
       checkForbidden(entry.zh, ctx);
       checkForbidden(entry.en, ctx);
