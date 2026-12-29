@@ -86,8 +86,10 @@ abstract class View {
   readonly openSlips = state<ReadonlySet<string>>(new Set());
   readonly drafts: FieldDrafts;
   readonly life: Life;
-  readonly #restoredTyped = new Map<string, State<string>>();
+  readonly #restoredStored = new Map<string, { readonly signal: State<string>; last: string }>();
+  readonly #restoredTyped = new Map<string, string>();
   readonly #restoredProblem = new Map<string, State<Words | null>>();
+  readonly focusedRestored = state<ReadonlySet<string>>(new Set());
 
   constructor(screen: Screen, source: Source, workspace: Workspace, life: Life, parts: readonly string[]) {
     this.screen = screen;
@@ -117,10 +119,15 @@ abstract class View {
     };
     return { min, max, whole, validate };
   }
-  #restoredInput(slot: string, initial: string): State<string> {
-    let found = this.#restoredTyped.get(slot);
-    if (!found) this.#restoredTyped.set(slot, found = state(initial));
-    return found;
+  #restoredValue(slot: string, storedText: string): State<string> {
+    let found = this.#restoredStored.get(slot);
+    if (!found) {
+      this.#restoredStored.set(slot, found = { signal: state(storedText), last: storedText });
+    } else if (found.last !== storedText) {
+      found.last = storedText;
+      found.signal.value = storedText;
+    }
+    return found.signal;
   }
   #restoredError(slot: string): State<Words | null> {
     let found = this.#restoredProblem.get(slot);
@@ -187,31 +194,44 @@ abstract class View {
       if (clearOnEmpty && !raw.trim()) this.drafts.clear(slot);
       else this.recordDraft(slot, raw, base);
     };
-    return h("div", {
-      onInput: (event: Event) => {
-        if ((event as InputEvent).isComposing) return;
-        const el = event.target as HTMLInputElement | HTMLTextAreaElement | null;
-        if (el && "value" in el) capture(el.value);
-      },
-      onCompositionEnd: (event: Event) => {
-        const el = event.target as HTMLInputElement | HTMLTextAreaElement | null;
-        if (el && "value" in el) capture(el.value);
-      },
-      onKeyDown: (event: KeyboardEvent) => {
-        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.isComposing) {
-          const el = event.target as HTMLInputElement | null;
-          if (el && "value" in el) queueMicrotask(() => { capture(el.value); });
-        }
-      },
-      onKeyUp: (event: KeyboardEvent) => {
-        if (event.key !== "Escape" || event.isComposing) return;
-        const el = event.target as HTMLInputElement | null;
-        if (query ? !query.peek() : el && el.value === baseText) this.drafts.clear(slot);
-      },
-      onClick: () => {
-        if (query && !query.peek()) this.drafts.clear(slot);
-      },
-    }, child);
+    return [
+      child,
+      h(Native, {
+        key: `watch:${slot}`,
+        mount: (el: HTMLElement, life: Life) => {
+          el.hidden = true;
+          const host = el.parentElement;
+          if (!host) return;
+          life.on(host, "input", event => {
+            if ((event as InputEvent).isComposing) return;
+            const target = event.target as HTMLInputElement | HTMLTextAreaElement | null;
+            if (target && "value" in target) capture(target.value);
+          });
+          life.on(host, "compositionend", event => {
+            const target = event.target as HTMLInputElement | HTMLTextAreaElement | null;
+            if (target && "value" in target) capture(target.value);
+          });
+          life.on(host, "keydown", event => {
+            const ke = event as KeyboardEvent;
+            if ((ke.key === "ArrowUp" || ke.key === "ArrowDown") && !ke.isComposing) {
+              const target = ke.target as HTMLInputElement | null;
+              if (target && "value" in target) queueMicrotask(() => { capture(target.value); });
+            }
+          });
+          life.on(host, "keyup", event => {
+            const ke = event as KeyboardEvent;
+            if (ke.key !== "Escape" || ke.isComposing) return;
+            const target = ke.target as HTMLInputElement | null;
+            if (query ? !query.peek() : clearOnEmpty ? target && !target.value.trim() : target && target.value === baseText) {
+              this.drafts.clear(slot);
+            }
+          });
+          life.on(host, "click", () => {
+            if (query && !query.peek()) this.drafts.clear(slot);
+          });
+        },
+      }),
+    ];
   }
   opened(name: string, close: () => void): Child {
     const field = this.source.data.fields[name]!, control = controlOf(field.type);
@@ -271,21 +291,31 @@ abstract class View {
       },
     });
   }
-  restoredPlain(name: string, draft: SavedDraft): Child {
+  restoredPlain(name: string, draft: SavedDraft | undefined): Child {
     const field = this.source.data.fields[name]!, { type, unit } = field, { min, max, validate } = this.plainSchema(type);
     const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
-    const overtaken = draft.base !== null && storedText !== draft.base.text;
-    const typed = this.#restoredInput(name, draft.text), problem = this.#restoredError(name);
-    if (typed.peek() !== draft.text) typed.value = draft.text;
+    const base = draft?.base ?? { text: storedText, revision: this.source.seen()?.revision ?? "" };
+    const overtaken = draft !== undefined && draft.base !== null && storedText !== draft.base.text;
+    const storedSignal = this.#restoredValue(name, storedText), problem = this.#restoredError(name);
+    const currentRaw = () => this.#restoredTyped.get(name) ?? draft?.text ?? storedText;
+    const blurRestored = () => {
+      this.#restoredStored.delete(name);
+      if (!this.focusedRestored.peek().has(name)) return;
+      const next = new Set(this.focusedRestored.peek());
+      next.delete(name);
+      this.focusedRestored.value = next;
+    };
     const discard = () => {
       problem.value = null;
+      this.#restoredStored.delete(name);
       this.#restoredTyped.delete(name);
+      blurRestored();
       this.drafts.clear(name);
       this.source.forget(name);
     };
     const save = async (event?: Event) => {
       if (overtaken) return;
-      const raw = typed.peek(), invalid = validate(raw);
+      const raw = currentRaw(), invalid = validate(raw);
       if (invalid) { problem.value = invalid; return; }
       problem.value = null;
       const ok = await this.commit(name, raw.trim() ? Number(raw) : null, event, this.source.seen());
@@ -295,28 +325,14 @@ abstract class View {
     };
     const onTyped = (raw: string) => {
       problem.value = null;
-      typed.value = raw;
-      this.recordDraft(name, raw, draft.base);
+      this.#restoredTyped.set(name, raw);
+      this.recordDraft(name, raw, base);
     };
     return [
-      h("div", {
+      h(PlainField, {
         key: `restored:${name}`,
-        onInput: (event: Event) => {
-          if ((event as InputEvent).isComposing) return;
-          const el = event.target as HTMLInputElement | null;
-          if (el && "value" in el) onTyped(el.value);
-        },
-        onCompositionEnd: (event: Event) => {
-          const el = event.target as HTMLInputElement | null;
-          if (el && "value" in el) onTyped(el.value);
-        },
-        onKeyDownCapture: (event: KeyboardEvent) => {
-          if (event.isComposing) return;
-          if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); void save(event); }
-          else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); discard(); }
-        },
-      }, h(PlainField, {
-        label: this.nameOf(name), value: typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate,
+        label: this.nameOf(name), value: storedSignal, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate,
+        keep: { read: () => draft ? { values: { value: draft.text }, since: { value: draft.base?.text ?? storedText }, sent: {} } : null, write: () => true },
         ...(problem.value && { problem: problem.value }),
         ...(overtaken && { changed: {
           ...(this.workspace === "solo" && { who: words.elsewhereWord }),
@@ -324,7 +340,50 @@ abstract class View {
           keep: () => { this.drafts.rebase(name, storedText, this.source.seen()?.revision ?? ""); },
           take: discard,
         } }),
-      })),
+      }),
+      h(Native, {
+        key: `restored:${name}:watch`,
+        mount: (el: HTMLElement, life: Life) => {
+          el.hidden = true;
+          const host = el.closest(".orbit-property-list-value") ?? el.parentElement;
+          if (!host) return;
+          life.on(host, "focusin", () => {
+            if (this.focusedRestored.peek().has(name)) return;
+            const next = new Set(this.focusedRestored.peek());
+            next.add(name);
+            this.focusedRestored.value = next;
+          });
+          life.on(host, "focusout", event => {
+            const to = (event as FocusEvent).relatedTarget as Node | null;
+            if (to && host.contains(to)) return;
+            blurRestored();
+          });
+          life.on(host, "input", event => {
+            if ((event as InputEvent).isComposing) return;
+            const target = event.target as HTMLInputElement | null;
+            if (target && "value" in target) onTyped(target.value);
+          });
+          life.on(host, "compositionend", event => {
+            const target = event.target as HTMLInputElement | null;
+            if (target && "value" in target) onTyped(target.value);
+          });
+          life.on(host, "keydown", event => {
+            const ke = event as KeyboardEvent;
+            if (ke.isComposing) return;
+            if (ke.key === "Enter") { ke.preventDefault(); ke.stopPropagation(); void save(ke); }
+            else if (ke.key === "ArrowUp" || ke.key === "ArrowDown") {
+              const target = ke.target as HTMLInputElement | null;
+              if (target && "value" in target) queueMicrotask(() => { onTyped(target.value); });
+            }
+          }, { capture: true });
+          life.on(host, "keyup", event => {
+            const ke = event as KeyboardEvent;
+            if (ke.key !== "Escape" || ke.isComposing) return;
+            const target = ke.target as HTMLInputElement | null;
+            if (target && target.value === storedText) discard();
+          });
+        },
+      }),
       overtaken
         ? h(AlertBar, { key: `restored:${name}:bar`, tone: "warn", text: words.draftOvertaken })
         : h(AlertBar, {
@@ -348,6 +407,7 @@ abstract class View {
         const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
         const overtaken = draft.base !== null && storedText !== draft.base.text;
         const parsed = parseNaturalDate(draft.text);
+        const parsedDay = parsed && "value" in parsed ? parsed.value : null;
         const barText = overtaken
           ? fill(words.draftFieldChanged, { field: this.nameOf(name), text: asWritten(draft.text), saved: savedSaid ?? words.nothing })
           : fill(words.draftField, { field: this.nameOf(name), text: asWritten(draft.text) });
@@ -356,9 +416,9 @@ abstract class View {
             { label: words.keepMine, onPress: () => { this.drafts.rebase(name, storedText, this.source.seen()?.revision ?? ""); } },
             { label: words.discard, onPress: () => { this.drafts.clear(name); } },
           ] as const
-          : parsed?.ok
+          : parsedDay
             ? [
-              { label: words.save, onPress: async ({ event }: From) => { if (await this.commit(name, parsed.day, event, this.source.seen()) !== false) this.drafts.clear(name); } },
+              { label: words.save, onPress: async ({ event }: From) => { if (await this.commit(name, parsedDay, event, this.source.seen()) !== false) this.drafts.clear(name); } },
               { label: words.discard, onPress: () => { this.drafts.clear(name); } },
             ] as const
             : [{ label: words.discard, onPress: () => { this.drafts.clear(name); } }] as const;
@@ -404,7 +464,9 @@ abstract class View {
       const field = this.source.data.fields[name]!, said = this.said(name, values[name]);
       const writable = Boolean(field.write && this.source.may(name));
       const draft = writable && controlOf(field.type) === "number" ? this.restoredDraft(name) : undefined;
-      if (draft) return { id: name, name: this.nameOf(name), draw: this.restoredPlain(name, draft) };
+      if (draft || (writable && controlOf(field.type) === "number" && this.focusedRestored.value.has(name))) {
+        return { id: name, name: this.nameOf(name), draw: this.restoredPlain(name, draft) };
+      }
       return writable ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
         : { id: name, name: this.nameOf(name), draw: said ?? (field.empty ? pair(field.empty) : words.nothing) };
     });
@@ -424,12 +486,12 @@ abstract class View {
   draft(field: string): readonly [string, ...string[]] { const { stay } = this.screen.desk.ports; return ["detail", stay.me, stay.workspace.name, this.source.key, field]; }
 }
 
-function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>) {
+function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>) {
   const values = shownOf(page.now.value)?.values ?? {};
   const filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0 || Boolean(drafts?.has(`add:${part.name}`))).map(part => part.name));
   const out = arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
-  if (!drafts?.size) return out;
-  const extra = out.add.filter(name => page.data.fields[name]?.in === "facts" && controlOf(page.data.fields[name]!.type) === "number" && drafts.has(name));
+  if (!drafts?.size && !focused?.size) return out;
+  const extra = out.add.filter(name => page.data.fields[name]?.in === "facts" && controlOf(page.data.fields[name]!.type) === "number" && (drafts?.has(name) || focused?.has(name)));
   return extra.length ? { ...out, facts: [...out.facts, ...extra], add: out.add.filter(name => !extra.includes(name)) } : out;
 }
 export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length > 0;
@@ -452,7 +514,8 @@ export class PageView extends View {
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
     this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(true)]));
-    life.own(page.writes({ settle: () => this.drafts.settle(), get field() { return this.drafts.writing; } }));
+    const { drafts } = this;
+    life.own(page.writes({ settle: () => drafts.settle(), get field() { return drafts.writing; } }));
   }
 
   path(): Child {
@@ -758,7 +821,7 @@ export class PageView extends View {
     }), list({ ...this.rows(part), rows }));
   }
 
-  readonly arranged = derived(() => arrangedOf(this.page, this.drafts.entries.value));
+  readonly arranged = derived(() => arrangedOf(this.page, this.drafts.entries.value, this.focusedRestored.value));
   body(): Child {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
@@ -830,7 +893,7 @@ export class BlankView extends View {
   body(): Child {
     const { blank, screen } = this, { creates, fields, parts, kind } = blank.data, values = blank.values.value, workspace = this.workspace, states = creates!.states;
     const arranged = arrange(blank.data, {}, values, new Set(), name => blank.may(name), workspace);
-    const draftFacts = arranged.add.filter(name => fields[name]?.in === "facts" && controlOf(fields[name]!.type) === "number" && this.hasDraft(name));
+    const draftFacts = arranged.add.filter(name => fields[name]?.in === "facts" && controlOf(fields[name]!.type) === "number" && (this.hasDraft(name) || this.focusedRestored.value.has(name)));
     const facts = [...arranged.facts, ...draftFacts], add = arranged.add.filter(name => !draftFacts.includes(name)), said = arranged.sentence;
     const path = Object.entries(fields).filter(([, field]) => field.in === "path").map(([name]) => name);
     const at = states ? String(values[states.field] ?? states.normal) : "", waits = screen.desk.waiting.value.filter(one => one.key !== blank.key).at(-1), trouble = blank.trouble.value;
