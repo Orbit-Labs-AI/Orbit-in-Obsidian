@@ -45,7 +45,7 @@ test("pulling one edge never moves the opposite one and stops at the least size 
   }
 });
 
-test("the rows drawn always cover the view, whatever heights were measured", () => {
+test("the rows drawn always cover the view, whatever heights were measured", { tags: ["ui.chunked-lists"] }, () => {
   const heights = new Heights<number>(32), keys = Array.from({ length: 2000 }, (_, index) => index);
   heights.setKeys(keys);
   assert.equal(heights.total, 64000);
@@ -59,7 +59,7 @@ test("the rows drawn always cover the view, whatever heights were measured", () 
   assert.deepEqual(seen(new Heights(32), 0, 600, 6), [0, 0]);
 });
 
-test("a row that is measured above the view tells by how much the view has to follow", () => {
+test("a row that is measured above the view tells by how much the view has to follow", { tags: ["ui.chunked-lists"] }, () => {
   const heights = new Heights<string>(30);
   heights.setKeys(["a", "b", "c", "d"]);
   assert.deepEqual(heights.measure([["a", 50], ["d", 90]], 2), { changed: true, moved: 20 });

@@ -14,7 +14,7 @@ import {
   type FieldOptions,
   type FieldsService,
   type ShowOptions,
-  type ShownHandle,
+  type MarkdownHandle,
   type TextHandle,
   type TextOptions,
 } from "../contracts/editor.ts";
@@ -216,7 +216,7 @@ export function createEditorServices(
           text(parent: HTMLElement, textOptions: TextOptions): TextHandle {
             return settleLate(trackOpen(factory.text(host, parent, textOptions)));
           },
-          show(parent: HTMLElement, showOptions: ShowOptions): ShownHandle {
+          show(parent: HTMLElement, showOptions: ShowOptions): MarkdownHandle {
             return settleLate(factory.show(host, parent, showOptions));
           },
         };
