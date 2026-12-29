@@ -146,7 +146,7 @@ test("an imported task without an author is not credited to the importer, and a 
     const sum = await store.hash([place, by ?? null, at ?? null, null, set]);
     const { act } = await world.finish(store.commit({
       by: me.by, via: "window", op: createTask.id,
-      do: [{ in: tasks.id, id: item, seen: [], made: true, set, old: { from: "dev23", place, sum, ...(by && { by, at }) } }],
+      do: [{ in: tasks.id, id: item, seen: [], made: true, set, old: { from: "dev23", place, sum, ...(by && at && { by, at }) } }],
     }));
     const { out } = await world.finish(me.call(listChanges, { item }));
     assert.equal(out.changes.length, 1);
