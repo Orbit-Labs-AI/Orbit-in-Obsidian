@@ -190,17 +190,20 @@ test("a call can be watched and stopped; stopped before its decision it leaves n
 
 for (const place of ["device", "space"] as const) test(`saved callbacks for ${place} run once in order after a real commit and before immediate readers`, { tags: ["ops.request-errors"] }, async t => {
   const rows = collection({ id: "marks", feature: "marks.add", place, key: { id: text(40) }, fields: { name: text(20) } });
-  const add = operation({ name: "marks.add", does: "write", words: { en: "Add", zh: "添加" }, input: shape({ name: text(20) }) });
-  const part = contract({ id: "marks", words: { en: "Marks", zh: "记号" }, collections: [rows], operations: { add } });
+  const add = operation({
+    id: "marks.add", feature: "marks.add", does: "write", agent: "may", name: { en: "Add", zh: "添加" }, what: { en: "Adds a mark.", zh: "添加一个记号。" },
+    input: shape({ name: text(20) }), writes: [writes(rows, { create: true })], says: ({ name }) => name,
+  });
+  const part = contract({ id: "marks", name: { en: "Marks", zh: "记号" }, collections: [rows], operations: { add } });
   const seen: string[] = [], broken = new Error("listener failed");
   const marks: Module = { of: part, load: async () => ({ default: implement(part, () => ({ operations: {
-    add: { do(tx, { name }) {
+    add(tx, { name }) {
       tx.onSaved(() => { seen.push(name); });
       tx.onSaved(() => { throw broken; });
       tx.onSaved(() => { seen.push("last"); });
       if (name === "refuse") throw new Refusal("invalid", "not a mark");
       if (name !== "nothing") tx.create(rows, { name });
-    } },
+    },
   } })) }) };
   const world = new World(23), mac = new Device(world, [...modules, marks], "ada"), host = mac.host.bind(mac);
   mac.host = () => ({ ...host(), clock: { ...mac.clock, frame: async () => {} } });
