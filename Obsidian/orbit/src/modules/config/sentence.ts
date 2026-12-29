@@ -316,15 +316,30 @@ export function matchesWhen(when: When | undefined, env: SettingEnv): boolean {
   return true;
 }
 
+const COMMON_READING: Readonly<Record<string, string>> = {
+  么: "me", 其: "qi", 区: "qu", 单: "dan", 南: "nan", 合: "he", 夹: "jia", 尺: "chi", 屏: "ping", 嵌: "qian",
+  底: "di", 弹: "tan", 强: "qiang", 折: "zhe", 提: "ti", 期: "qi", 派: "pai", 浅: "qian", 粘: "zhan", 系: "xi",
+  络: "luo", 缩: "suo", 行: "xing", 说: "shuo", 读: "du", 调: "tiao", 转: "zhuan", 适: "shi", 齐: "qi",
+};
+const ALT_READING: Readonly<Record<string, string>> = {
+  行: "hang", 重: "zhong", 调: "diao", 长: "zhang", 弹: "dan", 省: "xing", 藏: "zang",
+};
+
 export function aliasesOf(setting: Pick<Setting, "name" | "what" | "words" | "replaces">): readonly string[] {
   const out = new Set([setting.what.zh, setting.what.en]);
   for (const { zh, en } of [setting.name, ...setting.words ?? []]) {
     if (zh) out.add(zh);
     if (en) out.add(en);
     for (const word of zh.match(/\p{Script=Han}+/gu) ?? []) {
-      const syllables = Array.from(word, char => readingsOf(char)[0] ?? char);
-      out.add(syllables.join(""));
-      out.add(syllables.map(one => one[0]).join(""));
+      const chars = Array.from(word);
+      const primary = chars.map(char => COMMON_READING[char] ?? readingsOf(char)[0] ?? char);
+      out.add(primary.join(""));
+      out.add(primary.map(one => one[0]).join(""));
+      if (chars.some(char => char in ALT_READING)) {
+        const alt = chars.map((char, i) => ALT_READING[char] ?? primary[i]!);
+        out.add(alt.join(""));
+        out.add(alt.map(one => one[0]).join(""));
+      }
     }
   }
   for (const old of setting.replaces ?? []) {

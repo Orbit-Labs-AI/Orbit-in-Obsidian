@@ -48,13 +48,19 @@ export function entriesOf({ env, modules, commands, pages }: Scope): MatchEntry<
 
 export function finder(scope: Scope): (words: string) => Answer {
   const entries = entriesOf(scope), index = createMatchIndex(entries);
+  const STOP = new Set(["about", "after", "been", "change", "does", "from", "have", "into", "more", "only", "other", "show", "some", "than", "that", "them", "then", "there", "they", "this", "what", "when", "where", "which", "will", "with", "your"]);
   const phrases = [...new Set(entries.flatMap(({ name, altName, oldNames = [], symptoms = [] }) =>
     [name, altName ?? "", ...oldNames, ...symptoms].map(foldText).filter(text => text.length >= 3)))].sort((a, b) => b.length - a.length);
+  const keywords = [...new Set(entries.flatMap(({ name, altName, oldNames = [] }) =>
+    [name, altName ?? "", ...oldNames].flatMap(text => foldText(text).match(/[a-z]{4,}/g) ?? []).filter(word => !STOP.has(word))))].sort((a, b) => b.length - a.length);
+  const compactHan = (text: string) => text.replace(/(?<=\p{Script=Han})\s+(?=[a-z0-9])|(?<=[a-z0-9])\s+(?=\p{Script=Han})/gu, "");
   const search = (words: string) => {
     const hits = index.search(words);
     if (hits.length) return hits;
     const sentence = " " + foldText(words).replace(/[?!.,:;]/g, " ") + " ";
-    const phrase = phrases.find(text => sentence.includes(/\p{Script=Han}/u.test(text) ? text : " " + text + " "));
+    const compact = compactHan(sentence);
+    const phrase = phrases.find(text => /\p{Script=Han}/u.test(text) ? compact.includes(compactHan(text)) : sentence.includes(" " + text + " "))
+      ?? keywords.find(word => sentence.includes(" " + word + " "));
     return phrase ? index.search(phrase) : hits;
   };
   return words => {
