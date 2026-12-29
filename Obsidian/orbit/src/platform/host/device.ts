@@ -48,33 +48,43 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
 }
 
 export async function device(local: Local, renewed?: (id: string, why: Parameters<ThisDevice["renew"]>[0]) => Promise<void>): Promise<ThisDevice> {
-  async function create(): Promise<Identity> {
-    const id = random(32);
+  async function create(changePerson = false): Promise<Identity> {
+    const id = random(32), put = new Map<string, unknown>();
+    if (changePerson) put.set("person", random(32));
+    async function keep(identity: Identity) {
+      await local.write(put.set("device", identity));
+      return identity;
+    }
     try {
       const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
       const key = base64(await crypto.subtle.exportKey("raw", pair.publicKey));
-      const identity = { id, key, privateKey: pair.privateKey };
-      await local.write(new Map([["device", identity]]));
-      return identity;
+      return await keep({ id, key, privateKey: pair.privateKey });
     } catch (error) {
       if (!(error instanceof DOMException && ["NotSupportedError", "DataCloneError"].includes(error.name))) throw error;
-      const identity = { id, key: null };
-      await local.write(new Map([["device", identity]]));
-      return identity;
+      return keep({ id, key: null });
     }
   }
 
   let current = (await local.read(["device"])).get("device") as Identity | undefined ?? await create();
+  let renewing = false;
   return {
     get id() { return current.id; },
     get key() { return current.key; },
     async sign(purpose, line) {
       if (!purpose || /[\r\n]/.test(purpose)) throw new Error("Invalid signing purpose");
       const { key, privateKey } = current;
-      if (!key || !privateKey) throw new Error("This device cannot sign");
+      if (renewing || !key || !privateKey) throw new Error("This device cannot sign");
       const signature = await crypto.subtle.sign("Ed25519", privateKey, utf8.encode("orbit/" + purpose + "/1\n" + line));
+      if (renewing || current.key !== key) throw new Error("This device has changed");
       return { key, line, signature: base64(signature) };
     },
-    async renew(why) { current = await create(); await renewed?.(current.id, why); },
+    async renew(why) {
+      if (renewing) throw new Error("This device is already changing");
+      renewing = true;
+      try {
+        current = await create(why === "person");
+        await renewed?.(current.id, why);
+      } finally { renewing = false; }
+    },
   };
 }
