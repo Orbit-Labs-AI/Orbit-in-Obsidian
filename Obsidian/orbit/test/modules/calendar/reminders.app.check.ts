@@ -65,4 +65,20 @@ await walk(session, hand, "calendar-reminders", ready, [
       return (await orbit.me.call(orbit.named("calendar.list-reminders"), {})).out.unread;
     }), 0);
   }],
+  ["the calendar file keeps the three dated tasks after their reminders are read", async () => {
+    const saved = await hand.run(async () => {
+      const app = (window as any).app;
+      const { orbit } = app.plugins.plugins.orbit.running;
+      const { out } = await orbit.me.call(orbit.named("calendar.export"), { scope: "all" });
+      return { place: out.place, path: out.path, count: out.count, text: await app.vault.adapter.read(out.path) as string };
+    });
+    assert.equal(saved.place, "vault");
+    assert.equal(saved.path, "orbit-calendar.ics");
+    assert.equal(saved.count, 3);
+    assert.match(saved.text, /^BEGIN:VCALENDAR\r\n/);
+    assert.match(saved.text, /END:VCALENDAR\r\n$/);
+    assert.deepEqual(saved.text.split("\r\n").filter(line => line.startsWith("SUMMARY:")).sort(), [
+      "SUMMARY:Call the printer", "SUMMARY:Order the maps", "SUMMARY:Read the proofs",
+    ]);
+  }],
 ]);

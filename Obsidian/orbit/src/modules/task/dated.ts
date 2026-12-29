@@ -13,8 +13,8 @@ export const isUpTo = (held: Held, person: string) => held.assignees.length ? he
 const named = (look: Look, key: string) => { const name = look.nameOf(key); return name === key ? null : name; };
 
 export const datedTasks = (work: Work): DatedSource => ({
-  read(look, { from, to, today, late, undated }) {
-    const { context } = work, solo = context.workspace.kind === "solo", index = work.index(look, [], look.by.person !== context.me ? "shared" : undefined), found: Dated[] = [];
+  read(look, { from, to, today, late, undated, visibility }) {
+    const { context } = work, solo = context.workspace.kind === "solo", index = work.index(look, [], look.by.person !== context.me ? "shared" : visibility), found: Dated[] = [];
     for (const row of index.rows.values()) {
       const day = row.due ?? row.start, over = closed(row), isLate = late && !over && row.due !== null && row.due < today;
       if (row.archived || row.status === "canceled" || (day ? !isLate && (day < from || day > to) : over || !undated)) continue;

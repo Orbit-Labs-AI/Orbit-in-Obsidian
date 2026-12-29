@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  calendarModule, dated, exportCalendar, exportDialog,
-  type Dated, type ExportScope,
+  calendarModule, exportCalendar, exportDialog, type Listed,
 } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision, startVote, vote } from "../../../src/contracts/decision.ts";
 import { createProject } from "../../../src/contracts/project.ts";
+import { saveAs } from "../../../src/contracts/services.ts";
 import { createTask, finishTask, tasks, updateTask, type NewTask } from "../../../src/contracts/task.ts";
 import {
-  contract, dialogs, give, implement, switchModule, ways,
-  type Day, type Key, type Of, type Operation, type Options,
+  agentEntry, contract, dialogs, implement, offer, switchModule, ways,
+  type AgentEntry, type Day, type Key, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
-import { calendarExporter, exportCalendarLine, exportCalendarMore, exportFileName } from "../../../src/modules/calendar/file.ts";
-import { Dates } from "../../../src/modules/calendar/dates.ts";
+import { calendarEntriesOf, exportCalendarLine, exportCalendarMore, exportFileName } from "../../../src/modules/calendar/file.ts";
+import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
 import { screens, type Host } from "../../../src/ui/index.ts";
 import { ask, type AnyWay } from "../../../src/ui/shell/ways.ts";
@@ -125,7 +125,7 @@ async function openDesk(options: HarnessOptions = {}) {
   const kit: TestServicesKit = createTestServices({
     clock,
     person: "alice",
-    omit: options.omit ?? [],
+    omit: [...(options.omit ?? []), "saveAs"],
     surroundings: { form: options.form ?? "computer" },
   });
   const opened = options.opened ?? [];
@@ -145,7 +145,10 @@ async function openDesk(options: HarnessOptions = {}) {
         environment: {
           device: (options.form ?? "computer") === "computer" ? "computer" : "phone",
         },
-        services: [...(base.services ?? []), [screens, uiService] as const],
+        services: [
+          ...(base.services ?? []), [screens, uiService] as const,
+          ...(options.omit?.includes("saveAs") ? [] : [offer(saveAs, new DeviceAccess().saveAs(kit.saveAs.service))]),
+        ],
       });
     }
   }
@@ -318,92 +321,85 @@ test("calendar.export filters all, mine and project from 30 days ago on, drops p
   }
 });
 
-test("desktop Save as uses saveAs with a genuine gesture, handles cancel, and agents write to the vault instead", { tags: ["calendar.file"] }, async () => {
-  const desk = await openDesk({ seed: 42, form: "computer" });
-  try {
-    const { orbit, kit, task, on, world } = desk;
-    await task("Desktop export check", { due: on(3) });
+test("calendar.export lets an own-chat agent export a public project without drawing private tasks or decisions", { tags: ["calendar.file"] }, async t => {
+  const of = contract({ id: "agent", uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const agent = { of, load: async () => ({ default: implement(of, context => { entry = context.use(agentEntry); return {}; }) }) };
+  const desk = await openDesk({ extraModules: [agent] });
+  t.after(desk.close);
+  const { world, orbit, call, task, on, kit } = desk;
+  await world.finish(orbit.part(of.id).start());
+  const { project } = await call(createProject, { name: "Harbour" });
+  await task("Public launch", { due: on(2), project });
+  const secret = await task("Private task", { due: on(1) });
+  const taskRow = orbit.store.table(tasks).rows.get(secret)!;
+  taskRow.shown = { ...taskRow.shown!, $: { ...taskRow.shown!.$, private: true } };
+  const { decisions: [key] } = await call(createDecision, {
+    question: "Private decision", options: [{ words: "Yes" }, { words: "No" }], closes: on(4),
+  });
+  const decisionRow = orbit.store.table(decisions).rows.get(key!)!;
+  decisionRow.shown = { ...decisionRow.shown!, $: { ...decisionRow.shown!.$, private: true } };
 
-    let capturedExporter: ReturnType<typeof calendarExporter> | undefined;
-    const probeContract = contract({
-      id: "calendar-disk-probe",
-      uses: [calendarModule.uses![0]!, calendarModule.uses![1]!, calendarModule.uses![2]!],
-      operations: { run: { ...exportCalendar, id: "calendar-disk-probe.run" } },
-    });
-    const probeModule = {
-      of: probeContract,
-      load: async () => ({
-        default: implement(probeContract, context => {
-          capturedExporter = calendarExporter(context, new Dates(context));
-          return { operations: { run: capturedExporter.operation } };
-        }),
-      }),
-    };
-    const world2 = new World(43);
-    const kit2 = createTestServices({ clock: worldClock(world2), person: "alice", surroundings: { form: "computer" } });
-    class DesktopDevice extends Device {
-      override setup() {
-        return kit2.setup({
-          ...super.setup(),
-          person: "alice",
-          workspace: { kind: "solo", name: "Studio" },
-          environment: { device: "computer" },
-        });
-      }
-    }
-    const dev2 = new DesktopDevice(world2, [...taskModules, ...kit2.modules, probeModule], "alice");
-    const orb2 = await dev2.open();
-    await world2.finish(kit2.attach(orb2));
-    try {
-      const today2 = localDay(world2.now) as Day;
-      await world2.finish(orb2.me.call(createTask, { title: "桌面导出任务", due: addDays(today2, 2) as Day }, { press: orb2.press() }));
-      const runOp = orb2.named("calendar-disk-probe.run") as typeof exportCalendar;
+  const run = entry.open({
+    from: orbit.me, agent: { id: "helper" }, signal: orbit.me.signal, answer: { at: "own-chat" }, bounds: () => ({ yes: true }),
+  });
+  const { out } = await world.finish(run.call(exportCalendar, { scope: "project", project }));
+  assert.equal(entry.drew(run), false);
+  assert.equal(out.place, "vault");
+  assert.equal(out.excluded, 0);
+  assert.deepEqual(out.missing, []);
+  const parsed = parseICalendar(await kit.files.service.read(out.path!));
+  assert.deepEqual(parsed.events.map(event => event.first("SUMMARY")?.value), ["Public launch"]);
+  assert.equal(kit.saveAs.saved.length, 0);
+});
 
-      const probeStart = await world2.finish(orb2.me.call(runOp, { scope: "all" }, { press: orb2.press() }));
-      assert.equal(probeStart.out.place, "vault");
-      assert.ok(capturedExporter);
+test("calendar.export saves a pressed desktop call directly to disk without vault access and respects cancel", { tags: ["calendar.file"] }, async t => {
+  const desk = await openDesk({ seed: 42, omit: ["files"] });
+  t.after(desk.close);
+  const { call, kit, task, on } = desk;
+  await task("桌面导出任务", { due: on(2) });
+  const path = "/Users/test/Desktop/studio.ics";
+  kit.saveAs.setNextPath(path);
+  const saved = await call(exportCalendar, { scope: "all" });
+  assert.equal(saved.saved, true);
+  assert.equal(saved.place, "disk");
+  assert.equal(saved.path, path);
+  const parsed = parseICalendar(kit.saveAs.saved[0]!.data);
+  assert.deepEqual(parsed.events.map(event => event.first("SUMMARY")?.value), ["桌面导出任务"]);
 
-      kit2.saveAs.setNextPath("/Users/test/Desktop/studio.ics");
-      const press1 = orb2.press();
-      const diskOut = await capturedExporter.withGesture(press1, () =>
-        world2.finish(orb2.me.call(runOp, { scope: "all" }, { press: press1 })),
-      );
-      assert.equal(diskOut.out.saved, true);
-      assert.equal(diskOut.out.place, "disk");
-      assert.equal(diskOut.out.path, "/Users/test/Desktop/studio.ics");
-      assert.equal(kit2.saveAs.saved.length, 1);
-      const parsedDisk = parseICalendar(kit2.saveAs.saved[0]!.data);
-      assert.deepEqual(parsedDisk.events.map(event => event.first("SUMMARY")?.value), ["桌面导出任务"]);
+  kit.saveAs.setNextPath(null);
+  const cancel = await call(exportCalendar, { scope: "all" });
+  assert.equal(cancel.saved, false);
+  assert.equal(cancel.place, "disk");
+  assert.equal(cancel.path, null);
+  assert.equal(kit.saveAs.saved.length, 1);
+});
 
-      kit2.saveAs.setNextPath(null);
-      const press2 = orb2.press();
-      const cancelOut = await capturedExporter.withGesture(press2, () =>
-        world2.finish(orb2.me.call(runOp, { scope: "all" }, { press: press2 })),
-      );
-      assert.equal(cancelOut.out.saved, false);
-      assert.equal(cancelOut.out.place, "disk");
-      assert.equal(cancelOut.out.path, null);
-      assert.equal(kit2.saveAs.saved.length, 1);
+test("calendar.export keeps a simultaneous unpressed call from taking a desktop Save as press", { tags: ["calendar.file"] }, async t => {
+  const desk = await openDesk({ seed: 43 });
+  t.after(desk.close);
+  const { world, orbit, kit } = desk;
+  const path = "/Users/test/Desktop/mine.ics";
+  kit.saveAs.setNextPath(path);
+  const [unpressed, pressed] = await world.finish(Promise.allSettled([
+    orbit.me.call(exportCalendar, { scope: "all" }),
+    orbit.me.call(exportCalendar, { scope: "mine" }, { press: orbit.press() }),
+  ]));
+  assert.equal(unpressed.status, "rejected");
+  assert.equal(unpressed.reason.code, "person-only");
+  assert.equal(pressed.status, "fulfilled");
+  assert.equal(pressed.value.out.place, "disk");
+  assert.equal(pressed.value.out.path, path);
+  assert.equal(kit.saveAs.saved.length, 1);
+});
 
-      const agent = orb2.as({ person: "alice", agent: { id: "helper" } }, "agent");
-      const agentOut = await world2.finish(agent.call(runOp, { scope: "all" }));
-      assert.equal(agentOut.out.saved, true);
-      assert.equal(agentOut.out.place, "vault");
-      assert.equal(kit2.saveAs.saved.length, 1);
-    } finally {
-      const closing2 = dev2.close();
-      await world2.run(world2.now + 10_000);
-      await closing2;
-      await kit2.dispose();
-    }
-
-    const agentOnMain = orbit.as({ person: "alice", agent: { id: "helper" } }, "agent");
-    const agentRes = await world.finish(agentOnMain.call(exportCalendar, { scope: "all" }));
-    assert.equal(agentRes.out.place, "vault");
-    assert.equal(kit.saveAs.saved.length, 0);
-  } finally {
-    await desk.close();
-  }
+test("calendar.export excludes unknown privacy and ignores undated private items in the exclusion count", { tags: ["calendar.file"] }, () => {
+  const dated: Listed = {
+    source: "tasks", entry: "due/task:one", item: "task:one" as Key, sort: "due", day: "2027-01-12" as Day,
+    title: "Unknown visibility", time: null, under: null, project: null, mark: null, revision: null, mine: true, over: false,
+  };
+  assert.deepEqual(calendarEntriesOf([dated]), { items: [], excluded: 1 });
+  assert.deepEqual(calendarEntriesOf([{ ...dated, private: true, day: null }]), { items: [], excluded: 0 });
 });
 
 test("command opens exportDialog, More line exposes calendar.export and blocks when off, and filenames stay Windows-safe", { tags: ["calendar.file"] }, async () => {
@@ -440,7 +436,7 @@ test("command opens exportDialog, More line exposes calendar.export and blocks w
     assert.deepEqual(openedDialogs, [[exportDialog.id, {}]]);
 
     const stay = orbit.stay(orbit.me, new AbortController().signal);
-    const lines = exportCalendarMore(stay, { scope: "mine" as ExportScope });
+    const lines = exportCalendarMore(stay, { scope: "mine" });
     assert.equal(lines.length, 1);
     const line = lines[0]!;
     assert.equal(line.id, "calendar.export");
