@@ -28,7 +28,7 @@ The [memory contract](../../contracts/memory.ts) declares three collections. `me
 
 - [forget.ts](forget.ts) follows dependent summaries, including those that still name an entry absorbed by a merge. Give `memory.forget` the revisions from `memory.check-forget` and handle private and shared records separately. A new dependency in that group requires another preview. Forgetting removes the entry from use, not from existing backups or historical records.
 - [team.ts](team.ts) checks the reviewed revision before sharing or taking an entry back. Sharing drops private or unverified sources. Members can correct shared entries, but only the author can remove them. A merge requires the author of every entry, including the one kept. Subject tags grant no rights, including during Git replay.
-- Lending a private entry lets a shared answer use its sentence. The entry’s subjects, sources and details stay out of shared answers, searches and related results.
+- Lending a private entry lets a shared answer use its sentence. The entry’s subjects, sources and details stay out of shared answers, searches and related results. A shared source check can match the sentence, not private details or a merged entry’s old key. Hiding the subject does not make the sentence relevant to every question.
 - [automatic.ts](automatic.ts) checks the active request, the owner's setting and each quoted source as the caller. [along.ts](along.ts) selects current, unambiguous entries by subject, source and words. The default is 12 entries, with a total limit of 3,000 characters. The [context packer](../context/README.md) checks that each selected revision is still readable.
 
 ## Checking a source

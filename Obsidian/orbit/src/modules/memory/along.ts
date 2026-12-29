@@ -36,7 +36,7 @@ export function ranking(visible: (eye: Look, row: Memory) => Memory) {
       if (item.$.open.length || !holdsOn(item, day)) continue;
       const row = visible(eye, item);
       const named = row.about.some(mentioned), close = row.sources.some(one => around.has(address(one.at)));
-      if (row.always && (!row.about.length || named || close)) always.push(row);
+      if (row.always && (!item.about.length || named || close)) always.push(row);
       else if (named) subject.push(row);
       else if (close) source.push(row);
       else if (overlap(row)) similar.push(row);

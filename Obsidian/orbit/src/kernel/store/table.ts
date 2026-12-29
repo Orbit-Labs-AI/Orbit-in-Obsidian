@@ -54,7 +54,7 @@ export class Table {
     this.recovery = recovery;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify(["packed-snapshots", ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.authorOnly ? ["author-only", of.authorOnly] : []), ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify(["packed-snapshots", ...(recovery ? [recovery.schema] : []), of.key, of.countsFor, of.furthest, of.quiet, ...(of.authorOnly ? ["author-only-by-log", of.authorOnly] : []), ...(of.oldRights || of.countsFor ? ["import-heads", of.oldRights, of.oldStates] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -222,7 +222,7 @@ export class Table {
 
   admits(act: Act): boolean {
     const fields = this.of.authorOnly;
-    if (!fields || act.solo) return true;
+    if (!fields || this.#order.personal.has(act.act)) return true;
     if (this.#ruling?.act === act.act) return this.#ruling.allowed;
     const allowed = act.do.every(change => {
       if (change.in !== this.of.id || !Object.keys(change.set).some(path => fields.some(field => under(path, field)))) return true;

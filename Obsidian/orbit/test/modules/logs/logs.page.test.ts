@@ -46,6 +46,12 @@ class Page {
     }, words);
     await this.screen.click(await this.screen.at("[data-aim]"));
   }
+  async chooseFailures() {
+    await this.press("Failed or refused");
+    await this.until("only failures", () => !document.body.innerText.includes("Renamed: Tide table"));
+    await this.screen.key("Escape");
+    await this.until("filter menu closed", () => ![...document.querySelectorAll('[role="menu"]')].some(menu => menu.getClientRects().length));
+  }
   async focus(words: string) {
     await this.until("the row " + words, words => {
       const row = [...document.querySelectorAll<HTMLElement>("#view [data-id]")].find(one => one.innerText.includes(words));
@@ -121,8 +127,7 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await page.shows("From other devices and sync");
     assert.doesNotMatch(await page.text(), /others/);
     await page.picture("more");
-    await page.press("Failed or refused");
-    await page.until("only the failure", () => !document.body.innerText.includes("Renamed: Tide table"));
+    await page.chooseFailures();
     assert.equal((await page.rows()).length, 1);
     const chip = "#view .orbit-page-counts .orbit-filter-chip";
     assert.equal(await screen.run(selector => document.querySelector(selector + " .orbit-filter-chip-words")?.textContent, chip), "Failed or refused");
@@ -144,8 +149,7 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     const page = await Page.open(t), { screen } = page;
     await page.shows("Did not sync");
     await page.press("More");
-    await page.press("Failed or refused");
-    await page.until("only failures", () => !document.body.innerText.includes("Renamed: Tide table"));
+    await page.chooseFailures();
     await page.focus("Did not sync");
     await screen.key("/");
     await page.until("search focus", () => document.activeElement?.matches(".orbit-page-find input"));
@@ -153,6 +157,8 @@ describe("the page Logs and state, on a real kernel", { concurrency: 3 }, () => 
     await screen.type(query);
     await page.shows("No entry fits");
     await screen.key("Tab");
+    await screen.key("Tab");
+    await page.until("focus outside search", () => !document.activeElement?.closest(".orbit-page-find"));
     const visibleChips = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip-words")]
       .filter(one => one.getClientRects().length).map(one => one.textContent));
     assert.deepEqual(await visibleChips(), ["Failed or refused"]);
