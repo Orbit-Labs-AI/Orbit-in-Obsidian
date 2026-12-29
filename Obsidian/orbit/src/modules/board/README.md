@@ -2,19 +2,31 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list and columns, and changes them where they stand. The [contract](../../contracts/board.ts) holds the shape of a view, the operations and every sentence with which a move is refused.
+Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list, a dense table and columns, and changes them where they stand. The [contract](../../contracts/board.ts) holds the shape of a view, the operations and every sentence with which a move is refused.
 
 ## What it does
 
 - Today shows what waits for you, what is overdue, what to go on with, what can begin and what waits. It takes no filter; a search, or a press on a person, leads to the list.
-- The list groups by project and shows levels, the path to what a task belongs to, and what it waits for.
-- The columns show one state each. The foot says how many tasks lie below. The line after a column sizes it: pull it, press Shift with an arrow on the name of the column, or double-click the line to share the room again. Pulled over a column, the line makes it a strip. The widths stay on this device.
+- “Repeats” filters the board to [repeating tasks](../../../README.md#repeating-tasks). The sign after a title names the rule.
+- The list groups by project and shows levels, the path to what a task belongs to, and what it waits for. A task names its project wherever neither its heading, a column nor the row above says it, also without levels.
+- The table shows single-height rows with every chosen field as a column. The line after a column, the title's too, is its handle: it goes with the pointer both ways, the other columns keep their width, and the table scrolls sideways. Shift with an arrow does the same by key, a double click fits the content, a drag or Alt with an arrow moves a column, and a click on a head sorts. The widths belong to the person and the view; below 510 px the list takes its place.
+- A value that somebody else changes while it is being edited is not overwritten: the draft stays, the new value stands beside it with who changed it, and the person decides.
+- Display chooses fields and their order, grouping, sorting, levels, and whether finished, canceled and archived tasks show across the list, table and columns.
+- The columns show one group each (by state by default). The foot says how many tasks lie below. The line after a column sizes it: pull it, press Shift with an arrow on the name of the column, or double-click the line to share the room again. Pulled over a column, the line makes it a strip. The widths stay on this device.
+- The head of the page folds by the room there is (`Page` in `src/ui`): first the words of the tools, then the search into an icon that opens over the whole line, and last the tools go below the name. The faces go into one button when they need more than a line. A name without room shows whole on hover, focus and hold. While one types in the search, nothing in the head moves.
+- One line below the name says who sees a saved view and, once it is changed, offers Keep, Save as and Go back. Undo after Save as removes the new view again. A clash and a draft that nobody has settled are there again after a restart.
+- An agent is known by its owner and its name: two people may both have an `alphaino`, each with a face and a number of its own.
 - A question about subtasks confirms exactly what it shows. If one of them changes in between, it stays open, names what changed and asks again.
-- Finished, canceled and archived tasks are counted in the last line and shown at a press. An archived task can't be moved until it is out of the archive.
+- A number counts what its press shows, in headings and at people, agents and values of a filter. The last and the next seven days are seven days, today included, in the time of the person.
+- Finished, canceled and archived tasks are counted in the last line and shown at a press. Finished and canceled ones fold apart, each with its own word and number. An archived task can't be moved until it is out of the archive.
 - Delete stands last in the menu, apart from the rest. The question names the open subtasks that go along, the subtasks that stay, what waits for the task, and that the words stay in the history. Below a subtask that stays, nothing goes. A question about any step keeps what it showed: if something changes meanwhile, it names that and asks anew. The message offers Undo.
 - The count of deleted tasks in the last line opens the trash: the latest first, with the day and, in a team, who deleted. Restore brings a task back with the subtasks that were deleted with it, also below an intermediate subtask that stayed live, and names any that can’t come along before restoring and in the message. It shows the latest 200 and, on request, older ones up to 5,000; a family that was deleted together is never split.
 - A task whose parent was deleted stands at the nearest level that is left and says so. `task.deleted-places` supplies the deleted ones; the board computes none of it.
 - A field that two devices changed differently is marked on the row. The choice is made in the dialog of the task.
+- Views can be saved under a name, switched from the heading, renamed, updated with Undo, reset or deleted. Keep writes only what one has changed; what somebody else changed beside it stays, and where both changed the same the person decides. Rename and Delete are about the version that the question showed. When the open view is deleted elsewhere, All tasks opens without its filters and offers one's changes as a new view, also when it was deleted while the board was closed. Today is a page of its own and can't be saved as a view. In a team, personal views stay on this device (`board.own-views`) while shared views sync in `board.views`; alone there is no mention of sharing. The first view of a team waits for maintainers, so `board.update-view` refuses it for now.
+- Another module can draw the rows in its own way through the point `board.layouts`. It brings a name, the view it begins with and which parts of a view it uses; it gets the rows as the list gets them, the one reading of all tasks, and a way to change them with the refusals and the Undo of the board. Display offers only what has an effect there. A layout that few need stands in it under Advanced, beside what other modules offer for the tasks that are shown (`way("menu", …, { at: "board" })`). While the module is off the list stands there and the view keeps the name; when the layout fails, the rest of the board goes on.
+- A visit through an operation changes nothing that this device keeps.
+- `board.list` returns the groups, rows and counts of any visible view, cut to what the caller may see. It begins where the screen does (`startOf` in `views.ts`). Views that ask for features not yet available (such as canvas layout or swimlanes) are shown without them, and the foot says so.
 
 ## Where things are
 
@@ -23,17 +35,21 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list and
 | `rows/` | Grouping, order, filter, counts and drops as pure functions |
 | `tasks.ts` | One item for each record, and what the fields of a view read from it |
 | `today.ts`, `moves.ts`, `looks.ts` | The parts of Today; the operations behind a move; what of a kept view can be read |
-| `view/` | The page; `trash.ts` is the trash. Everything that is drawn comes from `src/ui`. |
+| `views.ts`, `list.ts` | Saved views (personal and shared), where the board begins, and `board.list` |
+| `view/fields.ts` | The one catalogue of fields: what each says, how it is edited and how wide it is, for every layout |
+| `view/opened.ts` | Which view is open, what was changed in it, and what of that the device keeps |
+| `view/` | The page; `views` draws saved views, `change` the slips and the menu of a task, `table` and `display` the table and its options, `trash` the trash, `guest` the layout of another module. Everything that is drawn comes from `src/ui`. |
 
 The board decides nothing about rights: it asks `stay.may` and shows the answer.
 
 ## Tests
 
 ```sh
-node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts
-node --test Obsidian/orbit/test/modules/board/page.test.ts
+node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts
+node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
 node Obsidian/orbit/test/modules/board/board.app.check.ts
+node Obsidian/orbit/test/modules/board/views.app.check.ts
 node Obsidian/orbit/test/modules/board/trash.app.check.ts <folder for pictures> [zh]
 ```
 
-The second line needs Chrome, the last two Obsidian Desktop.
+The second line needs Chrome, the last three Obsidian Desktop.

@@ -1,0 +1,325 @@
+import { StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
+import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import type {
+  ContributedNotePanels,
+  NotePaneId,
+  NotePanelHost,
+  NotePanelSpec,
+  NoteParagraph,
+  NoteViewMode,
+} from "../../contracts/editor.ts";
+import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
+import { setAccessibleLabel } from "./frame.ts";
+import { noteInfoOf, paneIdOf, paragraphAt } from "./paragraph.ts";
+import { picksOf } from "./picks.ts";
+import { fieldLife } from "./ports.ts";
+import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+
+export interface NotePanelsPaneHandle {
+  sync(): void;
+  clear(): void;
+}
+
+export interface NotePanelsRuntime {
+  readonly calls: EditorCalls;
+  isActive(): boolean;
+  contributors(): readonly ContributedNotePanels[];
+  registerPane(handle: NotePanelsPaneHandle): () => void;
+}
+
+interface PanelOwner {
+  readonly id: string;
+  readonly calls: EditorCalls;
+  readonly effects: NoteEffects;
+}
+
+interface TrackedPanel {
+  readonly owner: PanelOwner;
+  readonly spec: NotePanelSpec;
+  readonly at: number;
+}
+
+interface PanelsState {
+  readonly byOwner: ReadonlyMap<string, readonly TrackedPanel[]>;
+  readonly decorations: DecorationSet;
+}
+
+const setPanelsEffect = StateEffect.define<{ readonly owner: PanelOwner; readonly panels: readonly NotePanelSpec[] }>();
+const clearPanelsEffect = StateEffect.define<{ readonly ownerId?: string }>();
+const removeOnePanelEffect = StateEffect.define<{ readonly ownerId: string; readonly id: string }>();
+
+function clamp(n: number, len: number): number {
+  return Math.max(0, Math.min(n, len));
+}
+
+class NotePanelWidget extends WidgetType {
+  readonly #owner: PanelOwner;
+  readonly #spec: NotePanelSpec;
+  readonly #note: string;
+  readonly #paragraph: NoteParagraph;
+  #endLife: (() => void) | undefined;
+
+  constructor(owner: PanelOwner, spec: NotePanelSpec, note: string, paragraph: NoteParagraph) {
+    super();
+    this.#owner = owner;
+    this.#spec = spec;
+    this.#note = note;
+    this.#paragraph = paragraph;
+  }
+
+  override eq(other: WidgetType): boolean {
+    if (!(other instanceof NotePanelWidget)) return false;
+    return (
+      other.#owner === this.#owner
+      && other.#spec.id === this.#spec.id
+      && (other.#spec.key ?? other.#spec.id) === (this.#spec.key ?? this.#spec.id)
+      && other.#note === this.#note
+    );
+  }
+
+  override toDOM(view: EditorView): HTMLElement {
+    const doc = view.dom.ownerDocument;
+    const host = doc.createElement("div");
+    host.className = "orbit-note-panel";
+    host.contentEditable = "false";
+    host.setAttribute("data-orbit-panel-owner", this.#owner.id);
+    host.setAttribute("data-orbit-panel-id", this.#spec.id);
+    const body = doc.createElement("div");
+    body.className = "orbit-note-panel-body";
+    host.appendChild(body);
+    if (this.#spec.label) {
+      setAccessibleLabel(host, this.#spec.label, host);
+    }
+    const { calls, id: ownerId, effects } = this.#owner;
+    const life = fieldLife(host, undefined, error => calls.fault(ownerId, "cleanup", error));
+    this.#endLife = () => life.end();
+    const drawn = calls.run(ownerId, "render", () => {
+      const cleanup = this.#spec.render(body, {
+        id: this.#spec.id,
+        note: this.#note,
+        pane: paneIdOf(view),
+        paragraph: this.#paragraph,
+        life,
+        close: () => {
+          if (!life.ended) effects.send(removeOnePanelEffect.of({ ownerId, id: this.#spec.id }), ownerId);
+        },
+      });
+      if (cleanup) life.own(cleanup);
+      return true;
+    });
+    if (!drawn) {
+      life.end();
+      body.textContent = say(FIELD_WORDS.panelFailed, detectLanguage(doc.defaultView));
+    }
+    return host;
+  }
+
+  override ignoreEvent(): boolean {
+    return true;
+  }
+
+  override destroy(): void {
+    this.#endLife?.();
+    this.#endLife = undefined;
+  }
+}
+
+function buildPanelDecorations(
+  byOwner: ReadonlyMap<string, readonly TrackedPanel[]>,
+  state: EditorState,
+): DecorationSet {
+  if (!byOwner.size) return Decoration.none;
+  const info = noteInfoOf(state);
+  const note = info?.note ?? "";
+  const doc = state.doc;
+  const activePicks = picksOf(state);
+  const ranges: Range<Decoration>[] = [];
+  for (const panels of byOwner.values()) {
+    for (const tracked of panels) {
+      let anchorPos = clamp(tracked.at, doc.length);
+      if (tracked.spec.pickId) {
+        const pick = activePicks.find(item => item.id === tracked.spec.pickId);
+        if (pick) anchorPos = clamp(pick.to, doc.length);
+      }
+      const paragraph = paragraphAt(doc, anchorPos);
+      const line = doc.lineAt(paragraph.to);
+      const { at, side } = line.number < doc.lines ? { at: line.to + 1, side: -1 } : { at: line.to, side: 1 };
+      ranges.push(
+        Decoration.widget({ block: true, side, widget: new NotePanelWidget(tracked.owner, tracked.spec, note, paragraph) }).range(at),
+      );
+    }
+  }
+  return ranges.length ? Decoration.set(ranges, true) : Decoration.none;
+}
+
+const notePanelsField = StateField.define<PanelsState>({
+  create: () => ({ byOwner: new Map(), decorations: Decoration.none }),
+  update(prev, tr) {
+    const hasEffect = tr.effects.some(
+      effect => effect.is(setPanelsEffect) || effect.is(clearPanelsEffect) || effect.is(removeOnePanelEffect),
+    );
+    const noteChanged = noteInfoOf(tr.startState)?.note !== noteInfoOf(tr.state)?.note;
+    if (!hasEffect && !tr.docChanged && !noteChanged) return prev;
+    if (!hasEffect && prev.byOwner.size === 0) return prev;
+    const next = new Map<string, readonly TrackedPanel[]>();
+    const docLen = tr.newDoc.length;
+    if (!noteChanged) {
+      for (const [ownerId, list] of prev.byOwner) {
+        if (tr.docChanged) {
+          next.set(
+            ownerId,
+            list.map(item => ({ ...item, at: clamp(tr.changes.mapPos(item.at, 1), docLen) })),
+          );
+        } else {
+          next.set(ownerId, list);
+        }
+      }
+    }
+    for (const effect of tr.effects) {
+      if (effect.is(setPanelsEffect)) {
+        const { owner, panels } = effect.value;
+        if (!panels.length) next.delete(owner.id);
+        else next.set(owner.id, panels.map(spec => ({ owner, spec, at: clamp(spec.at, docLen) })));
+      } else if (effect.is(clearPanelsEffect)) {
+        if (effect.value.ownerId === undefined) next.clear();
+        else next.delete(effect.value.ownerId);
+      } else if (effect.is(removeOnePanelEffect)) {
+        const { ownerId, id } = effect.value;
+        const current = next.get(ownerId);
+        if (current) {
+          const filtered = current.filter(item => item.spec.id !== id);
+          if (filtered.length) next.set(ownerId, filtered);
+          else next.delete(ownerId);
+        }
+      }
+    }
+    return {
+      byOwner: next,
+      decorations: buildPanelDecorations(next, tr.state),
+    };
+  },
+  provide: field => EditorView.decorations.from(field, value => value.decorations),
+});
+
+export function createNotePanelsExtension(runtime: NotePanelsRuntime): Extension {
+  const plugin = ViewPlugin.fromClass(
+    class {
+      readonly #view: EditorView;
+      readonly #pane: NotePaneId;
+      readonly #unregister: () => void;
+      readonly #watchers = new Map<string, { readonly stop: () => void; active: boolean }>();
+      readonly #effects: NoteEffects;
+      #note = "";
+      #mode: NoteViewMode = "live";
+      #alive = true;
+
+      constructor(view: EditorView) {
+        this.#view = view;
+        this.#effects = new NoteEffects(view);
+        this.#pane = paneIdOf(view);
+        const info = noteInfoOf(view.state);
+        if (info) {
+          this.#note = info.note;
+          this.#mode = info.mode;
+          this.#reconcile();
+        }
+        this.#unregister = runtime.registerPane({
+          sync: () => this.#reconcile(),
+          clear: () => this.#teardownAll(),
+        });
+      }
+
+      #teardownOwner(ownerId: string, clearDecorations: boolean): void {
+        const entry = this.#watchers.get(ownerId);
+        if (entry) {
+          entry.active = false;
+          this.#watchers.delete(ownerId);
+          runtime.calls.run(ownerId, "stop", () => entry.stop());
+        }
+        this.#effects.drop(ownerId);
+        if (clearDecorations && this.#alive && this.#view.state.field(notePanelsField, false)?.byOwner.has(ownerId)) {
+          this.#effects.send(clearPanelsEffect.of({ ownerId }));
+        }
+      }
+
+      #teardownAll(): void {
+        this.#effects.drop();
+        for (const ownerId of [...this.#watchers.keys()]) {
+          this.#teardownOwner(ownerId, false);
+        }
+        if (this.#alive && (this.#view.state.field(notePanelsField, false)?.byOwner.size ?? 0) > 0) {
+          this.#effects.send(clearPanelsEffect.of({}));
+        }
+      }
+
+      #reconcile(): void {
+        if (!this.#alive) return;
+        const info = noteInfoOf(this.#view.state);
+        if (!runtime.isActive() || !info || !info.note) {
+          this.#teardownAll();
+          return;
+        }
+        this.#note = info.note;
+        this.#mode = info.mode;
+        const wanted = new Map<string, ContributedNotePanels>();
+        for (const item of runtime.contributors()) {
+          wanted.set(item.id, item);
+        }
+        for (const existingId of [...this.#watchers.keys()]) {
+          if (!wanted.has(existingId)) {
+            this.#teardownOwner(existingId, true);
+          }
+        }
+        const view = this.#view;
+        for (const [ownerId, contributor] of wanted) {
+          if (this.#watchers.has(ownerId)) continue;
+          const token = { stop: () => {}, active: true };
+          const owner = { id: ownerId, calls: runtime.calls, effects: this.#effects };
+          const host: NotePanelHost = {
+            get note() {
+              return noteInfoOf(view.state)?.note ?? "";
+            },
+            pane: this.#pane,
+            get mode() {
+              return noteInfoOf(view.state)?.mode ?? "live";
+            },
+            set: panels => {
+              if (!token.active || !this.#alive) return;
+              this.#effects.send(setPanelsEffect.of({ owner, panels }), ownerId);
+            },
+          };
+          this.#watchers.set(ownerId, token);
+          const stop = runtime.calls.run(ownerId, "watch", () => contributor.code.watch(host));
+          if (!stop) this.#teardownOwner(ownerId, true);
+          else if (!token.active) runtime.calls.run(ownerId, "stop", stop);
+          else token.stop = stop;
+        }
+      }
+
+      update(update: ViewUpdate): void {
+        const info = noteInfoOf(update.state);
+        if (!info) {
+          if (this.#watchers.size) this.#teardownAll();
+          return;
+        }
+        if (info.note !== this.#note || info.mode !== this.#mode) {
+          this.#note = info.note;
+          this.#mode = info.mode;
+          this.#teardownAll();
+          this.#reconcile();
+        }
+      }
+
+      destroy(): void {
+        this.#alive = false;
+        this.#effects.drop();
+        this.#unregister();
+        for (const ownerId of [...this.#watchers.keys()]) {
+          this.#teardownOwner(ownerId, false);
+        }
+      }
+    },
+  );
+
+  return [notePanelsField, plugin];
+}

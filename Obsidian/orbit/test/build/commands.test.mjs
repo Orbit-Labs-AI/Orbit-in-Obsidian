@@ -22,12 +22,14 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/src/platform/port.ts": "export type Port = string",
     "Obsidian/orbit/src/shared/registry.ts": readFileSync(new URL("../../src/shared/registry.ts", import.meta.url)),
     "Obsidian/orbit/src/modules/config/speaks.ts": readFileSync(new URL("../../src/modules/config/speaks.ts", import.meta.url)),
+    "Obsidian/orbit/test/e2e/legacy-e2e.d.ts": readFileSync(new URL("../e2e/legacy-e2e.d.ts", import.meta.url)),
+    "Obsidian/orbit/test/kit/two-host/legacy.d.ts": readFileSync(new URL("../kit/two-host/legacy.d.ts", import.meta.url)),
     "Obsidian/orbit/test/kit/features.ts": readFileSync(new URL("../kit/features.ts", import.meta.url)),
     "Obsidian/orbit-collab-core/test/rule-docs-broken.test.mjs": 'throw new Error("broken docs")',
     "Obsidian/orbit/test/first.test.mjs": 'throw new Error("first batch failed")',
   });
   const dir = join(root, "Obsidian/orbit");
-  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true });
+  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true, filter: path => !path.endsWith("check-web.ts") });
   symlinkSync(fileURLToPath(new URL("../../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
   const options = { cwd: root, env: gitEnvironment(), encoding: "utf8", timeout: 20_000 };
   const git = (...args) => execFileSync("git", args, options);
