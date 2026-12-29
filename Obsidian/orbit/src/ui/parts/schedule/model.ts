@@ -1,14 +1,24 @@
-import type { Weekday } from "../../../shared/day.ts";
+import { addDays, addMonths, daysBetween, isDay, localDay, weekday, type Day, type Weekday } from "../../../shared/day.ts";
 import { fill, type Language, type Words } from "../../words.ts";
 import {
-  addDays, addMonths, daysBetween, daysInMonth, formatDay, formatIso, formatMonthTitle,
-  formatSpokenDay, inRange, isDay, MAX_DAY, MIN_DAY, mondayIndex, monthStart, parseIsoParts,
-  todayDay, type Day, type DayMark,
+  formatDay, formatMonthTitle, formatSpokenDay, inRange, monthStart, type DayMark,
 } from "../date-field/calendar.ts";
+
+export const MIN_DAY: Day = "2000-01-01";
+export const MAX_DAY: Day = "2100-12-31";
+
+export function todayDay(): Day {
+  return localDay(Date.now());
+}
+
+export function parseIsoParts(day: Day): { readonly year: number; readonly month: number; readonly day: number } | null {
+  if (!isDay(day)) return null;
+  return { year: Number(day.slice(0, 4)), month: Number(day.slice(5, 7)), day: Number(day.slice(8)) };
+}
 
 export {
   addDays, addMonths, daysBetween, formatDay, formatMonthTitle, formatSpokenDay,
-  inRange, isDay, MAX_DAY, MIN_DAY, monthStart, parseIsoParts, todayDay,
+  inRange, isDay, monthStart,
   type Day, type DayMark, type Weekday,
 };
 
@@ -126,7 +136,7 @@ const SAME_DAY_NOTE: Words = ["保持在同一天", "Stays on the same day"];
 const NO_DATE_REFUSED: Words = ["该条目尚无日期", "This item has no date yet"];
 
 export function weekdayOf(day: Day): Weekday {
-  return (mondayIndex(day) + 1) as Weekday;
+  return weekday(day);
 }
 
 export function normalizeWeekStart(weekStart?: number): Weekday {
@@ -164,8 +174,7 @@ export function buildWeekDays(anchor: Day, weekStart: Weekday = 1): readonly Day
 export function buildMonthWeeks(anchor: Day, weekStart: Weekday = 1): readonly (readonly Day[])[] {
   const first = normalizeWeekStart(weekStart);
   const mStart = monthStart(anchor);
-  const parts = parseIsoParts(mStart)!;
-  const dim = daysInMonth(parts.year, parts.month);
+  const dim = daysBetween(mStart, addMonths(mStart, 1));
   const lead = (weekdayOf(mStart) - first + 7) % 7;
   const rows = Math.ceil((lead + dim) / 7);
   const gridStart = addDays(mStart, -lead);
