@@ -1,3 +1,5 @@
+import { isDay } from "./day.ts";
+
 export interface Remark {
   readonly is: "damaged" | "value" | "version" | "words" | "link" | "decided" | "guess" | "later";
   readonly says: { readonly zh: string; readonly en: string };
@@ -20,7 +22,7 @@ export const canonical = (value: unknown): string => Array.isArray(value) ? "[" 
 
 const ZONED = /(?:Z|GMT|UTC|[+-]\d\d:?\d\d)\s*$/i, DAY_ONLY = /^\s*\d{4}-\d\d-\d\d\s*$/;
 const isLoose = (moment: string) => moment !== "" && !ZONED.test(moment) && !DAY_ONLY.test(moment);
-export const timeOf = (moment: string) => Date.parse(isLoose(moment) ? moment.trim() + (/\dT\d/.test(moment) ? "Z" : " UTC") : moment);
+export const timeOf = (moment: string) => isDay(moment.trimStart().slice(0, 10)) ? Date.parse(isLoose(moment) ? moment.trim() + (/\dT\d/.test(moment) ? "Z" : " UTC") : moment) : NaN;
 export const isZoneDeciding = (a: string, b: string) => (isLoose(a) || isLoose(b)) && Math.abs(timeOf(a) - timeOf(b)) <= 26 * 3_600_000;
 
 interface FieldType {

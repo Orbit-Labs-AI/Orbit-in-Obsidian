@@ -39,7 +39,7 @@ test("a deletion stays when an older change arrives later, and an edit made afte
 test("one field written on two devices keeps the later value and offers the other", () => {
   const { tasks, remarks } = read([event(1, 1, "create"), event(2, 2, "update", { title: "From A" })], [event(3, 2, "update", { title: "From B" }), event(4, 3, "update", { priority: "high" })]);
   assert.deepEqual([tasks[0]!.title, tasks[0]!.priority], ["From B", "high"]);
-  assert.deepEqual(remarks.map(one => [one.is, one.field, one.words]), [["version", "title", "From A"]]);
+  assert.deepEqual(remarks.map(one => [one.is, one.field, one.words, one.path, one.line]), [["version", "title", "From A", "Orbit/data/tasks/2026-09/local--a.jsonl", 1]]);
   assert.deepEqual(read([event(1, 1, "create"), event(2, 2, "update", { title: "From A" })], [event(3, 3, "update", { title: "Seen, then changed" })]).remarks, []);
 });
 
@@ -80,6 +80,25 @@ test("an operation, a time or a list of changes that can't be read changes nothi
   const halfDeleted = event(4, 3, "delete", {}, { op: "delet" });
   assert.deepEqual([read([made, halfDeleted]).tasks[0]!.deletedAt, read([made, halfDeleted]).remarks[0]!.words], [undefined, halfDeleted]);
   for (const changed of [["tile"], [null, 7], "title"]) { const hurt = event(2, 2, "update", { title: "We sent it" }, { changed }); assert.deepEqual(read([made, hurt]).remarks.map(one => [one.is, one.words]), [["damaged", hurt]]); }
+});
+
+test("an impossible written day cannot delete, edit or revive a task, even with a zone offset", () => {
+  const made = event(1, 1, "create"), gone = event(2, 2, "delete"), sibling = event(4, 1, "create", { title: "Sibling" }, { id: uuid(2) });
+  for (const day of ["2026-09-31T00:00:00+08:00", "2026-02-29T23:00:00Z", "2026-09-31"]) {
+    const edit = event(4, 3, "update", { updatedAt: day, title: "Wrong" });
+    for (const [bad, deleted] of [[event(3, 2, "delete", {}, { at: day }), false], [edit, false], [edit, true]] as const) {
+      const { tasks, remarks } = read([made, ...(deleted ? [gone] : []), bad, sibling]);
+      assert.deepEqual(tasks.map(one => [one.title, !!one.deletedAt]), [["Print", deleted], ["Sibling", false]]);
+      assert.deepEqual(remarks.map(one => [one.is, one.words, one.line]), [["damaged", bad, deleted ? 2 : 1]]);
+    }
+  }
+});
+
+test("a diff3 ancestor stays in the conflict report and is never replayed", () => {
+  const gone = event(3, 2, "delete"), sibling = event(1, 1, "create", { title: "Sibling" }, { id: uuid(2) });
+  const { tasks, remarks } = read(["<<<<<<< ours", event(1, 1, "create"), "||||||| base", gone, "=======", sibling, ">>>>>>> theirs"]);
+  assert.deepEqual(tasks.map(one => [one.title, one.deletedAt]), [["Print", undefined], ["Sibling", undefined]]);
+  assert.ok(remarks.some(one => one.is === "version" && one.words?.includes(gone)));
 });
 
 test("a time without a zone is UTC on every device, and is named where it decides", () => {
