@@ -8,12 +8,13 @@ import { privateFolder } from "../../../src/contracts/guard.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { VaultDevice } from "../document/harness.ts";
-import { convertMention, listPlaces, mentionLinks, mentionModule, unlinkMention } from "../../../src/contracts/mention.ts";
-import { inboxModule, marks } from "../../../src/contracts/inbox.ts";
+import { convertMention, listPlaces, mentionLinks, mentionModule, noteCalls, unlinkMention } from "../../../src/contracts/mention.ts";
+import { inboxModule, listWaiting, marks } from "../../../src/contracts/inbox.ts";
 import { suggestion } from "../../../src/modules/mention/convert/dialog.ts";
 import { createTask, deleteTask, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { World } from "../../kit/world/world.ts";
 import { Device, only, taskModules } from "../task/fixture.ts";
+import { path, vault } from "./team.ts";
 
 const source = "comment:rates", words = "Please check rates", mode = { kind: "create", title: "Check rates" } as const;
 const request = { source, words, mode };
@@ -69,16 +70,31 @@ test("a deleted task stays deleted; the next conversion gets a different key", {
   } finally { await stop(); }
 });
 
-test("only a successful conversion marks the displayed round read", { tags: ["mention.convert", "inbox.mention-read-when-done"] }, async () => {
-  const { world, me, stop } = await setup();
-  try {
-    const reminder = { entry: "mention/p1", round: "number1" };
-    await assert.rejects(world.finish(me.call(convertMention, { ...request, reminder, mode: { ...mode, title: " " } })), only("untitled"));
-    assert.equal([...me.all(marks)].length, 0);
-    await world.finish(me.call(convertMention, { ...request, reminder }));
-    assert.deepEqual([...me.all(marks)].map(row => row.readMark), [{ round: reminder.round, on: true }]);
-    assert.deepEqual(suggestion("- [ ] @Ada Check rates ⏫ 📅 2027-03-10"), { title: "Check rates", priority: "high", due: "2027-03-10" });
-  } finally { await stop(); }
+test("only a successful conversion marks the displayed round read", { tags: ["mention.convert", "inbox.mention-read-when-done"] }, async t => {
+  const app = await vault("Harbour", true, ["anchor", "task", "detail", "editor", "project"]);
+  t.after(() => app.close());
+  const { me } = app.orbit;
+  const { out: { file } } = await app.press(ensureFile, { path });
+  const text = "@Ada please check rates";
+  app.pages.files.set(path, text);
+  app.kit.files.put(path, text, { is: "carrier" });
+  app.kit.files.flush();
+  await app.world.run();
+  const row = (await app.press(listWaiting, {})).out.entries.find(one => one.kind === "mention")!;
+  const part = me.get(noteCalls, file)!.parts.find(one => one.entry === row.entry)!;
+  const reminder = { entry: row.entry, round: row.round };
+  const chosen = { file, source: part.source, words: part.words, reminder, mode };
+  await assert.rejects(app.press(convertMention, { ...chosen, mode: { ...mode, title: " " } }), only("untitled"));
+  await assert.rejects(app.press(convertMention, { ...chosen, reminder: { ...reminder, round: "stale" } }), only("changed"));
+  assert.equal([...me.all(marks)].length, 0);
+  assert.equal([...me.all(tasks)].length, 0);
+  assert.equal([...me.all(mentionLinks)].length, 0);
+  const { out } = await app.press(convertMention, chosen);
+  const [mark] = me.all(marks);
+  assert.ok(mark);
+  assert.deepEqual(mark.readMark, { round: reminder.round, on: true });
+  assert.equal(mark.$.made.act, me.get(tasks, out.task)!.$.made.act);
+  assert.deepEqual(suggestion("- [ ] @Ada Check rates ⏫ 📅 2027-03-10"), { title: "Check rates", priority: "high", due: "2027-03-10" });
 });
 
 test("a named shared passage is pinned with its task in one write and the source file never changes", { tags: ["mention.convert", "mention.places"] }, async () => {

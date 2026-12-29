@@ -80,6 +80,7 @@ export interface Eye extends Look, Archive {
 type Speak = (caller: Caller, eye: Look & Archive, key: string) => Speaker & Eye & { readonly key: string };
 export interface Doing<I = any, O = any, P = any, S = any> {
   checkUndo?(act: Act, eye: Eye): Promise<void>;
+  prepare?(input: I): { operation: Operation; input: unknown } | undefined;
   look?(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>;
   do(tx: Tx, input: I, seen: S): O;
 }
@@ -1038,6 +1039,17 @@ export class Gate {
       return seen;
     };
     const seen = doing.look ? await inspect(home, living, doing.look.bind(doing), input) : undefined;
+    const plan = doing.prepare?.(input);
+    let prepared: { active: Living; given: unknown; seen: unknown } | undefined;
+    if (plan) {
+      const used = plan.operation, entry = this.#homes.get(used.id), active = entry?.home.living;
+      const action = active?.doing.get(used.id);
+      if (!operation.with?.includes(used) || used.does !== "write" || entry?.operation !== used || !active || !action?.look) throw new Refusal("failed", `${operation.id} cannot prepare ${used.id}`);
+      const given = freeze(used.input.check(plan.input, ""));
+      requirePlan(used, options);
+      allow(this.may(stepCaller(caller), used, given));
+      prepared = { active, given, seen: await inspect(entry.home, active, action.look.bind(action), given) };
+    }
 
     const reversing = operation === undo ? seen as UndoPlan : undefined;
     const undoing = reversing?.act;
@@ -1105,9 +1117,15 @@ export class Gate {
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
         const found = this.#homes.get(used.id), doing = found?.home.living?.doing.get(used.id);
-        if (!outer.with?.includes(used) || !doing || doing.look || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
+        if (!outer.with?.includes(used) || !doing || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
         requirePlan(used, options);
         const given = freeze(used.input.check(value, ""));
+        let inspected: unknown;
+        if (doing.look) {
+          if (outer !== operation || used !== plan?.operation || !prepared || prepared.active !== found?.home.living || !same(prepared.given, given)) throw new Refusal("failed", `${used.id} needs a matching inspection`);
+          inspected = prepared.seen;
+          prepared = undefined;
+        }
         allow(this.may(stepCaller(caller), used, given));
         if (used.shown) shown.push([used, given]);
         const inputs = invoked.get(used);
@@ -1115,7 +1133,7 @@ export class Gate {
         checked(used);
         const previous = outer;
         outer = used;
-        try { return inner.inside(of => found!.home.owns(of), () => doing.do(inner, given, undefined)); }
+        try { return inner.inside(of => found!.home.owns(of), () => doing.do(inner, given, inspected)); }
         finally { outer = previous; }
       }, () => {
         const owner = this.#homes.get(outer.id)!.home;
