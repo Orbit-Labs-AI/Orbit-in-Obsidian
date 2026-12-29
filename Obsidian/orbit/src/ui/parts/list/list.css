@@ -64,7 +64,8 @@
   }
 
   /* Quiet words give way before the name does: shrink factors only share, and a hundredth of a pixel already cuts a letter off. */
-  .orbit-list-after {
+  .orbit-list-after,
+  .orbit-list-belongs {
     flex: 0 99999 auto;
     min-inline-size: 4em;
   }
@@ -77,20 +78,17 @@
     margin-inline-start: 8px;
   }
 
-  .orbit-list-name > .orbit-list-belongs {
-    min-inline-size: 5em;
-  }
-
-  .orbit-list-name > .orbit-list-belongs .orbit-path-item:first-child:not(:last-child) {
-    flex: none;
-    max-inline-size: 45%;
-  }
-
   .orbit-list-belongs {
-    max-inline-size: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .orbit-list-belongs,
+  .orbit-list-belongs .orbit-path-item:first-child:not(:last-child) {
+    flex: none;
+    max-inline-size: 50%;
+  }
+
   .orbit-list-cell {
     min-inline-size: 0;
     overflow-wrap: anywhere;
@@ -122,9 +120,12 @@
     background: var(--orbit-here);
   }
 
-  /* What one can do has a column of its own at the end of the row, kept free all the time: nothing moves when it comes, and it never lies where one presses to open the row. */
+  /* Under a finger what one can do has a column of its own. A pointer calls it: it comes before the facts, over the quiet words, and only a long name is cut a little earlier for it, so that nothing moves and the facts end at the edge of the page. */
+  .orbit-list-name[data-acts] > .orbit-list-words {
+    max-inline-size: calc(100% - 8px - var(--orbit-acts) * var(--orbit-act));
+  }
+
   .orbit-list-actions {
-    --orbit-act: var(--orbit-target);
     grid-row: 1;
     grid-column: -2 / -1;
     justify-content: flex-end;
@@ -142,6 +143,17 @@
 
     .orbit-list-actions {
       --orbit-target: var(--orbit-bar);
+      position: absolute;
+      inset-block: 0;
+      inset-inline-end: 0;
+      z-index: 1;
+      grid-area: 1 / 1 / 2 / 2;
+      padding-inline-start: 8px;
+      background: var(--orbit-bed);
+    }
+
+    .orbit-list-under ~ .orbit-list-actions {
+      grid-area: 2 / 1 / 3 / 3;
     }
 
     .orbit-list-line:not(:hover, :focus-within, [data-chosen]) > .orbit-list-actions:not([data-asked]) {
@@ -173,7 +185,13 @@
   .orbit-list-under {
     grid-area: 2 / 1 / 3 / 3;
     gap: 12px;
-    margin-block-start: 2px;
+    margin-block-start: 4px;
+  }
+
+  .orbit-list[data-slim] .orbit-list-under {
+    align-items: center;
+    min-block-size: var(--orbit-lead);
+    margin-block-start: 1px;
   }
 
   .orbit-list:not([data-slim]) .orbit-list-under {
@@ -193,11 +211,15 @@
     inline-size: max(16px, 1em);
   }
 
+  /* The day stands first and whole; the name of the project gives way before what the row is. */
   .orbit-list-under > .orbit-list-fact[data-end] {
-    flex: 0 1 auto;
-    margin-inline-start: auto;
-    padding-inline-start: 4px;
+    flex: none;
     font-variant-numeric: tabular-nums;
+  }
+
+  .orbit-list-under > .orbit-list-after {
+    flex-shrink: 1;
+    min-inline-size: 0;
   }
 
   .orbit-list-under > .orbit-stem-fold {
@@ -206,24 +228,25 @@
     margin-inline-start: -8px;
   }
 
-  .orbit-list[data-slim] .orbit-list-actions {
-    grid-area: 1 / 3 / 3 / 4;
-  }
-
-  .orbit-list[data-slim] .orbit-list-line:not(:has(> .orbit-list-under)) > .orbit-list-actions {
-    grid-row-end: 2;
-  }
-
-  @media (hover: hover) {
-    .orbit-list[data-slim] .orbit-list-actions {
-      align-self: start;
-      margin-block: calc((var(--orbit-lead) - var(--orbit-bar)) / 2);
-    }
-  }
-
+  /* On a phone the row is what one presses: its facts are words, and the box to choose comes with the first choice. */
   @media (hover: none) {
-    .orbit-list[data-slim] .orbit-list-line[data-kind="row"] {
-      padding-block: 10px;
+    .orbit-list-under ~ .orbit-list-actions {
+      grid-row-end: 3;
+    }
+
+    .orbit-list[data-slim] .orbit-list-fact .orbit-editable-word {
+      display: inline;
+      min-inline-size: 0;
+      padding: 0;
+      pointer-events: none;
+    }
+
+    .orbit-list[data-slim]:not([data-picked]):is([data-picks], :has(.orbit-checkbox)) {
+      --orbit-pick: 0px;
+    }
+
+    .orbit-list[data-slim]:not([data-picked]) .orbit-stem-pick {
+      display: none;
     }
 
     /* The last sign of a row ends at the edge of the page, as those above and below the list do. */
