@@ -82,7 +82,7 @@ export interface Transport {
   /** False if either side is another than the version that was shown. */
   choose(path: string, version: string, action: HeldAction, signal: AbortSignal): Promise<boolean>;
   place(path: string): FilePlace | null;
-  use(...choice: [on: true, guard: Guard] | [on: false, guard: null]): void;
+  use(...choice: [on: true, guard: Guard, receive?: (paths: readonly string[]) => Promise<void>] | [on: false, guard: null]): void;
   nudge(): void;
   now(signal: AbortSignal): Promise<void>;
 }
@@ -124,7 +124,7 @@ export const syncNow = operation({
 });
 
 export const syncStatus = operation({
-  id: "sync.status", feature: "sync.delivery-status", does: "read", agent: "may", uses: [surroundings],
+  id: "sync.status", feature: "sync.delivery-status", does: "read", agent: "may",
   name: { zh: "了解同步进度", en: "See what is in step" },
   what: { zh: "说明这台设备用什么同步、修改是否已发出、为什么停下、有几项等人决定；也可以只问一个文件到了哪里。", en: "Says what keeps this device in step, whether its changes are out, why it stopped and how many things wait for a person; or where one file has arrived." },
   input: shape({ file: maybe(path) }),
@@ -167,7 +167,7 @@ export const syncPage = view({
   id: "sync.page", feature: "sync.panel", name: { zh: "同步", en: "Sync" }, icon: "refresh-cw", place: "main", rank: 80,
 });
 export const openSync = operation({
-  id: "sync.open", feature: "sync.panel", does: "read", agent: "may",
+  id: "sync.open", feature: "sync.panel", does: "read", agent: "may", uses: [surroundings],
   name: { zh: "查看同步状态", en: "Show the state of sync" },
   what: { zh: "打开同步页，查看修改是否已发出、哪些文件没有同步，以及现在可以做什么。", en: "Opens the page that shows whether changes are out, which files aren't in step and what can be done." },
   input: shape({}), output: shape({ shown: one("here", "offered") }),

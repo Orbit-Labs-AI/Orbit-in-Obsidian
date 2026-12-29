@@ -17,7 +17,7 @@ export default implement(syncModule, context => {
   let guard: Guard | null = null, telling = false;
   const carrier = () => {
     const found = context.use(transport);
-    if (guard && context.setting(gitCarries)) found.use(true, guard);
+    if (guard && context.setting(gitCarries)) found.use(true, guard, context.receiveLog);
     else found.use(false, null);
     return found;
   };
@@ -68,7 +68,7 @@ export default implement(syncModule, context => {
         if (file !== undefined && !place) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
         const decisions = held.filter(([, why]) => turns[why] === "you" && !batches.includes(why)).length;
         return {
-          by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],
+          by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],
           phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
           file: place && { at: place.at, says: place.why && heldReasons[place.why] },
           held: held.length, asks: decisions + Number(held.some(([, why]) => batches.includes(why))),

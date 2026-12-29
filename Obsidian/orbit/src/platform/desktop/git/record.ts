@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join, isAbsolute, relative, sep } from "node:path";
 import { GitError, type GitProcess, type Run } from "./process.ts";
 import { transport, trustedDirectories } from "./settings.ts";
@@ -11,6 +11,8 @@ export interface CommitInfo {
   message: string;
   at?: number;
 }
+
+interface Offer { remote: string; branch: string; expected: string; approve(commit: string): Promise<boolean> }
 
 export interface Transfer {
   progress?: (percent: number) => void;
@@ -92,7 +94,7 @@ export abstract class Recorder {
     this.#git.check(options.signal);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     if (await realpath(dir) !== dir) throw new GitError("invalid-input");
-    const env = { ...options.env, GIT_DIR: dir, GIT_OBJECT_DIRECTORY: this.#objects };
+    const env = { GIT_OBJECT_DIRECTORY: this.#objects, ...options.env, GIT_DIR: dir };
     const token = process.pid + "-" + randomUUID();
     let lease = ".use-" + token;
     await writeFile(join(dir, lease), "", { flag: "wx" });
@@ -160,7 +162,7 @@ export abstract class Recorder {
     await Promise.allSettled(this.#running);
   }
 
-  async build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal) {
+  async build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal, offer?: Offer) {
     this.#git.check(signal);
     if (parent !== null) oid(parent, this.objectFormat);
     const header = this.#header(parent, info);
@@ -197,7 +199,7 @@ export abstract class Recorder {
       }
     }
     if (!remove.length && !add.length) return null;
-    return this.#import(header, [...remove, ...add], signal);
+    return this.#import(header, [...remove, ...add], signal, offer);
   }
 
   async project(parent: string, changes: ReadonlyMap<string, string | null>, info: CommitInfo, signal?: AbortSignal) {
@@ -206,7 +208,7 @@ export abstract class Recorder {
       const command = blob === null ? "D" : "M 100644 " + oid(blob, this.objectFormat);
       return Buffer.from(command + " " + quote(pathOf(path, true)) + "\n");
     });
-    return this.#import(this.#header(oid(parent, this.objectFormat), info), rows, signal);
+    return (await this.#import(this.#header(oid(parent, this.objectFormat), info), rows, signal))!;
   }
 
   #header(parent: string | null, { author: { name, email }, message, at }: CommitInfo) {
@@ -220,13 +222,23 @@ export abstract class Recorder {
     return { prelude, ref };
   }
 
-  async #import({ prelude, ref }: { prelude: string; ref: string }, rows: Buffer[], signal?: AbortSignal) {
+  async #import({ prelude, ref }: { prelude: string; ref: string }, rows: Buffer[], signal?: AbortSignal, offer?: Offer) {
     const input = Buffer.concat([Buffer.from(prelude), ...rows, Buffer.from("\nget-mark :1\nreset " + ref + "\n\ndone\n")]);
-    return oid(await this.#run(["fast-import", "--quiet", "--done"], { input, signal }), this.objectFormat);
+    const write = async (env: NodeJS.ProcessEnv) => oid(await this.#run(["fast-import", "--quiet", "--done"], { input, signal, env }), this.objectFormat);
+    if (!offer) return write({});
+    const dir = await mkdtemp(join(this.#git.commonView, "outgoing-"));
+    try {
+      const env = { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(this.#objects) };
+      const candidate = await write(env);
+      if (!await offer.approve(candidate)) return null;
+      await this.#push(offer.remote, offer.branch, candidate, { ...signal && { signal }, expected: offer.expected }, env);
+      if (await write({}) !== candidate) throw new GitError("damaged");
+      return candidate;
+    } finally { await rm(dir, { recursive: true, force: true }); }
   }
 
-  async #transfer(remote: string, args: string[], { signal, progress }: Transfer) {
-    const env = await transport(this.#git, remoteUrl(remote), signal);
+  async #transfer(remote: string, args: string[], { signal, progress }: Transfer, objects?: NodeJS.ProcessEnv) {
+    const env = { ...await transport(this.#git, remoteUrl(remote), signal), ...objects };
     const run = () => this.#run(args, { env, signal, progress, timeout: 900_000, idleTimeout: 120_000 });
     try { return await run(); }
     catch (error) {
@@ -253,14 +265,18 @@ export abstract class Recorder {
   }
 
   async push(remote: string, branch: string, commit: string, options: Transfer & { expected?: string } = {}) {
+    await this.#push(remote, branch, commit, options, {});
+  }
+
+  async #push(remote: string, branch: string, commit: string, options: Transfer & { expected?: string }, env: NodeJS.ProcessEnv) {
     const ref = refName("refs/heads/" + branch);
     const next = oid(commit, this.objectFormat), lease: string[] = [];
     if (options.expected !== undefined) {
       const base = oid(options.expected, this.objectFormat);
-      const parents = await this.#git.text(["rev-list", "-1", "--parents", next], { signal: options.signal });
+      const parents = await this.#git.text(["rev-list", "-1", "--parents", next], { signal: options.signal, env });
       if (parents !== next + " " + base) throw new GitError("invalid-input");
       lease.push("--force-with-lease=" + ref + ":" + base);
     }
-    await this.#transfer(remote, ["push", ...lease, "--progress", "--no-follow-tags", "--no-recurse-submodules", "orbit", next + ":" + ref], options);
+    await this.#transfer(remote, ["push", ...lease, "--progress", "--no-follow-tags", "--no-recurse-submodules", "orbit", next + ":" + ref], options, env);
   }
 }
