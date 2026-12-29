@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
+import { privateFolder, privateFolders } from "../../../src/shared/orbit-root.ts";
 import { digest } from "../../../src/kernel/index.ts";
 import { preCommitHook } from "../../../src/modules/guard/git-hook.ts";
 import { ignoredKind } from "../../../src/platform/desktop/git/private-sort.ts";
@@ -23,6 +24,25 @@ test("only an intact managed hook is compatible with the carrier; an edited hook
   const guard = new DesktopGuard(root, { now: Date.now }, () => repo);
   assert.equal((await guard.syncPreCommitHook(null, signal)).status, "skipped");
   assert.equal(await readFile(join(root, file), "utf8"), hook + "echo user\n");
+});
+
+test("sorting into Orbit private storage keeps an unprotected source and never overwrites or sorts a private copy again", { tags: ["guard.private-sort"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  const path = "outbox/plan.md", folder = privateFolder.slice(0, -1);
+  await write(".gitignore", "/outbox/\n");
+  await commit();
+  await write(path, "new");
+  const desk = new DesktopGuard(root, { now: Date.now }, () => undefined);
+  const sort = () => desk.sortPrivate(folder, { dryRun: false, openPaths: [] }, t.signal);
+  assert.equal((await sort()).failed, 1);
+  assert.equal(await readFile(join(root, path), "utf8"), "new");
+  await write(".gitignore", ["/outbox/", ...privateFolders.map(dir => "/" + dir), ""].join("\n"));
+  for (const dir of privateFolders) await write(dir + path, "saved");
+  const to = privateFolder + "outbox/plan (2).md";
+  assert.deepEqual((await sort()).moved, [{ from: path, to }]);
+  assert.equal(await readFile(join(root, to), "utf8"), "new");
+  for (const dir of privateFolders) assert.equal(await readFile(join(root, dir + path), "utf8"), "saved");
+  assert.deepEqual((await sort()).moved, []);
 });
 
 test("sorting previews and moves only ignored, closed, non-secret files, never through a symlink or over another version", { tags: ["guard.private-sort"] }, async t => {
