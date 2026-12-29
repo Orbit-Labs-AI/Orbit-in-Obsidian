@@ -225,6 +225,18 @@ export const sheets: readonly Proof[] = [
     await showNavbar();
     await screen.rest(80);
     await clear(".orbit-dialog", "dialog after remount");
+    await screen.run(() => {
+      document.body.style.setProperty("--safe-area-inset-bottom", "48px");
+      document.querySelector<HTMLElement>(".mobile-navbar")!.style.bottom = "56px";
+    });
+    await screen.rest(80);
+    const floating = await clearance(".orbit-dialog");
+    assert.ok(floating && floating.top !== null && floating.bottom <= floating.top && floating.top - floating.bottom <= 1, "floating navbar: " + JSON.stringify(floating));
+    await screen.run(() => {
+      document.body.style.removeProperty("--safe-area-inset-bottom");
+      document.querySelector<HTMLElement>(".mobile-navbar")!.style.bottom = "0px";
+    });
+    await screen.rest(60);
     await screen.key("Escape");
     await screen.rest(80);
 

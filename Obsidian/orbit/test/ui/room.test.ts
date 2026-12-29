@@ -500,6 +500,62 @@ test("roomOf clears visible mobile-navbar and mobile-toolbar, hidden bars and ke
   }
 });
 
+test("roomOf clears floating and safe-area navbars, pinch-zoomed toolbars, and ignores off-screen or keyboard-covered bars", () => {
+  const { roomOf } = layersMod;
+  const env = setupDom();
+  try {
+    const win = env.win as unknown as Record<string, unknown>;
+    const doc = env.dom.document;
+    const boxAt = (top: number, height: number) => ({ left: 0, top, right: 1000, bottom: top + height, width: 1000, height, x: 0, y: top, toJSON() {} });
+    const setSize = (width: number, height: number, vvHeight = height, scale = 1, offsetTop = 0) => {
+      Object.defineProperty(win, "innerWidth", { configurable: true, value: width });
+      Object.defineProperty(win, "innerHeight", { configurable: true, value: height });
+      Object.defineProperty(win, "visualViewport", { configurable: true, value: { offsetLeft: 0, offsetTop, width, height: vvHeight, scale, addEventListener() {}, removeEventListener() {} } });
+    };
+    const mount = (className: string, top: number, height: number) => {
+      const element = doc.createElement("div");
+      element.className = className;
+      element.getBoundingClientRect = () => boxAt(top, height);
+      doc.body.append(element);
+      return element;
+    };
+    const height = () => roomOf(env.win).height;
+
+    setSize(390, 844, 422, 2);
+    doc.documentElement.style.setProperty("--keyboard-height", "336px");
+    const toolbar = mount("mobile-toolbar", 464, 44);
+    assert.equal(height(), 378, "a pinch-zoomed toolbar above the keyboard still clears");
+    toolbar.remove();
+    doc.documentElement.style.removeProperty("--keyboard-height");
+
+    setSize(390, 844, 508);
+    const navbar = mount("mobile-navbar", 792, 52);
+    assert.equal(height(), 508, "a bar behind a visualViewport keyboard does not subtract twice");
+    setSize(390, 844);
+    navbar.getBoundingClientRect = () => boxAt(844, 52);
+    assert.equal(height(), 844, "an off-screen bar adds nothing");
+    setSize(393, 851);
+    doc.body.style.setProperty("--safe-area-inset-bottom", "48px");
+    navbar.getBoundingClientRect = () => boxAt(743, 52);
+    assert.equal(height(), 743, "a floating navbar above a safe area clears to its top");
+    navbar.getBoundingClientRect = () => boxAt(759, 44);
+    assert.equal(height(), 759, "a flush navbar on a safe area clears to its top");
+    doc.body.style.removeProperty("--safe-area-inset-bottom");
+    setSize(360, 760);
+    navbar.getBoundingClientRect = () => boxAt(630, 52);
+    assert.equal(height(), 630, "a raised floating navbar clears to its top");
+    navbar.remove();
+    setSize(390, 844, 508);
+    doc.documentElement.style.setProperty("--keyboard-height", "336px");
+    doc.documentElement.style.setProperty("--orbit-navbar", "52px");
+    assert.equal(height(), 508, "the navbar fallback never stacks onto a visualViewport keyboard");
+    doc.documentElement.style.removeProperty("--orbit-navbar");
+    doc.documentElement.style.removeProperty("--keyboard-height");
+  } finally {
+    env.dispose();
+  }
+});
+
 type WatchDom = {
   readonly window: Window;
   readonly document: Document;
