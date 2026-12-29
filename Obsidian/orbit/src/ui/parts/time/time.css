@@ -9,6 +9,6 @@
   }
 
   .orbit-time[data-tone="crit"] {
-    color: var(--orbit-crit);
+    color: color-mix(in srgb, var(--orbit-crit) 88%, var(--orbit-ink));
   }
 }
