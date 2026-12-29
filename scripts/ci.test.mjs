@@ -30,7 +30,7 @@ import {
 } from "./ci.mjs";
 import { stageNextPackage } from "./stage-next-package.mjs";
 
-const linuxParts = Array.from({ length: 12 }, (_, i) => String(i + 1));
+const linuxParts = Array.from({ length: 18 }, (_, i) => String(i + 1));
 
 const old = [
   "kit/tools/test/run-suites.mjs", "kit/tools/test/startup-budget.test.mjs",
