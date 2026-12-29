@@ -1305,11 +1305,14 @@ test("early comment window opens once when guard wakes late after document", { t
 
   const opening = h.device.orbit.me.call(openNew, {});
   await flush(h.world);
-  assert.equal(h.device.orbit.part(documentModule.id).state, "running");
+  assert.equal(h.device.orbit.part(documentModule.id).state, "starting");
   assert.equal(h.device.orbit.part(guardModule.id).state, "starting");
+  assert.equal(h.openedDialogs.length, 0);
 
   gate.resolve();
   const result = await h.world.finish(opening);
+  assert.equal(h.device.orbit.part(documentModule.id).state, "running");
+  assert.equal(h.device.orbit.part(guardModule.id).state, "running");
   assert.deepEqual(result.out, { shown: "here" });
   assert.equal(h.openedDialogs.length, 1);
   const reg = await h.getRegister();
