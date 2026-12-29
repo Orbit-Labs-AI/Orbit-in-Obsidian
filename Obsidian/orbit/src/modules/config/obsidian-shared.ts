@@ -1,4 +1,4 @@
-import { Refusal, updateSettings, type Json, type Line, type Lines, type Stay, type Tx } from "../../kernel/index.ts";
+import { Refusal, sameValue, scrubSharedObject, SettingLoop, updateSettings, type Json, type Line, type Lines, type Stay, type Tx } from "../../kernel/index.ts";
 import {
   appearanceState,
   keepOwnAppearance,
@@ -14,9 +14,7 @@ import {
   mergeHotkeys,
   normalizeAppearanceOverrides,
   normalizeObsidianRelative,
-  scrubSharedObject,
-} from "../../shared/config-policy.ts";
-import { sameValue, SettingLoop } from "../../shared/setting-loop.ts";
+} from "./policy.ts";
 
 export interface ObsidianFilesPort {
   readonly configDir: string;

@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contract, deviceSettings, flag, implement, Orbit, resolveConflict, setting, settings, text, updateSettings, whole, type Module } from "../../src/kernel/index.ts";
-import { writeWhole } from "../../src/kernel/store/host.ts";
+import { contract, deviceSettings, flag, implement, Orbit, resolveConflict, setting, SettingLoop, settings, text, updateSettings, whole, writeWhole, type Module } from "../../src/kernel/index.ts";
 import { explained } from "../../src/modules/config/stay.ts";
-import { SettingLoop } from "../../src/shared/setting-loop.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
 

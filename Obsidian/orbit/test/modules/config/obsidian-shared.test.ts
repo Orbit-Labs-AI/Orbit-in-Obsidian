@@ -19,7 +19,7 @@ import {
   obsidianGitignoreBlock,
   scrubSharedObject,
   withObsidianGitignoreBlock,
-} from "../../../src/shared/config-policy.ts";
+} from "../../../src/modules/config/policy.ts";
 import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler, type ObsidianFilesPort } from "../../../src/modules/config/obsidian-shared.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";

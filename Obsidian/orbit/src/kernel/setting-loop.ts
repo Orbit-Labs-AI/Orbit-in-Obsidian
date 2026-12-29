@@ -1,3 +1,5 @@
+import { same } from "./store/table.ts";
+
 export interface LoopPlan {
   readonly allowed: boolean;
   readonly newlyHeld: boolean;
@@ -24,18 +26,8 @@ interface Entry {
   heldValue: unknown;
 }
 
-function canonical(value: unknown): string {
-  if (value === undefined) return "undefined";
-  if (value === null || typeof value !== "object") return JSON.stringify(value);
-  if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
-  const entries = Object.keys(value as Record<string, unknown>).sort()
-    .filter(key => (value as Record<string, unknown>)[key] !== undefined)
-    .map(key => JSON.stringify(key) + ":" + canonical((value as Record<string, unknown>)[key]));
-  return "{" + entries.join(",") + "}";
-}
-
 export function sameValue(a: unknown, b: unknown): boolean {
-  return a === b || (a !== undefined && b !== undefined && canonical(a) === canonical(b));
+  return same(a, b);
 }
 
 export class SettingLoop {

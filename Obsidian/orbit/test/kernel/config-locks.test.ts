@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { contract, deviceSettings, flag, implement, Orbit, setting, settings, text, updateSettings, type Module } from "../../src/kernel/index.ts";
-import { canReset, isChanged } from "../../src/modules/config/sentence.ts";
+import { canReset, isChanged, targetScopeOf } from "../../src/modules/config/sentence.ts";
 import { explained } from "../../src/modules/config/stay.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
@@ -65,11 +65,23 @@ const deviceOnly = setting({
   level: "main",
 });
 
+const maintainerAdditive = setting({
+  id: "usage.extra-private",
+  feature: "config.team-policy",
+  name: words("Extra private"),
+  what: words("Extra private"),
+  type: text(100),
+  normal: "",
+  for: "person",
+  level: "advanced",
+  when: { workspace: "team", role: "maintainer" },
+});
+
 const usageContract = contract({
   id: "usage",
   name: words("Usage"),
   what: words("Usage"),
-  settings: [sendUsage, neverLock, anyLock, teamRule, deviceOnly],
+  settings: [sendUsage, neverLock, anyLock, teamRule, deviceOnly, maintainerAdditive],
 });
 
 const usageModule: Module = {
@@ -301,5 +313,21 @@ test("watch.settings fires when a team lock arrives with the same effective valu
   await world.run();
   stop();
   assert.deepEqual(seen, [false, true]);
+  await mac.close();
+});
+
+test("maintainer-scoped additive setting accepts personal/device layers while team explain and UI target the team layer", { tags: ["config.team-policy"] }, async () => {
+  const world = new World(11);
+  const mac = teamDevice(world, "lin", "maintainer");
+  await mac.open();
+  await world.finish(mac.orbit.me.call(updateSettings, { set: { [maintainerAdditive.id]: "LocalPrivate" }, for: "device" }));
+  await world.finish(mac.orbit.me.call(updateSettings, { set: { [maintainerAdditive.id]: "MyPrivate" }, for: "person" }));
+  assert.equal(mac.orbit.me.explain(maintainerAdditive).value, "");
+  assert.equal(mac.orbit.me.explain(maintainerAdditive).from, "normal");
+  assert.equal(targetScopeOf(maintainerAdditive as never, { kind: "team", name: "Harbour", role: "maintainer" }).scope, "team");
+  assert.equal(targetScopeOf(maintainerAdditive as never, { kind: "team", name: "Harbour", role: "member" }).writable, false);
+  await world.finish(mac.orbit.me.call(updateSettings, { set: { [maintainerAdditive.id]: "TeamPrivate" }, for: "team" }));
+  assert.equal(mac.orbit.me.explain(maintainerAdditive).value, "TeamPrivate");
+  assert.equal(mac.orbit.me.explain(maintainerAdditive).from, "team");
   await mac.close();
 });

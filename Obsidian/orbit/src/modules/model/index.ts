@@ -56,7 +56,10 @@ export default implement(modelModule, async context => {
   };
   const monthFrom = (look: Look, all: readonly LoadedSupply[]): { readonly limit: number; readonly used: number | null; readonly problem: "absent" | "failed" } => {
     const here = look.get(deviceSettings, "model")?.values[monthLimit.id], said = context.setting(monthLimit), { normal } = monthLimit;
-    const limit = here !== undefined && here !== null ? said : said === 0 ? normal : Math.min(said, normal);
+    const shared = [personSettings("model", context.workspace.kind === "solo", context.me), "model"]
+      .map(row => row ? look.get(settings, row)?.values[monthLimit.id] : undefined)
+      .find(value => value !== undefined && value !== null);
+    const limit = here !== undefined && here !== null ? said : typeof shared === "number" && Number.isInteger(shared) && shared > 0 ? Math.min(shared, normal) : normal;
     if (all.some(one => !one.ok && (one.role.used || undeclared(one.role)))) return { limit, used: null, problem: "failed" };
     if (all.some(one => one.ok && one.role.used && !one.value?.used)) return { limit, used: null, problem: "failed" };
     const known = all.filter(one => one.ok && one.value?.used);

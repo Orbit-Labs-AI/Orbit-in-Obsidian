@@ -567,7 +567,8 @@ export class Store {
       const name = of.id, local = this.#host.local;
       if (of.place === "device") {
         const path = "kernel/device." + name, backupPath = "kernel/backup/device." + name, asidePath = "kernel/aside/device." + name;
-        const listed = (await local.list("kernel")).includes(path);
+        const files = await local.list("kernel");
+        const listed = files.includes(path);
         let text: string | undefined, readFailed: unknown;
         if (listed) {
           try { text = await local.read(path); }
@@ -588,7 +589,7 @@ export class Store {
           this.#work.report(path, new Refusal("failed", `${path}: ${reason}`));
           if (text !== undefined) await writeWhole(local, asidePath, text).catch(() => undefined);
         }
-        if (!table) {
+        if (!table && (reason || files.includes(backupPath))) {
           const backupText = await local.read(backupPath).catch(() => undefined);
           if (backupText !== undefined) {
             try {

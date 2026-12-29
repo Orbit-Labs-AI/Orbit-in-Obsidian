@@ -13,8 +13,8 @@ import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look } from ".
 import { freeze, same } from "./store/table.ts";
 import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
-import { hasBlockedSharedValue } from "../shared/config-policy.ts";
-import { SettingLoop } from "../shared/setting-loop.ts";
+import { hasBlockedSharedValue } from "./setting-guard.ts";
+import { SettingLoop } from "./setting-loop.ts";
 
 export interface Speaker {
   readonly signal: AbortSignal;
@@ -651,7 +651,7 @@ export class Orbit {
     const team = readLayer(settings, module, "values");
     const conflicts = !solo && team ? this.#teamConflicts(of, module, false, team.value) : undefined;
     const conflictField = conflicts ? { conflicts } : {};
-    if (of.for === "team") {
+    if (of.for === "team" || (!solo && of.when?.role === "maintainer")) {
       return team
         ? { value: team.value, from: "team", locked: false, wrote: team.wrote, ...(!same(team.value, of.normal) ? { reset: { for: "team", to: of.normal, from: "normal" } } : {}), ...conflictField, ...held }
         : { value: of.normal, from: "normal", locked: false, wrote: null, ...held };

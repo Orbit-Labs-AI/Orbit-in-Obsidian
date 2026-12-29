@@ -220,7 +220,7 @@ export function targetScopeOf(setting: Setting, workspace: Workspace): WriteTarg
   if (setting.for === "device") {
     return { scope: "device", writable: true, words: ["只在这台设备上", "On this device only"] };
   }
-  if (setting.for === "team") {
+  if (setting.for === "team" || (workspace.kind === "team" && setting.when?.role === "maintainer")) {
     if (workspace.kind === "team") {
       return {
         scope: "team",
@@ -287,7 +287,7 @@ export function canReset(setting: Setting, explain: SettingExplain): boolean {
   if (explain.locked) return false;
   if (explain.reset !== undefined) return true;
   if (explain.from === "person" || explain.from === "device") return true;
-  if (explain.from === "team" && setting.for === "team") return !equalValue(explain.value, setting.normal);
+  if (explain.from === "team" && (setting.for === "team" || setting.when?.role === "maintainer")) return !equalValue(explain.value, setting.normal);
   return false;
 }
 
@@ -297,7 +297,7 @@ export function isChanged(setting: Setting, explain: SettingExplain): boolean {
     const inherited = explain.team !== undefined ? explain.team : setting.normal;
     return !equalValue(explain.value, inherited) || !equalValue(explain.value, setting.normal);
   }
-  if (explain.from === "team" && setting.for === "team") {
+  if (explain.from === "team" && (setting.for === "team" || setting.when?.role === "maintainer")) {
     return !equalValue(explain.value, setting.normal);
   }
   return false;
