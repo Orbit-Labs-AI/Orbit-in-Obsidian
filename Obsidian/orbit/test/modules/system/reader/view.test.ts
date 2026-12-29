@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { packGuide } from "../../../../scripts/guide-pack.ts";
+import type { ModuleState } from "../../../../src/kernel/index.ts";
 import type { PackedGuide } from "../../../../src/shared/guide/index.ts";
 import { openChrome } from "../../../ui/kit/chrome.ts";
 import type { Screen } from "../../../ui/kit/screen.ts";
 import { serve } from "../../../ui/kit/serve.ts";
+
+type BrowserWithGuide = typeof window & { guideHarness: typeof import("./browser-harness.ts") };
 
 const repoRoot = resolve(import.meta.dirname, "../../../../../..");
 
@@ -46,7 +49,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
     try {
       const result = await screen.run(async () => {
         const orbit = (window as any).orbit;
-        const h = (window as any).guideHarness;
+        const h = (window as BrowserWithGuide).guideHarness;
         orbit.speak("en");
 
         const opened: unknown[] = [];
@@ -115,7 +118,7 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
     try {
       const result = await screen.run(async () => {
         const orbit = (window as any).orbit;
-        const h = (window as any).guideHarness;
+        const h = (window as BrowserWithGuide).guideHarness;
         orbit.speak("en");
         const opened: unknown[] = [];
         const guide = h.createGuideHelp(() => ({ workspace: "solo" }), async (target: unknown) => { opened.push(target); });
@@ -177,15 +180,17 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
     try {
       const result = await screen.run(async () => {
         const orbit = (window as any).orbit;
-        const h = (window as any).guideHarness;
+        const h = (window as BrowserWithGuide).guideHarness;
         orbit.wear("orbit-light", "16");
 
-        const taskModOff = {
-          of: { id: "task", name: { zh: "任务", en: "Tasks" }, fixed: false, needs: [] },
+        const taskModOff: ModuleState = {
+          of: { id: "task", name: { zh: "任务", en: "Tasks" } },
+          takes: [],
           state: "off",
         };
-        const boardModOn = {
-          of: { id: "board", name: { zh: "看板", en: "Board" }, fixed: false, needs: [] },
+        const boardModOn: ModuleState = {
+          of: { id: "board", name: { zh: "看板", en: "Board" } },
+          takes: [],
           state: "running",
         };
 

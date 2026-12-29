@@ -113,6 +113,7 @@ export function mountGuideSurfaceForTest(
 
   const screen: Screen & { readonly host: Host } = {
     el: root,
+    input: options.initial,
     signal: ending.signal,
     host,
     look: options.look,
@@ -130,25 +131,25 @@ export function mountGuideSurfaceForTest(
     settings: () => () => {},
     live: () => () => {},
     rights: () => () => {},
-    items: (_point, show) => {
+    items: (_point: unknown, show: (items: never[]) => void) => {
       show([]);
       return () => {};
     },
     may: () => ({ yes: true }),
     answer: () => () => {},
-    call: async (op, input) => {
+    call: async (op: unknown, input: unknown) => {
       if (op === switchModule) switched.push(input);
       return { out: {} } as never;
     },
     running: () => () => {},
-    modules: show => {
+    modules: (show: (all: readonly ModuleState[]) => void) => {
       moduleListeners.add(show);
       show(currentModules);
       return () => { moduleListeners.delete(show); };
     },
   } as unknown as Stay;
 
-  const mounted = drawGuideView(screen, stay, { initial: options.initial });
+  const mounted = drawGuideView(screen, stay);
   return {
     root,
     kept,
