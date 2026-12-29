@@ -344,7 +344,7 @@ for (const failure of ["none", "first", "middle", "last", "persistent"] as const
     await world.run(world.now + 200);
     fake.typeIn(box, "Saved words and the last ones");
     await world.finish(orbit.leaving());
-    assert.equal(attempts(), failure === "last" || failure === "persistent" ? 4 : 3);
+    assert.equal(attempts(), { none: 3, first: 3, middle: 3, last: 4, persistent: 5 }[failure]);
     assert.equal(orbit.problems.some(problem => problem.where === leaving.id), failure === "persistent");
     await device.close();
 
@@ -551,45 +551,87 @@ test("editor.composer: recording a send does not date an undated draft or expire
   await device.close();
 });
 
-test("drafts older than 90 days are purged automatically while newer and open drafts stay", async () => {
+const DAY = 86_400_000;
+const previews = async (world: World, orbit: Orbit) =>
+  (await world.finish(orbit.me.call(listDrafts, {}))).out.drafts.map(draft => draft.preview).sort();
+
+test("editor.composer: a closed draft goes after 90 days of use without a change, an open or edited one stays", { tags: ["editor.composer"] }, async () => {
   const world = new World(4);
-  const { device, orbit } = await openDevice(world, [editor]);
-  const dayMs = 86_400_000;
-  const oldAt = new Date(world.now - 91 * dayMs).toISOString();
-  const freshAt = new Date(world.now - 10 * dayMs).toISOString();
+  const { seen, talkProbe, talkModule } = consumerPair();
+  const { device, orbit, fake } = await openDevice(world, [editor, talkModule]);
+  await world.finish(orbit.me.call(talkProbe, {}));
+  const write = (name: string, text: string, days = 0) =>
+    fake.store().put({ key: ["comment", name], text, at: new Date(world.now - days * DAY).toISOString() });
+  await world.finish(write("old", "Old words"));
+  await world.finish(write("edited", "First words"));
+  const box = seen.talk!(createFakeLife()).composer(fake.parent(), { label: "Comment", draft: ["comment", "open"], send: async () => ({ done: true }) });
+  await world.run(world.now + 20);
+  fake.typeIn(box, "Open words");
 
-  await world.finish(
-    orbit.me.call(setDraft, {
-      draft: JSON.stringify(["comment", "old"]),
-      module: "comment",
-      parts: ["comment", "old"],
-      preview: "Ancient draft",
-      text: "Ancient draft",
-      at: oldAt,
-    }),
-  );
-  await world.finish(
-    orbit.me.call(setDraft, {
-      draft: JSON.stringify(["comment", "fresh"]),
-      module: "comment",
-      parts: ["comment", "fresh"],
-      preview: "Fresh draft",
-      text: "Fresh draft",
-      at: freshAt,
-    }),
-  );
-
+  await world.run(world.now + 60 * DAY);
+  await world.finish(write("edited", "Newer words"));
+  await world.run(world.now + 25 * DAY);
+  assert.deepEqual(await previews(world, orbit), ["Newer words", "Old words", "Open words"]);
+  await world.run(world.now + 10 * DAY);
+  assert.deepEqual(await previews(world, orbit), ["Newer words", "Open words"]);
   await device.close();
+});
 
-  const reopened = await openDevice(world, [editor], { device });
-  await world.run(world.now + 100);
-  const listed = await world.finish(reopened.orbit.me.call(listDrafts, {}));
-  assert.deepEqual(
-    listed.out.drafts.map(d => d.preview),
-    ["Fresh draft"],
-    "drafts older than 90 days are removed while fresh drafts remain",
-  );
-  await reopened.device.close();
+test("editor.composer: a clock that jumps removes no draft, whether it is put right again or stays wrong", { tags: ["editor.composer"] }, async () => {
+  const world = new World(44);
+  const { device, fake } = await openDevice(world, [editor]);
+  await world.finish(fake.store().put({ key: ["comment", "words"], text: "Words of today", at: new Date(world.now).toISOString() }));
+  await device.close();
+  const start = async () => {
+    const opened = await openDevice(world, [editor], { device });
+    await world.run(world.now + 100);
+    const left = await previews(world, opened.orbit);
+    await opened.device.close();
+    return left;
+  };
+
+  device.skew += 91 * DAY;
+  assert.deepEqual(await start(), ["Words of today"], "the first start after the jump");
+  assert.deepEqual(await start(), ["Words of today"], "and the next on the same wrong day");
+  device.skew += 3 * DAY;
+  assert.deepEqual(await start(), ["Words of today"], "also when the clock stays wrong");
+  device.skew -= 94 * DAY;
+  assert.deepEqual(await start(), ["Words of today"], "and when it is put right");
+
+  device.skew -= 2500 * DAY;
+  const early = await openDevice(world, [editor], { device });
+  await world.finish(early.fake.store().put({ key: ["comment", "early"], text: "Written before the clock was set", at: new Date(world.now + device.skew).toISOString() }));
+  await early.device.close();
+  device.skew += 2500 * DAY;
+  assert.deepEqual(await start(), ["Words of today", "Written before the clock was set"]);
+});
+
+test("editor.composer: a draft that is due but was changed since stays, and a field never opens on words that are going", { tags: ["editor.composer"] }, async () => {
+  const world = new World(45);
+  const { device, orbit, fake } = await openDevice(world, [editor]);
+  const due: DraftKey = ["comment", "due"], other: DraftKey = ["comment", "other"];
+  const at = new Date(world.now - 200 * DAY).toISOString();
+  await world.finish(fake.store().put({ key: due, text: "Due", at }));
+  await world.finish(fake.store().put({ key: other, text: "Due as well", at }));
+  await world.run(world.now + 88 * DAY);
+  assert.deepEqual(await previews(world, orbit), ["Due", "Due as well"]);
+
+  const write = device.local.write.bind(device.local), under = Promise.withResolvers<void>();
+  let sweeping = false;
+  device.local.write = async (path, text) => {
+    if (path.includes("device.editor.drafts") && !text.includes("Due as well") && !sweeping) { sweeping = true; under.resolve(); }
+    return write(path, text);
+  };
+  const edited = under.promise.then(() => Promise.all([
+    fake.store().put({ key: due, text: "Changed at the last moment", at: new Date(world.now).toISOString() }),
+    fake.store().get(other),
+  ]));
+  await world.run(world.now + 3 * DAY);
+  assert.equal(sweeping, true, "the sweep ran");
+  const [, opened] = await world.finish(edited);
+  assert.equal(opened, undefined, "the field opens empty, as the disk will be");
+  assert.deepEqual(await previews(world, orbit), ["Changed at the last moment"]);
+  await device.close();
 });
 
 test("contributed editor.trigger items are registered eagerly and removed when their module switches off", { tags: ["editor.insert-menu"] }, async () => {

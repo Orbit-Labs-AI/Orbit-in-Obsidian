@@ -1,4 +1,5 @@
 import {
+  ageDrafts,
   deleteDraft,
   drafts,
   editorHost,
@@ -21,7 +22,7 @@ import {
   type TriggerData,
 } from "../../contracts/editor.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
-import { createKernelDraftPort, draftAt, oldestClosed } from "./drafts.ts";
+import { createKernelDraftPort, DAY_MS, dayOf, draftAt, draftPartsOf, idleToday, oldestClosed, sweepDrafts } from "./drafts.ts";
 
 function sortByOrder<T extends { readonly id: string; readonly data: { readonly order?: number } }>(
   entries: Iterable<T>,
@@ -130,9 +131,12 @@ export default implement(editorModule, context => {
 
   return {
     alarms() {
-      context.work.once("tidy-drafts", "idle", async () => {
-        await mounted?.tidy(context.now());
+      const sweep = () => context.work.once("tidy-drafts", "idle", async () => {
+        const now = context.now();
+        context.work.at(new Date(Date.parse(dayOf(now)) + DAY_MS).toISOString(), "tidy-drafts:tomorrow", sweep);
+        await sweepDrafts(context, isOpen);
       });
+      sweep();
     },
     operations: {
       setDraft(tx, input) {
@@ -151,6 +155,7 @@ export default implement(editorModule, context => {
           sending: input.sending === undefined ? existing?.sending ?? null : input.sending,
           question: input.question === undefined ? existing?.question ?? null : input.question,
           at: input.at ?? (existing && !existing.at ? null : new Date(context.now()).toISOString()),
+          idle: null,
         };
         if (existing) tx.change(drafts, input.draft, values);
         else tx.create(drafts, values, { key: input.draft });
@@ -160,6 +165,18 @@ export default implement(editorModule, context => {
         const existing = tx.get(drafts, draft);
         if (!existing) throw new Refusal("missing", deleteDraft.refuses.missing);
         tx.delete(drafts, draft);
+      },
+      ageDrafts(tx) {
+        const now = context.now(), removed: { draft: string; module: string }[] = [];
+        for (const row of [...tx.all(drafts)]) {
+          if (isOpen(draftPartsOf(row))) continue;
+          const { on, days, over } = idleToday(tx, row, now);
+          if (over) {
+            tx.delete(drafts, row.key);
+            removed.push({ draft: row.key, module: row.module });
+          } else if (row.idle?.on !== on) tx.change(drafts, row.key, { idle: { days, on } });
+        }
+        return { removed };
       },
       listDrafts(input, eye) {
         const limit = input.limit ?? 200;

@@ -35,6 +35,7 @@ import {
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
 import { Component, look, Notice, type InternalApp } from "./rich-field/internals.ts";
+import { fieldLife } from "./rich-field/ports.ts";
 import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
 export interface EditorServiceOptions {
@@ -115,6 +116,11 @@ export function createEditorServices(
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
       const writings = new Writings(runtime.store, runtime.clock);
+      const page = app.workspace.containerEl, view = page?.ownerDocument.defaultView, around = fieldLife(page, runtime.clock);
+      if (view) {
+        around.on(view, "pagehide", () => writings.save());
+        around.on(view.document, "visibilitychange", () => { if (view.document.hidden) writings.save(); });
+      }
       moduleOf = runtime.moduleOf;
       const triggerSuggest = new Triggers(app, calls);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;
@@ -234,6 +240,7 @@ export function createEditorServices(
           modEnterHandler = undefined;
         }
         openFields.clear();
+        around.end();
         noteHost.deactivate();
         triggerSuggest.close();
         triggerSuggest.all.clear();
@@ -250,7 +257,6 @@ export function createEditorServices(
         syncNoteMarks,
         syncNotePanels,
         flush: () => writings.flush(),
-        tidy: now => writings.tidy(now),
         isOpen: key => writings.isOpen(key),
         status: () => {
           const found = look(app);
