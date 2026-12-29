@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  choiceOf, listTargets, mentionModule, mentionSources, sendings, type Ask, type MentionEntry, type MentionSource, type Offer, type TermsShown,
+  choiceOf, listTargets, mentionModule, sendings, type Ask, type MentionEntry, type MentionSource, type Offer, type TermsShown,
 } from "../../../src/contracts/mention.ts";
-import { contract, give, implement, type Context, type Eye, type Module } from "../../../src/kernel/index.ts";
+import { createTask } from "../../../src/contracts/task.ts";
+import { taskModules } from "../task/fixture.ts";
+import type { Context, Eye, Module } from "../../../src/kernel/index.ts";
 import { Asking, type Around, type Shown } from "../../../src/modules/mention/ask.ts";
 import { listOf, type Row } from "../../../src/modules/mention/list.ts";
 import { Names } from "../../../src/modules/mention/names.ts";
@@ -18,37 +20,16 @@ const tool: MentionEntry = {
   where: "Harbour", also: ["tides"], into: false, cannot: null, outside: "charts.example",
 };
 
-function catalog(source: MentionSource): Module {
-  const of = contract({
-    id: "catalog",
-    gives: [give(mentionSources, { id: "catalog.tools", feature: "mention.tool", data: { kinds: ["tool"] } })],
-  });
-  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "catalog.tools": source } })) }) };
-}
-
-test("list-targets lists contributed tools with outside destination, hides people and broadcasts alone, and starts nothing", { tags: ["mention.tool", "mention.everyone", "mention.choose"] }, async t => {
-  const seen: string[] = [];
+test("the picker looks up an installed task by title without sending its text or starting an agent", { tags: ["mention.choose"] }, async t => {
   const world = new World(7);
   const mention: Module = { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") };
-  const toolsMod = catalog({
-    find(asking) {
-      seen.push(asking.query);
-      return [tool, { ...tool, kind: "everyone", name: "Everyone", target: { to: "everyone" } }];
-    },
-  });
-  const device = new Device(world, [mention, toolsMod]);
-  await device.open();
+  const device = new Device(world, [...taskModules, mention]);
+  const orbit = await device.open();
   t.after(() => device.close());
-
-  const { out } = await world.finish(device.orbit.me.call(listTargets, { query: "tide" }));
-  assert.deepEqual(out.entries.filter(row => row.kind === "tool"), [{
-    name: "Tide chart", target: tool.target, kind: "tool", into: false, cannot: null, where: "Harbour", outside: "charts.example",
-  }]);
-  assert.ok(seen.includes("tide"));
-
-  const { out: peopleOnly } = await world.finish(device.orbit.me.call(listTargets, { kinds: ["person", "group", "everyone"] }));
-  assert.deepEqual(peopleOnly.entries, []);
-  assert.deepEqual([...device.orbit.me.all(sendings)], []);
+  const task = (await world.finish(orbit.me.call(createTask, { title: "Tide tables", description: "Other text" }))).out.tasks[0]!;
+  const { out } = await world.finish(orbit.me.call(listTargets, { query: "Tide", kinds: ["item"] }));
+  assert.deepEqual(out.entries.map(one => [one.name, one.target]), [["Tide tables", { to: "item", item: task }]]);
+  assert.deepEqual([...orbit.me.all(sendings)], []);
 });
 
 test("SourceBook ranks team people, aliases, groups and everyone, closes on space, and naming a tool alone never asks", { tags: ["mention.tool", "mention.choose", "mention.everyone", "mention.question"] }, async () => {

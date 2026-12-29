@@ -24,7 +24,7 @@ import { drawAskBox } from "./note-box.ts";
 import { Notes } from "./notes.ts";
 import { Offers } from "./offers.ts";
 import { askPerson } from "./question.ts";
-import { SourceBook } from "./sources.ts";
+import { itemEntries, SourceBook } from "./sources.ts";
 import { lacks, stripOf, type Model, type Payer } from "./strip.ts";
 import { peopleOf, type Team } from "./team.ts";
 import { Waiting } from "./waiting.ts";
@@ -136,6 +136,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   let notes: Notes | null = null;
   const everyoneLabel = (): string => ui?.host.language.peek() === "zh" ? "所有人" : "Everyone";
   const sources = new SourceBook(context, {
+    items: (eye, query, signal) => itemEntries(context, eye, query, signal),
     agents: () => agents.peek(),
     names: () => names.peek(),
     notes: () => notes,
@@ -221,7 +222,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       return (await stay.call(ensureFile, { path })).out.file;
     },
     fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path, stay); return file ? { to: "file", file } : { to: "file", path }; },
-    extra: ({ query, note, sends, signal }) => sources.menuEntries(query, note || null, sends, signal),
+    extra: ({ query, note, sends, signal, inside }) => sources.menuEntries(query, note || null, sends, signal, inside.flatMap(row => row.is === "entry" ? [row.entry] : [])),
   });
   const seen = state<{ readonly draw: Draw } | undefined>(undefined), hasAgent = state(false), filed = state(0);
   context.modules(() => { hasAgent.value = context.isOn(agentModule); });

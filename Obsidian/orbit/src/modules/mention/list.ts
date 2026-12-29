@@ -1,3 +1,5 @@
+import { itemLink } from "../../contracts/detail.ts";
+import { linkAddress } from "../../contracts/links.ts";
 import type { Place } from "../../contracts/identity.ts";
 import type { TriggerAsking, TriggerCode } from "../../contracts/editor.ts";
 import { addressKey, CJK, noWish, orbitLink, sameAddress, type Address, type Choice, type MentionEntry, type MentionKind, type Taken } from "../../contracts/mention.ts";
@@ -64,6 +66,7 @@ export function listOf({ host, notes, agents, names, fileOf, register, extra }: 
       const { query, inside, signal, sends, asksAgents } = asking;
       const [note] = inside;
       if (note?.is === "note") return within(note, query, inside, signal);
+      if (note?.is === "entry") return Promise.resolve(extra?.(asking) ?? []).then(found => found.map((entry): EntryRow => ({ is: "entry", entry })));
       const mine = agents().filter(row => !row.place || sends && asksAgents);
       const head: Row[] = [...agentsFor(mine, query), ...query || mine.length ? [] : says(words.noAgent)];
       const tail: Row[] = [...notes?.find(query) ?? []];
@@ -108,8 +111,10 @@ export function listOf({ host, notes, agents, names, fileOf, register, extra }: 
       if (row.is === "says") return `@${query}`;
       if (row.is === "entry") {
         const { target, name, label } = row.entry;
-        if (target.to === "person" || target.to === "group" || target.to === "everyone" || target.to === "agent") return `${written(target, names())} `;
-        if (target.to === "tool") return `[${name}](${orbitLink("tool", target.tool)}) `;
+        if (target.to === "person" || target.to === "group" || target.to === "everyone" || target.to === "agent") return `${written(target, names(), name)} `;
+        const safe = name.replace(/[\\[\]`$*_~<>|]/g, "\\$&"), vault = names().here?.vault;
+        if (target.to === "item" && vault) return `[${safe}](${linkAddress(itemLink, { item: target.item }, vault).replaceAll("(", "%28").replaceAll(")", "%29")}) `;
+        if (target.to === "tool") return `[${safe}](${orbitLink("tool", target.tool)}) `;
         return `${label ?? name} `;
       }
       if (row.is === "agent") return `${written(row.agent, names())} `;

@@ -3,6 +3,9 @@ import {
   canonical, listTargets, mentionSources, type MentionEntry, type MentionKind, type MentionSource, type Target,
 } from "../../contracts/mention.ts";
 import type { Context, Eye, Of } from "../../kernel/index.ts";
+import { projectModule, projects } from "../../contracts/project.ts";
+import { taskModule, tasks } from "../../contracts/task.ts";
+import { tools, toolModule } from "../../contracts/tool.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { read as readPlace, type Place } from "../../shared/markdown/place.ts";
 import { shorten } from "../../shared/old.ts";
@@ -66,14 +69,36 @@ function teamEntries(names: Names, want: ReadonlySet<MentionKind>, query: string
 export function skills(context: Context): MentionSource {
   let installed: readonly MentionEntry[] = [];
   context.defer(context.modules(parts => {
-    installed = parts.flatMap(({ of, state }) => of.skill && of.name && state !== "failed" && context.isOn(of)
+    const skills = parts.flatMap(({ of, state }) => of.skill && of.name && state !== "failed" && context.isOn(of)
       ? [entry({ to: "tool", tool: "skill:" + of.id }, context.say(of.name), context.say({ zh: "技能", en: "Skill" }), [of.id, of.name.zh, of.name.en])]
       : []);
+    installed = context.isOn(toolModule)
+      ? [...Object.keys(tools).map(tool => entry({ to: "tool", tool }, tool, context.say({ zh: "工具", en: "Tool" }), [tool])), ...skills]
+      : skills;
   }));
   return { find: ({ inside, query }) => inside.length || !query ? [] : installed.filter(one => matchRank(one.also, query) < 3) };
 }
 
+export async function itemEntries(context: Context, eye: Eye | undefined, query: string, signal: AbortSignal) {
+  const read = eye ?? context, rows: MentionEntry[] = [];
+  if (!query.trim()) return rows;
+  const take = (name: string) => matchRank([name], query) < 3 && !isOpaqueId(name);
+  let n = 0;
+  if (context.isOn(taskModule)) for (const task of read.all(tasks)) {
+    if (signal.aborted || rows.length === 10) break;
+    if (!task.archived && take(task.title)) rows.push(entry({ to: "item", item: task.key }, task.title, context.say({ zh: "任务", en: "Task" })));
+    if (++n % 200 === 0) await context.work.breathe();
+  }
+  if (context.isOn(projectModule)) for (const project of read.all(projects)) {
+    if (signal.aborted || rows.length === 15) break;
+    if (!project.archived && take(project.name)) rows.push(entry({ to: "item", item: project.key }, project.name, context.say({ zh: "项目", en: "Project" })));
+    if (++n % 200 === 0) await context.work.breathe();
+  }
+  return rows;
+}
+
 interface Catalogue {
+  items?(eye: Eye | undefined, query: string, signal: AbortSignal): Promise<readonly MentionEntry[]>;
   agents(): readonly AgentRow[];
   names(): Names;
   notes(): Notes | null;
@@ -128,6 +153,7 @@ export class SourceBook {
         rows.push({ ...entry(row.agent, row.name, row.owner ?? row.device ?? null), cannot: row.can ? null : "unavailable" });
       }
       rows.push(...teamEntries(names, want, query, this.#read.everyone()));
+      if (want.has("item") && this.#read.items) rows.push(...await this.#read.items(eye, query, signal));
       if (eye && want.has("file")) {
         const reg = this.#read.register();
         if (reg) for (const note of this.#read.notes()?.find(query) ?? []) {

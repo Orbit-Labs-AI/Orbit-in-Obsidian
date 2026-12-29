@@ -12,7 +12,7 @@
 
 | 文件 | 作用 |
 | --- | --- |
-| `list.ts`、`notes.ts`、`sources.ts` | @ 列表和 `mention.list-targets` 使用团队成员名、已安装的技能和各模块通过 `mention.source` 提供的候选项。在编辑器里可以从整篇笔记逐级选到一句话。 |
+| `list.ts`、`notes.ts`、`sources.ts` | @ 列表和 `mention.list-targets` 使用团队成员名、匹配的任务和项目、已安装的技能和各模块通过 `mention.source` 提供的候选项。在编辑器里可以从整篇笔记逐级选到一句话。 |
 | `unclear.ts` | `mention.unclear` 规则标出指向不明、目标缺失的名字和损坏的链接。修正只影响标出的文字。 |
 | `note-box.ts`、`ops.ts` | `mention.open` 可就选中文字或光标所在段落提问。`mention.ask`、`mention.list-sendings` 和 `mention.delete-sending` 分别用于发送、列出和放弃请求。 |
 | `strip.ts` | 发送按钮上方的那一行：会请求谁、用哪个模型和账号，谁只是被提到，哪个名字已失效 |

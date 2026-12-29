@@ -12,7 +12,7 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 
 | File | What it does |
 | --- | --- |
-| `list.ts`, `notes.ts`, `sources.ts` | The @ list and `mention.list-targets` use team names, installed skills and contributions to `mention.source`. The editor can follow a note down to one sentence. |
+| `list.ts`, `notes.ts`, `sources.ts` | The @ list and `mention.list-targets` use team names, matching tasks and projects, installed skills and contributions to `mention.source`. The editor can follow a note down to one sentence. |
 | `unclear.ts` | The `mention.unclear` rule shows ambiguous or missing targets and broken links. A repair affects only the marked text. |
 | `note-box.ts`, `ops.ts` | `mention.open` asks about a selection or the paragraph at the cursor. `mention.ask`, `mention.list-sendings` and `mention.delete-sending` send, list or discard requests. |
 | `strip.ts` | The line above Send: who is asked, on which model and account, who is only named, and which name was lost |
