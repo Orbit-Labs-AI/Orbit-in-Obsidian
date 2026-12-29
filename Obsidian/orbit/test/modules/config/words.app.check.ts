@@ -71,7 +71,7 @@ for (const age of [0, 50, 300]) for (const place of places) {
         const at = document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="layout.text-width-status"]');
         return at ? at.getAttribute("aria-label") || at.innerText : null;
       }
-      if (place === "list") return document.querySelector<HTMLElement>("[data-field-check]")?.innerText;
+      if (place === "list") return [...document.querySelectorAll<HTMLElement>("[data-field-check] .orbit-setting-list-editor-entry .orbit-setting-list-editor-text")].map(one => one.innerText).join("\n");
       if (place === "decision") {
         const { orbit } = (window as any).app.plugins.plugins.orbit.running;
         return JSON.stringify((await orbit.me.call(orbit.named("decision.list"), {})).out.decisions[0].options);

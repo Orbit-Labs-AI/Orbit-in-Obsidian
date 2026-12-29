@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
+import { archiveFolder, attachmentLists } from "../../../src/contracts/lifecycle.ts";
 import { logFolder, mentionsPrivateFolder, privateFolders, readmePath, taskPage } from "../../../src/shared/orbit-root.ts";
 import { teamGuardStatus } from "../../../src/contracts/guard-team.ts";
 import { unconfirmedList } from "./unconfirmed.ts";
@@ -25,9 +26,9 @@ const signal = new AbortController().signal;
 const file = (path: string, more: Partial<Moving> = {}): Moving =>
   ({ path, tracked: false, ignored: false, gone: false, ...more });
 
-async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean, person = kind === "solo" ? "me" : "ada", versions?: KeptVersions, maintained = kind === "team") {
-  const signed = world instanceof SigningWorld;
-  const device = new Device(world, [...modules.filter(m => m.of.id === "guard"), ...signed ? [stubIdentityModule(world)] : []], "me", {
+async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean, person = kind === "solo" ? "me" : "ada", versions?: KeptVersions, maintained = kind === "team", extraIds: readonly string[] = []) {
+  const signed = world instanceof SigningWorld, wanted = new Set(["guard", ...extraIds]);
+  const device = new Device(world, [...modules.filter(m => wanted.has(m.of.id)), ...signed ? [stubIdentityModule(world)] : []], "me", {
     ...sent && { carrier: carrier(sent) }, ...signed && { keys: world.keys(person) },
   });
   device.setup = () => ({ person, services: [...versions ? [offer(keptVersions, versions)] : [], ...maintained ? [verifiedGit(person)] : []], workspace: { kind, name: "Vault" } });
@@ -126,6 +127,20 @@ test("automatic edits skip hidden, private, archived and chosen paths without st
   strictEqual(guard.excluded("Templates/Q.md"), false);
   strictEqual((await guard.coming([file("旧稿/X.md"), file("Archive/Q.md")], signal)).size, 0);
   await rejects(set("team", ["../outside"]));
+});
+
+test("configured attachment lists stay open to upkeep inside Attachments but never in private, archived or other excluded folders", { tags: ["guard.excluded-folders", "lifecycle.attachments"] }, async t => {
+  const { guard, set, orbit } = await open(t, "team", undefined, undefined, undefined, undefined, true, ["lifecycle"]);
+  orbit.setRole("maintainer");
+  await set({ [privateFolder.id]: "Vault", [archiveFolder.id]: "Old", [attachmentLists.id]: [
+    "Attachments/manifest.json", "Vault/manifest.json", "Private/manifest.json", "Archive/manifest.json", "Old/manifest.json",
+  ] });
+  strictEqual(guard.excluded("Attachments/manifest.json"), false);
+  strictEqual(guard.excluded("Attachments/other.json"), true);
+  strictEqual(guard.excluded("Vault/manifest.json"), true);
+  strictEqual(guard.excluded("Private/manifest.json"), true);
+  strictEqual(guard.excluded("Archive/manifest.json"), true);
+  strictEqual(guard.excluded("Old/manifest.json"), true);
 });
 
 test("incoming files ignore note exclusions but wait for a durable copy; reading one and returning it use the same service", { tags: ["guard.kept-versions"] }, async t => {

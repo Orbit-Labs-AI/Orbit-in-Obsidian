@@ -19,7 +19,7 @@ Orbit 运行在 Obsidian 里，把任务、评论、决策、导出和设置收�
 3. 核对 Obsidian 已知仓库列表中的完整路径。只有一个仓库时，在 `Install into this vault? [Y/n]` 处按 Enter 接受，或输入 `n` 停止。有多个仓库时，输入 `Orbit Test` 旁边的编号。如果提示退出 Obsidian，请退出并按 Enter，或输入 `q` 停止。安装程序会按内置校验值和发布信息核对安装包，并且只启用插件 `orbit`。
 4. 看到 `Installed Orbit in Obsidian` 后，重新打开测试仓库。如有提示，在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件，并确认 Orbit in Obsidian 已开启。
 
-使用只有插件的 ZIP 时，先核对那个文件在发布版 `SHA256SUMS` 中的条目，再按[手动安装](../install.zh-CN.md#手动安装)把其中的 `orbit` 文件夹复制到 `.obsidian/plugins/`。从源码构建会生成同样的三个文件到 `Obsidian/orbit/dist/`；命令见[包说明](../../Obsidian/orbit/README.zh-CN.md#从源码构建)。如果被 Gatekeeper 或 SmartScreen 拦截，请保持系统保护开启，并重新核对下载来源和校验值。
+使用只有插件的 ZIP 时，先核对那个文件在发布版 `SHA256SUMS` 中的条目，再按[手动安装](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/next/docs/install.zh-CN.md#%E6%89%8B%E5%8A%A8%E5%AE%89%E8%A3%85)把其中的 `orbit` 文件夹复制到 `.obsidian/plugins/`。从源码构建会生成同样的三个文件到 `Obsidian/orbit/dist/`；命令见[包说明](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/next/Obsidian/orbit/README.zh-CN.md#%E4%BB%8E%E6%BA%90%E7%A0%81%E6%9E%84%E5%BB%BA)。如果被 Gatekeeper 或 SmartScreen 拦截，请保持系统保护开启，并重新核对下载来源和校验值。
 
 关掉设置后，Orbit 立即就能使用，不会修改你当前的主题。
 

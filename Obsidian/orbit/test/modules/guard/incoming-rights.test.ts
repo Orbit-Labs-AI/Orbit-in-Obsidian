@@ -157,6 +157,11 @@ async function openTeamWorld(
   initial: Readonly<Record<string, string>>,
   options: { readonly solo?: boolean; readonly maintainers?: readonly string[] } = {},
 ) {
+  const seats: Seat[] = [];
+  t.after(async () => {
+    await Promise.all(seats.map(seat => seat.close()));
+  });
+
   const { home, at } = await lab(t);
   const server = join(home, "server.git");
   const seed = join(home, "seed");
@@ -178,11 +183,6 @@ async function openTeamWorld(
   await at(seed, "add", "-A");
   await at(seed, "commit", "-qm", "seed", "--author", "Alice <1+alice@users.noreply.github.com>");
   await at(seed, "push", "-q", "-u", "origin", "main");
-
-  const seats: Seat[] = [];
-  t.after(async () => {
-    await Promise.all(seats.map(seat => seat.close()));
-  });
 
   async function addSeat(name: string, person: string): Promise<Seat> {
     const root = join(home, name);
