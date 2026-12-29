@@ -7,17 +7,27 @@ import { digest, Refusal, type Context, type Of } from "../../kernel/index.ts";
 
 type Page = Of<typeof getChat.output>;
 
-export function forModel(page: Page, room: number) {
-  const answers = new Map<TurnKey, string>(), exchanges: string[][] = [];
-  for (const row of page.turns) if (row.after && row.whole && !row.cut) answers.set(row.after, row.words);
-  for (let i = page.turns.length - 1; i >= 0; i--) {
-    const question = page.turns[i]!, answer = answers.get(question.turn);
-    if (question.after || !answer || question.cut) continue;
-    room -= question.words.length + answer.length;
-    if (room < 0) break;
-    exchanges.push([question.words, answer]);
+export async function forModel(page: Page, room: number, older: (before: TurnKey) => Promise<Page>) {
+  const total = page.left + page.turns.length, exchanges: string[][] = [];
+  let answer: Page["turns"][number] | undefined;
+  pages: for (;;) {
+    for (let i = page.turns.length - 1; i >= 0; i--) {
+      const row = page.turns[i]!;
+      if (row.after) {
+        if (row.whole && !answer) answer = row;
+        continue;
+      }
+      if (answer?.after === row.turn) {
+        room -= row.words.length + answer.words.length;
+        if (room < 0 || row.cut || answer.cut) break pages;
+        exchanges.push([row.words, answer.words]);
+      }
+      answer = undefined;
+    }
+    if (!page.left || !page.turns.length || room <= 0) break;
+    page = await older(page.turns[0]!.turn);
   }
-  return { exchanges: exchanges.reverse(), earlier: page.left + page.turns.length - exchanges.length * 2 };
+  return { exchanges: exchanges.reverse(), earlier: total - exchanges.length * 2 };
 }
 
 export function turnIn({ about: [{ on }] }: Ask): TurnKey | undefined {
@@ -30,9 +40,18 @@ export async function history(context: Context, as: Reader, ask: Ask, turn: Turn
   const { chat, files } = question;
   if (ask.asker !== context.me || ask.to.person !== context.me || ask.answer !== "reply" || !question.$.private || question.after ||
     !chat || question.wordsDigest !== digest(ask.words) || question.words.length !== ask.words.length) throw new Refusal("changed", reasons.changed);
-  const input = { chat, before: turn, budget: limits.history };
-  const { out } = await as.call(getChat, input);
-  const seen = [turn, ...out.turns.map(one => one.turn)].map(key => as.get(turns, key));
+  const seen = [question], pages: Of<typeof getChat.input>[] = [];
+  const page = async (before: TurnKey) => {
+    const input = { chat, before, budget: limits.history };
+    const { out } = await as.call(getChat, input);
+    pages.push(input);
+    for (const entry of out.turns) {
+      const row = as.get(turns, entry.turn);
+      if (!row?.$.private) throw new Refusal("changed", reasons.changed);
+      seen.push(row);
+    }
+    return out;
+  };
   const resumes = ask.about.flatMap(({ on }) => on.to === "item" && on.item.startsWith("request:") ? [on.item as RequestKey] : []);
   const from = resumes[0], kept = from && as.get(answers, from);
   let prefix = "";
@@ -48,9 +67,9 @@ export async function history(context: Context, as: Reader, ask: Ask, turn: Turn
     if (!prefix) throw new Refusal("changed", reasons.changed);
   }
   return {
-    ...forModel(out, limits.history - ask.words.length - prefix.length), turn, files, prefix, from,
-    current: () => as.may(getChat, input).yes && !!as.get(chats, chat)?.$.private &&
-      seen.every(one => one && one.$.private && as.get(turns, one.turn)?.$.revision === one.$.revision) &&
+    ...await forModel(await page(turn), limits.history - ask.words.length - prefix.length, page), turn, files, prefix, from,
+    current: () => pages.every(input => as.may(getChat, input).yes) && !!as.get(chats, chat)?.$.private &&
+      seen.every(one => as.get(turns, one.turn)?.$.revision === one.$.revision) &&
       (!from || as.get(answers, from)?.$.revision === kept?.$.revision && as.get(requests, from)?.on[0] === turn),
   };
 }
