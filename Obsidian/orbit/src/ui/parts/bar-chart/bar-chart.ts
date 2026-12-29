@@ -1,8 +1,11 @@
 import { createElement } from "preact";
 import { ChartCursor } from "../../chart-cursor.ts";
-import { binDateBars, type BarItem } from "../../chart-dates.ts";
+import { binDateBars, type BarItem, type BarPart } from "../../chart-dates.ts";
 import { chartFrame, chartRow, chartTable, numberCell, numberHeading, plotAxis } from "../../chart-frame.ts";
 import {
+  chartMark,
+  chartWords,
+  plotHit,
   clamp,
   valueFormatter,
   niceScale,
@@ -22,9 +25,7 @@ export type { BarItem, BarPart } from "../../chart-dates.ts";
 
 const PAD_RIGHT = 12;
 const WORDS = {
-  empty: ["这一时间段没有数据", "No data in this period"],
-  loading: ["正在载入统计图…", "Loading chart…"],
-  asTable: ["查看数据表", "View as table"],
+  ...chartWords,
   asChart: ["查看柱形图", "View as chart"],
   category: ["项目", "Category"],
   value: ["数值", "Value"],
@@ -138,6 +139,7 @@ export const BarChart = component({
 
     const partDefs = collectPartDefs(clean);
     const toneByPart = new Map(partDefs.map(d => [d.id, d.tone]));
+    const partTone = (part: BarPart) => part.tone ?? toneByPart.get(part.id) ?? "ink";
     const isStacked = partDefs.length > 0;
     const hasNeg = clean.some(item => item.value < 0 || (item.parts?.some(p => p.value < 0) ?? false));
     const total = clean.reduce((sum, item) => sum + item.value, 0);
@@ -153,7 +155,7 @@ export const BarChart = component({
 
     const renderLegend = () => isStacked && createElement("div", ui.at("legend"),
       ...partDefs.map(def => createElement("span", { key: def.id, ...ui.at("legend-item") },
-        createElement("i", { ...ui.at("swatch", { tone: def.tone }), "aria-hidden": "true" }),
+        createElement("i", { ...chartMark(ui.at("swatch", { tone: def.tone })), "aria-hidden": "true" }),
         createElement("span", ui.at("legend-name"), inLanguage(def.name, lang)))));
 
     const renderTable = () => {
@@ -233,12 +235,7 @@ export const BarChart = component({
       const shownItem = idx !== null ? plotted[idx] : null;
       const plottedTotal = plotted.reduce((sum, item) => sum + item.value, 0);
 
-      const hitIndex = (el: Element, clientX: number): number => {
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0) return 0;
-        const localX = ((clientX - rect.left) / rect.width) * svgW;
-        return clamp(Math.floor((localX - padLeft) / Math.max(0.5, band)), 0, n - 1);
-      };
+      const hitIndex = plotHit(svgW, padLeft, x => clamp(Math.floor(x / Math.max(0.5, band)), 0, n - 1));
 
       const shownShare = shownItem && shareText(shownItem, plottedTotal);
 
@@ -251,7 +248,7 @@ export const BarChart = component({
             unit ? ` ${ui.say(unit)}` : "",
             shownShare ? ` (${shownShare})` : ""),
           ...(shownItem?.parts?.length ? shownItem.parts.map(p => createElement("span", { key: p.id, ...ui.at("readout-part") },
-            createElement("i", { ...ui.at("swatch", { tone: p.tone ?? toneByPart.get(p.id) ?? "ink" }), "aria-hidden": "true" }),
+            createElement("i", { ...chartMark(ui.at("swatch", { tone: partTone(p) })), "aria-hidden": "true" }),
             createElement("span", null, inLanguage(p.name, lang)),
             createElement("strong", null, fmtVal(p.value)))) : []))] : []),
         createElement("div", {
@@ -280,7 +277,7 @@ export const BarChart = component({
               let posAcc = 0, negAcc = 0;
               const segs = item.parts.map(p => {
                 if (p.value === 0) return null;
-                const fillTone = toneVar(p.tone ?? toneByPart.get(p.id) ?? "ink");
+                const fillTone = toneVar(partTone(p));
                 const positive = p.value > 0;
                 const start = positive ? posAcc : negAcc;
                 if (positive) posAcc += p.value;
@@ -339,7 +336,7 @@ export const BarChart = component({
                 return createElement("span", { ...ui.at("track", { stacked: true }), "aria-hidden": "true" },
                   ...item.parts.filter(p => p.value > 0).map(p => createElement("span", {
                     key: p.id,
-                    ...ui.at("seg", { tone: p.tone ?? toneByPart.get(p.id) ?? "ink" }),
+                    ...chartMark(ui.at("seg", { tone: partTone(p) })),
                     style: { inlineSize: `${clamp((p.value / denom) * 100, 0.5, 100)}%` },
                   })));
               }
@@ -349,7 +346,7 @@ export const BarChart = component({
                 return createElement("span", { ...ui.at("track", { signed: true }), "aria-hidden": "true" },
                   createElement("span", { ...ui.at("zero"), style: { insetInlineStart: `${zeroPct}%` } }),
                   widthPct > 0 && createElement("span", {
-                    ...ui.at("fill", { tone, signed: true }),
+                    ...chartMark(ui.at("fill", { tone, signed: true })),
                     style: { insetInlineStart: `${clamp(startPct, 0, 100)}%`, inlineSize: `${clamp(widthPct, 0, 100)}%` },
                   }));
               }
@@ -357,7 +354,7 @@ export const BarChart = component({
               const pct = clamp((item.value / denom) * 100, 0, 100);
               return createElement("span", { ...ui.at("track"), "aria-hidden": "true" },
                 createElement("span", {
-                  ...ui.at("fill", { tone, zero: item.value === 0 }),
+                  ...chartMark(ui.at("fill", { tone, zero: item.value === 0 })),
                   style: { inlineSize: `${item.value > 0 ? Math.max(pct, 1.2) : 0}%` },
                 }));
             };
