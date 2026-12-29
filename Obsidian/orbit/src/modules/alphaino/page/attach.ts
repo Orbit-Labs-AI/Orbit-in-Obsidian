@@ -1,4 +1,4 @@
-import { NEW, nextOf, nexts, setNext } from "../../../contracts/alphaino.ts";
+import { NEW, nextOf, nexts, saveNext } from "../../../contracts/alphaino.ts";
 import type { Handle } from "../../../contracts/mention.ts";
 import type { Rec } from "../../../kernel/index.ts";
 import { ActionRow, Button, derived, fill, h, sentence, UnfoldingAction, type Words } from "../../../ui/index.ts";
@@ -15,7 +15,7 @@ export const drawAlong: DrawAlong = ({ surface: { stay, live }, subjects }, chat
   const now = derived<Along>(() => kept.value[0] ?? NOTHING);
   const leaveOut = (handle: Handle) => {
     const { about, files } = now.peek(), row = kept.peek()[0];
-    return stay.call(setNext, { chat: chat.peek() ?? NEW, about: about.filter(one => !isSame(one, handle)), files, model: row?.model ?? null, thinking: row?.thinking ?? null });
+    return saveNext(stay, { chat: chat.peek() ?? NEW, about: about.filter(one => !isSame(one, handle)), files, model: row?.model ?? null, thinking: row?.thinking ?? null });
   };
   return {
     now,

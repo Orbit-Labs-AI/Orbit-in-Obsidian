@@ -1,6 +1,6 @@
 import { belowAnswer, BUILT_IN, desk, requests, requestsView, stopRequest, type AnswerShown, type RequestRow, type RequestsShown } from "../../../contracts/agent.ts";
 import {
-  chats, chatView, createQuestion, draftOf, enterSends, listChats, NEW, nextOf, nexts, restoreChat, setNext, turnOf, turns, updateChat,
+  chats, chatView, createQuestion, draftOf, enterSends, listChats, NEW, nextOf, nexts, restoreChat, saveNext, turnOf, turns, updateChat,
   type alphainoModule, type Chat, type ChatKey, type Turn, type TurnKey,
 } from "../../../contracts/alphaino.ts";
 import { answers, type KeptAnswer } from "../../../contracts/answer.ts";
@@ -144,12 +144,12 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
   const own = (): Recipient => ({ agent: { person: stay.me, agent: BUILT_IN }, wish: wish.peek() });
   const choose = ({ model, thinking }: Wish): void => {
     const now = shown.peek();
-    if (now === NEW) void attempt(() => stay.call(setNext, { chat: NEW, ...along.now.peek(), model, thinking }));
+    if (now === NEW) void attempt(() => saveNext(stay, { chat: NEW, ...along.now.peek(), model, thinking }));
     else if (now) void attempt(() => stay.call(updateChat, { chat: now, model, thinking }));
   };
   const take = (handles: readonly Handle[]): Promise<void> => attempt(() => {
     const { about, files } = along.now.peek(), { model, thinking } = wish.peek();
-    return stay.call(setNext, { chat: NEW, about: [...about, ...handles.filter(one => !about.some(other => isSame(one, other)))], files, model, thinking });
+    return saveNext(stay, { chat: NEW, about: [...about, ...handles.filter(one => !about.some(other => isSame(one, other)))], files, model, thinking });
   });
 
   const write = (now: Shown, onEnter: "send" | "line") => (element: HTMLElement, end: Life) => {
@@ -179,7 +179,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       onPicks: picks => { others.value = picks.some(({ trigger, value }) => trigger === TRIGGER && asksSomebody(value)); },
       async send(text, sending) {
         const done = await ask?.(text, sending) ?? { failed: say(words.off) };
-        if ("done" in done) void stay.call(setNext, { chat: now, about: [], files: [], model: null, thinking: null }).then(undefined, error => { host.report(error); });
+        if ("done" in done) void saveNext(stay, { chat: now, about: [], files: [], model: null, thinking: null }).then(undefined, error => { host.report(error); });
         return done;
       },
     });
@@ -302,7 +302,7 @@ export function chatPage(context: Context, parts: Parts = {}): { readonly draw: 
         const show = async (): Promise<void> => {
           const had = stay.get(nexts, nextOf(NEW)), mine = draftOf(stay.me, NEW).join(), isBegun = !!had?.files.length || [...stay.all(drafts)].some(({ parts, preview }) => parts.join() === mine && preview.trim());
           const kept = isBegun ? had?.about ?? [] : [];
-          await stay.call(setNext, { chat: NEW, about: [...kept, ...handles.filter(one => !kept.some(other => isSame(one, other)))], files: had?.files ?? [], model: had?.model ?? null, thinking: had?.thinking ?? null });
+          await saveNext(stay, { chat: NEW, about: [...kept, ...handles.filter(one => !kept.some(other => isSame(one, other)))], files: had?.files ?? [], model: had?.model ?? null, thinking: had?.thinking ?? null });
           pages.lead({ chat: NEW, ...text && { words: text } });
           await screens().open(chatView);
         };
