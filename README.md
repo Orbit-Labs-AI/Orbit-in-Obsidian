@@ -1,6 +1,6 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
-  <a href="https://github.com/Orbit-Labs-AI"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/orbit-mark-paper.svg"><img src="docs/assets/readme/orbit-mark-ink.svg" alt="Orbit Labs" width="57" height="44"></picture></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://github.com/Orbit-Labs-AI"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/orbit-o-icon-night.svg"><img src="docs/assets/readme/orbit-o-icon.svg" alt="Orbit Labs" width="46" height="46"></picture></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://github.com/Alphainfix/AlphainO"><img src="docs/assets/readme/alphaino-mark.svg" alt="AlphainO" width="46" height="46"></a>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
   <a href="https://obsidian.md/"><img src="docs/assets/readme/obsidian-logo-gradient.svg" alt="Obsidian" width="44" height="44"></a>
 </p>
@@ -37,20 +37,41 @@ Orbit in Obsidian is made by Orbit Labs. Obsidian's makers have no part in it an
 
 ## What it does
 
-One package serves both a solo vault and a team vault. Solo vaults hide team controls. Below is what is loaded on this branch today versus what is still in progress or planned.
+One package serves both a solo vault and a team vault, hiding team controls when you work alone.
 
-| Area | Available on this branch | In progress or planned | Guide |
-| --- | --- | --- | --- |
-| Tasks and board | Create tasks from the board or from note checkboxes, switch between list, table, columns, and dependency graph, set repeating rules, prerequisites, projects, and default seven-day due dates, and archive or delete with Undo. | Further layout polish on narrow screens and remaining legacy behaviors. | [Tasks](docs/guide/tasks.md) |
-| Discussion and mentions | Comment on selected words, several passages, or whole notes; keep unsent drafts across restarts; tag people or AlphainO with `@`; handle due tasks and replies in the inbox and notification settings. | Team message board and activity feed modules are built on branches and not yet loaded here. | [Comments](docs/guide/comment.md), [Waiting](docs/guide/waiting.md) |
-| Review and decisions | Submit notes for review and track approvals, send-backs, and edits made after sign-off; create solo decisions or team votes with deadlines, quorum, and task follow-ups. | Remaining team voting and review edge cases. | [Decisions](docs/guide/decide.md), [Agent notes](docs/guide/agent-notes.md) |
-| Calendar and statistics | Calendar view for dated, overdue, and undated tasks with holiday awareness and file export; statistics module loaded for activity, task, and writing counts. | Remaining statistics views and interactive walkthrough checks. | [Calendar](Obsidian/orbit/src/modules/calendar/features.ts), [Metrics](Obsidian/orbit/src/modules/metrics/features.ts) |
-| Writing and export | Shared rich-text composer, Mermaid diagrams and heatmaps, and PDF or Word (`.docx`) export in one dialog. | Markdown export, link cards, note properties, interactive blocks, templates, citations, and lint rules are built on branches or planned. | [Write](docs/guide/write.md), [Diagrams](docs/guide/diagrams.md), [Export](docs/guide/export.md) |
-| Sync and history | Status and conflict handling for Obsidian Sync, deletion and private-folder guards, and desktop Git sync and live backup using private `refs/orbit/` references. | Note-level history timeline is in design and under active development. | [Sync](Obsidian/orbit/src/modules/sync/README.md) |
-| AlphainO | Built-in agent answered in place inside notes, comments, and tasks using your own Anthropic, OpenAI, or Google API key, with cost limits and consent before sending. | Live provider calls have so far been tested only with stand-ins; subscription sign-in, full-vault semantic search, and memory are in progress or planned. | [Agent accounts](Obsidian/orbit/src/modules/auth/README.md) |
-| One operation for people and agents | Buttons, commands, and agent tool calls pass through the same operation registry and permission checks; people confirm votes, approvals, conclusions, and acceptance, and every write records who initiated it. | Completing tool coverage and agent skills across the remaining modules. | [Kernel](Obsidian/orbit/src/kernel/README.md) |
+### Tasks and board
 
-At commit `97a62ee93`, 37 of 65 planned modules are loaded in [`Obsidian/orbit/src/modules/index.ts`](Obsidian/orbit/src/modules/index.ts). Earlier Team and Personal plugins are being unified into this package: of 1,270 tracked behaviors, 638 are declared here (258 verified interactively in Obsidian) and 597 remain open.
+Create tasks from the board or from note checkboxes, switch between list, table, columns, and dependency graph, and set repeating rules, prerequisites, projects, and default seven-day due dates. Archive or delete tasks with Undo. [Tasks](docs/guide/tasks.md), [Projects](docs/guide/projects.md), and [Tasks in notes](docs/guide/note-tasks.md).
+
+### Discussion and mentions
+
+Comment on selected words, several passages, or whole notes, and keep unsent drafts across restarts. Mention people or AlphainO with `@`, and handle due tasks and replies through the inbox and notification settings. [Comments](docs/guide/comment.md), [Waiting](docs/guide/waiting.md), and [Notices](docs/guide/notices.md).
+
+### Review and decisions
+
+Submit notes for review to track approvals, requested changes, and edits made after sign-off. Record solo decisions or run team votes with deadlines, quorum, and follow-up task changes. [Decisions](docs/guide/decide.md) and [Agent notes](docs/guide/agent-notes.md).
+
+### Calendar and statistics
+
+Dated entries (due dates, start dates, decision deadlines, and review dates) and metric definitions are registered for views and agents to build on. Full calendar and statistics screens are tracked in the roadmap. [Calendar](Obsidian/orbit/src/modules/calendar/features.ts) and [Statistics](Obsidian/orbit/src/modules/metrics/features.ts).
+
+### Writing and export
+
+Write with a shared rich-text editor, draw Mermaid diagrams and heatmaps, and export notes as PDF or Word (`.docx`) files from one dialog. [Writing](docs/guide/write.md), [Diagrams](docs/guide/diagrams.md), and [Export](docs/guide/export.md).
+
+### Sync and history
+
+Check Obsidian Sync status, handle conflicts, protect private folders and deletions, and run optional Git sync and live backup on desktop through private `refs/orbit/` references. [Sync](Obsidian/orbit/src/modules/sync/README.md).
+
+### AlphainO
+
+Ask the built-in agent directly inside notes, comments, and tasks using your own Anthropic, OpenAI, or Google API key, with estimated monthly cost limits and explicit consent before sending. Live provider calls have so far been tested only with stand-ins. [Agent accounts](Obsidian/orbit/src/modules/auth/README.md).
+
+### One operation for people and agents
+
+Buttons, commands, and agent tool calls pass through the same operation registry and permission checks. People confirm votes, approvals, conclusions, and work acceptance, and every write records who initiated it. [Kernel guide](Obsidian/orbit/src/kernel/README.md).
+
+Work still in progress or planned is tracked in [Development milestone 1](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1).
 
 ## Why it is built this way
 
@@ -73,7 +94,7 @@ At commit `97a62ee93`, 37 of 65 planned modules are loaded in [`Obsidian/orbit/s
 2. Copy the `orbit` folder containing those three files into `<vault>/.obsidian/plugins/`.
 3. Open Obsidian, go to Settings then Community plugins, turn off Restricted mode, reload plugins, and enable Orbit in Obsidian.
 
-For full step-by-step instructions and the opening window, read [Start with Orbit](docs/guide/start.md).
+For full step-by-step instructions, see [Install Orbit](docs/install.md) and [Start with Orbit](docs/guide/start.md).
 
 ## The first ten minutes
 
@@ -89,7 +110,7 @@ Open the command palette (`Cmd+P` on macOS, `Ctrl+P` on Windows and Linux) and t
 
 ## Platforms and requirements
 
-Orbit requires Obsidian `1.15.0` or newer (`isDesktopOnly: false`). Building from source requires Node.js `>=22.19.0`; GitHub workflows run Node.js `26`. Obsidian's community plugin directory does not accept "Obsidian" inside a plugin name, so the displayed name will change before directory submission.
+Orbit requires Obsidian `1.15.0` or newer (`isDesktopOnly: false`). Building from source requires Node.js `>=22.19.0`; GitHub workflows run Node.js `26`.
 
 | Platform | Minimum requirement | Current verification status |
 | --- | --- | --- |
@@ -121,7 +142,7 @@ Orbit requires Obsidian `1.15.0` or newer (`isDesktopOnly: false`). Building fro
   </picture>
 </p>
 
-Every button, command, and AlphainO tool call enters one operation and access layer before touching any record. That layer enforces visibility, dry-run confirmations, undo, and the rule that people confirm final acts. In a solo vault, Obsidian Sync carries `Orbit/private/` to your own devices; in a team vault using Obsidian Sync, private records stay on the device where they were written. For internal module boundaries and build commands, see the [package README](Obsidian/orbit/README.md) and [kernel guide](Obsidian/orbit/src/kernel/README.md).
+Every button, command, and AlphainO tool call enters one operation and access layer before touching any record. That layer enforces visibility, dry-run confirmations, undo, and the rule that people confirm final acts. In a solo vault, Obsidian Sync carries `Orbit/private/` to your own devices; in a team vault using Obsidian Sync, private records stay on the device where they were written. For internal module boundaries and build commands, see the [architecture overview](docs/architecture.md), [package README](Obsidian/orbit/README.md), and [kernel guide](Obsidian/orbit/src/kernel/README.md).
 
 ## Privacy in five lines
 
@@ -129,34 +150,40 @@ Every button, command, and AlphainO tool call enters one operation and access la
 2. Folder separation is not encryption: sharing a vault or its Git history exposes prior contents of `Orbit/private/`, while team Obsidian Sync keeps private work on this device.
 3. Network requests and child processes stay off until you enable a feature that needs them, such as Git sync, GitHub, or AlphainO.
 4. Model API keys live only in Obsidian's device keychain (which other plugins in the same vault can read) and never enter the vault or sync; prompts go directly to your chosen provider only after you approve the disclosure and within your estimated monthly cap.
-5. Code for optional usage telemetry exists on a development branch for a maintainer receiver listening on `127.0.0.1`, but no server is open, nothing is sent before the switch is shown, and community directory builds omit telemetry code completely.
+5. Optional usage reporting code (`Obsidian/orbit/src/modules/telemetry/`, collector listening on `127.0.0.1`) lives in this repository and is excluded from default community builds; no public server is open. Full details stand in [docs/privacy.md](docs/privacy.md).
 
 ## Documentation, roadmap, and community
 
 | Topic | Link |
 | --- | --- |
-| User guide (solo) | [docs/README.md](docs/README.md) |
+| Document index | [docs/README.md](docs/README.md) |
+| Install | [docs/install.md](docs/install.md) |
+| Update and migration | [docs/update.md](docs/update.md) |
+| Privacy | [docs/privacy.md](docs/privacy.md) |
+| Troubleshooting and FAQ | [docs/troubleshooting.md](docs/troubleshooting.md), [docs/faq.md](docs/faq.md) |
 | Team guide | [docs/team.md](docs/team.md) |
 | Maintainer guide | [docs/maintainers.md](docs/maintainers.md) |
 | Settings guide | [docs/guide/settings.md](docs/guide/settings.md) |
-| Join a team | [docs/guide/join.md](docs/guide/join.md) |
 | Package and build guide | [Obsidian/orbit/README.md](Obsidian/orbit/README.md) |
-| Roadmap and milestone | [Development milestone 1](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) |
-| Releases and changelogs | [docs/releases.md](docs/releases.md) |
+| Roadmap | [ROADMAP.md](ROADMAP.md), [Development milestone 1](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) |
+| Releases and changelogs | [CHANGELOG.md](CHANGELOG.md), [docs/releases.md](docs/releases.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Governance and maintainers | [GOVERNANCE.md](GOVERNANCE.md), [MAINTAINERS.md](MAINTAINERS.md) |
+| Support | [SUPPORT.md](SUPPORT.md) |
 | Rules for coding agents | [AGENTS.md](AGENTS.md) |
 | Code of conduct | [.github/CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md) |
 | Security policy | [.github/SECURITY.md](.github/SECURITY.md) |
 | License | [MIT License](LICENSE) |
-| Third-party notices | [THIRD_PARTY_NOTICES.txt](Obsidian/orbit/THIRD_PARTY_NOTICES.txt) |
+| Notices and trademarks | [NOTICE.md](NOTICE.md), [TRADEMARKS.md](TRADEMARKS.md) |
+| Third-party notices | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [THIRD_PARTY_NOTICES.txt](Obsidian/orbit/THIRD_PARTY_NOTICES.txt) |
 
 ### Roadmap
 
-Current work focuses on loading the remaining unified modules (including note history, link cards, properties, Markdown export, semantic search, and memory), testing real iPhone, iPad, Windows, and Linux installations, verifying AlphainO against live model providers, proving migration from earlier plugins, and preparing a submission for the Obsidian community plugin directory.
+Planned work, milestones, and directory submission status stand in [ROADMAP.md](ROADMAP.md) and [Development milestone 1](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1).
 
 ### License
 
-Orbit in Obsidian is released under the [MIT License](LICENSE). Bundled dependencies and static language data (including Unicode Unihan `18.0.0` and opencc-data TSCharacters `1.4.2`) are attributed in [`Obsidian/orbit/THIRD_PARTY_NOTICES.txt`](Obsidian/orbit/THIRD_PARTY_NOTICES.txt).
+Orbit in Obsidian is released under the [MIT License](LICENSE). Attribution notices live in [NOTICE.md](NOTICE.md) and trademark terms in [TRADEMARKS.md](TRADEMARKS.md). Bundled dependencies and static language data (including Unicode Unihan `18.0.0` and opencc-data TSCharacters `1.4.2`) are summarized in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with full license texts in [`Obsidian/orbit/THIRD_PARTY_NOTICES.txt`](Obsidian/orbit/THIRD_PARTY_NOTICES.txt).
 
 ### Acknowledgments
 

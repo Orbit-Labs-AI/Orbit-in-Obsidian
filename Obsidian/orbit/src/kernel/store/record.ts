@@ -11,6 +11,8 @@ export interface Collection<K extends string = string, N extends string = string
   readonly key: Readonly<Record<N, Type<K>>>;
   readonly place?: P;
   readonly shownAs?: keyof F;
+  readonly lends?: keyof F & string;
+  readonly fromShared?: { readonly perRun: number; readonly perDay: number };
   readonly most?: number;
   readonly countsFor?: Readonly<Partial<Record<keyof F, readonly (keyof F & string)[]>>>;
   readonly furthest?: { readonly [P in keyof F]?: readonly Of<F[P]>[] };
@@ -26,6 +28,11 @@ export function collection<const K extends string, const N extends string, const
 ): Collection<K, N, F, P> {
   if (Object.keys(spec.key).length !== 1 || (spec.most !== undefined && (!Number.isSafeInteger(spec.most) || spec.most < 1))) throw new TypeError("expected one key and a positive draft limit");
   if (Object.keys(spec.fields).some(name => !name || name.startsWith("$") || name.includes("/") || Object.hasOwn(spec.key, name))) throw new TypeError("a field needs a distinct, unreserved name");
+  if (spec.place === "device" && (spec.lends !== undefined || spec.fromShared)) throw new TypeError("only space records can be lent or created privately");
+  if (spec.lends !== undefined && spec.fields[spec.lends]?.json.type !== "boolean") throw new TypeError("lends must name a boolean field");
+  if (spec.fromShared && [spec.fromShared.perRun, spec.fromShared.perDay].some(limit => !Number.isSafeInteger(limit) || limit < 1)) {
+    throw new TypeError("private creations need positive per-run and per-day limits");
+  }
   for (const field of spec.oldStates ?? []) {
     if (!spec.oldRights || Object.hasOwn(spec.oldRights, field) || !Object.hasOwn(spec.countsFor ?? {}, field) || !Object.hasOwn(spec.fields, field)) {
       throw new TypeError("oldStates must be ordinary states, never rights or privileged judgements");

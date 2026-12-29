@@ -292,7 +292,8 @@ export interface PartData {
   readonly at: Place | PageId;
   readonly order: number;
   readonly first?: number;
-  readonly tells?: () => Name;
+  /** Its state in a few words, for the list of pages. */
+  readonly tells?: (here: Workspace) => Name;
   readonly warns?: () => boolean;
   readonly when?: When;
 }

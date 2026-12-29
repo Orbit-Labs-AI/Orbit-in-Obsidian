@@ -134,6 +134,14 @@ export const W = {
   statusNew: ["这台设备算作新设备，请看一下", "This device counts as new: take a look"],
   statusWaitingOne: ["“{device}”是你的吗？", "Is {device} yours?"],
   statusWaitingMany: ["{n} 台设备等待确认", "{n} devices waiting"],
+  personalWorkspace: [
+    "这个仓库是个人空间，供你和你的 Agent 使用，Orbit 只显示一个人用得到的功能。空间类型根据仓库中的文件自动识别，无需设置。",
+    "This vault is a personal workspace for you and your agents, so Orbit shows only features for one person. It recognizes the kind of workspace from the files in the vault; there is nothing to set.",
+  ],
+  teamWorkspace: [
+    "“{name}”是团队空间，由多人共用，每位成员有自己的设备和 Agent。空间类型根据仓库中的文件自动识别，无需设置。",
+    "“{name}” is a team workspace that several people share, each with devices and agents of their own. Orbit recognizes the kind of workspace from the files in the vault; there is nothing to set.",
+  ],
 } as const satisfies Record<string, Words>;
 
 export const deviceLabel = (name: string, fallback: Words = W.someDevice): Words => isOpaqueId(name) ? fallback : asWritten(name);

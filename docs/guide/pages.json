@@ -3214,7 +3214,8 @@
             "history"
           ],
           "owns": [
-            "history.highlight-diff"
+            "history.highlight-diff",
+            "history.restore"
           ],
           "says": "One passage or all of it; what was written since stays findable."
         },
