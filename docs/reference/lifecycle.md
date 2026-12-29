@@ -20,9 +20,9 @@ Archives, deletes and restores files together with what belongs to them.
 
 ## Settings
 
-### Days to keep archived files (`lifecycle.archive-days`)
+### Archive retention period (`lifecycle.archive-days`)
 
-Orbit reminds you to review archived files after this many days (0 keeps them for good).
+Number of days before Orbit reminds you to decide whether to delete archived files; set to 0 to keep archived files indefinitely without reminders. Expired files are never deleted automatically.
 
 | Property | Value |
 | --- | --- |
@@ -38,7 +38,7 @@ Orbit reminds you to review archived files after this many days (0 keeps them fo
 
 ### Archive folder (`lifecycle.archive-folder`)
 
-Subfolders are kept, and an archived note can be restored.
+Destination folder for archived notes (defaults to Archive). Original subfolder structure is preserved, and archived notes can be restored to their previous path at any time.
 
 | Property | Value |
 | --- | --- |
@@ -51,9 +51,9 @@ Subfolders are kept, and an archived note can be restored.
 | --- | --- |
 | `"Archive"` | Archived notes move to Archive. |
 
-### Attachment lists (`lifecycle.attachment-lists`)
+### Attachment manifests (`lifecycle.attachment-lists`)
 
-Orbit keeps these JSON lists in step with the attachments in their folder: path, former names and the notes that use them.
+Paths of JSON manifests automatically kept up to date by Orbit for folder attachments, recording current paths, former names, and referencing notes.
 
 | Property | Value |
 | --- | --- |
@@ -202,6 +202,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -225,6 +226,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -248,6 +250,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 
@@ -271,6 +274,7 @@ Keep the old source, author and date without editing the original.
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | Yes | — |
 | `private` | `boolean` | No | — |
+| `hold` | `boolean` | No | — |
 | `sum` | `string (<= 20)` | No | — |
 | `record` | `object` | Yes | — |
 

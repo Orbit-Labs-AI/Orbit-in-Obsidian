@@ -29,13 +29,15 @@ async function ancestor(context: Context, candidate: Candidate, caller: Speaker)
   try {
     const list = async (path: string) => (await caller.call(listVersions, { path, from: ["obsidian-sync"], most: 32 })).out.versions;
     const [here, there] = await Promise.all([list(candidate.path), list(candidate.from)]);
-    const same = here.find(one => one.source === "obsidian-sync" && (one.path === candidate.path || one.path === candidate.from) &&
+    const shared = here.filter(one => one.source === "obsidian-sync" && (one.path === candidate.path || one.path === candidate.from) &&
       there.some(other => one.id === other.id && other.source === one.source && one.path === other.path));
-    if (!same) return null;
-    if (![candidate.path, candidate.from].every(path => caller.may(getVersion, { path, version: same.id }).yes)) return null;
-    const read = async (path: string) => (await caller.call(getVersion, { path, version: same.id })).out.text;
+    if (shared.length !== 1) return null;
+    const base = shared[0]!;
+    if (here.at(-1)?.id !== base.id || there.at(-1)?.id !== base.id) return null;
+    if (![candidate.path, candidate.from].every(path => caller.may(getVersion, { path, version: base.id }).yes)) return null;
+    const read = async (path: string) => (await caller.call(getVersion, { path, version: base.id })).out.text;
     const [a, b] = await Promise.all([read(candidate.path), read(candidate.from)]);
-    return a === b ? { id: same.id, bytes: encoder.encode(a) } : null;
+    return a === b ? { id: base.id, bytes: encoder.encode(a) } : null;
   } catch (error) {
     if (caller.signal.aborted) throw error;
     if (error instanceof Refusal && historyRefusals.has(error.code)) return null;

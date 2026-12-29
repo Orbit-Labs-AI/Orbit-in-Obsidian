@@ -238,8 +238,10 @@ const GuideSurface = component({
   const { screen, stay, ui: program, initial, register } = ui.props.peek().view;
   const loaded = state<{ readonly meta: GuideMeta; readonly body: GuideBody } | null>(null);
   const failed = state<boolean>(false);
-  const query = state("");
+  const kept = (screen.look ?? {}) as { readonly search?: unknown };
+  const query = state(typeof kept.search === "string" ? kept.search : "");
   const tab = state<GuideTabState>(parseTabState(screen.look, initial));
+  ui.life.effect(() => { screen.keep?.({ ...serializeTabState(tab.value), search: query.value }); });
   const modules = state<readonly ModuleState[]>([]);
   const tops = state<readonly Item<GuideTopData, Draw>[]>([]);
   const rightsTurn = state(0);
@@ -248,7 +250,7 @@ const GuideSurface = component({
 
   const commitTab = (next: GuideTabState) => {
     tab.value = next;
-    screen.keep?.(serializeTabState(next));
+    screen.keep?.({ ...serializeTabState(next), search: query.peek() });
   };
 
   const navigateTo = (target: GuideTarget) => {
