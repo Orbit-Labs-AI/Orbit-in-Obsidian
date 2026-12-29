@@ -5,8 +5,8 @@ import type { Disk } from "./disk.ts";
 
 export interface Host {
   readonly local: Local;
-  readonly versions?: Local;
   readonly profile?: NonNullable<KernelHost["profile"]>;
+  readonly versions?: Local;
   readonly disk: Disk;
   readonly device: ThisDevice;
   readonly person?: { readonly id: string; readonly name: string };

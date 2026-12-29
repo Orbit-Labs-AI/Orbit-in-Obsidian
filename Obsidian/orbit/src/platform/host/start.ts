@@ -225,9 +225,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const host: Running["host"] = {
       person: { ...who, id }, profile: account,
       disk, carrier: forRecords(git ?? carrier, sync),
-      ...(memory.versions && { versions: memory.versions }),
       local, device: identity, clock: time,
       privacy: { tell },
+      ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();

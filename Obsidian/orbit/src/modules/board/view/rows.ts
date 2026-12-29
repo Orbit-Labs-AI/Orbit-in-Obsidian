@@ -1,5 +1,6 @@
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
-import { asWritten, Button, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { repeatWords } from "../../../shared/days/repeat.ts"
+import { asWritten, Button, Chip, Tooltip, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
 import { actionsOf, mark } from "./change.ts"
@@ -18,6 +19,7 @@ export class Rows {
   readonly board: Board
   readonly facts: Live<readonly Fact<Row>[]>
   readonly late: Live<ReadonlyMap<unknown, number>>
+  readonly #projectTotals: Live<ReadonlyMap<unknown, { all: number; done: number; overdue: number }> | null>
   readonly projects: Live<readonly Group[]>
   readonly moves: Moves<Row>
   constructor(board: Board) {
@@ -25,8 +27,27 @@ export class Rows {
     this.moves = movesOf(board)
     this.projects = derived(() => board.projects.value.map(one => ({ id: one.key as string, name: asWritten(one.name) })))
     this.facts = derived(() => factsOf(board, board.fields.value, board.layout.value))
+    this.#projectTotals = derived(() => {
+      const all = board.tasks?.value?.items
+      if (!all) return null
+      const found = new Map<unknown, { all: number; done: number; overdue: number }>()
+      for (const item of all) {
+        if (item.status === "archived" || item.status === "canceled") continue
+        const key = item.project
+        let counts = found.get(key)
+        if (!counts) found.set(key, counts = { all: 0, done: 0, overdue: 0 })
+        counts.all += 1
+        if (item.status === "done") counts.done += 1
+        if (item.overdue) counts.overdue += 1
+      }
+      return found
+    })
     this.late = derived(() => {
       const found = new Map<unknown, number>()
+      if (board.asked.value.group === "project" && this.#projectTotals.value) {
+        for (const [key, { overdue }] of this.#projectTotals.value) if (overdue > 0) found.set(key, overdue)
+        return found
+      }
       for (const { group, item } of this.items()) if (item.overdue) found.set(group, (found.get(group) ?? 0) + 1)
       return found
     })
@@ -35,6 +56,12 @@ export class Rows {
   id = (row: Row) => row.key
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
+  after = ({ item }: Row): Child => {
+    const { repeat, due } = item.row
+    if (!repeat) return null
+    const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+    return h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))
+  }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)
   actions = (row: Row) => actionsOf(this.board, row)
@@ -56,7 +83,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, { layout } = view, today = layout === "today", cell = (row: Row, id: string) => layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...!board.fields.value.includes("waits") && layout !== "table" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, ...!today && { moves: this.moves },
+      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...!board.fields.value.includes("waits") && layout !== "table" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, after: this.after, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, ...!today && { moves: this.moves },
       ...view.levels !== false && { parent: row => row.item.parent && (keys.get(cell(row, row.item.parent)) ?? "\naway") },
       belongs: this.belongs,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? [], rows) },
@@ -65,9 +92,12 @@ export class Rows {
 
   heads(groups: readonly Head[], rows: readonly Row[] = []): readonly Group[] {
     const { board } = this, by = board.asked.value.group ?? "project", late = this.late.value, { search, filters } = board.view.value
+    const projectTotals = by === "project" ? this.#projectTotals.value : null
     const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? rows.filter(row => row.item.concerns.includes(board.stay.me) && (row.item.overdue || row.item.status === "in-progress")).map(row => row.group) : [])
     return groups.filter(head => !head.empty).map(head => {
-      const { all, done } = head, overdue = late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
+      const own = projectTotals?.get(head.value)
+      const all = own?.all ?? head.all, done = own?.done ?? head.done, overdue = own?.overdue ?? late.get(head.value) ?? 0
+      const name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
       return { id: String(head.value ?? ""), name, more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value) }
     })
   }
@@ -81,7 +111,7 @@ export class Rows {
   }
   today(): readonly Row[] {
     const seen = new Map<unknown, number>()
-    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return row.group === "for-me" || n <= SEVEN })
+    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return n <= SEVEN })
   }
   items(): readonly Row[] { return this.board.shown.value?.rows.filter((row): row is Row => row.kind === "item" && !row.context) ?? [] }
 }

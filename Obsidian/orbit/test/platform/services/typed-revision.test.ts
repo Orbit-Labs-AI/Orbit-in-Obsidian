@@ -80,3 +80,22 @@ test("a foreign edit taints the whole revision but not a later clean save", asyn
     assert.equal(events.size, 0);
   }
 });
+
+test("a caller that ends while the folder of a new note is made gets no note", async () => {
+  const life = new AbortController(), caller = new AbortController(), made: string[] = [];
+  const app = {
+    workspace: { onLayoutReady() {} },
+    vault: {
+      adapter: { exists: async () => false }, getAbstractFileByPath: () => null,
+      createFolder: async (path: string) => { made.push(path); caller.abort(); },
+      create: async (path: string) => { made.push(path); return { path, stat: { size: 1, mtime: 1 } }; },
+    },
+  } as unknown as App;
+  const { provider } = createObsidianFiles({
+    app, signal: life.signal, clock: new Device(new World(28), []).clock, emit() {},
+    protection: { check() {}, async keep() { assert.fail("no previous version of a new note"); } },
+  });
+  await assert.rejects(provider.for({ module: "docmodel", by: { person: "ada" }, signal: caller.signal }).write("Orbit/Tasks.md", null, "x"), { code: "stopped" });
+  assert.deepEqual(made, ["Orbit"]);
+  life.abort();
+});
