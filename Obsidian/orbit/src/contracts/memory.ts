@@ -7,8 +7,8 @@ import type { Contract, Key, Language, Name, Of, Rec, Revision } from "../kernel
 
 export type MemoryKey = Key<"memory">;
 export type ProposalKey = Key<"proposal">;
-/** `along`: entries that go with one question; `waiting`: proposals that may wait at once, `each` of them from one answer. */
-export const memoryLimits = { words: 300, details: 4_000, about: 8, subject: 120, sources: 20, address: 2_000, title: 200, quote: 400, atOnce: 500, page: 200, waiting: 50, each: 5, along: 12, near: 200, question: 20_000 } as const;
+/** `along`: entries that go with one question; `waiting`: proposals that may wait at once, at most `each` from one answer and `day` in a day. */
+export const memoryLimits = { words: 300, details: 4_000, about: 8, subject: 120, sources: 20, address: 2_000, title: 200, quote: 400, atOnce: 500, page: 200, waiting: 50, each: 5, day: 20, along: 12, near: 200, question: 20_000 } as const;
 const limits = memoryLimits;
 
 /**
@@ -76,12 +76,14 @@ export const restsOn = ({ sources }: Pick<Memory, "sources">): readonly MemoryKe
 /**
  * What an agent would remember. Private, in a collection of its own, so that nothing that reads `entries` can take one for a fact. It waits until it is `closed`, which empties its words too.
  * It is never deleted: an operation that may delete needs a revision that was seen in each of its collections, and forgetting an entry may find no proposal.
+ * A run whose answer others read may put something here, alone in its act, and always hears `waiting` (core/lent-rows, which gets `each` and `day` as its bounds). So the key is random, and doubles are found when the person looks.
  */
 export const proposals = collection({
   id: "memory.proposals", feature: "memory.propose", name: { zh: "建议记住的事", en: "Proposed memories" }, key: { key: key("proposal") }, shownAs: "text",
   fields: {
     text: sentence, details: long(limits.details, details.says), about, since: maybe(since), until: maybe(until), sources,
     instead: maybe(key("memory", { zh: "要更正或结束哪一条", en: "The entry that it would correct or end" })), request: maybe(key("request", { zh: "来自哪个请求的回答", en: "The request whose answer it came with" })),
+    asker: maybe(text(80, { zh: "那次是谁问的；取自请求，不取自 Agent；不写就是本人", en: "Who asked then: taken from the request, never from the agent; without it the person himself" })),
     closed: maybe(one({ kept: { zh: "已记住", en: "Kept" }, declined: { zh: "不用记", en: "Declined" }, dropped: { zh: "来源已被忘掉", en: "Its source was forgotten" } })),
   },
 });
@@ -115,7 +117,7 @@ export const memoryRefusals = {
   "not-there": { zh: "来源那里没有这些原话", en: "These words don't stand at that place" },
   forgotten: { zh: "本人已经让它被忘掉，或说过不用记", en: "The person let this be forgotten, or said that it needn't be remembered" },
   full: { zh: "已有 50 条建议在等本人处理", en: "Fifty proposals wait for the person already" },
-  enough: { zh: "这次回答已经提了 5 条建议", en: "This answer has brought five proposals already" },
+  enough: { zh: "这次回答或者今天的建议已经够多了", en: "This answer or this day has brought enough proposals" },
   "not-wanted": { zh: "本人关闭了 Agent 的建议", en: "The person has switched proposals off" },
   "not-moved": { zh: "另一份还没有写好，这一份先留着", en: "The other copy isn't written yet, so this one stays" },
 } as const satisfies Record<string, Name>;
@@ -281,7 +283,7 @@ export const proposeEntry = operation({
     proposal: orNull(key("proposal")),
     is: one({ waiting: { zh: "等本人决定", en: "It waits for the person" }, known: { zh: "已经记着，或已经建议过", en: "It is remembered or proposed already" } }),
   }),
-  writes: [writes(proposals, { create: true, fields: ["text", "details", "about", "since", "until", "sources", "instead", "request"] })],
+  writes: [writes(proposals, { create: true, fields: ["text", "details", "about", "since", "until", "sources", "instead", "request", "asker"] })],
   refuses: refuses("empty", "backwards", "secret", "no-source", "not-there", "forgotten", "full", "enough", "not-wanted"),
   says: ({ text }, language) => language === "zh" ? `建议记住${quoted(text, language)}` : `Propose to remember ${quoted(text, language)}`,
   example: {
@@ -373,7 +375,7 @@ export const listProposals = operation({
   output: shape({
     proposals: list(shape({
       proposal: key("proposal"), revision: text<Revision>(20_000), text: sentence, more: flag(), about: list(shape({ ...named.fields, new: flag({ zh: "还没有这个归类", en: "Nothing is about this yet" }) }), limits.about),
-      since: orNull(since), until: orNull(until), sources: entryShown.fields.sources, instead: orNull(entryShown),
+      since: orNull(since), until: orNull(until), sources: entryShown.fields.sources, instead: orNull(entryShown), asker: orNull(text(80, { zh: "谁问的；null 是本人", en: "Who asked; null: the person himself" })),
     }), limits.waiting),
   }),
   example: { input: {} },
@@ -425,7 +427,7 @@ export const mostAlong = setting({
   id: "memory.most-along", feature: "memory.along", ...settingPlace, level: "advanced", order: 70, type: whole(1, 40), normal: limits.along,
   name: { zh: "一次最多带上几条记忆", en: "Memories with one question" },
   what: { zh: "越多越完整，也越贵、越容易分散注意。", en: "More of them say more, cost more and distract more." },
-  says: { some: { zh: "一次提问最多带上 {n} 条记忆。", en: "At most {n} memories go along with one question." } },
+  says: { some: { zh: "一次提问最多带上{<n> 条记忆}。", en: "At most {<n|memory|memories>} can go along with one question." } },
 });
 
 const on = itemKind("memory"), f = entries.fields;
