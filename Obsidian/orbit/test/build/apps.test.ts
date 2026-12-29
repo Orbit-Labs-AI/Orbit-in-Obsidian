@@ -48,7 +48,8 @@ test("discover parts, walk first, retry reds serially after the last check, keep
       if (part === "twice" || (part === "once" && !fs.existsSync("once"))) {
         fs.writeFileSync(part, "");
         fs.writeFileSync(process.env.ORBIT_APP_PICTURES + "/fault.png", part);
-        console.error("bad", part);
+        console.error("FAIL bad", part);
+        console.log("body line\\n".repeat(75), "last line");
         process.exitCode = 1;
       }`,
     "test/modules/a/ignored.test.ts": "throw Error()",
@@ -80,7 +81,9 @@ test("discover parts, walk first, retry reds serially after the last check, keep
     assert.match(attempt.log, /^logs\//);
     assert.match(attempt.pictures[0], /^pictures\//);
     assert.equal(readFileSync(join(root, "results", attempt.pictures[0]), "utf8"), check.part);
-    assert.match(readFileSync(join(root, "results", attempt.log), "utf8"), /bad /);
+    const excerpt = readFileSync(join(root, "results", attempt.log), "utf8");
+    assert.match(excerpt, /bad /);
+    assert.match(excerpt, /last line/);
   }
 });
 

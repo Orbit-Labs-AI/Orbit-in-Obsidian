@@ -94,7 +94,9 @@ async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeo
       const size = fstatSync(fd).size;
       const bytes = Buffer.alloc(Math.min(size, 32_768));
       readSync(fd, bytes, 0, bytes.length, size - bytes.length);
-      const tail = bytes.toString().trim().split("\n").slice(-50).join("\n");
+      const lines = bytes.toString().trim().split("\n");
+      const failures = lines.slice(0, -50).filter(line => failureLine.test(line));
+      const tail = [...failures, ...lines.slice(-50)].join("\n");
       return { ...result, seconds: elapsed(start), timedOut, tail };
     } finally {
       clearTimeout(timer);
@@ -107,12 +109,14 @@ async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeo
   }
 }
 
+const failureLine = /^\s*(✖|FAIL|\w*Error[: ])/i;
+
 function diagnosis(tail: string, attempt: Attempt) {
   if (attempt.timedOut) return "Timed out.";
   if (attempt.signal) return `Stopped by ${attempt.signal}.`;
   if (attempt.exit === 0) return "No result was printed.";
   const lines = tail.split("\n").map(line => line.trim()).filter(Boolean);
-  return (lines.find(line => /^(✖|FAIL|\w*Error[: ])/i.test(line)) ?? lines.at(-1) ?? `Exited with ${attempt.exit}.`).slice(0, 400);
+  return (lines.find(line => failureLine.test(line)) ?? lines.at(-1) ?? `Exited with ${attempt.exit}.`).slice(0, 400);
 }
 
 export async function runApps(dir: string, { atOnce, json }: Options) {
