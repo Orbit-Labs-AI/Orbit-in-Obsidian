@@ -36,7 +36,7 @@ export class ExportPdfModule {
     this.#language = language;
     this.adapter = adapter;
     this.#memory = memory;
-    this.settings = { ...DEFAULT_SETTINGS, pageSize: defaultPaperForLanguage(adapter.getLanguage()) };
+    this.settings = { ...DEFAULT_SETTINGS, pageSize: defaultPaperForLanguage(adapter.paperLocale()) };
     this.engineHost = {
       ...adapter,
       cssCache: this.cssCache,
@@ -123,7 +123,7 @@ export class ExportPdfModule {
   }
 
   async load(): Promise<void> {
-    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.getLanguage()));
+    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
     this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#choices };
   }
 

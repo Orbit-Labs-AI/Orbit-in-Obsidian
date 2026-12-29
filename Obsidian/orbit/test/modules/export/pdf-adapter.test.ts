@@ -215,7 +215,7 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
     const { plugin, writtenPaths } = createFakePlugin({
       files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ replaceBuiltin: false, pageSize: "Letter", customCss: "h1{color:red}" }), ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }) },
     });
-    assert.deepEqual(await adapterMod.createObsidianExportAdapter(plugin).readOldChoices(), { replaceBuiltin: false, pageSize: "A5", customCss: "h1{color:red}" });
+    assert.deepEqual(await adapterMod.createObsidianExportAdapter(plugin, () => state.language).readOldChoices(), { replaceBuiltin: false, pageSize: "A5", customCss: "h1{color:red}" });
     assert.deepEqual(writtenPaths, []);
   });
 
@@ -224,11 +224,11 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
     console.error = () => {};
     try {
       const badOwn = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter", customCss: "p{color:red}", replaceBuiltin: false }), ".obsidian/plugins/orbit/data.json": "{ not valid" } });
-      assert.deepEqual(await adapterMod.createObsidianExportAdapter(badOwn.plugin).readOldChoices(), { pageSize: "Letter", customCss: "p{color:red}", replaceBuiltin: false });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(badOwn.plugin, () => state.language).readOldChoices(), { pageSize: "Letter", customCss: "p{color:red}", replaceBuiltin: false });
       const badLegacy = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": "{ not valid", ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: { pageSize: "A5" } }) } });
-      assert.deepEqual(await adapterMod.createObsidianExportAdapter(badLegacy.plugin).readOldChoices(), { pageSize: "A5" });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(badLegacy.plugin, () => state.language).readOldChoices(), { pageSize: "A5" });
       const nonObjectSection = createFakePlugin({ files: { ".obsidian/plugins/orbit-pdf/data.json": JSON.stringify({ pageSize: "Letter" }), ".obsidian/plugins/orbit/data.json": JSON.stringify({ exportPdf: "broken" }) } });
-      assert.deepEqual(await adapterMod.createObsidianExportAdapter(nonObjectSection.plugin).readOldChoices(), { pageSize: "Letter" });
+      assert.deepEqual(await adapterMod.createObsidianExportAdapter(nonObjectSection.plugin, () => state.language).readOldChoices(), { pageSize: "Letter" });
     } finally { console.error = error; }
   });
 
@@ -257,7 +257,7 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
         }),
       },
     });
-    assert.deepEqual(await adapterMod.createObsidianExportAdapter(plugin).readOldChoices(), {
+    assert.deepEqual(await adapterMod.createObsidianExportAdapter(plugin, () => state.language).readOldChoices(), {
       replaceBuiltin: false,
       customCss: "p{color:red}",
       pageSize: "Letter",
@@ -276,7 +276,7 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
       },
       readErrors: { ".obsidian/plugins/orbit/data.json": [busy] },
     });
-    const adapter = adapterMod.createObsidianExportAdapter(plugin);
+    const adapter = adapterMod.createObsidianExportAdapter(plugin, () => state.language);
     await assert.rejects(() => adapter.readOldChoices(), error => error === busy);
     assert.deepEqual(await adapter.readOldChoices(), { pageSize: "A5", scale: 85 });
 
@@ -288,12 +288,12 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
       },
       readErrors: { ".obsidian/plugins/orbit/data.json": [vanished] },
     });
-    assert.deepEqual(await adapterMod.createObsidianExportAdapter(race.plugin).readOldChoices(), { pageSize: "Letter" });
+    assert.deepEqual(await adapterMod.createObsidianExportAdapter(race.plugin, () => state.language).readOldChoices(), { pageSize: "Letter" });
   });
 
   it("restores MarkdownView.prototype.printToPdf to the exact original function when unpatched", () => {
     const { plugin } = createFakePlugin();
-    const adapter = adapterMod.createObsidianExportAdapter(plugin);
+    const adapter = adapterMod.createObsidianExportAdapter(plugin, () => state.language);
     const orig = state.MarkdownView.prototype.printToPdf;
     assert.equal(orig, state.origPrintToPdf);
 
@@ -314,7 +314,7 @@ describe("createObsidianExportAdapter over a vault: old files, patch and notes",
 
   it("turns an Obsidian TFile passed to exportFile into an ExportNoteRef", async () => {
     const { plugin, noteMap } = createFakePlugin({ vaultNotes: ["Notes/One.md", "Notes/pic.png"] });
-    const adapter = adapterMod.createObsidianExportAdapter(plugin);
+    const adapter = adapterMod.createObsidianExportAdapter(plugin, () => state.language);
     const mdFile = noteMap.get("Notes/One.md")!;
     const pngFile = noteMap.get("Notes/pic.png")!;
 

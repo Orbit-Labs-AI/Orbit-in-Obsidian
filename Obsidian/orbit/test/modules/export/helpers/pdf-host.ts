@@ -308,6 +308,7 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
   };
 
   const adapter: ExportHostAdapter = {
+    paperLocale: () => language,
     isMacOS: opts.isMacOS ?? true,
     availability: () => opts.available ?? { available: true },
     async desktop() {

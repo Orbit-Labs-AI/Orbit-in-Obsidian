@@ -456,7 +456,7 @@ test("plain [[ link completion puts recently opened and recently modified notes 
       parent: parent as never,
       shape: "short",
       text: "",
-      hint: "",
+      hint: [],
       enterSends: false,
       sends: false,
       note: () => "Notes/Current.md",

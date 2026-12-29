@@ -1,5 +1,5 @@
 import { Notice, Plugin } from "obsidian";
-import { readLanguage } from "./platform/language.ts";
+import { readLanguage, readLocale } from "./platform/language.ts";
 import { uiLanguage, type LanguageChoice } from "./contracts/ui.ts";
 import { filesHeld, guardModule } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
@@ -235,7 +235,7 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;
@@ -311,11 +311,11 @@ export default class OrbitPlugin extends Plugin {
     await this.ready;
   }
 
-  #exports(active: Plugin) {
+  #exports(active: Plugin, paperLocale: () => string) {
     return offer(exportHost, { for: () => ({
       open: async () => {
         const [{ createObsidianExportAdapter }, { createObsidianWordAdapter }] = await Promise.all([import("./platform/export-adapter.ts"), import("./platform/word-adapter.ts")]);
-        return { adapter: createObsidianExportAdapter(active), word: createObsidianWordAdapter(active) };
+        return { adapter: createObsidianExportAdapter(active, paperLocale), word: createObsidianWordAdapter(active) };
       },
       runs: module => { this.exportModule = module as ExportModule | undefined; },
     }) });

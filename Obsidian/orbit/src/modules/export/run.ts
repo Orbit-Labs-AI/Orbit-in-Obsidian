@@ -233,7 +233,7 @@ export async function runExportOperation(
     }
     checkAborted(signal, zh);
     progress("render");
-    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts, defaultPaperForLanguage(adapter.getLanguage()));
+    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts, defaultPaperForLanguage(adapter.paperLocale()));
     checkAborted(signal, zh);
     if (separate) progress("write");
     else progress("write", notes.length, notes.at(-1)!.path);
