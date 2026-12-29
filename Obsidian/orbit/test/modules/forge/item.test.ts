@@ -7,7 +7,7 @@ import { noteReferencesItem, parseUnifiedPatch } from "../../../src/modules/forg
 import { openMergeDialog } from "../../../src/modules/forge/item/merge.ts";
 import { findBacklinkedNotes } from "../../../src/modules/forge/item/page.ts";
 import { domHost } from "../../ui/dom-host.ts";
-import { issue, repo } from "./fake-github.ts";
+import { comment, issue, repo } from "./fake-github.ts";
 import { start } from "./fixture.ts";
 
 test("parseUnifiedPatch reconstructs before and after text for Diff and noteReferencesItem detects URL and short refs", { tags: ["forge.item", "forge.back-links"] }, () => {
@@ -102,6 +102,46 @@ for (const kind of ["solo", "team"] as const) for (const login of ["alice", "bob
     });
   });
 }
+
+test("an item part draws with the stay the dialog gives it and shows the conversation", { tags: ["forge.item"] }, async t => {
+  const { world, device, fake, me, entry } = await start({ team: false });
+  t.after(() => device.close());
+  const account = await world.finish(entry.change("synthetic-first-entry", me(), device.orbit.press()));
+  if ("ticket" in account) await world.finish(entry.change({ accept: account.ticket }, me(), device.orbit.press()));
+  fake.items = [{ ...issue(1, true), title: "Show the conversation" }];
+  fake.comments = [{ ...comment(1), body: "Could we cover the keyboard shortcut as well?" }];
+  let itemCode: ItemCode | undefined;
+  let loadItem: (() => Promise<ItemCode>) | undefined;
+  const stopItem = me().items(items, all => {
+    const one = all.find(x => x.id === "forge.item");
+    itemCode = one?.code;
+    loadItem = one?.load;
+  });
+  await world.run();
+  stopItem();
+  const code = itemCode ?? await world.finish(loadItem!());
+  assert.ok(code.parts.conversation?.draw);
+  const key = `github:${repo.toLowerCase()}#1` as const;
+  const answered = Promise.withResolvers<ItemNow>();
+  const stopWatch = code.watch(key, me(), now => {
+    if (now.fate === "here" && now.item.title === "Show the conversation") {
+      stopWatch();
+      answered.resolve(now);
+    }
+  });
+  const end = new AbortController(), dom = domHost();
+  t.after(() => { end.abort(); dom.dispose(); });
+  const dialogStay = device.orbit.stay(device.orbit.me, end.signal);
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, host: dom.host, input: { item: key }, signal: end.signal, title() {}, close() {}, pressed: () => device.orbit.press() };
+  await code.parts.conversation.draw(screen, dialogStay);
+  await world.finish(answered.promise);
+  await world.run();
+  dom.flushFrames();
+  assert.match(el.textContent ?? "", /Could we cover the keyboard shortcut/);
+  assert.deepEqual(dom.errors.map(String), []);
+});
 
 test("merge confirmation names the enterprise host and an account change supersedes the conflict warning", async t => {
   const dom = domHost();

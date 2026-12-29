@@ -100,9 +100,11 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
         flushText(pos);
         if (!tag.close && !tag.selfClosing && (tag.name === "code" || tag.name === "pre")) {
           const closer = findCloseTag(source, tag.name, tag.end, to, limits);
-          pos = closer ? closer.end : to;
-          textStart = pos;
-          continue;
+          if (closer) {
+            pos = closer.end;
+            textStart = pos;
+            continue;
+          }
         }
         if (!tag.close && tag.name === "a") {
           const hrefAttr = tag.attrs.find(a => a.name === "href" || a.name === "xlink:href");

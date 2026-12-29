@@ -22,7 +22,7 @@ Uses Git to sync or to keep a separate backup and shows saved states and worktre
 
 ### Check GitHub before fetching (`git.ask-github-first`)
 
-When GitHub is connected, ask if the branch changed to avoid an unnecessary fetch.
+When connected to GitHub, checks whether the remote branch has new commits before fetching, reducing unnecessary transfers on large team repositories. Adds one GitHub API request per check.
 
 | Property | Value |
 | --- | --- |
@@ -37,9 +37,9 @@ When GitHub is connected, ask if the branch changed to avoid an unnecessary fetc
 | `true` | Before fetching, Orbit asks GitHub about changes. |
 | `false` | Orbit fetches without asking GitHub first. |
 
-### Back up with Git (`git.backup`)
+### Live backup with Git (`git.backup`)
 
-Saves changes to your Git repository without bringing changes back. Use Obsidian Sync to keep devices in step, or work on this computer alone.
+Automatically backs up changes from this device to a Git repository without pulling remote changes. Available on computers only; suitable alongside Obsidian Sync or for keeping version history.
 
 | Property | Value |
 | --- | --- |
@@ -52,11 +52,11 @@ Saves changes to your Git repository without bringing changes back. Use Obsidian
 | Value | Sentence |
 | --- | --- |
 | `true` | This computer uses Git for backup only. |
-| `false` | Separate Git backup is off. |
+| `false` | Separate Git backup is off on this computer. |
 
 ### Synced Git branch (`git.branch`)
 
-Leave blank to pin the branch in use at first sync. Changing branches pauses sync.
+Automatically commits and syncs only while this branch is checked out; leave blank to pin the branch used on the first sync. Sync pauses automatically on other branches so temporary work is not committed by mistake.
 
 | Property | Value |
 | --- | --- |
@@ -73,12 +73,12 @@ Leave blank to pin the branch in use at first sync. Changing branches pauses syn
 
 ### Remote check interval (`git.check-interval`)
 
-While you work, shorter intervals bring changes in sooner.
+Sets how often this device checks the Git remote for updates, from 5 to 120 seconds. Shorter intervals deliver changes from other devices sooner at the cost of more frequent network requests.
 
 | Property | Value |
 | --- | --- |
-| Normal | `10` seconds |
-| Type and limits | `integer (5..120), step 5` seconds |
+| Normal | `10` |
+| Type and limits | `integer (5..120)` |
 | Who may set it | This device only |
 | Level | Advanced |
 | When | Computer only; Git |
@@ -87,9 +87,9 @@ While you work, shorter intervals bring changes in sooner.
 | --- | --- |
 | `10` | While you work, this computer checks for updates every 10 seconds. |
 
-### Git program (`git.program`)
+### Git executable path (`git.program`)
 
-Give a path only if Orbit cannot find Git or you want another version.
+Full path to the Git executable on this device; leave blank to let Orbit detect Git automatically. Set this only if Git cannot be found or you need a specific version; takes effect after restarting.
 
 | Property | Value |
 | --- | --- |
@@ -105,9 +105,9 @@ Give a path only if Orbit cannot find Git or you want another version.
 | `""` | This computer finds Git automatically. |
 | Text | This computer uses Git at …. |
 
-### Who runs Git (`git.runner`)
+### Git sync runner (`git.runner`)
 
-Only one plugin can run Git automatically. Switching back restores the previous timers.
+Choose which plugin runs automatic Git sync on this device (Orbit or Obsidian Git). Only one runner can operate at a time to prevent lock conflicts; switching back restores the previous plugin's timers.
 
 | Property | Value |
 | --- | --- |
@@ -116,7 +116,6 @@ Only one plugin can run Git automatically. Switching back restores the previous 
 | Who may set it | This device only |
 | Level | Advanced |
 | When | Computer only |
-| Restarts | Yes |
 
 | Value | Sentence |
 | --- | --- |
@@ -125,7 +124,7 @@ Only one plugin can run Git automatically. Switching back restores the previous 
 
 ### Approved Git destination (`git.team-destination`)
 
-Approving the repository in Git setup shares only its fingerprint; clearing it pauses shared backups.
+After approving a team backup repository in Git setup, only its fingerprint is shared here. Clearing the fingerprint pauses team backups until a maintainer approves a repository again.
 
 | Property | Value |
 | --- | --- |

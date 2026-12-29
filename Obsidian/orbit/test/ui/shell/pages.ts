@@ -1,4 +1,4 @@
-import { dialogs, views, type Contract, type Orbit, type Point } from "../../../src/kernel/index.ts";
+import { dialogs, views, type Contract, type Json, type Orbit, type Point } from "../../../src/kernel/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import { giftKey, stage, type Declared, type Kernel, type Seat } from "../../../src/ui/shell/stage.ts";
@@ -23,10 +23,10 @@ export class Pages {
   }
 
   /** Gives back what closes the page again. */
-  open(place: HTMLElement, { id: module }: Contract, what: Declared["what"], seat: Partial<Pick<Seat, "input" | "close" | "heading">> = {}): () => void {
-    const tab = new AbortController();
+  open(place: HTMLElement, { id: module }: Contract, what: Declared["what"], seat: Partial<Pick<Seat, "input" | "close" | "heading">> & { readonly look?: unknown; readonly keep?: (look: Json) => void } = {}): () => void {
+    const { look, keep, ...rest } = seat, tab = new AbortController();
     stage(this.#host, this.#kernel, () => this.#orbit.press(), place, { module, what }, {
-      input: undefined, title() {}, close: () => tab.abort(), ...seat, signal: AbortSignal.any([tab.signal, this.#closing.signal]), draw: (code, screen, stay) => code(screen, stay),
+      input: undefined, title() {}, close: () => tab.abort(), ...rest, signal: AbortSignal.any([tab.signal, this.#closing.signal]), draw: (code, screen, stay) => code({ ...screen, look, keep }, stay),
     });
     return () => { tab.abort(); };
   }
