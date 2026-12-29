@@ -1,7 +1,8 @@
 import { deviceAccess, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { start } from "../../contracts/config.ts";
 import { isPiCheck, piFolder, probes } from "../../contracts/crew.ts";
-import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting } from "../../kernel/index.ts";
+import { deviceSettings, digest, Refusal, type Orbit, type ServiceCall, type Setting } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
 type Bound<T> = { for(who: ServiceCall): T };
@@ -62,9 +63,15 @@ export class DeviceAccess {
     }
     const agent = orbit.parts().find(part => part.id === "agent");
     const programs = agent && orbit.part(agent.id).of.collections?.find(c => c.id === deviceAccess.agent.processes);
+    const mine = belongsTo({ me: orbit.person, device: orbit.store.device, linked: orbit.store.log.linked });
+    const ownPi = `program:pi-${digest(JSON.stringify([orbit.store.device, orbit.person]))}`;
     if (programs?.place === "device") this.#watches.push(me.live(programs, {}, rows => {
       const next = new Set<string>();
-      for (const row of rows) if (row.status === "ready" && row.agreed && typeof row.executable === "string") next.add(row.executable);
+      for (const row of rows) {
+        if (row.status !== "ready" || !row.agreed || typeof row.executable !== "string" || !mine(row)) continue;
+        if (typeof row.program === "string" && row.program.startsWith("program:pi-") && row.program !== ownPi) continue;
+        next.add(row.executable);
+      }
       for (const path of this.#programs) if (!next.has(path)) this.preference("program:" + path, false);
       for (const path of next) this.preference("program:" + path, true);
       this.#programs = next;
@@ -171,7 +178,7 @@ export class DeviceAccess {
         run: async (command, stop) => {
           const { args } = command, scoped = args[0] === "--agent-dir" && piFolder(args[1] ?? "");
           const matches = (expected: readonly string[], at = 0) => args.length === expected.length + at && expected.every((word, i) => args[i + at] === word);
-          const probe = !command.env && !command.input && !command.cwd && (Object.values(probes).some(words => matches(words))
+          const probe = !command.env && !command.input && !command.cwd && (matches(probes.version)
             || scoped && matches(probes.models, 2) || isPiCheck(args));
           return service.run(command, scope(command.program, stop, probe));
         },

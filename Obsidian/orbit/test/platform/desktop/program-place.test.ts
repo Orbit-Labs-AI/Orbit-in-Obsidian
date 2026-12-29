@@ -48,19 +48,39 @@ test("a Pi profile or credential path pointing into the vault never starts the p
   const link = put(folder, join(home, "Vault"));
   await assert.rejects(service.run({ program, args }, signal), refusedAs("forbidden"));
   unlinkSync(link);
-  put(folder + "/auth.json", join(home, "Vault", "login.json"));
-  await assert.rejects(service.run({ program, args }, signal), refusedAs("forbidden"));
+  mkdirSync(join(home, folder), { recursive: true });
+  for (const name of ["auth.json", "oauth.json", "models.json", "settings.json"]) {
+    const fileLink = put(folder + "/" + name, join(home, "Vault", name));
+    await assert.rejects(service.run({ program, args }, signal), refusedAs("forbidden"), name);
+    unlinkSync(fileLink);
+  }
+});
+
+test("Pi cli.js, node wrappers, unscoped RPC, and missing profile folders are refused at the process boundary", { skip, tags: ["agent.programs"] }, async t => {
+  const { home, put, service, signal } = dock(t);
+  const piScript = join(home, ".pi/agent/install/releases/1.12.0/dist/cli.js");
+  mkdirSync(dirname(piScript), { recursive: true });
+  writeFileSync(piScript, "process.stdout.write(JSON.stringify({ argv: process.argv.slice(2) }));\n");
+  await assert.rejects(service.run({ program: piScript, args: ["auth", "print-bearer-token", "--provider", "openai-codex"] }, signal), refusedAs("forbidden"));
+  await assert.rejects(service.run({ program: "node", args: [piScript, "auth", "print-api-key", "--provider", "openai-codex"] }, signal), refusedAs("forbidden"));
+  const piBin = put(".local/bin/pi", programFile);
+  await assert.rejects(async () => { await service.open({ program: piBin, args: ["--mode", "rpc", "--no-session"] }, signal).ended; }, refusedAs("forbidden"));
+  await assert.rejects(async () => { await service.open({ program: piBin, args: ["--agent-dir", "~/.orbit-pi-12345678901234567890", "--mode", "rpc"] }, signal).ended; }, refusedAs("forbidden"));
+  await assert.rejects(service.run({ program: piBin, args: ["--agent-dir", "~/.orbit-pi-12345678901234567890", "--no-extensions", "--no-mcp", "--offline", "--list-models"] }, signal), refusedAs("forbidden"));
 });
 
 test("Pi is found where its own installer puts it, behind the script that starts the current release", { skip, tags: ["agent.programs"] }, async t => {
-  const { home, put, inspect } = dock(t), root = join(home, ".pi/agent");
+  const { home, put, service, signal, inspect } = dock(t), root = join(home, ".pi/agent");
   put(".pi/agent/install/releases/1.12.0/node_modules/.bin/pi", programFile);
   mkdirSync(join(root, "bin"), { recursive: true });
   writeFileSync(join(root, "bin/pi"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   writeFileSync(join(root, "install/current-version"), "1.12.0\n");
-  assert.deepEqual(await inspect("pi"), { at: join(root, "bin/pi"), args: ["x"] });
-  writeFileSync(join(root, "install/current-version"), "../../../../elsewhere\n");
+  const version = await service.run({ program: "pi", args: ["--version"] }, signal);
+  assert.equal(version.program, join(root, "bin/pi"));
+  assert.equal(new TextDecoder().decode(version.out), "1.12.0\n");
   await assert.rejects(inspect("pi"), refusedAs("forbidden"));
+  writeFileSync(join(root, "install/current-version"), "../../../../elsewhere\n");
+  await assert.rejects(service.run({ program: "pi", args: ["--version"] }, signal), refusedAs("forbidden"));
 });
 
 test("a launcher script is refused with a reason, and a program that isn't there is called missing", { skip, tags: ["agent.programs"] }, async t => {

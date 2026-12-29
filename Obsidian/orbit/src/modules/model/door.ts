@@ -5,6 +5,7 @@ import { net, type NetAnswer } from "../../contracts/services.ts";
 import { digest, leaving, Refusal, same, type Context, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { isHostRefusalReason } from "../../shared/model/exchange.ts";
+import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 import { mostBytes, outgoing } from "../../shared/model/routes.ts";
 import { isOwn } from "../../shared/model/server.ts";
 import { Flow } from "./flow.ts";
@@ -64,20 +65,21 @@ async function invalidKey(out: NetAnswer["out"]): Promise<boolean> {
 const ended = (reason: HostRefusalReason) => new Refusal(reason, { zh: "对模型的请求已经结束。", en: "The request to the model has ended." });
 /** What a request rests on has changed since it was read. */
 const again = ended("changed");
-const keyOf = (request: string, exchange: string) => `exchange:${digest(JSON.stringify([request, exchange]))}` as const;
+type Owned = ReturnType<typeof belongsTo>;
+const anyRow: Owned = () => true;
 
 const unsentOfAnother = (row: Pick<Rec<typeof exchanges>, "counted" | "pending">, session?: string) =>
   session !== undefined && !row.counted && !!row.pending && row.pending !== session;
 
 export const monthOf = (now: number): string => localDay(now).slice(0, 7);
-const sentIn = (look: Look, now: number, session?: string) => [...look.all(exchanges)].filter(row => row.day.startsWith(monthOf(now)) && !unsentOfAnother(row, session));
-export const usedIn = (look: Look, now: number, session?: string): number => sentIn(look, now, session).reduce((sum, { cost }) => sum + cost, 0);
+const sentIn = (look: Look, now: number, session?: string, mine: Owned = anyRow) =>
+  [...look.all(exchanges)].filter(row => mine(row) && row.day.startsWith(monthOf(now)) && !unsentOfAnother(row, session));
+export const usedIn = (look: Look, now: number, session?: string, mine: Owned = anyRow): number => sentIn(look, now, session, mine).reduce((sum, { cost }) => sum + cost, 0);
 
 type Use = Omit<Spent, "name" | "label">;
-/** The dearest first. A request that never left has used nothing and isn't among them. */
-export function spentIn(look: Look, now: number, session?: string): readonly Use[] {
+export function spentIn(look: Look, now: number, session?: string, mine: Owned = anyRow): readonly Use[] {
   const all = new Map<string, Use>();
-  for (const { account, model, counted, cost, written, ...row } of sentIn(look, now, session)) {
+  for (const { account, model, counted, cost, written, ...row } of sentIn(look, now, session, mine)) {
     const read = row.read + row.reread + row.cacheWrite, key = JSON.stringify([model, account]);
     if (counted && !read && !written) continue;
     const had = all.get(key) ?? { model, account, requests: 0, read: 0, written: 0, cost: 0, atMost: 0 };
@@ -85,20 +87,21 @@ export function spentIn(look: Look, now: number, session?: string): readonly Use
   }
   return [...all.values()].sort((a, b) => b.cost - a.cost || a.model.localeCompare(b.model));
 }
-/** Whether the provider turned the newest question of an account away for want of credit or allowance. */
-export function isUsedUp(look: Look, account: string): boolean {
+export function isUsedUp(look: Look, account: string, mine: Owned = anyRow): boolean {
   let last: Rec<typeof exchanges> | undefined;
-  for (const row of look.all(exchanges)) if (row.account === account && (row.$?.made.n ?? 0) >= (last?.$?.made.n ?? 0)) last = row;
+  for (const row of look.all(exchanges)) if (mine(row) && row.account === account && (row.$?.made.n ?? 0) >= (last?.$?.made.n ?? 0)) last = row;
   return last?.refused === "used-up";
 }
-function leftOf(look: Look, request: string, { answer }: Terms, session?: string): number {
+function leftOf(look: Look, request: string, { answer }: Terms, session?: string, mine: Owned = anyRow): number {
   if (answer === null) return Infinity;
   let left = answer;
-  for (const row of look.all(exchanges)) if (row.request === request && !unsentOfAnother(row, session)) left -= row.written;
+  for (const row of look.all(exchanges)) if (mine(row) && row.request === request && !unsentOfAnother(row, session)) left -= row.written;
   return left;
 }
 
 export function doorOf<Known>(context: Context, { keys: ring, known, stands }: Rules<Known>) {
+  const mine = belongsTo(context), owner = digest(JSON.stringify([context.device, ownerId(context)]));
+  const keyOf = (request: string, exchange: string) => `exchange:${digest(JSON.stringify([owner, request, exchange]))}` as const;
   const session = crypto.randomUUID(), active = new Set<ModelAnswer>();
   let draining = 0;
   const accounting = { keys: ["reserve"], lane: "now", from: context.own } as const;
@@ -108,10 +111,10 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
     try { await caller.call(settleRequest, input); }
     finally { settling = undefined; }
   };
-  if ([...context.all(exchanges)].some(row => unsentOfAnother(row, session))) {
+  if ([...context.all(exchanges)].some(row => mine(row) && unsentOfAnother(row, session))) {
     void context.work.run(accounting, async caller => {
       for (const row of [...context.all(exchanges)]) {
-        if (unsentOfAnother(row, session)) await record(caller, { row: row.key, used: null });
+        if (mine(row) && unsentOfAnother(row, session)) await record(caller, { row: row.key, used: null });
       }
     }).catch(() => undefined);
   }
@@ -146,7 +149,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
   /** The most that this request may write and cost, as things stand in `look`. */
   const permit = (look: Look, all: Known, { request, bytes, asked, ...wanted }: Omit<Of<typeof reserveRequest.input>, "exchange">) => {
     const { refuses } = reserveRequest, { terms, plan: { model: { maxTokens, contextWindow } } } = allowed(stands(look, all, wanted)), { dearest, month } = terms;
-    const longest = asked && Math.min(asked, leftOf(look, request, terms, session), maxTokens);
+    const longest = asked && Math.min(asked, leftOf(look, request, terms, session, mine), maxTokens);
     if (asked && longest < 1) throw new Refusal("answer-full", refuses["answer-full"]);
     const read = Math.min(bytes, contextWindow), cost = Math.ceil(read * dearest.read + longest * dearest.written);
     if (month.limit > 0 && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
@@ -166,7 +169,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
       const { all, terms, plan } = await find({ work, model, level, seal }, until), { payer, route: format, model: { id, api, maxTokens } } = plan;
       if (draining > 0) throw ended("stopped");
       if (pictures) allowed(stands(context, all, { model, level, pictures }));
-      if (leftOf(context, request, terms, session) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
+      if (leftOf(context, request, terms, session, mine) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
       const wanted = { work: terms.work, model: terms.model, ...(terms.level !== null && { level: terms.level }), seal };
       const longest = Math.min(terms.answer ?? Infinity, maxTokens);
       const route = { handle: `handle:${digest(JSON.stringify([request, seal]))}`, model: terms.model, level: terms.level, longest, method: payer.method, ...(isOwn(terms.provider) && { own: { window: terms.window } }) };
@@ -208,10 +211,10 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
               });
               reserved = true;
               if (longest < body.least) throw ended("answer-full");
-              cuts.push(context.live(consents, { where: one => one.account === terms.account && one.model === terms.model && (one.work ?? "answers") === terms.work }, rows => {
+              cuts.push(context.live(consents, { where: one => mine(one) && one.account === terms.account && one.model === terms.model && (one.work ?? "answers") === terms.work }, rows => {
                 if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
               }));
-              if (isOwn(terms.provider)) cuts.push(context.live(servers, { where: one => one.key === terms.provider }, rows => {
+              if (isOwn(terms.provider)) cuts.push(context.live(servers, { where: one => mine(one) && one.key === terms.provider }, rows => {
                 if (!rows.some(one => terms.destination.startsWith(`${one.address}/`))) flow.stop.abort(ended("gone"));
               }));
               const headers = Object.fromEntries(format.headers.flatMap(name => event.headers[name] === undefined ? [] : [[name, event.headers[name]]]));
@@ -313,8 +316,8 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
 
   return {
     door,
-    used: (look: Look) => usedIn(look, context.now(), session),
-    spent: (look: Look) => ({ month: monthOf(context.now()), lines: spentIn(look, context.now(), session) }),
+    used: (look: Look) => usedIn(look, context.now(), session, mine),
+    spent: (look: Look) => ({ month: monthOf(context.now()), lines: spentIn(look, context.now(), session, mine) }),
     reserve: {
       look: known,
       do(tx: Tx, { exchange, ...asks }: Of<typeof reserveRequest.input>, all: Known) {
@@ -331,14 +334,14 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands }: R
       const { request, exchange, row: target, sending, used, refused } = input;
       if (sending) {
         const key = request && exchange ? keyOf(request, exchange) : undefined, found = key ? tx.get(exchanges, key) : undefined;
-        if (!key || !found || found.counted || found.pending !== session) throw new Refusal("stopped", reserveRequest.refuses.stopped);
+        if (!key || !found || !mine(found) || found.counted || found.pending !== session) throw new Refusal("stopped", reserveRequest.refuses.stopped);
         tx.change(exchanges, key, { pending: null });
         return;
       }
       const key = target ?? (request && exchange ? keyOf(request, exchange) : undefined);
       if (!key) return;
       const found = tx.get(exchanges, key);
-      if (!found || found.counted) return;
+      if (!found || !mine(found) || found.counted) return;
       if (target) {
         if (used !== null || !unsentOfAnother(found, session)) return;
         tx.change(exchanges, key, { read: 0, reread: 0, cacheWrite: 0, written: 0, cost: 0, counted: true, pending: null });

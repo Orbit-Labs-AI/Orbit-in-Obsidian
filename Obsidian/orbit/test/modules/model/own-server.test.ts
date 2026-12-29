@@ -1,6 +1,6 @@
 import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { accounts, deleteAccount, listWays } from "../../../src/contracts/auth.ts";
+import { accounts, deleteAccount, listAccounts, listWays } from "../../../src/contracts/auth.ts";
 import { checkServer, choose, chooseAccount, createServer, deleteConsent, deleteServer, listModels, listUsage, servers, updateServer } from "../../../src/contracts/model.ts";
 import { placeOf } from "../../../src/modules/model/address.ts";
 import { runsElsewhere, workOf } from "../../../src/shared/model/server.ts";
@@ -27,8 +27,17 @@ test("what a model is for is read from its name, and one that its server passes 
   deepStrictEqual(["gpt-oss:120b-cloud", "kimi-k2:cloud", "cloudy:8b"].map(runsElsewhere), [true, true, false]);
 });
 
-test("changing members on a shared device hides the previous member's server and payer", { tags: ["model.own-server", "model.account-in-use"] }, async t => {
+test("changing members on a shared device hides the previous member's server, payer, choice, usage and consent", { tags: ["model.own-server", "model.account-in-use", "model.choose", "model.disclosure", "model.usage"] }, async t => {
   const it = await openOwn(t), { server } = await it.add(undefined, { keyed: true });
+  const model = `${server}/${LLAMA}`, vectors = `${server}/embeddinggemma-2:270m`;
+  const terms = await it.use(model);
+  await it.use(vectors, "vectors");
+  const talk = await it.question("Private question", terms);
+  await it.until(() => it.server.chats.length === 1, "chat started");
+  it.server.chats[0]!.say("Answer");
+  it.server.chats[0]!.end({ read: 100, written: 10 });
+  await it.until(() => !!talk.ended(), "chat settled");
+  await it.settle();
   const setup = it.here.setup.bind(it.here), host = it.here.host.bind(it.here);
   await it.here.close();
   it.here.host = () => ({ ...host(), profile: { prefix: "" } });
@@ -38,7 +47,49 @@ test("changing members on a shared device hides the previous member's server and
   await rejects(it.press(checkServer, { server }), code("gone"));
   await rejects(it.press(updateServer, { server, keyed: false }), code("gone"));
   await rejects(it.remove(server), code("gone"));
-  ok(!(await it.press(listModels, {})).out.models.some(model => model.provider === server));
+  ok(!(await it.press(listModels, {})).out.models.some(m => m.provider === server));
+  strictEqual((await it.ask()).choice, null);
+  strictEqual((await it.ask({ work: "vectors" })).choice, null);
+  deepStrictEqual((await it.world.finish(it.here.orbit.me.call(listUsage, {}))).out.lines, []);
+  await it.press(deleteConsent, { account: terms.account });
+  await it.press(choose, { model: null });
+  await it.press(choose, { work: "vectors", model: null });
+  const bobServer = await it.add();
+  const bobModel = `${bobServer.server}/${LLAMA}`;
+  await it.use(bobModel);
+  strictEqual((await it.ask()).choice?.model, bobModel);
+  await it.here.close();
+  it.here.setup = setup;
+  it.here.host = host;
+  await it.begin();
+  strictEqual((await it.ask()).choice?.model, model);
+  strictEqual((await it.ask({ work: "vectors" })).choice?.model, vectors);
+  strictEqual((await it.ask({ model })).blocked, null);
+  strictEqual((await it.ask({ work: "vectors", model: vectors })).blocked, null);
+});
+
+test("claiming a team identity on the same device keeps solo API keys, servers, choices and consents while excluding other members", { tags: ["model.own-server", "auth.api-key", "model.choose", "model.disclosure"] }, async t => {
+  const it = await openOwn(t);
+  await it.here.close();
+  const setup0 = it.here.setup.bind(it.here), host0 = it.here.host.bind(it.here);
+  it.here.setup = () => ({ ...setup0(), person: "me", workspace: { kind: "solo" as const, name: "" } });
+  it.here.host = () => ({ ...host0() });
+  await it.begin();
+  const { server } = await it.add(undefined, { keyed: true }), model = `${server}/${LLAMA}`;
+  await it.use(model);
+  strictEqual((await it.world.finish(it.here.orbit.me.call(listAccounts, {}))).out.accounts.length, 1);
+  await it.here.close();
+  it.here.setup = () => ({ ...setup0(), person: "ann", workspace: { kind: "team" as const, name: "team" } });
+  await it.begin();
+  strictEqual((await it.world.finish(it.here.orbit.me.call(listAccounts, {}))).out.accounts.length, 1);
+  strictEqual((await it.ask()).choice?.model, model);
+  strictEqual((await it.ask({ model })).blocked, null);
+  await it.here.close();
+  it.here.host = () => ({ ...host0(), profile: { prefix: "" } });
+  it.here.setup = () => ({ ...setup0(), person: "bob", workspace: { kind: "team" as const, name: "team" } });
+  await it.begin();
+  strictEqual((await it.world.finish(it.here.orbit.me.call(listAccounts, {}))).out.accounts.length, 0);
+  strictEqual((await it.ask()).choice, null);
 });
 
 test("AlphainO answers with a model on this computer: no account, no key, no catalogue, and the words come as they are written", { tags: ["model.own-server", "model.disclosure", "model.usage"] }, async t => {

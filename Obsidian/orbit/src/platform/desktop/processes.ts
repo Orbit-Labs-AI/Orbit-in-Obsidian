@@ -147,11 +147,12 @@ export function createDesktopProcesses(options: {
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
   readonly vault?: string;
+  readonly home?: string;
 }): ProcessesController {
-  async function launch(command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
+  async function launch(command: ProcessOpenCommand, mode: "run" | "open", signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
-      const start = await entry(command, options.vault);
+      const start = await entry(command, options.vault, mode, options.home);
       at = start.at;
       folder = command.cwd ?? (own = await ownFolder(command.files));
       child = await spawnProgram(start.path, start.args, { cwd: folder, env: environment(command.env), signal });
@@ -225,7 +226,7 @@ export function createDesktopProcesses(options: {
       const chunks: Buffer[] = [];
       let total = 0;
       const err = lastWords();
-      const { child, ended, at } = await launch(command, signal, chunk => {
+      const { child, ended, at } = await launch(command, "run", signal, chunk => {
         total += chunk.byteLength;
         if (total > limit) throw outputLimit();
         chunks.push(chunk);
@@ -237,7 +238,7 @@ export function createDesktopProcesses(options: {
     },
     async open(command, signal, receive) {
       const words = lastWords();
-      const { child, ended, folder } = await launch(command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), words.take);
+      const { child, ended, folder } = await launch(command, "open", signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)), words.take);
       return {
         ended,
         folder: Promise.resolve(folder),

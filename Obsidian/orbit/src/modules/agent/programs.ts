@@ -132,11 +132,15 @@ export class Programs {
     const details = this.piDetails();
     if (!details) return null;
     const { folder, profile } = details, provider = planAt(profile);
-    if (!provider) return folder;
-    const late = new AbortController(), timer = `login:${++this.#attempt}`;
+    const late = new AbortController(), timer = `login:${++this.#attempt}`, life = AbortSignal.any([signal, late.signal]);
     this.#context.work.after(PATIENCE, timer, () => late.abort());
     try {
-      return await signedIn(this.#context.use(processes), executable, folder, provider, AbortSignal.any([signal, late.signal])) ? folder : null;
+      if (provider) return await signedIn(this.#context.use(processes), executable, folder, provider, life) ? folder : null;
+      const { code } = await this.#context.use(processes).run({ program: executable, args: ["--agent-dir", folder, ...probes.models] }, life);
+      return code === 0 ? folder : null;
+    } catch (error) {
+      if (signal.aborted || !(error instanceof Refusal)) throw error;
+      return null;
     } finally { this.#context.work.forget(timer); }
   }
 
@@ -161,8 +165,10 @@ export class Programs {
     const signIn = plan ? usable ? "in" : "out" : last, version = now?.version ?? null;
     return {
       kind, agent: kind, name: programKinds[kind].en, provider, status, connected, signIn, bounds, notice, version,
-      says: plan && isReady && !usable
-        ? { zh: "请在 Pi 中登录所选账号，然后重新检查。", en: "Sign in to the selected profile in Pi, then check again." }
+      says: kind === "pi" && isReady && !usable
+        ? plan
+          ? { zh: "请在 Pi 中登录所选账号，然后重新检查。", en: "Sign in to the selected profile in Pi, then check again." }
+          : { zh: "请先在终端初始化所选 Pi 配置目录，然后重新检查。", en: "Set up the selected Pi profile folder in a terminal, then check again." }
         : standing({ kind, status, connected, signIn, version }, usable && !connected && !!row?.agreed),
       act: !usable ? "check" : connected ? null : "choose",
       executable: now?.executable ?? null, why: now?.why ?? null, checkedAt: now?.checkedAt ?? null,
@@ -192,8 +198,16 @@ export class Programs {
         const [major, minor] = version.split(".").map(Number);
         if (!(major! > 1 || major === 1 && minor! >= 12)) return { ...nothing, status: "failed" };
         const folder = folderFor(this.#owner, pi), plan = planAt(pi);
-        const ready = !plan || await signedIn(service, told.program, folder, plan, life);
-        const list = ready ? await service.run({ program: told.program, args: ["--agent-dir", folder, ...probes.models] }, life) : null;
+        let ready = !plan || await signedIn(service, told.program, folder, plan, life);
+        let list: Awaited<ReturnType<Processes["run"]>> | null = null;
+        if (ready) {
+          try {
+            list = await service.run({ program: told.program, args: ["--agent-dir", folder, ...probes.models] }, life);
+          } catch (error) {
+            if (signal.aborted || !(error instanceof Refusal) || error.code !== "forbidden") throw error;
+            ready = false;
+          }
+        }
         if (list && list.code !== 0) return { ...nothing, status: "failed" };
         const named = list ? modelsOf(said(list.out), levels, plan) : [];
         return { ...nothing, pi: { ...pi, ready }, status: "ready", executable: told.program, version: version.slice(0, 80), models: named };
@@ -211,7 +225,7 @@ export class Programs {
       const program = this.#key(kind), had = tx.get(programs, program);
       if (kind === "pi" && previous !== (had?.$.revision ?? null)) throw crewCannot("notice-changed");
       const same = !!had && had.executable === now.executable && (had.place ?? null) === (now.place ?? null)
-        && (!now.pi || now.pi.slot === 0 && had.pi?.slot === 0);
+        && (!now.pi || now.pi.ready && now.pi.slot === 0 && had.pi?.slot === 0);
       const row = {
         ...now, checkedAt: tx.now,
         models: [...models ?? (same ? had.models : [])],
