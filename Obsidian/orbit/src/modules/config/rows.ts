@@ -26,7 +26,6 @@ import {
   UnfoldingAction,
   component,
   h,
-  menu,
   modOf,
   mount,
   s,
@@ -70,9 +69,6 @@ const REMOVE_CHOICE: Words = ["移除我的选择", "Remove my choice"];
 const SAVE_FAILED: Words = ["未能保存这项设置，可以再试一次。", "Could not save this setting. You can try again."];
 const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "That did not work. You can try again."];
 const UNDO: Words = ["撤销", "Undo"];
-const MORE: Words = ["更多", "More"], OPEN: Words = ["打开", "Open"];
-/** So many signs may stand beside a name on a computer, one on a phone; more of them stand in a menu, with their words. */
-const SIGNS = 2;
 const LOADING_PART: Words = ["正在加载…", "Loading…"];
 const FAILED_PART: Words = ["这一部分暂时无法显示。", "This section could not be shown right now."];
 
@@ -523,7 +519,6 @@ export const PartRowView = component({
         return h(SettingTodoRow, {
           key: line.id,
           says: toWords(line.says),
-          begins: Boolean(line.begins),
           actions: [...line.act ? [line.act] : [], ...line.or ?? []].flatMap(act => act.name ? [{ label: toWords(act.name), onPress: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) }] : []),
         });
       }
@@ -537,20 +532,14 @@ export const PartRowView = component({
         for (const [k, v] of Object.entries(line.places)) placeMap[k] = renderLineWord(v, currentStay, ui.ground);
         return sentence(toWords(line.says) as unknown as readonly [`${string}`, `${string}`], placeMap as never);
       }
-      const does = (act: Press) => (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)), given = line.acts ?? [], phone = currentStay.form === "phone";
-      const actNodes: Child[] = given.length > (phone ? 1 : SIGNS) ? [h(UnfoldingAction, {
-        icon: "ellipsis", label: MORE, words: "icon",
-        onPress: menu(given.map((act, index) => ({
-          id: `${line.id}.${index}`, label: act.name ? toWords(act.name) : OPEN, icon: act.icon, order: index, section: act.icon === "trash-2" ? "danger" : "change", onPress: does(act),
-        })), { label: toWords(line.name) }),
-      })] : given.map((act: Press, index) =>
+      const actNodes: Child[] = (line.acts ?? []).map((act: Press, index) =>
         h(UnfoldingAction, {
           key: String(index),
           icon: act.icon ?? "chevron-right",
-          label: act.name ? toWords(act.name) : OPEN,
+          label: act.name ? toWords(act.name) : ["打开", "Open"],
           toward: "start",
-          words: phone ? "slip" : "unfold",
-          onPress: does(act),
+          words: currentStay.form === "phone" ? "slip" : "unfold",
+          onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)),
         }));
       return h(SettingItemRow, {
         key: line.id,

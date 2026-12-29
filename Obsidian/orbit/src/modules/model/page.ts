@@ -34,9 +34,9 @@ function todo({ now: { blocked }, kept, payers, models }: Known): Line | null {
   if (kept.blocked) return line(kept.blocked.says);
   const provider = models.models.find(({ chosen }) => chosen)?.provider, there = payers.accounts.filter(one => one.provider === provider);
   const used = there.find(({ inUse }) => inUse), others = there.filter(one => one !== used && one.state === "ready").slice(0, FEW).map(payWith);
-  if (!kept.accounts.some(({ state }) => state !== "leaving")) return blocked?.why === "account-gone" ? line(blocked.says, connect()) : { ...line({
+  if (!kept.accounts.some(({ state }) => state !== "leaving")) return line(blocked?.why === "account-gone" ? blocked.says : {
     zh: "还没有连接模型账号，所以你的 Agent 还不能回答。", en: "No model account is connected yet, so your agents can't answer.",
-  }, connect()), begins: true } as Line;
+  }, connect());
   if (!blocked) return used?.usedUp ? line({
     zh: `服务商没有接受“${used.label}”的上一次提问：额度或余额用完了，或者请求太多。请到服务商那里查看余额，过一会儿再问，或者换一个。`,
     en: `The provider turned the last question of “${used.label}” away: its allowance or credit is used up, or there were too many requests. Look at your credit there, ask again later, or change to another.`,

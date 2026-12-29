@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { cannot, requestsView, stopRequest } from "../../../src/contracts/agent.ts";
+import { settingUp } from "../../../src/contracts/model.ts";
 import { answers, dropAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
@@ -835,3 +836,22 @@ test("once the answer stands, only a sign is left at the end of the question, an
     } finally { end(); }
   } finally { dispose(); }
 });
+
+for (const [code, zh, en, leads] of [["unavailable", "还没有选择模型。", "No model has been chosen yet.", true], ["rule", "有规则不允许。", "A rule doesn’t allow it.", false]] as const)
+  test(`Ask ${leads ? "leads to a model or an account that is missing" : "only gives the reason of a rule"}, and nothing is sent`, { tags: ["mention.ask-here", "model.why-not"] }, async () => {
+    const { host, win, dispose } = domHost(), note = await new Open(undefined, undefined, host).open(), end = new AbortController(), el = win.document.createElement("div");
+    let led = 0;
+    note.orbit.stay(note.orbit.me, end.signal).on(settingUp, () => { led += 1; });
+    note.program.terms = async () => { throw cannot(code, { zh, en }); };
+    try {
+      const { from } = await note.pick();
+      await note.press(from);
+      await note.pass();
+      assert.deepEqual([note.asked.length, led], [0, leads ? 1 : 0]);
+      const stop = note.panels[0]!.render(el as never, {} as never) as () => void;
+      await note.pass();
+      assert.ok(el.textContent?.includes(leads ? "No model account is connected yet" : en), el.textContent ?? "");
+      assert.equal([...el.querySelectorAll("button")].some(one => one.textContent?.trim() === "Connect an account"), leads);
+      stop();
+    } finally { end.abort(); dispose(); }
+  });

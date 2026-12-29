@@ -69,22 +69,24 @@ const connect = async (typed: string) => {
   await press("the provider", "Google");
   await into(secret, typed);
 };
+/** On a computer the actions stand side by side, on a phone behind More. */
 const act = async (row: string, name: string) => {
-  await pane.run(row => {
+  const isBehind = await pane.run((row, name, more) => {
     const line = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.querySelector<HTMLElement>(".orbit-setting-item-name")!.innerText.trim() === row);
     if (!line) throw new Error("There is no " + row + ": " + [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].map(one => one.innerText).join("\n"));
     line.scrollIntoView({ block: "center" });
-    const signs = [...line.querySelectorAll<HTMLElement>("button")];
-    if (signs.length !== 1) throw new Error(row + " shows " + signs.length + " signs instead of one");
-    signs[0]!.dataset.hand = "";
-  }, row);
+    const named = (words: string) => [...line.querySelectorAll<HTMLElement>("button")].find(one => one.getAttribute("aria-label") === words || one.textContent?.trim() === words), found = named(name) ?? named(more);
+    if (!found) throw new Error(row + " offers neither " + name + " nor " + more);
+    found.dataset.hand = "";
+    return found === named(more);
+  }, row, name, t("更多", "More"));
   const where = () => pane.run(() => document.querySelector("[data-hand]")!.getBoundingClientRect().toJSON()) as Promise<DOMRect>;
   let box = await where();
   for (let still = 0; still < 2;) { await wait(60); const next = await where(); still = next.left === box.left && next.top === box.top && next.width === box.width ? still + 1 : 0; box = next; }
   const { left, top, width, height } = box;
   await pane.run(() => { delete document.querySelector<HTMLElement>("[data-hand]")!.dataset.hand; });
   await pane.click(left + width / 2, top + height / 2);
-  await press(name, name);
+  if (isBehind) await press(name, name);
 };
 const chooseModel = async (find: string, byKey = false) => {
   await titled(t("选择模型", "Choose a model"));

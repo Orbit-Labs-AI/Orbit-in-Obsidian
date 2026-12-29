@@ -56,9 +56,8 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
 for (const form of ["computer", "phone", "tablet"] as const) test(`the page on a ${form} leads from nothing to an answer, one thing to do at a time`, { tags: ["model.why-not", "model.choose"] }, async () => {
   const it = await open(form);
   match(it.says()!, /No model account is connected yet/);
-  const [first] = it.ways(), begins = it.next();
+  const [first] = it.ways();
   ok(first && "opens" in first && first.opens === connecting);
-  ok(begins?.kind === "todo" && begins.begins, "nothing is wrong yet, so it is no warning");
   strictEqual(it.lines().length, 1);
   await it.connect("Work");
   deepStrictEqual([it.says(), it.names(), it.rows()], ["No model has been chosen yet.", ["Choose a model"], [["Work", "Google, ready"]]]);

@@ -30,7 +30,10 @@ export interface Ground {
   left(note: string, show: (left: AllLeft, back: ReadonlySet<RequestKey>) => void): () => void;
   putAway(request: RequestKey): Promise<void>;
   draw(request: RequestKey, el: HTMLElement, life: Life, hide: () => void, beside: boolean, again?: { readonly ready: () => boolean; run(event: Event): void }): void;
-  lines(going: readonly Going[], change: (id: string, value: string) => void, label: Words): Child;
+  lines(going: readonly Going[], change: (id: string, value: string) => void, how: { readonly label: Words; readonly leads: true }): Child;
+  /** Whether an answer from it still needs something that the person can supply, and the way there. */
+  lacks(one: Going): boolean;
+  setUp(): void;
   look(going: readonly Going[]): void;
 }
 /** `tree` is the note as it was last looked at, `at` the place in it where a question went that is still open, and `lined` the names in its boxes, each with the choice that stands there. */
@@ -302,7 +305,7 @@ export class Waiting {
     return [
       ...[...asked].map(request => this.#request(one, request, true, beside)),
       said && h(AlertBar, { key: "said", tone: "warn", text: [said.says.zh, said.says.en], exits: retry }),
-      one.tree && this.#ground.lines(this.#going(one, picks, one.tree), (id, value) => { this.#values.set(id, value); void Promise.resolve().then(() => this.#look(one)); }, words.asked),
+      one.tree && this.#ground.lines(this.#going(one, picks, one.tree), (id, value) => { this.#values.set(id, value); void Promise.resolve().then(() => this.#look(one)); }, { label: words.asked, leads: true }),
     ];
   }
 
@@ -319,6 +322,7 @@ export class Waiting {
       return this.#look(one);
     }
     const { going, to } = this.#resolve(picks, tree);
+    if (going.length && going.every(one => this.#ground.lacks(one))) return this.#ground.setUp();
     if (!one.panels || !going.length || going.some(({ choice, picks }) => picks.some(({ id }) => !one.lined.has(lineOf(id, choice))))) {
       for (const { id } of picks) this.#said.set(id, { says: whyNot("terms") });
       return this.#look(one);

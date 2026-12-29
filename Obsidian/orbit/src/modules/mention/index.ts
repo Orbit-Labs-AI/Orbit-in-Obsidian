@@ -19,7 +19,7 @@ import { Places } from "./places/index.ts";
 import { Notes } from "./notes.ts";
 import { Offers } from "./offers.ts";
 import { askPerson } from "./question.ts";
-import { stripOf, type Model, type Payer } from "./strip.ts";
+import { lacks, stripOf, type Model, type Payer } from "./strip.ts";
 import { Waiting } from "./waiting.ts";
 import { refusals, words } from "./words.ts";
 
@@ -141,7 +141,8 @@ export function wireMention(context: Context): { readonly around: Around; readon
     stay.answer(listAccounts, {}, ({ accounts }) => { payers.value = accounts; offers.renew(); }, () => { payers.value = []; });
     stay.answer(status, {}, () => offers.renew(), () => undefined);
   }
-  const { going, strip, lines, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp: () => { context.emit(settingUp, null, stay); } });
+  const setUp = (): void => { context.emit(settingUp, null, stay); };
+  const { going, strip, lines, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp });
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
@@ -168,7 +169,8 @@ export function wireMention(context: Context): { readonly around: Around; readon
     }
   });
   const waiting = new Waiting({
-    host: ui.host, me: context.me, signal: context.signal, lines,
+    host: ui.host, me: context.me, signal: context.signal, lines, setUp,
+    lacks: ({ agent, choice }) => lacks(offers.of(agent, choice.wish).peek()),
     now: () => context.now(),
     after: (ms, key, run) => context.work.after(ms, key, run),
     forget: key => context.work.forget(key),
@@ -223,7 +225,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     by: asker => waiting.by(asker),
     line(asks, place) {
       offers.renew();
-      const box = mount(ui.host, place, () => lines(asks.map(({ to, wish }) => ({ agent: to, how: "asked", choice: { target: to, wish, ask: true }, picks: [] })), null, words.asked));
+      const box = mount(ui.host, place, () => lines(asks.map(({ to, wish }) => ({ agent: to, how: "asked", choice: { target: to, wish, ask: true }, picks: [] })), null, { label: words.asked }));
       return () => box.end();
     },
     async paying(key, gesture, work) {

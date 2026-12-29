@@ -41,15 +41,18 @@ const priceOf = ({ price, dearest }: Pick<Option, "price" | "dearest">): Words =
 const PickModel = component({
   id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: { ...parts, goOn: s.own<() => Promise<void>>() }, ...quiet,
 }, ui => {
-  const { screen, stay, goOn } = ui.props.peek(), listed = state<readonly Option[]>([]), mine = state<ReadonlySet<string> | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
+  const { screen, stay, goOn } = ui.props.peek(), listed = state<readonly Option[]>([]), accounts = state<Of<typeof listAccounts.output>["accounts"] | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
   const levelFor = ({ levels }: Option) => levels.find(one => one === level.peek()) ?? levels.find(one => one === "medium") ?? levels[0] ?? "";
   const pick = (one: Option) => { level.value = levelFor(one); picked.value = one.model; };
+  const mine = derived(() => accounts.value && new Set(accounts.value.filter(one => one.state === "ready").map(one => one.provider)));
   const all = derived(() => { const own = mine.value; return own ? listed.value.toSorted((a, b) => rank(a, own) - rank(b, own)) : []; });
+  /** The account that this choice takes along: the dialog names it above the button. */
+  const payerOf = (one: Option) => accounts.value?.find(({ account }) => account === onlyPayer(one.blocked, one.provider, accounts.value ?? [], account => [...stay.all(consents)].some(row => row.account === account && row.notice)));
   let begun = false;
   /** Who chooses for the first time finds the usual model of his own account marked. */
   const offer = () => { const [first] = all.peek(); if (begun && !picked.peek() && first && rank(first, mine.peek()!) < 2) pick(first); };
   ui.life.own(stay.answer(listModels, {}, ({ models, blocked }) => { listed.value = models; closed.value = blocked?.says ?? null; offer(); }, () => { closed.value = failed; }));
-  ui.life.own(stay.answer(listAccounts, {}, ({ accounts }) => { mine.value = new Set(accounts.filter(one => one.state === "ready").map(one => one.provider)); offer(); }, () => { closed.value = failed; }));
+  ui.life.own(stay.answer(listAccounts, {}, answer => { accounts.value = answer.accounts; offer(); }, () => { closed.value = failed; }));
   ui.life.own(stay.answer(status, {}, ({ choice }) => {
     if (begun) return;
     begun = true;
@@ -57,10 +60,9 @@ const PickModel = component({
     offer();
   }));
   const use = (one: Option, event: Event) => act(async () => {
-    const press = screen.pressed(event);
+    const press = screen.pressed(event), payer = payerOf(one);
     await stay.call(choose, { model: one.model, level: level.peek() });
-    const [{ out: { blocked } }, { out: { accounts } }] = await Promise.all([stay.call(status, {}), stay.call(listAccounts, { provider: one.provider })]), payer = onlyPayer(blocked, one.provider, accounts, account => [...stay.all(consents)].some(row => row.account === account && row.notice));
-    if (payer) await stay.call(chooseAccount, { account: payer }, { press });
+    if (payer) await stay.call(chooseAccount, { account: payer.account }, { press });
     screen.close();
     await goOn();
   });
@@ -88,6 +90,7 @@ const PickModel = component({
         h(SettingIntro, { text: ["思考越多，回答越慢，写出的 Token 也越多，费用随之增加。", "More thinking makes answers slower and writes more tokens, which cost more."] }),
       ],
     }] }),
+    one && payerOf(one) && h(SettingIntro, { text: [`费用由账号“${payerOf(one)!.label}”支付。`, `The account “${payerOf(one)!.label}” pays.`] }),
     trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
   };
 });

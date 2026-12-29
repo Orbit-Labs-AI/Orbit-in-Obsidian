@@ -90,8 +90,8 @@ const EnterKey = component({
         }),
       h(PlainField, { label: ["API 密钥", "API key"], value: key, kind: "secret", first: Boolean(input.provider ?? input.account) }),
       h(SettingIntro, { text: at
-        ? [`密钥只存进这台设备的钥匙串，不写进仓库，也不会同步，只发给 ${name}。连接时检查一次，不花钱。`,
-          `The key stays in the keychain of this device, never in the vault, isn't synced, and goes to ${name} alone. Connecting checks it once, which costs nothing.`]
+        ? [`密钥只存进这台设备的钥匙串，不写进仓库，也不会同步，只发给 ${name}。连接时检查一次，不花钱。提问时，你的问题和为它读到的内容也会发给 ${name}，费用由这个账号支付；第一次发送之前会先列出条件。`,
+          `The key stays in the keychain of this device, never in the vault, isn't synced, and goes to ${name} alone. Connecting checks it once, which costs nothing. Your questions and what is read for them go to ${name} too, and this account pays; the terms are shown before anything is sent for the first time.`]
         : ["密钥只存进这台设备的钥匙串，不写进仓库，也不会同步。", "The key is kept only in the keychain of this device, never in the vault, and is not synced."] }),
       Boolean(at) && h(Disclosure, { label: ["没有密钥，或想用订阅", "No key yet, or a subscription instead"], place: "auth.connect", folds: [{ id: "help", says: ["没有密钥，或想用订阅？", "No key yet, or a subscription instead?"], draw: () => [
         h(UnfoldingAction, { icon: "external-link", label: [`到 ${name} 的网站新建密钥`, `Make a key on the website of ${name}`], words: "shown", onPress: () => { ui.ground.win.peek().open(providerAt(at)!.keys, "_blank"); } }),

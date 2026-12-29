@@ -1,7 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, type Child } from "../component.ts";
 import { Icon } from "../icon.ts";
-import { Button } from "../parts/button/button.ts";
 import { PlainField } from "../parts/plain-field/plain-field.ts";
 import { UnfoldingAction } from "../parts/unfolding-action/unfolding-action.ts";
 import type { Keep } from "../draft.ts";
@@ -45,24 +44,23 @@ export const SettingRow = component({
 export const SettingTodoRow = component({
   id: "setting-todo",
   name: ["设置待办提示", "Settings to-do"],
-  purpose: ["设置页顶部要做的一件事，下一步是一个按钮；还没有开始时不带警告。", "One thing to do at the top of a settings page, with a button for the next step; without a warning where one only begins."],
+  purpose: ["设置页顶部需要处理的一件事。", "One thing to do at the top of a settings page."],
   props: {
     says: s.words(),
-    begins: s.preset(s.flag(), false),
     /** The ways out, the best one first. */
     actions: s.preset(s.own<readonly { readonly label: Words; readonly onPress: (from: From) => unknown }[]>(), []),
   },
   words: {},
   role: "status",
   keys: [],
-  states: { rest: ["有事要处理", "Something needs care"], begins: ["还没有开始", "Not begun yet"] },
-}, ui => ({ says, actions, begins }) =>
-  createElement("div", ui.at(undefined, { begins }),
-    !begins && createElement("span", ui.at("icon"), createElement(Icon, { name: "circle-alert" })),
+  states: { rest: ["平时", "At rest"] },
+}, ui => ({ says, actions }) =>
+  createElement("div", ui.at(),
+    createElement("span", ui.at("icon"), createElement(Icon, { name: "circle-alert" })),
     createElement("div", ui.at("body"),
       createElement("p", ui.at("text"), ui.say(says)),
       actions.length > 0 && createElement("div", ui.at("act"),
-        actions.map((action, at) => createElement(Button, { key: at, tone: at ? "quiet" : "main", ...action }))))));
+        actions.map((action, key) => createElement(UnfoldingAction, { key, icon: "chevron-right", words: "shown", ...action }))))));
 
 export const SettingItemRow = component({
   id: "setting-item",
