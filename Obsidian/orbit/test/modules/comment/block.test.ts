@@ -125,13 +125,13 @@ test("a table, a formula, two items in a row and a section are taken by key alon
   }
 });
 
-test("it says what is chosen and where it stands, and Escape leaves nothing behind", { tags: ["comment.write"] }, t => {
-  const h = choosing(t, "one boat"), said = () => h.strip.querySelector(".orbit-sentence-pattern")!.textContent;
-  assert.equal(said(), "List item · Harbour › Fees");
+test("it says what is chosen and where it stands, and Escape leaves nothing behind", { tags: ["comment.write"] }, async t => {
+  const h = choosing(t, "one boat"), said = async () => { await new Promise(done => setImmediate(done)); h.flush(); return h.strip.querySelector(".orbit-sentence-pattern")!.textContent; };
+  assert.equal(await said(), "List item · Harbour › Fees");
   h.keys("Shift+ArrowDown");
-  assert.equal(said(), "2 blocks · Harbour › Fees");
+  assert.equal(await said(), "2 blocks · Harbour › Fees");
   h.keys("End");
-  assert.equal(said(), "Embed · Harbour › Crew");
+  assert.equal(await said(), "Embed · Harbour › Crew");
   h.keys("Escape");
   assert.deepEqual([h.taken, h.life.ended], [[], true]);
 });
