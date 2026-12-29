@@ -175,7 +175,7 @@ export const reopenDecision = operation({
 });
 
 export const archiveDecision = operation({
-  id: "decision.archive", feature: "decision.archive", does: "write", agent: "asks",
+  id: "decision.archive", feature: "decision.archive", does: "write", agent: "may",
   name: { zh: "归档决策", en: "Archive a decision" },
   what: { zh: "收起决策，仍可查看；不再提醒，也不再让任务等待。", en: "Puts decisions out of sight. They stay readable, remind nobody and hold up no task." },
   input: shape({ decisions: which }), output: written,
@@ -184,7 +184,7 @@ export const archiveDecision = operation({
   replaces: ["personal/orbit-personal/operation/choice.archive"],
 });
 export const deleteDecision = operation({
-  id: "decision.delete", feature: "decision.delete", does: "write", agent: "asks",
+  id: "decision.delete", feature: "decision.delete", does: "write", agent: "may",
   name: { zh: "删除决策", en: "Delete a decision" },
   what: { zh: "放进回收站，可以恢复；等它的任务不再等待。", en: "Moves decisions to the trash, from where they can be restored. Tasks no longer wait for them." },
   input: shape({ decisions: which }), output: written,
@@ -193,7 +193,7 @@ export const deleteDecision = operation({
   replaces: ["team/orbit-decisions/operation/decision.delete", "personal/orbit-personal/operation/choice.delete"],
 });
 export const restoreDecision = operation({
-  id: "decision.restore", feature: "decision.delete", does: "write", agent: "asks",
+  id: "decision.restore", feature: "decision.delete", does: "write", agent: "may",
   name: { zh: "恢复决策", en: "Restore a decision" },
   what: { zh: "从回收站取回；不在回收站的，从归档取回。", en: "Brings decisions back out of the trash, or out of the archive when they aren't in the trash." },
   input: shape({ decisions: which }), output: written,
