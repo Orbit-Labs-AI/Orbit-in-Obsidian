@@ -7,7 +7,7 @@ const only = new RegExp(process.argv[2] ?? ""), out = process.env["ORBIT_GATE_OU
 const NOTE = `# 东滩\n\n## 上午\n\n| 物种 | 数量 |\n| --- | --- |\n| 黑腹滨鹬 | 14 |\n\n${FORM}\n## 下午\n\n| 物种 | 数量 |\n| --- | --- |\n| 大杓鹬 | 3 |\n\n${FORM}\n结尾。\n`;
 const MOMENTS = [0, 5, 14, 35];
 
-const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Read.md": NOTE, "Live.md": NOTE, "Move.md": NOTE, "Source.md": NOTE, "Embed.md": "# 汇总\n\n![[Source#下午]]\n\n结尾。\n", ...Object.fromEntries(MOMENTS.map((_, at) => [`Kill${at}.md`, NOTE])) } });
+const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Read.md": NOTE, "Live.md": NOTE, "Move.md": NOTE, "Source.md": "---\ntags: [候鸟]\n---\n" + NOTE, "Embed.md": "# 汇总\n\n![[Source#下午]]\n\n结尾。\n", ...Object.fromEntries(MOMENTS.map((_, at) => [`Kill${at}.md`, NOTE])) } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), out ? join(out, "press-") : undefined, 12_000);
 const ready = () => hand.until("Orbit runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -82,9 +82,14 @@ const steps: Parameters<typeof walk>[4] = [
     assert.deepEqual(await typed(0), ["红颈滨鹬", "40"]);
   }],
   ["a form in an embedded part of a note writes into that note, and the note around it stays as it is", async () => {
+    await open("Source.md");
+    await hand.reach("the first form of the note itself", input, 0, 0);
+    await hand.type("只在上午");
+    await wait(200);
     await hand.run(async () => { const { app } = window as any; await app.workspace.getLeaf(false).openFile(app.vault.getAbstractFileByPath("Embed.md"), { state: { mode: "preview" } }); });
     await hand.until("the form stands in the embed", () => [...document.querySelectorAll(".markdown-embed .orbit-block[data-orbit-form] input")].filter(one => one.getClientRects().length).length >= 2);
     const before = await file("Embed.md");
+    assert.deepEqual(await typed(0), ["", ""], "the words belong to the other form of that note");
     await fillIn(0, "灰斑鸻", "5");
     await hand.reach("the button in the embed", button, 0);
     await has("Source.md", "| 大杓鹬 | 3 |\n| 灰斑鸻 | 5 |", 1);

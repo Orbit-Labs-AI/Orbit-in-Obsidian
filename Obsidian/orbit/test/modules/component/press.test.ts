@@ -63,6 +63,16 @@ test("while one attempt of a form is under way, other words are refused and noth
   await one.close();
 });
 
+test("after a refusal the form can be typed into again, and whoever draws it hears of it", drafts, async () => {
+  const one = await bench(), owner = {}, form = await one.form(0, owner), table = await one.table(), all = await one.ready(), states: string[] = [];
+  one.pages.outside(PAGE, one.file.replace("| Species | Count |", "| Species | Number |"));
+  const stop = all.drafts.heard(() => { states.push(one.draw(all, 0, owner).draft.state); });
+  assert.equal(plainly(await one.submit(form, table)), "stale");
+  assert.deepEqual([states[0], states.at(-1)], ["sending", "typing"], states.join(", "));
+  stop();
+  await one.close();
+});
+
 test("a refused attempt leaves the words that he typed last, and only them", drafts, async () => {
   const one = await bench(), form = await one.form(), table = await one.table(), all = await one.ready(), other = { Species: "Dunlin", Count: "3" };
   one.pages.outside(PAGE, one.file.replace("| Species | Count |", "| Species | Number |"));

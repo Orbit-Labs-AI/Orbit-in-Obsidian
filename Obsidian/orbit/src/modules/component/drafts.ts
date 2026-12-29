@@ -151,7 +151,7 @@ export class Drafts {
     this.#keep(id, spot, values);
     this.#held.set(id, values);
     this.#told();
-    return () => { this.#held.delete(id); };
+    return () => { this.#held.delete(id); this.#told(); };
   }
   /** One write after the other; what was typed before it is on the device first. */
   #write<T>(work: (own: Caller) => Promise<T>): Promise<T> {

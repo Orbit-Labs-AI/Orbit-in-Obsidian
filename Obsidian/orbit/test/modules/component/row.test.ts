@@ -39,6 +39,14 @@ test("the columns change between an agent's reading and the write: nothing is wr
   await one.close();
 });
 
+test("a person reads why a row wasn't written in the words of the table, without places or versions", rows, async () => {
+  const one = await bench(), table = await seen(one);
+  one.pages.outside(PAGE, TEXT.replace("| Species | Count |\n| --- | --- |\n| Godwit | 1 |", "| Species | Number |\n| --- | --- |\n| Godwit | 1 |"));
+  const refused = await add(one, table, { Species: "Dunlin" });
+  assert.ok(refused && Object.values(addRow.refuses!).some(({ zh }) => zh === refused.says.zh), refused?.says.zh);
+  await one.close();
+});
+
 test("a table that is gone, or a place that is no table, gets no row", rows, async () => {
   const one = await bench(), { version, blocks } = await one.read({ file: PAGE }), table = await seen(one);
   assert.equal((await add(one, { file: PAGE, since: version, at: blocks.find(({ kind }) => kind === "heading")!.at }, { Species: "Dunlin" }))?.code, "gone");

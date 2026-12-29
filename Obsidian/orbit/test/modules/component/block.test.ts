@@ -7,14 +7,14 @@ import {
   type KindCode, type KindData, type NotePlace, type NotePress, type PressAct, type PressOutcome, type Shown,
 } from "../../../src/contracts/component.ts";
 import {
-  contract, filesChanged, give, implement, operation, shape, signal, text,
+  contract, filesChanged, give, implement, offer, operation, shape, signal, text,
   type Context, type FileChange, type Module, type Screen, type Stop,
 } from "../../../src/kernel/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { words } from "../../../src/shared/block/words.ts";
 import { source } from "../../../src/shared/block/sources.ts";
 import type { Ground } from "../../../src/ui/component.ts";
-import type { Host } from "../../../src/ui/host.ts";
+import { screens, type Host } from "../../../src/ui/host.ts";
 import { Life, type Win } from "../../../src/ui/life.ts";
 import { Questions, type AskResult } from "../../../src/modules/component/ask.ts";
 import { mountBlock, type BlockMountOptions, type WatchNear } from "../../../src/modules/component/block.ts";
@@ -24,7 +24,8 @@ import {
   blockBody, BlockRegistry, calledTable, headingsOf, locateBlockInTree, orbitBlocksOf, tableBlock, tableTarget,
 } from "../../../src/modules/component/world.ts";
 import { fakeClock, fakeKeep } from "../../ui/fakes.ts";
-import { desk } from "../docmodel/desk.ts";
+import { World } from "../../kit/world/world.ts";
+import { Desk, desk } from "../docmodel/desk.ts";
 
 const sampleRead = operation({
   id: "demo.sample",
@@ -691,6 +692,53 @@ test("a press aims at its table as the note stands now: prose elsewhere doesn't 
     assert.ok(!text().includes("Curlew"), "the heads of the first table are others now");
     await send(0, "Curlew");
     assert.match(text(), /\| Godwit \| 1 \|\n\| Curlew \| 2 \|\n/);
+    stop.abort();
+  } finally {
+    env.dispose();
+    await one.close();
+  }
+});
+
+test("a form in an embedded part of a note keeps apart from its twin in the rest of the note, and writes below its own table", { tags: ["component.add-row"] }, async () => {
+  const FORM = "```orbit\nform: Seen\n```\n", part = (name: string, bird: string) => `## ${name}\n\n| Species | Count |\n| --- | --- |\n| ${bird} | 1 |\n\n${FORM}`, PAGE = "Birds.md";
+  const env = domHost(), harness = createHarnessModules();
+  class Shown extends Desk {
+    override setup() {
+      const base = super.setup();
+      return { ...base, services: [...base.services!, offer(screens, { host: env.host, note: preactSignal(null), notes: { text: async (path: string) => this.pages.files.get(path) ?? null }, stay: (until: AbortSignal) => this.orbit.stay(this.orbit.me, until), pressed: () => undefined } as never)] };
+    }
+  }
+  const one = new Shown(new World(), undefined, true, [...harness.modules, { of: genuiModule, load: () => import("../../../src/modules/genui/index.ts") }]);
+  one.pages.files.set(PAGE, `---\ntags: [birds]\n---\n# Birds\n\n${part("Red", "Godwit")}\n${part("Blue", "Knot")}\nEnd.\n`);
+  try {
+    await one.open();
+    for (const id of ["component", "genui", "demo-harness"]) await one.world.finish(one.orbit.part(id).start());
+    let draw!: (text: string, screen: Screen & { readonly host: Host }, stay: ReturnType<typeof one.orbit.stay>) => void;
+    one.orbit.me.items(orbitFence.to, items => { const code = items.find(({ id }) => id === "component.orbit")?.code; if (code) draw = code as unknown as typeof draw; });
+    const text = () => one.pages.files.get(PAGE)!, stop = new AbortController();
+    const settle = async () => { for (let turn = 0; turn < 5; turn += 1) { await one.world.run(one.world.now + 100); await flushMicrotasks(); env.flushFrames(); } };
+    await settle();
+    const show = (seen: () => string, nth: number) => {
+      const el = env.dom.document.createElement("div");
+      env.dom.document.body.append(el);
+      const around = () => { const lines = seen().split("\n"), from = lines.flatMap((line, at) => line === "```orbit" ? [at] : [])[nth]!; return { text: seen(), from, to: from + 2 }; };
+      const stands: NotePlace = { path: PAGE, archived: () => false, pressed: () => ({ by: one.orbit.as({ person: "ada" }, "note"), press: one.orbit.press() }), around };
+      draw("form: Seen", { el, signal: stop.signal, input: undefined, host: env.host, stands, title() {}, close() {}, pressed: () => undefined }, one.orbit.stay(one.orbit.me, stop.signal));
+      return el;
+    };
+    const fields = (el: HTMLElement) => [...el.querySelectorAll<HTMLInputElement>("input")], type = async (el: HTMLElement, words: readonly string[]) => {
+      fields(el).forEach((field, at) => { field.value = words[at]!; for (const what of ["input", "change", "blur", "focusout"]) field.dispatchEvent(new (env.win as any).Event(what, { bubbles: what !== "blur" })); });
+      await settle();
+    };
+    const whole = show(text, 0), embed = show(() => text().slice(text().indexOf("## Blue"), text().indexOf("End.")), 0);
+    await settle();
+    await type(whole, ["Ruff", "3"]);
+    assert.deepEqual(fields(embed).map(({ value }) => value), ["", ""], "the words belong to the first form");
+    await type(embed, ["Dunlin", "2"]);
+    embed.querySelector<HTMLButtonElement>("[data-orbit-form-submit] .orbit-button")!.click();
+    await settle();
+    assert.match(text(), /\| Knot \| 1 \|\n\| Dunlin \| 2 \|\n/, env.dom.document.body.textContent ?? "");
+    assert.deepEqual([text().split("Dunlin").length - 1, fields(whole).map(({ value }) => value), fields(embed).map(({ value }) => value)], [1, ["Ruff", "3"], ["", ""]]);
     stop.abort();
   } finally {
     env.dispose();

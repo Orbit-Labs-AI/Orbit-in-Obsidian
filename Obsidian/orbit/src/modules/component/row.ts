@@ -6,6 +6,8 @@ import { read, type Place } from "../../shared/markdown/place.ts";
 import { rowFor, tableOf } from "../../shared/markdown/table.ts";
 
 const no = (code: keyof typeof addRow.refuses) => new Refusal(code, addRow.refuses[code]!);
+/** docmodel speaks to agents, with places and versions; whoever adds a row hears what became of his table. */
+const inOurWords = (error: unknown) => error instanceof Refusal && ["changed", "unsure", "gone"].includes(error.code) ? new Refusal(error.code, addRow.refuses[error.code]!, error.detail) : error;
 /** Places are told without their note; the finder wants one in front. */
 const NOTE = "file:here";
 
@@ -19,7 +21,7 @@ function tableFrom(head: string, line = "") {
 /** The table with its row of heads, also for a caller who didn't say which heads he read. */
 async function tableOfCall({ file, at, since, head }: TableAt, turn: Caller): Promise<{ readonly at: string; readonly since: string; readonly heads: string }> {
   if (head) return { at, since, heads: head.text };
-  const { version, blocks: [block] } = (await turn.call(getBlocks, { file, at, since })).out;
+  const { version, blocks: [block] } = (await turn.call(getBlocks, { file, at, since }).then(done => done, (error: unknown) => { throw inOurWords(error); })).out;
   if (block?.kind !== "table") throw no("gone");
   return { at: block.at, since: version, heads: block.text.split("\n", 1)[0]! };
 }
@@ -64,7 +66,7 @@ export const writeRow = (notes: () => Promise<ManagedNotes>) => async ({ table, 
     if (!out.saved) throw no("pending");
     return { path: out.path, since: out.version, back: out.back };
   } catch (error) {
-    if (!(error instanceof Refusal) || error.code !== "conflict") throw error;
+    if (!(error instanceof Refusal) || error.code !== "conflict") throw inOurWords(error);
     /** As a reader finds them, with what the way into a cell does to a bar or a new line. */
     const words = tableFrom(heads, text)!.rows[0]!.map(cell => cell.trim()).filter(Boolean);
     throw no(holds((await (await notes()).read({ file }, turn)).text, words) ? "conflict" : "changed");

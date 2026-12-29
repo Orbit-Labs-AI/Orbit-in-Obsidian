@@ -211,13 +211,24 @@ export function mountBlock(options: BlockMountOptions): void {
       return p ? archivedPath(p) : false;
     };
 
+    /** The whole note, with the lines of the block in it. An embed draws a part of a note and knows only that part, so the part is looked up in its note. */
+    const wholeNote = async (): Promise<ReturnType<NotePlace["around"]>> => {
+      const part = stands?.around() ?? null, path = livePath(), text = part && path && uiScreens ? await uiScreens.notes.text(path) : null;
+      if (!part || text === null) return part;
+      const whole = new FileText(text).text, own = new FileText(part.text).text, at = whole === own ? -1 : whole.indexOf(own);
+      if (at < 0) return part;
+      const before = whole.slice(0, at).split("\n").length - 1;
+      return { text: whole, from: part.from + before, to: part.to + before };
+    };
+
     const refreshSnap = async (initial = false) => {
       if (life.ended) return;
       const path = livePath();
       watchPath(path);
       const archived = checkArchivedNow();
       if (stands) {
-        const around = stands.around();
+        const around = await wholeNote();
+        if (life.ended) return;
         const next = buildSnap(path, around?.text ?? null, around ? { from: around.from, to: around.to } : null, archived, body);
         const sig = relevantSignature(next, body, lastWantTable, lastWantHeadings);
         if (initial || sig !== lastSig) {
@@ -510,8 +521,8 @@ export function mountBlock(options: BlockMountOptions): void {
       };
 
       /** What was drawn, in the note as it stands at this moment, so that a press aims at the table where it is now. Null once the block, its table or anything between them says something else. */
-      const placedNow = (): Placed | null => {
-        const around = stands?.around();
+      const placedNow = async (): Promise<Placed | null> => {
+        const around = await wholeNote();
         if (checkArchivedNow() !== archivedNow) return null;
         if (!around) return placed;
         const now = buildSnap(livePath(), around.text, { from: around.from, to: around.to }, archivedNow, body);
@@ -570,7 +581,7 @@ export function mountBlock(options: BlockMountOptions): void {
           if (readyAct.blocked) {
             return { done: false, why: "not-allowed", says: readyAct.blocked };
           }
-          const press = stands?.pressed(event), now = placedNow();
+          const press = stands?.pressed(event), now = await placedNow();
           if (!now) {
             void refreshSnap(true);
             return { done: false, why: "stale", says: say(here, "This block has just changed. Nothing was done; look at it again.", "这一块刚刚改过，什么也没有做，请再看一眼。") };
@@ -583,7 +594,7 @@ export function mountBlock(options: BlockMountOptions): void {
             act = { ...readyAct, ...filled, says: "says" in operation && operation.says ? operation.says(filled.with, lang, key => key === now.target?.table.at ? now.target.called : here.nameOf(key)) : readyAct.says };
           }
           return presses.press(act, press, form && typed ? { at: form, typed } : null, {
-            stands: async () => placedNow() !== null,
+            stands: async () => await placedNow() !== null,
             look: says => yesTo(says, registry.operation(act.does)?.name, event),
           });
         },
