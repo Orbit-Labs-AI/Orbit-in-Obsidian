@@ -19,8 +19,8 @@ type Empty = Record<string, never>;
 export type DetailForm = Form<Empty>;
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
-/** A word of a list of choices, as it stands in the middle of a sentence. */
-const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^[A-Z][a-z]/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
+/** One of several choices, or a day such as Today, as it stands in the middle of a sentence. */
+const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^(?:[A-Z][a-z]+$|(?:Today|Tomorrow|Yesterday)\b)/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
 const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
 const idOf = (value: unknown): string => typeof value === "string" ? value : value && typeof value === "object" && "key" in value ? String(value.key) : JSON.stringify(value ?? "");
 const text = (value: unknown): string => value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : JSON.stringify(value);
@@ -172,7 +172,7 @@ abstract class View {
   }
 
   word(name: string): Child | Words {
-    const field = this.source.data.fields[name]!, said = field.says ? inside(this.said(name, this.source.values()[name])) : this.said(name, this.source.values()[name]), missing = pair(field.empty ?? nameOfField(field, this.workspace));
+    const field = this.source.data.fields[name]!, said = inside(this.said(name, this.source.values()[name])), missing = pair(field.empty ?? nameOfField(field, this.workspace));
     if (!field.write || !this.source.may(name)) return said ?? missing;
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
@@ -347,7 +347,7 @@ export class PageView extends View {
   }
 
   lineWords(line: Line, linked = false): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : authorLabel(this.#author({ person: one.person }))]])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
   }
   line(line: Line, at: number): Child {
     const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: () => { this.go(one.item); } })]] : []));

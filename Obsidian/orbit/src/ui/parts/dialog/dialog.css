@@ -51,6 +51,10 @@
     cursor: grab;
   }
 
+  .orbit-dialog-head:not([data-leads], :has(> .orbit-dialog-tools)) {
+    grid-template-columns: minmax(0, 1fr) 0 auto;
+  }
+
   .orbit-dialog-head[data-leads] {
     grid-template-areas: "path tools controls" "title title title";
   }
@@ -84,6 +88,9 @@
   }
 
   .orbit-dialog-title {
+    /* A title that can be changed is a field of Obsidian, which takes its size from these. */
+    --font-ui-medium: var(--orbit-title);
+    --line-height-normal: 1.3;
     grid-area: title;
     align-self: center;
     outline: none;
@@ -91,6 +98,11 @@
     font-weight: 600;
     line-height: 1.3;
     overflow-wrap: anywhere;
+  }
+
+  /* Beside plain words the head stays free, to take the window there; a field has the whole line. */
+  .orbit-dialog-title:has(> .orbit-dialog-words) {
+    justify-self: start;
   }
 
   .orbit-dialog-title > :focus:not(.orbit-text) {

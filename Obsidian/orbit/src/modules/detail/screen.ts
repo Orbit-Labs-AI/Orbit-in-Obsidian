@@ -81,7 +81,7 @@ export class Screen implements Stage {
     };
     return {
       key: `detail:${shown.key}`, title: shown.title ? asWritten(shown.title) : pair(shown instanceof Blank ? shown.data.creates!.name : shown.data.name), start: {}, width: shown.data.wide ? "large" : "medium",
-      heading: form => viewOf(form).heading(), tools: form => viewOf(form).tools(), draw: (form): Child => viewOf(form).body(),
+      heading: form => viewOf(form).heading(), draw: (form): Child => viewOf(form).body(),
       holds: go => this.#holds(shown, go), onClose: () => { void this.desk.closed(shown); },
     };
   }

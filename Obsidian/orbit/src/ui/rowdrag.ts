@@ -141,7 +141,7 @@ export function rowDrag({ ground, life, host, props, rows, lines, lineOf, lid, p
     notice() {
       const note = message.value, no = note && "refused" in note.verdict;
       return createElement("div", {
-        class: "orbit-stems-note", role: "status", "data-moving": note ? "" : undefined, "data-no": no ? "" : undefined,
+        class: "orbit orbit-stems-note", role: "status", "data-moving": note ? "" : undefined, "data-no": no ? "" : undefined,
         "data-above": note && note.y > ground.win.peek().innerHeight / 2 ? "" : undefined,
         style: note ? { left: `clamp(0.5em, ${note.x}px, max(0.5em, 100vw - 21em))`, top: `${note.y}px` } : undefined,
       }, note && inLanguage("refused" in note.verdict ? note.verdict.refused : note.verdict, host.language.value));

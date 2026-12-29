@@ -45,7 +45,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(a!, [a!, b!]);
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type(" twice");
-    await press("Next");
+    await press("All actions"); await press("Next");
     await until((shown: string) => JSON.stringify((0, eval)(`(${shown})`)()) === '["Second","Of the second"]', String(shown));
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type("!");
@@ -56,7 +56,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("every task opens as wide as the dialog for a new one; moving it sizes nothing, and a width that a person has set stays", t => use(t, async ({ screen, make, open, until }) => {
     const [alone] = await make({ title: "Alone" }), [waits] = await make({ title: "Waits", prerequisites: [alone] }), wide = () => screen.run(() => Math.round(document.querySelector(".orbit-dialog")!.getBoundingClientRect().width));
     const shown = async (item: TaskKey) => { await open(item); await until(() => getComputedStyle(document.querySelector(".orbit-dialog")!).visibility === "visible"); await screen.rest(250); const now = await wide(); return now; };
-    const close = async () => { await screen.key("Escape"); await until(() => !document.querySelector(".orbit-dialog")); };
+    const close = async () => { for (let turn = 0; turn < 2 && await screen.run(() => document.querySelector(".orbit-dialog") !== null); turn += 1) { await screen.key("Escape"); await screen.rest(60); } await until(() => !document.querySelector(".orbit-dialog")); };
     const byKeys = async (...keys: string[]) => { await screen.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-move button")!.focus(); }); for (const key of keys) await screen.key(key); await screen.rest(60); };
     const [last] = await make({ title: "Alone as well" });
     strictEqual(await shown(last!), 640);
@@ -154,9 +154,9 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await open(key!);
     await press("2 more facts");
     await press("Me");
-    await press("bob");
+    await press("Somebody not known yet");
     await until(chosen, key!, "bob");
-    await press("bob");
+    await press("Somebody not known yet");
     await until(() => document.activeElement?.matches("input[role=combobox]") === true);
     await screen.type("Me");
     await screen.key("Enter");
@@ -213,7 +213,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.run(() => { detail.room.full = true; });
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type(" half");
-    for (const leave of [() => screen.click({ x: 5, y: 890 }), () => press("Next"), () => press("Close")]) {
+    for (const leave of [() => screen.click({ x: 5, y: 890 }), async () => { await press("All actions"); await press("Next"); }, () => press("Close")]) {
       await leave();
       await until(asked);
       await press("Cancel");
