@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { git, noreply } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { createAdapter } from "./app.ts";
+import { PULL_BUDGET_MS, withinBudget } from "./budget.ts";
 import { journeys } from "./journeys.ts";
 import { machineTag } from "./machine.ts";
 import type { JourneyId, JourneyOrder, Look, Order, Report, ReportChecks, Step } from "./types.ts";
@@ -132,9 +133,11 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       case "sync":
         await adapter.syncOnce();
         return;
-      case "pull":
-        await adapter.pull({ note: step.goal.vaultWide ? "" : spec.note, goal: step.goal, rememberedRevision });
+      case "pull": {
+        const outcome = await withinBudget(adapter.pull({ note: step.goal.vaultWide ? "" : spec.note, goal: step.goal, rememberedRevision }), PULL_BUDGET_MS);
+        if (outcome === "late") console.error(`${order.login} [${entry.journey}]: the pull step gave up after ${PULL_BUDGET_MS} ms`);
         return;
+      }
       case "cutoff":
         checks.cutOffReachedRemote = await adapter.cutOff();
         return;

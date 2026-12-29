@@ -118,8 +118,8 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
         const contracts = new Map(all.map(({ of }) => [of.id, of]));
         const here = all.filter(({ of }) => belongs(workspace.kind, id => contracts.get(id), of.id) === true);
         const next = here.map(({ of, state, says, takes }): ModuleState => ({
-          id: of.id, name: of.name ?? of.words ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: [...of.needs ?? [], ...of.when?.module ? [of.when.module] : []].map(({ id }) => id),
-          ...of.fixed || !of.name ? { fixed: true as const } : {}, ...isReachable(of, env) ? {} : { reachable: false }, ...says ? { says } : {}, ...Array.isArray(of.settings) ? { settings: of.settings as readonly Setting[] } : {},
+          id: of.id, name: of.name ?? { zh: of.id, en: of.id }, what: of.what ?? { zh: "", en: "" }, state, takes, needs: [...of.needs ?? [], ...of.when?.module ? [of.when.module] : []].map(({ id }) => id),
+          ...of.fixed || !of.name ? { fixed: true as const } : {}, ...isReachable(of, env) ? {} : { reachable: false }, ...says ? { says } : {}, ...of.settings ? { settings: of.settings as readonly Setting[] } : {},
         }));
         const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says, one.reachable !== false]));
         if (now === before) return;

@@ -1,6 +1,6 @@
 import type { Act, ActId, By } from "./store/act.ts";
 import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
-import type { AnyCollection, Collection, FieldOf, KeyOf, Look, Patch, Rec, Revision, Values } from "./store/record.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Look, Rec, Revision, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
@@ -74,18 +74,12 @@ const empty = checked<void>({ type: "null" }, value => {
 });
 type Out<O> = { readonly output?: Type<O> };
 type Declaration<S> = S extends Spec<any, any, any> ? Omit<S, "output"> & Out<any> : never;
-type Legacy<I, O, P> = Pick<Base<I, O, P>, "input" | "progress" | "with"> & Out<O> & {
-  name: string; words: Words; who?: "person"; does: "read" | "write" | "reach"; feature?: Feature; writes?: readonly Writes[];
-};
 export function operation<I, O = void, P = never, const M extends Meta = Meta>(spec: Omit<ReadSpec<I, O, P>, "output"> & Out<O> & M): ReadSpec<I, O, P> & M & Token;
 export function operation<I, O = void, P = never, const M extends Meta = Meta>(spec: Omit<WriteSpec<I, O, P>, "output"> & Out<O> & M): WriteSpec<I, O, P> & M & Token;
 export function operation<I, O = void, P = never, const M extends Meta = Meta>(spec: Omit<SilentWriteSpec<I, O, P>, "output"> & Out<O> & M): SilentWriteSpec<I, O, P> & M & Token;
 export function operation<I, O = void, P = never, const M extends Meta = Meta>(spec: Omit<ReachSpec<I, O, P>, "output"> & Out<O> & M): ReachSpec<I, O, P> & M & Token;
-export function operation<I, O = void, P = never>(spec: Legacy<I, O, P>): Operation<I, O, P> & { readonly legacy: true };
-export function operation(spec: Declaration<Spec<any, any, any>> | Legacy<any, any, any>): Operation {
-  if ("id" in spec) return { ...spec, output: spec.output ?? empty, kind: "operation" };
-  return { ...spec, output: spec.output ?? empty, kind: "operation", legacy: true, id: spec.name, name: spec.words, what: spec.words, feature: spec.feature ?? spec.name,
-    agent: spec.who === "person" ? "never" : "may", says: (_: unknown, language: keyof Words) => spec.words[language] } as Operation;
+export function operation(spec: Declaration<Spec<any, any, any>>): Operation {
+  return { ...spec, output: spec.output ?? empty, kind: "operation" };
 }
 
 export interface Changed<C = any> {
@@ -93,12 +87,6 @@ export interface Changed<C = any> {
   readonly made: boolean;
   readonly set: Partial<Values<C>> & Readonly<Record<string, unknown>>;
 }
-export interface Fact<C extends Collection<any> = Collection<any>> {
-  readonly of: C;
-  readonly when: (change: Changed<C>) => boolean;
-  readonly feature?: Feature;
-}
-export const fact = <C extends Collection<any>>(of: C, when: (change: Changed<C>) => boolean): Fact<C> => ({ of, when });
 export interface Event<C extends AnyCollection = AnyCollection> {
   readonly kind: "event"; readonly id: string; readonly feature: Feature; readonly name: Words; readonly of: C;
   readonly is: "created" | "changed" | "deleted" | "restored";
@@ -114,10 +102,9 @@ export type Happened<C = any> = Changed<C> & Pick<Act, "by" | "at" | "device" | 
   asOf(): Promise<Rec<C> | undefined>;
   now(): Rec<C> | undefined;
 };
-export type Follow<C extends AnyCollection = AnyCollection> = { readonly past?: true; readonly feature?: Feature } & (
-  | { readonly fact: Fact<C>; readonly from: "here" | "everywhere" }
-  | { readonly event: Event<C>; readonly runs: "once" | "everywhere"; readonly feature: Feature }
-);
+export interface Follow<C extends AnyCollection = AnyCollection> {
+  readonly event: Event<C>; readonly runs: "once" | "everywhere"; readonly feature: Feature; readonly past?: true;
+}
 export interface Signal<T = unknown> {
   readonly kind: "signal"; readonly id: string; readonly feature?: Feature; readonly name?: Words; readonly replaces?: readonly string[]; readonly carries?: (value: T) => void;
 }
@@ -131,16 +118,12 @@ interface Meta { readonly id: string; readonly feature: Feature }
 export interface Point<Data = any, Code = any, K extends string = string> extends Meta {
   readonly kind: "contribution"; readonly name?: Words; readonly eager?: true; readonly gives?: K; readonly data?: Data; readonly code?: Code;
 }
-export function point<T>(id: string): Point<T, never> & { legacy: true };
-export function point<Data, Code = never, const K extends string = string>(spec: Meta & { readonly name?: Words; readonly eager?: true; readonly gives?: K }): Point<Data, Code, K>;
-export function point(spec: string | (Meta & { readonly name?: Words; readonly eager?: true; readonly gives?: string })): Point {
-  return { kind: "contribution", ...(typeof spec === "string" ? { id: spec, feature: spec as Feature, legacy: true } : spec) };
+export function point<Data, Code = never, const K extends string = string>(spec: Meta & { readonly name?: Words; readonly eager?: true; readonly gives?: K }): Point<Data, Code, K> {
+  return { ...spec, kind: "contribution" };
 }
 export interface Service<T = any> { readonly kind: "service"; readonly id: string; readonly missing: Words; readonly only?: readonly string[] | "named"; readonly now?: readonly string[]; readonly holds?: T }
 export const service = <T>(id: string, missing: Words = { en: id, zh: id }, only?: readonly string[] | "named", now?: readonly (keyof T & string)[]): Service<T> =>
   freeze({ kind: "service", id, missing: { ...missing }, ...(only && { only: typeof only === "string" ? only : [...only] }), ...(now && { now: [...now] }) });
-export interface Gift<T = any> { readonly to: Point<T>; readonly id: string; readonly item: T; readonly feature?: Feature }
-export const gift = <T>(to: Point, id: string, item: T, feature?: Feature): Gift<T> => ({ to, id, item, ...(feature ? { feature } : {}) });
 export interface Given<Code = any, K extends string = string> extends Meta {
   readonly kind: K; readonly to: Point<any, Code, any>; readonly data: unknown; readonly order?: number; readonly when?: When; readonly replaces?: readonly string[];
 }
@@ -311,7 +294,6 @@ export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesCh
 
 export const pages = service<Pages>("host.pages", { en: "Notes cannot be read or written here.", zh: "当前无法读写笔记。" }, ["docmodel"]) as Service<Pages> & { readonly only: readonly ["docmodel"] };
 
-interface Option<T = any> { readonly words: Words; readonly type: Type<T>; readonly normal: T; readonly feature?: Feature; readonly agent?: "may" | "asks" }
 export type Says<T> =
   0 extends 1 & T ? Readonly<Record<string, Words | undefined>>
   : [T] extends [boolean] ? { readonly on: Words; readonly off: Words }
@@ -328,13 +310,8 @@ export interface Setting<T = any> extends Meta {
   readonly agent?: "may" | "asks";
 }
 export const setting = <T, const M extends Meta = Meta>(spec: Omit<Setting<T>, "kind" | "normal" | "type" | "locks"> & { type: Type<T>; normal: NoInfer<T>; locks?: readonly NoInfer<T>[] } & M): Setting<T> & M => ({ ...spec, kind: "setting" });
-export function options(of: Contract): [string, Option | Setting][] {
-  const values = of.settings ?? {};
-  return Array.isArray(values) ? values.map(one => [one.id, one]) : Object.entries(values);
-}
 export interface Contract {
   readonly id: string;
-  readonly words?: Words;
   readonly name?: Words;
   readonly what?: Words;
   readonly when?: When;
@@ -349,25 +326,13 @@ export interface Contract {
   readonly events?: readonly Event<any>[];
   readonly signals?: readonly DeclaredSignal<any>[];
   readonly follows?: Readonly<Record<string, Follow<any>>>;
-  readonly settings?: Readonly<Record<string, Option>> | readonly Setting[];
+  readonly settings?: readonly Setting[];
   readonly properties?: readonly AnyProperty[];
   readonly points?: readonly Point[];
-  readonly gives?: readonly (Gift | Given)[];
+  readonly gives?: readonly Given[];
   readonly labels?: Readonly<Record<string, Words>>;
   readonly skill?: string | Words;
 }
 export const contract = <const C extends Contract>(spec: C): C => spec;
 export interface Code { readonly default: (context: Context, caller: Speaker) => Handlers | Promise<Handlers> }
 export interface Module { readonly of: Contract; load(): Promise<Code> }
-
-export interface Entry { readonly id: string; readonly kind: "operation" | "collection" | "follow" | "setting" | "gift"; readonly feature?: Feature; readonly input?: Json; readonly words?: Words }
-export function entries(of: Contract): Entry[] {
-  const owned = (entry: Entry, feature?: Feature): Entry => feature ? { ...entry, feature } : entry;
-  return [
-    ...(of.collections ?? []).map(one => owned({ id: `collection:${one.id}`, kind: "collection" }, one.feature)),
-    ...Object.values(of.operations ?? {}).map(one => owned({ id: one.id, kind: "operation", input: one.input.json, words: one.name }, one.feature)),
-    ...Object.entries(of.follows ?? {}).map(([name, one]) => owned({ id: `follow:${of.id}.${name}`, kind: "follow" }, one.feature)),
-    ...options(of).map(([name, one]) => owned({ id: "kind" in one ? name : `setting:${of.id}.${name}`, kind: "setting", words: "kind" in one ? one.name : one.words }, one.feature)),
-    ...(of.gives ?? []).map(one => owned({ id: `${one.to.id}:${one.id}`, kind: "gift" }, one.feature)),
-  ];
-}

@@ -145,7 +145,7 @@ export function refusals(orbit: () => Orbit | null, pressed: Pressed, options?: 
     if (needsConfirmation(error)) return { text: words.confirm, tone: "warn" };
     const now = orbit(), { module } = error.detail as { readonly module?: string } ?? {};
     if (now && now.parts().some(({ id }) => id === module)) {
-      const { of } = now.part(module!), name = pair(of.name ?? of.words ?? { zh: of.id, en: of.id }), lack = error.reason === "off" ? absence(now, of.id) : undefined;
+      const { of } = now.part(module!), name = pair(of.name ?? { zh: of.id, en: of.id }), lack = error.reason === "off" ? absence(now, of.id) : undefined;
       if (lack) {
         const { text, out } = explain(now, lack, name, pressed);
         return { text, tone: "warn", ...out && { action: out } };
