@@ -69,8 +69,9 @@ await walk(session, hand, "identity-team", ready, [
     await says("Cem");
     await says("Hasn’t joined yet");
     await hand.picture("members");
-    await hand.press("more of the page", "More", "left", 1);
-    await hand.press("groups", "Groups");
+    await hand.reach("more of the page", () => [...document.querySelectorAll<HTMLElement>(".orbit-page button")]
+      .filter(one => one.getClientRects().length > 0 && !one.closest("[role=row]") && (one.getAttribute("aria-label") === "More" || one.innerText.trim() === "More")).at(-1) ?? null);
+    await hand.reach("groups", () => [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(one => one.innerText.startsWith("Groups")) ?? null);
     await says("No groups yet");
     await hand.press("new group", "New group");
     await hand.until("the slip", () => document.activeElement?.matches(".orbit-popover input"));
