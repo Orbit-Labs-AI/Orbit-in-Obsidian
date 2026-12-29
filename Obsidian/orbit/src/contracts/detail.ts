@@ -56,6 +56,7 @@ export interface ItemData {
   readonly fields: Readonly<Record<string, FieldData>>;
   readonly sentences: readonly Sentence[];
   readonly parts: Readonly<Record<string, PartData>>;
+  readonly addLabel?: Name;
   readonly creates?: {
     readonly by: AnyOperation;
     readonly name: Name;

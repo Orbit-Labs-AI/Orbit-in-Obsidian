@@ -8,7 +8,7 @@ import { along, fitting, sameDraft } from "./rules.ts";
 export type Shown = Page | Blank;
 export interface Stage { leaves(shown: Shown): Promise<boolean>; show(shown: Shown, how: "open" | "into" | "instead"): void; back(): void; close(): void }
 export interface DeskPorts extends Omit<Ports, "tell"> {
-  tell(note: Note & { readonly blank?: BlankKey }): void;
+  tell(note: Note & { readonly blank?: BlankKey; readonly created?: true }): void;
   say(shown: { readonly item: Key; readonly open: boolean }): void;
   random(): string;
 }
@@ -130,7 +130,7 @@ export class Desk {
     if (!item) return null;
     const kind = blank.data.creates?.stays && this.#kinds.find(one => one.data === blank.data);
     const id = blank.madeBy, send = sends(this.ports.stay, event => this.ports.pressed(event));
-    this.ports.tell({ key: `${item}:done`, title: blank.title, says: made, item,
+    this.ports.tell({ key: `${item}:done`, title: blank.title, says: made, item, created: true,
       ...kind && id && { undo: (event: unknown) => undoWrite(send, id, event, this.ports, item, blank.title) },
     });
     this.#made.add(blank);

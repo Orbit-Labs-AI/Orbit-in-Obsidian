@@ -249,7 +249,7 @@ export const restored = event({ id: "decision.restored", feature: "decision.dele
 
 const on = itemKind("decision");
 export const decisionItem = on.item({
-  name: { zh: "决策", en: "Decision" }, icon: "scale",
+  name: { zh: "决策", en: "Decision" }, icon: "scale", addLabel: { zh: "补充信息", en: "Add details" },
   fields: {
     question: on.field(f.question, { name: decisionFields.question, in: "title", write: ({ key, revision }, question) => act(updateDecision, { decision: key, set: { question: question ?? "" } }, [revision]) }),
     closes: on.field(maybe(day()), { name: decisionFields.closes, in: "sentence", empty: { zh: "没有截止时间", en: "no deadline" }, write: ({ key, revision }, closes) => act(updateDecision, { decision: key, closes: closes ?? null }, [revision]) }),

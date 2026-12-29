@@ -16,7 +16,7 @@
 
 ## 模块怎样加入一种条目
 
-1. 在模块的契约里用 `itemKind("lamp")` 描述页面：`field`、`part`、`item`。控件由记录的类型决定。画不出来的页面在加载模块时就会被拒绝。
+1. 在模块的契约里用 `itemKind("lamp")` 描述页面：`field`、`part`、`item`。控件由记录的类型决定。用 `addLabel` 为补充信息的菜单命名。画不出来的页面在加载模块时就会被拒绝。
 2. 把它交出去：`give(items, { id: "lamp.item", feature: "detail.item", data: lampItem })`。
 3. 代码用 `ItemNow` 回答：字段的值、文字、路径、状态、提示，以及这个人现在能做的步骤。
 4. 每一处修改都用 `act(operation, input, expect)` 完成。`expect` 是页面上显示过的版本。权限和状态仍由记录的所有者决定。

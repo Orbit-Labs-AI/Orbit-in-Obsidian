@@ -101,6 +101,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await hand.key(" ", "Space", 32);
   await hand.until("the choice stands", (selector, words) => document.querySelector<HTMLElement>(selector + '[aria-checked=true]')?.innerText.includes(words), choice, south);
   assert.equal((await read()).state, "open");
+  await hand.until("the reason is named", name => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(name), say("理由", "Reason"));
   await into(".orbit-dialog .orbit-composer :is([contenteditable=true], textarea)");
   await hand.type(reason);
   await matrix("choose");

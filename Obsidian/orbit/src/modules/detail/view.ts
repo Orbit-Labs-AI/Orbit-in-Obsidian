@@ -132,7 +132,7 @@ abstract class View {
     return names.length > 0 && h(PropertyList, { label, properties });
   }
   adds(names: readonly string[], parts: readonly Part[], add: (part: Part, close: () => void) => Child): Child {
-    return names.length > 0 && h(Button, { key: "add", icon: "plus", label: words.add, onPress: menu(() => names.filter(name => this.offers(name, parts)).map(name => {
+    return names.length > 0 && h(Button, { key: "add", icon: "plus", label: this.source.data.addLabel ? pair(this.source.data.addLabel) : words.add, onPress: menu(() => names.filter(name => this.offers(name, parts)).map(name => {
       const part = this.source.data.fields[name] && this.source.data.fields[name].in !== "rows" ? undefined : parts.find(one => one.name === name), label = part?.data.add ? pair(part.data.name) : this.nameOf(name);
       return { id: `detail.${name}`, label, onPress: (from: From) => popover({ title: label, head: "heard", draw: close => part ? add(part, close) : this.opened(name, close) })(from) };
     })) });

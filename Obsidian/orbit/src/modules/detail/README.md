@@ -16,7 +16,7 @@ Opens any item in one dialog, the same from everywhere. A new item is the same p
 
 ## How a module adds a kind of item
 
-1. Describe the page in the contract of the module with `itemKind("lamp")`: `field`, `part`, `item`. The control follows from the type of the record. A page that can't be drawn is refused when the module is loaded.
+1. Describe the page in the contract of the module with `itemKind("lamp")`: `field`, `part`, `item`. The control follows from the type of the record. Use `addLabel` to name the menu that adds details. A page that can't be drawn is refused when the module is loaded.
 2. Give it: `give(items, { id: "lamp.item", feature: "detail.item", data: lampItem })`.
 3. Its code answers with `ItemNow`: values, texts, path, state, lines and the steps that this person may take now.
 4. Make every change with `act(operation, input, expect)`. `expect` holds the revisions of what the page showed. Rights and states stay with the owner of the record.

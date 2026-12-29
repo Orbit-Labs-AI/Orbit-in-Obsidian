@@ -80,19 +80,8 @@ export const options = (context: Context): Draw => (screen, stay) => {
             ...row.options.map(one => ({ id: one.id, label: asWritten(one.words), note: asWritten(notes(one.id).join(" · ")) })),
             { id: other, label: own },
           ] as Option[] }),
-        !row.archived && [
-          h(ActionRow, { label: pair(decisionFields.options) },
-            (!!row.options.length || blocked || deciding) && h(Button, { label: add, icon: "plus", onPress: () => { choose.value = ""; adding.value = !adding.value; } }),
-            !!row.options.length && h(Button, { label: edit, icon: "pencil", onPress: () => { choose.value = ""; editing.value = !editing.value; } })),
-          !deciding && (adding.value || !row.options.length && !blocked) && input("new", ["新选项，按回车添加", "New option, Enter to add"], words => ({ options: { add: [{ words }] } })),
-          !row.options.length && !blocked && !deciding && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => {
-            active.frame(() => screen.el.querySelector<HTMLElement>("input[data-first]")?.focus());
-          } }),
-          editing.value && row.options.map(one => [
-            change(one.id, pair(decisionFields.options)), pointFields(one.id, "for"), pointFields(one.id, "against"),
-          ]),
-        ],
         deciding && choice === other && h(PlainField, { kind: "words", value: ownWords, label: own, keep: keep("own") }),
+        deciding && sentence(["理由", "Reason"], {}, "side"),
         deciding && h(Native, { key: draft, mount: (element: HTMLElement, active: Life) => {
           let event: Event | undefined;
           active.on(element, "click", e => { event = (e.target as Element).closest("button") ? e : undefined; }, { capture: true });
@@ -113,6 +102,18 @@ export const options = (context: Context): Draw => (screen, stay) => {
             },
           });
         } }),
+        !row.archived && [
+          h(ActionRow, { label: pair(decisionFields.options) },
+            (!!row.options.length || blocked || deciding) && h(Button, { label: add, icon: "plus", onPress: () => { choose.value = ""; adding.value = !adding.value; } }),
+            !!row.options.length && h(Button, { label: edit, icon: "pencil", onPress: () => { choose.value = ""; editing.value = !editing.value; } })),
+          !deciding && (adding.value || !row.options.length && !blocked) && input("new", ["新选项，按回车添加", "New option, Enter to add"], words => ({ options: { add: [{ words }] } })),
+          !row.options.length && !blocked && !deciding && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => {
+            active.frame(() => screen.el.querySelector<HTMLElement>("input[data-first]")?.focus());
+          } }),
+          editing.value && row.options.map(one => [
+            change(one.id, pair(decisionFields.options)), pointFields(one.id, "for"), pointFields(one.id, "against"),
+          ]),
+        ],
       ];
     };
   });
