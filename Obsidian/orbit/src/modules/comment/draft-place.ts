@@ -81,7 +81,7 @@ export function commentDraftPlace(env: CommentDraftPlaceEnv): DraftPlaceCode {
     const activeRule = rule ?? itemRuleNow(on.slice(0, colon));
     if (activeRule) {
       const talk = activeRule.of(on, context);
-      if (talk.is === "missing" || talk.is === "deleted") return null;
+      if (talk.is === "missing" || talk.is === "deleted" || !("private" in talk)) return null;
       const raw = context.nameOf(on);
       return { title: raw && raw !== on ? raw : "", scope: talk.private ? "private" : "shared", writable: talk.is === "open" };
     }
