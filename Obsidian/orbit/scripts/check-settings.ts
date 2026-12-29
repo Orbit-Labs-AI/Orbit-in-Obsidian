@@ -92,7 +92,6 @@ const TEXTS: Record<string, readonly string[]> = {
   "split.section-property": ["workspace"],
   "forge.api-address": ["https://github.example.org/api/v3"],
   "decision.tie-breaker": ["林澈"],
-  "guard.trusted-key": ["SHA256:9f2c…e1"],
   "alphaino.instructions": ["先说结论。"],
   "export.pdf-custom-css": ["h1 { color: black }"],
 };
