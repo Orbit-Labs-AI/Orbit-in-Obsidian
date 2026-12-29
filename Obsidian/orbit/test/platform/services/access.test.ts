@@ -84,7 +84,7 @@ test("turning link previews off stops a live request and a held handle cannot by
   const { sent, access, preview } = device();
   const world = new World(18), mac = new Device(world, []);
   const name = { en: "Automatic previews", zh: "自动预览" };
-  const auto = setting({ id: "card.fetch-online", feature: "card.offline", name, what: name, type: flag(), normal: true, for: "device", level: "main" });
+  const auto = setting({ id: "card.fetch-online", agent: "asks", feature: "card.offline", name, what: name, type: flag(), normal: true, for: "device", level: "main" });
   const of = contract({ id: "card", name, settings: [auto] });
   const part: Module = { of, load: async () => ({ default: implement(of, () => ({})) }) };
   const orbit = await world.finish(Orbit.open(mac.host(), [part], { person: "me", workspace: { kind: "solo", name: "" } }));

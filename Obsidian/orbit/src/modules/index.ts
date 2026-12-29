@@ -7,7 +7,7 @@ import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
 import { commentModule, comments, threads } from "../contracts/comment.ts";
 import { componentModule } from "../contracts/component.ts";
-import { config } from "../contracts/config.ts";
+import { config, sharedObsidian } from "../contracts/config.ts";
 import { contextModule } from "../contracts/context.ts";
 import { decisionModule, decisions, proposals } from "../contracts/decision.ts";
 import { deliveryModule } from "../contracts/delivery.ts";
@@ -45,6 +45,7 @@ import { templateModule } from "../contracts/template.ts";
 import { transferModule } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
+import { mayChangeSharedObsidian } from "./config/obsidian-shared.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeTask } from "./task/rights.ts";
@@ -63,7 +64,7 @@ export const modules: readonly Module[] = [
   { of: calendarModule, load: () => import("./calendar/index.ts") },
   { of: guarded(commentModule, recordRule(comments, "owner", [threads]), recordRule(threads, "owner", [comments])), load: () => import("./comment/wire.ts") },
   { of: componentModule, load: () => import("./component/index.ts") },
-  { of: config, load: () => import("./config/main.ts") },
+  { of: guarded(config, recordRule(sharedObsidian, mayChangeSharedObsidian)), load: () => import("./config/main.ts") },
   { of: contextModule, load: () => import("./context/index.ts") },
   { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision), recordRule(proposals, mayChangeProposal)), load: () => import("./decision/index.ts") },
   { of: deliveryModule, load: () => import("./delivery/index.ts") },

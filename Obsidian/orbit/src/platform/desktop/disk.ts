@@ -1,6 +1,6 @@
-import { lstat, mkdir, open, readdir, readFile, stat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
-import { listing, parts, type Storage } from "../host/disk.ts";
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
+import { listing, partial, parts, type Storage } from "../host/disk.ts";
 import type { Retry } from "./busy.ts";
 import { removeFile, replaceFile } from "./replace-file.ts";
 

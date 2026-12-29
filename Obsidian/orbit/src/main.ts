@@ -570,7 +570,7 @@ export default class OrbitPlugin extends Plugin {
             try { await gate.awake(); }
             catch (error) {
               console.error(error);
-              tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未改动。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
+              tell({ zh: "未能读取旧版设置或添加快捷键，旧文件未作修改。", en: "Could not read old settings or add shortcuts. Old files were not changed." });
             }
             if (sleeping || life.signal.aborted || this.#closing || this.ready !== opening) return;
             if (await gate.sleep(true)) return pause("list");

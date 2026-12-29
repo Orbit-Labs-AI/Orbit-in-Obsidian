@@ -91,7 +91,7 @@ test("assembled git module wires live backup, setup review, saved states, worktr
       offer(gitDesk, desk),
       offer(screens, fakeScreens as never),
       offer(surroundings, {
-        form: "computer", platform: "mac", system: "mac", macKeys: true, language: "en", dark: false, fontSize: 16,
+        app: "1.16", form: "computer", platform: "mac", system: "mac", macKeys: true, language: "en", dark: false, fontSize: 16,
         timeZone: "UTC", reducedMotion: false, online: true, carrier: null,
       }),
     ],

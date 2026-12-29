@@ -16,6 +16,7 @@ export const openRecords = [
   { id: "delivery.letters", zone: "agent", why: "Each record carries its device signature, and the issuing device writes it once." },
   { id: "document.files", zone: "core", why: "The device of any member notes where a file has gone; it changes no note." },
   { id: "forge.publications", zone: "work", why: "Notes which note was published to GitHub; the operation asks first when an agent records it." },
+  { id: "git.receipts", zone: "core", why: "Each backup receipt carries its device signature, and readers verify that it belongs to the current person's device." },
   { id: "graph.places", zone: "work", why: "Any member may move a card in Free arrangement; it changes no task." },
   { id: "identity.devices", zone: "talk", why: "Each entry carries the signature of its device, and the module refuses a change for somebody else." },
   { id: "inbox.marks", zone: "talk", why: "A mark names its person and only says what he has read or put away." },
