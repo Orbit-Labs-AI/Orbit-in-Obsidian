@@ -112,7 +112,10 @@ test("work-13: mayChangeTask refuses unauthorized delete/restore via undo or con
   const closedChild = mkTask("task:pc" as TaskKey, { title: "Done child", status: "done", parent: GP.key }, "gh-alice");
   const byKey = new Map<TaskKey, Task>([[T.key, T], [GP.key, GP], [GPArc.key, GPArc], [P.key, P], [PArc.key, PArc], [closedChild.key, closedChild]]);
   const wrote = () => ({ act: "a.1", n: 1, device: "d1" });
-  const other: TaskRecordChange["other"] = (_, key) => { const row = byKey.get(key); return row ? { before: row, wrote } : null; };
+  const other = ((_: typeof tasks, key: TaskKey) => {
+    const row = byKey.get(key);
+    return row ? { before: row, wrote } : null;
+  }) as TaskRecordChange["other"];
 
   assert.equal(mayChangeTask({ key: T.key, is: "delete", before: T, wrote, other, who }, bob).yes, false);
   assert.equal(mayChangeTask({ key: T.key, is: "delete", before: T, wrote, other, who }, alice).yes, true);

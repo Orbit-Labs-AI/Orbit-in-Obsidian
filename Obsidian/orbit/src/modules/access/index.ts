@@ -7,17 +7,17 @@ const yes: May = { yes: true };
 const waiting: May = { yes: false, code: "not-ready", says: { en: "The rules for this change are not ready yet. Try again.", zh: "暂时无法检查这次修改，请稍后重试。" } };
 const ambiguous: May = { yes: false, code: "no-rule", says: { en: "More than one rule applies to this record.", zh: "这条记录有多项修改规则，无法确定权限。" } };
 
-export function identity(context: Context, mine: ReadonlySet<string>): RecordChange<AnyCollection>["who"] {
+function identity(context: Context, mine: ReadonlySet<string>): RecordChange<AnyCollection>["who"] {
   return (id, written) => {
     if (written.old || !written.device || !id || id.trim() !== id || id === "unknown") return null;
-    if (id === "me") return written.device === context.device ? context.me : null;
+    if (id === "me" && written.device === context.device) return context.me;
     if (mine.has(id)) return context.me;
-    return context.workspace.kind === "team" ? id : null;
+    return context.workspace.kind === "team" && id !== "me" ? id : null;
   };
 }
 
-function guard(context: Context): Guard {
-  const who = identity(context, new Set([context.me]));
+export function guard(context: Context, mine: ReadonlySet<string> = new Set(context.me === "me" ? [] : [context.me])): Guard {
+  const who = identity(context, mine);
   let owners: Map<string, ModuleState> | undefined;
   let rules: Map<string, RecordRule | null> | undefined;
   let register: Item<unknown, FileRegister> | undefined;

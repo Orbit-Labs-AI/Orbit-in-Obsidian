@@ -136,11 +136,11 @@ test("missing, broken and duplicate rules have distinct outcomes", async () => {
 test("old, unknown and unnamed authors confer no right, even when the ID is mine", async () => {
   const people: (string | null)[] = [];
   const { call } = await library(({ who }, by) => {
-    people.push(who(by.person, by), who(by.person, { device: by.device, old: {} }), who("unknown", by), who("", by), who(by.person, { device: null }));
+    people.push(who(by.person, by), who(by.person, { device: by.device, old: {} }), who("unknown", by), who("", by), who(by.person, { device: null }), who("me", { device: "uncredited" }));
     return yes;
   });
   await call(create, { count: 1 });
-  assert.deepEqual(people, ["me", null, null, null, null]);
+  assert.deepEqual(people, ["me", null, null, null, null, null]);
 });
 
 test("a yes cannot stand in for the person or the press, and access cannot be switched off", async () => {
@@ -178,7 +178,7 @@ test("only access guards, and each shared collection is accounted for by its own
     }
   }
   assert.deepEqual(unguarded.sort(), [
-    "auth.accounts", "board.looks", "comment.comments", "comment.threads", "config.device-settings", "config.settings", "config.start", "decision.decisions", "detail.blanks",
-    "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "ops.questions", "project.projects", "task.tasks",
+    "auth.accounts", "board.looks", "comment.comments", "comment.threads", "config.device-settings", "config.settings", "config.start", "detail.blanks",
+    "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "ops.questions", "project.projects",
   ]);
 });
