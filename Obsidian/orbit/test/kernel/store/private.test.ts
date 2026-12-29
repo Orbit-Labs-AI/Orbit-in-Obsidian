@@ -178,6 +178,10 @@ test("a shared answer omits private records before reading, including deleted ro
   assert.equal(await read(run), visible);
   assert.equal(notices.length, 1);
   assert.ok(notices[0]?.zh && notices[0].en && !JSON.stringify(notices).includes(secret.title));
+  assert.doesNotMatch(notices[0].en, /shared|team/i);
+  assert.doesNotMatch(notices[0].zh, /共享|团队/);
+  assert.match(notices[0].en, /private note/);
+  assert.match(notices[0].zh, /私密笔记/);
   assert.equal(entry.drew(run), false);
   const linked = open({ ...answer, at: shared, asked: [gone] });
   assert.equal(await read(linked), visible);

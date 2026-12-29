@@ -301,7 +301,7 @@ export class Gate {
         const show = tell;
         tell = undefined;
         try {
-          show({ en: "This shared answer leaves out private material you named. Ask in your own chat to include it.", zh: "这条共享回复未包含你指定的私密内容。如需查看，请在自己的对话中提问。" });
+          show({ en: "Someone else may read this answer later, so it leaves out private material. To include it, ask in your own chat or in a private note.", zh: "以后可能有其他人看到这条回复，因此这里不包含私密内容。如需引用私密内容，请在自己的对话或私密笔记中提问。" });
         } catch (error) { this.#report("agentEntry", error); }
       },
     };
