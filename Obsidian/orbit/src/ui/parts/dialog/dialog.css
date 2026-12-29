@@ -339,4 +339,12 @@
   .orbit-dialog-edge:is([data-edge="s"], [data-edge="se"], [data-edge="sw"]) { bottom: -4px; }
   .orbit-dialog-edge:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) { right: -4px; }
   .orbit-dialog-edge:is([data-edge="w"], [data-edge="nw"], [data-edge="sw"]) { left: -4px; }
+
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="s"] { inset: auto 20px -24px; block-size: 24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="n"] { inset: -24px 8px auto; block-size: 24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="e"] { inset: 8px -24px 20px auto; inline-size: 24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="w"] { inset: 8px auto 20px -24px; inline-size: 24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge:is([data-edge="se"], [data-edge="sw"]) { block-size: 44px; inline-size: 44px; bottom: -24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"] { right: -24px; }
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"] { left: -24px; }
 }

@@ -5,7 +5,7 @@ import type { Protection } from "../host/protection.ts";
 import { Refusal, type Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
 import type { ClashStore } from "./clash.ts";
-import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
+import { isRenameTurn, pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
 import { bytesEqual, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import type { JoinFn } from "./join.ts";
@@ -390,14 +390,17 @@ export function createObsidianPages(options: {
     process: async (path, origin, work, ownBase) => {
       const file = findFile(path);
       if (!file) throw new Error("There is no file at " + path);
-      options.protection.check(path);
+      const rename = isRenameTurn(path, origin);
+      if (!rename) options.protection.check(path);
       const before = new Uint8Array(await app.vault.readBinary(file));
       const saved = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(before);
-      if (ownBase === undefined || plain(ownBase) !== plain(saved)) await options.protection.keep(path, before, origin.is === "orbit" ? "module" : "merge");
+      if ((!rename || !options.protection.excluded(path)) && (ownBase === undefined || plain(ownBase) !== plain(saved))) {
+        await options.protection.keep(path, before, origin.is === "orbit" ? "module" : "merge");
+      }
       let retire: (() => void) | undefined;
       try {
         await app.vault.process(file, found => {
-          options.protection.check(path);
+          if (!rename) options.protection.check(path);
           if (file.path !== path || origin.is !== "orbit" && saved !== found)
             throw new Refusal("changed", { en: "This note changed. Save it again.", zh: "笔记已变化，请重新保存。" });
           const wanted = work(found);

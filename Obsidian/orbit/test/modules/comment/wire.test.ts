@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { noteNameOf } from "../../../src/modules/comment/read/scope.ts";
 import {
   commentModule,
   commentPassages,
@@ -73,6 +74,12 @@ import { Device, World } from "../../kit/world/world.ts";
 const NOTE_A = "Notes/Harbour.md";
 const NOTE_B = "Notes/Tide.md";
 const NOTE_BODY = "# Harbour\n\nOriginal synthetic note.\n";
+
+test("a discussion and a note use the same title for a mixed-case Markdown suffix", { tags: ["comment.agent-read"] }, () => {
+  assert.equal(noteNameOf("Notes/Review.MD"), "Review");
+  assert.equal(noteNameOf("Docs\\Part.One.mD"), "Part.One");
+  assert.equal(noteNameOf("Media/sample.md.png"), "sample.md.png");
+});
 
 test("selected words become a selection that is fixed as the command runs, several cursors several passages, and the same words again find what was begun", async () => {
   const h = await createHarness({ seed: 31, initialNote: { path: NOTE_A, selected: true }, withAnchors: true, onOpen: () => { h.picked.now = []; } });
