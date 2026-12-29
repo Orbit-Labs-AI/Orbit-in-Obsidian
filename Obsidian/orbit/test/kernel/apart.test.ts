@@ -40,7 +40,7 @@ async function life(seed: number, kind: Kind): Promise<{ acts: number; rivals: n
       () => me.call(changeTask, { id: id!, people: [...device.orbit.store.table(tasks).get(id!)?.people ?? [], word] }),
       () => me.call(changeTask, { id: id!, people: [...device.orbit.store.table(tasks).get(id!)?.people ?? []].slice(1) }),
       () => me.call(moveBranch, { id: id!, ...(ids.length > 1 ? { parent: ids[0]! } : {}) }),
-      () => me.call(deleteTask, { id: id! }),
+      () => me.call(deleteTask, { id: id! }, { expect: device.orbit.store.table(tasks).revision(id!) }),
       () => me.call(postComment, { on: id ?? "page:x", text: word }).then(done => { notes.push(done.out.id); return done; }),
       () => me.call(solveComment, { id: note!, solved: world.random() < 0.5 }),
       () => me.call(reactToComment, { id: note!, mood: world.pick(["+1", "heart"]) }),

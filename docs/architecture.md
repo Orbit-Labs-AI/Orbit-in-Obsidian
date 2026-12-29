@@ -6,7 +6,7 @@ The unified plugin lives in `Obsidian/orbit/`. All features sit on a small kerne
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg">
-  <img src="assets/architecture-light.svg" alt="Orbit in Obsidian source layers and allowed dependencies enforced by scripts/policy.ts">
+  <img src="assets/architecture-light.svg" alt="Orbit in Obsidian source layers. scripts/policy.ts defines the import rules and scripts/boundaries.ts checks them when you run npm run check:boundaries.">
 </picture>
 
 ## Source layout

@@ -60,7 +60,7 @@ export function explain(orbit: Orbit, found: Absence, name: Words, pressed: Pres
     }
     return { kind: "elsewhere", text: fill(words.elsewhere, { name }) };
   }
-  const { of: { id, name: called, words: said }, change } = found, text = fill(words.off, { name: called ?? said ? pair((called ?? said)!) : name });
+  const { of: { id, name: called }, change } = found, text = fill(words.off, { name: called ? pair(called) : name });
   return change ? { kind: "off", text, out: { label: words.on, onPress: from => orbit.me.call(switchModule, { module: id, on: true, for: "device" }, { press: pressed(from.event) }) } } : { kind: "off", text };
 }
 

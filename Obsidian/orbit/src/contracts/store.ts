@@ -185,7 +185,7 @@ export type StoreReadmeResult = Of<typeof storeReadmeOutput>;
 export const storeInspection = service<StoreInspection>(
   "store.inspection",
   {
-    zh: "当前设备无法读取存储诊断信息。",
+    zh: "这台设备无法读取存储诊断信息。",
     en: "This device cannot inspect the store right now.",
   },
   ["store"],

@@ -1,4 +1,4 @@
-import { cleanHeaders, iterateSseJson, parseJsonSafe, ProviderHttpError, requireFetch, type HeaderSource } from "./http.ts";
+import { cleanHeaders, iterateSseJson, jsonPost, type HeaderSource } from "./http.ts";
 
 interface OpenAIOptions {
   readonly apiKey?: string;
@@ -22,7 +22,7 @@ export default class OpenAI {
 
   constructor(options: OpenAIOptions = {}) {
     const baseURL = (options.baseURL ?? "https://api.openai.com/v1").replace(/\/+$/, "");
-    const fetchFn = requireFetch(options.fetch);
+    const post = jsonPost(options.fetch);
 
     const createAt = (path: string): Create => (params, requestOptions) => {
       const headers = cleanHeaders(
@@ -36,16 +36,7 @@ export default class OpenAI {
       );
       return {
         async withResponse() {
-          const response = await fetchFn(baseURL + path, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(params),
-            ...(requestOptions?.signal ? { signal: requestOptions.signal } : {}),
-          });
-          if (!response.ok) {
-            const text = await response.text().catch(() => "");
-            throw new ProviderHttpError(response.status, response.headers, text, parseJsonSafe(text));
-          }
+          const response = await post(baseURL + path, headers, params, requestOptions?.signal);
           if (!response.body) throw new Error("Empty OpenAI stream response");
           return { data: iterateSseJson(response.body, requestOptions?.signal), response };
         },
