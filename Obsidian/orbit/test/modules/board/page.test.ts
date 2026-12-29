@@ -60,7 +60,10 @@ class Page {
     await this.screen.run((row: string) => { const one = document.querySelector<HTMLElement>(row)!; one.focus(); one.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })) }, row)
     await this.until("what one can do", () => Boolean(document.querySelector(".orbit-layer")))
   }
-  async search() { await this.screen.click(await this.screen.at(".orbit-page-find input")) }
+  async search() {
+    await this.screen.click(await this.screen.at(".orbit-page-find input"))
+    await this.until("the search stands open", () => { const find = document.querySelector<HTMLElement>(".orbit-page-find")!; return document.activeElement === find.querySelector("input") && !find.getAnimations({ subtree: true }).length })
+  }
   async line(id: string) {
     const selector = `.orbit-menu-line[data-line="${id}"]`
     await this.until(id, (sel: string) => { const one = document.querySelector(sel); one?.scrollIntoView({ block: "nearest" }); return one }, selector)
@@ -584,6 +587,30 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the search is empty", () => document.querySelector<HTMLInputElement>(".orbit-page-find input")!.value === "")
     await screen.rest(120)
     ok(await screen.run((name: string) => document.querySelector(".orbit-page-counts [data-removable]")?.textContent?.includes(name), name), "a person stays visible without a search too")
+  }))
+  test("at rest the search is only its magnifier; keys open it to the left without moving what stands at its right, words keep it open and Escape closes it", { timeout: 40_000, tags: ["board.search"] }, () => stand({ lang: "en", view: { layout: "list" }, size: [1300, 900] }, async page => {
+    const { screen } = page, look = async () => {
+      await page.until("the search stands still", () => !document.querySelector<HTMLElement>(".orbit-page-find")!.getAnimations({ subtree: true }).length)
+      return screen.run(() => {
+        const top = document.querySelector<HTMLElement>(".orbit-page-top")!, find = top.querySelector<HTMLElement>(".orbit-page-find")!, field = find.querySelector(".orbit-page-field")!.getBoundingClientRect(), input = find.querySelector("input")!
+        return { finding: "finding" in top.dataset, wide: Math.round(field.width), end: Math.round(field.right), others: [...top.querySelectorAll(".orbit-page-actions > :not(.orbit-page-find)")].map(one => Math.round(one.getBoundingClientRect().left)), here: document.activeElement === input, says: input.value }
+      })
+    }
+    const row = () => screen.run(() => { document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() }), away = async () => screen.mouse("mouseMoved", await screen.at(".orbit-list-line[data-kind=row]"))
+    await away()
+    await row()
+    const rest = await look()
+    ok(rest.wide > 0 && rest.wide < 60 && !rest.finding && !rest.here, JSON.stringify(rest))
+    await screen.key("/")
+    deepStrictEqual(await look(), { ...rest, wide: 208, here: true })
+    await screen.type("ship")
+    await screen.run(() => { (document.activeElement as HTMLElement).blur() })
+    deepStrictEqual(await look(), { ...rest, wide: 208, says: "ship" }, "words in the field keep it open after focus leaves")
+    await page.search()
+    await screen.key("Escape")
+    await screen.key("Escape")
+    await away()
+    deepStrictEqual(await look(), rest, "Escape empties the field, then closes it to its magnifier")
   }))
   test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and what one can do with a task opens with the task", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
     const found = await page.screen.run(() => ({
