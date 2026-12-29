@@ -188,11 +188,11 @@ export const confirms: readonly Proof[] = [
         const { createElement: e, Button, ActionRow, openDialog } = orbit;
         orbit.stand("view", (ground, life) => [
           e(Button, { label: ["删除笔记", "Delete note"], onPress: () => {
-            const layer = openDialog(ground, life, {
+            openDialog(ground, life, {
               key: "danger:with-cancel", title: ["删除笔记", "Delete note"], width: "small", start: {},
-              draw: () => e(ActionRow, { label: ["删除", "Delete"] }, [
+              draw: ({ layer }) => e(ActionRow, { label: ["删除", "Delete"] }, [
                 e(Button, { label: ["删除", "Delete"], tone: "danger", onPress: () => { deleted.push("with-cancel"); } }),
-                e(Button, { label: ["取消", "Cancel"], onPress: () => layer?.close("closed") }),
+                e(Button, { label: ["取消", "Cancel"], onPress: () => layer.close("closed") }),
               ]),
             });
           } }),

@@ -54,7 +54,7 @@ function hasDangerToneInNode(root: ts.Node, dangerVarNames: ReadonlySet<string>)
         return;
       }
     }
-    if (ts.isShorthandPropertyAssignment(node) && node.name.text === "tone" && dangerVarNames.has("tone")) {
+    if (ts.isShorthandPropertyAssignment(node) && ts.isIdentifier(node.name) && node.name.text === "tone" && dangerVarNames.has("tone")) {
       found = true;
       return;
     }
@@ -227,6 +227,8 @@ function collectRedButtonDialogs(): string[] {
   }
 }
 
+const pressKey = (env: ReturnType<typeof domHost>, key: string) => { (env.dom as unknown as { press(key: string): void }).press(key); };
+
 async function flush(env: ReturnType<typeof domHost>, world?: World) {
   for (let round = 0; round < 6; round += 1) {
     if (world) await world.run();
@@ -299,7 +301,7 @@ async function assertInitialFocusSafeAndKeysHarmless(
   env: ReturnType<typeof domHost>,
   layer: Layer,
   destructiveCount: () => number,
-  options: { readonly expectSelf?: boolean; readonly expectText?: RegExp; readonly world?: World } = {},
+  options: { readonly expectSelf?: boolean | undefined; readonly expectText?: RegExp | undefined; readonly world?: World | undefined } = {},
 ) {
   assert.ok(layer.open, `${label}: dialog must be open`);
   const redButtons = [...layer.element.querySelectorAll<HTMLElement>(DANGER_SELECTOR)];
@@ -360,7 +362,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
               expectText: withLinked ? undefined : /^Cancel$/,
               world,
             });
-            env.dom.press(key);
+            pressKey(env, key);
             await flush(env, world);
             assert.equal(deleted, 0, `${label}: ${key} must not call deleteNote`);
             assert.equal(device.vault.has(notePath), true, `${label}: ${key} must leave note untouched in vault`);
@@ -399,7 +401,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
           await assertInitialFocusSafeAndKeysHarmless(`auth/dialogs drawRemove [${key}]`, env, opened.layer, () => removed, {
             expectSelf: true,
           });
-          env.dom.press(key);
+          pressKey(env, key);
           await flush(env);
           assert.equal(removed, 0, `auth/dialogs drawRemove: ${key} must not delete account`);
           opened.close();
@@ -463,7 +465,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
             expectText: /^Cancel$/,
           });
           if (dialogLayer.isConnected) {
-            env.dom.press(key);
+            pressKey(env, key);
             await flush(env);
           }
           assert.equal(deleted, 0, `board/chosen batch delete: ${key} must not delete tasks`);
@@ -543,7 +545,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
           await assertInitialFocusSafeAndKeysHarmless(`tool/question destructive plan [${key}]`, env, opened.layer, () => allowed, {
             expectText: /^Don[’']t$/,
           });
-          env.dom.press(key);
+          pressKey(env, key);
           await flush(env);
           assert.equal(allowed, 0, `tool/question destructive plan: ${key} must not approve destructive step`);
           opened.close();
@@ -590,7 +592,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
           await opened.ready();
           await flush(env);
           await assertInitialFocusSafeAndKeysHarmless(`lifecycle/finds-dialog [${key}]`, env, opened.layer, () => settled);
-          env.dom.press(key);
+          pressKey(env, key);
           await flush(env);
           assert.equal(settled, 0, `lifecycle/finds-dialog: ${key} must not settle/delete a loose item`);
           opened.close();
@@ -629,7 +631,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
           await opened.ready();
           await flush(env);
           await assertInitialFocusSafeAndKeysHarmless(`split/view pane-manager [${key}]`, env, opened.layer, () => removed);
-          env.dom.press(key);
+          pressKey(env, key);
           await flush(env);
           assert.equal(removed, 0, `split/view pane-manager: ${key} must not remove pane`);
           opened.close();
@@ -657,7 +659,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
             expectText: /^Cancel$/,
           });
           if (layer.open) {
-            env.dom.press(key);
+            pressKey(env, key);
             await flush(env);
           }
           assert.equal(destroyed, 0, `confirm danger: ${key} must not run destructive act`);
@@ -697,7 +699,7 @@ test("every dialog in the codebase with a red button never focuses it on open, a
           await assertInitialFocusSafeAndKeysHarmless(`only-destructive (${mode}) [${key}]`, env, layer, () => destroyed, {
             expectSelf: true,
           });
-          env.dom.press(key);
+          pressKey(env, key);
           await flush(env);
           assert.equal(destroyed, 0, `only-destructive (${mode}): ${key} must not trigger destructive button`);
           layer.close("closed");
