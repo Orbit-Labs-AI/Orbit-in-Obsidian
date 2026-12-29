@@ -5,6 +5,7 @@ export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
 export { modOf, screens, viewType, type Host, type ModKey, type Screens } from "./host.ts";
 export { inlay } from "./inlay.ts";
 export { linkAddress, readLink } from "./shell/links.ts";
+export { claimKeys } from "./layers.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
 export { Contribution } from "./contribution.ts";

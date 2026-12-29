@@ -126,6 +126,13 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-text .orbit-sentence-pattern [role=link]")!.focus(); });
     await screen.key("Enter");
     await until(() => document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim() === "Guide");
+    await press("New task");
+    await until(() => document.activeElement?.closest(".standin-field, .standin-text, textarea") !== null);
+    await screen.type("Print the map");
+    await press("Create");
+    await until(() => [...document.querySelectorAll('.orbit-dialog [role="row"]')].some(row => row.textContent!.includes("Print the map")));
+    await screen.key("Escape");
+    await until(() => document.activeElement?.matches(".orbit-dialog button[data-tone='main']") === true);
     await screen.key("Alt+ArrowLeft");
     await until(() => document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim() === "Order the labels");
     await press("Add");
@@ -197,6 +204,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [key] = await make({ title: "Report" });
     await screen.run((key: TaskKey) => detail.submit(key), key!);
     await open(key!);
+    await press("Send back", 0);
+    await until(() => document.querySelector(".standin-bar") !== null);
+    await screen.key("Escape");
+    await until(() => document.querySelector(".standin-bar") === null && document.querySelector(".orbit-dialog") !== null);
     await press("Send back", 0);
     await until(() => document.querySelector(".standin-bar") !== null);
     await screen.run(() => { [...document.querySelectorAll<HTMLElement>(".orbit-dialog-controls button")].at(-1)!.focus(); });

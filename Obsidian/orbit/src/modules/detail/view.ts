@@ -7,7 +7,7 @@ import type { Day, Key, Name, Revision, Stamp, Type } from "../../kernel/index.t
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, claimKeys, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Opened as Unfolded, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { RepeatEditor } from "./repeat.ts";
@@ -816,14 +816,26 @@ export class PageView extends View {
   typing({ name, data }: Part): Child {
     const { page, screen } = this, slot = `add:${name}`, label = screen.say(pair(data.add!.name));
     return h(Native, { key: `typing:${name}`, mount: (element: HTMLElement, life: Life) => {
-      const press = lastPress(element, life), composer = screen.writing(life).composer(element, {
-        shape: "line", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(words.create),
-        onCancel: () => { this.#typed(slot); this.life.frame(() => { this.form?.layer.element.querySelector<HTMLElement>("button[data-tone='main']")?.focus(); }); },
+      const press = lastPress(element, life), onCancel = () => { this.#typed(slot); this.#backToActs(); }, composer = screen.writing(life).composer(element, {
+        shape: "line", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(words.create), onCancel,
         send: async (typed, sending) => await page.add(name, { words: typed.trim(), key: sending.key }, press()) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(name)?.says ?? { zh: words.notSaved[0], en: words.notSaved[1] })) },
       });
       life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
+      this.#endsByEscape(element, life, onCancel);
       composer.field.focus();
     } });
+  }
+  /** Escape ends what is typed there, not the dialog around it. The words wait as a draft. */
+  #endsByEscape(element: HTMLElement, life: Life, end: () => void): void {
+    claimKeys(this.screen.ui.here, life, event => {
+      if (event.key !== "Escape" || !element.contains(event.target as Node | null)) return false;
+      end();
+      return true;
+    });
+  }
+  /** The pages below in the same dialog keep their own acts, out of sight. */
+  #backToActs(): void {
+    this.life.frame(() => { [...this.form?.layer.element.querySelectorAll<HTMLElement>("button[data-tone='main']") ?? []].find(one => one.getClientRects().length)?.focus(); });
   }
   /** Leaves the dialog for the place where all of them are at home. */
   async leaveFor({ act }: Whole): Promise<void> {
@@ -863,13 +875,14 @@ export class PageView extends View {
     const { page, screen } = this, { words: asked } = step, slot = `step:${step.id}`;
     return [
       h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-        const label = screen.say(pair(asked!.name)), press = lastPress(element, life);
+        const label = screen.say(pair(asked!.name)), press = lastPress(element, life), onCancel = () => { page.drop(); this.#backToActs(); };
         this.#restoredStep.value = this.drafts.hasOnDisk(slot) ? step.id : null;
         const composer = screen.writing(life).composer(element, {
-          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
+          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel,
           send: async (typed, sending) => await page.confirm(typed, press(), sending.key) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
         });
         this.#stepComposer = composer;
+        this.#endsByEscape(element, life, onCancel);
         life.own(() => { if (this.#stepComposer === composer) this.#stepComposer = null; if (this.#restoredStep.peek() === step.id) this.#restoredStep.value = null; });
         life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
         composer.field.focus();
@@ -952,7 +965,7 @@ export class PageView extends View {
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part;
-    if (data.as === "text") return page.data.fields[name]?.shown !== "set" || page.text(name)?.text || this.hasDraft(name) ? this.written(name, "long") : undefined;
+    if (data.as === "text") return page.text(name)?.text || this.hasDraft(name) || page.may(name) && page.data.fields[name]?.shown !== "set" ? this.written(name, "long") : undefined;
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });

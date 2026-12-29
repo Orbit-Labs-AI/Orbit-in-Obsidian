@@ -19,6 +19,14 @@ const call = (id: string, input: object, expect: string | null = null): Promise<
 const size = async (width: number, height: number) => { await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false }); await new Promise(done => setTimeout(done, 200)); };
 const MOD = process.platform === "darwin" ? 4 : 2, ALT = 1;
 const enter = (modifiers = 0) => hand.key("Enter", "Enter", 13, modifiers), escape = () => hand.key("Escape", "Escape", 27);
+/** Until three looks in a row find every part where it was, so that a picture shows the page at rest. */
+const rest = async () => {
+  const look = () => hand.run(() => JSON.stringify([...document.querySelectorAll(".orbit-dialog, .orbit-dialog *, .workspace-leaf.mod-active .orbit-view *")].slice(0, 400).map(one => { const { left, top, width, height } = one.getBoundingClientRect(); return [left, top, width, height].map(Math.round); })));
+  for (let last = await look(), still = 0, turn = 0; still < 3 && turn < 40; turn += 1) { await new Promise(done => setTimeout(done, 50)); const now = await look(); still = now === last ? still + 1 : 0; last = now; }
+};
+const picture = async (name: string) => { await rest(); await hand.picture(name); };
+/** A page below in the same dialog has buttons of its own, which nobody sees. */
+const toMain = () => hand.run(() => { [...document.querySelectorAll<HTMLElement>(".orbit-dialog button[data-tone='main']")].find(one => one.getClientRects().length)!.focus(); });
 const text = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "");
 const stands = (words: string) => hand.until(`"${words}" stands in the dialog`, words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), words);
 const titled = (title: string) => hand.until(`the page of "${title}"`, title => document.querySelector<HTMLElement>(".orbit-dialog-title :is(.cm-content, .markdown-rendered)")?.innerText.trim() === title, title);
@@ -57,11 +65,11 @@ await walk(session, hand, "project", ready, [
     await titled(name);
     await stands(say("10 项任务完成了 1 项", "1 of 10 tasks done"));
     await stands(say("24 篇笔记", "24 notes"));
-    await hand.picture("1-project");
+    await picture("1-project");
   }],
   ["what it is for is written with bold and a list, and stays", async () => {
     await onPage();
-    await hand.reach("the text", () => [...document.querySelectorAll(".orbit-dialog .orbit-text")].find(one => !one.closest(".orbit-dialog-title")));
+    await hand.reach("the text", () => [...document.querySelectorAll(".orbit-dialog :is(.orbit-hint, .orbit-shown)")].find(one => !one.closest(".orbit-dialog-title") && one.getClientRects().length));
     await hand.until("the text has the focus", () => document.activeElement?.closest(".orbit-text") && !document.activeElement.closest(".orbit-dialog-title"));
     await hand.type(say("一本带去**野外**的手册", "A guide for **the field**"));
     await enter(); await enter();
@@ -72,10 +80,10 @@ await walk(session, hand, "project", ready, [
   }],
   ["new tasks are typed one after the other without the mouse, and Escape gives the button back", async () => {
     await onPage();
-    await hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog button[data-tone='main']")!.focus(); });
+    await toMain();
     await enter(MOD);
     await hand.until("the line for a new task has the focus", () => document.activeElement?.closest(".orbit-composer"));
-    await hand.picture("2-typing");
+    await picture("2-typing");
     for (const [at, title] of [first, second].entries()) {
       await hand.type(title);
       await enter();
@@ -96,14 +104,14 @@ await walk(session, hand, "project", ready, [
   }],
   ["archived it offers the way back, by keyboard alone", async () => {
     await onPage();
-    await hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog button[data-tone='main']")!.focus(); });
+    await toMain();
     await hand.key("k", "KeyK", 75, MOD);
     await hand.until("what can be done", () => document.querySelector("[role='menu']"));
     await hand.run(archive => { [...document.querySelectorAll<HTMLElement>("[role='menuitem']")].find(one => one.innerText.trim() === archive)!.focus(); }, say("归档", "Archive"));
     await enter();
     await stands(say("取消归档", "Take out of the archive"));
-    await hand.picture("3-archived");
-    await hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog button[data-tone='main']")!.focus(); });
+    await picture("3-archived");
+    await toMain();
     await enter(MOD);
     await stands(say("进行中", "Active"));
   }],
@@ -111,8 +119,9 @@ await walk(session, hand, "project", ready, [
     await onPage();
     await hand.press("the notes in the folded line", say("24 篇笔记", "24 notes"));
     await stands(say("“Guides/Harbour”中的全部 24 篇", "All 24 in Guides/Harbour"));
-    await hand.picture("4-notes");
-    await hand.press("all of them", say("“Guides/Harbour”中的全部 24 篇", "All 24 in Guides/Harbour"));
+    await picture("4-notes");
+    await hand.until("what one has opened is in sight", () => { const dialog = document.querySelector(".orbit-dialog")!.getBoundingClientRect(), row = document.querySelector(".orbit-dialog .orbit-disclosure [role='row'][data-id]")?.getBoundingClientRect(); return row && row.top > dialog.top && row.bottom < dialog.bottom; });
+    await hand.reach("all of them", words => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].find(one => one.innerText.trim() === words), say("“Guides/Harbour”中的全部 24 篇", "All 24 in Guides/Harbour"));
     await hand.until("the line is gone", () => !document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.includes("24 in Guides/Harbour") && !document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.includes("中的全部"));
     await hand.reach("a note", note => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [role='row']")].find(row => row.innerText.includes(note)), say("笔记", "Note"));
     await hand.until("the note is open and the dialog gone", () => !document.querySelector(".orbit-dialog") && (window as any).app.workspace.getActiveFile()?.path.startsWith("Guides/Harbour/"));
@@ -121,7 +130,7 @@ await walk(session, hand, "project", ready, [
     await onPage();
     await hand.press("the way to the board", say("在看板上看全部 11 项", "All 11 on the board"));
     await hand.until("the board with its tasks", plates => !document.querySelector(".orbit-dialog") && document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-view")?.innerText.includes(plates), plates);
-    await hand.picture("5-board");
+    await picture("5-board");
   }],
   ["a long name, three hundred tasks and none at all fit at 360 px", async () => {
     const long = say("一本写给第一次去河口的人的手册".repeat(7).slice(0, 100), "The guide for everybody who comes to the estuary for the first time and wants to know every wader ok".slice(0, 100));
@@ -131,12 +140,12 @@ await walk(session, hand, "project", ready, [
     await call("detail.open", { item: big });
     await stands(say("300 项任务完成了 0 项", "0 of 300 tasks done"));
     assert.deepEqual(await wrong(), []);
-    await hand.picture("6-long-360");
+    await picture("6-long-360");
     await escape();
     await call("detail.open", { item: none });
     await titled(say("空项目", "An empty one"));
     assert.deepEqual(await wrong(), []);
     assert.doesNotMatch(await text(), /负责人|成员|决策|\b(lead|members?|decisions?|0 of)\b/i);
-    await hand.picture("7-none-360");
+    await picture("7-none-360");
   }],
 ]);

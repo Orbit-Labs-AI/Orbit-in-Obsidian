@@ -77,7 +77,7 @@ describe("the page of a project", () => {
     assert.equal(await at.world.finish(page.take(step(page, "archive"), "press")), true);
     await at.world.run();
     assert.deepEqual([now(page).state.words.en, now(page).next, page.may("name"), page.may("about"), page.may(TASKS), view.main()], ["Archived", "unarchive", false, false, false, undefined]);
-    assert.deepEqual(at.told.at(-1)?.says.en, "Archived");
+    assert.deepEqual([at.told.at(-1)?.says.en, view.part(page.parts.find(part => part.name === "about")!)], ["Archived", undefined]);
     await at.world.finish(page.take(step(page, "unarchive"), "press"));
     await at.world.run();
     assert.deepEqual([now(page).state.words.en, page.may("name")], ["Active", true]);
