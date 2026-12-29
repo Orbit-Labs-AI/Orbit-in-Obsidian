@@ -2,7 +2,6 @@ import {
   collection,
   command,
   contract as declare,
-  dialog,
   flag as yesNo,
   json as rawJson,
   list as many,
@@ -609,15 +608,6 @@ export const revertAppearancePart = settingsPart({
   when: { workspace: "team" },
 });
 
-export const switchOff = dialog({
-  id: "config.switch-off",
-  feature: "runtime.switch-modules",
-  name: { zh: "停用功能", en: "Switch off a feature" },
-  icon: "blocks",
-  size: "small",
-  input: shape({ module: line(80) }),
-});
-
 export const config = declare({
   id: "config",
   name: { zh: "设置", en: "Settings" },
@@ -632,7 +622,6 @@ export const config = declare({
     way("menu", openSettings, { id: "config.places", at: "places", icon: "settings", name: { zh: "Orbit 的设置", en: "Settings of Orbit" } }),
     revertAppearancePart,
     sharedPart,
-    switchOff,
   ],
   skill: {
     zh: "用户说设置不对或某个功能不工作时，用 config.open 打开对应设置，或用 config.update 修改设置。",

@@ -2,7 +2,6 @@ import { implement } from "../../kernel/index.ts";
 import { config, settingsTab } from "../../contracts/config.ts";
 import { screens } from "../../ui/index.ts";
 import { drawRevertAppearancePart, drawSharedPart, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "./obsidian-shared.ts";
-import { drawSwitchOff } from "./switches.ts";
 import { search } from "./search.ts";
 import { begun, finished, firstStart } from "./start.ts";
 import { settingsStay } from "./stay.ts";
@@ -26,7 +25,6 @@ export default implement(config, context => {
     gives: {
       "config.shared": drawSharedPart(me),
       "config.revert-appearance": drawRevertAppearancePart(me),
-      "config.switch-off": drawSwitchOff(stay),
     },
   };
 });

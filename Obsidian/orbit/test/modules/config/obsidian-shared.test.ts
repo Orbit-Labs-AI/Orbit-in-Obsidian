@@ -207,7 +207,6 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
         gives: {
           "config.shared": () => {},
           "config.revert-appearance": () => {},
-          "config.switch-off": () => {},
         },
       })),
     }),

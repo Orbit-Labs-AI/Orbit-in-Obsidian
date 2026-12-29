@@ -5,6 +5,7 @@ import { offer, Orbit, switchModule, updateSettings, type Setting } from "../../
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, paletteWords } from "../../../src/modules/config/start.ts";
+import { switchOffNotice } from "../../../src/modules/config/switches.ts";
 import { explained, settingsStay } from "../../../src/modules/config/stay.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -90,10 +91,15 @@ test("closed by the person, only what stood there counts as told, and an update 
   assert.equal((await begin("telemetry.send", "ui.language")).show, false);
 });
 
-test("a page without any setting is over too when it is closed", async () => {
-  const { world, orbit } = await open(), begin = async () => (await world.finish(orbit.me.call(beginStart, { settings: [] }))).out.show;
-  await world.finish(orbit.me.call(finishStart, { settings: [] }));
-  assert.equal(await begin(), false);
+test("first start never opens a modal when nothing has to be told, and switch-off notice names dependent features", { tags: ["config.first-start"] }, async () => {
+  const { world, orbit } = await open();
+  const res = await world.finish(orbit.me.call(beginStart, { settings: [] }));
+  assert.equal(res.out.show, false);
+  const one = { id: "sync", name: { zh: "同步", en: "Sync" }, what: { zh: "", en: "" }, state: "idle" as const, takes: ["git"] };
+  const dep = { id: "git", name: { zh: "Git", en: "Git" }, what: { zh: "", en: "" }, state: "idle" as const, takes: [] };
+  const [zh, en] = switchOffNotice(one, [dep]);
+  assert.ok(zh.includes("同步") && zh.includes("Git"));
+  assert.ok(en.includes("Sync") && en.includes("Git"));
 });
 
 test("the first page holds the settings that are marked for it, in their order, and none of a module that is off", async () => {
