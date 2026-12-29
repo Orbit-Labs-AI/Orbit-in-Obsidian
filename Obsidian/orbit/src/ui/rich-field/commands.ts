@@ -4,7 +4,7 @@ import { isComposingKey } from "./core.ts";
 import { FuzzySuggestModal, Scope, type EditorCommand, type InternalApp } from "./internals.ts";
 import { fieldLife } from "./ports.ts";
 import type { Shape } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
+import { standalone, type FieldLocale, FIELD_WORDS, say } from "./words.ts";
 
 export interface FieldMenuSpec {
   readonly title: string;
@@ -36,84 +36,47 @@ export interface InspectableMenuItem {
 const ALL_SHAPES: readonly Shape[] = ["line", "short", "long"];
 const BLOCK_SHAPES: readonly Shape[] = ["short", "long"];
 
-const cmd = (id: string, shapes: readonly Shape[], slash: boolean, search = false): FieldCommandEntry =>
-  search ? { id, shapes, slash, search } : { id, shapes, slash };
+const INLINE_IDS = [
+  "insert-wikilink", "insert-link", "insert-tag", "toggle-bold", "toggle-italics",
+  "toggle-strikethrough", "toggle-highlight", "toggle-code", "toggle-inline-math",
+];
+const editorId = (id: string) => `editor:${id}`;
+
+function editorCommands(shapes: readonly Shape[], slash: boolean, ids: readonly string[], search = false): FieldCommandEntry[] {
+  return ids.map(name => {
+    const id = editorId(name);
+    return search ? { id, shapes, slash, search } : { id, shapes, slash };
+  });
+}
 
 export const OBSIDIAN_FIELD_COMMANDS: readonly FieldCommandEntry[] = [
-  cmd("editor:insert-wikilink", ALL_SHAPES, true),
-  cmd("editor:insert-link", ALL_SHAPES, true),
-  cmd("editor:insert-tag", ALL_SHAPES, true),
-  cmd("editor:toggle-bold", ALL_SHAPES, true),
-  cmd("editor:toggle-italics", ALL_SHAPES, true),
-  cmd("editor:toggle-strikethrough", ALL_SHAPES, true),
-  cmd("editor:toggle-highlight", ALL_SHAPES, true),
-  cmd("editor:toggle-code", ALL_SHAPES, true),
-  cmd("editor:toggle-inline-math", ALL_SHAPES, true),
-  cmd("editor:toggle-comments", ALL_SHAPES, true),
-  cmd("editor:clear-formatting", ALL_SHAPES, true),
-  cmd("editor:undo", ALL_SHAPES, false),
-  cmd("editor:redo", ALL_SHAPES, false),
-  cmd("editor:cut", ALL_SHAPES, false),
-  cmd("editor:copy", ALL_SHAPES, false),
-  cmd("editor:paste", ALL_SHAPES, false),
-  cmd("editor:go-start", ALL_SHAPES, false),
-  cmd("editor:go-end", ALL_SHAPES, false),
-  cmd("editor:move-caret-up", ALL_SHAPES, false),
-  cmd("editor:move-caret-down", ALL_SHAPES, false),
-  cmd("editor:move-caret-left", ALL_SHAPES, false),
-  cmd("editor:move-caret-right", ALL_SHAPES, false),
-  cmd("editor:open-search", ALL_SHAPES, false, true),
-  cmd("editor:open-search-replace", ALL_SHAPES, false, true),
-  cmd("editor:set-heading", BLOCK_SHAPES, true),
-  cmd("editor:set-heading-0", BLOCK_SHAPES, true),
-  cmd("editor:set-heading-1", BLOCK_SHAPES, true),
-  cmd("editor:set-heading-2", BLOCK_SHAPES, true),
-  cmd("editor:set-heading-3", BLOCK_SHAPES, true),
-  cmd("editor:set-heading-4", BLOCK_SHAPES, true),
-  cmd("editor:set-heading-5", BLOCK_SHAPES, true),
-  cmd("editor:set-heading-6", BLOCK_SHAPES, true),
-  cmd("editor:toggle-bullet-list", BLOCK_SHAPES, true),
-  cmd("editor:toggle-numbered-list", BLOCK_SHAPES, true),
-  cmd("editor:toggle-checklist-status", BLOCK_SHAPES, true),
-  cmd("editor:cycle-list-checklist", BLOCK_SHAPES, true),
-  cmd("editor:toggle-blockquote", BLOCK_SHAPES, true),
-  cmd("editor:insert-callout", BLOCK_SHAPES, true),
-  cmd("editor:insert-codeblock", BLOCK_SHAPES, true),
-  cmd("editor:insert-mathblock", BLOCK_SHAPES, true),
-  cmd("editor:insert-table", BLOCK_SHAPES, true),
-  cmd("editor:insert-horizontal-rule", BLOCK_SHAPES, true),
-  cmd("editor:insert-footnote", BLOCK_SHAPES, true),
-  cmd("editor:insert-embed", BLOCK_SHAPES, true),
-  cmd("editor:attach-file", BLOCK_SHAPES, true),
-  cmd("editor:table-row-before", BLOCK_SHAPES, true),
-  cmd("editor:table-row-after", BLOCK_SHAPES, true),
-  cmd("editor:table-col-before", BLOCK_SHAPES, true),
-  cmd("editor:table-col-after", BLOCK_SHAPES, true),
-  cmd("editor:table-row-up", BLOCK_SHAPES, true),
-  cmd("editor:table-row-down", BLOCK_SHAPES, true),
-  cmd("editor:table-col-left", BLOCK_SHAPES, true),
-  cmd("editor:table-col-right", BLOCK_SHAPES, true),
-  cmd("editor:table-row-copy", BLOCK_SHAPES, true),
-  cmd("editor:table-col-copy", BLOCK_SHAPES, true),
-  cmd("editor:table-row-delete", BLOCK_SHAPES, true),
-  cmd("editor:table-col-delete", BLOCK_SHAPES, true),
-  cmd("editor:table-col-align-left", BLOCK_SHAPES, true),
-  cmd("editor:table-col-align-center", BLOCK_SHAPES, true),
-  cmd("editor:table-col-align-right", BLOCK_SHAPES, true),
-  cmd("editor:table-col-align-default", BLOCK_SHAPES, true),
-  cmd("editor:table-delete", BLOCK_SHAPES, true),
-  cmd("editor:indent-list", BLOCK_SHAPES, false),
-  cmd("editor:unindent-list", BLOCK_SHAPES, false),
-  cmd("editor:swap-line-up", BLOCK_SHAPES, false),
-  cmd("editor:swap-line-down", BLOCK_SHAPES, false),
-  cmd("editor:delete-paragraph", BLOCK_SHAPES, false),
-  cmd("editor:add-cursor-above", BLOCK_SHAPES, false),
-  cmd("editor:add-cursor-below", BLOCK_SHAPES, false),
-  cmd("editor:toggle-fold", BLOCK_SHAPES, false),
-  cmd("editor:fold-more", BLOCK_SHAPES, false),
-  cmd("editor:fold-less", BLOCK_SHAPES, false),
-  cmd("editor:fold-all", BLOCK_SHAPES, false),
-  cmd("editor:unfold-all", BLOCK_SHAPES, false),
+  ...editorCommands(ALL_SHAPES, true, [
+    ...INLINE_IDS,
+    "toggle-comments", "clear-formatting",
+  ]),
+  ...editorCommands(ALL_SHAPES, false, [
+    "undo", "redo", "cut", "copy", "paste", "go-start", "go-end", "move-caret-up", "move-caret-down",
+    "move-caret-left", "move-caret-right",
+  ]),
+  ...editorCommands(ALL_SHAPES, false, [
+    "open-search", "open-search-replace",
+  ], true),
+  ...editorCommands(BLOCK_SHAPES, true, [
+    "set-heading", "set-heading-0", "set-heading-1", "set-heading-2", "set-heading-3",
+    "set-heading-4", "set-heading-5", "set-heading-6", "toggle-bullet-list", "toggle-numbered-list",
+    "toggle-checklist-status", "cycle-list-checklist", "toggle-blockquote", "insert-callout",
+    "insert-codeblock", "insert-mathblock", "insert-table", "insert-horizontal-rule",
+    "insert-footnote", "insert-embed", "attach-file", "table-row-before", "table-row-after",
+    "table-col-before", "table-col-after", "table-row-up", "table-row-down", "table-col-left",
+    "table-col-right", "table-row-copy", "table-col-copy", "table-row-delete", "table-col-delete",
+    "table-col-align-left", "table-col-align-center", "table-col-align-right",
+    "table-col-align-default", "table-delete",
+  ]),
+  ...editorCommands(BLOCK_SHAPES, false, [
+    "indent-list", "unindent-list", "swap-line-up", "swap-line-down", "delete-paragraph",
+    "add-cursor-above", "add-cursor-below", "toggle-fold", "fold-more", "fold-less", "fold-all",
+    "unfold-all",
+  ]),
 ];
 
 const BUILTIN_FIELD_COMMANDS: ReadonlyMap<string, FieldCommandEntry> = new Map(
@@ -136,19 +99,9 @@ export const FIRST_TEXT_COMMANDS: readonly string[] = [
   "insert-mathblock",
   "attach-file",
   "insert-horizontal-rule",
-].map(id => `editor:${id}`);
+].map(editorId);
 
-export const INLINE_TEXT_COMMANDS: readonly string[] = [
-  "insert-wikilink",
-  "insert-link",
-  "insert-tag",
-  "toggle-bold",
-  "toggle-italics",
-  "toggle-strikethrough",
-  "toggle-highlight",
-  "toggle-code",
-  "toggle-inline-math",
-].map(id => `editor:${id}`);
+export const INLINE_TEXT_COMMANDS: readonly string[] = INLINE_IDS.map(editorId);
 
 export function allowFieldCommand(app: App, registration: FieldCommandRegistration): () => void {
   let map = MODULE_FIELD_COMMANDS.get(app);
@@ -181,14 +134,18 @@ export function allowedFieldEntries(app?: App): readonly FieldCommandEntry[] {
   return extra?.size ? [...OBSIDIAN_FIELD_COMMANDS, ...extra.values()] : OBSIDIAN_FIELD_COMMANDS;
 }
 
+function textEntry(command: EditorCommand | undefined, shape: Shape, app?: App): FieldCommandEntry | undefined {
+  if (!command || (!command.editorCallback && !command.editorCheckCallback)) return undefined;
+  const entry = resolveFieldCommand(command.id, app);
+  return entry && !entry.search && entry.shapes.includes(shape) ? entry : undefined;
+}
+
 export function isSafeTextCommand(
   command: EditorCommand | undefined,
   shape: Shape,
   app?: App,
 ): command is EditorCommand {
-  if (!command || (!command.editorCallback && !command.editorCheckCallback)) return false;
-  const entry = resolveFieldCommand(command.id, app);
-  return Boolean(entry && !entry.search && entry.shapes.includes(shape));
+  return !!textEntry(command, shape, app);
 }
 
 export function isSafeSlashCommand(
@@ -196,9 +153,7 @@ export function isSafeSlashCommand(
   shape: Shape,
   app?: App,
 ): command is EditorCommand {
-  if (!command || (!command.editorCallback && !command.editorCheckCallback)) return false;
-  const entry = resolveFieldCommand(command.id, app);
-  return Boolean(entry && !entry.search && entry.slash && entry.shapes.includes(shape));
+  return !!textEntry(command, shape, app)?.slash;
 }
 
 export function isSafePaletteCommand(
@@ -224,10 +179,10 @@ export function canRunCommand(command: EditorCommand | undefined): command is Ed
   }
 }
 
-function lookupAppCommand(app: InternalApp, entry: FieldCommandEntry): EditorCommand | undefined {
-  return entry.search
-    ? app.commands?.commands?.[entry.id] ?? app.commands?.editorCommands?.[entry.id]
-    : app.commands?.editorCommands?.[entry.id] ?? app.commands?.commands?.[entry.id];
+function lookupAppCommand({ commands }: InternalApp, { search, id }: FieldCommandEntry): EditorCommand | undefined {
+  return search
+    ? commands?.commands?.[id] ?? commands?.editorCommands?.[id]
+    : commands?.editorCommands?.[id] ?? commands?.commands?.[id];
 }
 
 export function collectSafePaletteCommands(
@@ -302,16 +257,14 @@ export function isAllowedBuiltinMenuItem(
   item: InspectableMenuItem | null | undefined,
   shape: Shape = "short",
 ): boolean {
-  if (!item || !item.section) return false;
-  if (item.dom?.classList?.contains("is-warning")) return false;
-  if (INLINE_MENU_SECTIONS.has(item.section)) return true;
-  if (item.section === "clipboard") return !item.icon || ALLOWED_CLIPBOARD_ICONS.has(item.icon);
-  if (item.section === "open") return Boolean(item.icon && ALLOWED_OPEN_ICONS.has(item.icon));
-  if (item.section === "info") return item.icon === "lucide-link";
-  if (shape === "line") return false;
-  if (BLOCK_MENU_SECTIONS.has(item.section)) return true;
-  if (INSERT_MENU_SECTIONS.has(item.section)) return !item.icon || ALLOWED_INSERT_ICONS.has(item.icon);
-  return false;
+  if (!item?.section || item.dom?.classList?.contains("is-warning")) return false;
+  const { section, icon } = item;
+  if (INLINE_MENU_SECTIONS.has(section)) return true;
+  if (section === "clipboard") return !icon || ALLOWED_CLIPBOARD_ICONS.has(icon);
+  if (section === "open") return Boolean(icon && ALLOWED_OPEN_ICONS.has(icon));
+  if (section === "info") return icon === "lucide-link";
+  return shape !== "line" && (BLOCK_MENU_SECTIONS.has(section) ||
+    INSERT_MENU_SECTIONS.has(section) && (!icon || ALLOWED_INSERT_ICONS.has(icon)));
 }
 
 export function isUnsafeMenuItem(
@@ -379,7 +332,7 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
   constructor(
     app: App,
     items: readonly EditorCommand[],
-    win: Window | null,
+    language: FieldLocale,
     restore: () => boolean,
     run: (command: EditorCommand) => void,
     signal: AbortSignal,
@@ -393,9 +346,10 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
       this.#aborted = true;
       this.close();
     };
-    const lang = detectLanguage(win);
-    this.setPlaceholder(say(FIELD_WORDS.palettePlaceholder, lang));
-    this.emptyStateText = say(FIELD_WORDS.paletteEmpty, lang);
+    this.#life.own(language.subscribe(now => {
+      this.setPlaceholder(say(FIELD_WORDS.palettePlaceholder, now));
+      this.emptyStateText = say(FIELD_WORDS.paletteEmpty, now);
+    }));
   }
 
   override onOpen(): void {
@@ -433,7 +387,7 @@ class TextCommandModal extends FuzzySuggestModal<EditorCommand> {
 export function openTextCommandPalette(
   app: InternalApp,
   shape: Shape,
-  win: Window | null,
+  language: FieldLocale | null,
   restoreFocus: () => boolean,
   signal: AbortSignal,
 ): FuzzySuggestModal<EditorCommand> | null {
@@ -442,7 +396,7 @@ export function openTextCommandPalette(
   const modal = new TextCommandModal(
     app,
     items,
-    win,
+    language ?? standalone,
     restoreFocus,
     command => {
       if (signal.aborted) return;
@@ -456,6 +410,7 @@ export function openTextCommandPalette(
 }
 
 export interface ScopeOptions {
+  readonly language?: FieldLocale | undefined;
   readonly shape: Shape;
   readonly allowCommands: boolean;
   readonly restoreFocus: () => boolean;
@@ -493,7 +448,6 @@ function hotkeysOf(app: InternalApp, id: string): readonly Hotkey[] {
 function buildFieldScope(
   app: InternalApp,
   view: EditorView,
-  win: Window | null,
   options: ScopeOptions,
 ): Scope {
   const scope = new Scope(undefined);
@@ -530,7 +484,7 @@ function buildFieldScope(
   for (const { modifiers, key } of bindings) {
     scope.register(modifiers, key, event => {
       if (isComposingKey(event, view)) return true;
-      openTextCommandPalette(app, options.shape, win, options.restoreFocus, options.signal);
+      openTextCommandPalette(app, options.shape, options.language ?? standalone, options.restoreFocus, options.signal);
       return false;
     });
   }
@@ -552,7 +506,7 @@ export function attachFieldScope(
   const enter = (): void => {
     if (options.signal.aborted) return;
     if (!scope) {
-      scope = buildFieldScope(internal, view, win, options);
+      scope = buildFieldScope(internal, view, options);
       app.keymap.pushScope(scope);
     }
     if (!rootGuard && app.scope) {

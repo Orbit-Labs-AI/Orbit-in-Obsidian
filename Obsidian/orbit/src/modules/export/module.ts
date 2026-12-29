@@ -15,11 +15,11 @@ export class ExportModule {
   readonly ui: Pick<Screens, "host" | "here">;
   readonly dialogs = new Set<{ close(): void }>();
 
-  constructor(adapter: Omit<ExportHostAdapter, "getLanguage">, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
-    this.adapter = { ...adapter, getLanguage: () => ui.host.language.peek() };
+  constructor(adapter: ExportHostAdapter, wordAdapter: WordHostAdapter, ui: Pick<Screens, "host" | "here">, memory: ExportMemory) {
+    this.adapter = adapter;
     this.wordAdapter = wordAdapter;
     this.ui = ui;
-    this.pdf = new ExportPdfModule(this.adapter, memory);
+    this.pdf = new ExportPdfModule(this.adapter, memory, () => ui.host.language.peek());
   }
 
   get settings(): PdfSettings { return this.pdf.settings; }
@@ -38,20 +38,38 @@ export class ExportModule {
     openSession(this, files, folder ?? (files.length === 1 ? files[0]!.basename : several), this.canPrint ? format ?? "pdf" : "docx");
   }
 
-  /** A PDF with the last options: it only asks where to save. */
   async quick(note: ExportNoteRef): Promise<void> {
+    const pdf = this.pdf;
+    if (pdf.unloaded || !this.canPrint) return;
+    const settings = { ...this.settings };
+    const job = pdf.createDocument([note], note.basename);
+    pdf.activeJobs.add(job);
     try {
-      const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, this.settings.lastDir || undefined);
-      if (!target || this.pdf.unloaded) return;
-      await this.pdf.exportFile(note, target);
-      await this.pdf.rememberSettings(null, desktop.dirnamePath(target));
-      if (this.pdf.unloaded) return;
+      await job.build(settings);
+      if (job.destroyed || pdf.unloaded) return;
+      if (settings.internalLinks !== "plain" && job.vaultLinks(false)) {
+        this.open([note], "pdf");
+        return;
+      }
+      await job.apply(settings);
+      if (job.destroyed || pdf.unloaded) return;
+      const desktop = await this.desktop(), target = await desktop.pickSavePath(note.basename, settings.lastDir || undefined);
+      if (!target || job.destroyed || pdf.unloaded) return;
+      const bytes = await job.printToBytes(settings);
+      await job.checkSources?.();
+      if (job.destroyed || pdf.unloaded) return;
+      await desktop.writeFile(target, bytes);
+      await pdf.rememberSettings(null, desktop.dirnamePath(target));
+      if (pdf.unloaded) return;
       this.say(wasSaved(target));
-      if (this.settings.openAfterExport) desktop.openPath(target);
+      if (settings.openAfterExport) desktop.openPath(target);
     } catch (error) {
-      if (this.pdf.unloaded) return;
+      if (pdf.unloaded) return;
       console.error(error);
       this.say(notMade(error), "crit");
+    } finally {
+      pdf.activeJobs.delete(job);
+      job.destroy();
     }
   }
 
@@ -62,12 +80,12 @@ export class ExportModule {
   }
 
   inspect(files: readonly ExportNoteRef[], title: string): Promise<WordInspectionResult> {
-    return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { renderDiagrams: false });
+    return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { isLook: true });
   }
 
   run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
     return runExportOperation(input, {
-      adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
+      adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, language: this.ui.host.language.peek(), lastDir: this.settings.lastDir,
       rememberDir: dir => this.pdf.rememberSettings(null, dir),
       fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
     });

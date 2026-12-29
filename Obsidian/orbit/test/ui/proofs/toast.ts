@@ -204,6 +204,40 @@ export const toasts: readonly Proof[] = [
     }
     await wait(screen, 11);
   } },
+  { name: "a long Undo stays visible beside Export without covering its title or footer at 900 by 600", async run({ screen }) {
+    await screen.size(900, 600);
+    await screen.run(() => orbit.speak("en"));
+    await screen.run(stand);
+    const title = "Done just before the export, with a title so long that its notice is as high as the buttons below";
+    await say(screen, title);
+    await screen.rest(60);
+    assert.equal((await standing(screen)).length, 1);
+    await screen.run(() => {
+      orbit.openDialog(orbit.grounds.get("view")!, orbit.lives.get("view")!, {
+        key: "export:autumn", title: ["导出秋季计数", "Export the autumn count"], start: {}, width: "large",
+        draw: () => orbit.createElement("div", { style: { height: "700px" } }),
+        save: { label: ["导出", "Export"], run: async () => { (window as unknown as Did).did.push("export"); } },
+      });
+    });
+    await screen.rest(300);
+    assert.deepEqual(await screen.run((title: string) => {
+      const card = document.querySelector<HTMLElement>(".orbit-toast-card")!, rect = card.getBoundingClientRect();
+      const undo = card.querySelector<HTMLElement>(".orbit-toast-actions > .orbit-button")!;
+      const clear = [".orbit-dialog-head", ".orbit-dialog-foot"].every(selector => {
+        const other = document.querySelector(selector)!.getBoundingClientRect();
+        return rect.bottom <= other.top || rect.top >= other.bottom || rect.right <= other.left || rect.left >= other.right;
+      });
+      return {
+        waits: card.hasAttribute("data-waits"), clear, title: card.innerText.includes(title),
+        undo: undo.innerText.trim(), visible: undo.getClientRects().length > 0 && getComputedStyle(undo).visibility === "visible",
+      };
+    }, title), { waits: false, clear: true, title: true, undo: "Undo", visible: true });
+    await screen.click(await screen.at(".orbit-dialog-foot [data-tone=main]"));
+    await screen.rest(300);
+    assert.deepEqual(await did(screen), ["export"]);
+    await press(screen, 1);
+    assert.deepEqual(await did(screen), [title]);
+  } },
   { name: "one notice avoids both a dialog title and its actions and waits when no corner is free", async run({ screen }) {
     await screen.run(stand);
     await screen.run(front);
@@ -586,7 +620,7 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await texts(screen), ["没有保存"]);
     await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
   } },
-  { name: "its action reads as a button beside the sentence, clearly separated and readable in light and dark", async run({ screen }) {
+  { name: "its action is a flat word beside the sentence, set apart by room and weight and readable in light and dark", async run({ screen }) {
     await screen.run(stand);
     await say(screen, "一");
     await screen.rest(60);
@@ -597,14 +631,18 @@ export const toasts: readonly Proof[] = [
       const btn = document.querySelector<HTMLElement>(".orbit-toast-actions > .orbit-button")!;
       const card = document.querySelector<HTMLElement>(".orbit-toast-card")!;
       const problems: string[] = [];
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const light = (color: string) => { pen.fillStyle = color; pen.fillRect(0, 0, 1, 1); const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => { const part = value / 255; return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: string, b: string) => { const [high, low] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (high + 0.05) / (low + 0.05); };
       for (const theme of ["orbit-light", "orbit-dark", "default-light", "default-dark", "blue-topaz-light", "blue-topaz-dark"] as const) {
         document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
         document.body.style.cssText = Object.entries(themes[theme]!).map(([k, v]) => `${k}:${v}`).join(";");
         const gap = Math.round(btn.getBoundingClientRect().left - text.getBoundingClientRect().right);
         const s = getComputedStyle(btn), cs = getComputedStyle(card);
         if (gap < 8) problems.push(`${theme}: gap ${gap} < 8`);
-        if (parseFloat(s.borderTopWidth) < 1) problems.push(`${theme}: no border (${s.borderTopWidth})`);
-        if (s.backgroundColor === "rgba(0, 0, 0, 0)" || s.backgroundColor === cs.backgroundColor) problems.push(`${theme}: no button fill (${s.backgroundColor})`);
+        if (parseFloat(s.borderTopWidth) > 0) problems.push(`${theme}: a frame (${s.borderTopWidth})`);
+        if (s.backgroundColor !== "rgba(0, 0, 0, 0)") problems.push(`${theme}: a ground at rest (${s.backgroundColor})`);
+        if (contrast(s.color, cs.backgroundColor) < 4.5) problems.push(`${theme}: ${s.color} on ${cs.backgroundColor}`);
         if (Number(s.fontWeight) < 600) problems.push(`${theme}: weight ${s.fontWeight} < 600`);
       }
       [document.body.className, document.body.style.cssText] = before as [string, string];
@@ -678,5 +716,50 @@ export const toasts: readonly Proof[] = [
     await press(screen, 1);
     await screen.rest(60);
     assert.deepEqual([await did(screen), await texts(screen)], [["draft-2"], []]);
+  } },
+  { name: "a refusal on a phone stays readable in a non-blocking banner when every corner covers a control", async run({ screen }) {
+    await screen.size(390, 780, true);
+    await screen.run(stand);
+    await screen.run(front);
+    await cover(screen, ...CORNERS);
+    await screen.run(() => {
+      orbit.toast(orbit.grounds.get("view")!, {
+        tone: "warn", lasting: true,
+        text: ["这项操作需要本人确认。请亲自点击，或用键盘确认。", "This action needs your own confirmation. Do it yourself, or confirm with the keyboard."],
+      });
+    });
+    await screen.rest(80);
+    assert.deepEqual(await screen.run(() => {
+      const stack = document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')!;
+      const card = stack.querySelector<HTMLElement>(".orbit-toast-card")!;
+      const rect = card.getBoundingClientRect();
+      return {
+        fallback: stack.hasAttribute("data-fallback"),
+        waits: card.hasAttribute("data-waits"),
+        visible: getComputedStyle(card).visibility,
+        inside: rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth,
+        text: card.querySelector(".orbit-toast-text")?.textContent,
+      };
+    }), { fallback: true, waits: false, visible: "visible", inside: true, text: "这项操作需要本人确认。请亲自点击，或用键盘确认。" });
+    const under = await screen.run(() => {
+      const rect = document.querySelector<HTMLElement>(".orbit-toast-card")!.getBoundingClientRect();
+      const button = [...document.querySelectorAll<HTMLElement>(".modal button")].find(one => {
+        const box = one.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2;
+        return x > rect.left && x < rect.right && y > rect.top && y < rect.bottom;
+      });
+      if (!button) throw new Error("no covered control under the banner");
+      const box = button.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2, spot: button.textContent };
+    });
+    await screen.click({ x: under.x, y: under.y });
+    await screen.rest(60);
+    assert.ok(await screen.run((spot: string) => (window as unknown as Front).pressed.includes(spot), under.spot), `${under.spot} under the banner is still pressed`);
+    await back(screen);
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => {
+      const stack = document.querySelector<HTMLElement>('.orbit-toast[data-place="corner"]')!;
+      return [stack.hasAttribute("data-fallback"), getComputedStyle(stack.querySelector(".orbit-toast-card")!).visibility];
+    }), [false, "visible"]);
+    await wait(screen, 60);
   } },
 ];

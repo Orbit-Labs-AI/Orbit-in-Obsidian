@@ -1,15 +1,27 @@
-import { ItemView, Keymap, type App, type View, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
-import type { Json, ViewData } from "../../kernel/index.ts";
+import { ItemView, Keymap, type App, type View, type ViewState, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import type { Live } from "../component.ts";
+import type { Line } from "../parts/menu/lines.ts";
+import type { LastPicture, LastPictures } from "../../contracts/ui.ts";
+import { Refusal, views, type Json, type Stay, type ViewData } from "../../kernel/index.ts";
 import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
+import { whenTabVisible, type VisibilityAround } from "./visibility.ts";
 
-/** What the shell gives the views: their page, their look, and the line of places above those in the middle, until it is told to end. */
+export interface AroundPictures {
+  under(): LastPicture["under"];
+  readonly storage: LastPictures;
+  ending(): boolean;
+  track(of: string): () => void;
+}
+/** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface Around {
+  readonly host: VisibilityAround;
   readonly looks: Looks;
+  readonly pictures?: AroundPictures;
   stage(place: HTMLElement, declared: Declared, seat: Seat): void;
-  line(place: HTMLElement, declared: Declared, leaf: WorkspaceLeaf): () => void;
+  places(declared: Declared, leaf: WorkspaceLeaf): Live<readonly Line[]>;
 }
 /** Whether what stands in this tab may make way for another place: Back brings it again as it was. */
 export const givesWay = (view: View) => (view as { givesWay?: boolean }).givesWay === true;
@@ -18,8 +30,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => viewType(declared.what.id);
 
+
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
-export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { looks, stage, line }: Around) {
+export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { host, looks, pictures, stage, places }: Around) {
   const { icon, name } = declared.what, data = dataOf(declared);
   return class extends ItemView {
     override navigation = data.place === "main";
@@ -27,11 +40,12 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     declare readonly titleEl?: HTMLElement;
     title: string | undefined;
     #shown: AbortController | null = null;
+    #wait: (() => void) | null = null;
     #input: unknown;
     #lost = false;
     #kept: Readonly<Record<string, unknown>> = {};
     #look: Look | null = null;
-    #page: HTMLElement | null = null;
+    #untrack: (() => void) | null = null;
     givesWay = true;
 
     getViewType() { return typeOf(declared); }
@@ -42,43 +56,62 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     override async setState(state: unknown, result: ViewStateResult) {
       await super.setState(state, result);
       const { kept, input, lost, look } = restored(data.input, state);
-      this.#kept = kept;
+      this.#kept = data.localInput ? {} : kept;
       if (!this.#shown || this.#lost !== lost || !same(this.#input, input) || this.#look?.key !== look) this.#show(input, lost, look);
     }
 
     protected override async onOpen() {
       this.contentEl.addClass("orbit-view");
       this.contentEl.tabIndex = -1;
-      if (data.place === "main") {
-        this.register(line(this.contentEl.createDiv("orbit-view-line"), declared, this.leaf));
-        this.#page = this.contentEl.createDiv("orbit-view-page");
-      }
       const start = taken(data.input, undefined);
       if (!this.#shown && start.ok) this.#show(start.value, false);
     }
-    protected override async onClose() { this.#shown?.abort(); this.#look?.end(); }
+    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#untrack?.(); this.#untrack = null; this.#shown?.abort(); this.#look?.end(); }
 
     #show(input: unknown, lost: boolean, known?: string) {
+      this.#wait?.();
+      this.#wait = null;
+      this.#untrack?.();
+      this.#untrack = null;
       this.#shown?.abort();
       this.#look?.end();
-      const renamed = () => { this.app.workspace.requestSaveLayout(); }, look = this.#look = looks.open(known, renamed);
-      this.#shown = new AbortController();
+      const lookListeners = new Set<() => void>();
+      const renamed = () => { this.app.workspace.requestSaveLayout(); }, look = this.#look = looks.open(known, renamed, () => { for (const fn of lookListeners) fn(); });
+      const shown = this.#shown = new AbortController();
       this.#input = input;
       this.#lost = lost;
       this.title = undefined;
       this.givesWay = true;
-      stage(this.#page ?? this.contentEl, declared, {
-        signal: this.#shown.signal, input, lost,
-        title: words => {
-          this.title = words;
-          this.titleEl?.setText(words);
-          (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
-        },
-        close: () => this.leaf.detach(),
-        draw: (code, screen, stay) => {
-          this.givesWay = false;
-          return code({ ...screen, look: look.value, keep: (value: Json) => { this.givesWay = true; if (this.#look === look) look.keep(value); } }, stay);
-        },
+      const leafId = (this.leaf as WorkspaceLeaf & { id?: string }).id;
+      const pictureOf = data.picture === true && pictures ? `${declared.what.id}:${look.key ?? leafId ?? "tab"}` : undefined;
+      if (pictureOf && pictures) this.#untrack = pictures.track(pictureOf);
+      const place = this.contentEl;
+      this.#wait = whenTabVisible(host, place, this.app.workspace, () => {
+        this.#wait = null;
+        if (shown.signal.aborted) return;
+        stage(place, declared, {
+          inView: true, ...data.place === "main" && { places: places(declared, this.leaf) },
+          signal: shown.signal, input, lost,
+          ...pictureOf && pictures && {
+            picture: {
+              of: pictureOf,
+              under: pictures.under(),
+              storage: pictures.storage,
+              keepOnEnd: pictures.ending,
+              onLookChange: fn => { lookListeners.add(fn); return () => lookListeners.delete(fn); },
+            },
+          },
+          title: words => {
+            this.title = words;
+            this.titleEl?.setText(words);
+            (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
+          },
+          close: () => this.leaf.detach(),
+          draw: (code, screen, stay) => {
+            this.givesWay = false;
+            return code({ ...screen, look: look.value, keep: (value: Json) => { this.givesWay = true; if (this.#look === look) look.keep(value); } }, stay);
+          },
+        });
       });
     }
   };
@@ -90,9 +123,17 @@ export function rename({ workspace }: App, types: readonly string[], { what: { i
   for (const leaf of types.flatMap(type => workspace.getLeavesOfType(type)) as (WorkspaceLeaf & { updateHeader?(): void })[]) {
     const view = leaf.view as View & { title: string; titleEl?: HTMLElement };
     if (leaf.isDeferred) {
-      if ((view.title !== NEUTRAL.title) === belongs) continue;
-      if (!belongs) saved.set(view, { title: view.title, icon: view.icon });
-      Object.assign(view, belongs ? saved.get(view) ?? { title: inLanguage([name.zh, name.en], language), icon } : NEUTRAL);
+      if (!belongs) {
+        if (view.title === NEUTRAL.title) continue;
+        saved.set(view, { title: view.title, icon: view.icon });
+        Object.assign(view, NEUTRAL);
+      } else {
+        const original = saved.get(view) ?? view;
+        const title = original.title && original.title !== NEUTRAL.title && original.title !== name.zh && original.title !== name.en
+          ? original.title : name[language];
+        if (view.title === title) continue;
+        Object.assign(view, { title, icon: original.icon === NEUTRAL.icon ? icon : original.icon });
+      }
     } else {
       if (view.titleEl?.textContent === view.getDisplayText()) continue;
       view.titleEl?.setText(view.getDisplayText());
@@ -113,6 +154,46 @@ export function besideNow({ workspace }: App, declared: Declared) {
   return null;
 }
 
+export function substitute(app: App, declared: Declared, stay: Stay, report: (error: unknown) => void) {
+  const instead = dataOf(declared).instead;
+  if (!instead) return;
+  const { workspace } = app, type = typeOf(declared);
+  const left = (name: string) => workspace.getLeavesOfType(name).find(leaf => leaf.getRoot() === workspace.leftSplit);
+  let original: ViewState | undefined, ready = false, present = false;
+  let pending = Promise.resolve();
+  const set = async (on: boolean) => {
+    const ours = left(type);
+    if (on) {
+      if (ours || stay.signal.aborted) return;
+      const native = left(instead.type);
+      if (!native) return;
+      original = native.getViewState();
+      await native.setViewState({ type, active: false, state: {} });
+    } else if (ours) {
+      if (left(instead.type)) ours.detach();
+      else await ours.setViewState({ ...original, type: instead.type, active: false });
+      original = undefined;
+    }
+  };
+  const move = () => {
+    if (!ready) return;
+    const on = present && stay.setting(instead.when);
+    pending = pending.then(() => set(on)).catch(report);
+  };
+  const stopItems = stay.items(views, items => { present = items.some(item => item.id === declared.what.id); move(); });
+  const stopSettings = stay.settings([instead.when], move);
+  workspace.onLayoutReady(() => { if (!stay.signal.aborted) { ready = true; move(); } });
+  stay.leaving(() => { stopItems(); stopSettings(); return pending.then(() => set(false)); });
+}
+
+export async function searchVault({ workspace }: App, query: string) {
+  const leaf = workspace.getLeavesOfType("search")[0] ?? workspace.getLeftLeaf(false);
+  if (!leaf) throw new Refusal("off", { zh: "无法打开 Obsidian 搜索。", en: "Obsidian Search is not available." });
+  const state = leaf.getViewState();
+  await leaf.setViewState({ type: "search", active: true, state: { ...state.type === "search" && state.state, query } });
+  await bringForward(workspace, leaf);
+}
+
 async function show({ workspace }: App, leaf: WorkspaceLeaf, declared: Declared, input?: unknown) {
   await leaf.setViewState({ type: typeOf(declared), active: true, state: input === undefined ? {} : { input } });
   await bringForward(workspace, leaf);
@@ -120,17 +201,20 @@ async function show({ workspace }: App, leaf: WorkspaceLeaf, declared: Declared,
 async function bringForward(workspace: App["workspace"], leaf: WorkspaceLeaf) {
   await workspace.revealLeaf(leaf);
   workspace.setActiveLeaf(leaf, { focus: true });
+  if (splitOf(leaf, workspace)) leaf.view.containerEl.querySelector<HTMLElement>("[data-first]")?.focus();
 }
 
 /** For a command, a sign and a link. What is open with this input comes forward: in the window one is in, else the one used last. Else a view beside the notes takes its place there and one for the middle a tab. */
 const revealing = new WeakMap<App, Map<string, Promise<void>>>();
 
 async function revealNow(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
-  const { workspace } = app, side = dataOf(declared).place === "side", open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
+  const { workspace } = app, side = dataOf(declared).place, open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
   const here = (leaf: WorkspaceLeaf) => Number(leaf.getContainer().win === win);
-  const [known] = open.filter(leaf => same(leaf.getViewState().state?.input, input)).sort((a, b) => here(b) - here(a) || (b.activeTime ?? 0) - (a.activeTime ?? 0));
+  const resume = dataOf(declared).localInput && same(input, {});
+  const [known] = open.filter(leaf => resume || same(leaf.getViewState().state?.input, input)).sort((a, b) => here(b) - here(a) || (b.activeTime ?? 0) - (a.activeTime ?? 0));
   if (known) return bringForward(workspace, known);
-  const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty", leaf = side ? open[0] ?? workspace.getRightLeaf(false) : workspace.getLeaf(empty ? false : "tab");
+  const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty", leaf = side === "main" ? workspace.getLeaf(empty ? false : "tab")
+    : open[0] ?? (side === "left" ? workspace.getLeftLeaf(false) : workspace.getRightLeaf(false));
   if (leaf) await show(app, leaf, declared, input);
 }
 
@@ -160,5 +244,5 @@ export async function change(app: App, from: WorkspaceLeaf, declared: Declared, 
   workspace.setActiveLeaf(from);
   const leaf = asked || pinned || !givesWay(from.view) ? workspace.getLeaf(asked || "tab") : from;
   await show(app, leaf, declared);
-  if (byKeyboard(event)) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-places-row button:not([tabindex='-1'])")?.focus({ preventScroll: true });
+  if (byKeyboard(event)) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-page-title button, .orbit-page-title")?.focus({ preventScroll: true });
 }

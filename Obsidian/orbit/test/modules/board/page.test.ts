@@ -55,10 +55,41 @@ class Page {
   get(id: string) { return this.screen.run((id: string) => board.get(id), id) }
   until<A extends unknown[]>(what: string, test: (...all: A) => unknown, ...all: A) { return until(this.screen, what, test, ...all) }
   is(id: string, field: keyof Known, value: unknown) { return this.until(`${id}: ${field} ${String(value)}`, (id: string, field: string, value: unknown) => board.get(id)[field as keyof Known] === value, id, field, value) }
+  async more(id: string) {
+    await this.screen.click(await this.screen.at(".orbit-page-more button"))
+    await this.line(id)
+  }
+  /** A tool of the first line, which opens its window. */
+  async tool(id: string) {
+    await this.screen.click(await this.screen.at('[data-tool="' + id + '"] > button'))
+    await this.until(id, () => document.querySelector(".orbit-popover"))
+  }
+  /** Everything one can do with a row, by the right button. */
+  async acts(row: string) {
+    await this.screen.run((row: string) => { const one = document.querySelector<HTMLElement>(row)!; one.focus(); one.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })) }, row)
+    await this.until("what one can do", () => Boolean(document.querySelector(".orbit-layer")))
+  }
+  async search() {
+    await this.screen.click(await this.screen.at(".orbit-page-find input"))
+    await this.until("the search stands open", () => { const find = document.querySelector<HTMLElement>(".orbit-page-find")!; return document.activeElement === find.querySelector("input") && !find.getAnimations({ subtree: true }).length })
+  }
+  async line(id: string) {
+    const selector = `.orbit-menu-line[data-line="${id}"]`
+    await this.until(id, (sel: string) => { const one = document.querySelector(sel); one?.scrollIntoView({ block: "nearest" }); return one }, selector)
+    await this.screen.rest(100)
+    await this.screen.click(await this.screen.at(selector))
+  }
+  async finished(id: string) {
+    await this.more("board.finished")
+    await this.line("board." + id)
+    await this.screen.key("Escape")
+    await this.screen.key("Escape")
+    await this.until("menu closed", () => !document.querySelector(".orbit-menu"))
+  }
   async press(words: string, within = "body") {
     const find = (words: string, within: string) => {
       const nameOf = (one: HTMLElement) => { const ref = one.getAttribute("aria-labelledby"); const text = ref ? ref.split(/\s+/).map(id => document.getElementById(id)?.innerText ?? "").join(" ") : one.innerText; return (text || one.innerText || "").replace(/\s+/g, " ").trim() }
-      const found = [...document.querySelectorAll<HTMLElement>(`${within} :is(button, [role=button], [role=switch], [role=menuitem], [role=menuitemradio], [role=radio], [role=option], [role=tab])`)].filter(one => one.getClientRects().length && nameOf(one).startsWith(words)).at(-1)
+      const found = [...document.querySelectorAll<HTMLElement>(`${within} :is(button, [role=button], [role=switch], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], [role=radio], [role=option], [role=tab])`)].filter(one => one.getClientRects().length && nameOf(one).startsWith(words)).at(-1)
       if (!found) return null
       found.scrollIntoView({ block: "nearest" })
       const { left, top, width, height } = found.getBoundingClientRect()
@@ -77,22 +108,25 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const words = await page.text()
     for (const part of ["Today", "Overdue", "Go on with"]) ok(words.includes(part), part)
     ok(!words.includes("Waiting for you"), "Today has no duplicate Waiting for you section")
-    await page.screen.click(await page.screen.at("input"))
+    await page.search()
     await page.screen.type("TideLog")
-    await page.until("the list with its words", () => document.querySelector("h2")!.innerText === "All tasks" && document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 2)
+    await page.until("the list with its words", () => document.querySelector("h2")!.textContent!.trim() === "All tasks" && document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 2)
     await page.screen.run(() => { document.querySelector("input")!.select() })
     await page.screen.key("Backspace")
-    await page.until("Today again", () => document.querySelector("h2")!.innerText === "Today")
+    await page.until("Today again", () => document.querySelector("h2")!.textContent!.trim().startsWith("Today"))
   }))
 
-  test("a press on a count shows exactly so many, a second one all again; what is hidden is said in the foot", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
-    const shown = (count: number) => document.querySelector(".orbit-foot-line")!.textContent!.startsWith(`${count} shown`), before = await page.screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!)), count = await page.screen.run(() => Number([...document.querySelectorAll<HTMLElement>(".orbit-filter-chip")].find(one => one.innerText.startsWith("Overdue"))!.innerText.match(/\d+/)![0]))
-    await page.press("Overdue", ".orbit-page-controls")
+  test("a press on a count shows exactly so many, a second one all again, and the filter names it as well", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
+    const rows = () => Number(document.querySelector(".orbit-list")!.getAttribute("aria-rowcount"))
+    const before = await page.screen.run(rows)
+    const count = await page.screen.run(() => Number([...document.querySelectorAll<HTMLElement>(".orbit-page-counts .orbit-filter-chip")].find(one => one.innerText.startsWith("Overdue"))!.innerText.match(/\d+/)![0]))
+    await page.press("Overdue", ".orbit-page-counts")
     await page.until("only those", (count: number) => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === count, count)
-    ok(await page.screen.run(shown, count))
-    ok((await page.text()).includes("left out by filters"))
-    await page.press("Overdue", ".orbit-page-controls")
-    await page.until("all again", shown, before)
+    strictEqual(await page.screen.run(() => document.querySelector(".orbit-page-counts [aria-pressed=true]")?.textContent?.startsWith("Overdue")), true)
+    await page.tool("board.filter")
+    await page.press("Overdue", ".orbit-popover")
+    await page.screen.key("Escape")
+    await page.until("all again", (n: number) => !document.querySelector(".orbit-page-counts [aria-pressed=true]") && Number(document.querySelector(".orbit-list")!.getAttribute("aria-rowcount")) === n, before)
   }))
 
   test("a click opens the dialog, New task the empty one", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
@@ -101,11 +135,11 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("the dialog", () => document.querySelector(".orbit-dialog"))
     await page.screen.key("Escape")
     await page.until("closed", () => !document.querySelector(".orbit-dialog"))
-    await page.press("New task", ".orbit-page-tools")
+    await page.press("New task", ".orbit-page-actions")
     await page.until("an empty dialog", () => document.querySelector(".orbit-dialog"))
   }))
 
-  test("the state changes at the word in the row, the foot says so, and Mod+Z takes it back", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
+  test("the state changes at the word in the row, the foot says so, and Mod+Z takes it back", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list", fields: ["status", "due"] } }, async page => {
     const id = await page.screen.run(() => [...board.keys].find(([id]) => board.get(id).status === "backlog" && document.querySelector(`[data-id="${board.keys.get(id)}"]`))![0])
     await page.screen.click(await page.screen.at(`${lineOf(page.key(id))} [data-fact=status] .orbit-editable-word`))
     await page.press("Start", ".orbit-layer")
@@ -116,7 +150,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.is(id, "status", "backlog")
   }))
 
-  test("done with a click is taken back by the message and by Mod+Z", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
+  test("done with a click is taken back by the message and by Mod+Z", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list", fields: ["status", "due"] } }, async page => {
     const id = await page.screen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "in-progress" && ![...board.keys].some(([one]) => board.get(one).parent === key) && document.querySelector(`[data-id="${key}"]`))![0]), done = async () => {
       await page.until("its row", (line: string) => document.querySelector(`${line} [data-fact=status] .orbit-editable-word`), lineOf(page.key(id)))
       await page.screen.click(await page.screen.at(`${lineOf(page.key(id))} [data-fact=status] .orbit-editable-word`))
@@ -224,9 +258,8 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       const { screen } = page
       const selector = `[data-id$="${page.key("proof")}"]`
       const height = await screen.run((selector: string) => document.querySelector(selector)!.getBoundingClientRect().height, selector)
-      ok(await screen.run((selector: string) => document.querySelector(selector)!.textContent!.includes("1 of 2"), selector))
-      await page.press("Display", ".orbit-page-tools")
-      await page.press("Advanced", ".orbit-layer")
+      ok(await screen.run((selector: string) => document.querySelector(selector)!.textContent!.includes("2 subtasks, 1 done"), selector))
+      await page.tool("board.arrange")
       await page.press("Compact", ".orbit-layer")
       await screen.key("Escape")
       await page.until("a smaller row", (selector: string, height: number) => document.querySelector(selector)!.getBoundingClientRect().height < height, selector, height)
@@ -314,12 +347,12 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.is(child, "status", was.status)
   }))
 
-  test("Done and Archive take the subtasks along at once and say how many; one that somebody changes in the same moment stops it, and nothing is written", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async page => {
+  test("Done and Archive take the subtasks along at once and say how many; one that somebody changes in the same moment stops it, and nothing is written", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list", fields: ["status", "due"] } }, async page => {
     const [parent, child] = await page.screen.run(() => { const keys = [...board.keys], open = (id: string) => !["done", "canceled"].includes(board.get(id).status); for (const [id, key] of keys) if (open(id) && document.querySelector(`[data-id="${key}"]`)) { const below = keys.filter(([one]) => board.get(one).parent === key); const child = below.find(([one]) => open(one)); if (child) return [id, child[0]] as const } throw new Error("no such family") })
     const line = lineOf(page.key(parent)), menu = async (words: string) => {
       await page.until("the row", (line: string) => { const at = document.querySelector(line), body = document.querySelector(".orbit-page-body")!; if (at) at.scrollIntoView({ block: "center" }); else body.scrollTop = body.scrollTop + body.clientHeight < body.scrollHeight - 2 ? body.scrollTop + body.clientHeight * 0.7 : 0; return at }, line)
       await page.screen.rest(120)
-      await page.screen.click(await page.screen.at(`${line} .orbit-unfolding-action`))
+      await page.acts(line)
       await page.press(words, ".orbit-layer")
     }
     const elsewhere = () => page.screen.run((id: string) => { document.addEventListener("click", () => { void board.change(id, { title: "Another name for it" }) }, { capture: true, once: true }) }, child)
@@ -340,10 +373,10 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await says("archived, and how many went along", ": Archived, with (1 subtask|\\d+ subtasks)")
     await page.is(parent, "archived", true)
     await page.is(child, "archived", true)
-    await page.until("the foot after its messages", () => { const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(one => one.innerText.startsWith("Close")); close?.click(); return !close && document.querySelector(".orbit-foot-line")!.textContent!.includes("shown") })
-    await page.press("Show archived ones", ".orbit-foot-line")
+    await page.until("the foot after its messages", () => { const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(one => one.innerText.startsWith("Close")); close?.click(); return !close })
+    await page.finished("archived")
     await page.until("in the list, with its mark", (line: string) => document.querySelector<HTMLElement>(line)?.innerText.includes("Archived"), line)
-    await page.press("Hide archived ones", ".orbit-foot-line")
+    await page.finished("archived")
     await page.until("away again", (line: string) => !document.querySelector(line), line)
   }))
 
@@ -353,7 +386,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const remove = async () => {
       await page.until("the row", (line: string) => { const at = document.querySelector(line), body = document.querySelector(".orbit-page-body")!; if (at) at.scrollIntoView({ block: "center" }); else body.scrollTop = body.scrollTop + body.clientHeight < body.scrollHeight - 2 ? body.scrollTop + body.clientHeight * 0.7 : 0; return at }, line)
       await page.screen.rest(120)
-      await page.screen.click(await page.screen.at(`${line} .orbit-unfolding-action`))
+      await page.acts(line)
       await page.until("Delete is the last and stands by itself", () => { const last = [...document.querySelectorAll<HTMLElement>(".orbit-layer button")].filter(one => one.getClientRects().length).at(-1); return last?.innerText.trim() === "Delete" && getComputedStyle(last).borderTopWidth === "1px" })
       await page.press("Delete", ".orbit-layer")
       await gone(parent, true)
@@ -366,8 +399,8 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await gone(parent, false)
     await gone(child, false)
     const all = await remove()
-    await page.until("the foot after its messages", () => { const close = [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-foot-line button")].find(one => one.innerText.startsWith("Close")); close?.click(); return !close && document.querySelector(".orbit-foot-line")!.textContent!.includes("shown") })
-    await page.press(`${all} deleted`, ".orbit-foot-line")
+    await page.until("the foot after its messages", () => { const close = [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-foot-line button")].find(one => one.innerText.startsWith("Close")); close?.click(); return !close })
+    await page.more("board.trash")
     await page.until("the trash with both, the day and who did it", (names: { parent: string; child: string }, all: number) => { const words = document.body.innerText; return document.querySelector("h2")!.innerText === "Trash" && [names.parent, names.child, "today", `${all} deleted`].every(one => words.toLowerCase().includes(one.toLowerCase())) && document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.innerText.startsWith(names.parent) }, names, all)
     await page.screen.run((title: string) => { [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.startsWith(title))!.setAttribute("data-try", "") }, names.parent)
     const restore = await page.screen.at("[data-try] .orbit-unfolding-action")
@@ -376,13 +409,13 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await gone(child, false)
     await page.until("one message, and no refusal after it", (title: string) => { const words = document.querySelector(".orbit-foot-line")!.textContent!; return words.includes(`${title} is back`) && !words.includes("Not available") }, names.parent)
     await page.until("empty", () => document.querySelector(".orbit-page-body")!.textContent!.includes("The trash is empty"))
-    await page.press("Back to the tasks", ".orbit-page-tools")
+    await page.press("Back to the tasks", ".orbit-page-actions")
     await page.until("the list again", () => document.querySelector("h2")!.innerText === "All tasks")
   }))
 
   test("a value that somebody else changes while one types stands beside the draft, and nothing is written before one has decided", { timeout: 55_000, tags: ["board.in-place"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table", fields: ["estimate", "due", "priority"] } }, async page => {
     const [id] = (await page.titles()).map(key => [...page.keys].find(([, one]) => one === key)![0]).slice(2), cell = (field: string) => `${lineOf(page.key(id!))} [data-fact=${field}] .orbit-editable-word`, theirs = (set: object) => page.screen.run((id: string, set: object) => board.change(id, set), id!, set)
-    const says = (...words: string[]) => page.until(words.join(", "), (words: string[]) => words.every(one => document.querySelector(".orbit-layer")?.textContent?.includes(one)), words), closed = () => page.until("closed", () => !document.querySelector(".orbit-layer"))
+    const says = (...words: string[]) => page.until(words.join(", "), (words: string[]) => words.every(one => document.querySelector(".orbit-layer")?.textContent?.includes(one)), words), closed = () => page.until("closed", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
     await page.screen.click(await page.screen.at(cell("estimate")))
     await page.until("the field", () => document.querySelector(".orbit-layer input"))
     await page.screen.click(await page.screen.at(".orbit-layer input"))
@@ -477,7 +510,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       await page.screen.key(key)
       await page.until(`${key} opens ${shows}`, (shows: string) => document.querySelector(".orbit-layer")?.textContent?.includes(shows), shows)
       await page.screen.key("Escape")
-      await page.until("closed", () => !document.querySelector(".orbit-layer"))
+      await page.until("closed", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
     }
     await focus()
     await page.screen.key("/")
@@ -492,6 +525,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await screen.run(() => { window.ended = 0; document.querySelector(".orbit-page-find input")!.addEventListener("compositionend", () => { window.ended! += 1 }); document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() })
     await screen.key("/")
     await screen.type("ship")
+    strictEqual(await screen.run(() => (document.activeElement as HTMLInputElement).selectionStart), 4, "immediate typing after slash leaves the caret after the text")
     await wide(360)
     deepStrictEqual(await field(), { here: true, seen: true, says: "ship", ended: 0 })
     await screen.type("XL")
@@ -500,13 +534,13 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     deepStrictEqual(await field(), { here: true, seen: true, says: "shipXLzhong", ended: 0 })
     await screen.type("中")
     deepStrictEqual(await field(), { here: true, seen: true, says: "shipXL中", ended: 1 })
-    ok(await screen.run(() => [".orbit-page-head", ".orbit-page-tools"].every(one => getComputedStyle(document.querySelector(one)!).visibility === "visible")), "with room again, the search is back in its place beside name and tools")
+    ok(await screen.run(() => [".orbit-page-title", ".orbit-page-more"].every(one => getComputedStyle(document.querySelector(one)!).visibility === "hidden")), "the search stays over the title even after widening")
     /** Each width at once, without waiting for a picture; what is measured on the way is looked at as well. */
     const sweep = (typing: boolean, step: number) => screen.run((typing: boolean, step: number) => {
       const place = document.querySelector<HTMLElement>("#place")!, top = place.querySelector<HTMLElement>(".orbit-page-top")!, field = top.querySelector("input")!, find = field.closest(".orbit-page-find")!, box = Element.prototype.getBoundingClientRect, lost: string[] = [], steps: string[] = []
       let width = 0
       const look = (when: string) => { if (typing && (!field.getClientRects().length || document.activeElement !== field)) lost.push(`${width} ${when} ${top.dataset["fold"]}`) }
-      if (!typing) (document.activeElement as HTMLElement).blur()
+        if (!typing) top.querySelector<HTMLButtonElement>(".orbit-page-find > button")!.click()
       find.getBoundingClientRect = function () { look("tried"); return box.call(this) }
       for (width = 1440; width >= 320; width -= step) {
         place.style.inlineSize = `${width}px`
@@ -537,44 +571,84 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     deepStrictEqual(says, { seen: true, thrown: [] }, "another window in front hides no field, and a board that closes while one types leaves no error")
   }))
   for (const lang of ["zh", "en"] as const) test(`nothing in the head moves while one types, whoever the matches belong to, and a person chosen in Filter is always seen there (${lang})`, { timeout: 40_000, tags: ["board.search", "board.filter"] }, () => stand({ data: "ugly", team: true, lang, view: { layout: "list" }, size: [1300, 900] }, async page => {
-    const { screen } = page, faces = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-gathers button")].map(one => `${one.textContent!.trim().replace(/\s*(\d+)$/, " $1")}${one.getAttribute("aria-pressed") === "true" ? " on" : ""}`))
-    const stands = () => screen.run((line: string) => [...document.querySelectorAll<HTMLElement>(`.orbit-page-top :is(button, input, h2), :is(${line})[data-kind=row]`)].filter(one => one.getClientRects().length > 0 && (one.closest(".orbit-page-top") || one === document.querySelector(`:is(${line})[data-kind=row]`))).map(one => {
-      const { left, top, width, height } = one.getBoundingClientRect(), row = !one.closest(".orbit-page-top")
-      return [row ? "first row" : one.innerText.replace(/[\d\s]+/g, ""), left, top, ...row ? [] : [width, height]].map(part => typeof part === "number" ? Math.round(part * 10) / 10 : part).join(" ")
-    }), LINE)
-    const shown = await screen.run(() => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]))
+    const { screen } = page, stands = () => screen.run(() => {
+      const field = document.querySelector(".orbit-page-find input")!.getBoundingClientRect()
+      return [field.left, field.top, field.width, field.height]
+    })
+    const shown = await screen.run(() => board.all().length)
     await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `person:new-user-${n}` }] }) })
-    await page.until("eight more", (all: number) => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]) === all, shown + 8)
-    const before = await stands(), eight = (await faces()).map(one => one.split(" ").slice(0, -1).join(" "))
-    strictEqual(eight.length, 8)
-    await screen.click(await screen.at(".orbit-page-find input"))
+    await page.until("eight more", (all: number) => board.all().length === all, shown + 8)
+    await page.search()
+    const before = await stands()
     for (const part of ["p", "robe-", "collection"]) {
       await screen.type(part)
       await screen.rest(120)
       deepStrictEqual(await stands(), before, `after "${part}"`)
     }
     await page.until("only the new ones", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 8)
-    const name = lang === "zh" ? "尚未识别的人" : "Somebody not known yet", choose = async () => { await page.press(lang === "zh" ? "筛选" : "Filter", ".orbit-page-tools"); await screen.click(await screen.run((name: string) => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-popover button")].find(one => one.innerText.includes(name))!, { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } }, name)); await screen.rest(120); await screen.key("Escape") }
+    await screen.click(await screen.at(".orbit-page-find button"))
+    const name = lang === "zh" ? "尚未识别的人" : "Somebody not known yet", choose = async () => { await page.tool("board.filter"); await screen.click(await screen.run((name: string) => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-popover button")].find(one => one.innerText.includes(name))!, { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } }, name)); await screen.rest(120); await screen.key("Escape") }
     await choose()
     await page.until("one task", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 1)
-    deepStrictEqual((await faces()).slice(8), [`${name} 1 on`])
+    ok(await screen.run((name: string) => document.querySelector(".orbit-page-counts [data-removable]")?.textContent?.includes(name), name))
+    await page.search()
     await screen.run(() => { document.querySelector<HTMLInputElement>(".orbit-page-find input")!.focus(); document.querySelector<HTMLInputElement>(".orbit-page-find input")!.select() })
     await screen.key("Backspace")
     await page.until("the search is empty", () => document.querySelector<HTMLInputElement>(".orbit-page-find input")!.value === "")
     await screen.rest(120)
-    deepStrictEqual((await faces()).filter(one => one.endsWith(" on")), [`${name} 1 on`], "without a search too, though he isn't one of the eight")
+    ok(await screen.run((name: string) => document.querySelector(".orbit-page-counts [data-removable]")?.textContent?.includes(name), name), "a person stays visible without a search too")
   }))
-  test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and the menu changes the state", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
+  test("at rest the search is only its magnifier; keys open it to the left without moving what stands at its right, words keep it open and Escape closes it", { timeout: 40_000, tags: ["board.search"] }, () => stand({ lang: "en", view: { layout: "list" }, size: [1300, 900] }, async page => {
+    const { screen } = page, look = async () => {
+      await page.until("the search stands still", () => !document.querySelector<HTMLElement>(".orbit-page-find")!.getAnimations({ subtree: true }).length)
+      return screen.run(() => {
+        const top = document.querySelector<HTMLElement>(".orbit-page-top")!, find = top.querySelector<HTMLElement>(".orbit-page-find")!, field = find.querySelector(".orbit-page-field")!.getBoundingClientRect(), input = find.querySelector("input")!
+        return { finding: "finding" in top.dataset, wide: Math.round(field.width), end: Math.round(field.right), others: [...top.querySelectorAll(".orbit-page-actions > :not(.orbit-page-find)")].map(one => Math.round(one.getBoundingClientRect().left)), here: document.activeElement === input, says: input.value }
+      })
+    }
+    const row = () => screen.run(() => { document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() }), away = async () => screen.mouse("mouseMoved", await screen.at(".orbit-list-line[data-kind=row]"))
+    await away()
+    await row()
+    const rest = await look()
+    ok(rest.wide > 0 && rest.wide < 60 && !rest.finding && !rest.here, JSON.stringify(rest))
+    ok(await screen.run(() => getComputedStyle(document.querySelector(".orbit-page-field input")!, "::placeholder").opacity === "0"), "no placeholder at rest")
+    ok(await screen.run(() => matchMedia("(hover: hover) and (pointer: fine)").matches))
+    await screen.move(await screen.at(".orbit-page-find .orbit-plain-field-lead"))
+    deepStrictEqual(await look(), { ...rest, wide: 208 }, "pointing opens the field without taking focus")
+    await away()
+    deepStrictEqual(await look(), rest)
+    await page.search()
+    deepStrictEqual(await look(), { ...rest, wide: 208, here: true }, "clicking the magnifier focuses the input")
+    await away()
+    await screen.key("Escape")
+    deepStrictEqual(await look(), rest)
+    await row()
+    await screen.key("/")
+    deepStrictEqual(await look(), { ...rest, wide: 208, here: true })
+    await screen.type("ship")
+    await screen.run(() => { (document.activeElement as HTMLElement).blur() })
+    deepStrictEqual(await look(), { ...rest, wide: 208, says: "ship" }, "words in the field keep it open after focus leaves")
+    ok(await screen.run(() => {
+      const frame = document.querySelector(".orbit-page-find .orbit-field-frame-control")!, style = getComputedStyle(frame)
+      return style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.borderBottomColor === "rgba(0, 0, 0, 0)"
+    }), "an active search without focus has a filled ground rather than an underline")
+    await page.search()
+    await screen.key("Escape")
+    await screen.key("Escape")
+    await away()
+    deepStrictEqual(await look(), rest, "Escape empties the field, then closes it to its magnifier")
+  }))
+  test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and what one can do with a task opens with the task", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
     const found = await page.screen.run(() => ({
       small: [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=radio], [role=tab], input")].filter(one => one.getClientRects().length && !one.closest("[data-unseen]")).map(one => ({ name: one.className, high: Math.round(one.getBoundingClientRect().height) })).filter(one => one.high < 44),
       sideways: [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length,
     }))
     deepStrictEqual(found.sideways, 0)
     deepStrictEqual([...new Set(found.small.map(one => `${one.name} ${one.high}`))], [])
+    strictEqual(await page.screen.run(() => document.querySelectorAll(".orbit-list-actions, .orbit-stems-tools").length), 0, "a row has no signs of its own there")
     const [first] = await page.titles()
-    await page.screen.click(await page.screen.at(`${lineOf(first!)} .orbit-unfolding-action`))
-    await page.press("Change the state", ".orbit-layer")
-    await page.until("its steps", () => document.querySelector(".orbit-layer")?.textContent?.includes("Done"))
+    await page.screen.click(await page.screen.at(`${lineOf(first!)} .orbit-list-words`))
+    await page.until("the task and its acts", () => document.querySelector(".orbit-dialog")?.textContent?.includes("All actions"))
   }))
 
   test("table: one-height rows, sticky title, column sizing by pointer/key/double-click, reordering synced with Display, header sort, in-place edits with Undo, and focus hint on cut title", { timeout: 55_000, tags: ["board.layout-table", "board.fields", "board.sort"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
@@ -585,7 +659,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     const colWidth = (index: number) => page.screen.run((i: number) => Math.round(document.querySelectorAll(".orbit-table-name")[i]!.getBoundingClientRect().width), index)
     const lineAt = (index: number) => page.screen.run((i: number) => { const box = document.querySelectorAll(".orbit-table-name")[i]!.getBoundingClientRect(); return { x: Math.round(box.right - 5), y: Math.round(box.top + box.height / 2) } }, index)
     const initialHeads = await heads()
-    deepStrictEqual(initialHeads, ["Title", "Status", "Assignee", "Due date", "Priority", "Project", "Waits for"])
+    deepStrictEqual(initialHeads, ["Title", "Status", "Assignee", "Due date", "Priority", "Waits for"], "the project stands above each group, so it has no column")
     const beforeW = await colWidth(2), handle = await lineAt(2)
     await page.screen.drag(handle, { x: handle.x + 50, y: handle.y })
     await page.screen.rest(80)
@@ -625,48 +699,50 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
 
   test("Display chooses fields, grouping, order, levels and closed tasks across Table, List and Columns", { timeout: 55_000, tags: ["board.fields", "board.group-by"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
     await page.until("table grid", () => document.querySelectorAll(".orbit-table-line[data-kind=row]").length > 5)
-    const openCount = await page.screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!))
-    await page.press("Display", ".orbit-page-tools")
-    await page.until("display popover", () => document.querySelector(".orbit-layer")?.textContent?.includes("Group by"))
-    await page.press("Show finished ones", ".orbit-layer")
-    await page.until("finished included", (n: number) => parseInt(document.querySelector(".orbit-foot-line")!.textContent!) > n, openCount)
+    const openCount = await page.screen.run(() => Number(document.querySelector(".orbit-table-view")!.getAttribute("aria-rowcount")))
+    await page.finished("done")
+    await page.until("finished included", (n: number) => Number(document.querySelector(".orbit-table-view")!.getAttribute("aria-rowcount")) > n, openCount)
+    await page.tool("board.arrange")
+    await page.until("arrangement", () => document.querySelector(".orbit-layer")?.textContent?.includes("Group by"))
     await page.press("Subtask levels", ".orbit-layer")
     await page.until("flat levels", () => [...document.querySelectorAll(".orbit-table-line[data-kind=row]")].every(row => row.getAttribute("aria-level") === "2"))
     await page.screen.click(await page.screen.at(".orbit-layer .orbit-editable-word", 0))
     await page.press("None", ".orbit-layer")
     await page.until("no group headings", () => document.querySelectorAll(".orbit-table-line[data-kind=group]").length === 0)
+    await page.screen.key("Escape")
+    await page.tool("board.arrange")
     await page.press("Subtasks", ".orbit-layer")
     await page.until("subtasks column", () => [...document.querySelectorAll(".orbit-table-name .orbit-table-words")].some(one => one.textContent?.includes("Subtasks")))
     await page.press("Advanced", ".orbit-layer")
     await page.press("Start date", ".orbit-layer")
     await page.until("start column", () => [...document.querySelectorAll(".orbit-table-name .orbit-table-words")].some(one => one.textContent?.includes("Start date")))
     await page.screen.key("Escape")
-    await page.until("popover closed", () => !document.querySelector(".orbit-layer"))
-    await page.press("List", ".orbit-page-controls")
+    await page.until("popover closed", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
+    await page.press("List", ".orbit-page-views")
     await page.until("list without groups and with subtasks fact", () => document.querySelector(".orbit-list") && document.querySelectorAll(".orbit-list-line[data-kind=group]").length === 0 && document.querySelector("[data-fact=subtasks]"))
-    await page.press("Columns", ".orbit-page-controls")
+    await page.press("Columns", ".orbit-page-views")
     await page.until("columns shown with status fallback", () => document.querySelectorAll(".orbit-columns-lane").length >= 3)
-    await page.press("Display", ".orbit-page-tools")
+    await page.tool("board.arrange")
     await page.until("display again", () => document.querySelector(".orbit-layer")?.textContent?.includes("Reset display"))
     await page.press("Reset display", ".orbit-layer")
     await page.screen.key("Escape")
-    await page.until("popover closed again", () => !document.querySelector(".orbit-layer"))
+    await page.until("popover closed again", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
   }))
 
   test("below 510 px the table becomes the list, with 44 px touch targets and no sideways page scroll", { timeout: 40_000, tags: ["board.layout-table"] }, () => stand({ lang: "en", view: { layout: "table" }, size: [360, 740, true] }, async page => {
     await page.until("list takes over", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 3)
     strictEqual(await page.screen.run(() => document.querySelector(".orbit-table-view")), null)
-    const sideways = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length)
-    strictEqual(sideways, 0)
+    const sideways = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, body")].filter(one => one.scrollWidth > one.clientWidth + 1).map(el => [el.className, el.clientWidth, el.scrollWidth]))
+    deepStrictEqual(sideways, [])
   }))
 
   test("a layout of another module stands beside the board's own: it draws what the view shows, its rows take the keys of the board, Display offers what it takes, and what it followed ends when one leaves it", { timeout: 55_000, tags: ["board.layouts"] }, () => stand({ data: "ugly", team: true, guests: true, lang: "en", view: { layout: "list" } }, async page => {
     const line = ".orbit-contribution .orbit-list-line[data-kind=row]", drawn = () => page.until("rows drawn by the other module", (line: string) => document.querySelectorAll(line).length > 2, line)
-    await page.press("Dependency graph", ".orbit-page-controls")
+    await page.press("Dependency graph", ".orbit-page-views")
     await drawn()
-    await page.screen.click(await page.screen.at("input"))
+    await page.search()
     await page.screen.type("TideLog")
-    await page.until("only what is found, as many as the foot says", (line: string) => { const found = document.querySelectorAll(line).length; return found > 0 && document.querySelector(".orbit-foot-line")!.textContent!.startsWith(`${found} shown`) }, line)
+    await page.until("only what is found", (line: string) => document.querySelectorAll(line).length > 0 && document.querySelector<HTMLInputElement>(".orbit-page-find input")!.value === "TideLog", line)
     await page.screen.run(() => { document.querySelector("input")!.select() })
     await page.screen.key("Backspace")
     await drawn()
@@ -680,41 +756,45 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.screen.key("Control+z")
     await page.is(id, "status", "backlog")
 
-    await page.press("Display", ".orbit-page-tools")
-    await page.until("what this layout takes", () => /Show finished ones.*Fields/.test(document.querySelector(".orbit-layer")?.textContent ?? ""))
-    strictEqual(await page.screen.run(() => /Group by|Order by|Subtask levels/.exec(document.querySelector(".orbit-layer")!.textContent!)?.[0]), undefined)
+    await page.screen.click(await page.screen.at(".orbit-page-more button"))
+    await page.until("finished tasks are offered", () => document.querySelector('[data-line="board.finished"]'))
     await page.screen.key("Escape")
-    await page.until("closed", () => !document.querySelector(".orbit-layer"))
+    await page.until("the menu is closed", () => !document.querySelector(".orbit-menu"))
+    await page.tool("board.arrange")
+    strictEqual(await page.screen.run(() => document.querySelector(".orbit-popover")!.textContent!.includes("Add field") && !document.querySelector(".orbit-popover")!.textContent!.includes("Group by")), true, "Display offers what this layout takes")
+    await page.screen.key("Escape")
+    await page.until("closed", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
 
     for (let turn = 0; turn < 3; turn++) {
-      await page.press("List", ".orbit-page-controls")
+      await page.press("List", ".orbit-page-views")
       await page.until("the list of the board", () => !document.querySelector(".orbit-contribution"))
-      await page.press("Dependency graph", ".orbit-page-controls")
+      await page.press("Dependency graph", ".orbit-page-views")
       await drawn()
     }
     await page.until("only the last one goes on", () => { const { begun, open } = board.stays(); return begun === 4 && open === 1 })
-    await page.press("List", ".orbit-page-controls")
+    await page.press("List", ".orbit-page-views")
     await page.until("none goes on", () => board.stays().open === 0)
   }))
 
-  test("a rare layout is found under Display, Advanced; when it can't be shown its place says so and the board goes on, Try again starts its module anew, and the list is one press away", { timeout: 55_000, tags: ["board.layouts"] }, () => stand({ data: "ugly", team: true, guests: true, lang: "en", view: { layout: "list" } }, async page => {
-    const layouts = () => page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-controls [role=radio]")].map(one => one.innerText + (one.getAttribute("aria-checked") === "true" ? " *" : "")))
+  test("a rare layout is found under Fields, Advanced; when it can't be shown its place says so and the board goes on, Try again starts its module anew, and the list is one press away", { timeout: 55_000, tags: ["board.layouts"] }, () => stand({ data: "ugly", team: true, guests: true, lang: "en", view: { layout: "list" } }, async page => {
+    const layouts = () => page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-views [role=radio]")].map(one => one.innerText + (one.getAttribute("aria-checked") === "true" ? " *" : "")))
     const failed = (why: string) => page.until(`could not be shown: ${why}`, (why: string) => document.querySelector<HTMLElement>(".orbit-failed-state")?.innerText.startsWith("Free arrangement could not be shown") && board.errors.at(-1)?.includes(why), why)
     const choose = async () => {
-      await page.press("Display", ".orbit-page-tools")
-      await page.until("Display", () => document.querySelector(".orbit-layer")?.textContent?.includes("timestamps; Layout: Free arrangement; Export to a canvas"))
+      await page.tool("board.arrange")
+      await page.until("Fields", () => document.querySelector(".orbit-layer")?.textContent?.includes("timestamps; Layout: Free arrangement"))
       if (!(await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-layer .orbit-filter-chip")].some(one => one.innerText.startsWith("Free arrangement"))))) await page.press("Advanced", ".orbit-layer")
       await page.press("Free arrangement", ".orbit-layer")
       await page.screen.key("Escape")
-      await page.until("closed", () => !document.querySelector(".orbit-layer"))
+      await page.until("closed", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
     }
     deepStrictEqual(await layouts(), ["Today", "List *", "Table", "Columns", "Dependency graph"])
     await choose()
     await failed("did not start")
     deepStrictEqual(await layouts(), ["Today", "List", "Table", "Columns", "Dependency graph", "Free arrangement *"])
-    await page.screen.click(await page.screen.at("input"))
+    await page.search()
     await page.screen.type("TideLog")
-    await page.until("the search goes on", () => /not shown: .*without/.test(document.querySelector(".orbit-foot-line")!.textContent!))
+    await page.until("the search goes on", () => document.querySelector<HTMLInputElement>(".orbit-page-find input")!.value === "TideLog")
+    await page.screen.click(await page.screen.at(".orbit-page-find button"))
     await page.press("Try again", ".orbit-failed-state")
     await failed("did not draw")
     await page.press("Show the list", ".orbit-failed-state")
@@ -723,16 +803,18 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("drawn", () => document.querySelector(".orbit-contribution .orbit-list-line[data-kind=row]"))
     strictEqual((await page.screen.run(() => board.errors.splice(0))).length, 2)
 
-    await page.press("Display", ".orbit-page-tools")
-    await page.press("Export to a canvas", ".orbit-layer")
-    const shown = await page.screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!))
-    strictEqual((await page.screen.run(() => board.opened.at(-1) as { readonly items: readonly string[] })).items.length, shown)
+    const shown = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-contribution [data-kind=row]")].map(one => one.dataset.id!))
+    await page.screen.click(await page.screen.at(".orbit-page-more button"))
+    await page.press("Export to a canvas", ".orbit-menu")
+    const items = await page.screen.run(() => (board.opened.at(-1) as { readonly items: readonly string[] }).items)
+    ok(shown.length > 0 && shown.every(id => items.includes(id)))
+    await page.tool("board.arrange")
     await page.press("Reset all of these", ".orbit-layer")
     await page.until("the list, as it was", () => document.querySelector("[role=radio][aria-checked=true]")!.textContent === "List" && !document.querySelector(".orbit-contribution"))
     strictEqual(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!.includes("Reset display")), false)
   }))
 
-  test("the first task is written on the empty page; when the last one is finished the page says that none is open and shows them on a press", { timeout: 40_000 }, () => stand({ data: "none", lang: "en", view: { layout: "list" } }, async page => {
+  test("the first task is written on the empty page; when the last one is finished the page says that none is open and shows them on a press", { timeout: 40_000 }, () => stand({ data: "none", lang: "en", view: { layout: "list", fields: ["status", "due"] } }, async page => {
     await page.screen.click(await page.screen.at(".orbit-page-body input"))
     await page.screen.type("Order ink")
     await page.screen.key("Enter")
@@ -753,14 +835,14 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       const said = await page.screen.run(() => document.body.textContent + [...document.querySelectorAll("[aria-label], [aria-description]")].map(one => one.getAttribute("aria-label") + " " + one.getAttribute("aria-description")).join(" "))
       strictEqual(team.exec(said)?.[0], undefined, layout)
     }
-    await page.press("显示", ".orbit-page-tools")
-    await page.until("display solo", () => document.querySelector(".orbit-layer")?.textContent?.includes("分组"))
+    await page.tool("board.arrange")
+    await page.until("fields solo", () => document.querySelector(".orbit-layer")?.textContent?.includes("高级"))
     await page.press("高级", ".orbit-layer")
     await page.screen.rest(60)
     strictEqual(team.exec(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!))?.[0], undefined, "display solo")
     await page.screen.key("Escape")
-    await page.until("display closed", () => !document.querySelector(".orbit-layer"))
-    await page.press("筛选", ".orbit-page-tools")
+    await page.until("display closed", () => !document.querySelector(".orbit-layer:not([role=tooltip])"))
+    await page.tool("board.filter")
     await page.until("the conditions", () => document.querySelector(".orbit-layer")?.textContent?.includes("Agent"))
     strictEqual(/还没有人|交给谁|负责人/.exec(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!))?.[0], undefined)
   }))
@@ -784,36 +866,42 @@ describe("measured alone, when no other page takes the processor", () => {
   test("of 2,000 tasks only what is seen is on the page, a key in the search is answered within two pictures, and one changed task draws one row", { timeout: 55_000, tags: ["board.long-lists"] }, t => stand({ data: "2000", team: true, lang: "en", view: { layout: "list" } }, async page => {
     const elements = await page.screen.run(() => document.querySelectorAll("*").length)
     ok(elements < 2500, `${elements} elements`)
+    await page.search()
     const steps = await page.screen.countSteps()
     await page.screen.run(typeInSearch, SEARCHES)
     assertSteps(t, await steps() / SEARCHES.length, 50_000, "a key in the search of a list of 2,000 tasks")
+    await page.screen.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     const drawn = await page.screen.run(async () => {
-      const rows = () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")], [first] = rows(), id = [...board.keys].find(([, key]) => first!.dataset["id"] === key)![0], touched = new Set<string>()
-      const watch = new MutationObserver(all => { for (const one of all) { const line = (one.target instanceof Element ? one.target : one.target.parentElement)?.closest<HTMLElement>(".orbit-list-line[data-kind=row]"); if (line) touched.add(line.dataset["id"]!) } })
+      const rows = () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")], present = new Set(rows().map(row => row.dataset["id"]!)), [first] = rows(), id = [...board.keys].find(([, key]) => first!.dataset["id"] === key)![0], touched = new Set<string>()
+      const watch = new MutationObserver(all => { for (const one of all) { const line = (one.target instanceof Element ? one.target : one.target.parentElement)?.closest<HTMLElement>(".orbit-list-line[data-kind=row]"); if (line && present.has(line.dataset["id"]!)) touched.add(line.dataset["id"]!) } })
       watch.observe(document.querySelector(".orbit-list")!, { subtree: true, childList: true, characterData: true, attributes: true })
       await board.change(id, { title: "Another name" })
       await new Promise(done => setTimeout(done, 400))
       watch.disconnect()
-      return { touched: touched.size, shown: rows()[0]!.innerText.includes("Another name") }
+      return { touched: [...touched], edited: first!.dataset["id"], shown: rows()[0]!.innerText.includes("Another name") }
     })
-    deepStrictEqual(drawn, { touched: 1, shown: true })
+    deepStrictEqual(drawn.touched, [drawn.edited], "only the edited row is redrawn among those already present")
+    ok(drawn.shown)
   }))
 
   test("of 2,000 tasks in the table only what is seen is drawn, search stays fast, and one changed task draws one row", { timeout: 55_000 }, t => stand({ data: "2000", team: true, lang: "en", view: { layout: "table" } }, async page => {
     const elements = await page.screen.run(() => document.querySelectorAll("*").length)
     ok(elements < 2500, `${elements} elements`)
+    await page.search()
     const steps = await page.screen.countSteps()
     await page.screen.run(typeInSearch, SEARCHES)
     assertSteps(t, await steps() / SEARCHES.length, 55_000, "a key in the search of a table of 2,000 tasks")
+    await page.screen.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
     const drawn = await page.screen.run(async () => {
-      const rows = () => [...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row]")], [first] = rows(), id = [...board.keys].find(([, key]) => first!.dataset["id"] === key)![0], touched = new Set<string>()
-      const watch = new MutationObserver(all => { for (const one of all) { const line = (one.target instanceof Element ? one.target : one.target.parentElement)?.closest<HTMLElement>(".orbit-table-line[data-kind=row]"); if (line) touched.add(line.dataset["id"]!) } })
+      const rows = () => [...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row]")], present = new Set(rows().map(row => row.dataset["id"]!)), [first] = rows(), id = [...board.keys].find(([, key]) => first!.dataset["id"] === key)![0], touched = new Set<string>()
+      const watch = new MutationObserver(all => { for (const one of all) { const line = (one.target instanceof Element ? one.target : one.target.parentElement)?.closest<HTMLElement>(".orbit-table-line[data-kind=row]"); if (line && present.has(line.dataset["id"]!)) touched.add(line.dataset["id"]!) } })
       watch.observe(document.querySelector(".orbit-table")!, { subtree: true, childList: true, characterData: true, attributes: true })
       await board.change(id, { title: "Table renamed" })
       await new Promise(done => setTimeout(done, 400))
       watch.disconnect()
-      return { touched: touched.size, shown: rows()[0]!.innerText.includes("Table renamed") }
+      return { touched: [...touched], edited: first!.dataset["id"], shown: rows()[0]!.innerText.includes("Table renamed") }
     })
-    deepStrictEqual(drawn, { touched: 1, shown: true })
+    deepStrictEqual(drawn.touched, [drawn.edited], "only the edited row is redrawn among those already present")
+    ok(drawn.shown)
   }))
 })

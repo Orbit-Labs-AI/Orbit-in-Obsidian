@@ -31,6 +31,8 @@ import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "../../src/ui/parts/dialog/dialog.ts";
 import { DependencyGraph } from "../../src/ui/parts/dependency-graph/dependency-graph.ts";
 import { examples as dependencyGraph } from "./parts/dependency-graph/examples.ts";
+import { Plane } from "../../src/ui/parts/plane/plane.ts";
+import { examples as plane } from "./parts/plane/examples.ts";
 import { Diff } from "../../src/ui/parts/diff/diff.ts";
 import { examples as diff } from "./parts/diff/examples.ts";
 import { Disclosure } from "../../src/ui/parts/disclosure/disclosure.ts";
@@ -62,11 +64,11 @@ import { List } from "../../src/ui/parts/list/list.ts";
 import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "../../src/ui/parts/metric/metric.ts";
 import { examples as page } from "./parts/page/examples.ts";
+import { Pair } from "../../src/ui/parts/pair/pair.ts";
+import { examples as pair } from "./parts/pair/examples.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
-import { examples as places } from "./parts/places/examples.ts";
 import { examples as windowSketch } from "./parts/window-sketch/examples.ts";
 import { WindowSketch } from "../../src/ui/parts/window-sketch/window-sketch.ts";
-import { Places } from "../../src/ui/parts/places/places.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "../../src/ui/parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
@@ -93,12 +95,16 @@ import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "../../src/ui/parts/state-mark/state-mark.ts";
 import { examples as stepRows } from "./parts/step-rows/examples.ts";
 import { StepRows } from "../../src/ui/parts/step-rows/step-rows.ts";
+import { examples as timeline } from "./parts/timeline/examples.ts";
+import { Timeline } from "../../src/ui/parts/timeline/timeline.ts";
 import { examples as table } from "./parts/table/examples.ts";
 import { Table } from "../../src/ui/parts/table/table.ts";
 import { Switch } from "../../src/ui/parts/switch/switch.ts";
 import { examples as switchExamples } from "./parts/switch/examples.ts";
 import { examples as textField } from "./parts/text-field/examples.ts";
 import { TextField } from "../../src/ui/parts/text-field/text-field.ts";
+import { examples as margin } from "./parts/margin/examples.ts";
+import { Margin } from "../../src/ui/parts/margin/margin.ts";
 import { examples as thread } from "./parts/thread/examples.ts";
 import { Thread } from "../../src/ui/parts/thread/thread.ts";
 import { examples as time } from "./parts/time/examples.ts";
@@ -161,11 +167,14 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
   { group: "lists", declaration: Diff.declaration, examples: diff },
+  { group: "lists", declaration: Pair.declaration, examples: pair },
   { group: "lists", declaration: List.declaration, examples: list },
   { group: "lists", declaration: StepRows.declaration, examples: stepRows },
+  { group: "lists", declaration: Timeline.declaration, examples: timeline },
   { group: "lists", declaration: Table.declaration, examples: table },
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: DependencyGraph.declaration, examples: dependencyGraph },
+  { group: "lists", declaration: Plane.declaration, examples: plane },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "charts", declaration: TrendChart.declaration, examples: trendChart },
@@ -173,9 +182,9 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "charts", declaration: Heatmap.declaration, examples: heatmap },
   { group: "charts", declaration: Diagram.declaration, examples: diagram },
   { group: "charts", declaration: ChartGrid.declaration, examples: chartGrid },
-  { group: "patterns", declaration: Places.declaration, examples: places },
   { group: "patterns", declaration: WindowSketch.declaration, examples: windowSketch },
   { group: "patterns", declaration: Page.declaration, examples: page },
+  { group: "patterns", declaration: Margin.declaration, examples: margin },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },
   { group: "patterns", declaration: FailedState.declaration, examples: failedState },

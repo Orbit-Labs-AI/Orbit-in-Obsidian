@@ -4,7 +4,7 @@ import type { Words } from "./schema.ts";
 export interface Disk {
   readonly keeps?: "app" | "power";
   list(folder: string): Promise<string[]>;
-  logs?(): Promise<string[]>;
+  logs?(skipped?: (path: string) => void): Promise<string[]>;
   read(path: string): Promise<string | undefined>;
   write(path: string, text: string): Promise<void>;
   writeWhole?(path: string, text: string): Promise<void>;
@@ -39,7 +39,7 @@ export interface Carrier {
   nudge(): void;
 }
 
-export interface Profile { readonly prefix: string; readonly author?: string; readonly groups?: string[]; readonly other?: true }
+export interface Profile { readonly prefix: string; readonly author?: string; readonly groups?: readonly string[]; readonly other?: true; readonly others?: { readonly persons: readonly string[]; readonly groups: readonly string[] } }
 
 export const anonymous = (id: string) => id === "me" || /^[a-f0-9]{32}$/.test(id);
 export function decoded(raw?: string) {
@@ -95,13 +95,35 @@ export interface Host {
   };
 }
 
-let nextPart = 0;
+class WholeWrites {
+  readonly #beforePublish = new WeakSet<object>();
+  #nextPart = 0;
 
-export async function writeWhole(disk: Disk, path: string, text: string): Promise<void> {
-  if (disk.writeWhole) return disk.writeWhole(path, text);
-  const cut = path.lastIndexOf("/") + 1, folder = path.slice(0, Math.max(0, cut - 1)), part = `${path.slice(0, cut)}.${path.slice(cut)}.${++nextPart}.part`;
-  await disk.write(part, text);
-  await disk.flush(part);
-  await disk.rename(part, path);
-  try { await disk.flush(folder); } catch { await disk.flush(folder); }
+  readonly markUnpublished = <T>(error: T): T => {
+    if (error && typeof error === "object") this.#beforePublish.add(error);
+    return error;
+  };
+
+  readonly wasUnpublished = (error: unknown): boolean => {
+    const seen = new Set<object>();
+    for (let current = error; current && typeof current === "object" && !seen.has(current); current = (current as { cause?: unknown }).cause) {
+      if (this.#beforePublish.has(current)) return true;
+      seen.add(current);
+    }
+    return false;
+  };
+
+  readonly writeWhole = async (disk: Disk, path: string, text: string): Promise<void> => {
+    if (disk.writeWhole) return disk.writeWhole(path, text);
+    const cut = path.lastIndexOf("/") + 1, folder = path.slice(0, Math.max(0, cut - 1)), part = `${path.slice(0, cut)}.${path.slice(cut)}.${++this.#nextPart}.part`;
+    try {
+      await disk.write(part, text);
+      await disk.flush(part);
+    } catch (error) { throw this.markUnpublished(error); }
+    await disk.rename(part, path);
+    try { await disk.flush(folder); }
+    catch { await disk.flush(folder); }
+  };
 }
+
+export const { markUnpublished, wasUnpublished, writeWhole } = new WholeWrites();

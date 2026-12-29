@@ -74,10 +74,10 @@ function mirroredFloor(file: string) {
   return `test/${parts[1]}`;
 }
 
-export function selectTests(dir: string, changed: string[]): Selection {
+export function selectTests(dir: string, changed: string[], candidates?: string[]): Selection {
   if (!changed.length) return { tests: [], unread: [] };
   const root = realRoot(dir);
-  const tests = discoverTestFiles(root);
+  const tests = candidates ?? discoverTestFiles(root);
   const testSet = new Set(tests);
   const affected = new Set(changed);
   if (changed.some(file => globalFiles.has(file))) return { tests, unread: [] };
@@ -109,7 +109,7 @@ export function selectTests(dir: string, changed: string[]): Selection {
           dependencies.push(edge.target);
         }
       }
-      if (file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
+      if (!candidates && file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
       for (const target of dependencies) {
         queue.add(target);
         if (!callers.has(target)) callers.set(target, new Set());
@@ -178,9 +178,18 @@ function changes(base: string) {
 
 if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   try {
-    const { values } = parseArgs({ args: process.argv.slice(3), options: { on: { type: "string" }, "at-once": { type: "string", default: "2" }, json: { type: "string" } } });
+    const { values } = parseArgs({
+      args: process.argv.slice(3),
+      options: {
+        on: { type: "string" }, "at-once": { type: "string", default: "2" }, json: { type: "string" },
+        "package-dir": { type: "string" }, shard: { type: "string" },
+      },
+    });
     const { runApps } = await import("./apps.ts");
-    process.exitCode = await runApps(resolve(import.meta.dirname, ".."), { atOnce: Number(values["at-once"]), on: values.on, json: values.json });
+    process.exitCode = await runApps(resolve(import.meta.dirname, ".."), {
+      atOnce: Number(values["at-once"]), on: values.on, json: values.json,
+      packageDir: values["package-dir"], shard: values.shard,
+    });
   } catch (error) {
     console.error(error);
     process.exitCode = 2;
@@ -189,7 +198,7 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   const dir = resolve(import.meta.dirname, "..");
   const { values, positionals } = parseArgs({
     options: {
-      changed: { type: "boolean" }, base: { type: "string" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
+      changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" }, "at-once": { type: "string" }, limit: { type: "string", default: "60" },
       times: { type: "string" }, share: { type: "string", default: "1/1" }, on: { type: "string", multiple: true, default: [] }, out: { type: "string" }, lines: { type: "boolean" },
       join: { type: "string", multiple: true },
     },
@@ -200,9 +209,13 @@ if (isEntryPoint(import.meta) && process.argv[2] === "--apps") {
   if (values.changed) {
     const selection = selectTests(dir, changes(values.base!));
     files = selection.tests;
-    if (selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
+    if (!values.list && selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
   } else {
     files = namedTests(dir, positionals);
+  }
+  if (values.list) {
+    for (const file of files) console.log(file);
+    process.exit(0);
   }
   if (!files.length) {
     console.log("No Orbit tests affected.");

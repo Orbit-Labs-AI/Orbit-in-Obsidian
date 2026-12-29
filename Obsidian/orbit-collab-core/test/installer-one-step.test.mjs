@@ -52,7 +52,7 @@ describe("one-step installer for Windows", () => {
   });
   it("the installer of a development build carries the name of its release and takes it unless -Pre, -Version or another edition says otherwise", () => {
     const own = TEAM.tagPrefix + LABEL;
-    assert.ok(installerText("install.ps1", "team", own).includes(`\n$PinnedRelease = '${own}'\n`));
+    assert.ok(installerText("install.ps1", "team", own).includes(`\r\n$PinnedRelease = '${own}'\r\n`));
     assert.ok(text.includes("if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = "));
   });
   it("mirrors the shell installer's guards: new temporary files only, team vaults, downgrades, the token's host, checked asset fields, the checksum's limit", () => {
@@ -180,7 +180,7 @@ describe("one-step installer for Windows", () => {
     const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const command = [
       '$lock = [IO.File]::Open($env:LOCKED, "Open", "Read", "Read")',
-      'try { & $env:SHELL_EXE -NoProfile -ExecutionPolicy Bypass -File $env:INSTALLER -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE } finally { $lock.Dispose() }',
+      'try { & $env:SHELL_EXE -NoProfile -ExecutionPolicy Bypass -File $env:INSTALLER -Edition team -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE } finally { $lock.Dispose() }',
     ].join("\n");
     const program = path.join(target, ".obsidian", "plugins", "orbit-identity", "main.js");
     chmodSync(program, 0o444);

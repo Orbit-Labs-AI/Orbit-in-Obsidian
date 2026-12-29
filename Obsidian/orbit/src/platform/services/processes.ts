@@ -1,6 +1,25 @@
 import { Refusal } from "../../kernel/index.ts";
 import type { ProcessCommand, ProcessHandle, ProcessOpenCommand, ProcessResult, Processes } from "../../contracts/services.ts";
 
+export const forgePrompt = Object.freeze({
+  GH_PROMPT_DISABLED: "1", NO_COLOR: "1",
+  GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "",
+});
+
+export function isForgeCredentialProbe({ program, args, env, cwd, input }: ProcessCommand): boolean {
+  if (cwd !== undefined || !env) return false;
+  const exact = (...keys: (keyof typeof forgePrompt)[]) => Object.keys(env).length === keys.length &&
+    keys.every(key => Object.hasOwn(env, key) && env[key] === forgePrompt[key]);
+  if (program === "gh" || program === "gh.exe") {
+    return input === undefined && (exact("GH_PROMPT_DISABLED", "NO_COLOR") || exact("GH_PROMPT_DISABLED")) &&
+      args[0] === "auth" && args[1] === "token" && args[2] === "--hostname" && args[3] === "github.com" &&
+      (args.length === 4 || (args.length === 6 && args[4] === "--user" && typeof args[5] === "string" && /^[a-z0-9][a-z0-9-]{0,38}$/i.test(args[5])));
+  }
+  return (program === "git" || program === "git.exe") && args.length === 2 && args[0] === "credential" && args[1] === "fill" &&
+    exact("GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE", "GIT_ASKPASS", "SSH_ASKPASS") &&
+    typeof input === "string" && /^protocol=https\nhost=github\.com\n(?:username=[a-zA-Z0-9][a-zA-Z0-9-]{0,38}\n)?\n$/.test(input);
+}
+
 export interface ProcessStats {
   readonly starts: number;
   readonly active: number;
@@ -25,7 +44,7 @@ export function outputLimit(): Refusal {
 
 interface Driver {
   run(command: ProcessCommand, signal: AbortSignal, limit: number): Promise<ProcessResult>;
-  open(command: ProcessOpenCommand, signal: AbortSignal, receive: (bytes: Uint8Array) => void): Omit<ProcessHandle, "out">;
+  open(command: ProcessOpenCommand, signal: AbortSignal, receive: (bytes: Uint8Array) => void): Omit<ProcessHandle, "out"> | Promise<Omit<ProcessHandle, "out">>;
 }
 
 function size(data: string | Uint8Array) {
@@ -33,6 +52,7 @@ function size(data: string | Uint8Array) {
 }
 
 export function manageProcesses(options: {
+  readonly windows?: boolean;
   readonly signal: AbortSignal;
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
@@ -83,6 +103,10 @@ export function manageProcesses(options: {
     else stats.active--;
   }
 
+  function snapshot<T extends ProcessOpenCommand>(command: T): T {
+    return { ...command, args: [...command.args], ...(command.env && { env: { ...command.env } }) };
+  }
+
   function track<T>(task: Promise<T>): Promise<T> {
     running.add(task);
     const forget = () => { running.delete(task); };
@@ -91,7 +115,9 @@ export function manageProcesses(options: {
   }
 
   const service: Processes = {
-    run(command, callSignal) {
+    windows: options.windows ?? false,
+    run(request, callSignal) {
+      const command = snapshot(request);
       const signal = AbortSignal.any([options.signal, lifetime.signal, callSignal]);
       return track(start(command, signal, () => {
         if (command.input !== undefined) stats.bytesIn += size(command.input);
@@ -103,7 +129,8 @@ export function manageProcesses(options: {
         }).finally(release);
       }));
     },
-    open(command, callSignal) {
+    open(request, callSignal) {
+      const command = snapshot(request);
       const stop = new AbortController();
       const signal = AbortSignal.any([options.signal, lifetime.signal, callSignal, stop.signal]);
       if (signal.aborted) throw stoppedProcess();
@@ -113,7 +140,7 @@ export function manageProcesses(options: {
         start(value) { controller = value; },
         cancel() { stop.abort(); },
       }, { highWaterMark: limit, size: chunk => chunk.byteLength });
-      const opened = start(command, signal, () => driver.open(command, signal, chunk => {
+      const receive = (chunk: Uint8Array) => {
         if (signal.aborted) return;
         stats.bytesOut += chunk.byteLength;
         if (chunk.byteLength > (controller.desiredSize ?? 0)) {
@@ -122,7 +149,11 @@ export function manageProcesses(options: {
         } else {
           controller.enqueue(chunk);
         }
-      }));
+      };
+      const opened = start(command, signal, async () => {
+        try { return await driver.open(command, signal, receive); }
+        catch (error) { release(); throw error; }
+      });
       const ended = track(opened.then(handle => handle.ended.finally(release)).then(code => {
         if (signal.aborted) throw stoppedProcess();
         controller.close();
@@ -131,13 +162,23 @@ export function manageProcesses(options: {
         controller.error(failure ?? error);
         throw failure ?? error;
       }));
+      const err = opened.then(handle => handle.err ?? handle.ended.then(() => "", () => "")).catch(() => "");
+      const folder = opened.then(handle => handle.folder ?? "");
+      void folder.catch(() => undefined);
       return {
         ended,
+        err,
+        folder,
         async write(data) {
           const handle = await opened;
           if (signal.aborted) throw stoppedProcess();
           await handle.write(data);
           stats.bytesIn += size(data);
+        },
+        async closeInput() {
+          const handle = await opened;
+          if (signal.aborted) throw stoppedProcess();
+          await handle.closeInput?.();
         },
         out: {
           async *[Symbol.asyncIterator]() {
@@ -172,7 +213,7 @@ export async function createObsidianProcesses(options: {
   readonly signal: AbortSignal;
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
-  readonly defaultCwd?: string;
+  readonly vault?: string;
 }): Promise<ProcessesController | undefined> {
   if (!options.desktop) return undefined;
   const mod = await import("../desktop/processes.ts");
@@ -180,6 +221,6 @@ export async function createObsidianProcesses(options: {
     signal: options.signal,
     ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
     ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
-    ...(options.defaultCwd !== undefined ? { defaultCwd: options.defaultCwd } : {}),
+    ...(options.vault !== undefined ? { vault: options.vault } : {}),
   });
 }

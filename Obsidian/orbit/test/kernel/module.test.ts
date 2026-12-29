@@ -2,12 +2,24 @@ import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { comments, postComment, sections } from "../kit/world/contracts/comments.ts";
 import { createTask, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, key, operation, Orbit, Refusal, shape, signal, switchModule, text, whole, type Module, type When } from "../../src/kernel/index.ts";
+import { collection, contract, give, implement, key, operation, Orbit, Refusal, shape, signal, switchModule, text, whole, writes, type Module, type When } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
+import { called } from "../kit/world/contracts/called.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => { strictEqual((error as Refusal).reason, wanted, String(error)); return true; };
+
+test("an existing caller speaks the current language without reopening the kernel", async () => {
+  let language: "zh" | "en" = "en";
+  const world = new World(9), mac = new Device(world, modules);
+  const orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), language: () => language }));
+  const words = { zh: "你好，{name}", en: "Hello, {name}" };
+  strictEqual(orbit.me.say(words, { name: "Lin" }), "Hello, Lin");
+  language = "zh";
+  strictEqual(orbit.me.say(words, { name: "Lin" }), "你好，Lin");
+  await world.finish(orbit.close());
+});
 
 test("a part starts on first need, and switched off it leaves nothing behind", { tags: ["runtime.local-readiness"] }, async () => {
   const world = new World(3), mac = new Device(world, modules), orbit = await mac.open();
@@ -55,10 +67,10 @@ test("what arrives while a part is off is there when it is on again, and its swi
 });
 
 const notes = collection({ id: "notes", feature: "notes.write", key: { id: text(40) }, fields: { text: text(50) } });
-const write = operation({ name: "notes.write", does: "write", words: { en: "Write", zh: "写" }, input: shape({ text: text(50) }) });
-const part = contract({ id: "notes", words: { en: "Notes", zh: "笔记" }, collections: [notes], operations: { write } });
+const write = operation({ id: "notes.write", does: "write", agent: "may", feature: "notes.write", ...called("Write", "写"), writes: [writes(notes, { create: true })], input: shape({ text: text(50) }) });
+const part = contract({ id: "notes", name: { en: "Notes", zh: "笔记" }, collections: [notes], operations: { write } });
 const notesPart = (code: Module["load"]): Module => ({ of: part, load: code });
-const works = implement(part, () => ({ operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } }));
+const works = implement(part, () => ({ operations: { write: (tx, input) => { tx.create(notes, input); } } }));
 
 test("a part that throws, forgets an operation or never ends does not touch the others", { tags: ["runtime.local-readiness"] }, async () => {
   for (const [code, says] of [
@@ -74,7 +86,7 @@ test("a part that throws, forgets an operation or never ends does not touch the 
   const world = new World(6), mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {
     void context.work.run({ lane: "now" }, () => new Promise(() => undefined)).catch(error => strictEqual(error.code, "too-long"));
     context.defer(() => { throw new Error("fails while leaving"); });
-    return { operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } };
+    return { operations: { write: (tx, input) => { tx.create(notes, input); } } };
   }) }))]), orbit = await mac.open();
   await world.finish(orbit.me.call(write, { text: "x" }));
   await world.finish(orbit.me.call(switchModule, { module: "notes", on: false, for: "person" }, { press: orbit.press() }));
@@ -104,8 +116,8 @@ test("a part that ends the whole program while it starts stays off after the sec
 });
 
 test("a part that needs another one goes and comes with it", { tags: ["runtime.missing-provider"] }, async () => {
-  const upper = contract({ id: "upper", words: { en: "Upper", zh: "上" }, needs: [part], operations: { ring: operation({ name: "upper.ring", does: "read", words: { en: "Ring", zh: "响" }, input: shape({}) }) } });
-  const world = new World(8), mac = new Device(world, [notesPart(async () => ({ default: works })), { of: upper, load: async () => ({ default: implement(upper, () => ({ operations: { ring: { do: () => undefined } } })) }) }]);
+  const upper = contract({ id: "upper", name: { en: "Upper", zh: "上" }, needs: [part], operations: { ring: operation({ id: "upper.ring", does: "read", agent: "may", feature: "upper.ring", ...called("Ring", "响"), input: shape({}) }) } });
+  const world = new World(8), mac = new Device(world, [notesPart(async () => ({ default: works })), { of: upper, load: async () => ({ default: implement(upper, () => ({ operations: { ring: () => undefined } })) }) }]);
   const orbit = await mac.open();
   await world.finish(orbit.me.call(upper.operations.ring, {}));
   strictEqual(orbit.part("notes").state, "running");
@@ -152,16 +164,16 @@ test("what needs somebody else is there for a person alone only while the module
 test("a starting module sees declared contributions and module states immediately, and later changes on a frame", { tags: ["runtime.service-registry"] }, async () => {
   const world = new World(71), seen: string[][] = [], enabled: boolean[] = [];
   const mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {
-    context.items(sections, items => seen.push(items.map(item => item.title)));
+    context.items(sections, items => seen.push(items.map(item => item.data.title)));
     context.modules(all => enabled.push(all.some(item => item.of.id === "comments" && item.state !== "off")));
-    context.give(sections, { title: "Later", place: 9, count: () => 0 });
     deepStrictEqual([seen, enabled], [[["Discussion"]], [true]]);
-    return { operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } };
+    return { operations: { write: (tx, input) => { tx.create(notes, input); } } };
   }) }))]);
   const orbit = await mac.open();
   await world.finish(orbit.part("notes").start());
+  await world.finish(orbit.me.call(switchModule, { module: "comments", on: false, for: "person" }, { press: orbit.press() }));
   await world.run();
-  deepStrictEqual(seen.at(-1), ["Discussion", "Later"]);
+  deepStrictEqual([seen.at(-1), enabled.at(-1)], [[], false]);
   await mac.close();
 });
 
@@ -182,13 +194,13 @@ test("an unopened collection reaches problems even when the caller handles the r
 test("contributions and signals end with their part, and a dead part cannot act", { tags: ["runtime.service-registry"] }, async () => {
   const bell = signal<number>("bell"), seen: string[][] = [], heard: number[] = [];
   let late: (() => void) | undefined;
-  const world = new World(9), mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {
-    context.give(sections, { title: "Notes", place: 9, count: () => 0 });
+  const giving = { ...part, gives: [give(sections, { id: "notes.section", feature: "notes.write", data: { title: "Notes" } })] };
+  const world = new World(9), mac = new Device(world, [...modules, { of: giving, load: async () => ({ default: implement(part, context => {
     late = () => context.emit(bell, 1);
-    return { operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } };
-  }) }))]), orbit = await mac.open();
+    return { operations: { write: (tx, input) => { tx.create(notes, input); } } };
+  }) }) }]), orbit = await mac.open();
   const end = new AbortController(), stay = orbit.stay(orbit.me, end.signal);
-  stay.items(sections, items => seen.push(items.map(item => item.title)));
+  stay.items(sections, items => seen.push(items.map(item => item.data.title)));
   stay.on(bell, value => heard.push(value));
   await world.finish(orbit.me.call(write, { text: "x" }));
   await world.run();

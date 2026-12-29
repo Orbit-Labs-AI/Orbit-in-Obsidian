@@ -6,6 +6,7 @@ import {
   flattenOneLine,
   isComposingKey,
   oneLine,
+  onScreenKeyboard,
   setLocked,
   unlocked,
 } from "../../../src/ui/rich-field/core.ts";
@@ -123,4 +124,25 @@ test("FieldOptions requires onSubmit for enter send and shape line while allowin
   ];
   assert.equal(typeof check, "function");
   assert.equal(proof.length, 5);
+});
+
+test("a window knows the keyboard on the screen by the room it takes: Enter sends from a real keyboard, also one of a tablet", { tags: ["editor.composer"] }, () => {
+  const win = (touch: boolean, width: number, height: number) => {
+    const of = { innerWidth: width, innerHeight: height, screen: { width, height }, visualViewport: { height }, matchMedia: () => ({ matches: touch }) };
+    return { shown: () => onScreenKeyboard(of as unknown as Window), turn: (next: number, tall: number, seen = tall) => Object.assign(of, { innerWidth: next, innerHeight: tall, visualViewport: { height: seen } }) };
+  };
+  const computer = win(false, 1100, 800), tablet = win(true, 820, 1180), phone = win(true, 390, 844);
+  assert.equal(computer.shown(), false);
+  computer.turn(1100, 400);
+  assert.equal(computer.shown(), false, "a low window of a computer");
+  assert.equal(tablet.shown(), false);
+  tablet.turn(820, 1180, 1125);
+  assert.equal(tablet.shown(), false, "the bar of shortcuts above a real keyboard");
+  tablet.turn(820, 1180, 800);
+  assert.equal(tablet.shown(), true, "the keyboard lies over the window");
+  tablet.turn(820, 800);
+  assert.equal(tablet.shown(), true, "the keyboard pushes the window together");
+  tablet.turn(1180, 820);
+  assert.equal(tablet.shown(), false, "turned round, with a height of its own");
+  assert.equal(phone.shown(), true, "nobody measures a phone");
 });

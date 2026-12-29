@@ -1,10 +1,4 @@
 @layer orbit.parts {
-  .orbit-step-rows {
-    display: block;
-    max-inline-size: 100%;
-    color: var(--orbit-ink);
-  }
-
   .orbit-step-rows-list {
     display: grid;
     row-gap: 0.9em;
@@ -13,7 +7,7 @@
 
   .orbit-step-rows-step {
     display: grid;
-    grid-template-columns: 2.75em minmax(0, 1fr);
+    grid-template-columns: 4em minmax(0, 1fr);
     column-gap: 0.5em;
     row-gap: 0.25em;
     align-items: start;
@@ -24,12 +18,6 @@
     grid-column: 1;
     padding-block-start: 0.25em;
     font-size: max(13px, var(--orbit-small));
-    color: var(--orbit-soft);
-  }
-
-  .orbit-step-rows-number {
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
     color: var(--orbit-soft);
   }
 
@@ -47,13 +35,9 @@
   }
 
   .orbit-step-rows-item {
-    display: flex;
-    flex-direction: column;
     gap: 0.15em;
     min-inline-size: 0;
     padding: 0.25em 0.45em;
-    border-radius: var(--orbit-round);
-    background: var(--orbit-ground);
     cursor: pointer;
     user-select: text;
     -webkit-user-select: text;
@@ -62,23 +46,6 @@
   .orbit-step-rows[data-dense] .orbit-step-rows-item {
     padding: 0.4em 0.65em;
     gap: 0.2em;
-  }
-
-  .orbit-step-rows-item:hover {
-    background: var(--orbit-near);
-  }
-
-  .orbit-step-rows-item[data-chosen] {
-    background: color-mix(in srgb, var(--orbit-here) 10%, var(--orbit-ground));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--orbit-here) 55%, var(--orbit-line));
-  }
-
-  .orbit-step-rows-item[data-cause] {
-    background: var(--orbit-near);
-  }
-
-  .orbit-step-rows-item[data-done] {
-    color: var(--orbit-soft);
   }
 
   .orbit-step-rows-head {
@@ -90,24 +57,12 @@
 
   .orbit-step-rows-sign {
     flex: none;
-    display: inline-flex;
-    align-items: center;
     padding-block-start: 0.2em;
-  }
-
-  .orbit-step-rows-title {
-    flex: 1 1 auto;
-    min-inline-size: 0;
-    line-height: 1.45;
-    overflow-wrap: anywhere;
   }
 
   .orbit-step-rows-open {
     display: inline-block;
     min-inline-size: var(--orbit-target);
-    min-block-size: var(--orbit-target);
-    cursor: pointer;
-    overflow-wrap: anywhere;
   }
 
   .orbit-step-rows-open:hover {
@@ -116,14 +71,8 @@
     text-underline-offset: 0.16em;
   }
 
-  .orbit-step-rows-item[data-unread] .orbit-step-rows-open,
-  .orbit-step-rows-item[data-unread] .orbit-step-rows-name {
-    font-weight: 600;
-  }
-
   .orbit-step-rows-after {
     margin-inline-start: 0.5em;
-    color: var(--orbit-soft);
     font-size: max(13px, var(--orbit-side));
     font-weight: 400;
   }
@@ -136,64 +85,40 @@
   }
 
   .orbit-step-rows-facts {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     column-gap: 0.9em;
     row-gap: 0.2em;
     padding-inline-start: 1.5em;
     font-size: max(13px, var(--orbit-small));
-    color: var(--orbit-soft);
     min-inline-size: 0;
   }
 
-  .orbit-step-rows-fact > .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]) {
-    background-image: none;
-  }
-
   .orbit-step-rows-fact {
-    display: inline-flex;
-    align-items: center;
     gap: 0.3em;
     max-inline-size: 100%;
-    overflow-wrap: anywhere;
   }
 
-  .orbit-step-rows-fact-name {
-    color: var(--orbit-soft);
+  .orbit-step-rows-fact-name:not([data-unseen]) {
+    flex: none;
+    max-inline-size: 50%;
+    white-space: normal;
   }
 
   .orbit-step-rows-ties {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 0.35em;
     padding-block-start: 0.15em;
   }
 
-  .orbit-step-rows-overflow {
-    grid-column: 2;
-    display: flex;
-    align-items: center;
-  }
-
   .orbit-step-rows-meets {
     grid-column: 2;
-    display: flex;
-    align-items: center;
     gap: 0.4em;
     padding-block-start: 0.2em;
     font-size: max(13px, var(--orbit-side));
-    color: var(--orbit-soft);
-  }
-
-  .orbit-step-rows-meets-words {
-    overflow-wrap: anywhere;
   }
 
   .orbit-step-rows-empty {
     padding-block: 0.85em;
-    color: var(--orbit-soft);
     overflow-wrap: anywhere;
   }
 
@@ -201,6 +126,10 @@
     .orbit-step-rows-item {
       min-block-size: var(--orbit-target);
       padding: 0.7em 0.85em;
+    }
+
+    .orbit-step-rows-fact > .orbit-editable-word {
+      min-inline-size: var(--orbit-target);
     }
 
     .orbit-step-rows-sign {

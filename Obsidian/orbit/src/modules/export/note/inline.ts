@@ -1,3 +1,4 @@
+import { Refusal } from "../../../kernel/index.ts";
 import type { Block, Heading, Inline, MarkdownTree, Mark, Span } from "../../../shared/markdown/tree.ts";
 import {
   stillRunsToPlain,
@@ -70,11 +71,11 @@ export interface ResolvedPicture {
   readonly says?: string;
 }
 
-export interface ResolvedMermaid {
+export interface ResolvedDiagram {
   readonly data: StillImageData;
   readonly width: number;
   readonly height: number;
-  readonly says?: string;
+  readonly says: string;
 }
 
 export interface NoteExportWays {
@@ -82,22 +83,23 @@ export interface NoteExportWays {
   readonly title?: string;
   readonly language?: StillLanguage;
   readonly today?: () => string;
-  readonly parseProperties?: (yaml: string) => Record<string, unknown> | null;
   readonly maxEmbedDepth?: number;
   readonly strictLineBreaks?: boolean;
   readonly note?: (
-    ref: NoteEmbedTarget,
+    ref: NoteEmbedTarget, from: string,
   ) => ResolvedNoteEmbed | null | undefined | Promise<ResolvedNoteEmbed | null | undefined>;
   readonly picture?: (ref: {
     readonly target: string;
     readonly alt: string;
     readonly width?: number;
     readonly height?: number;
-  }) => ResolvedPicture | null | undefined | Promise<ResolvedPicture | null | undefined>;
-  readonly mermaid?: (
-    source: string,
-  ) => ResolvedMermaid | null | undefined | Promise<ResolvedMermaid | null | undefined>;
+  }, from: string) => ResolvedPicture | null | undefined | Promise<ResolvedPicture | null | undefined>;
+  readonly diagram?: (language: string, source: string) => ResolvedDiagram | null | Promise<ResolvedDiagram | null>;
+  /** Gives a block that stands for a drawing which is made only once somebody sees it. */
+  readonly later?: (draw: () => Promise<Still>) => Still;
   readonly orbit?: (spec: {
+    readonly file: string;
+    readonly at: string;
     readonly info: string;
     readonly source: string;
   }) => readonly Still[] | Still | null | undefined | Promise<readonly Still[] | Still | null | undefined>;
@@ -115,7 +117,7 @@ export interface ConverterState {
   readonly maxEmbedDepth: number;
   readonly footnotes: StillFootnote[];
   readonly emittedFootnoteIds: Set<string>;
-  readonly referencedFootnotes: { id: string; block: Extract<Block, { kind: "footnote" }>; tree: MarkdownTree; linkDefs: Map<string, LinkDef>; anchors: Map<string, string>; fnPrefix: string }[];
+  readonly referencedFootnotes: { index: number; id: string; block: Extract<Block, { kind: "footnote" }>; file: string; tree: MarkdownTree; linkDefs: Map<string, LinkDef>; anchors: Map<string, string>; fnPrefix: string }[];
   inlineFootnoteSerial: number;
   headingSerial: number;
   embedSerial: number;
@@ -141,6 +143,7 @@ export function recordBlockMarks(tree: MarkdownTree, block: Block, state: Conver
 }
 
 export interface DocContext {
+  readonly file: string;
   readonly tree: MarkdownTree;
   readonly linkDefs: Map<string, LinkDef>;
   readonly footnoteDefs: Map<string, Extract<Block, { kind: "footnote" }>>;
@@ -158,6 +161,7 @@ export function buildDocContext(
   fnPrefix: string,
   depth: number,
   ancestors: ReadonlySet<string>,
+  file: string,
 ): DocContext {
   const linkDefs = collectLinkDefinitions(tree);
   const footnoteDefs = collectFootnoteDefinitions(tree);
@@ -195,7 +199,7 @@ export function buildDocContext(
     }
   }
 
-  return { tree, linkDefs, footnoteDefs, anchors, headingIds, blockIds, fnPrefix, depth, ancestors };
+  return { tree, file, linkDefs, footnoteDefs, anchors, headingIds, blockIds, fnPrefix, depth, ancestors };
 }
 
 export function noteUnusedFootnotes(ctx: DocContext, state: ConverterState): void {
@@ -292,10 +296,10 @@ export function pictureBlock(picture: PlacedPicture): Still {
   return { ...pictureRun(picture), ...(picture.caption ? { caption: picture.caption } : {}) };
 }
 
-function resolveHtmlPicture(state: ConverterState, tag: HtmlTag): Promise<PlacedPicture | null> {
+function resolveHtmlPicture(state: ConverterState, from: string, tag: HtmlTag): Promise<PlacedPicture | null> {
   const size = (name: string) => Number.parseInt(tag.attributes.get(name) ?? "", 10) || undefined;
   return resolvePicture(
-    state,
+    state, from,
     decodeUriSafe(tag.attributes.get("src") ?? ""),
     tag.attributes.get("alt") ?? "",
     size("width"),
@@ -365,7 +369,7 @@ export async function renderInlineRange(
     } else if (tag.name === "br") {
       flow.push({ is: "break" });
     } else if (tag.name === "img") {
-      const picture = await resolveHtmlPicture(state, tag);
+      const picture = await resolveHtmlPicture(state, ctx.file, tag);
       if (picture) flow.push(pictureRun(picture));
     } else if (tag.name === "a" && end && tag.attributes.has("href")) {
       const inner = await renderInside(tag.to, end.from, marksAt(tag.from));
@@ -440,12 +444,14 @@ export async function renderInlineRange(
 
   const inlineFootnote = async (tok: Extract<Inline, { kind: "footnote" }>): Promise<StillRun> => {
     const id = "inline-" + ++state.inlineFootnoteSerial;
-    const inner = trimLine(await renderInside(tok.from + 2, tok.to - 1, {}));
+    const index = state.footnotes.length;
     state.emittedFootnoteIds.add(id);
-    state.footnotes.push({
+    state.footnotes.push({ id, blocks: [] });
+    const inner = trimLine(await renderInside(tok.from + 2, tok.to - 1, {}));
+    state.footnotes[index] = {
       id,
       blocks: [{ is: "paragraph", content: inner.length > 0 ? inner : [{ is: "text", text: tok.label }] }],
-    });
+    };
     return { is: "footnote", id };
   };
 
@@ -454,11 +460,14 @@ export async function renderInlineRange(
     const def = ctx.footnoteDefs.get(tok.label);
     if (!def) return makeTextRun(source, activeMarks);
     if (!state.emittedFootnoteIds.has(id)) {
+      const index = state.footnotes.length;
       state.emittedFootnoteIds.add(id);
+      state.footnotes.push({ id, blocks: [] });
       state.referencedFootnotes.push({
+        index,
         id,
         block: def,
-        tree: ctx.tree,
+        file: ctx.file, tree: ctx.tree,
         linkDefs: ctx.linkDefs,
         anchors: ctx.anchors,
         fnPrefix: ctx.fnPrefix,
@@ -470,7 +479,7 @@ export async function renderInlineRange(
   const renderWikilink = async (tok: Extract<Inline, { kind: "wikilink" }>, activeMarks: TextMarks): Promise<void> => {
     if (tok.embed && IMAGE_EXT_RE.test(tok.target)) {
       const { alt, width, height } = parsePictureAlias(tok.alias);
-      const picture = await resolvePicture(state, tok.target, alt, width, height);
+      const picture = await resolvePicture(state, ctx.file, tok.target, alt, width, height);
       if (picture) flow.push(pictureRun(picture));
       return;
     }
@@ -502,14 +511,19 @@ export async function renderInlineRange(
     const address = decodeEntities(source);
     if (tok.embed) {
       const { alt, width, height } = parsePictureAlias(decodeEntities(tok.label));
-      const picture = await resolvePicture(state, decodeUriSafe(address), alt, width, height);
+      const picture = await resolvePicture(state, ctx.file, decodeUriSafe(address), alt, width, height);
       if (picture) flow.push(pictureRun(picture));
       return;
     }
     const labelFrom = tok.from + 1;
     const inner = await renderInside(labelFrom, labelFrom + tok.label.length, activeMarks);
-    const fallback = EXTERNAL_URL_RE.test(address) ? address : stripVaultPath(decodeUriSafe(address));
-    flow.push(...linkRuns(ctx, state, address, title, inner.length > 0 ? inner : [makeTextRun(fallback, activeMarks)]));
+    const fallback = EXTERNAL_URL_RE.test(address)
+      ? address
+      : PRIVATE_SCHEME_RE.test(address)
+        ? privateAddressName(address)
+        : stripVaultPath(decodeUriSafe(address));
+    const runs = inner.length > 0 ? inner : fallback ? [makeTextRun(fallback, activeMarks)] : [];
+    flow.push(...linkRuns(ctx, state, address, title, runs));
   };
 
   let cursor = rangeFrom;
@@ -586,7 +600,7 @@ export async function convertHtml(ctx: DocContext, state: ConverterState, raw: s
       endLine();
       out.push({ is: "rule" });
     } else if (piece.name === "img") {
-      const picture = await resolveHtmlPicture(state, piece);
+      const picture = await resolveHtmlPicture(state, ctx.file, piece);
       if (!picture) continue;
       const run = pictureRun(picture);
       placed.set(run, picture);
@@ -615,6 +629,7 @@ export async function convertHtml(ctx: DocContext, state: ConverterState, raw: s
 
 export async function resolvePicture(
   state: ConverterState,
+  from: string,
   target: string,
   alt: string,
   width?: number,
@@ -630,7 +645,7 @@ export async function resolvePicture(
       alt,
       ...(width !== undefined ? { width } : {}),
       ...(height !== undefined ? { height } : {}),
-    });
+    }, from);
     if (!res) {
       state.omissions.add("picture-missing", 1, stripVaultPath(target));
       return null;
@@ -644,7 +659,8 @@ export async function resolvePicture(
       says,
       ...(alt ? { caption: alt } : {}),
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
     state.omissions.add("picture-missing", 1, stripVaultPath(target));
     return null;
   }

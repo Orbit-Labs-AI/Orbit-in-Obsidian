@@ -59,6 +59,12 @@ test("each forbidden edge names the importer, import and broken rule, including 
     ["extra/misplaced", "export const x = 1", "misplaced", "outside"],
     ["ui/old", 'import "../../../orbit-core/a.ts"', "../../../orbit-core/a.ts", "outside"],
     ["ui/suffix", 'import "./component.js"', "./component.js", ".ts"],
+    ["ui/lang", 'import { getLanguage as language } from "obsidian"', "getLanguage", "platform/language"],
+    ["ui/locale", 'window.moment.locale()', "moment.locale", "platform/language"],
+    ["ui/navigator", 'window.navigator?.["language"]', "navigator.language", "platform/language"],
+    ["platform/browser", 'const {languages} = navigator', "navigator.languages", "platform/language"],
+    ["platform/stored", 'localStorage.getItem("language")', "getItem(language)", "platform/language"],
+    ["platform/vault", 'app.loadLocalStorage("language")', "loadLocalStorage(language)", "platform/language"],
     ["main", 'import("./platform/desktop/os.ts")', "./platform/desktop/os.ts", "platform"],
   ];
   const root = fixture(t, Object.fromEntries(violations.map(([file, source]) => [`src/${file}.ts`, source])));
@@ -161,6 +167,44 @@ test("a triple-slash reference in a contract type-imported by shared is rejected
   assert.ok(errors.some(error => error.includes("src/contracts/dom.ts") && error.includes("dom") && error.includes("shared")), String(errors));
 });
 
+test("discarded Stop handles are errors, not assignments, returns, Life ownership or unrelated calls", t => {
+  const root = fixture(t, {
+    "src/contracts/example.ts": [
+      "type Stop = () => void;",
+      "interface Watch { live(): Stop; }",
+      "interface Stay extends Watch { on(): Stop; }",
+      "declare const scope: Stay, life: { defer(stop: Stop): void };",
+      "scope.live(); void scope.on();",
+      "const stop = scope.live(); let end: Stop; end = scope.on();",
+      "function subscribe() { return scope.live(); }",
+      "life.defer(scope.live());",
+      "declare const unrelated: { on(): Stop; live(): void };",
+      "unrelated.on(); unrelated.live();",
+      "interface Context extends Watch { on(): void; }",
+      "declare const context: Context; context.on(); context.live();",
+    ].join("\n"),
+  });
+  const errors = boundaryErrors(root).filter(error => error.includes("discarded Stop"));
+  assert.equal(errors.length, 2);
+  assert.match(errors[0]!, /live/);
+  assert.match(errors[1]!, /on/);
+});
+
+test("a whole-Stay permit covers one lifetime subscription, not a second call or another target", t => {
+  const root = fixture(t, {
+    "src/modules/ui/look.ts": [
+      "type Stop = () => void;",
+      "interface Stay { live(target: string): Stop; on(): void; }",
+      "declare const stay: Stay, looks: string, other: string;",
+      "stay.live(looks); stay.live(looks); stay.live(other); stay.on();",
+    ].join("\n"),
+  });
+  const errors = boundaryErrors(root).filter(error => error.includes("discarded Stop"));
+  assert.equal(errors.length, 2);
+  assert.match(errors[0]!, /live\(looks\)/);
+  assert.match(errors[1]!, /live\(other\)/);
+});
+
 test("vault reads must go through the checked reader, even via aliases", t => {
   const root = fixture(t, {
     "src/modules/index.ts": 'import "./a/main.ts";',
@@ -175,6 +219,8 @@ test("vault reads must go through the checked reader, even via aliases", t => {
     "src/platform/services/files.ts": "app.vault.read(file);",
     "src/modules/docmodel/index.ts": "vault!.read(path); vault!.cachedRead(file);",
     "src/modules/lifecycle/index.ts": "function proof() { vault.read(path); } vault.read(path);",
+    "src/modules/search/keep.ts": "class Reader { #readSharedNote() { this.vault.read(file); this.vault.readBinary(file); } #other() { this.vault.read(file); } }",
+    "src/modules/lifecycle/lists.ts": "async function readSharedListFile() { return vault.read(path); } vault.read(path);",
     "src/platform/services/links.ts": "const readFileText = () => app.vault.cachedRead(file); app.vault.cachedRead(file);",
     "src/platform/services/link-guard.ts": "async function references() { return app.vault.read(file); } app.vault.read(file);",
   });
@@ -182,7 +228,9 @@ test("vault reads must go through the checked reader, even via aliases", t => {
   assert.equal(errors.filter(error => error.startsWith("src/modules/a/main.ts:")).length, 8);
   assert.ok(errors.some(error => error.startsWith("src/modules/docmodel/index.ts: vault.cachedRead:")));
   assert.equal(errors.filter(error => error.startsWith("src/modules/lifecycle/index.ts:")).length, 1);
+  assert.equal(errors.filter(error => error.startsWith("src/modules/lifecycle/lists.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/links.ts:")).length, 1);
   assert.equal(errors.filter(error => error.startsWith("src/platform/services/link-guard.ts:")).length, 1);
-  assert.equal(errors.length, 12);
+  assert.deepEqual(errors.filter(error => error.startsWith("src/modules/search/keep.ts:")).map(error => error.split(": ")[1]).sort(), ["vault.read", "vault.readBinary"]);
+  assert.equal(errors.length, 15);
 });

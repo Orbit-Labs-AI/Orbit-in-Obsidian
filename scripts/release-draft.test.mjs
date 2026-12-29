@@ -62,6 +62,15 @@ test("packaged unified releases require all three plugin files, exact assets, SH
     return dir;
   };
 
+  const differentZip = copy("other-archive");
+  const descriptor = JSON.parse(readFileSync(join(differentZip, "release.json"), "utf8"));
+  const replacement = readFileSync(join(differentZip, "install.sh"));
+  write(differentZip, descriptor.archive, replacement);
+  descriptor.assets[descriptor.archive] = { size: replacement.length, sha256: sha256(replacement) };
+  write(differentZip, "release.json", JSON.stringify(descriptor));
+  writeChecksums(differentZip);
+  assert.throws(() => verifyFiles(tag, differentZip), /archive.*built files/);
+
   const badSum = copy("bad-sum");
   write(badSum, "main.js", "// tampered\n");
   assert.throws(() => verifyFiles(tag, badSum), /SHA256SUMS mismatch/);
@@ -118,6 +127,9 @@ test("only a manual attested draft may use write permissions; build packages out
   const [build, draft] = text.split("\n  draft:\n");
   assert.match(build, /workflow_dispatch:/);
   assert.doesNotMatch(build, /(?:push|pull_request):|: write/);
+  const checks = build.match(/^ +npm ci [^\n]*\n([^]*?)^ +npm run build --/m)?.[1];
+  assert.match(checks, /^ +npm run check:public$/m);
+  assert.match(checks, /^ +npm run check:notices$/m);
   assert.match(build, /package-release\.mjs --edition orbit --label "\$VERSION" --from "\$BUILD_DIR" --out "\$RELEASE_DIR"/);
   assert.match(build, /RELEASE_DIR="\$RUNNER_TEMP\/orbit-release"/);
   assert.match(build, /node scripts\/release-draft\.mjs files "\$GITHUB_REF_NAME" "\$RELEASE_DIR"/);

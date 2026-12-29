@@ -18,15 +18,21 @@ const call = (app: OrbitAppSession, operation: string, input: object): Promise<a
 }, operation, input);
 
 async function reads(app: OrbitAppSession, thread: string, comment: string, words: string): Promise<void> {
-  const file = (await git(server, "grep", "-l", "-F", words, "main", "--", "Orbit/log")).slice(5);
-  assert.ok(file.startsWith("Orbit/log/"));
+  const file = (await git(server, "grep", "-l", "-F", words, "main", "--", "Orbit-Ob/log")).slice(5);
+  assert.ok(file.startsWith("Orbit-Ob/log/"));
   await until(app.name + " confirms the received record", async () => (await call(app, "sync.status", { file })).file.at === "elsewhere");
   said(app.name + " has the same record as the server");
   await app.host.cdp!.send("Page.bringToFront");
-  await until(app.name + " reads " + words, async () => {
+  const author = await until(app.name + " reads " + words, async () => {
     if (!(await call(app, "comment.open", { thread, comment }).catch(() => null))) return false;
-    return app.host.eval((words: string) => document.body.innerText.includes(words), words);
+    return app.host.eval((id: string, words: string) => {
+      const entry = document.querySelector<HTMLElement>(`[data-entry="${CSS.escape(id)}"]`);
+      const who = entry?.querySelector<HTMLElement>(".orbit-thread-who")?.innerText.trim();
+      return entry?.innerText.includes(words) && who ? { kind: entry.dataset.author, who } : false;
+    }, comment, words);
   });
+  assert.equal(author.kind, "me", app.name + " recognises its other device in the solo vault");
+  assert.doesNotMatch(author.who, /[a-f0-9]{32}/i);
   await picture(app);
 }
 
@@ -83,6 +89,38 @@ async function notes(ann: OrbitAppSession, ben: OrbitAppSession) {
   assert.deepEqual(kept, { count: 1, text: "from Ann\n" });
   said("different notes crossed; the open editor changed and the guard has the exact previous words");
   await picture(ben, "open");
+  const cursor = await ben.host.eval(async (path: string) => {
+    const { workspace } = (window as any).app;
+    const { view } = workspace.getLeavesOfType("markdown").find((leaf: any) => leaf.view.file?.path === path);
+    const { editor } = view;
+    editor.setCursor({ line: 0, ch: 0 });
+    editor.replaceSelection("Ben typed. ");
+    await view.save();
+    view.containerEl.dataset.beforeRename = "same";
+    return editor.getCursor();
+  }, path);
+  await sync(ben);
+  await sync(ann);
+  const typed = "Ben typed. Ann changed the open page.\n", moved = "Renamed.md";
+  await read(ann, path, typed);
+  await ann.host.eval(async (from: string, to: string) => {
+    const { vault } = (window as any).app;
+    await vault.rename(vault.getFileByPath(from), to);
+  }, path, moved);
+  await sync(ann);
+  await sync(ben);
+  await read(ben, moved, typed);
+  const following = await ben.host.eval((to: string) => {
+    const { workspace } = (window as any).app;
+    const view = workspace.getLeavesOfType("markdown").find((leaf: any) => leaf.view.file?.path === to)?.view;
+    if (!view) return null;
+    const before = view.editor.getCursor();
+    view.editor.undo();
+    return { same: view.containerEl.dataset.beforeRename, before, after: view.editor.getValue() };
+  }, moved);
+  assert.deepEqual(following, { same: "same", before: cursor, after: "Ann changed the open page.\n" });
+  said("the renamed tab kept its cursor and undo");
+  await picture(ben, "renamed");
   await Promise.all([write(ann, "Both.md", "Together.\n"), write(ann, "Stay.md", "Before deletion.\n")]);
   await sync(ann);
   await sync(ben);
@@ -152,8 +190,8 @@ try {
   const { file: item } = await call(ann, "document.ensure-key", { path: "Plan.md" });
   const { thread, comment } = await call(ann, "comment.create", { on: { item }, text: "Friday or Saturday?" });
   const place = await until("the act has arrived", async () => {
-    const log = await readdir(join(ann.vault, "Orbit/log"), { recursive: true });
-    const states = await Promise.all(log.filter(name => name.endsWith(".jsonl")).map(name => call(ann, "sync.status", { file: "Orbit/log/" + name.replaceAll("\\", "/") })));
+    const log = await readdir(join(ann.vault, "Orbit-Ob/log"), { recursive: true });
+    const states = await Promise.all(log.filter(name => name.endsWith(".jsonl")).map(name => call(ann, "sync.status", { file: "Orbit-Ob/log/" + name.replaceAll("\\", "/") })));
     return states.length && states.every(({ file }) => file?.at === "elsewhere") && states.length;
   });
   said(place + " record files are elsewhere, without a command");

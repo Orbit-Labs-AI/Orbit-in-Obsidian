@@ -23,7 +23,7 @@ type Settings = { readonly settings: readonly string[] };
 /** What is new to this device is shown twice at most: once, and once more if Obsidian ended while the page stood there. */
 export function begun(tx: Tx, { settings }: Settings) {
   const row = tx.get(start, "here"), untold = settings.filter(id => !row?.told.includes(id)), again = Boolean(row?.seen);
-  const same = untold.every(id => row?.on.includes(id)), show = again && !untold.length ? false : !same || (row?.shown ?? 0) < 2;
+  const same = untold.every(id => row?.on.includes(id)), show = !untold.length ? false : !same || (row?.shown ?? 0) < 2;
   if (!show) return { show, again, settings: [] };
   const shown = same && row ? row.shown + 1 : 1;
   if (row) tx.change(start, "here", { on: untold, shown }); else tx.create(start, { told: [], on: untold, shown }, { key: "here" });
@@ -61,15 +61,13 @@ const FirstPage = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const offers: Offers = new Map(), { home } = ui.host;
-  /** The page is over at once; what was marked on it is done meanwhile, and whatever goes wrong is said in the window. */
-  const go = () => {
-    const { stay, onDone } = ui.props.peek();
-    for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
-    onDone();
-  };
+  ui.life.own(() => {
+    const { stay } = ui.props.peek();
+    if (!stay.signal.aborted) for (const act of offers.values()) void attempt(home, () => stay.invoke?.(act));
+  });
   return ({ stay, lines, intro, ways, onDone }) => {
     const open = ways();
-    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: go }) },
+    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: onDone }) },
       h(SettingIntro, { text: intro }),
       ...lines.map((line): Child => "setting" in line
         ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })

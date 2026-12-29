@@ -137,6 +137,10 @@ export function nameOf(tree: MarkdownTree, block: Block): Place {
   return `/${exact}${twins.length > 1 ? `~${twins.findIndex(twin => twin.block === block) + 1}` : ""}` as Place
 }
 
+export function placeFor(tree: MarkdownTree, block: Block): Place {
+  return isUnit(tree, block) ? nameOf(tree, block) : placeOf(tree, "" as FileKey, spotOf([block]))
+}
+
 const POINT = new RegExp(`^([${DIGITS}]{8})(~(\\d*))?(?:\\.([${DIGITS}])(.{4})(..)(.{4})(..)(?:(.)(.{${SLOTS}})|(.{${RUN}})(.{${RUN}})))?$`)
 function readPoint(text: string): Point | null {
   if (text.startsWith("^")) return { id: text.slice(1) }
@@ -193,6 +197,20 @@ export function read(place: Place): Written | null {
 
 type Hit = { state: "same" | "changed"; block: Block; by: How } | { state: "unsure"; among: readonly Block[] } | { state: "gone"; near: Block | null }
 
+function landmarks(units: Units, prefix: string): readonly Unit[] {
+  let byPrefix = units.near
+  if (!byPrefix) {
+    byPrefix = new Map()
+    for (const unit of units.all) {
+      const key = unit.key.slice(0, NEAR), group = byPrefix.get(key)
+      if (group) group.push(unit)
+      else byPrefix.set(key, [unit])
+    }
+    units.near = byPrefix
+  }
+  return byPrefix.get(prefix)?.filter(unit => isLandmark(units, unit)) ?? []
+}
+
 function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | null = null): Hit {
   if (point.id !== undefined) {
     const named = tree.named(point.id)
@@ -204,7 +222,7 @@ function findPoint(tree: MarkdownTree, point: Point, expectedWhole: string | nul
 
   const seat = (at: Side, step: 1 | -1): number => {
     if (at.key === EDGE) return step > 0 ? at.steps - 1 : all.length - at.steps
-    const marks = at.key === NOBODY ? [] : all.filter(unit => unit.key.startsWith(at.key) && isLandmark(units, unit))
+    const marks = at.key === NOBODY ? [] : landmarks(units, at.key)
     return marks.length === 1 ? marks[0]!.index + step * at.steps : -1
   }
   const left = seat(proof.before, 1), right = seat(proof.after, -1), seated = left === right ? all[left] : undefined

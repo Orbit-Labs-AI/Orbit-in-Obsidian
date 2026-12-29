@@ -23,7 +23,7 @@ import {
   type Module,
   type Stay,
 } from "../../../src/kernel/index.ts";
-import { screens, type Screens } from "../../../src/ui/index.ts";
+import { screens, state as signal, type Screens } from "../../../src/ui/index.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -60,7 +60,7 @@ function createFakeLayoutHost(desktop = true, capacity = 4): { host: LayoutHost;
 function createFakeScreens(getOrbit: () => Orbit, opened: Given[], reported: unknown[]): Screens {
   return {
     host: {
-      language: { value: "en", peek: () => "en" } as never,
+      language: signal<"en" | "zh">("en"),
       report: (error: unknown) => { reported.push(error); },
       life: { ended: false } as never,
     } as never,
@@ -68,13 +68,13 @@ function createFakeScreens(getOrbit: () => Orbit, opened: Given[], reported: unk
       const orbit = getOrbit();
       return orbit.stay(orbit.me, signal);
     },
+    again() {},
     pressed: () => undefined,
     here: {} as never,
     note: { value: null, peek: () => null } as never,
     notes: {} as never,
     async open(what) { opened.push(what); },
     lines: () => [],
-    again() {},
   };
 }
 

@@ -40,6 +40,9 @@ export function createFakeProcesses(options: {
         })();
         return {
           write: data => handle.write(data),
+          closeInput: () => handle.closeInput ? handle.closeInput() : Promise.resolve(),
+          err: handle.err ?? Promise.resolve(""),
+          folder: handle.folder ?? Promise.resolve("/program/folder"),
           ended: Promise.all([handle.ended, output]).then(([code]) => code),
         };
       }
@@ -47,9 +50,14 @@ export function createFakeProcesses(options: {
       signal.addEventListener("abort", () => ended.reject(stoppedProcess()), { once: true });
       return {
         ended: ended.promise,
+        err: Promise.resolve(""),
         async write(data) {
           if (signal.aborted) throw stoppedProcess();
           receive(typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data));
+        },
+        async closeInput() {
+          if (signal.aborted) throw stoppedProcess();
+          ended.resolve(0);
         },
       };
     },

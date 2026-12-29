@@ -41,7 +41,7 @@ export const describedOf = (ids: FieldIds, has: { readonly note?: unknown; reado
 export const Field = component({
   id: "field-frame",
   name: ["字段框架", "Field frame"],
-  purpose: ["所有输入字段共用的对齐框架：标签、范围、说明、锁定原因、他人改动与纠错提示始终在同一条线上。", "Shared alignment frame for every field: label, scope, help, lock reason, foreign edits and validation error on one line."],
+  purpose: ["所有输入字段共用的对齐框架：标签、范围、说明、锁定原因、他人修改与纠错提示始终在同一条线上。", "Shared alignment frame for every field: label, scope, help, lock reason, foreign edits, and validation error on one line."],
   props: {
     label: s.words(),
     place: s.preset(s.choice("dialog", "settings", "cell", "slip"), "dialog"),
@@ -64,7 +64,7 @@ export const Field = component({
   words: {
     team: ["团队", "Team"],
     person: ["个人", "Person"],
-    device: ["本机", "Device"],
+    device: ["这台设备", "This device"],
     reset: ["恢复默认", "Reset"],
     useDefault: ["恢复默认", "Use default"],
     otherWrote: ["他人刚改为了：", "Changed by others to:"],
@@ -78,7 +78,7 @@ export const Field = component({
     dialog: ["弹窗中的纵向字段", "Stacked field in a dialog"],
     settings: ["设置中的对照行", "Aligned row in settings"],
     cell: ["表格单元格中的紧凑字段", "Compact field in a table cell"],
-    slip: ["浮卡里的字段：名称只读给读屏，纠错写在下面", "In a slip: the name is only read aloud, what is wrong stands below"],
+    slip: ["浮卡里的字段：名称只读给读屏，纠错写在下面", "In a popover: the name is only read aloud, and validation errors appear below"],
     wrong: ["纠错提示不移动邻居", "Validation error without shifting neighbors"],
     locked: ["锁定原因直接可见", "Visible lock reason"],
     changed: ["保留输入并对照他人修改", "Foreign edit with keep/take"],

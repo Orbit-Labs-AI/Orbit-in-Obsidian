@@ -135,10 +135,10 @@ test("noteScope and document.check classify hidden, archived, excluded, Obsidian
     { reads: false, why: "excluded", setting: "document.excluded-folders" },
   );
 
-  strictEqual(scope.why("Orbit/Tasks.md"), "excluded");
-  strictEqual(scope.why("Orbit/log/dev/001.jsonl"), "excluded");
+  strictEqual(scope.why("Orbit-Ob/Tasks.md"), "excluded");
+  strictEqual(scope.why("Orbit-Ob/log/dev/001.jsonl"), "excluded");
   deepStrictEqual(
-    (await world.finish(device.orbit.me.call(checkNote, { path: "Orbit/Tasks.md" }))).out,
+    (await world.finish(device.orbit.me.call(checkNote, { path: "Orbit-Ob/Tasks.md" }))).out,
     { reads: false, why: "excluded", setting: null },
   );
 
@@ -173,8 +173,12 @@ test("noteScope and document.check classify hidden, archived, excluded, Obsidian
   strictEqual(scope.why("old/归档/Sub/Note.md"), "archive");
 
   await world.finish(device.orbit.me.call(updateSettings, {
+    for: "team",
+    set: { "document.watched-folders": [] },
+  }));
+  await world.finish(device.orbit.me.call(updateSettings, {
     for: "device",
-    set: { "document.excluded-folders": [], "document.watched-folders": [] },
+    set: { "document.excluded-folders": [] },
   }));
   strictEqual(scope.why("Templates/Daily.md"), null);
   strictEqual(scope.why("Inbox/Note.md"), null);
@@ -280,8 +284,12 @@ test("unusable folder settings are rejected at the setting boundary and never bl
   strictEqual(scope.why("Templates/Fallback.md"), "excluded");
 
   await world.finish(device.orbit.me.call(updateSettings, {
+    for: "team",
+    set: { [watchedFolders.id]: ["Active"] },
+  }));
+  await world.finish(device.orbit.me.call(updateSettings, {
     for: "device",
-    set: { [watchedFolders.id]: ["Active"], [excludedFolders.id]: ["Active/Skip"] },
+    set: { [excludedFolders.id]: ["Active/Skip"] },
   }));
   await world.finish(device.orbit.still());
 

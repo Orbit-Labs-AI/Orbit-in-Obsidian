@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { signal } from "@preact/signals";
 import { history, undo } from "@codemirror/commands";
 import { Compartment, EditorState, Text, type Extension, type StateField, type TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type WidgetType } from "@codemirror/view";
@@ -1175,14 +1176,13 @@ test(
 for (const [language, message] of [["zh", "无法显示此面板。"], ["en", "This panel couldn’t be displayed."]] as const) {
   test(`a broken panel reports once and leaves the note editable (${language})`, { tags: ["editor.live-field"] }, async () => {
     const faults: string[] = [];
-    const host = createNoteHost(new EditorCalls(where => faults.push(where)));
+    const host = createNoteHost(new EditorCalls(where => faults.push(where), signal(language)));
     let panels!: NotePanelHost;
     const contributor: ContributedNotePanels = {
       id: "mention.box", data: {}, code: { watch(h) { panels = h; return () => {}; } },
     };
     host.activate({ triggers: () => [], noteMarks: () => [], notePanels: () => [contributor], isSuggestOpen: () => false });
     const pane = new NotePaneHarness("first\n\nsecond ", host.extension);
-    Object.assign(pane.doc.defaultView, { localStorage: { getItem: () => language } });
     let ended = 0;
     let draws = 0;
     panels.set([{ id: "box", at: 2, render(body) { draws++; body.textContent = "words in the box"; } }]);
@@ -1886,3 +1886,24 @@ test(
     host.deactivate();
   },
 );
+
+test("an act without words puts no button into the text and is done by Mod+Enter, and a panel beside the text is a sign at the end of its line", { tags: ["editor.live-field", "editor.submit-keys"] }, async () => {
+  const host = createNoteHost(), hosts: NotePanelHost[] = [], runs: NotePickRun[] = [], line = "@Ada which paper?", text = line + "\nIts second line\n\nAfterwards";
+  host.activate({
+    triggers: () => [{ ...mention, waiting: () => ({ label: "" }), act: run => { runs.push(run); } }], noteMarks: () => [], isSuggestOpen: () => false,
+    notePanels: () => [{ id: "mention.box", data: {}, code: { watch(panelHost) { hosts.push(panelHost); return () => {}; } } }],
+  });
+  const pane = new NotePaneHarness(text, host.extension, { note: "Work.md" }), placed = (of: string) => pane.mountedWidgets.filter(({ el }) => el.classList.contains(of));
+  await flushMicrotasks();
+  pane.dispatch({ effects: addPicks.of([{ ...ada, from: 0, to: ada.text.length }]), selection: { anchor: line.length } });
+  assert.deepEqual(placed("orbit-note-pick-action"), []);
+  pane.fireDom("keydown", new MiniEvent("keydown", { key: "Enter", metaKey: Platform.isMacOS, ctrlKey: !Platform.isMacOS }));
+  assert.equal(runs.length, 1);
+  const panel = { id: "undo", at: 4, pickId: ada.id, render(el: HTMLElement) { el.textContent = "Undo"; } };
+  hosts[0]!.set([{ ...panel, beside: true }]);
+  assert.deepEqual(placed("orbit-note-panel").map(({ from, block, el }) => [from, Boolean(block), el.tagName.toLowerCase()]), [[line.length, false, "span"]]);
+  hosts[0]!.set([panel]);
+  assert.deepEqual(placed("orbit-note-panel").map(({ block }) => Boolean(block)), [true], "the same panel with something to say stands below again");
+  assert.equal(pane.state.doc.toString(), text);
+  pane.destroy();
+});

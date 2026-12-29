@@ -5,8 +5,10 @@ import {
   keepReading, listChats, NEW, nextOf, nexts, readingOf, readings, restoreChat, saveNext, setNext, turnOf, turns, updateChat,
 } from "../../../src/contracts/alphaino.ts";
 import { answers } from "../../../src/contracts/answer.ts";
+import { accessModule } from "../../../src/contracts/access.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { BUILT_IN, drivers, requests } from "../../../src/contracts/agent.ts";
-import { contract, flag, implement, key, operation, Orbit, shape, text, undo, writes } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, key, operation, Orbit, resolveConflict, shape, text, undo, settings, updateSettings, writes } from "../../../src/kernel/index.ts";
 import { keepSources } from "../../../src/modules/alphaino/chats.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
@@ -21,7 +23,7 @@ const writing = operation({
   input: shape({ request: key("request"), run: key("run"), words: text(100), whole: flag() }),
   writes: [writes(answers, { create: true })],
 });
-const agent = contract({ id: "agent", collections: [requests, answers], points: [drivers], operations: { stage, writing } });
+const agent = contract({ id: "test-agent", collections: [requests, answers], points: [drivers], operations: { stage, writing } });
 const staged = implement(agent, () => ({ operations: {
   writing(tx, { request, run, words, whole }) {
     tx.create(answers, {
@@ -34,7 +36,7 @@ const staged = implement(agent, () => ({ operations: {
   },
 } }));
 
-async function open(t: TestContext, { team = false, disk = new Disk(), local = new Disk(), seed = 1 } = {}) {
+async function open(t: TestContext, { team = false, disk = new Disk(), local = new Disk(), seed = 1, person = "ann" } = {}) {
   const clock = new Time(), pick = random(seed);
   const orbit = await Orbit.open({
     disk, local, clock, hash: async s => hash(s), random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""),
@@ -42,8 +44,8 @@ async function open(t: TestContext, { team = false, disk = new Disk(), local = n
     privacy: { tell() {} },
   }, [
     { of: agent, load: async () => ({ default: staged }) },
-    { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
-  ], { person: "ann", workspace: { kind: team ? "team" : "solo", name: "" } });
+    ...modules.filter(({ of }) => of === accessModule || of.id === alphainoModule.id),
+  ], { person, workspace: { kind: team ? "team" : "solo", name: "" } });
   t.after(() => orbit.close());
   await orbit.caughtUp();
   await orbit.part("alphaino").start();
@@ -118,6 +120,18 @@ test("a persisted Send survives a kill before its result; the retry cannot repla
   assert.equal([...me.all(requests)].length, 0);
 });
 
+test("a teammate cannot read personal instructions through the shared settings log", { tags: ["alphaino.instructions"] }, async t => {
+  const { orbit, me, disk } = await open(t, { team: true });
+  const value = "Start by quoting the tide table.";
+  await me.call(updateSettings, { for: "person", set: { "alphaino.instructions": value } });
+  await orbit.still();
+  assert.equal(JSON.stringify([...disk.data]).includes(value), false);
+  assert.equal(me.get(settings, "alphaino@ann/private")?.values["alphaino.instructions"], value);
+  const { me: other } = await open(t, { team: true, person: "ben", disk, seed: 12 });
+  assert.equal(other.get(settings, "alphaino@ann/private"), undefined);
+  assert.equal(other.get(settings, "alphaino@ann")?.values["alphaino.instructions"], undefined);
+});
+
 test("a team chat, its long words, attachments, renamed title and receipts stay off the shared disk, even from a colleague who knows its key", { tags: ["alphaino.attach", "alphaino.chat", "alphaino.follow-devices", "alphaino.model-choice"] }, async t => {
   const { me, orbit, disk, local } = await open(t, { team: true });
   const title = "Quiet estuary";
@@ -143,6 +157,89 @@ test("a team chat, its long words, attachments, renamed title and receipts stay 
   const shared = JSON.stringify([...disk.data]);
   for (const text of [title, turn, chat, "港口", "Keel.jpg", "One boat"]) assert.equal(shared.includes(text), false, text);
   assert.ok(JSON.stringify([...local.data]).includes(title));
+});
+
+test("a team sending belongs to one member across devices and never republishes an older private chat", { tags: ["alphaino.chat", "alphaino.follow-devices"] }, async t => {
+  const { me, orbit, disk } = await open(t, { team: true });
+  await me.call(createQuestion, first);
+  const shared = { share: "one-press", words: "Team agenda" };
+  const { out } = await me.call(createQuestion, shared);
+  assert.equal(me.get(chats, out.chat)?.$.private, false);
+  assert.equal(me.get(turns, out.turn)?.$.private, false);
+  assert.notEqual(out.chat, chat);
+  for (const more of [{ turn }, { chat }, { about }, { files }, { model: "private-model" }, { thinking: "high" }]) {
+    await assert.rejects(async () => me.call(createQuestion, { ...shared, ...more }), { code: "chat" in more ? "missing" : "audience" });
+  }
+  await assert.rejects(async () => me.call(createQuestion, { chat: out.chat, words: "Old draft" }));
+  await assert.rejects(async () => orbit.as({ person: me.me, agent: { id: BUILT_IN } }, "agent").call(createQuestion, { ...shared, share: "from-agent" }));
+  const request = "request:ann-team", run = "run:here", answer = { request, words: "Shared answer", whole: true } as const;
+  await me.call(stage, { request, run, on: [out.turn], state: "publishing" });
+  await me.call(writing, { ...answer, run });
+  const local = orbit.as({ person: me.me, agent: { id: BUILT_IN, session: run } }, "agent");
+  await local.call(addAnswer, answer);
+  assert.equal((await local.call(addAnswer, answer)).out.already, true);
+  await orbit.still();
+  const peer = await open(t, { disk: disk.fork(), team: true, seed: 55 });
+  assert.deepEqual((await peer.me.call(createQuestion, shared)).out, out);
+  assert.equal((await peer.me.call(listChats, {})).out.chats.length, 1);
+  const { me: ben } = await open(t, { disk: disk.fork(), team: true, seed: 77, person: "ben" });
+  assert.deepEqual((await ben.call(getChat, { chat: out.chat })).out.turns.map(one => one.words), ["Team agenda", "Shared answer"]);
+  assert.deepEqual((await ben.call(listChats, {})).out.chats.map(one => one.member), ["ann"]);
+  await assert.rejects(async () => ben.call(getChat, { chat }));
+  await assert.rejects(async () => ben.call(createQuestion, { ...shared, chat: out.chat, share: "forged" }), { code: "missing" });
+  await assert.rejects(async () => ben.call(updateChat, { chat: out.chat, title: "Stolen" }));
+  await assert.rejects(async () => ben.call(deleteChat, { chat: out.chat }));
+  const other = await ben.call(createQuestion, shared);
+  assert.notEqual(other.out.chat, out.chat);
+  assert.notEqual(other.out.turn, out.turn);
+  assert.doesNotMatch(JSON.stringify([...disk.data]), /港口|Keel\.jpg|One boat|private-model|Old draft|test\/boat/);
+});
+
+test("only Ann can resolve conflicts on her team chat and its answer after two offline devices sync", { tags: ["alphaino.chat", "alphaino.follow-devices", "access.check"] }, async t => {
+  const ann = await open(t, { team: true });
+  const { out } = await ann.me.call(createQuestion, { words: "Agenda", share: "same-press" });
+  await ann.orbit.still();
+  const other = await open(t, { team: true, disk: ann.disk.fork(), seed: 43 });
+  const request = "request:team-reply", reply = answerOf(request);
+  for (const [device, words] of [[ann, "Monday"], [other, "Tuesday"]] as const) {
+    const run = `run:${words}` as const, answer = { request, words, whole: true } as const;
+    await device.me.call(stage, { request, run, on: [out.turn], state: "publishing" });
+    await device.me.call(writing, { ...answer, run });
+    await device.orbit.as({ person: "ann", agent: { id: BUILT_IN, session: run } }, "agent").call(addAnswer, answer);
+    await device.me.call(createQuestion, { chat: out.chat, words: "Next " + words, share: words });
+    await device.orbit.still();
+  }
+  const disk = ann.disk.fork();
+  for (const [name, body] of other.disk.data) if (!disk.data.has(name)) disk.data.set(name, body);
+  const ben = await open(t, { team: true, person: "ben", disk, seed: 59 });
+  const owner = await open(t, { team: true, disk: disk.fork(), seed: 67 });
+  const count = ({ orbit }: typeof ann) => [
+    orbit.store.table(chats).heads(out.chat, "last").length,
+    orbit.store.table(turns).heads(reply, "words").length,
+  ];
+  const resolve = async ({ me, orbit }: typeof ann, chat: boolean) => {
+    const row = chat ? me.get(chats, out.chat)! : me.get(turns, reply)!;
+    await me.call(resolveConflict, { of: chat ? chats.id : turns.id, key: chat ? out.chat : reply, field: chat ? "last" : "words", take: "shown" },
+      { expect: row.$.revision, press: orbit.press() });
+  };
+  assert.deepEqual(count(ben), [2, 2]);
+  const results = await Promise.allSettled([resolve(ben, true), resolve(ben, false)]);
+  assert.deepEqual(results.map(result => result.status === "rejected" ? result.reason.code : "written"), ["not-allowed", "not-allowed"]);
+  assert.deepEqual(count(ben), [2, 2]);
+  await resolve(owner, true);
+  await resolve(owner, false);
+  assert.deepEqual(count(owner), [1, 1]);
+});
+
+test("a shared chat cannot store a provider credential or be started without a team", { tags: ["alphaino.chat"] }, async t => {
+  const { me } = await open(t, { team: true });
+  const token = "Bearer " + "synthetic".repeat(3);
+  for (const words of [token, JSON.stringify({ refresh_token: "synthetic".repeat(3) }), "OPENAI_API_KEY=" + "synthetic".repeat(3), JSON.stringify({ oauth_token: "synthetic".repeat(3) })]) {
+    await assert.rejects(async () => me.call(createQuestion, { share: "team-secret", words }), { code: "audience" });
+  }
+  assert.deepEqual((await me.call(listChats, {})).out.chats, []);
+  const solo = await open(t);
+  await assert.rejects(async () => solo.me.call(createQuestion, { share: "not-a-team", words: "My own note" }));
 });
 
 test("solo Sync takes a conversation but not the next question; delete follows it; restore and undo both return its words", { tags: ["alphaino.attach", "alphaino.chat-list", "alphaino.follow-devices"] }, async t => {

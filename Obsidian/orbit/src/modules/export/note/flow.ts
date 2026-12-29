@@ -49,54 +49,6 @@ export const PRIVATE_SCHEME_RE = /^(?:obsidian:|file:)/i;
 export const WIKILINK_IN_PROPERTY_RE = /!?\[\[([^\]|#]*)#?([^\]|]*)(?:\|([^\]]*))?\]\]/g;
 export const STANDALONE_ID_RE = /^[ \t]*\^[A-Za-z0-9-]+[ \t]*$/;
 
-function unquoteYamlScalar(raw: string): string {
-  const s = raw.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return s.slice(1, -1).replace(/\\(["\\])/g, "$1").replace(/\\n/g, "\n");
-  }
-  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
-    return s.slice(1, -1).replaceAll("''", "'");
-  }
-  return s;
-}
-
-export function parseSimpleProperties(tree: MarkdownTree): Record<string, unknown> {
-  const props = tree.properties;
-  if (!props) return {};
-  const result: Record<string, unknown> = {};
-  for (const item of props.keys) {
-    const rawBlock = tree.text.slice(item.from, item.to);
-    const colon = rawBlock.indexOf(":");
-    if (colon < 0) continue;
-    const after = rawBlock.slice(colon + 1);
-    const lines = after.split(/\r\n?|\n/);
-    const first = lines[0]?.trim() ?? "";
-    if (first.startsWith("[") && first.endsWith("]")) {
-      const inner = first.slice(1, -1).trim();
-      result[item.key] = inner
-        ? inner.split(",").map(part => unquoteYamlScalar(part)).filter(Boolean)
-        : [];
-      continue;
-    }
-    if (first.length > 0) {
-      result[item.key] = unquoteYamlScalar(first);
-      continue;
-    }
-    const listItems: string[] = [];
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i]!.trim();
-      if (line.startsWith("- ")) {
-        const val = unquoteYamlScalar(line.slice(2));
-        if (val) listItems.push(val);
-      }
-    }
-    if (listItems.length > 0) {
-      result[item.key] = listItems;
-    }
-  }
-  return result;
-}
-
 export function asString(value: unknown): string | undefined {
   if (typeof value === "string") {
     const trimmed = value
@@ -123,7 +75,9 @@ export function asStringList(value: unknown): string[] | undefined {
   return [single];
 }
 
-export function detectLanguage(text: string): StillLanguage {
+export function noteLanguage(text: string, stated?: unknown): StillLanguage {
+  const explicit = asString(stated);
+  if (explicit) return explicit;
   let cjk = 0;
   let latin = 0;
   for (let i = 0; i < text.length; i++) {

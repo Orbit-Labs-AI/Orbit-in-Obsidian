@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Still, StillDocument, StillFootnote, StillListItem, StillRun } from "../../../../src/shared/still.ts";
-import { exportWord, mergeTheme, themeForLanguage } from "../../../../src/modules/export/word/index.ts";
+import { exportWord, mergeTheme, themeForLanguage } from "../../../../src/workers/word/index.ts";
 import { collectText, validateDocxPackage } from "./ooxml-validator.ts";
 
 function makeRng(seed: number): () => number {

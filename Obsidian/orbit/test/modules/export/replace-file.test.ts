@@ -87,4 +87,33 @@ describe("writing an exported file", () => {
       assert.equal((await fs.stat(target)).mode & 0o777, 0o600);
     });
   });
+
+  it("never lets cleanup unlink or close failures hide the original write or open error", async () => {
+    await inFolder(async dir => {
+      const target = path.join(dir, "report.docx");
+      const openFails: FileSystem = {
+        ...fs,
+        open: async () => { throw Object.assign(new Error("EROFS: read-only file system"), { code: "EROFS" }); },
+        unlink: async () => { throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" }); },
+      };
+      await assert.rejects(() => replaceFile(target, NEW, openFails), /EROFS/);
+
+      const writeAndCloseFail: FileSystem = {
+        ...fs,
+        async open(temp, flags, mode) {
+          const handle = await fs.open(temp, flags, mode);
+          return {
+            writeFile: async () => { throw Object.assign(new Error("ENOSPC: disk full"), { code: "ENOSPC" }); },
+            sync: () => handle.sync(),
+            close: async () => {
+              await handle.close();
+              throw Object.assign(new Error("EIO: close failed"), { code: "EIO" });
+            },
+          };
+        },
+        unlink: async () => { throw Object.assign(new Error("EPERM: unlink failed"), { code: "EPERM" }); },
+      };
+      await assert.rejects(() => replaceFile(target, NEW, writeAndCloseFail), /ENOSPC/);
+    });
+  });
 });

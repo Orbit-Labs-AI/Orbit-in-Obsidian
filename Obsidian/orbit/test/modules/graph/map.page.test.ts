@@ -353,6 +353,7 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
       await until(screen, "Escape closes task dialog", () => !document.querySelector(".orbit-dialog"));
       await screen.key("Escape");
       await until(screen, "Escape closes explanation", () => !document.querySelector(".orbit-dependency-graph-explains"));
+      await screen.rest(140);
 
       await screen.click(await screen.at(`[data-map] [data-into="${u015Key}"]`));
       await until(screen, "parent drill-down shows back link", () => Boolean(document.querySelector('[data-leads="back"]')));
@@ -378,7 +379,7 @@ describe("graph-view on the board in Chrome on the real kernel", () => {
 
       const setSearch = async (text: string) => {
         await screen.run((value: string) => {
-          const input = document.querySelector<HTMLInputElement>(".orbit-page-head input, .orbit-page-controls input, input")!;
+          const input = document.querySelector<HTMLInputElement>(".orbit-page-find input")!;
           const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
           setter.call(input, value);
           input.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -478,7 +479,7 @@ describe("graph-view scale measured alone in Chrome", () => {
 
       const steps = await screen.countSteps();
       const drawn = await screen.run(async () => {
-        const button = [...document.querySelectorAll<HTMLElement>(".orbit-page-controls button, .orbit-page-controls [role=radio], .orbit-page-controls [role=tab]")]
+        const button = [...document.querySelectorAll<HTMLElement>(".orbit-page-views [role=radio]")]
           .find(el => el.innerText.includes("Dependency graph"));
         if (button) {
           button.click();

@@ -20,7 +20,7 @@ const session = await openOrbitApp({
 if (team) await installWith(session.pluginDir, "../../test/modules/review/team.ts", "modules", true);
 const send = (name: string, input?: Record<string, unknown>) => session.host.cdp!.send(name, input), hand = new Hand(send, shots && join(shots, mode + "-"));
 
-const LINE = ".workspace-leaf.mod-active .orbit-note-top-slot > orbit-root:not(:empty)";
+const LINE = ".workspace-leaf.mod-active .orbit-note-top > orbit-root:not(:empty):has(.orbit-action-row)";
 const call = (id: string, input: object, agent = false) => hand.run(async (id, input, agent) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running, who = agent ? orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent") : orbit.me;
   return (await who.call(orbit.named(id), input, agent ? {} : { press: orbit.press() })).out;
@@ -57,6 +57,7 @@ const everywhere = async (at: string, name: string) => {
     await width(px);
     const { height, acts, wrong, text } = await measured(at);
     assert.deepEqual(wrong, [], `${name} at ${px}`);
+    if (at === ".orbit-dialog") assert.doesNotMatch(text, /look again\.\.|再看一次。。/);
     assert.ok(acts <= (at === LINE ? 2 : 4), `${name}: ${acts} acts at once`);
     if (!team) assert.doesNotMatch(text, /审阅人|审阅意见|成员|同事|团队|分配给|\b(reviewers?|verdict|colleague|teammate|member|team|somebody else)\b/i, name);
     heights[px] = height;
@@ -171,8 +172,8 @@ const alone: [string, () => Promise<void>][] = [
   }],
   ["two panes with the same note say the same", async () => {
     await open("Notes/Rollout.md", false, true);
-    await hand.until("both have the line", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-top-slot > orbit-root:not(:empty)")].filter(one => one.getClientRects().length).length === 2);
-    const texts = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-top-slot > orbit-root:not(:empty)")].map(one => one.innerText));
+    await hand.until("both have the line", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-top > orbit-root:not(:empty):has(.orbit-action-row)")].filter(one => one.getClientRects().length).length === 2);
+    const texts = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-top > orbit-root:not(:empty):has(.orbit-action-row)")].map(one => one.innerText));
     assert.equal(texts[0], texts[1]);
     await hand.run(() => { (window as any).app.workspace.activeLeaf.detach(); });
   }],

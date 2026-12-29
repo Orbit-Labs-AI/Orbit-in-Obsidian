@@ -1,0 +1,283 @@
+import { Refusal, type Key, type May, type Words } from "../../kernel/index.ts";
+import { personOfLogin } from "../../contracts/identity.ts";
+import {
+  handOverMaintainers, maintainerRoster,
+  type GitMaintainerSnapshot, type MaintainerRoster,
+} from "../../contracts/guard-team.ts";
+import { samePeople } from "./replay.ts";
+
+export const TEAM_ROSTER_KEY = "roster:team" as Key<"roster">;
+
+const MAX_MAINTAINERS = 100;
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+
+export function normalizePerson(value: string): string {
+  return value.trim();
+}
+
+export function normalizeLogin(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+export function isValidPersonId(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= 120 && !CONTROL_RE.test(trimmed);
+}
+
+const uniqueSorted = (values: readonly string[]): readonly string[] =>
+  Object.freeze([...new Set(values.map(normalizePerson).filter(isValidPersonId))].sort());
+
+export interface RosterTerm {
+  readonly id: string;
+  readonly at: string;
+  readonly atMs: number;
+  readonly before: readonly string[];
+  readonly after: readonly string[];
+}
+
+export interface ResolvedRoster {
+  readonly needsAppointment?: boolean;
+  readonly administrator: string | null;
+  readonly verified: boolean | null;
+  readonly maintainers: readonly string[];
+  readonly logins: Readonly<Record<string, string>>;
+  readonly terms: readonly RosterTerm[];
+  readonly disputed: ReadonlySet<string>;
+  readonly diverged: boolean;
+  readonly genesis: string | null;
+  readonly source: "store" | "git" | "old" | null;
+  readonly reason?: Words;
+}
+
+export interface HandoverInput {
+  readonly successor?: string | undefined;
+  readonly add?: readonly string[] | undefined;
+  readonly remove?: readonly string[] | undefined;
+  readonly confirmDiverged?: boolean | undefined;
+}
+
+export interface HandoverPlan {
+  readonly administrator: string;
+  readonly members: readonly string[];
+  readonly written: readonly string[];
+  readonly diverged: false;
+}
+
+const parseWrittenList = (value: unknown): readonly string[] =>
+  Array.isArray(value) ? uniqueSorted(value.filter((x): x is string => typeof x === "string")) : [];
+
+function extractTerms(record: MaintainerRoster): readonly RosterTerm[] {
+  const out: RosterTerm[] = [], seen = new Set<string>();
+  const push = (id: string, value: unknown): void => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return;
+    const { at, before: b, after: a } = value as Record<string, unknown>;
+    const atMs = typeof at === "string" ? Date.parse(at) : NaN;
+    const before = parseWrittenList(b), after = parseWrittenList(a);
+    if (!Number.isFinite(atMs) || (!before.length && !after.length)) return;
+    const dedup = `${atMs}|${before}=>${after}`;
+    if (!seen.has(dedup)) { seen.add(dedup); out.push({ id, at: at as string, atMs, before, after }); }
+  };
+  for (const [id, entry] of Object.entries(record.terms ?? {})) push(id, entry);
+  for (const open of record.$.open) if (open.is === "other-value" && open.field.startsWith("terms/")) push(open.field.slice(6), open.value);
+  return Object.freeze(out.sort((a, b) => a.atMs - b.atMs || +(a.id > b.id) - +(a.id < b.id)));
+}
+
+const computeDisputed = (sides: readonly (readonly string[])[]): ReadonlySet<string> =>
+  sides.length < 2 ? new Set() : new Set(sides.flat().filter(p => !sides.every(s => s.includes(p))));
+
+/**
+ * Resolves effective team maintainers synchronously from the persisted Orbit store record and optional
+ * verified Git snapshot.
+ *
+ * Fail-closed rules:
+ * - Missing, incomplete, unreadable or empty unrecoverable roster -> verified: null (never counts as yes).
+ * - Concurrent mutual removals in Orbit CRDT store (where members becomes [] while concurrent written
+ *   snapshots hold each side remaining maintainers) union all non-empty written sides and flag diverged: true,
+ *   so the list is never empty even on a cold device after restart.
+ */
+const emptyRoster = (genesis: string | null = null, reason?: Words): ResolvedRoster => ({
+  verified: null, administrator: null, maintainers: [], logins: {}, terms: [], disputed: new Set(), diverged: false, genesis, source: null,
+  ...(reason ? { reason } : {}),
+});
+
+export function resolveRoster(
+  record: MaintainerRoster | undefined,
+  gitSnapshot?: GitMaintainerSnapshot | null,
+): ResolvedRoster {
+  if (record) {
+    if (record.$.open.some(item => item.is === "incomplete" || item.is === "unreadable" || item.is === "too-many")) {
+      return emptyRoster(record.genesis ?? null, {
+        zh: "维护者名单尚未同步完整或存在无法读取的字段，暂按未验证处理。",
+        en: "The maintainer list is incomplete or unreadable; treating this device as unverified.",
+      });
+    }
+
+    const logins: Record<string, string> = {};
+    for (const [rawLogin, rawPerson] of Object.entries(record.logins ?? {})) {
+      const login = normalizeLogin(rawLogin), person = normalizePerson(rawPerson);
+      if (login && isValidPersonId(person)) logins[login] = person;
+    }
+
+    const terms = extractTerms(record), members = uniqueSorted(record.members ?? []), writtenHead = parseWrittenList(record.written);
+    const writtenConflicts = record.$.open
+      .filter((item): item is Extract<typeof item, { is: "other-value" }> => item.is === "other-value" && item.field === "written")
+      .map(item => parseWrittenList(item.value))
+      .filter(side => side.length > 0);
+    const memberConflicts = record.$.open.some(item => item.is === "other-value" && (item.field === "members" || item.field.startsWith("members/")));
+    const writtenSides = [writtenHead, ...writtenConflicts].filter(side => side.length > 0);
+    let effective = members, diverged = false;
+
+    if (!effective.length) {
+      if (writtenSides.length) { effective = uniqueSorted(writtenSides.flat()); diverged = true; }
+      else if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length) { effective = uniqueSorted(gitSnapshot.maintainers); diverged = true; }
+    } else if (writtenConflicts.length || memberConflicts || (writtenHead.length && !samePeople(writtenHead, effective))) {
+      diverged = true;
+    }
+
+    if (effective.length) {
+      const disputedAdmin = record.$.open.some(item => item.is === "other-value" && item.field === "administrator");
+      const candidate = record.administrator ?? (!diverged && effective.length === 1 ? effective[0] : undefined);
+      return {
+        ...emptyRoster(record.genesis ?? gitSnapshot?.genesis ?? null),
+        verified: true,
+        administrator: !disputedAdmin && candidate && effective.includes(candidate) ? candidate : null,
+        needsAppointment: !record.administrator && !record.$.open.length && !diverged && effective.length > 1 && record.source !== "store",
+        maintainers: effective, logins, terms, disputed: diverged ? computeDisputed(writtenSides) : new Set(), diverged, source: record.source,
+      };
+    }
+  }
+
+  if (gitSnapshot?.verified === true && gitSnapshot.maintainers.length) {
+    return {
+      ...emptyRoster(gitSnapshot.genesis),
+      verified: true,
+      administrator: !gitSnapshot.diverged && gitSnapshot.maintainers.length === 1 ? gitSnapshot.maintainers[0]! : null,
+      needsAppointment: !gitSnapshot.diverged && gitSnapshot.maintainers.length > 1,
+      maintainers: uniqueSorted(gitSnapshot.maintainers), diverged: gitSnapshot.diverged, source: "git",
+    };
+  }
+
+  return emptyRoster(gitSnapshot?.genesis ?? null, gitSnapshot?.reason);
+}
+
+function appointsFirst(roster: ResolvedRoster, actor: string, successor: unknown): successor is string {
+  return !!roster.needsAppointment && roster.verified === true && !roster.administrator && roster.maintainers.includes(actor)
+    && typeof successor === "string" && roster.maintainers.includes(successor);
+}
+
+export function applyHandover(
+  current: ResolvedRoster,
+  input: HandoverInput,
+  actorPerson: string,
+  knownPerson?: (person: string) => boolean,
+): HandoverPlan {
+  if (current.verified !== true) {
+    throw new Refusal("unverified", handOverMaintainers.refuses.unverified);
+  }
+  const actor = normalizePerson(actorPerson);
+  if (!input.add?.length && !input.remove?.length && appointsFirst(current, actor, input.successor)) {
+    return { administrator: input.successor, members: current.maintainers, written: current.maintainers, diverged: false };
+  }
+  if (current.administrator !== actor) throw new Refusal("denied", handOverMaintainers.refuses.denied);
+
+  const next = new Set(current.maintainers);
+  for (const raw of input.add ?? []) {
+    const person = isValidPersonId(raw) ? normalizePerson(raw) : "";
+    if (!person || knownPerson?.(person) === false) throw new Refusal("unknown-person", handOverMaintainers.refuses["unknown-person"]);
+    next.add(person);
+  }
+  for (const raw of input.remove ?? []) if (isValidPersonId(raw)) next.delete(normalizePerson(raw));
+
+  const sorted = uniqueSorted([...next]);
+  if (sorted.length === 0) {
+    throw new Refusal("empty", handOverMaintainers.refuses.empty);
+  }
+  if (sorted.length > MAX_MAINTAINERS) {
+    throw new Refusal("invalid", {
+      zh: "团队维护者人数超过限额。",
+      en: "Too many team maintainers.",
+    });
+  }
+
+  const administrator = input.successor === undefined
+    ? next.has(actor) ? actor : sorted.length === 1 ? sorted[0] : undefined
+    : normalizePerson(input.successor);
+  if (!administrator || !next.has(administrator)) throw new Refusal("successor", handOverMaintainers.refuses.successor);
+  return { administrator, members: sorted, written: sorted, diverged: false };
+}
+
+export interface MaintainerRecordActor {
+  readonly agent?: unknown;
+  readonly person: string;
+  readonly maintains: boolean;
+  readonly solo: boolean;
+}
+
+export type MaintainerRecordChange =
+  | { readonly is: "create"; readonly key: Key<"roster">; readonly set: Partial<Pick<MaintainerRoster, "administrator" | "members" | "written" | "terms" | "logins" | "genesis" | "source">> }
+  | { readonly is: "delete" | "restore"; readonly key: Key<"roster">; readonly before: MaintainerRoster }
+  | { readonly is: "change"; readonly key: Key<"roster">; readonly field: string; readonly old: unknown; readonly new: unknown; readonly before: MaintainerRoster };
+
+export function checkTeamRule(_change: unknown, by: MaintainerRecordActor): May {
+  return by.solo || by.maintains ? { yes: true } : {
+    yes: false, code: "maintainers",
+    says: { zh: "只有维护者可以修改团队保护规则。", en: "Only a verified maintainer can change team protection rules." },
+  };
+}
+
+/**
+ * Structural match for access.record-rules (MayChange<typeof maintainerRoster>).
+ * Enforces that undo, conflict choice and synced edits follow the same maintainer and non-empty rules (#4301).
+ */
+const matchesLogin = (p: string, login: string): boolean =>
+  !!p && (normalizeLogin(p) === login || p === personOfLogin(login) || p === `old:team:${login}`);
+
+function importsLegacyRoster(
+  set: Extract<MaintainerRecordChange, { readonly is: "create" }>["set"],
+  actorPerson: string,
+  founding?: ResolvedRoster,
+): boolean {
+  if (set.source !== "old" || set.administrator != null || Object.keys(set.terms ?? {}).length || founding?.diverged) return false;
+  const raw = set.members ?? [], written = set.written, members = uniqueSorted(raw);
+  if (!members.length || !written || members.length !== raw.length || written.length !== members.length || !samePeople(members, uniqueSorted(written))) return false;
+  const logins = new Map<string, string>();
+  for (const [k, v] of Object.entries(set.logins ?? {})) {
+    const login = normalizeLogin(k), person = typeof v === "string" ? normalizePerson(v) : "";
+    if (!login || !members.includes(person) || !matchesLogin(person, login)) return false;
+    logins.set(login, person);
+  }
+  const actor = normalizePerson(actorPerson), actorLogin = normalizeLogin(actor);
+  if (!members.includes(actor) && !logins.has(actorLogin) && !members.some(m => matchesLogin(actor, normalizeLogin(m)) || matchesLogin(m, actorLogin))) return false;
+  if (founding?.verified !== true) return true;
+  if (founding.genesis && set.genesis && set.genesis !== founding.genesis) return false;
+  const expected = uniqueSorted(founding.maintainers.map(m => {
+    const login = normalizeLogin(m);
+    return logins.get(login) ?? members.find(p => matchesLogin(p, login)) ?? "";
+  }));
+  return expected.length === founding.maintainers.length && samePeople(expected, members);
+}
+
+export function checkMaintainerRecord(change: MaintainerRecordChange, by: MaintainerRecordActor, founding?: ResolvedRoster): May {
+  if (by.solo) return { yes: true };
+  const roster = change.is === "create" ? founding : resolveRoster(change.before);
+  const initial = roster && (change.is === "create"
+    ? appointsFirst(roster, by.person, change.set.administrator) && samePeople(roster.maintainers, change.set.members ?? [])
+      && samePeople(roster.maintainers, change.set.written ?? [])
+    : change.is === "change" && change.field === "administrator" && appointsFirst(roster, by.person, change.new));
+  const legacy = change.is === "create" && importsLegacyRoster(change.set, by.person, founding);
+  if (by.agent || !by.maintains || by.person !== roster?.administrator && !initial && !legacy || change.key !== TEAM_ROSTER_KEY) {
+    return { yes: false, code: "maintainers", says: handOverMaintainers.refuses.denied };
+  }
+  const empty: May = { yes: false, code: "empty", says: handOverMaintainers.refuses.empty };
+  if (change.is === "delete") return empty;
+  if (change.is === "create") {
+    return !uniqueSorted(change.set.members ?? []).length || (change.set.written !== undefined && !uniqueSorted(change.set.written).length) ? empty : { yes: true };
+  }
+  if (change.is === "change" && (change.field === "members" || change.field === "written")) {
+    return !parseWrittenList(change.new).length ? empty : { yes: true };
+  }
+  return { yes: true };
+}
+
+export { maintainerRoster };

@@ -2,6 +2,34 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { lab, all } from "./lab.ts";
 import { openGit } from "../../../../src/platform/desktop/git/index.ts";
+import { createVaultHistory } from "../../../../src/platform/desktop/git/vault-history.ts";
+
+test("vault history maps authors and renames, keeps missing blobs in order, and stops at a rewritten boundary or abort", { tags: ["metrics.git-word-delta"] }, async t => {
+  const { root, write, commit, git } = await lab(t);
+  const life = new AbortController();
+  const history = createVaultHistory(root, life.signal);
+  assert.equal(await history.head(t.signal), null);
+  await git("config", "user.name", "Alice");
+  await git("config", "user.email", "author@example.invalid");
+  await write("old.md", "one");
+  const first = await commit("first", "Bob");
+  await git("mv", "old.md", "new.md");
+  const tip = await commit("moved", "Alice");
+  assert.equal(await history.head(t.signal), tip);
+  const [recent, earlier] = await all(history.commits(tip, null, t.signal));
+  assert.equal(recent!.author.local, true);
+  assert.equal(earlier!.author.name, "Bob");
+  assert.ok(!earlier!.author.local && !earlier!.author.person);
+  assert.equal(recent!.changes[0]!.was, "old.md");
+  assert.equal(recent!.changes[0]!.path, "new.md");
+  const blob = recent!.changes[0]!.after!;
+  const bytes = await all(history.contents([blob, "0".repeat(tip.length), blob], t.signal));
+  assert.deepEqual(bytes.map(data => data && new TextDecoder().decode(data)), ["one", null, "one"]);
+  assert.deepEqual((await all(history.commits(tip, first, t.signal))).map(row => row.id), [tip]);
+  await assert.rejects(all(history.commits(first, tip, t.signal)), { reason: "rewritten" });
+  life.abort();
+  await assert.rejects(history.head(t.signal), { name: "AbortError" });
+});
 
 test("one walk gives whole history, exact paths, blobs, authors and an incremental boundary", async t => {
   const { root, write, commit, git } = await lab(t);

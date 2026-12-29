@@ -280,8 +280,10 @@ test("shown marks filtered-out steps outside without dropping them, and decision
   const goals = goalsOf(read, { shown: null, project: () => null, due: () => null });
   assert.deepEqual(goals.map(g => g.task), ["T2"]);
   assert.equal(goals[0]!.now, 0);
+  assert.equal(goals[0]!.asks, 2);
 
   const allMap = arrangeMap(read, { goal: "T2", shown: null, project: () => null, due: () => null });
+  assert.equal(allMap.goal.asks, 2);
   assertMapInvariants(read, allMap, "external-all");
   assert.equal(allMap.items.find(i => i.key === "decision:d1")?.outside, true);
   assert.equal(allMap.items.find(i => i.key === "review:r1")?.outside, true);

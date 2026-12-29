@@ -33,7 +33,7 @@ import type {
   Trigger,
   WritingOptions,
 } from "./types.ts";
-import { detectLanguage, FIELD_WORDS, say, type FieldLanguage } from "./words.ts";
+import { standalone, FIELD_WORDS, say, type FieldLanguage } from "./words.ts";
 
 export interface Shared {
   readonly triggers: Iterable<Trigger>;
@@ -107,7 +107,7 @@ export abstract class Writer extends Component {
   protected fieldFrame: FieldFrame | undefined;
   readonly #first: boolean;
   readonly #goodbye: () => Promise<void>;
-  #language: FieldLanguage = "zh";
+
   #retryingUnheard = false;
   #unheardEpoch = 0;
 
@@ -129,11 +129,7 @@ export abstract class Writer extends Component {
   }
 
   protected get language(): FieldLanguage {
-    return this.#language;
-  }
-
-  protected syncLanguage(el: HTMLElement): void {
-    this.#language = detectLanguage(el.ownerDocument.defaultView);
+    return (this.host.language ?? standalone).peek();
   }
 
   protected attachFrame(parent: HTMLElement): FieldFrame | undefined {
@@ -142,7 +138,7 @@ export abstract class Writer extends Component {
   }
 
   protected formatColon(prefix: string, detail: string): string {
-    return joinColon(prefix, detail, this.#language);
+    return joinColon(prefix, detail, this.language);
   }
 
   protected get unheardEpoch(): number {
@@ -163,7 +159,7 @@ export abstract class Writer extends Component {
   }
 
   protected get notDone(): string {
-    return say(this.action === "send" ? FIELD_WORDS.notSent : FIELD_WORDS.notSaved, this.#language);
+    return say(this.action === "send" ? FIELD_WORDS.notSent : FIELD_WORDS.notSaved, this.language);
   }
 
   protected get fresh(): string {
@@ -183,9 +179,7 @@ export abstract class Writer extends Component {
     if (this.#first) {
       writing.base ??= options.base;
       await writing.load(found => this.#join(found));
-      if (retained && writing.mine && writing.kept === "only here") {
-        await writing.flush();
-      }
+      if (writing.kept === "only here") await writing.flush();
       if (retained && writing.mine) {
         this.restore(writing.read(), writing.picks, writing.lapsed);
       }
@@ -266,14 +260,14 @@ export abstract class Writer extends Component {
   }
 
   protected open(parent: HTMLElement, options: FieldOptions): OrbitField {
-    this.syncLanguage(parent);
+    const words = this.options;
     const frame = options.frame ?? this.fieldFrame;
     const field = this.createField(
       parent,
-      { ...options, ...(frame ? { frame } : {}) },
+      { ...options, get label() { return words.label; }, get hint() { return words.hint ?? ""; }, ...(frame ? { frame } : {}) },
       {
         triggers: this.shared.triggers,
-        sends: this.action === "send",
+        sends: this.action === "send", asksAgents: this.options.asksAgents === true,
         clock: this.clock,
         onUpdate: (typed, update) => this.#mirror(typed, update),
       },
@@ -524,7 +518,7 @@ export abstract class Writer extends Component {
           value:
             raw && typeof raw === "object" && ("done" in raw || "failed" in raw || "changed" in raw)
               ? raw
-              : { failed: say(FIELD_WORDS.noAnswer, this.#language) },
+              : { failed: say(FIELD_WORDS.noAnswer, this.language) },
         }),
         error => ({ value: { failed: errorWords(error) } }),
       );
@@ -545,7 +539,7 @@ export abstract class Writer extends Component {
     if (writing.forgetGeneration !== sendEpoch || writing.isWithdrawn(key)) return release();
 
     if ("changed" in result && result.changed.revision === base?.revision) {
-      result = { failed: say(FIELD_WORDS.changingRightNow, this.#language) };
+      result = { failed: say(FIELD_WORDS.changingRightNow, this.language) };
     }
 
     if ("done" in result) {
@@ -588,7 +582,7 @@ export abstract class Writer extends Component {
     } else if (this.changed(result.changed)) {
       if (!missed || missed.revision === result.changed.revision || this.changed(missed)) {
         if (retries < 3) return this.#beginSend(action, retries + 1);
-        writing.failed = say(FIELD_WORDS.changingRightNow, this.#language);
+        writing.failed = say(FIELD_WORDS.changingRightNow, this.language);
       }
     } else if (missed && missed.revision !== result.changed.revision) {
       this.changed(missed);
@@ -597,9 +591,9 @@ export abstract class Writer extends Component {
     if (!writing.views.size && (writing.failed || writing.theirs)) {
       const kept = writing.mine && await writing.flush() === "kept";
       const message = kept ? FIELD_WORDS.keptAndReturns : FIELD_WORDS.keptOnlyHere;
-      const reason = writing.failed ?? say(FIELD_WORDS.changedMeanwhile, this.#language);
+      const reason = writing.failed ?? say(FIELD_WORDS.changedMeanwhile, this.language);
       this.notify(
-        `${this.options.label}: ${joinColon(this.notDone, reason, this.#language)} ${say(message, this.#language)}`,
+        `${this.options.label}: ${joinColon(this.notDone, reason, this.language)} ${say(message, this.language)}`,
         10000,
       );
     }
@@ -771,7 +765,7 @@ export abstract class Writer extends Component {
   protected say(show: BarRenderer): void {
     const { writing } = this;
     const { question } = writing;
-    const lang = this.#language;
+    const lang = this.language;
     if (question?.failed || question?.late) {
       const actions: ActionButton[] = [
         ...(question.without

@@ -217,18 +217,22 @@ export interface WriteTarget {
 }
 
 export function targetScopeOf(setting: Setting, workspace: Workspace): WriteTarget {
+  if (setting.private) return { scope: "person", writable: true, words: ["仅自己可见", "Only you"] };
   if (setting.for === "device") {
     return { scope: "device", writable: true, words: ["只在这台设备上", "On this device only"] };
   }
-  if (setting.for === "team" && workspace.kind === "team") {
-    return {
-      scope: "team",
-      writable: workspace.role === "maintainer",
-      words: ["对整个团队", "For the whole team"],
-      ...(workspace.role === "maintainer"
-        ? {}
-        : { readOnlyReason: ["这项设置对整个团队生效，只能由维护者修改", "This setting counts for the whole team; only a maintainer can change it"] as Words }),
-    };
+  if (setting.for === "team" || (workspace.kind === "team" && setting.when?.role === "maintainer")) {
+    if (workspace.kind === "team") {
+      return {
+        scope: "team",
+        writable: workspace.role === "maintainer",
+        words: ["对整个团队", "For the whole team"],
+        ...(workspace.role === "maintainer"
+          ? {}
+          : { readOnlyReason: ["这项设置对整个团队生效，只能由维护者修改", "This setting counts for the whole team; only a maintainer can change it"] as Words }),
+      };
+    }
+    return { scope: "team", writable: true, words: ["在你的所有设备上", "On all your devices"] };
   }
   return { scope: "person", writable: true, words: ["在你的所有设备上", "On all your devices"] };
 }
@@ -253,13 +257,13 @@ export function lockWords(explain: SettingExplain): Words | undefined {
   const who = raw && !isOpaqueId(raw, [wrote.by.id, wrote.device]) ? raw : undefined;
   if (who && wrote?.at) {
     return [
-      `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队定下，可以请他修改`,
+      `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队定下，可以请对方修改`,
       `${who} set this for the whole team on ${formatDay(wrote.at, "en")}; ask them to change it`,
     ];
   }
   if (who) {
     return [
-      `${who}为整个团队定下，可以请他修改`,
+      `${who}为整个团队定下，可以请对方修改`,
       `${who} set this for the whole team; ask them to change it`,
     ];
   }
@@ -285,8 +289,9 @@ export function foreignEditWords(setting: Setting, explain: SettingExplain, mod 
 
 export function canReset(setting: Setting, explain: SettingExplain): boolean {
   if (explain.locked) return false;
+  if (explain.reset !== undefined) return true;
   if (explain.from === "person" || explain.from === "device") return true;
-  if (explain.from === "team" && setting.for === "team") return !equalValue(explain.value, setting.normal);
+  if (explain.from === "team" && (setting.for === "team" || setting.when?.role === "maintainer")) return !equalValue(explain.value, setting.normal);
   return false;
 }
 
@@ -296,7 +301,7 @@ export function isChanged(setting: Setting, explain: SettingExplain): boolean {
     const inherited = explain.team !== undefined ? explain.team : setting.normal;
     return !equalValue(explain.value, inherited) || !equalValue(explain.value, setting.normal);
   }
-  if (explain.from === "team" && setting.for === "team") {
+  if (explain.from === "team" && (setting.for === "team" || setting.when?.role === "maintainer")) {
     return !equalValue(explain.value, setting.normal);
   }
   return false;

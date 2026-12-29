@@ -167,6 +167,7 @@ export const SettingRowView = component({
     /** What starts again when a change needs it, in the words of the features. */
     feature: s.own<Name>(),
     onChanged: s.optional(s.act()),
+    onEditing: s.optional(s.own<(open: boolean) => void>()),
   },
   words: {},
   role: "group",
@@ -223,14 +224,18 @@ export const SettingRowView = component({
     if (prev.locked || !target.writable) return false;
     if (!isReset && equalValue(next, prev.value)) return true;
     rememberRunningValue(stay, setting, prev.value);
-    const scope: "team" | "person" | "device" = isReset && prev.from !== "normal"
-      ? prev.from
-      : target.scope;
+    const scope: "team" | "person" | "device" = isReset && prev.reset
+      ? prev.reset.for
+      : isReset && prev.from !== "normal"
+        ? prev.from
+        : target.scope;
     const kind = settingKind(setting);
     if (kind !== "whole" && kind !== "text") show(isReset
-      ? (prev.team !== undefined && setting.for !== "team"
-          ? { value: prev.team, from: "team", locked: false, wrote: null }
-          : { value: setting.normal as Json, from: "normal", locked: false, wrote: null })
+      ? (prev.reset
+          ? { value: prev.reset.to, from: prev.reset.from, locked: false, wrote: null }
+          : prev.team !== undefined && setting.for !== "team"
+            ? { value: prev.team, from: "team", locked: false, wrote: null }
+            : { value: setting.normal as Json, from: "normal", locked: false, wrote: null })
       : { ...prev, value: next, from: scope });
     committing = true;
     try {
@@ -276,7 +281,7 @@ export const SettingRowView = component({
     });
   };
 
-  return ({ setting, as, stay, mod: givenMod, feature, onChanged }) => {
+  return ({ setting, as, stay, mod: givenMod, feature, onChanged, onEditing }) => {
     const mod = givenMod ?? modOf(ui.host);
     void restartTick.value;
     const exp = current.value;
@@ -359,7 +364,7 @@ export const SettingRowView = component({
           ...(changedBy ? { changedBy } : {}),
           onSave: next => commit(next, false, true),
           ...(resettable ? {} : { onDefault: () => {} }),
-          onOpen: open => { typing.value = open; },
+          onOpen: open => { typing.value = open; onEditing?.(open); },
         });
       }
       const { max, length } = entriesOf(setting);
@@ -583,10 +588,11 @@ export function drawSettingRow(
   feature: Name,
   mod: string = modOf(host),
   onChanged?: () => void,
+  onEditing?: (open: boolean) => void,
 ): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () =>
-      h(SettingRowView, { setting, as, stay, mod, feature, ...(onChanged ? { onChanged } : {}) }));
+      h(SettingRowView, { setting, as, stay, mod, feature, onChanged, onEditing }));
     return () => mounted.end();
   };
 }

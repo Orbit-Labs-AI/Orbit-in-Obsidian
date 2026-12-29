@@ -15,9 +15,10 @@ test("the program gets a caller that is the agent, may only read, and ends with 
   program.work = async handoff => { await tryToWrite(handoff.as); return null; };
   const sent = await bench.send();
   await bench.pass();
-  deepStrictEqual(denied, ["not-allowed", "not-allowed", "not-allowed"]);
-  deepStrictEqual(callers.map(({ by }) => by.agent?.id), ["alphaino", "alphaino", "alphaino"]);
-  strictEqual(callers[2]!.by.agent?.session, bench.row(sent.ask.request)?.run);
+  deepStrictEqual(denied, ["not-allowed", "not-allowed", "not-allowed", "not-allowed"]);
+  deepStrictEqual(callers.map(({ by }) => by.agent?.id), ["alphaino", "alphaino", "alphaino", "alphaino"]);
+  strictEqual(callers[2]!.by.agent?.session, undefined);
+  strictEqual(callers[3]!.by.agent?.session, bench.row(sent.ask.request)?.run);
   ok(callers.every(({ signal }) => signal.aborted));
   await rejects(async () => callers[0]!.call(reply, { of: "x", text: "late" }), refused("over"));
   deepStrictEqual(bench.replies(), []);

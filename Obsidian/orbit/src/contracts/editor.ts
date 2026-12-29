@@ -3,7 +3,9 @@ import {
   command,
   contract,
   day,
+  digest,
   flag,
+  give,
   list,
   long,
   maybe,
@@ -20,19 +22,17 @@ import {
   writes,
 } from "../kernel/index.ts";
 import type { Name, Pane } from "../kernel/index.ts";
+import { eraseCopies } from "./erase.ts";
+import type { NoteMarksCode, NoteMarksData, NotePaneId, NoteViewMode } from "./editor-marks.ts";
+
+export type * from "./editor-marks.ts";
 
 export type FieldShape = "line" | "short" | "long";
-export type TriggerWhere = "note" | FieldShape;
+export type TriggerWhere = "note" | "orbit-fence" | FieldShape;
 export type DraftKey = readonly [module: string, ...rest: string[]];
 export type SendingQuestion = "none" | "agreed" | "skipped";
 export type SettleResult = "saved" | "kept" | "only here";
 export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
-export type NotePaneId = string;
-export type NoteViewMode = "live" | "source";
-export type NoteMarkMode = NoteViewMode | "reading";
-export type NoteMarkKind = "inline" | "line" | "block";
-export type NoteMarkTone = "accent" | "muted" | "warn" | "chip" | "resolved" | "active";
-
 export interface PickedItem {
   readonly id: string;
   readonly trigger: string;
@@ -40,6 +40,20 @@ export interface PickedItem {
   readonly text: string;
   readonly from: number;
   readonly to: number;
+}
+
+const MAX_KEY_LENGTH = 200;
+const MAX_PREVIEW_LENGTH = 240;
+
+export function draftKeyToId(key: DraftKey): string {
+  const raw = JSON.stringify(key);
+  if (raw.length <= MAX_KEY_LENGTH) return raw;
+  const prefix = key[0].slice(0, 40);
+  return `${prefix}:${digest(raw)}`;
+}
+
+export function draftPreview(text: string): string {
+  return text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH);
 }
 
 export interface DraftBase {
@@ -144,6 +158,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly shape?: FieldShape;
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
+  readonly asksAgents?: boolean;
   readonly base?: DraftBase;
   readonly send: (text: string, sending: Sending) => Promise<Sent>;
 }
@@ -210,7 +225,10 @@ export interface ComposerHandle extends ShownHandle {
   discard(): Promise<void>;
   changed(base: DraftBase): void;
   settle(): Promise<SettleResult>;
+  /** While what was sent is at work, the button of an empty field ends it; words that are written meanwhile can be sent as always. Null: nothing is at work. */
+  atWork(end: AtWork | null): void;
 }
+export interface AtWork { readonly label: string; stop(): void }
 
 export interface TextHandle extends ShownHandle {
   readonly el: HTMLElement;
@@ -231,9 +249,11 @@ export type FieldsService = (life: FieldLife) => BoundFields;
 
 export interface TriggerAsking<T = unknown> {
   readonly query: string;
+  readonly fence?: string;
   readonly note: string;
   readonly where: TriggerWhere;
   readonly sends: boolean;
+  readonly asksAgents?: boolean;
   readonly inside: readonly T[];
   readonly signal: AbortSignal;
 }
@@ -263,11 +283,6 @@ export type TriggerFound<T = unknown> =
       readonly more: Promise<readonly T[]> | AsyncIterable<readonly T[]>;
     };
 
-export interface NoteSpan {
-  readonly from: number;
-  readonly to: number;
-}
-
 export interface NoteParagraph {
   readonly from: number;
   readonly to: number;
@@ -284,6 +299,7 @@ export interface PicksUpdate {
 }
 
 export interface NotePickAction {
+  /** Empty: its button stands elsewhere, and here only Mod+Enter does it. */
   readonly label: string;
   readonly ariaLabel?: string;
   readonly icon?: string;
@@ -344,71 +360,6 @@ export interface TriggerCode<T = unknown> {
   sent?(asked: TriggerAsked, made: string | undefined): void | Promise<void>;
 }
 
-export interface NoteMarkBadge {
-  readonly text?: string;
-  readonly icon?: string;
-  readonly label?: string;
-  readonly tone?: NoteMarkTone;
-}
-
-export interface NoteMark {
-  readonly id: string;
-  readonly from: number;
-  readonly to: number;
-  readonly kind?: NoteMarkKind;
-  readonly tone?: NoteMarkTone;
-  readonly className?: string;
-  readonly label?: string;
-  readonly title?: string;
-  readonly attrs?: Readonly<Record<string, string>>;
-  readonly badge?: NoteMarkBadge;
-  readonly data?: unknown;
-}
-
-export interface NoteMarkClick {
-  readonly mark: NoteMark;
-  readonly note: string;
-  readonly pane: NotePaneId;
-  readonly mode: NoteMarkMode;
-  readonly event: Event;
-  readonly target: HTMLElement;
-  readonly rect: DOMRect;
-}
-
-export interface NoteEditStep {
-  mapPos(at: number, side?: number): number;
-  readonly invertedDesc: NoteEditStep;
-}
-
-export interface NoteMarkHost {
-  readonly note: string;
-  readonly pane: NotePaneId;
-  readonly mode: NoteMarkMode;
-  readonly length: number;
-  readonly version: symbol;
-  set(marks: readonly NoteMark[], version: symbol): boolean;
-  slice(from: number, to: number): string;
-  visible(): readonly NoteSpan[];
-  /** Null as long as nothing of the mark is on the page: far from the screen only as much is drawn as Obsidian needs. */
-  rectOf(id: string): DOMRect | null;
-  scrollTo(from: number, to?: number): void;
-  onViewport(listener: () => void): () => void;
-  /** A disk edit replaces the whole text in one step. Look up the passage again when its range collapses. */
-  onChange(listener: (changed: readonly NoteSpan[], step: NoteEditStep | undefined) => void): () => void;
-}
-
-export interface NoteMarksData {
-  readonly order?: number;
-  readonly modes?: readonly NoteMarkMode[];
-}
-
-export interface NoteMarksCode {
-  rendered?(root: HTMLElement, reading: boolean): void;
-  watch(host: NoteMarkHost): () => void;
-  onClick?(innermostListeningMark: NoteMarkClick): void;
-  onHover?(click: NoteMarkClick | null): void;
-}
-
 export interface NotePanelContext {
   readonly id: string;
   readonly note: string;
@@ -424,6 +375,8 @@ export interface NotePanelSpec {
   readonly pickId?: string;
   readonly key?: string;
   readonly label?: string;
+  /** A sign at the end of the line instead of lines below the paragraph: nothing comes between it and the next one. */
+  readonly beside?: true;
   render(el: HTMLElement, context: NotePanelContext): (() => void) | void;
 }
 
@@ -664,7 +617,7 @@ export const openDrafts = operation({
   agent: "may",
   name: { zh: "打开未发送草稿", en: "Open unsent drafts" },
   what: {
-    zh: "打开本机未发送草稿弹窗，查看草稿内容、回到原处继续写或直接删除并支持撤销。",
+    zh: "打开这台设备的未发送草稿弹窗，查看草稿内容、回到原处继续写，或直接删除并支持撤销。",
     en: "Open the local unsent drafts dialog to continue writing where they belong or delete immediately with Undo.",
   },
   input: shape({
@@ -723,6 +676,7 @@ export const setDraft = operation({
   what: { zh: "把撰写框中的未发送文字、主动选取和基准状态保存到这台设备。", en: "Save unsent composer text, explicit picks and editing base on this device." },
   input: shape({
     draft: text(240, { zh: "草稿键", en: "Draft key" }),
+    onlyNew: maybe(flag({ zh: "仅在不存在草稿时保存", en: "Save only when there is no draft" })),
     replace: maybe(text(240, { zh: "仅在已满时替换的最久未编辑且已关闭的草稿键", en: "Oldest closed draft to replace only at capacity" })),
     module: text(60, { zh: "所属模块", en: "Owning module" }),
     parts: maybe(list(text(500, { zh: "草稿键分段", en: "Draft key segment" }), 16)),
@@ -788,7 +742,7 @@ export const editorStatus = operation({
     mode: one(["native", "plain"], { zh: "当前编辑框模式", en: "Active field mode" }),
     missing: list(text(120, { zh: "缺失的内部能力名", en: "Missing host internal name" }), 40),
     openFields: whole(0, 500, { zh: "当前打开的编辑框数量", en: "Number of open fields" }),
-    drafts: whole(0, 200, { zh: "本机未发送草稿数", en: "Local unsent drafts count" }),
+    drafts: whole(0, 200, { zh: "这台设备的未发送草稿数", en: "Unsent drafts on this device" }),
     triggers: list(text(80, { zh: "已注册的触发器编号", en: "Registered trigger IDs" }), 100),
   }),
   example: {
@@ -821,7 +775,7 @@ export const editorModule = contract({
   fixed: true,
   alarms: true,
   name: { zh: "编辑器", en: "Editor" },
-  what: { zh: "为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与本机草稿。", en: "Provides one rich text field and local drafts for notes, dialogs, comments, tasks and chats." },
+  what: { zh: "为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与设备本地草稿。", en: "Provides one rich text field and device-local drafts for notes, dialogs, comments, tasks, and chats." },
   collections: [drafts],
   operations: {
     ageDrafts,
@@ -835,6 +789,11 @@ export const editorModule = contract({
   signals: [draftChanged],
   points: [draftPlaces, noteMarks, notePanels, triggers],
   gives: [
+    give(eraseCopies, {
+      id: "editor.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [drafts.id], label: { en: "Unsent drafts", zh: "未发送草稿" } },
+    }),
     command(focusPanel, { needs: "note" }),
     command(openDrafts, { icon: "file-pen-line" }),
   ],

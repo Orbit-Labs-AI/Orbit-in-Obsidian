@@ -2,15 +2,15 @@ import { taskKind, type BoardField } from "../../../contracts/board.ts"
 import { estimateWords, priorities, type Priority } from "../../../contracts/task.ts"
 import { daysBetween, localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
-import { fill, formatDay, type Words } from "../../../ui/index.ts"
+import { dayWords, fill, type Words } from "../../../ui/index.ts"
 import { closedAt, type Item } from "../tasks.ts"
 import { namesOf, pair, type Board } from "./board.ts"
 
 const words = {
   late: ["逾期 {n} 天", "{n} days overdue"], lateOne: ["逾期 1 天", "1 day overdue"], finishedOn: ["{day}完成", "Finished {day}"], canceledOn: ["{day}取消", "Canceled {day}"],
-  waits: ["等“{title}”完成", "Waits for {title}"], more: ["等“{title}”和另外 {n} 项完成", "Waits for {title} and {n} more"], start: ["{day}起可以做", "Can begin on {day}"], away: ["等的内容还没到这台设备", "Waits for something that isn’t here yet"], circle: ["在互相等待，请选择", "They wait for each other; choose"],
-  broken: ["{fields}读不出来，请打开查看", "{fields} can’t be read; open the task"], twice: ["{fields}在两台设备上改得不同，请打开选择", "{fields}: changed differently on two devices; open the task and choose"],
-  accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], acceptUnknown: ["等待验收，验收人未知", "Waits for acceptance; acceptor unknown"], again: ["验收后又改过，等你再看", "Changed since it was accepted; look again"],
+  waits: ["等“{title}”完成", "Waits for {title}"], more: ["等“{title}”和另外 {n} 项完成", "Waits for {title} and {n} more"], start: ["{day}起可以做", "Can begin on {day}"], away: ["等待的前置项尚未同步到这台设备", "Waiting on an item that hasn’t synced to this device yet"], circle: ["存在互相等待，请选择一项处理", "These items wait on each other; choose one to unblock"],
+  broken: ["{fields}无法读取，请打开任务查看", "Can’t read {fields}; open the task to check"], twice: ["{fields}在两台设备上修改冲突，请打开任务选择保留项", "{fields} changed differently on two devices; open the task to choose"],
+  accept: ["等 {person} 验收", "Waits for {person} to accept"], mine: ["等你验收", "Waits for you to accept"], acceptUnknown: ["等待验收，验收人未知", "Waits for acceptance; acceptor unknown"], again: ["验收后又有修改，等你重新确认", "Changed since acceptance; check again"],
 } as const satisfies Record<string, Words>
 
 export function fieldLabel(board: Pick<Board, "alone">, field: BoardField): Words {
@@ -22,13 +22,7 @@ export function noneOf(board: Pick<Board, "alone">, field: string | null | undef
   return pair(board.alone && "noneAlone" in meta ? meta.noneAlone : "none" in meta ? meta.none : taskKind.fields.project.none)
 }
 
-const NEAR = 7, FAR = 180
-export function dayWords(day: string, today: string): Words {
-  const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = Math.abs(away) > FAR && day.slice(0, 4) !== today.slice(0, 4)
-  if (Math.abs(away) < 2) return [formatDay(day, "zh", { base: today }), formatDay(day, "en", { base: today })]
-  const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at)
-  return [say("zh-CN"), say("en-GB")]
-}
+export { dayWords }
 
 const LONG = 60
 export const short = (title: string) => title.length > LONG ? `${title.slice(0, LONG).trimEnd()}…` : title

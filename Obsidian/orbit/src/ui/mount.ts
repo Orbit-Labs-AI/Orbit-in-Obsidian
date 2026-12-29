@@ -5,6 +5,7 @@ import { Guard } from "./guard.ts";
 import type { Host } from "./host.ts";
 import { watchInput } from "./layers.ts";
 import { Life, type End, type Win } from "./life.ts";
+import { watchSight } from "./sight.ts";
 import { bindSurface, createSurface, isKernelScreen, type KernelScreen, type KernelStay, type Surface } from "./surface.ts";
 
 const TAG = "orbit-root", MOVED = "orbit-moved";
@@ -49,7 +50,7 @@ class SurfaceRoot<Sc extends KernelScreen, St extends KernelStay> extends Compon
 }
 
 /** Draws a tree into a place of the program, or mounts a kernel (screen, stay) surface until its screen or module ends. */
-export function mount(host: Host, place: Element, draw: () => Child): Mounted;
+export function mount(host: Host, place: Element, draw: () => Child, places?: Ground["places"]): Mounted;
 export function mount<Sc extends KernelScreen, St extends KernelStay>(screen: Sc, stay: St, draw: SurfaceDraw<Sc, St>): Mounted;
 export function mount<Sc extends KernelScreen, St extends KernelStay>(host: Host, screen: Sc, stay: St, draw: SurfaceDraw<Sc, St>): Mounted;
 export function mount(...args: unknown[]): Mounted {
@@ -77,14 +78,24 @@ export function mount(...args: unknown[]): Mounted {
   const element = rootElement(place), win = signal(windowOf(place));
   element.className = "orbit orbit-root";
   const around = { win, clock: host.clock, report: (error: unknown) => host.report(error) };
-  const life = new Life(around), ground: Ground = { ...around, host, view: life };
+  const places = screen ? screen.places : args[3] as Ground["places"];
+  const life = new Life(around), ground: Ground = { ...around, host, view: life, ...places && { places } };
+  life.own(host.life.own(() => life.end()));
   if (screen && stay && !bindSurface(screen, stay, life)) {
     return { element, life, end: () => life.end() };
   }
   place.append(element);
+  life.effect(() => { element.lang = host.language.value === "zh" ? "zh-CN" : "en"; });
   watchInput(host, win.peek());
-  life.own(() => { render(null, element); element.remove(); });
-  life.on(element, MOVED as "change", () => { const next = windowOf(element); win.value = next; watchInput(host, next); });
+  let stopSight = watchSight(host, win.peek());
+  life.own(() => { stopSight(); render(null, element); element.remove(); });
+  life.on(element, MOVED as "change", () => {
+    const next = windowOf(element);
+    win.value = next;
+    watchInput(host, next);
+    stopSight();
+    stopSight = watchSight(host, next);
+  });
   const body = screen && stay && surfaceDraw
     ? createElement(SurfaceRoot, { surface: createSurface(screen, stay, ground, life), setup: surfaceDraw })
     : createElement(() => plainDraw!(), null);

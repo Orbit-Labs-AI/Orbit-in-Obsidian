@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
-import { minimalChanges, bothVersions, joinPages, takeBack, type Origin, type PageNow } from "../../../src/platform/pages/index.ts";
-import { Orbit } from "../../../src/kernel/index.ts";
+import { deviceClashes, minimalChanges, bothVersions, joinPages, takeBack, type Origin, type PageNow } from "../../../src/platform/pages/index.ts";
+import { Orbit, Refusal } from "../../../src/kernel/index.ts";
 import { MemoryPages } from "../../kit/pages/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -68,6 +68,19 @@ describe("a passage that changed here and elsewhere", () => {
       assert.ok(String(records()[0]!["theirs"]).startsWith(other), JSON.stringify(records()));
     });
   }
+
+  it("keeps unsaved text after a failed clash load and saves both versions on retry", async t => {
+    const { kit, pane, records } = open(t, "one\n");
+    pane.type(" TYPED", 3);
+    await kit.externalWrite(path, "one SYNCED\n");
+    kit.fault = "device";
+    await assert.rejects(kit.save(path), /storage of this device is not open/);
+    assert.deepEqual([pane.text, pane.dirty, kit.readRaw(path), records()], ["one TYPED\n", true, "one SYNCED\n", []]);
+    kit.fault = "";
+    assert.equal(await kit.save(path), true);
+    assert.deepEqual([pane.dirty, kit.readRaw(path)], [false, "one TYPED\n"]);
+    assert.deepEqual(records().map(({ ours, theirs }) => [ours, theirs]), [["one TYPED\n", "one SYNCED\n"]]);
+  });
 
   it("is written down once, however often the note can't be saved", async t => {
     const { kit, pane, records } = open(t, "one\n");
@@ -247,5 +260,73 @@ describe("what is open and what is gone", () => {
     assert.deepEqual(kit.events.map(({ origin, before, after }) => [origin.is, before, after]), [
       ["other", null, "one SYNCED!\n"],
     ]);
+  });
+
+  it("retries a clash load after unavailable storage and a rejected read, sharing each attempt", async () => {
+    let reads = 0;
+    const local = {
+      async keys() { return ["private/conflicts/saved.json"]; },
+      async read() {
+        if (++reads === 1) throw new Error("read interrupted");
+        return new Map([["private/conflicts/saved.json", "saved"]]);
+      },
+      async write() {},
+    };
+    let ready = false;
+    const store = deviceClashes(() => ready ? local : undefined);
+    await assert.rejects(store.all(), /storage of this device is not open/);
+    ready = true;
+    await Promise.all([store.all(), store.all()].map(load => assert.rejects(load, /read interrupted/)));
+    assert.deepEqual(await Promise.all([store.all(), store.all()]), [["saved"], ["saved"]]);
+    assert.equal(reads, 2);
+  });
+
+  it("keeps clash records with the active profile when pages survive a restart", async () => {
+    const device = () => ({
+      async keys() { return []; },
+      async read() { return new Map(); },
+      async write() {},
+    });
+    let local = device();
+    const store = deviceClashes(() => local);
+    await store.write("private", "only on the first profile");
+    assert.deepEqual(await store.all(), ["only on the first profile"]);
+    local = device();
+    assert.deepEqual(await store.all(), []);
+  });
+
+  it("reports full storage without losing the prior clash or leaving a ghost entry", async () => {
+    const key = "private/conflicts/saved.json", original = JSON.stringify({ path });
+    const local = {
+      async read() { return new Map([[key, original]]); },
+      async keys() { return [key]; },
+      async write() { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); },
+    };
+    const store = deviceClashes(() => local);
+    for (const id of ["new", "saved"]) {
+      await assert.rejects(store.write(id, "replacement"), (error: unknown) => error instanceof Refusal && error.code === "full");
+      assert.deepEqual(await store.all(), [original]);
+    }
+    await assert.rejects(store.move(path, "other.md"), /quota/);
+    assert.deepEqual(await store.all(), [original]);
+  });
+
+  it("clears the pre-landing crash draft when undoing after a clean carrier merge returns the pane to disk", async t => {
+    const { kit, pane, records } = open(t, "para1\n\npara2\n");
+    pane.type(" ada", 5);
+    const ok = await kit.engine.note(
+      path,
+      bytes => bytes !== null && new TextDecoder().decode(bytes) === "para1\n\npara2\n",
+      new TextEncoder().encode("para1\n\npara2 ben\n"),
+      {
+        guard: { async beforeWrite() {} },
+        async install() { kit.seed(path, "para1\n\npara2 ben\n"); },
+      },
+    );
+    assert.equal(ok, true);
+    assert.equal(pane.text, "para1 ada\n\npara2 ben\n");
+    pane.undo();
+    assert.equal(pane.text, "para1\n\npara2 ben\n");
+    assert.deepEqual(records(), []);
   });
 });

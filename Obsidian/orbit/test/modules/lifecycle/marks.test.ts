@@ -3,21 +3,23 @@ import { test } from "node:test";
 import { ChangeSet, Text } from "@codemirror/state";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { editorModule, noteMarks, type NoteEditStep, type NoteMark, type NoteMarkHost, type NoteMarksCode, type NoteViewMode } from "../../../src/contracts/editor.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { archiveFolder, archiveNote, deleteNote, impact, lifecycleModule, noteLinks, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
-import { offer, updateSettings, type Setup } from "../../../src/kernel/index.ts";
+import { offer, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { createFakeSurroundings } from "../../kit/services/surroundings.ts";
 import { surroundings } from "../../../src/contracts/services.ts";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 
-const lifecycle = { of: lifecycleModule, load: () => import("../../../src/modules/lifecycle/index.ts") };
-const editor = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
+const lifecycle: Module = { of: lifecycleModule, load: () => import("../../../src/modules/lifecycle/index.ts") };
+const editor: Module = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
+const guardMod: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
 
 class MarksDevice extends VaultDevice {
   readonly #extra: Partial<Setup>;
-  constructor(world: World, extra: Partial<Setup> = {}) {
-    super(world, [editor, lifecycle]);
+  constructor(world: World, extra: Partial<Setup> = {}, extraMods: readonly Module[] = []) {
+    super(world, [...extraMods, editor, lifecycle]);
     this.#extra = extra;
   }
   override setup(): Setup {
@@ -204,6 +206,8 @@ test("marks clear within a second after archived or deleted notes return, and fo
     complete: true,
     usedBy: () => [],
     uses: () => [],
+    follow: () => null,
+    write: path => path,
     leads(link) {
       const clean = link.split("#")[0]!.split("|")[0]!.trim();
       if (vaultRef.service.get(clean)) return clean;
@@ -357,5 +361,36 @@ test("large note with a fenced code block spanning lines 10..4900 suppresses mar
   assert.ok(pane.marks.length > 0, "links after closing fence at line 4900 must be marked");
 
   stop();
+  await device.close();
+});
+
+test("shared note linking to a private destination discloses no archived or deleted badge or status", { tags: ["lifecycle.link-marks"] }, async () => {
+  const world = new World(15);
+  const device = new MarksDevice(world, { workspace: { kind: "team", name: "Team" }, language: "en" }, [guardMod]);
+  const { vault } = device;
+  vault.seed("Archive/Private/Secret.md", "# Archived secret");
+  vault.seed("Archive/Plans/Public.md", "# Archived public");
+  const { me } = await device.open();
+  await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }));
+  await world.run();
+
+  const code = await linkMarksCode(device);
+  const sharedPane = new FakePane("[[Private/Secret]] [[Private/Deep/Note]] [[Plans/Public]]", { note: "Plans/Index.md", mode: "live" });
+  const stopShared = code.watch(sharedPane);
+  assert.deepEqual(
+    sharedPane.marks.map(m => [sharedPane.slice(m.from, m.to), m.attrs?.["data-link-state"]]),
+    [["[[Plans/Public]]", "archived"]],
+    "shared note must not disclose archived status for a private destination",
+  );
+  stopShared();
+
+  const privatePane = new FakePane("[[Private/Secret]]", { note: "Private/MyIndex.md", mode: "live" });
+  const stopPrivate = code.watch(privatePane);
+  assert.deepEqual(
+    privatePane.marks.map(m => [privatePane.slice(m.from, m.to), m.attrs?.["data-link-state"]]),
+    [["[[Private/Secret]]", "archived"]],
+    "private note may still show status for its own private destination",
+  );
+  stopPrivate();
   await device.close();
 });

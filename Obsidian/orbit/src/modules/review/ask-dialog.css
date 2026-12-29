@@ -1,0 +1,13 @@
+@layer orbit.parts {
+  .orbit-dialog[data-dialog="review.ask"] .orbit-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .orbit-dialog[data-dialog="review.ask"] .orbit-action-row {
+    margin-block-start: 4px;
+    padding-block-start: 8px;
+    border-block-start: 1px solid var(--orbit-line);
+  }
+}

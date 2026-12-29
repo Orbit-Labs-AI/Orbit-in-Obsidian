@@ -4,7 +4,7 @@ import { fields } from "../../contracts/editor.ts";
 import { keepSeen, oldLineIn, reviewStates, versionOf, type ReviewCheckOutput } from "../../contracts/review.ts";
 import { Refusal, undo, type ActId, type AnyOperation, type Context, type Name, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, counted, fill, h, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
+  ActionRow, asWritten, Button, counted, fill, h, ItemLink, lastPress, menu, Native, popover, sentence, state, StateMark, toast, UnfoldingAction,
   type Child, type From, type Ground, type Life, type Line, type Live, type Opens, type Screens, type Words,
 } from "../../ui/index.ts";
 import { comparedWith } from "./diff.ts";
@@ -15,13 +15,13 @@ import type { Reviews } from "./read.ts";
 import { canonicalFileKey, reviewsOf } from "./state.ts";
 import { offeredOf } from "./steps.ts";
 import { remarksOn, type Remark } from "./threads.ts";
-import { toldOf } from "./told.ts";
+import { shortToldOf, toldOf } from "./told.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存审阅状态，请重试。", "Could not save the review state. Try again."];
 const words = {
   label: ["审阅状态", "Review status"], more: ["更多", "More"], undo: ["撤销", "Undo"], details: ["详情", "Details"], changes: ["有什么变化", "What changed"], link: ["复制链接", "Copy link"], linked: ["已复制链接", "Link copied"],
-  kept: ["之后又有改动，所以没有撤销。", "It has been changed since, so nothing was undone."], other: ["另一台设备也有结论", "Another device also decided"],
+  kept: ["之后又有修改，所以未撤销。", "It changed after that, so nothing was undone."], other: ["另一台设备也有结论", "Another device also decided"],
 } as const satisfies Record<string, Words>;
 /** Below this width the sentence has two lines, and only what is waited for stands beside it. */
 const NARROW_PX = 560;
@@ -55,9 +55,10 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const { act } = await send({ by, input, expect }, event);
       tell("done", pair(after), act ? { action: { label: words.undo, onPress: undoing(act) } } : {});
     };
-    const calls = (by: AnyOperation, input: object, after?: Words) => async ({ event }: From) => {
+    const call = async (by: AnyOperation, input: object, event: Event | null, after?: Words) => {
       try { await send({ by, input }, event); if (after) tell("done", after); } catch (error) { tell("failed", why(error), { tone: "crit" }); }
     };
+    const calls = (by: AnyOperation, input: object, after?: Words) => ({ event }: From) => call(by, input, event, after);
     const inWords = (step: Step): Opens => popover({ title: pair(step.words!.name), draw: close => h(Native, { mount: (element: HTMLElement, own: Life) => {
       const label = stay.say(step.words!.name), press = lastPress(element, own), name = stay.say(step.name);
       const { field } = context.use(fields)(own).composer(element, {
@@ -124,16 +125,20 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const out = now.value;
       if (!out?.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return null;
       /* When another note has come into this pane, the line keeps its height until the answer for that one is there, and offers nothing for the one before. */
-      const told = toldOf(out, lookerOf(context, stay, names))!, { first, main } = offers(out), current = out.path === path.value;
+      const looker = lookerOf(context, stay, names), told = (narrow.value ? shortToldOf(out, looker) : toldOf(out, looker))!, { first, main } = offers(out), current = out.path === path.value;
+      /* Where there is no room for all the words, a press on them opens the review, in which they stand in full. */
+      const whole = (text: string): Child => h(ItemLink, { title: text, to: "message", bare: true, onOpen: () => { void call(openItem, { item: out.review! }, null); } });
+      const asks = current && (out.state === "waiting" || out.state === "revised") ? out.note.split("\n").find((line: string) => line.trim())?.trim() : undefined;
       return h(ActionRow, {
         label: words.label,
         end: current && [
           first && h(Button, { key: first.id, ...narrow.value ? { label: short[first.id] ?? first.label } : { label: first.label, icon: first.icon }, tone: main ? "main" : "quiet", onPress: first.onPress }),
-          h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, toward: "start", onPress: rest }),
+          h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, words: "icon", toward: "start", onPress: rest }),
         ],
       },
         h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
-        sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words] => [name, typeof value === "string" ? asWritten(value) : [value.zh.trim(), value.en]]))),
+        sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words | Child] => [name, typeof value !== "string" ? [value.zh.trim(), value.en] : name === "reason" ? whole(value) : asWritten(value)]))),
+        asks && sentence(["{asks}", "{asks}"], { asks: whole(asks) }, "side"),
         current && first?.note && sentence(first.note, {}, "side"),
         out.others.length > 0 && sentence(words.other, {}, "side"),
         h(Native, { key: "watch", mount: watch }));

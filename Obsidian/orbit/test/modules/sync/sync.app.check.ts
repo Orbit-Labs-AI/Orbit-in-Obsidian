@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -31,7 +31,7 @@ const size = (width: number) => session.host.cdp!.send("Emulation.setDeviceMetri
 async function alone() {
   assert.equal(await bar(), null, "nothing stands in the status bar of somebody who keeps his notes on one device");
   await open();
-  await pageSays(say("这台设备上的修改只留在这里", "Changes stay on this device"));
+  await pageSays(say("这台设备上的修改不会同步到其他设备", "Changes stay on this device"));
   await pictures("none");
   await hand.press("switch Git on", say("用 Git 同步这个仓库", "Sync this vault through Git"));
   await pageSays(say("先要有人把这个文件夹连到", "Somebody has to connect this folder"));
@@ -39,7 +39,7 @@ async function alone() {
   assert.equal((await bar())!.tone, "attention");
   await pictures("not-a-repository");
   await hand.press("give up Git", say("在这台设备上不用 Git", "Stop using Git on this device"));
-  await pageSays(say("这台设备上的修改只留在这里", "Changes stay on this device"));
+  await pageSays(say("这台设备上的修改不会同步到其他设备", "Changes stay on this device"));
 }
 async function repository() {
   await git(tmp, "init", "-q", "--bare", "-b", "main", server);
@@ -61,18 +61,27 @@ async function shared() {
   await hand.press("switch Git on", say("用 Git 同步这个仓库", "Sync this vault through Git"));
   await barSays(say("已同步", "Synced"));
   await pageSays(say("这里的修改都已发出", "Your changes are out"));
-  await mkdir(join(session.vault, "Private"));
-  await writeFile(join(session.vault, "Private", "Diary.md"), "mine\n");
-  await writeFile(join(session.vault, "table.csv"), "a,b\n1,3\n");
+  await call("config.update", { set: { "sync.git": false }, for: "device" });
+  await git(other, "pull", "-q", "--rebase", "origin", "main");
   await writeFile(join(other, "table.csv"), "a,b\n1,4\n");
   await git(other, "commit", "-qam", "theirs");
   await git(other, "push", "-q", "origin", "main");
+  await mkdir(join(session.vault, "Private"));
+  await writeFile(join(session.vault, "Private", "Diary.md"), "mine\n");
+  await writeFile(join(session.vault, "table.csv"), "a,b\n1,3\n");
+  await call("config.update", { set: { "sync.git": true }, for: "device" });
+  await pageSays(say("立即同步", "Sync now"));
   await hand.press("sync now", say("立即同步", "Sync now"));
   await pageSays(say("两边都改了这个文件", "Both sides changed it"));
   await barSays(say("1 项等你决定", "1 for you to decide"));
   assert.equal((await bar())!.tone, "attention");
-  await pageSays("Private/Diary.md");
-  await barSays(say("个文件未同步", "files held back"));
+  await pageSays(say("1 个文件只留在这台设备上", "1 file only on this device"));
+  assert.equal(await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes("Private/Diary.md")), false, "what stays here on purpose is one word until somebody opens it");
+  assert.equal(await hand.run(reason => {
+    const row = document.querySelector<HTMLElement>('.orbit-page [data-id="table.csv"]');
+    const choices = row?.querySelectorAll<HTMLButtonElement>(".orbit-action-row button");
+    return !!row && choices?.length === 2 && row.innerText.includes(reason) && row.innerText.indexOf(reason) < row.innerText.indexOf(choices[0]!.innerText);
+  }, say("两边都改了这个文件", "Both sides changed it")), true, "read the consequence before the pair of choices");
   await pictures("held");
   await hand.press("take the other one", say("采用另一个版本", "Use the other version"));
   await hand.until("nothing waits for a person", words => !document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="sync.status-item"]')!.innerText.includes(words), say("等你决定", "to decide"));
@@ -80,7 +89,7 @@ async function shared() {
 
   await rm(server, { recursive: true });
   await hand.press("sync now", say("立即同步", "Sync now"));
-  await hand.until("the page says that the server is away", () => !!document.querySelector(".orbit-page .orbit-failed-state"));
+  await pageSays(say("恢复联网后会自动继续", "goes on by itself once you are connected"));
   await writeFile(join(session.vault, "table.csv"), "a,b\n1,5\n");
   await barSays(say("离线，", "Offline, "));
   await pageSays(say("正等着发出", "waiting to be sent"));
@@ -94,15 +103,38 @@ async function deletions() {
   const both = ["names.csv", "table.csv"];
   await Promise.all(both.map(name => rm(join(session.vault, name))));
   await hand.press("sync now", say("立即同步", "Sync now"));
-  await pageSays(say("这里删除的文件", "Files deleted here"));
+  await pageSays(say("这台设备上删除了 2 个文件", "2 files deleted here"));
   await barSays(say("1 项等你决定", "1 for you to decide"));
   assert.equal(await hand.run(words => document.querySelector<HTMLElement>(".orbit-page")!.innerText.split(words).length - 1, "names.csv"), 0, "what is decided together isn't listed a second time");
   await pictures("deletions");
   await hand.press("restore", say("恢复文件", "Restore the files"));
-  await hand.until("the question is settled", words => !document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes(words), say("这里删除的文件", "Files deleted here"));
+  await hand.until("the question is settled", words => !document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes(words), say("这台设备上删除了 2 个文件", "2 files deleted here"));
   for (const end = Date.now() + 5_000; both.some(name => !existsSync(join(session.vault, name))); await new Promise(done => setTimeout(done, 100))) assert.ok(Date.now() < end, "the files came back");
   const there = (await git(server, "ls-tree", "--name-only", "main")).split("\n");
   assert.ok(both.every(name => there.includes(name)), "nobody else lost them");
+}
+async function own() {
+  await open();
+  await hand.press("switch Git on", say("用 Git 同步这个仓库", "Sync this vault through Git"));
+  await barSays(say("已同步", "Synced"));
+  const diary = join(session.vault, "Private", "Diary.md");
+  await mkdir(join(session.vault, "Private"));
+  await writeFile(diary, "mine\n");
+  await git(session.vault, "add", "-f", "Private/Diary.md");
+  await git(session.vault, "commit", "-qm", "by hand");
+  const head = await git(session.vault, "rev-parse", "HEAD");
+  await hand.press("sync now", say("立即同步", "Sync now"));
+  await pageSays(say("此分支有无法共享的本地提交", "This branch has commits of its own that can't be shared"));
+  await barSays(say("1 项等你决定", "1 for you to decide"));
+  await pictures("own");
+  await hand.press("keep them here", say("保留我的分支", "Keep my branch"));
+  await pageSays(say("这个分支保留着你自己的提交", "This branch keeps your own commits"));
+  await hand.until("nothing waits for a person", words => !document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="sync.status-item"]')!.innerText.includes(words), say("等你决定", "to decide"));
+  assert.equal(await git(session.vault, "rev-parse", "HEAD"), head, "keeping them changes nothing");
+  await hand.press("follow again", say("重新跟随", "Follow again"));
+  for (const end = Date.now() + 8_000; await git(session.vault, "rev-parse", "HEAD") === head; await new Promise(done => setTimeout(done, 100))) assert.ok(Date.now() < end, "the branch follows the shared version again");
+  assert.match(await git(session.vault, "branch", "--list", "orbit-kept-*", "--contains", head), /orbit-kept-/, "the commits lie on a branch of their own");
+  assert.equal(await readFile(diary, "utf8"), "mine\n", "no file changes");
 }
 async function pictures(name: string) {
   for (const dark of [false, true]) {
@@ -130,7 +162,7 @@ try {
   await session.launch({ enableOrbit: true });
   if (zh) { await hand.run(() => { localStorage.setItem("language", "zh"); }); await session.relaunch(); }
   await pastFirstPage(hand);
-  await { alone, shared, deletions }[part as "alone"]();
+  await { alone, shared, deletions, own }[part as "alone"]();
   assert.deepEqual(wrong, []);
   assert.deepEqual(session.host.consoleErrors.slice(0, 3), []);
   console.log(language + " " + part + ": passed");

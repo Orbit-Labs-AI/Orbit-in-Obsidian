@@ -16,8 +16,9 @@ export type EmptyExit = {
 const FALLBACK_ICON: Readonly<Record<string, string | undefined>> = {
   empty: undefined,
   filtered: "list-filter",
-  off: "circle",
+  off: "power-off",
   locked: "lock",
+  elsewhere: "monitor",
 };
 
 export const EmptyState = component({
@@ -28,7 +29,7 @@ export const EmptyState = component({
     reason: s.words(),
     detail: s.optional(s.words()),
     icon: s.optional(s.icon()),
-    kind: s.preset(s.choice("empty", "filtered", "off", "locked"), "empty"),
+    kind: s.preset(s.choice("empty", "filtered", "off", "locked", "elsewhere"), "empty"),
     density: s.preset(s.choice("page", "inline"), "page"),
     primary: s.optional(s.own<EmptyExit>()),
     exits: s.optional(s.own<readonly EmptyExit[]>()),
@@ -42,6 +43,7 @@ export const EmptyState = component({
     filtered: ["筛选后没有结果", "No matches for filters"],
     off: ["模块已停用", "Module switched off"],
     locked: ["维护者已锁定停用", "Locked off by maintainer"],
+    elsewhere: ["这台设备用不了", "Works on another device"],
     inline: ["窄栏或块内的紧凑态", "Compact inside a column or block"],
     busy: ["正在执行退路操作", "Exit action running"],
   },
@@ -60,6 +62,6 @@ export const EmptyState = component({
   createElement("p", { ...ui.at("reason"), id: ui.id("reason") }, ui.say(reason)),
   note && createElement("p", ui.at("detail"), ui.say(note)),
   hasActions && createElement("div", ui.at("exits"),
-    primary && createElement(Button, { label: primary.label, tone: "main", icon: primary.icon, blocked: primary.blocked, onPress: primary.onPress }),
+    primary && createElement(Button, { label: primary.label, tone: kind === "empty" ? "main" : "quiet", icon: primary.icon, blocked: primary.blocked, onPress: primary.onPress }),
     quiet.map((exit, index) => createElement(Button, { key: index, label: exit.label, tone: "quiet", icon: exit.icon, blocked: exit.blocked, onPress: exit.onPress }))));
 });

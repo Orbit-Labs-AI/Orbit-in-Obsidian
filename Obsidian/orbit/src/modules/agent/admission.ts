@@ -1,21 +1,40 @@
-import { BUILT_IN, cannot, isActive, requests, standsAs, type Terms } from "../../contracts/agent.ts";
+import { BUILT_IN, canDeliver, cannot, isActive, reasons, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
+import { isTeamTurn, limits } from "../../contracts/alphaino.ts";
 import { comments } from "../../contracts/comment.ts";
-import { isWhole, type Ask, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
-import { Refusal, type Key, type Look, type Tx } from "../../kernel/index.ts";
+import { isWhole, type Ask, type asked, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { Refusal, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { holdsSecret } from "../../shared/secret.ts";
+import { localDay } from "../../shared/day.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 
 const SHOWN = 500;
 
 export const isPast = (until: string, now: number): boolean => Date.parse(until) <= now;
 
-export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">): void {
-  const { ask, until } = request, had = look.get(requests, ask.request);
-  if (look.by.person !== me || ask.asker !== me || ask.to.person !== me) throw cannot("not-trusted");
+export function checked({ ask, until }: { ask: Of<typeof asked>; until: string }): NewRequest {
   if (!isWhole(ask)) throw new Refusal("invalid", { zh: "请求与它的摘要不符", en: "The request doesn’t match its digest" });
-  if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
+  return { ask, until };
+}
+
+export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit, knownAgent: (agent: string) => boolean = agent => agent === BUILT_IN, dailyLimit = 0): void {
+  const { ask, until } = request, had = look.get(requests, ask.request);
+  if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && (ask.to.person !== me || ask.wish.at))) throw cannot("not-trusted");
+  if (permit && (look.by.agent || !permit.valid())) throw cannot("rule");
+  const source = itemOf(ask.about[0]);
+  if (source && isTeamTurn(source) && (permit || look.by.agent || ask.to.agent !== BUILT_IN || ask.answer !== "reply" ||
+    ask.about.length !== 1 || ask.names.length || ask.about[0].words || holdsSecret(ask.words))) throw cannot("rule");
+  if (!knownAgent(ask.to.agent) || permit && !canDeliver(ask.to.agent, permit.from.person === me && ask.to.person === me)) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
-  for (const row of look.all(requests)) if (row.session === session && isActive(row.state)) throw cannot("limit");
+  const day = permit && permit.from.person !== me ? localDay(now) : null;
+  let active = 0, received = 0;
+  for (const row of look.all(requests)) {
+    if (day && row.from && row.from.person !== me && (!row.$.made.at || localDay(Date.parse(row.$.made.at)) === day)) received++;
+    if (row.session !== session || !isActive(row.state)) continue;
+    if (permit) throw new Refusal("busy", reasons.busy);
+    if (++active > limits.waiting) throw cannot("limit");
+  }
+  if (day && received >= dailyLimit) throw cannot("limit");
 }
 
 /** Which requests have lost their details by this. */
@@ -37,7 +56,9 @@ function itemOf({ on }: Handle): Key | undefined {
 }
 export const itemsOf = ({ ask }: NewRequest): readonly Key[] => [...new Set(ask.about.flatMap(handle => itemOf(handle) ?? []))];
 /** Where the answer will stand: only at a private place may the run see what is private. A comment that isn't posted yet will stand where the next handle says. */
-export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">): Key | undefined {
+export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">, permit?: Permit): Key | "own-chat" | undefined {
+  if (permit) return undefined;
   const at = itemOf(first);
+  if (at?.startsWith("turn:")) return isTeamTurn(at) ? undefined : "own-chat";
   return second && at?.startsWith("comment:") && !look.get(comments, at as Key<"comment">) ? itemOf(second) : at;
 }

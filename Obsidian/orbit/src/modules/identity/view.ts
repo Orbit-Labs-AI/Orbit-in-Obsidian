@@ -9,12 +9,13 @@ import {
   listDevices,
   removeDevice,
   renewDevice,
+  takeFolder,
   trustDevice,
   unlinkRecords,
   update,
   updateAgent,
 } from "../../contracts/identity.ts";
-import type { DeviceRow, Here, Place, Source } from "../../contracts/identity.ts";
+import type { DeviceRow, Here, Member, Place, Source } from "../../contracts/identity.ts";
 import type { Gesture, Screen, Stay } from "../../kernel/index.ts";
 import {
   ActionRow,
@@ -24,6 +25,7 @@ import {
   Button,
   component,
   confirm,
+  counted,
   Disclosure,
   FailedState,
   fill,
@@ -34,6 +36,7 @@ import {
   PlainField,
   popover,
   s,
+  Segmented,
   SettingIntro,
   SettingItemRow,
   state,
@@ -41,23 +44,50 @@ import {
   UnfoldingAction,
   type Child,
   type From,
+  type Option,
   type Surface,
   type Words,
 } from "../../ui/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
+import { joining } from "./team/join/view.ts";
+import { W as joinWords } from "./team/join/words.ts";
+import { comparison } from "./team/devices/view.ts";
+import { available, colleague } from "./team/devices/devices.ts";
+import type { Waiting } from "./team/folders/keep.ts";
+import { folderSays, W as folderWords } from "./team/folders/words.ts";
+import { groupPage } from "./team/groups/page.ts";
+import type { Directory } from "./team/members/list.ts";
+import { memberPage } from "./team/members/page.ts";
+import { W as memberWords } from "./team/members/words.ts";
 import { deviceLabel, W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
 const NAME_LENGTH = 40;
+const MY_NAME_LENGTH = 80;
 const OLD_ME = "old:personal:me";
 
-const nameProblem = (raw: string): Words | undefined => {
+const nameProblem = (raw: string, max = NAME_LENGTH): Words | undefined => {
   const now = raw.trim().length;
-  return now === 0 ? W.nameEmpty : now > NAME_LENGTH ? fill(W.nameLong, { length: NAME_LENGTH, now }) : undefined;
+  return now === 0 ? W.nameEmpty : now > max ? fill(W.nameLong, { length: max, now }) : undefined;
 };
 
 const deviceIcon = (form: DeviceRow["form"]): string =>
   form === "phone" ? "smartphone" : form === "tablet" ? "tablet" : "laptop";
+
+const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+const dayLabel = (day: string, nowMs: number): Words => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return [day, day];
+  const year = Number(match[1]), month = Number(match[2]), date = Number(match[3]);
+  if (month < 1 || month > 12 || date < 1 || date > 31) return [day, day];
+  const currentYear = new Date(nowMs).getUTCFullYear();
+  return [
+    year !== currentYear ? `${year}年${month}月${date}日` : `${month}月${date}日`,
+    year !== currentYear ? `${date} ${MONTHS_EN[month - 1]} ${year}` : `${date} ${MONTHS_EN[month - 1]}`,
+  ];
+};
 
 const sourceOf = (input: unknown): Source | null =>
   typeof input === "object" && input !== null && "source" in input && typeof input.source === "string" ? input.source : null;
@@ -66,6 +96,7 @@ interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
+  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly role: (member: Member) => "administrator" | "maintainer" | null; readonly folders: () => Waiting | null } | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -74,8 +105,8 @@ const IdentityPage = component(
     id: "identity-page",
     name: W.title,
     purpose: [
-      "查看我、我的 Agent 和我的设备，确认或移除设备，并管理本机 Agent 是否接受其他设备的请求。",
-      "Shows me, my agents and my devices, confirms or removes devices, and controls whether local agents answer other devices.",
+      "查看我、我的 Agent 和我的设备，确认或移除设备，并管理这台设备上的 Agent 是否接受其他设备的请求。",
+      "Shows me, my agents, and my devices, confirms or removes devices, and controls whether agents on this device answer other devices.",
     ],
     props: { deps: s.own<ViewDeps>() },
     words: W,
@@ -84,9 +115,21 @@ const IdentityPage = component(
     states: { rest: ["平时", "At rest"] },
   },
   ui => {
-    const { surface, claimPerson, oldAnswer } = ui.props.peek().deps;
+    const { surface, claimPerson, oldAnswer, team } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
     const focusSource = sourceOf(screen.input);
+    const asked = (screen.input ?? {}) as { readonly invitedBy?: string; readonly show?: string };
+    const invited = team && focusSource && asked.invitedBy !== undefined ? focusSource : undefined;
+    const mode = state<"home" | "join" | "devices" | "invite" | "members" | "groups">(invited ? "invite" : team && (asked.show === "members" || asked.show === "groups") ? asked.show : "home");
+    const back = () => { mode.value = "home"; };
+    const naming = team && joining(surface, team.members, team.suggestion, back);
+    const comparing = team && comparison(surface, team.members, back);
+    const myself = () => team?.members.list().find(member => member.me);
+    const listing = team && memberPage(surface, team.members, {
+      back, maintains: team.maintains, role: team.role, invite: () => myself() ? comparing!.copy() : undefined,
+      renameMe: me => { naming!.begin(me); mode.value = "join"; }, groups: () => { mode.value = "groups"; },
+    });
+    const grouping = team && groupPage(surface, team.members, () => { mode.value = "members"; });
 
     const read = state<{ readonly info: Here; readonly rows: readonly DeviceRow[]; readonly places: readonly Place[] } | null>(null);
     const error = state<unknown>(null);
@@ -99,6 +142,7 @@ const IdentityPage = component(
       try {
         const [info, rows, places] = await Promise.all([stay.call(getIdentity, {}), stay.call(listDevices, {}), stay.call(listAgents, {})]);
         if (life.ended || at !== refreshSerial) return;
+        comparing?.prepare(rows.out);
         read.value = { info: info.out, rows: rows.out, places: places.out };
         error.value = null;
       } catch (err) {
@@ -146,14 +190,14 @@ const IdentityPage = component(
       }
     };
 
-    const renaming = (current: string, save: (next: string, by: Pressed) => PromiseLike<unknown>) =>
+    const renaming = (current: string, save: (next: string, by: Pressed) => PromiseLike<unknown>, options: { readonly label?: Words; readonly max?: number } = {}) =>
       h(UnfoldingAction, {
         icon: "pencil",
         label: W.rename,
         toward: "start",
         onPress: Object.assign(
           (from: From) => {
-            const label = fill(W.nameField, { name: current }), value = state(current);
+            const label = options.label ?? fill(W.nameField, { name: current }), max = options.max ?? NAME_LENGTH, value = state(current);
             return popover({
               title: label,
               head: "heard",
@@ -163,7 +207,7 @@ const IdentityPage = component(
                 kind: "words",
                 place: "slip",
                 first: true,
-                validate: nameProblem,
+                validate: raw => nameProblem(raw, max),
                 onCommit: (raw, event) => save(raw.trim(), pressed(event)),
                 onDone: () => close(),
               }),
@@ -173,29 +217,82 @@ const IdentityPage = component(
         ),
       });
 
-    const removing = (row: DeviceRow) =>
-      Object.assign(
+    const removing = (row: DeviceRow) => {
+      const label = deviceLabel(row.name);
+      return Object.assign(
         (from: From) => confirm({
-          title: fill(W.removeTitle, { name: deviceLabel(row.name) }),
+          title: fill(W.removeTitle, { name: label }),
           says: W.removeSays,
           tone: "danger",
           act: {
             label: W.removeConfirm,
             onPress: async ({ event }) => {
               await answer(row.source, by => stay.call(removeDevice, { key: row.source }, by))({ ...from, event });
-              toast(ground, { text: fill(W.removedToast, { name: deviceLabel(row.name) }) });
+              toast(ground, { text: fill(W.removedToast, { name: label }) });
             },
           },
         })(from),
         { opens: "dialog" as const },
       );
+    };
 
-    const startingAnew = () => confirm({
-      title: W.renewTitle,
-      says: W.renewSays,
-      tone: "danger",
-      act: { label: W.renewConfirm, onPress: async ({ event }) => { await stay.call(renewDevice, { before: "me" }, pressed(event)); } },
-    });
+    const startingAnew = () =>
+      Object.assign(
+        (from: From) => {
+          const choice = state<string>("me");
+          const others = read.peek()?.info.others ?? [];
+          const nowMs = ground.clock.now();
+          const unnamedByDay = new Map<string, number>();
+          const options: Option[] = [
+            { id: "me", label: W.renewMe, note: W.renewMeNote },
+            { id: "other", label: W.renewOther, note: W.renewOtherNote },
+            ...others.map((entry): Option => {
+              const [zhDay, enDay] = dayLabel(entry.lastDay, nowMs);
+              const named = entry.name?.trim() && !isOpaqueId(entry.name.trim()) ? entry.name.trim() : null;
+              if (named) {
+                return {
+                  id: `person:${entry.id}`,
+                  label: [`${named}（写到${zhDay}）`, `${named} (wrote here until ${enDay})`],
+                  note: W.renewReturnNote,
+                };
+              }
+              const count = (unnamedByDay.get(entry.lastDay) ?? 0) + 1;
+              unnamedByDay.set(entry.lastDay, count);
+              const suffixZh = count > 1 ? `（${count}）` : "";
+              const suffixEn = count > 1 ? ` (${count})` : "";
+              return {
+                id: `person:${entry.id}`,
+                label: [`写到${zhDay}的那位作者${suffixZh}`, `Whoever wrote here until ${enDay}${suffixEn}`],
+                note: W.renewReturnNote,
+              };
+            }),
+          ];
+          return confirm({
+            title: W.renewTitle,
+            says: W.renewSays,
+            tone: "danger",
+            also: h(Segmented, {
+              label: W.renewChoiceLabel,
+              along: "column",
+              value: choice,
+              options,
+            }),
+            act: {
+              label: W.renewConfirm,
+              onPress: async ({ event }) => {
+                const picked = choice.peek();
+                const input = picked === "me"
+                  ? { before: "me" as const }
+                  : picked === "other"
+                    ? { before: "other" as const }
+                    : { before: "other" as const, person: picked.slice(7) };
+                await stay.call(renewDevice, input, pressed(event));
+              },
+            },
+          })(from);
+        },
+        { opens: "dialog" as const },
+      );
 
     const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
       h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });
@@ -204,7 +301,8 @@ const IdentityPage = component(
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
     const actsOf = (row: DeviceRow, info: Here, leads: boolean): Child => {
-      const owner = focusSource === row.source ? claimPerson(row.source) : null;
+      const claim = focusSource === row.source ? claimPerson(row.source) : null;
+      const owner = team && claim ? colleague(team.members, claim, info.person)?.person : claim;
       if (row.is === "stopped" || row.removedBefore) return [
         trusting(row, W.stillMine, "quiet"),
         h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),
@@ -258,6 +356,16 @@ const IdentityPage = component(
       });
     };
 
+    const folderBar = () => {
+      const waits = team?.folders();
+      if (!waits) return null;
+      const { which, path } = waits;
+      return h(AlertBar, { key: "folder", tone: "warn", text: folderSays(waits), exits: waits.is === "occupied" ? [{ label: folderWords.mine, onPress: async ({ event }: From) => {
+        await stay.call(takeFolder, { which, path }, pressed(event));
+        toast(ground, { text: fill(folderWords.used, { path }) });
+      } }] : [] });
+    };
+
     return () => {
       if (error.value) {
         return h(
@@ -273,11 +381,28 @@ const IdentityPage = component(
       if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
       const { info, rows, places } = read.value, page = pageSays(info, rows, places);
+      const mine = myself();
+      if (mode.value === "join" && naming) return naming.draw(mine);
+      if (mode.value === "members" && listing) return listing.draw();
+      if (mode.value === "groups" && grouping) return grouping.draw();
+      if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined);
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
-      return h(Page, { title: W.title, says: h(SettingIntro, { text: page.lead }) }, [
+      return h(Page, { title: W.title }, [
+        h(SettingIntro, { key: "lead", text: page.lead }),
         ...page.bars.map(bar => barOf(bar, page, info, own)),
+        folderBar(),
+        !!naming && !!comparing && !!info.key && h(SettingItemRow, { key: "name", name: mine ? asWritten(mine.name) : joinWords.name },
+          h(Button, { label: mine ? joinWords.change : joinWords.join, tone: mine ? "quiet" : "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }),
+          rows.some(available) && comparing.open(() => { mode.value = "devices"; })),
+        !!team && h(SettingItemRow, { key: "members", name: memberWords.title, beside: counted(team.members.list().filter(member => !member.left).length, "人", "person", "people") },
+          h(Button, { label: memberWords.show, onPress: () => { mode.value = "members"; } })),
+        !team && h(
+          SettingItemRow,
+          { key: "me", id: "me", icon: "user-round", name: W.myName, beside: info.called ? asWritten(info.called) : W.myNameEmpty },
+          h(ActionRow, { label: W.myName }, renaming(info.called, (called, by) => stay.call(update, { called }, by), { label: W.myNameField, max: MY_NAME_LENGTH })),
+        ),
         fold(
           "agents",
           W.localAgentsHead,
@@ -324,6 +449,7 @@ const IdentityPage = component(
             { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
             h(Button, { label: W.remove, onPress: removing(row) }),
           )),
+          h(SettingItemRow, { key: "diagnostics", icon: "info", name: W.diagnosticsName, beside: page.diagnostics }),
           info.key !== null && h(
             SettingItemRow,
             { icon: "rotate-ccw", name: W.renewName, beside: W.renewNote },
@@ -335,8 +461,8 @@ const IdentityPage = component(
   },
 );
 
-export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"]) {
+export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"], team?: ViewDeps["team"]) {
   return (screen: Screen, stay: Stay) => {
-    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer } }));
+    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer, team } }));
   };
 }

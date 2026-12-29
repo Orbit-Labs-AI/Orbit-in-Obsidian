@@ -83,13 +83,13 @@ export const dependencyGraph: readonly Proof[] = [
   { name: "the goal is the title, what can be done now has its person and day, everything else is a name, and the goal stands at the end", async run({ screen }) {
     await open(screen, 1440);
     assert.match((await title(screen))!, /^交付《长江口海岸候鸟手册》第一版给印厂 1月29日$/);
-    assert.deepEqual(await seen(screen), ["U-006", "U-002", "U-007", "U-015", "U-008", "U-009", "U-010", "U-001"]);
+    assert.deepEqual(await seen(screen), ["U-006", "U-002", "U-007", "U-015", "U-008", "U-009", "U-010", "U-011", "U-001"]);
     const facts = await screen.run(root => [...document.querySelectorAll(`${root}-facts`)].map(at => `${at.closest<HTMLElement>("[data-id]")!.dataset.id} ${at.querySelectorAll(`${root}-fact`).length}`), root);
     assert.deepEqual(facts.sort(), ["U-002 2", "U-006 2", "U-008 1"], "U-008 says its day because that contradicts another one");
     const says = await screen.run(root => document.querySelector(`${root}-says`)!.textContent, root);
-    assert.match(says!, /^9 步，18 个工作日。现在能做2 项。3 处日期互相矛盾$/);
+    assert.match(says!, /^能开始 2日期矛盾 39 步$/);
     const levels = await screen.run(root => ({ frames: [...document.querySelectorAll(`${root} *`)].filter(at => getComputedStyle(at).boxShadow !== "none" && at.parentElement!.closest(`${root}-cell`)).length, acts: [...document.querySelectorAll(`${root} [role="button"]`)].filter(at => !at.closest("[data-map] [data-id]")).length }), root);
-    assert.deepEqual(levels, { frames: 0, acts: 4 }, "no card in a card, and at most five things to press beside the cards");
+    assert.deepEqual(levels, { frames: 0, acts: 5 }, "no card in a card, and at most five things to press beside the cards");
   } },
   { name: "a click on a card explains it beside the way, a click on its name opens it, and Escape closes the explanation", async run({ screen }) {
     await open(screen, 1300);
@@ -149,6 +149,14 @@ export const dependencyGraph: readonly Proof[] = [
     const narrow = () => screen.run(root => [document.querySelector(`${root}[data-narrow]`) !== null, document.querySelector("[data-map]") === null, document.querySelector(`${root}-heading`) !== null], root);
     await open(screen, 519);
     assert.deepEqual(await narrow(), [true, true, true]);
+    assert.ok(await screen.run(root => {
+      const name = document.querySelector<HTMLElement>(`${root}-goal-title`)!;
+      const day = document.querySelector<HTMLElement>(`${root}-day`)!;
+      name.style.maxInlineSize = "5em";
+      return name.title === name.textContent && name.scrollHeight > name.clientHeight
+        && name.clientHeight <= 2 * parseFloat(getComputedStyle(name).lineHeight) + 1
+        && day.getBoundingClientRect().top < name.getBoundingClientRect().top + parseFloat(getComputedStyle(name).lineHeight);
+    }, root), "a long goal retains its full name and leaves the day on the first line");
     await press(screen, leads("ended"));
     assert.ok(await screen.run(root => { const says = document.querySelector(`${root}-explains`)!.getBoundingClientRect(); return says.height > 100 && says.height <= innerHeight * 0.401 && says.bottom <= innerHeight + 1; }, root), "the explanation stands at the lower edge there as well");
     await open(screen, 600);
@@ -161,7 +169,7 @@ export const dependencyGraph: readonly Proof[] = [
     await open(screen, 1440);
     await screen.run(() => { const after = document.createElement("button"); after.id = "after"; after.className = "bench"; document.body.append(after); });
     const go = async (key: string) => { await screen.key(key); await screen.rest(50); return focus(screen); };
-    for (let at = 0; at < 3; at += 1) assert.equal(await go("Tab"), null, "the title, the contradictions and what has ended");
+    for (let at = 0; at < 4; at += 1) assert.equal(await go("Tab"), null, "the title, ready count, contradictions and what has ended");
     assert.equal(await go("Tab"), "U-006");
     assert.equal(await go("ArrowRight"), "U-007", "the line that decides comes first");
     assert.equal(await go("ArrowDown"), "U-015");
@@ -245,13 +253,20 @@ export const dependencyGraph: readonly Proof[] = [
     assert.match((await listed())[0]!, /^Ship TideLog 2\.4 offline-first sync release/);
   } },
   { name: "red is only what is late already and the contradiction to settle first, and the sentence leads from one to the next", async run({ screen }) {
+    await screen.run(() => {
+      const today = new Date(orbit.ugly().today + "T12:00:00").getTime();
+      orbit.host.clock.now = () => today;
+    });
     const red = () => screen.run(root => {
-      const probe = document.createElement("i"), whole = document.querySelector(root)!;
+      const probe = document.createElement("i"), overdue = document.createElement("time"), whole = document.querySelector(root)!;
       probe.style.color = "var(--orbit-crit)";
-      whole.append(probe);
-      const crit = getComputedStyle(probe).color;
+      overdue.className = "orbit orbit-time";
+      overdue.dataset.tone = "crit";
+      whole.append(probe, overdue);
+      const crit = getComputedStyle(probe).color, redText = new Set([crit, getComputedStyle(overdue).color]);
       probe.remove();
-      return [...new Set([...whole.querySelectorAll("*")].filter(at => at instanceof SVGElement ? at.matches("circle, path") && [getComputedStyle(at).fill, getComputedStyle(at).stroke].includes(crit) && !at.closest(".orbit-icon") : getComputedStyle(at).color === crit && [...at.childNodes].some(node => node.nodeType === 3)).map(at => at.closest<HTMLElement>("[data-map] [data-id]")?.dataset.id ?? at.closest(`${root}-line`)?.getAttribute("class") ?? at.closest(`${root}-head`)?.getAttribute("class")))];
+      overdue.remove();
+      return [...new Set([...whole.querySelectorAll("*")].filter(at => at instanceof SVGElement ? at.matches("circle, path") && [getComputedStyle(at).fill, getComputedStyle(at).stroke].includes(crit) && !at.closest(".orbit-icon") : redText.has(getComputedStyle(at).color) && [...at.childNodes].some(node => node.nodeType === 3)).map(at => at.closest<HTMLElement>("[data-map] [data-id]")?.dataset.id ?? at.closest(`${root}-line`)?.getAttribute("class") ?? at.closest(`${root}-head`)?.getAttribute("class")))];
     }, root);
     await open(screen, 1440);
     assert.deepEqual(await red(), ["U-006", "U-002"], "three days late, and a parent that is due before its own subtask");
@@ -278,9 +293,9 @@ export const dependencyGraph: readonly Proof[] = [
   { name: "with ties every card but the goal has a port, and a line names its relation where both of its tasks stand there", async run({ screen }) {
     await open(screen, 1440, { ties: true });
     const found = await screen.run(root => ({ ports: [...document.querySelectorAll<HTMLElement>("[data-port]")].map(at => at.dataset.port).sort(), lines: [...document.querySelectorAll<SVGElement>("[data-line]")].map(({ dataset: { line, from, to } }) => [line, from, to].join(" ")).sort(), all: document.querySelectorAll(`${root}-line`).length, hit: getComputedStyle(document.querySelector(`${root}-hit`)!).strokeWidth }), root);
-    assert.deepEqual(found.ports, ["U-002", "U-006", "U-007", "U-008", "U-009", "U-010", "U-015"]);
-    assert.deepEqual(found.lines, ["blocks U-006 U-007", "blocks U-006 U-015", "blocks U-007 U-008", "blocks U-008 U-009", "blocks U-009 U-010", "parent U-001 U-002", "parent U-001 U-015"]);
-    assert.deepEqual([found.all, found.hit], [9, "24px"], "two more lines end at a word");
+    assert.deepEqual(found.ports, ["U-002", "U-006", "U-007", "U-008", "U-009", "U-010", "U-011", "U-015"]);
+    assert.deepEqual(found.lines, ["blocks U-006 U-007", "blocks U-006 U-015", "blocks U-007 U-008", "blocks U-008 U-009", "blocks U-009 U-010", "blocks U-010 U-011", "parent U-001 U-002", "parent U-001 U-015"]);
+    assert.deepEqual([found.all, found.hit], [10, "24px"], "two more lines end at a word");
     await open(screen, 1440);
     assert.equal(await screen.run(() => document.querySelectorAll("[data-port], [data-line]").length), 0);
   } },
@@ -295,6 +310,7 @@ export const dependencyGraph: readonly Proof[] = [
     await wheel(-60);
     assert.ok((await last())[1]! < next[1]!);
     await screen.size(900, 800, true);
+    await screen.rest(150);
     const swipe = async (from: number, to: number) => { await screen.touch("touchStart", { x: from, y: 300 }); for (let at = 1; at <= 6; at += 1) await screen.touch("touchMove", { x: from + (to - from) * at / 6, y: 302 }); await screen.touch("touchEnd"); await screen.rest(120); };
     const before = await last();
     await swipe(600, 300);

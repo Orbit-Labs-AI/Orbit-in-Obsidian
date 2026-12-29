@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, dialog, each, event, files, flag, give, key, list, maybe, moment, one, operation, orNull, Refusal, service, setting,
   settingsPart, shape, text, way, whole, writes, type Of, type Revision, type Stop,
@@ -16,6 +17,8 @@ export const limits = { roots: 500, files: 5_000, records: 5_000, page: 200 } as
 const path = text(1000, { en: "Path in the vault", zh: "在仓库中的路径" });
 const id = text(200, { en: "Key of the linked record, from lifecycle.impact", zh: "关联记录的编号，来自 lifecycle.impact" });
 const stamp = text(40, { en: "The stamp of the preview that the person saw", zh: "本人看过的那次预览的校验值" });
+const disposal = shape({ goes: one(["vault", "system", "gone", "unknown"]), withoutCopy: list(path, limits.files) });
+export type Disposal = Of<typeof disposal>;
 const ticket = key("move", { en: "Key of an archiving or deletion", zh: "一次归档或删除的编号" });
 const said = shape({ en: text(1000), zh: text(1000) });
 const away = one({ archive: { en: "Archive", zh: "归档" }, delete: { en: "Delete", zh: "删除" } }, { en: "Archive or delete", zh: "归档或删除" });
@@ -27,7 +30,7 @@ const target = {
 export type Away = Of<typeof away>;
 const outdated = { en: "Something changed since the preview. Look at it again.", zh: "预览之后内容有变化，请重新查看。" };
 
-const unsafe = { en: "Enter a folder of the vault that isn’t hidden, such as Archive.", zh: "请输入仓库中的非隐藏文件夹，例如 Archive。" };
+const unsafe = { en: "Enter a folder of the vault that isn’t hidden, such as Archive.", zh: "请输入仓库中的非隐藏文件夹，例如“归档”。" };
 /** The archive as every module reads it from the setting. A value that can't be a folder is refused in words, never replaced by another. */
 export function archiveOf(raw: string): string {
   const clean = raw.trim().replaceAll("\\", "/").replace(/\/+$/, "");
@@ -53,10 +56,10 @@ export const inArchive = (name: string, archive: string) => (name + "/").normali
 /** What a person approved. It is written once and never changed, so that undo takes the whole back; what became of it stands in `outcomes`. */
 export const moves = collection({
   id: "lifecycle.moves", feature: "lifecycle.crash-safe", name: { en: "Archivings and deletions", zh: "归档与删除" },
-  key: { ticket }, shownAs: "path",
+  key: { ticket }, oldRights: {}, shownAs: "path",
   fields: {
-    file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100),
-    along: list(shape({ path, to: path }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
+    file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100), disposal: maybe(disposal),
+    along: list(shape({ path, to: path, evidence: maybe(text(100)) }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
     taken: list(id, limits.records),
   },
 });
@@ -73,13 +76,15 @@ export const states = one({
 export type MoveState = Of<typeof states>;
 export const outcomes = collection({
   id: "lifecycle.outcomes", feature: "lifecycle.crash-safe", name: { en: "What became of an archiving or deletion", zh: "归档与删除的结果" },
-  key: { ticket },
+  key: { ticket }, oldRights: {},
   fields: {
     state: states, destination: path,
     left: list(path, limits.files, { en: "Files of the folder that stayed", zh: "文件夹中留下的文件" }),
+    routes: maybe(list(shape({ path, to: path }), limits.files)),
+    returning: maybe(list(path, limits.files)),
     back: each(path, limits.files, { en: "What has come back since, by its former path", zh: "之后恢复的文件，按原路径" }),
   },
-  quiet: ["state", "destination", "left", "back"],
+  quiet: ["state", "destination", "left", "back", "routes", "returning"],
 });
 
 const linked = shape({
@@ -90,7 +95,7 @@ export const impact = operation({
   id: "lifecycle.impact", feature: "lifecycle.preview-impact", does: "read", agent: "may", uses: [files],
   name: { en: "Preview what goes with a file", zh: "预览归档或删除的影响" },
   what: { en: "Shows where files and folders go, which linked records can go along, what stays and why, and which modules could not answer.", zh: "说明文件和文件夹的去向、哪些关联记录可以随行、哪些留下及原因，以及哪些模块无法回答。" },
-  input: shape({ action: away, ...target, to: maybe(path) }),
+  input: shape({ action: actions, ...target, to: maybe(path) }),
   output: shape({
     stamp,
     roots: list(shape({ path, destination: path, folder: flag(), files: whole(0, 10_000_000) }), limits.roots),
@@ -102,7 +107,7 @@ export const impact = operation({
       archive: { en: "To the archive", zh: "归档" }, vault: { en: "To the vault’s .trash folder", zh: "仓库的 .trash 文件夹" }, system: { en: "To the system trash", zh: "系统回收站" },
       gone: { en: "Deleted for good", zh: "永久删除" }, back: { en: "Back to where it was", zh: "回到原处" },
     })),
-    uncopied: maybe(whole(0, 10_000_000, { en: "Files too large for a copy, which only the trash can bring back", zh: "因太大而不留副本、只能从回收站找回的文件数" })),
+    uncopied: maybe(whole(0, 10_000_000, { en: "Files without a local copy after deletion", zh: "删除后这台设备无法保留副本的文件数" })),
   }),
   refuses: { outdated },
   example: { input: { path: "Plans/Launch.md", action: "archive" } },
@@ -114,7 +119,7 @@ const confirmed = {
   stay: maybe(list(path, limits.files, { en: "Attachments to leave where they are", zh: "留在原处的附件" })),
 };
 const tickets = shape({ tickets: list(ticket, limits.roots) });
-const lasting = [writes(moves, { create: true, fields: ["file", "path", "folder", "action", "destination", "evidence", "along", "taken"] })];
+const lasting = [writes(moves, { create: true, fields: ["file", "path", "folder", "action", "destination", "evidence", "disposal", "along", "taken"] })];
 const named = ({ path, paths }: { readonly path?: string | null | undefined; readonly paths?: readonly string[] | null | undefined }, language: "en" | "zh") => {
   const all = paths ?? (path ? [path] : []), first = `“${all[0] ?? ""}”`;
   return all.length < 2 ? first : language === "zh" ? `${first}等 ${all.length} 项` : `${first} and ${all.length - 1} more`;
@@ -140,7 +145,7 @@ export const receipt = operation({
   id: "lifecycle.receipt", feature: "lifecycle.crash-safe", does: "write", agent: "may",
   name: { en: "Record what became of the file", zh: "记录文件操作结果" },
   what: { en: "Only the device that handled the file can report the result.", zh: "只有处理文件的设备能记录结果。" },
-  input: shape({ ticket }), writes: [writes(outcomes, { create: true, fields: ["state", "destination", "left", "back"] })],
+  input: shape({ ticket }), writes: [writes(outcomes, { create: true, fields: ["state", "destination", "left", "back", "routes", "returning"] })],
   says: (_, language) => language === "zh" ? "记录文件操作结果" : "Record what became of the file",
 });
 export const result = operation({
@@ -169,11 +174,12 @@ export const deleteDialog = dialog({
 /** The host keeps the bytes before Orbit deletes a file, in the same store and under the same limits as the versions that guard keeps. */
 export interface Copies {
   /** Null: too large, or no room for thirty days. The file may then go only with the person's word. */
+  capacity?(): Promise<{ readonly bytes: number; readonly slots: number }>;
   keep(path: string): Promise<string | null>;
   /** Puts it back at its path; "taken" if something else is there. */
-  restore(id: string, signal: AbortSignal): Promise<"back" | "taken" | "missing">;
+  restore(id: string, signal: AbortSignal, path: string): Promise<"back" | "taken" | "missing">;
 }
-export const copies = service<Copies>("lifecycle.copies", { en: "This device can’t keep a copy before deleting.", zh: "此设备无法在删除前保留副本。" }, ["lifecycle"]);
+export const copies = service<Copies>("lifecycle.copies", { en: "This device can’t keep a copy before deleting.", zh: "这台设备无法在删除前保留副本。" }, ["lifecycle"]);
 /** Which copies belong to a deletion. The bytes never leave the device, so only the device that deleted can bring the file back. */
 export const copied = collection({
   id: "lifecycle.copied", feature: "lifecycle.restore", place: "device", key: { ticket },
@@ -190,14 +196,14 @@ export const restoreNote = operation({
   id: "lifecycle.restore", feature: "lifecycle.restore", does: "write", agent: "asks", uses: [files], name: actions.options.restore,
   what: { en: "Brings archived or deleted files back to where they were, with the records that went with them. Preview with lifecycle.impact and action restore.", zh: "把归档或删除的文件放回原处，连同当时随行的关联内容。先用 lifecycle.impact 以 restore 预览。" },
   input: shape(confirmed), output: tickets, with: [ensureFile, restoreTask, restoreDecision, restoreProject, restoreThread],
-  writes: [writes(moves, { delete: true }), writes(outcomes, { create: true, fields: ["state", "destination", "back"] })], refuses: { outdated },
+  writes: [writes(moves, { delete: true }), writes(outcomes, { create: true, fields: ["state", "destination", "back", "returning"] })], refuses: { outdated },
   says: (input, language) => language === "zh" ? `恢复${named(input, language)}及随行的关联内容` : `Restore ${named(input, language)} and what went along`,
   replaces: ["team/orbit-identity/operation/document.restore", "personal/orbit-personal/operation/document.restore", "personal/orbit-personal/operation/lifecycle.restore"],
 });
 /** The door for other views: split view hands over what is dropped on the archive, and Obsidian’s own Delete leads here. */
 export const openPreview = operation({
   id: "lifecycle.open", feature: "lifecycle.preview-impact", does: "read", agent: "may", name: { en: "Open the preview", zh: "打开预览" },
-  what: { en: "Shows the person what would be archived, deleted or restored. Nothing changes before the person agrees.", zh: "让本人看到将归档、删除或恢复什么。本人同意之前不作任何更改。" },
+  what: { en: "Shows the person what would be archived, deleted or restored. Nothing changes before the person agrees.", zh: "让本人看到将归档、删除或恢复什么。本人同意之前不作任何修改。" },
   input: shape({ action: actions, ...target }), output: shape({ shown: one({ here: { en: "Shown", zh: "已显示" }, offered: { en: "Offered; the person opens it", zh: "已提示，等本人打开" } }) }),
   example: { input: { action: "archive", paths: ["Plans", "Notes/Old.md"] }, output: { shown: "here" } },
 });
@@ -246,7 +252,7 @@ const loose = shape({
 export type Loose = Of<typeof loose>;
 export const listFinds = operation({
   id: "lifecycle.list-finds", feature: "lifecycle.health-check", does: "read", uses: [files], agent: "may", name: { en: "List what is out of order", zh: "列出需要处理的问题" },
-  what: { en: "Items without their note, stopped moves, notes that exist twice, unused and expired files, as far as the caller may decide about them. It changes nothing.", zh: "列出失去笔记的条目、中断的操作、重复的笔记、无人使用和过期的文件，仅限调用者可以决定的部分。不作任何更改。" },
+  what: { en: "Items without their note, stopped moves, notes that exist twice, unused and expired files, as far as the caller may decide about them. It changes nothing.", zh: "列出失去笔记的条目、中断的操作、重复的笔记、无人使用和过期的文件，仅限调用者可以决定的部分。不作任何修改。" },
   input: shape({ of: maybe(one(finds)), limit: maybe(whole(1, limits.page)) }),
   output: shape({
     stamp, counts: list(shape({ of: one(finds), count: whole(0, 10_000_000) }), 6), loose: list(loose, limits.page),
@@ -287,9 +293,18 @@ export interface NoteLinks {
   uses(path: string): readonly string[];
   /** Where a link leads from a note; null if nowhere. */
   leads(link: string, from: string): string | null;
+  follow(link: string, from: string, mayRead: (path: string) => boolean): { readonly path: string; readonly found: boolean } | null;
+  write(path: string, from: string): string;
   watch(changed: () => void): Stop;
+  remember?(paths: readonly string[]): Promise<unknown>;
+  repair?(
+    moves: readonly { readonly from: string; readonly to: string; readonly folder?: boolean }[],
+    remembered: unknown,
+    notes: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<{ readonly unrepaired: readonly { readonly path: string; readonly original: string }[] }>;
 }
-export const noteLinks = service<NoteLinks>("vault.links", { en: "Links can’t be checked on this device.", zh: "此设备无法检查链接。" });
+export const noteLinks = service<NoteLinks>("vault.links", { en: "Links can’t be checked on this device.", zh: "这台设备无法检查链接。" });
 
 /** Obsidian’s own Delete and moves into the archive, from its list, a command, a key, a drag or another plugin. Several selected files are asked about once, together. */
 export interface OwnWay { readonly action: "archive" | "delete"; readonly paths: readonly string[]; readonly to: string | null; readonly asks: boolean }
@@ -314,44 +329,46 @@ export const attachmentLists = setting({
   words: [{ zh: "附件 清单 登记 引用", en: "attachments manifest registry list" }],
 });
 
+export const oldMoveWriter = oldWriter(moves, "lifecycle.restore");
+export const oldOutcomeWriter = oldWriter(outcomes, "lifecycle.restore");
+
 export const lifecycleModule = contract({
   id: "lifecycle", name: { en: "Archive and delete", zh: "归档与删除" },
   what: { en: "Archives, deletes and restores files together with what belongs to them.", zh: "归档、删除和恢复文件，连同属于它们的内容。" },
-  needs: [documentModule], alarms: true, collections: [kept, moves, outcomes], points: [pathRules, reference], events: [fileWent, requested, retried], settings: [archiveDays, archiveFolder],
-  operations: { archiveNote, deleteNote, impact, listFinds, listMoves, receipt, result, retryMove, settle },
+  needs: [documentModule], alarms: true, collections: [copied, kept, moves, outcomes], points: [pathRules, reference], events: [fileWent, requested, retried, takenBack], settings: [archiveDays, archiveFolder, attachmentLists],
+  operations: { archiveNote, deleteNote, impact, importMoves: oldMoveWriter.team, importSoloMoves: oldMoveWriter.solo,
+    importOutcomes: oldOutcomeWriter.team, importSoloOutcomes: oldOutcomeWriter.solo, listFinds, listMoves, noteCopies, openPreview, receipt, restoreNote, result, retryMove, settle },
   gives: [
+    command(archiveNote, { needs: "note", icon: "archive", replaces: ["team/orbit-identity/command/archive-document", "personal/orbit-personal/command/archive-note-safely"] }),
     archiveDialog,
+    way("menu", archiveNote, { id: "lifecycle.archive-files-multi", at: "files-multi", group: "change", icon: "archive" }),
+    way("menu", archiveNote, { id: "lifecycle.archive-folder", at: "folder", group: "change", icon: "archive" }),
     way("menu", archiveNote, { id: "lifecycle.archive-menu", at: "file", group: "change", icon: "archive" }),
+    care,
     deleteDialog,
+    way("menu", deleteNote, { id: "lifecycle.delete-files-multi", at: "files-multi", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
+    way("menu", deleteNote, { id: "lifecycle.delete-folder", at: "folder", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
     way("menu", deleteNote, { id: "lifecycle.delete-menu", at: "file", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
+    findsDialog,
+    movesDialog,
     give(noteMarks, { id: "lifecycle.link-marks", feature: "lifecycle.link-marks", data: { order: 90 } }),
+    give(oldKinds, { id: "lifecycle.old", feature: "lifecycle.restore", data: { feature: "lifecycle.restore" }, order: -89 }),
+    give(oldKinds, { id: "lifecycle.old-outcomes", feature: "lifecycle.restore", data: { feature: "lifecycle.restore" }, order: -90 }),
+    command(restoreNote, { needs: "note", icon: "archive-restore", replaces: ["team/orbit-identity/command/restore-document"] }),
+    restoreDialog,
+    way("menu", restoreNote, { id: "lifecycle.restore-file", at: "file", group: "change", icon: "archive-restore" }),
+    way("menu", restoreNote, { id: "lifecycle.restore-files-multi", at: "files-multi", group: "change", icon: "archive-restore" }),
+    way("menu", restoreNote, { id: "lifecycle.restore-folder", at: "folder", group: "change", icon: "archive-restore" }),
     give(waiting, { id: "lifecycle.waiting", feature: "lifecycle.notice-digest", data: {} }),
   ],
   follows: {
     move: { event: requested, runs: "once", feature: "lifecycle.crash-safe" },
     again: { event: retried, runs: "everywhere", feature: "lifecycle.settle-and-retry" },
+    bringBack: { event: takenBack, runs: "everywhere", feature: "lifecycle.restore" },
     noticed: { event: fileWent, runs: "once", feature: "lifecycle.health-check" },
   },
   skill: {
-    en: "Call lifecycle.impact first and tell the person what goes, what stays and which modules could not answer. Use the same paths, its stamp and its expect for lifecycle.archive or lifecycle.delete; the person has to agree. lifecycle.result says what became of it. To settle loose items, pass the stamp and expect from lifecycle.list-finds.",
-    zh: "先调用 lifecycle.impact，告诉本人哪些会随行、哪些留下、哪些模块无法回答。再用同样的路径、它的 stamp 和 expect 调用 lifecycle.archive 或 lifecycle.delete，需要本人同意。结果用 lifecycle.result 查看。处理失去笔记的条目时，带上 lifecycle.list-finds 返回的 stamp 和 expect。",
+    en: "Call lifecycle.impact first and tell the person what goes, what stays and which modules could not answer. Use the same paths, its stamp and its expect for lifecycle.archive, lifecycle.delete or lifecycle.restore; the person has to agree. lifecycle.result says what became of it. To settle loose items, pass the stamp and expect from lifecycle.list-finds.",
+    zh: "先调用 lifecycle.impact，告诉本人哪些会随行、哪些留下、哪些模块无法回答。再用同样的路径、它的 stamp 和 expect 调用 lifecycle.archive、lifecycle.delete 或 lifecycle.restore，需要本人同意。结果用 lifecycle.result 查看。处理失去笔记的条目时，带上 lifecycle.list-finds 返回的 stamp 和 expect。",
   },
 });
-
-export const toBuild = {
-  collections: [copied], settings: [attachmentLists], events: [takenBack],
-  operations: { noteCopies, openPreview, restoreNote },
-  follows: {
-    bringBack: { event: takenBack, runs: "everywhere", feature: "lifecycle.restore" },
-  },
-  gives: [
-    restoreDialog, findsDialog, movesDialog, care,
-    command(archiveNote, { needs: "note", icon: "archive", replaces: ["team/orbit-identity/command/archive-document", "personal/orbit-personal/command/archive-note-safely"] }),
-    command(restoreNote, { needs: "note", icon: "archive-restore", replaces: ["team/orbit-identity/command/restore-document"] }),
-    ...(["folder", "files-multi"] as const).flatMap(at => [
-      way("menu", archiveNote, { id: `lifecycle.archive-${at}`, at, group: "change", icon: "archive" }),
-      way("menu", deleteNote, { id: `lifecycle.delete-${at}`, at, group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
-    ]),
-    ...(["file", "folder", "files-multi"] as const).map(at => way("menu", restoreNote, { id: `lifecycle.restore-${at}`, at, group: "change", icon: "archive-restore" })),
-  ],
-} as const;

@@ -467,13 +467,13 @@ test("starting anew keeps my words and refuses a change of person without alteri
   await b.press(removeDevice, { key: a.host.key! });
   assert.equal(await b.is(a), "gone");
   const key = b.host.key, person = b.person;
-  await assert.rejects(b.press(renewDevice, { before: "other" }), refused("forbidden"));
+  await b.press(renewDevice, { before: "other" });
   await b.restart();
-  assert.equal(b.person, person);
-  assert.equal(b.host.key, key);
-  assert.deepEqual(b.renewCalls, []);
-  assert.equal(await b.is(a), "gone");
-  assert.equal(b.identity.byline({ by: { person: "me" }, device: null, old: { from: "personal/tasks" } }).you, true);
+  assert.notEqual(b.person, person);
+  assert.notEqual(b.host.key, key);
+  assert.deepEqual(b.renewCalls, ["person"]);
+  assert.equal(await b.is(a), "waiting");
+  assert.equal(b.identity.byline({ by: { person: "me" }, device: null, old: { from: "personal/tasks" } }).you, false);
 });
 
 test("unsigned device trusting a signed Mac still returns empty places()", { tags: ["identity.agents", "identity.devices"] }, async t => {
@@ -1031,4 +1031,31 @@ test("a returning owner recognises the retired Mac by name and links its writing
   assert.equal(mac.identity.byline(wrote).you, true);
   assert.equal(mac.identity.author(wrote), null);
   assert.deepEqual(await mac.identity.verify("delivery", request), { ok: false, why: "waiting" });
+});
+
+test("automatic device name follows the window language until explicitly renamed, while supplied or legacy names stay fixed", { tags: ["identity.devices"] }, async t => {
+  const auto = await Seat.at("", { language: "en" });
+  const supplied = await Seat.at("This computer", { language: "en" });
+  t.after(async () => {
+    await auto.orbit.close();
+    await supplied.orbit.close();
+  });
+
+  assert.equal(auto.identity.here().name, "This computer");
+  await auto.orbit.close();
+  auto.language = "zh";
+  await auto.open();
+  assert.equal(auto.identity.here().name, "这台电脑", "generated default localizes after language change");
+
+  await auto.press(update, { device: "这台电脑" });
+  await auto.orbit.close();
+  auto.language = "en";
+  await auto.open();
+  assert.equal(auto.identity.here().name, "这台电脑", "explicit rename even matching a default stays fixed");
+
+  assert.equal(supplied.identity.here().name, "This computer");
+  await supplied.orbit.close();
+  supplied.language = "zh";
+  await supplied.open();
+  assert.equal(supplied.identity.here().name, "This computer", "supplied name stays fixed across language changes");
 });

@@ -1,0 +1,56 @@
+@layer orbit.parts {
+  .orbit-ties-overlay {
+    position: fixed;
+    inset: 0;
+    inline-size: 100vw;
+    block-size: 100vh;
+    pointer-events: none;
+    z-index: 95;
+  }
+
+  .orbit-ties-line {
+    stroke: var(--orbit-here);
+    stroke-width: 2;
+    stroke-dasharray: 5 4;
+  }
+
+  .orbit-ties-verdict {
+    position: fixed;
+    z-index: 96;
+    pointer-events: none;
+    max-inline-size: 280px;
+    padding: 4px 8px;
+    border-radius: var(--radius-s);
+    font-size: 12.5px;
+    line-height: 18px;
+    background: var(--background-primary);
+    color: var(--text-normal);
+    border: 1px solid var(--background-modifier-border);
+    box-shadow: var(--shadow-s);
+  }
+
+  .orbit-ties-verdict[data-state="no"] {
+    color: var(--orbit-crit);
+    border-color: var(--orbit-crit);
+  }
+
+  .orbit-ties-remove {
+    padding: 4px;
+  }
+
+  [data-tie-target="ok"] {
+    outline: 2px solid var(--orbit-here);
+    outline-offset: 2px;
+  }
+
+  [data-tie-target="no"] {
+    outline: 2px dashed var(--orbit-crit);
+    outline-offset: 2px;
+  }
+
+  [data-line-selected="true"] path,
+  [data-line-selected="true"] line {
+    stroke: var(--orbit-here);
+    stroke-width: 3;
+  }
+}

@@ -21,8 +21,8 @@ type Repository = GitRepository & {
 };
 
 const needsTeam: Name = {
-  en: "Ask a maintainer to approve the team repository, then connect this computer to that same repository.",
-  zh: "请维护者先批准团队仓库，再把这台电脑连接到同一仓库。",
+  en: "Ask a maintainer to approve the team repository, then connect this device to that same repository.",
+  zh: "请维护者先批准团队 Git 仓库，再把这台设备连接到同一个 Git 仓库。",
 };
 
 function label(address: string) {
@@ -54,9 +54,9 @@ function describe(where: Awaited<ReturnType<typeof destination>>, pause: boolean
   const branch = where.mixed ? "orbit/device/…" : "orbit/history";
   const target = where.name + " · " + branch;
   return {
-    en: target + ". Anyone with access to this repository can read earlier backups. If the branch changes, this computer saves to a separate branch."
+    en: target + ". Anyone with access to this repository can read earlier backups. If the branch changes, this device saves to a separate branch."
       + (pause ? " This pauses automatic commits, pulls and pushes in Obsidian Git." : ""),
-    zh: target + "。有权读取该仓库的人也能查看过去的备份。分支有变时，这台电脑将另开分支保存。"
+    zh: target + "。有权读取该 Git 仓库的人也能查看过去的备份。分支有变时，这台设备将另开分支保存。"
       + (pause ? " 同时暂停 Obsidian Git 的自动提交、拉取和推送。" : ""),
   };
 }
@@ -85,19 +85,20 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
     return openGit(options.root, signal, { deviceDir: await options.deviceDir(), gitPath: choice()?.program || timers.program });
   }
 
-  async function inspect(repo: GitRepository, signal: AbortSignal) {
+  async function inspect(repo: GitRepository, signal: AbortSignal, checkingApproval = false) {
     const current = choice();
     if (!current || !guard() || current.backup && current.sync) return null;
     try { return await destination(repo, options, current, signal); }
     catch (error) {
       signal.throwIfAborted();
+      if (checkingApproval && error instanceof Trouble && (error.kind === "locked" || error.kind === "unfinished")) throw error;
       if (error instanceof Trouble || error instanceof GitError && error.kind === "invalid-input") return null;
       throw error;
     }
   }
 
   async function approved(repo: GitRepository, signal: AbortSignal) {
-    const where = await inspect(repo, signal);
+    const where = await inspect(repo, signal, true);
     if (!where || (await automation(options)).active) return null;
     const local = await deviceFiles(options);
     const saved = await local.storage.read(local.approval);
@@ -110,7 +111,7 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
     const timers = await automation(options);
     const result: Checks = { backup: null, restore: null, ignore: null, lock: null };
     if (timers.canRestore) result.restore = offer("restore", stamp(timers.stamp), {
-      en: "Restore the Obsidian Git timers saved on this computer.", zh: "恢复这台电脑原先的 Obsidian Git 定时设置。",
+      en: "Restore the Obsidian Git timers saved on this device.", zh: "恢复这台设备原先的 Obsidian Git 定时设置。",
     });
     const active = choice();
     if (!active || active.runner !== "orbit") return result;

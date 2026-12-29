@@ -13,7 +13,7 @@ type Shown = Of<typeof pollShown>;
 /** Why a ballot doesn’t count, in words. */
 const notCounted = {
   agent: ["不是本人投的", "it wasn’t cast by the person"], eligibility: ["不在投票人之列", "not among the voters"], deadline: ["截止以后才投", "cast after the deadline"], conflict: ["同时有两张不同的选票", "two different votes at once"],
-  "wording-changed": ["问题后来变了", "the question has changed since"], "option-removed": ["这个选项已经移除", "the option was removed"], "other-disabled": ["现在不能自己写答案", "answers in one’s own words aren’t allowed any more"],
+  "wording-changed": ["问题后来变了", "the question has changed since"], "option-removed": ["这个选项已经移除", "the option was removed"], "other-disabled": ["现在不能自己写答案", "answers in one’s own words are no longer allowed"],
   mode: ["现在只能选一个", "only one answer is allowed now"], invalid: ["无法识别", "it can’t be read"],
 } satisfies Record<string, Words>;
 const list = (all: readonly Name[]): Name => ({ zh: all.map(({ zh }) => zh).join("、"), en: all.map(({ en }) => en).join(", ") });
@@ -61,12 +61,12 @@ export const votes = (context: Context, people: People): Draw => (screen, stay) 
         ...options.filter(one => !gone.includes(one.id)).map(({ id, words }) => h(ActionRow, { key: id, label: pair(decisionFields.options), end: options.length - gone.length + (more ? 1 : 0) > 2 && h(UnfoldingAction, { label: ["移除", "Remove"], icon: "minus", onPress: () => { removed.value = [...gone, id]; } }) },
           h(PlainField, { kind: "words", label: pair(decisionFields.options), value: words, keep: keep(id) }))),
         h(PlainField, { key: "added", kind: "words", label: ["再加一个选项", "One more option"], value: added, keep: keep("added") }),
-        count > 0 && touched && h(Segmented, { label: ["这次改动", "This change"], along: "column", value: kind, options: [
+        count > 0 && touched && h(Segmented, { label: ["这次修改", "This change"], along: "column", value: kind, options: [
           { id: "slip", label: ["只是更正", "Only a correction"], note: [`意思不变，${count} 张选票继续有效。`, count === 1 ? "It means the same; the vote that was cast goes on counting." : `It means the same; the ${count} votes that were cast go on counting.`], ...other && { blocked: ["选项有增减，只能重新投票", "Options were added or removed, so people have to vote again"] as const } },
           { id: "anew", label: ["换个问题重新投", "A new question"], note: [`${count} 人要重新投票，原来的选票留在历史里。`, count === 1 ? "One person has to vote again; the old vote stays in the history." : `${count} people have to vote again; the old votes stay in the history.`] },
         ] }),
         h(ActionRow, { label: ["修改问题", "Change the question"] },
-          h(Button, { tone: "main", label: ["保存", "Save"], onPress: save, ...stale || !touched || count > 0 && (!kind.value || other && kind.value === "slip") ? { blocked: !touched ? ["还没有改动", "Nothing has changed yet"] : ["请先说明这次改动属于哪一种", "Say first which kind of change it is"] } : {} }),
+          h(Button, { tone: "main", label: ["保存", "Save"], onPress: save, ...stale || !touched || count > 0 && (!kind.value || other && kind.value === "slip") ? { blocked: !touched ? ["还没有修改", "Nothing has changed yet"] : ["请先说明这次修改属于哪一种", "Choose the type of change first"] } : {} }),
           h(Button, { label: ["取消", "Cancel"], onPress: () => { draft.value = null; } })),
       ];
     };

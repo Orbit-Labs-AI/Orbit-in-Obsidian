@@ -8,6 +8,8 @@ import type {
   PdfSettings,
   PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
+import { ExportSources } from "../prepare-word.ts";
+import { noteLanguage } from "../note.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
@@ -24,7 +26,7 @@ import {
   type PageGeometry,
 } from "./layout.ts";
 import { buildPageRuleCss, fitWideContent, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
-import { applyPageLinks, resolvePageLinks, type PageLink, type RenderedDocEntry } from "./links.ts";
+import { applyPageLinks, checkEmbeds, resolvePageLinks, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
 
@@ -69,6 +71,8 @@ const rp = (node: HTMLElement, prop: string): void => {
 
 export class PrintDocument {
   readonly host: PdfEngineHost;
+  readonly #sources: ExportSources;
+  readonly checkSources: () => void;
   readonly files: readonly ExportNoteRef[];
   readonly pages: readonly RenderedPageInput[] | null;
   readonly title: string;
@@ -101,6 +105,8 @@ export class PrintDocument {
     title: string,
   ) {
     this.host = host;
+    this.#sources = new ExportSources(host);
+    this.checkSources = this.#sources.check;
     if (source.length > 0 && "html" in source[0]!) {
       this.pages = source as readonly RenderedPageInput[];
       this.files = this.pages.map((p, idx) => ({
@@ -188,7 +194,7 @@ export class PrintDocument {
       if (baseEl && typeof location !== "undefined") baseEl.href = location.href;
       doc.title = this.title;
       if (typeof document !== "undefined") {
-        doc.documentElement.lang = document.documentElement.lang || "";
+
         doc.documentElement.className = document.documentElement.className;
         for (const attr of Array.from(document.body.attributes)) {
           if (attr.name !== "class" && attr.name !== "style") sa(doc.body, attr.name, attr.value);
@@ -230,6 +236,8 @@ export class PrintDocument {
           await this.renderFile(this.files[i]!, i);
         }
       }
+      const first = this.docs[0];
+      if (first) doc.documentElement.lang = first.el.lang;
       await this.settle();
       if (this.dead()) return;
       this.copyStyles(Boolean(settings.usePrintStyles));
@@ -326,19 +334,23 @@ export class PrintDocument {
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
     const holder = this.doc!.createElement("div");
     holder.innerHTML = page.html;
+    entry.el.lang = noteLanguage(holder.textContent ?? "", page.frontmatter?.["language"] ?? page.frontmatter?.["lang"]);
     while (holder.firstChild) {
       entry.sz.appendChild(holder.firstChild);
     }
+
     this.wrapRenderedChildren(entry.sz, prev);
     this.docs.push(entry);
   }
 
   private async renderFile(file: ExportNoteRef, idx: number): Promise<void> {
-    const md = await this.host.readNoteMarkdown(file);
+    const md = await this.#sources.read(file);
+    await checkEmbeds(md, file.path, this.host, this.#sources);
     if (this.dead()) return;
     const fm = this.host.parseFrontmatter(md);
     const entry = this.createDocContainer(file, idx, undefined, fm);
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
+    entry.el.lang = noteLanguage(md, fm?.["language"] ?? fm?.["lang"]);
     await this.host.renderMarkdown(md, entry.sz, file.path, this.lifetime);
     if (this.dead()) return;
     this.wrapRenderedChildren(entry.sz, prev);
@@ -449,6 +461,17 @@ export class PrintDocument {
     return this.links.filter(link => link.path && (separate ? link.elsewhere : !link.fragment)).length;
   }
 
+  vaultLinkPaths(separate: boolean): readonly string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const link of this.links) {
+      if (!link.path || !(separate ? link.elsewhere : !link.fragment) || seen.has(link.path)) continue;
+      seen.add(link.path);
+      out.push(link.path);
+    }
+    return out;
+  }
+
   async apply(settings: PdfSettings): Promise<void> {
     if (this.dead() || !this.doc || !this.win) return;
     const root = this.root!;
@@ -506,6 +529,8 @@ export class PrintDocument {
     }
 
     this.patches = applyCjkFonts(win, root, this.optS, settings.cjkFont, this.host.isMacOS, this.patches);
+    if (settings.internalLinks !== "plain") for (const path of this.vaultLinkPaths(false)) this.#sources.include(path);
+    this.checkSources();
     applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName());
 
     const geom = computeGeometry(settings, this.noteW);
@@ -552,7 +577,7 @@ export class PrintDocument {
 
     if (this.pageS) {
       this.pageS.textContent = buildPageRuleCss(
-        settings,
+        { ...settings, pageBackground: settings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
         geom,
         this.title,
         this.host,
@@ -598,7 +623,9 @@ export class PrintDocument {
           .map(node => (node.textContent || "").replace(/\s+/g, " ").trim())
           .filter(Boolean)
       : [];
+    this.checkSources();
     const rawBytes = await this.handle.printToBytes(electronOpts);
+    this.checkSources();
     if (this.destroyed) {
       throw new Error("The print window could not be opened.");
     }

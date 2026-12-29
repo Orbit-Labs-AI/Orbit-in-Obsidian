@@ -28,7 +28,12 @@ export interface DesktopProbes {
   readonly print?: unknown;
 }
 
+export interface NewMarkdown {
+  createNewMarkdownFile(...args: unknown[]): Promise<import("obsidian").TFile>;
+}
+
 export interface BorrowedMap {
+  readonly newMarkdown: NewMarkdown;
   readonly customCss: CustomCssApi;
   readonly vaultConfig: VaultConfigApi;
   readonly syncPlugin: SyncPluginApi;
@@ -54,7 +59,25 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
 }
 
+function canCreateMarkdown(value: unknown): value is NewMarkdown {
+  return typeof asRecord(value)?.["createNewMarkdownFile"] === "function";
+}
+
 export const BORROWED: readonly BorrowedEntry[] = [
+  {
+    id: "newMarkdown",
+    path: "app.fileManager.createNewMarkdownFile",
+    feature: "document.auto-attribution",
+    desktopOnly: false,
+    missing: {
+      en: "Orbit can record the creator automatically only when you use Orbit's New note command.",
+      zh: "只有使用 Orbit 的“新建笔记”命令时，才能自动记录创建者。",
+    },
+    read(app) {
+      const manager = asRecord(app)?.["fileManager"];
+      if (canCreateMarkdown(manager)) return manager;
+    },
+  },
   {
     id: "customCss",
     path: "app.customCss.{theme,setTheme,readThemes,loadTheme}",
@@ -76,7 +99,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot read Obsidian appearance preferences directly and will read display settings from the window instead.",
+      en: "Orbit cannot read Obsidian appearance settings directly and will read display settings from the window instead.",
       zh: "Orbit 无法直接读取 Obsidian 外观设置，将改为从窗口样式读取显示信息。",
     },
     read(app) {
@@ -91,7 +114,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot check Obsidian Sync status automatically; carrier detection will use other signals.",
+      en: "Orbit cannot check Obsidian Sync status automatically; sync method detection will use other signals.",
       zh: "Orbit 无法自动检查 Obsidian Sync 状态，将通过其他信号判断同步方式。",
     },
     read(app) {
@@ -108,7 +131,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     desktopOnly: false,
     missing: {
       en: "This version of Obsidian has no direct secret deletion; cleared keys are overwritten with an empty value.",
-      zh: "此版本的 Obsidian 不支持直接删除密钥，清除的密钥将以空值覆盖。",
+      zh: "当前版本的 Obsidian 不支持直接删除密钥，清除的密钥将以空值覆盖。",
     },
     read(app) {
       const storage = asRecord(asRecord(app)?.["secretStorage"]);
@@ -136,8 +159,8 @@ export const BORROWED: readonly BorrowedEntry[] = [
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "This version of Obsidian does not expose app.isMobile; Orbit relies on Platform.isMobile.",
-      zh: "此版本的 Obsidian 未提供 app.isMobile，Orbit 将仅依据 Platform.isMobile 判断设备类型。",
+      en: "This version of Obsidian does not report the device type directly; Orbit will detect it using a fallback check.",
+      zh: "当前版本的 Obsidian 无法直接提供设备类型信息，Orbit 将改用备用方式识别这台设备。",
     },
     read(app) {
       const flag = asRecord(app)?.["isMobile"];
@@ -151,7 +174,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     desktopOnly: true,
     missing: {
       en: "Saving a file with the system dialog is unavailable in this version of Obsidian.",
-      zh: "当前版本的 Obsidian 无法打开系统保存对话框。",
+      zh: "当前版本的 Obsidian 无法打开系统保存弹窗。",
     },
     read(_app, desktop) {
       return desktop.dialog ?? undefined;
@@ -217,7 +240,7 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
     get: <K extends BorrowedId>(id: K) => found.get(id) as BorrowedMap[K] | undefined,
     explain(id) {
       const entry = BORROWED.find(one => one.id === id);
-      if (!entry) return { en: `Unavailable feature: ${id}`, zh: `此功能当前不可用：${id}` };
+      if (!entry) return { en: `Unavailable feature: ${id}`, zh: `这项功能当前不可用：${id}` };
       return entry.missing;
     },
   };

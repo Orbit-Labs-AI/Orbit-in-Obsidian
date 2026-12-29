@@ -106,7 +106,7 @@ test("board.fast-start: off-screen board pauses row updates until visible again 
   const board = new Board({
     stay, screen: { input: { view: { layout: "list" } }, el: {}, pressed: () => orbit.press(), title() {} },
     life: { own: (s: () => void) => stops.push(s), effect: (r: () => void) => stops.push(effect(r)), on: () => () => {}, seen: (_el: unknown, fn: (now: boolean) => void) => { onSeen = fn }, after: () => () => {} },
-    ground: { host: { life: { ended: true }, keep: { read: () => null, write: () => true }, language: { value: "en", peek: () => "en" } }, clock: { now: () => Date.now() }, win: { value: win, peek: () => win } },
+    ground: { host: { hands: { value: { form: "computer", keyboard: "keys" } }, life: { ended: true }, keep: { read: () => null, write: () => true }, language: { value: "en", peek: () => "en" } }, clock: { now: () => Date.now() }, win: { value: win, peek: () => win } },
   } as never, orbit.store.device, around)
   await world.run()
   strictEqual(board.tasks.value!.items.length, 0)
@@ -169,7 +169,7 @@ test("board.faults: collects unreadable, unknown state, conflict, duplicate ID a
   strictEqual(faults.find(f => f.kind === "unknown-state")!.action!.label[1], "Update Orbit")
   ok(board.shown.value!.rows.some(r => r.kind === "item" && r.id === a), "healthy row remains in the list")
   deepStrictEqual(revealed, [])
-  strictEqual(taskKind.views.list.fields.length, 2, "list default has at most two facts")
+  deepStrictEqual(taskKind.views.list.fields, ["status", "assignees", "due"], "the list says state, person and day, each in its column")
   board.rows.value = [base, makeSynthetic({ tags: ["second"], estimate: 2 })]
   const difference = collectFaults(board).find(f => f.kind === "duplicate-id")!.text[1]
   ok(/tags/i.test(difference) && /estimate/i.test(difference), difference)
