@@ -35,7 +35,7 @@ function keeps(id: Name, given: (notes: ManagedNotes) => void): Module {
     gives: { [`${id}.regions`]: regions, [`${id}.notes`]: (own: ManagedNotes) => { notes = own; given(own) } },
   }) as never) }) }
 }
-const PAGE = "Orbit/Tasks.md", KEPT = "# Tasks\n\n<task>\nold\n</task>\n\nMine.\n\n<vote>\n3\n</vote>\n"
+const PAGE = "Shared/Tasks.md", KEPT = "# Tasks\n\n<task>\nold\n</task>\n\nMine.\n\n<vote>\n3\n</vote>\n"
 type Doors = Partial<Record<Name, ManagedNotes>>
 const modulesFor = (doors: Doors) => (Object.keys(updates) as Name[]).map(id => keeps(id, notes => { doors[id] = notes }))
 async function start(texts: Readonly<Record<string, string>> = { [DELTA]: TEXT }) {
@@ -386,7 +386,7 @@ for (const isOpen of [true, false]) test(`a write that finds ${isOpen ? "an open
 test("a new note is asked for by the name that its file gets", { tags: ["docmodel.managed-regions"] }, async () => {
   const { one, notes, bounded } = await start(), asked = new Set<string>()
   const turn = bounded("ao", ({ input }) => { if (input && "file" in (input as object)) asked.add((input as { file: string }).file); return true }).speaker
-  const made = await one.world.finish(notes.create({ path: "/Orbit\\Cafe\u0301.md", text: "x\n" }, forWork(turn)))
-  assert.deepEqual([made.path, [...asked], one.pages.files.get("Orbit/Caf\u00e9.md")], ["Orbit/Caf\u00e9.md", ["Orbit/Caf\u00e9.md"], "x\n"])
+  const made = await one.world.finish(notes.create({ path: "/Shared\\Cafe\u0301.md", text: "x\n" }, forWork(turn)))
+  assert.deepEqual([made.path, [...asked], one.pages.files.get("Shared/Caf\u00e9.md")], ["Shared/Caf\u00e9.md", ["Shared/Caf\u00e9.md"], "x\n"])
   await one.close()
 })

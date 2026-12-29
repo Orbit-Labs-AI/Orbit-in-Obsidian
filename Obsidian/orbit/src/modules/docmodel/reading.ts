@@ -1,8 +1,53 @@
+import type { FileKey, FileRegister } from "../../contracts/document.ts"
+import type { Files, Look } from "../../kernel/index.ts"
 import { nameOf, placeOf, spotOf } from "../../shared/markdown/place.ts"
 import type { Place } from "../../shared/markdown/place.ts"
 import type { Block, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { isUnit } from "../../shared/markdown/units.ts"
 import { HERE } from "./prove.ts"
+import { noNote, onItsWay } from "./words.ts"
+
+const titleOf = (path: string) => path.split("/").at(-1)!.replace(/\.md$/i, "").toLowerCase()
+const typed = (asked: string) => asked.trim().replace(/^\[\[|\]\]$/g, "").replaceAll("\\", "/").replace(/^\.?\/+/, "").normalize("NFC")
+
+export type ResolvedNote = ReturnType<typeof resolveNote>
+
+export function resolveNote(asked: string, vault: Files | undefined, register: FileRegister | undefined, eye: Look, me: string, create = false) {
+  const owner = !eye.by.agent && eye.by.person === me
+  const visible = (path: string) => owner || !!register && register.privacy(path, eye) !== "unknown"
+  const missing = (file: string) => {
+    const near: string[] = []
+    if (!file.startsWith("file:")) {
+      const name = titleOf(typed(file))
+      for (const info of vault?.all() ?? []) {
+        if (info.folder || !/\.md$/i.test(info.path) || titleOf(info.path) !== name || !visible(info.path)) continue
+        near.push(info.path)
+        if (near.length === 5) break
+      }
+    }
+    return noNote(file, near)
+  }
+  function pathOf(file: string) {
+    if (file.startsWith("file:")) {
+      const state = register?.about(file as FileKey, eye)
+      if (state?.is === "here" && visible(state.path)) return state.path
+      throw state?.is === "on-its-way" ? onItsWay() : missing(file)
+    }
+    const name = typed(file), info = vault?.get(/\.md$/i.test(name) ? name : name + ".md")
+    if (!info || info.folder || !visible(info.path)) throw missing(file)
+    return info.path
+  }
+  const path = create ? asked : pathOf(asked)
+  const key = owner || create ? undefined : register?.keyOf(path, eye)
+  function check(current = path) {
+    if (!visible(current) || !owner && !create && !vault?.get(current)) throw missing(asked)
+    const now = register?.keyOf(current, eye)
+    if (key && key !== now && register?.about(key, eye).is !== "here") throw missing(asked)
+    return now ?? null
+  }
+  return { path, pathOf, check }
+}
+
 
 export interface OutlineEntry { readonly at: Place; readonly level: number; readonly title: string; readonly blocks: number; readonly characters: number }
 export interface ReadBlock {

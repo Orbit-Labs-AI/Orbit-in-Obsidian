@@ -21,7 +21,7 @@ test("a shared answer cannot read a private note by key, spelling, place or sugg
     await assert.rejects(one.finish(reader.call(getOutline, { file })), missing(file))
   }
   assert.equal(one.pages.origins.length, 0)
-  for (const file of [key, diary]) {
+  for (const file of [key, "Diary"]) {
     await assert.rejects(one.finish(reader.call(getBlocks, { file: DELTA, at: file + "/^visit" })), missing(file))
     await assert.rejects(one.finish(reader.call(patchNote, { file: DELTA, edits: [{ do: "move", at: "/^visit", to: file + "/^visit" }] })), missing(file))
   }
