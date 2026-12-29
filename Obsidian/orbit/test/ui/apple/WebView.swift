@@ -4,15 +4,39 @@ import WebKit
 @main
 @MainActor
 struct WebView {
-    static func main() async throws {
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        Task {
+            do {
+                try await run()
+                exit(0)
+            } catch {
+                FileHandle.standardError.write(Data("\(error)\n".utf8))
+                exit(1)
+            }
+        }
+        app.run()
+    }
+
+    static func run() async throws {
         let args = CommandLine.arguments
         let url = URL(string: args[1])!
         let output = URL(fileURLWithPath: args[2], isDirectory: true)
-        let script = "return await (await import(location.origin + '/test/ui/apple/inspect.js')).check(row, page)"
+        let script = """
+        const test = import(location.origin + '/test/ui/apple/inspect.js').then(m => m.check(row, page));
+        const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout: " + document.body.innerText.slice(0, 120))), 6000));
+        return await Promise.race([test, timeout]).catch(e => ({errors: [String(e), String(e.stack), ...window.appleErrors]}));
+        """
         let rows = try JSONSerialization.jsonObject(with: Data(args[3].utf8)) as! [[String: Any]]
-        NSApplication.shared.setActivationPolicy(.prohibited)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
+        config.userContentController.addUserScript(WKUserScript(source: """
+        window.appleErrors = [];
+        addEventListener("error", e => appleErrors.push(e.message + " " + e.filename + ":" + e.lineno));
+        addEventListener("unhandledrejection", e => appleErrors.push(String(e.reason)));
+        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 375, height: 812), configuration: config)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = view
@@ -22,6 +46,8 @@ struct WebView {
         let pages = try JSONSerialization.jsonObject(with: Data(args[4].utf8)) as! [String: String]
         for (page, pathName) in pages.sorted(by: { $0.key < $1.key }) {
             let address = URL(string: pathName, relativeTo: url)!.absoluteURL
+            let log = output.appendingPathComponent("progress.txt")
+            try "loading \(page)".write(to: log, atomically: true, encoding: .utf8)
             view.load(URLRequest(url: address))
             for _ in 0..<300 {
                 if view.url == address && !view.isLoading { break }
@@ -36,6 +62,7 @@ struct WebView {
                 window.setContentSize(NSSize(width: width, height: height))
                 window.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
                 let path = output.appendingPathComponent(name)
+                try name.write(to: log, atomically: true, encoding: .utf8)
                 let result: Any
                 do {
                     result = try await view.callAsyncJavaScript(script, arguments: ["row": row, "page": page], in: nil, contentWorld: .page) as Any
