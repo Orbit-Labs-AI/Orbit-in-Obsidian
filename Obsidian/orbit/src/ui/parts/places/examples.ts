@@ -9,7 +9,7 @@ const page = (id: string, icon: string, name: Words): Place => ({ id, icon, name
 const beside = (id: string, icon: string, name: Words, count?: number | null): Place => ({ id, icon, name, count, onOpen: () => { open.value = new Set(open.peek().has(id) ? [] : [id]); } });
 export const pages: readonly Place[] = [
   page("board", "square-kanban", ["看板", "Board"]), page("calendar", "calendar", ["日历", "Calendar"]), page("decisions", "scale", ["决策", "Decisions"]),
-  page("messages", "messages-square", ["留言板", "Message board"]), page("activity", "activity", ["动态", "Activity"]), page("statistics", "chart-column", ["统计", "Statistics"]),
+  page("messages", "messages-square", ["消息板", "Message board"]), page("activity", "activity", ["动态", "Activity"]), page("statistics", "chart-column", ["统计", "Statistics"]),
 ];
 export const sides = (count: number | null): readonly Place[] => [beside("inbox", "inbox", ["收件箱", "Inbox"], count), beside("alphaino", "bot", ["AlphainO", "AlphainO"])];
 export const more: readonly Line[] = [{ id: "config.places", icon: "settings", label: ["打开设置", "Open settings"], onPress: () => {} }];
