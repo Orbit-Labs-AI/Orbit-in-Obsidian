@@ -251,14 +251,14 @@ test("table sort, columns fallback when ungrouped, subtask counts and estimate s
   ok(parent.subtasks.all >= 1)
   const shown = boardRows(items, source, { layout: "table", group: null, done: "all", showCanceled: true, levels: false })
   equal(shown.sums["estimate"], 6)
-  const day = (at: string) => new Date(`${at}T07:00:00`).toISOString(), finishedOn = (at: string) => whenOf({ ...items[0]!, status: "done" as const, finished: day(at) }, "2026-12-29")
+  const day = (at: string) => new Date(`${at}T07:00:00`).toISOString(), is = (status: Status) => ({ ...items[0]!, status, row: { ...items[0]!.row, status } }), finishedOn = (at: string) => whenOf({ ...is("done"), finished: day(at) }, "2026-12-29")
   deepEqual(["2026-12-22", "2026-12-23", "2026-12-29"].map(finishedOn), ["before", "just", "just"])
-  deepEqual(["2027-01-04", "2027-01-05"].map(due => whenOf({ ...items[0]!, status: "todo" as const, due }, "2026-12-29")), ["week", "later"])
+  deepEqual(["2027-01-04", "2027-01-05"].map(due => whenOf({ ...is("todo"), overdue: false, due }, "2026-12-29")), ["week", "later"])
 })
 
 test("what was finished at seven in the morning counts for the day of the person, for a filter as for the last seven days, and is still sorted by the minute", () => {
   const { items, source } = reading(data("ugly")), today = localDay(Date.now()), at = (hour: number, back = 0) => { const day = new Date(); day.setHours(hour, 0, 0, 0); day.setDate(day.getDate() - back); return day.toISOString() }
-  const three = [at(9), at(0), at(7), at(12, 6), at(12, 7)].map((finished, n) => ({ ...items[0]!, key: `task:${n}` as TaskKey, parent: null, status: "done" as const, finished })), here = { ...source, context: { ...source.context, today } }
+  const three = [at(9), at(0), at(7), at(12, 6), at(12, 7)].map((finished, n) => ({ ...items[0]!, key: `task:${n}` as TaskKey, parent: null, status: "done" as const, row: { ...items[0]!.row, status: "done" as const }, finished })), here = { ...source, context: { ...source.context, today } }
   const shown = (filter: object, done: "all" | number = "all") => boardRows(three, here, { done, order: [{ field: "finished", direction: "desc" }], filters: { finished: filter as never } }).rows.flatMap(row => row.kind === "item" ? [row.id] : [])
   deepEqual(shown({ ref: "today" }), ["task:0", "task:2", "task:1"])
   deepEqual(shown({ ref: "last-days", days: 7 }), ["task:0", "task:2", "task:1", "task:3"])
