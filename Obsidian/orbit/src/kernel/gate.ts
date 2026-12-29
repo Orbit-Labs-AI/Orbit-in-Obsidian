@@ -43,6 +43,9 @@ function undoInput(original: Operation, act: Act, mine: boolean): unknown {
   return inputs.length === 1 ? inputs[0] : undefined;
 }
 
+const personOnly = (operation: Operation, caller: Pick<Caller, "own">) => operation.agent === "never" && !caller.own;
+const stepCaller = (caller: Caller) => caller.own ? caller : { by: caller.by, via: caller.via, noteStep: true };
+
 const changedPlan = () => new Refusal("plan-changed", { en: "The plan changed or expired. Review it again.", zh: "方案已变更或过期，请重新确认。" });
 function requirePlan(operation: Operation, options: Options): void {
   if (operation.shown && !options.dry && (!options.plan || typeof options.plan !== "string")) throw new Refusal("plan-changed", { en: "Review the plan before continuing.", zh: "请先确认方案再继续。" });
@@ -208,7 +211,8 @@ export class Gate {
   }
   operations(): Operation[] { return [...this.#homes.values()].filter(({ home }) => home.on).map(({ operation }) => operation); }
 
-  #available({ by, via, noteStep }: Pick<Caller, "by" | "via" | "noteStep">, operation: Operation): May {
+  #available(caller: Pick<Caller, "by" | "via" | "noteStep" | "own">, operation: Operation): May {
+    const { by, via, noteStep } = caller;
     if (!namedAuthor(by)) return no("invalid", "a named author is required", "需要有效的作者身份");
     const found = this.#homes.get(operation.id);
     if (found?.operation !== operation || !found.home.on) return { ...no("off", `${operation.id} is switched off`, "模块未开启"), ...(found && { module: found.home.id }) };
@@ -216,7 +220,7 @@ export class Gate {
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     if (via === "note" && !noteStep && (operation.does === "read" || !operation.inNotes)) return no("not-allowed", `${operation.id} cannot be started from a note`, "笔记中不可触发此操作");
-    if (operation.agent === "never" && (by.agent || (via !== "window" && via !== "note"))) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
+    if (personOnly(operation, caller) && (by.agent || (via !== "window" && via !== "note"))) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     return { yes: true };
   }
 
@@ -377,9 +381,9 @@ export class Gate {
     const outer = invoked.keys().next().value;
     let asks = false;
     const need = (op: Operation, input?: unknown, reversed = false) => {
-      allow(reversed ? this.#available(caller, op) : this.may(op === outer ? caller : { by: caller.by, via: caller.via, noteStep: true }, op, input, changes));
+      allow(reversed ? this.#available(caller, op) : this.may(op === outer ? caller : stepCaller(caller), op, input, changes));
       if (op.agent === "asks") asks = true;
-      if (op.agent === "never" && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
+      if (personOnly(op, caller) && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
     const choosing = invoked.has(resolveConflict), special = !!reversing || choosing;
     const toggle = invoked.get(switchModule)?.[0] as { module: string; on: boolean } | undefined;
@@ -424,7 +428,7 @@ export class Gate {
         for (const head of heads) {
           if (choosing && same(head.value, value)) continue;
           const previous = matching(head.value);
-          const protectedValue = previous.length && previous.every(([op]) => op.agent === "never");
+          const protectedValue = previous.length && previous.every(([op]) => personOnly(op, caller));
           if (!choosing && !protectedValue) continue;
           const candidates = choosing && matching(value).length ? rules : special ? matching(value) : writers;
           const takes = candidates.filter(([, rule]) => rule.takes?.[field]?.some(item => same(item, head.value)));
@@ -538,7 +542,7 @@ export class Gate {
     const binding = options.press && this.#presses.get(options.press);
     const pressed = !!options.press && typeof binding !== "string" && this.#presses.delete(options.press) &&
       (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note));
-    if (!pressed && (caller.via === "note" && !caller.noteStep || (operation.agent === "never" && !("legacy" in operation) && !options.dry))) throw new Refusal("person-only", "a personal confirmation is required");
+    if (!pressed && (caller.via === "note" && !caller.noteStep || (personOnly(operation, caller) && !("legacy" in operation) && !options.dry))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
     if (!this.#store.ready && (operation.does === "write" || options.key)) await this.#store.look();
     if (!options.key) return this.#run(found.home, operation, input, caller, options, call, undefined, undefined, pressed);
@@ -703,7 +707,7 @@ export class Gate {
         if (!outer.with?.includes(used) || !doing || doing.look || used.does !== "write") throw new Refusal("failed", `${outer.id} must name an available write in "with"`);
         requirePlan(used, options);
         const given = freeze(used.input.check(value, ""));
-        allow(this.may({ by, via, noteStep: true }, used, given));
+        allow(this.may(stepCaller(caller), used, given));
         if (used.shown) shown.push([used, given]);
         const inputs = invoked.get(used);
         if (inputs) inputs.push(given); else invoked.set(used, [given]);

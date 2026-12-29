@@ -38,9 +38,11 @@ function receipts(wait?: Promise<void>) {
   const save = operation({ ...base("save"), id: "mail.save", does: "write", silent: true, agent: "may", input: given, writes: [kernel.writes(rows, { create: true })] });
   const publish = operation({ ...base("publish"), id: "mail.publish", does: "write", agent: "may", input: given, says: () => "publish", writes: [kernel.writes(shared, { create: true })] });
   const deliver = operation({ ...base("deliver"), id: "mail.deliver", does: "reach", agent: "may", input: given, says: () => "deliver" });
+  const states = kernel.collection({ id: "mail.states", feature: "mail.receipts", place: "device", key: { id }, fields: { note: id } });
+  const keep = operation({ ...base("keep"), id: "mail.keep", does: "write", silent: true, agent: "never", input: given, writes: [kernel.writes(states, { create: true, fields: ["note"] })] });
   const saved = kernel.signal<string>("mail.saved");
   const peek = operation({ ...base("peek"), id: "mail.peek", does: "read", agent: "may", input: given, output: kernel.text(300) });
-  const of = contract({ id: "mail", collections: [rows, shared], reads: [notes], operations: { save, publish, deliver, peek } });
+  const of = contract({ id: "mail", collections: [rows, shared, states], reads: [notes], operations: { save, publish, deliver, peek, keep } });
   let context: kernel.Context;
   const module: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
     context = ctx;
@@ -48,6 +50,10 @@ function receipts(wait?: Promise<void>) {
       save(tx, { id }) {
         const note = id === "copy" ? [...tx.all(notes)][0]!.title : id;
         tx.create(rows, { note }, { key: id });
+      },
+      keep(tx, { id }) {
+        if (tx.get(states, "state")) tx.change(states, "state", { note: id });
+        else tx.create(states, { note: id }, { key: "state" });
       },
       peek: ({ id }) => id === "all" ? [...ctx.own.all(rows)].map(row => row.note).sort().join(",") : ctx.own.get(rows, id)?.note ?? "",
       publish(tx, { id }) { tx.create(shared, { note: id }); },
@@ -64,7 +70,7 @@ function receipts(wait?: Promise<void>) {
       } },
     } };
   }) }) };
-  return { module, rows, shared, save, publish, deliver, saved, peek, get context() { return context; } };
+  return { module, rows, states, shared, save, publish, deliver, saved, peek, keep, get context() { return context; } };
 }
 
 test("an agent can cause a device receipt, not a shared write, a reach or another module's operation in the module's name", { tags: ["ops.operator-attribution"] }, async () => {
@@ -94,6 +100,27 @@ test("an agent can cause a device receipt, not a shared write, a reach or anothe
   assert.ok(own.signal.aborted);
   await assert.rejects(world.finish(own.call(mail.save, { id: "late" })), over);
   assert.equal(own.get(mail.rows, "first"), undefined);
+});
+
+test("a module can create and update its own hidden receipt without a person's press", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), { world, orbit } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  const { own, work } = mail.context;
+  assert.equal(own.may(mail.keep).yes, true);
+  await world.finish(own.call(mail.keep, { id: "pending" }));
+  await world.finish(work.run({ from: own }, by => by.call(mail.keep, { id: "done" })));
+  assert.equal(own.get(mail.states, "state")?.note, "done");
+});
+
+test("hidden receipts are not tools and neither an agent nor another module can write them", { tags: ["ops.check-access"] }, async () => {
+  const mail = receipts(), { world, orbit, run, context, me } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  const tools = orbit.offered(run.by, run.via).map(op => op.id);
+  assert.ok(tools.includes(mail.save.id) && !tools.includes(mail.keep.id));
+  assert.equal(run.may(mail.keep).yes, false);
+  await assert.rejects(world.finish(run.call(mail.keep, { id: "agent" })), { code: "person-only" });
+  await assert.rejects(world.finish(context.own.call(mail.keep, { id: "other" })), { code: "not-allowed" });
+  assert.equal(me.get(mail.states, "state"), undefined);
 });
 
 test("a module can compose its silent writes, not a look or a write with a wider scope", { tags: ["ops.check-access"] }, async () => {
