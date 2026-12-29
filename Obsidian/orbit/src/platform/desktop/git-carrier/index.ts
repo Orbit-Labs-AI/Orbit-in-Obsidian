@@ -4,7 +4,7 @@ import type { Guard } from "../../../contracts/guard.ts";
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
-import { Exchange, type Step } from "./exchange.ts";
+import { Exchange, type NoteHost, type Step } from "./exchange.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
@@ -13,14 +13,13 @@ import { explained, Trouble } from "./trouble.ts";
 
 export type { Step } from "./exchange.ts";
 
-export interface GitCarrierOptions {
+export interface GitCarrierOptions extends NoteHost {
   readonly root: string;
   readonly configDir: string;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
   readonly waits?: (path: string) => HeldWhy | null;
-  readonly note?: (path: string, seen: string | null, bytes: Uint8Array | null) => Promise<boolean>;
   readonly obsidianSync?: () => boolean;
   readonly passed?: (step: Step) => void | Promise<void>;
 }
@@ -271,7 +270,7 @@ export class GitCarrier implements Carrier, Transport {
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({
-        repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
+        repo, ...settings, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });

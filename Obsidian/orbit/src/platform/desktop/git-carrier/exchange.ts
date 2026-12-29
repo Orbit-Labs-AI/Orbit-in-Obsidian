@@ -8,6 +8,11 @@ import { Trouble } from "./trouble.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
+export interface NoteHost {
+  readonly note?: (path: string, seen: string | null, bytes: Uint8Array | null, install: (ready?: () => boolean) => Promise<void>, guard: Guard) => Promise<boolean>;
+  readonly carriedMoves?: (pairs: readonly { from: string; to: string; seen: string }[], verify: () => Promise<void>) => Promise<ReadonlyMap<string, HeldWhy | null>>;
+}
+
 interface Parts {
   readonly repo: GitRepository;
   readonly remote: NonNullable<Settings["remote"]>;
@@ -21,7 +26,8 @@ interface Parts {
   readonly port: CarrierPort;
   readonly now: () => number;
   readonly waits: (path: string) => HeldWhy | null;
-  readonly note: ((path: string, seen: string | null, bytes: Uint8Array | null) => Promise<boolean>) | undefined;
+  readonly note: NoteHost["note"];
+  readonly carriedMoves: NoteHost["carriedMoves"];
   readonly passed: (step: Step) => void | Promise<void>;
 }
 
@@ -48,6 +54,7 @@ export class Exchange {
   readonly #open = new Set<string>();
   readonly #picks = new Map<string, { version: string; action: HeldAction; applied: boolean }>();
   readonly #sending = new Set<string>();
+  readonly #renames = new Map<string, string>();
   readonly #apart = new Map<string, string | null>();
   readonly #decisions = new Map<"going" | "coming", string[]>();
   #newLog = false;
@@ -140,11 +147,12 @@ export class Exchange {
   async #begin(signal: AbortSignal) {
     const { repo, copy } = this.#is, { shared, common } = copy.points;
     this.#there.clear();
+    this.#renames.clear();
     this.#apart.clear();
     for await (const { path, oid, mode } of repo.tree(shared, signal)) this.#set(path, mode, oid);
     if (common !== shared) {
       for await (const { path, oldPath, status, before } of repo.diff(common, shared, signal)) {
-        if (status === "R") this.#apart.set(oldPath, before);
+        if (status === "R") { this.#apart.set(oldPath, before); this.#renames.set(oldPath, path); }
         this.#apart.set(path, status === "R" || status === "C" ? null : before);
       }
     }
@@ -209,7 +217,10 @@ export class Exchange {
       this.#open.add(path);
     };
     for await (const { path, oldPath, status, mode, before, after } of this.#is.repo.diff(this.#tip, tip, signal)) {
-      if (status === "R") changed(oldPath, mode, before, null);
+      if (status === "R") {
+        changed(oldPath, mode, before, null);
+        if (!sent) this.#renames.set(oldPath, path);
+      }
       changed(path, mode, status === "R" || status === "C" ? null : before, after);
     }
     this.#tip = tip;
@@ -486,6 +497,10 @@ export class Exchange {
   async #bring(signal: AbortSignal, list = this.#list("in")) {
     const { repo, copy, folder, waits, passed, port, note, guard } = this.#is;
     const brought: { path: string; gone?: true }[] = [], missing = new Set<string>();
+    const verify = async () => {
+      await copy.verify(signal);
+      this.#authorized();
+    };
     const land = async ({ path, bytes }: Page) => {
       const later = waits(path);
       if (later) { this.held.set(path, later); return; }
@@ -495,15 +510,18 @@ export class Exchange {
       signal.throwIfAborted();
       this.#authorized();
       try {
-        if (note && isNote(path)) {
-          if (!await note(path, seen, bytes)) { this.held.set(path, "open"); return; }
-        } else {
-          if (seen) await guard.beforeWrite(path, (await folder.frozen(path))!, "carrier");
+        const install = async (ready?: () => boolean) => {
           await folder.put(path, seen, bytes, async () => {
             if (bytes) await passed("written");
-            await copy.verify(signal);
-            this.#authorized();
+            await verify();
+            if (ready && !ready()) throw Object.assign(new Error("Note changed"), { code: "EBUSY" });
           });
+        };
+        if (note && isNote(path)) {
+          if (!await note(path, seen, bytes, install, guard)) { this.held.set(path, "open"); return; }
+        } else {
+          if (seen) await guard.beforeWrite(path, (await folder.frozen(path))!, "carrier");
+          await install();
         }
         if (chosen) { pick.applied = true; folder.resolved(path); }
         await passed("landed");
@@ -515,6 +533,31 @@ export class Exchange {
       }
     };
     if (list.length) await copy.verify(signal);
+    if (this.#is.carriedMoves && this.#renames.size) {
+      const pending = new Set(list), pairs = [];
+      for (const [from, to] of this.#renames) {
+        const seen = folder.files.get(from)?.oid;
+        if (seen && pending.has(from) && pending.has(to) && isNote(from) && isNote(to)) pairs.push({ from, to, seen });
+      }
+      if (pairs.length) {
+        const moved = await this.#is.carriedMoves(pairs, verify);
+        await folder.look(pairs.flatMap(({ from, to }) => [from, to]), signal, path => this.held.set(path, "busy"));
+        for (const { from, to, seen } of pairs) {
+          const why = moved.get(from);
+          if (why !== null) {
+            this.held.set(from, why ?? "busy");
+            this.held.set(to, why ?? "busy");
+            continue;
+          }
+          this.#renames.delete(from);
+          brought.push({ path: from, gone: true });
+          this.#apart.set(to, seen);
+          this.#dirty = true;
+          if (this.#way(to) === "settled") brought.push({ path: to });
+        }
+        list = list.filter(path => !this.held.has(path) && this.#way(path) === "in");
+      }
+    }
     const batch: Page[] = [];
     const flush = async () => {
       const results = await Promise.allSettled(batch.splice(0).map(land));
