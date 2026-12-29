@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { moveAnchor, passages } from "../../../src/contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentOf, comments, createComment, replyTo, resolveThread, selections, setSelection, threads,
+  addPassage, commentModule, commentOf, comments, createComment, deleteComment, deleteThread, replyTo, restoreThread, resolveThread, selections, setSelection, threads,
   type NotePassage, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { waitingThreads } from "../../../src/modules/comment/waiting.ts";
 import { watchPassages } from "../../../src/modules/comment/passages.ts";
 import { collection, contract, implement, key, maybe, flag, operation, shape, text, writes, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -17,12 +18,12 @@ const AGENT: By = { person: "me", agent: { id: "alphaino" } };
 class Harbour extends Device {
   override setup() { return { ...super.setup(), workspace: { kind: "solo" as const, name: "Harbour" } }; }
 }
-async function start(count = 1, withAnchors = true) {
+async function start(count = 1, withAnchors = true, reader = engine) {
   const world = new World(11), hub = new Hub(world);
   const all = await Promise.all(Array.from({ length: count }, async () => {
     const same = (one: Key, other: Key) => one === other || [one, other].every(key => key === NOTE || key === ALIAS);
     const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({
-      privacy: target => target === PRIVATE ? "private" : "shared", same, ...withAnchors ? { anchors: () => engine } : {},
+      privacy: target => target === PRIVATE ? "private" : "shared", same, ...withAnchors ? { anchors: () => reader } : {},
     }) }) };
     const modules = withAnchors ? [anchorStand, comment] : [comment], device = new Harbour(world, modules, "me");
     const open = async () => { await device.open(); for (const { of } of modules) await world.finish(device.orbit.part(of.id).start()); };
@@ -37,7 +38,7 @@ async function start(count = 1, withAnchors = true) {
 const refused = (code: string) => (error: unknown) => { assert.equal((error as { code?: string }).code, code); return true; };
 const place = (from: number, at: string = NOTE) => ({ at, since: SINCE, span: { from, to: from + 5 } });
 
-test("a comment on three passages is one act, keeps their order, and stands the same after a restart", { tags: ["comment.write", "comment.exact-selection"] }, async () => {
+test("a comment on three passages is one act, keeps their order, and stands the same after a restart", { tags: ["comment.exact-selection"] }, async () => {
   const { one } = await start();
   const { selection } = (await one.call(setSelection, { file: NOTE, reads: [read("zebra", 40), read("fee", 9), read("mast", 70)] })).out;
   const { thread, comment } = (await one.call(createComment, { on: { selection }, text: "These three", comment: commentOf("s1") }, { key: "s1" })).out;
@@ -49,7 +50,24 @@ test("a comment on three passages is one act, keeps their order, and stands the 
   assert.equal(one.device.orbit.me.get(selections, selection)!.reads.length, 3);
 });
 
-test("a selection grows and shrinks while one writes, and never takes a passage of another note", { tags: ["comment.drafts"] }, async () => {
+test("private passages are refused before reading any text, checking a version or keeping evidence", { tags: ["comment.write", "comment.drafts"] }, async () => {
+  const seen: string[] = [];
+  const { one } = await start(1, true, { ...engine, read: (at, since, span) => {
+    seen.push(at);
+    return engine.read(at, since, span);
+  } });
+  const { thread } = (await one.call(createComment, { on: { item: NOTE }, text: "A public thread" })).out;
+  for (const passages of [[place(1, PRIVATE)], [place(1), place(4, PRIVATE)], [{ at: PRIVATE + "/p/abc", since: "stale" }]]) {
+    await assert.rejects(one.asAgent(createComment, { on: { passages }, text: "No quote" }), refused("private"));
+    await assert.rejects(one.call(addPassage, { thread, on: { passages } }), refused("private"));
+  }
+  assert.deepEqual(seen, []);
+  await assert.rejects(one.call(setSelection, { file: PRIVATE, reads: [read("Not for the record")] }), refused("private"));
+  assert.equal([...one.device.orbit.me.all(selections)].length, 0);
+  assert.equal([...one.device.orbit.me.all(passages)].length, 0);
+});
+
+test("a selection grows and shrinks while one writes, and never takes a passage of another note", async () => {
   const { one } = await start();
   const { selection } = (await one.call(setSelection, { file: NOTE, reads: [read("fee")] })).out;
   assert.equal((await one.call(setSelection, { selection, file: ALIAS, reads: [read("fee"), read("mast", 9)] })).out.selection, selection);
@@ -59,7 +77,7 @@ test("a selection grows and shrinks while one writes, and never takes a passage 
   assert.equal(one.device.orbit.me.get(selections, selection)!.file, NOTE);
 });
 
-test("only the person who made a selection may change it and it always has words", { tags: ["comment.drafts"] }, async () => {
+test("only the person who made a selection may change it and it always has words", async () => {
   const { one, world } = await start();
   const wanted = { file: NOTE, reads: [read("fee")] };
   const { selection } = (await one.call(setSelection, wanted)).out;
@@ -70,7 +88,7 @@ test("only the person who made a selection may change it and it always has words
   assert.equal(one.device.orbit.me.get(selections, selection)!.reads[0]!.words, "fee");
 });
 
-test("several passages added together stay in the order in which they were picked", { tags: ["comment.write"] }, async () => {
+test("several passages added together stay in the order in which they were picked", async () => {
   const { one } = await start();
   const { thread } = (await one.call(createComment, { on: { passages: [place(1)] }, text: "one" })).out;
   const before = one.thread(thread).anchors;
@@ -78,7 +96,7 @@ test("several passages added together stay in the order in which they were picke
   assert.deepEqual(one.thread(thread).anchors, [...before, ...added.out.anchors]);
 });
 
-test("sent again it is one comment; with another passage, or none, the draft is refused and nothing is widened", { tags: ["comment.send-once"] }, async () => {
+test("sent again it is one comment; with another passage, or none, the draft is refused and nothing is widened", async () => {
   const { one } = await start();
   const on = { passages: [place(1), place(9)] }, said = { text: "Check", comment: commentOf("s1") };
   const first = (await one.asAgent(createComment, { on, ...said })).out;
@@ -96,7 +114,7 @@ test("sent again it is one comment; with another passage, or none, the draft is 
   assert.equal([...one.device.orbit.me.all(passages)].length, 3);
 });
 
-test("a passage comes later, on two devices apart: both stay, each chosen anew for itself", { tags: ["comment.write"] }, async () => {
+test("a passage comes later, on two devices apart: both stay, each chosen anew for itself", async () => {
   const { one, two, meet } = await start(2);
   const { thread } = (await one.call(createComment, { on: { passages: [place(1)] }, text: "Look" })).out;
   await meet();
@@ -126,14 +144,14 @@ test("a reply names a passage of its thread and no other", { tags: ["comment.rep
   await assert.rejects(one.call(replyTo, { thread, about: one.thread(other).anchors[0]!, text: "No" }), refused("other-passage"));
 });
 
-test("without anchor a passage is refused before any write, and the note can still be discussed", { tags: ["comment.write"] }, async () => {
+test("without anchor a passage is refused before any write, and the note can still be discussed", async () => {
   const { one } = await start(1, false);
   await assert.rejects(one.call(createComment, { on: { passages: [place(1)] }, text: "Look" }), refused("off"));
   const { thread } = (await one.call(createComment, { on: { item: NOTE }, text: "Look" })).out;
   assert.deepEqual(one.thread(thread).anchors, []);
 });
 
-test("threads that noon's package wrote with one empty anchor read as threads on the whole note", { tags: ["comment.write"] }, async () => {
+test("threads that noon's package wrote with one empty anchor read as threads on the whole note", async () => {
   const noonThreads = collection({
     id: "comment.threads", feature: "comment.write", name: { zh: "讨论", en: "Threads" }, key: { thread: key("thread") },
     fields: { on: text<Key>(400), anchor: maybe(key("anchor")), resolved: maybe(flag()), last: maybe(key("comment")) }, countsFor: { resolved: ["last"] }, quiet: ["last"],
@@ -184,4 +202,40 @@ test("the read for marks names every passage of a note once, follows threads and
   await one.call(createComment, { on: { passages: [place(3)] }, text: "Later" });
   await world.run();
   assert.equal(times, before);
+});
+
+test("a hidden thread stops marking its passages and cannot acquire a new one until restored", { tags: ["comment.delete", "comment.marks"] }, async () => {
+  const { one, world } = await start();
+  const { thread } = (await one.call(createComment, { on: { passages: [place(1)] }, text: "Look" })).out;
+  const anchor = one.thread(thread).anchors[0]!;
+  let marks: readonly NotePassage[] = [];
+  const stop = watchPassages(one.device.orbit.me, engine, one.same, NOTE, rows => { marks = rows; });
+  const point = () => { for (const show of watched.get(NOTE) ?? []) show(new Map([[anchor, shownFor("words 1")]])); };
+  await world.run();
+  point();
+  assert.equal(marks.length, 1);
+  await one.call(deleteThread, { thread }, { expect: one.thread(thread).$.revision });
+  await world.run();
+  assert.equal(marks.length, 0);
+  await assert.rejects(one.call(addPassage, { thread, on: { passages: [place(9)] } }), refused("missing"));
+  await one.call(restoreThread, { thread }, { expect: one.thread(thread).$.revision });
+  await world.run();
+  point();
+  assert.equal(marks.length, 1);
+  stop();
+});
+
+test("a deleted comment or thread never supplies words to the inbox", { tags: ["comment.delete", "inbox.comment-relevance"] }, async () => {
+  const { one } = await start();
+  const me = one.device.orbit.me, inbox = waitingThreads(me);
+  const titles = async () => (await inbox.read(me)).entries.map(row => row.title);
+  const { thread } = (await one.call(createComment, { on: { passages: [place(1)] }, text: "Question" })).out;
+  const { comment } = (await one.asAgent(replyTo, { thread, text: "Private after removal" })).out;
+  assert.deepEqual(await titles(), ["Private after removal"]);
+  await one.call(deleteThread, { thread }, { expect: one.thread(thread).$.revision });
+  assert.deepEqual(await titles(), []);
+  await one.call(restoreThread, { thread }, { expect: one.thread(thread).$.revision });
+  assert.deepEqual(await titles(), ["Private after removal"]);
+  await one.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, one.thread(thread).$.revision] });
+  assert.deepEqual(await titles(), []);
 });

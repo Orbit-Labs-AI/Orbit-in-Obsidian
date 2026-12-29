@@ -2,7 +2,7 @@ import {
   passages, seen,
   type AnchorKey, type EditStep, type FileKey, type PassageRow, type SeenRow, type Target, type Version,
 } from "../../contracts/anchor.ts";
-import { fileRegister, registerChanged, type FileRegister, type FileState } from "../../contracts/document.ts";
+import { fileRegister, pagePrivacy, registerChanged, type FileRegister, type FileState } from "../../contracts/document.ts";
 import { files, filesChanged, type Context, type Files, type Point } from "../../kernel/index.ts";
 import { parse, reparse } from "../../shared/markdown/parser.ts";
 import { follow, Moves, type Step as PlaceStep } from "../../shared/markdown/place.ts";
@@ -125,7 +125,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
   };
   const canonical = (file: FileKey): FileKey => (register ? register.canonical(file) : file);
   const same = (a: FileKey, b: FileKey): boolean => (register ? register.same(a, b) : a === b);
-  const privacy = (file: FileKey): TargetPrivacy => classifyTarget(context.workspace, register, file);
+  const privacy = (file: FileKey): TargetPrivacy => classifyTarget(context.workspace, register, file, undefined, pagePrivacy);
   const vaultFiles = (): Files | undefined => (context.has(files) ? context.use(files) : undefined);
   const diskStampOf = (info: FileState): string | undefined =>
     info.is === "here" ? `${info.path}|${info.file.bytes}|${info.file.changed}` : undefined;
