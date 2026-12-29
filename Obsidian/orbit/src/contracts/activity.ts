@@ -21,11 +21,11 @@ const has = {
   at: moment({ zh: "什么时候，按当时那台设备的时钟", en: "When, by the clock of the device where it was done" }),
   by: orNull(shape({ person, agent }), { zh: "谁做的；Agent 与它代表的人写在一起，不知道时为空", en: "Who did it, an agent together with the person he works for; empty if it isn’t known" }),
   from: one(origins),
-  what: text(80, { zh: "属于哪个模块，如 task、comment、document", en: "The module that it belongs to, such as task, comment or document" }),
+  event: text(100, { zh: "哪一种事，如 task.finished、comment.created；点号前是模块", en: "What kind of thing it is, such as task.finished or comment.created; the part before the dot is the module" }),
   says: shape({ zh: text(300), en: text(300) }, { zh: "发生了什么", en: "What happened" }),
   item: orNull(text<Key>(400, { zh: "哪个条目", en: "The item" })), path: orNull(text(limits.path, { zh: "哪篇笔记或哪个文件", en: "The note or file" })),
   title: text(limits.title), under: orNull(text(limits.title, { zh: "所在的项目、笔记或文件夹", en: "The project, note or folder that it is in" })),
-  times: whole(1, 1_000_000, { zh: "同一天里连续几次合成了这一条", en: "How many in a row on the same day this line stands for" }),
+  times: whole(1, 1_000_000, { zh: "这一条代表几次：同一天里对同一条目的连续几次，或同一人一口气改动的五篇以上笔记，这时 path 是它们共同的文件夹", en: "How many this line stands for: several in a row on one item on the same day, or five and more notes that one person or agent changed in one go; `path` is then the folder they share" }),
   first: orNull(moment({ zh: "其中的第一次", en: "The first of them" })),
   concerns: flag({ zh: "别人或 Agent 动了与使用者有关的东西：由他新建，或写着他的名字", en: "Somebody else or an agent did it to something of the person: he made it, or it names him" }),
   fresh: flag({ zh: "上次查看之后才到这台设备", en: "It has come to this device since the last visit" }),
@@ -91,6 +91,7 @@ export const thisDevice = "here:activity" satisfies Key<"here">;
 
 export const noteChanges = {
   created: { zh: "新建了笔记", en: "Created" }, changed: { zh: "修改了笔记", en: "Edited" }, moved: { zh: "移动或改名", en: "Moved or renamed" }, deleted: { zh: "删除了笔记", en: "Deleted" },
+  attached: { zh: "添加了附件", en: "Added a file" },
 } as const satisfies Record<string, Name>;
 /** Edits of notes are no acts of Orbit, so nobody else keeps them. One record for each day, one member for each note and origin: `here Projects/Delta.md`. */
 export const noteDays = collection({
@@ -135,7 +136,7 @@ export type Grouping = keyof typeof groupings;
 const filters = {
   period: maybe(one(periods, { zh: "哪段时间；不写就是全部", en: "Which time; everything without it" })),
   who: maybe(list(text(170), limits.sources, { zh: "谁做的：me、agents、others、outside，或答案中 who 给出的 id", en: "Who did it: me, agents, others, outside, or an id from `who` in the answer" })),
-  what: maybe(list(text(80), limits.sources, { zh: "哪些模块，如 task、comment、document", en: "Which modules, such as task, comment or document" })),
+  what: maybe(list(text(100), limits.sources, { zh: "哪些模块或哪种事，如 task、task.finished、document", en: "Which modules or kinds, such as task, task.finished or document" })),
   where: maybe(text(limits.path, { zh: "哪个文件夹，或哪个项目的编号", en: "A folder, or the key of a project" })),
   search: maybe(text(200, { zh: "标题、位置或名字里的文字", en: "Words in the title, the place or the name" })),
   concerns: maybe(flag({ zh: "只看与使用者有关的", en: "Only what concerns the person" })),
@@ -154,7 +155,7 @@ export const listActivity = operation({
   output: shape({
     lines: list(listed, limits.most), next: orNull(text(400)),
     who: list(shape({ id: text(170), person: orNull(person), agent }), 1_000, { zh: "这段时间里都有谁", en: "Everybody who did something in this time" }),
-    what: list(text(80), 100, { zh: "这段时间里涉及哪些模块", en: "The modules that had a part in this time" }),
+    what: list(shape({ event: text(100), name: shape({ zh: text(300), en: text(300) }) }), 300, { zh: "这段时间里有哪几种事", en: "The kinds of things that happened in this time" }),
     since: orNull(moment({ zh: "这之后的记录完整；为空时没有缺失", en: "Everything after this is here; empty if nothing is missing" })),
     arrived: text(limits.arrived), missing: list(shape({ source: text(100), why: text(2_000) }), limits.sources, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
   }),
