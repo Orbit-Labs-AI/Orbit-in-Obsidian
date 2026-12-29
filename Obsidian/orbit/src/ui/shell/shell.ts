@@ -83,7 +83,7 @@ export class Shell extends Component {
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
     this.#margins = new Margins(plugin.app, this.host, this.#sections);
-    this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
+    this.#around = { host: this.host, looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
 
   get #views() { return [...this.#declared.values()].filter(({ what }) => what.to === views); }
