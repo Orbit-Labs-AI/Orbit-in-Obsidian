@@ -24,6 +24,7 @@ interface Work {
   readonly actions: Map<number, Prepared>;
   readonly until: string;
   readonly signal: AbortSignal;
+  readonly lifetime: AbortSignal;
   actor: Speaker;
 }
 
@@ -50,7 +51,15 @@ async function previewNote(actor: Speaker, input: Json, key: string) {
   if (out.already) throw changed();
   change.fields.input.check(out, "out");
   const before = textOf(out.back), after = textOf(edits);
-  return { input: change.fields.input.check({ file, edits, since: out.version, key }, "input"), back: out.back.length > 0, texts: { before, after } };
+  return { input: change.fields.input.check({ file, edits, since: out.version, key }, "input"), since: out.version, back: out.back.length > 0, texts: { before, after } };
+}
+
+function completed(step: Step, act: string | null, output: unknown): Step {
+  const done: Step = { ...step, state: "done", act };
+  const result = change.fields.input.check(output ?? null);
+  return result.ok ? { ...done, out: result.value } : { ...done, out: null, why: {
+    zh: "已完成修改，但结果过大，无法保存。", en: "The change was made, but its result is too large to keep.",
+  } };
 }
 
 export class Changes implements Steps {
@@ -129,13 +138,14 @@ export class Changes implements Steps {
       if (!may.yes) throw new Refusal(may.code, may.says);
       return waiting(item, op.name);
     });
-    const life = new AbortController(), live = AbortSignal.any([signal, life.signal]);
+    const life = new AbortController();
     const until = new Date(this.#context.now() + limits.waits).toISOString();
-    const work: Work = { plan, proposal, inputs, steps, actions: new Map(), until, signal: live, actor: await this.#actor(proposal, live) };
+    const work: Work = { plan, proposal, inputs, steps, actions: new Map(), until, signal, lifetime: life.signal, actor: await this.#actor(proposal, life.signal) };
     try {
       for (const [n, input] of inputs.entries()) {
         const resolved = input(steps);
         if (resolved.is === "ready") await this.#prepare(work, n, resolved.input);
+        if (signal.aborted) throw new Refusal("over", allowSteps.refuses.over);
       }
       await this.#save(work, "working");
       const first = await this.#perform(work);
@@ -178,7 +188,7 @@ export class Changes implements Steps {
     const prepared = { operation, input: used, options: { ...options, plan: preview.seal }, preview, reversible };
     work.actions.set(n, prepared);
     const shown = digest(JSON.stringify([preview.says, preview.changes, used, note?.texts]));
-    work.steps[n] = { ...step, says: preview.says, texts: note?.texts ?? null, because: this.#reasons(work, prepared), shown };
+    work.steps[n] = { ...step, says: preview.says, texts: note?.texts ?? null, ...note && { noteSince: note.since }, because: this.#reasons(work, prepared), shown };
   }
 
   async #perform(work: Work, allowed?: readonly number[]): Promise<Plan | undefined> {
@@ -201,14 +211,18 @@ export class Changes implements Steps {
         if (allowed && reasons.some(reason => !step.because.includes(reason))) throw changed();
         steps[n] = { ...steps[n]!, state: "doing" };
         await this.#save(work, "working");
-        if (work.signal.aborted || this.#reasons(work, prepared).some(why => !steps[n]!.because.includes(why))) throw changed();
+        if (work.signal.aborted) {
+          steps[n] = { ...steps[n]!, state: "next" };
+          return this.#save(work, "stopped");
+        }
+        if (this.#reasons(work, prepared).some(why => !steps[n]!.because.includes(why))) throw changed();
         const { operation, input, options } = prepared;
         const { out, act } = await work.actor.call(operation, input, options);
-        steps[n] = { ...steps[n]!, state: "done", act: act ?? null };
-        steps[n] = { ...steps[n]!, out: change.fields.input.check(out ?? null, "out") };
+        steps[n] = completed(steps[n]!, act ?? null, out);
+        if (steps[n]!.why) return this.#save(work, "stopped");
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        const state = steps[n]!.state === "done" ? "done" : error.code === "uncertain" ? "unclear" : "failed";
+        const state = error.code === "uncertain" ? "unclear" : "failed";
         steps[n] = { ...steps[n]!, state, why: error.says };
         return this.#save(work, "stopped");
       }
@@ -264,7 +278,7 @@ export class Changes implements Steps {
         const scope = new AbortController();
         let done: (() => void) | undefined;
         try {
-          work.actor = await this.#actor(proposal, AbortSignal.any([signal, scope.signal]));
+          work.actor = await this.#actor(proposal, AbortSignal.any([work.lifetime, scope.signal]));
           for (const [n, step] of steps.entries()) {
             if (step.state !== "next") continue;
             steps[n] = { ...step, question: null };
@@ -323,9 +337,16 @@ export class Changes implements Steps {
         const result = await this.#context.work.run({ lane: "now" }, async from => {
           const caller = this.#context.use(agentEntry).open({ from, agent: { id, ...model && { model }, ...session && { session } },
             signal: stop.signal, bounds: ({ operation }) => operation.id === step.operation ? { yes: true } : { yes: false, code: "not-allowed", says: denied().says } });
-          return caller.became(this.#operation(step.operation), keyOf(plan, n));
+          const operation = this.#operation(step.operation), key = keyOf(plan, n);
+          const known = await caller.became(operation, key);
+          if (operation !== patchNote || known.is === "done") return known;
+          const input = inputsFor(steps)[n]!(steps);
+          if (input.is !== "ready") return known;
+          const patch = patchNote.input.check(input.input, "input");
+          const { out } = await caller.call(patchNote, { ...patch, ...step.noteSince && { since: step.noteSince }, key, dryRun: true });
+          return out.already && out.saved ? { is: "done" as const, act: null, out } : known;
         });
-        recovered[n] = result.is === "done" ? { ...step, state: "done", act: result.act, out: change.fields.input.check(result.out ?? null, "out") }
+        recovered[n] = result.is === "done" ? completed(step, result.act, result.out)
           : { ...step, state: result.is === "never" ? "next" : "unclear" };
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;

@@ -257,7 +257,7 @@ for (const how of ["power", "killed"] as const) test(`a ${how} cut at any write 
   assert.fail("the write walk did not finish");
 });
 
-test("a note is checked before anything is made; the real version, text and inverse survive the change", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+async function noteDesk() {
   const { one, run } = await deskWithRuns(undefined, [modules.find(({ of }) => of === toolModule)!]);
   const { speaker, stop } = run("alphaino", [getBlocks, patchNote, keepIntent]);
   const view = await one.read({ file: DELTA }), at = view.blocks.find(block => block.text.includes("120 million"))!.at;
@@ -268,6 +268,11 @@ test("a note is checked before anything is made; the real version, text and inve
   const patch = (find: string, key: string) => entry.run({ run: speaker, on: "request:one", key, steps: [{
     operation: patchNote.id, input: { file: DELTA, since: view.version, edits: [{ do: "words", at, find, text: "123 million" }] },
   }] }, stop.signal);
+  return { one, patch, stop };
+}
+
+test("a note is checked before anything is made; the real version, text and inverse survive the change", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+  const { one, patch } = await noteDesk();
   await assert.rejects(one.world.finish(patch("Nonexistent", "bad")));
   assert.equal(one.pages.files.get(DELTA), TEXT);
   const result = await one.world.finish(patch("120 million", "edit"));
@@ -279,6 +284,33 @@ test("a note is checked before anything is made; the real version, text and inve
   assert.ok(out.back.length);
   await one.patch({ file: DELTA, since: out.version, edits: out.back });
   assert.equal(one.pages.files.get(DELTA), TEXT);
+});
+
+test("after a cut during a note edit, its own receipt restores the inverse, never another edit", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+  const lost: number[] = [];
+  let recovered = 0;
+  for (let left = 0; left < 90; left++) {
+    const { one, patch } = await noteDesk();
+    one.fuse.left = left;
+    const work = patch("120 million", "edit");
+    await one.world.run(one.world.now + 1_000);
+    if (!one.fuse.dead) { assert.equal((await work).state, "done"); break; }
+    one.cut("power");
+    const again = await one.open();
+    await one.world.finish(again.part("tool").start());
+    await one.world.run(one.world.now + 1_000);
+    const step = [...again.me.all(plans)][0]?.steps[0];
+    const current = one.pages.files.get(DELTA);
+    if (current === TEXT) { assert.notEqual(step?.state, "done"); continue; }
+    assert.equal(current, TEXT.replace("120 million", "123 million"));
+    const receipt = step?.out as unknown as NoteWritten | null;
+    if (step?.state !== "done" || !receipt?.back.length) { lost.push(left); continue; }
+    await one.patch({ file: DELTA, since: receipt.version, edits: receipt.back });
+    assert.equal(one.pages.files.get(DELTA), TEXT);
+    recovered++;
+  }
+  assert.deepEqual(lost, []);
+  assert.ok(recovered > 0);
 });
 
 test("the private question belongs to one team conversation and agent, and its withdrawal applies to the next change", { tags: ["agent.approval", "tool.without-asking"] }, async () => {
