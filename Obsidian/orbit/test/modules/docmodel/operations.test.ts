@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { dropIntent, getBlocks, getOutline, growingAnswers, intents, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
+import { dropIntent, getBlocks, getExcerpt, getOutline, growingAnswers, intents, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswer, GrowingAnswers, NoteRefusal } from "../../../src/contracts/docmodel.ts"
 import { ensureFile } from "../../../src/contracts/document.ts"
 import { contract, give, implement, Refusal } from "../../../src/kernel/index.ts"
@@ -404,7 +404,9 @@ test("conflict means that nobody can tell: Orbit ended while it wrote, and the n
 
 test("what docmodel notes for itself is no tool: no agent sees it or may call it, and a run needs no right to it", { tags: ["docmodel.patch"] }, async () => {
   const { one, run } = await deskWithRuns(), ao = run("ao", [getBlocks, patchNote, keepIntent, dropIntent]).speaker
-  assert.deepEqual(one.orbit.offered({ person: "ada", agent: { id: "ao" } } as never, "tool").map(({ id }) => id).filter(id => id.startsWith("docmodel.")).sort(), ["docmodel.get", "docmodel.get-outline", "docmodel.patch"])
+  assert.deepEqual(one.orbit.offered({ person: "ada", agent: { id: "ao" } } as never, "tool").map(({ id }) => id).filter(id => id.startsWith("docmodel.")).sort(), ["docmodel.excerpt", "docmodel.get", "docmodel.get-outline", "docmodel.patch"])
+  assert.equal(ao.may(getExcerpt, { file: DELTA, line: 0 }).yes, false)
+  assert.equal((await one.finish(run("quote", [getExcerpt]).speaker.call(getExcerpt, { file: DELTA, line: 0 }))).passage?.markdown, "# Delta")
   assert.deepEqual([ao.may(keepIntent).yes, ao.may(dropIntent).yes], [false, false])
   assert.ok((await one.world.finish(run("bo").speaker.call(patchNote, PUT))).out.saved)
   assert.deepEqual([...one.orbit.me.all(intents)].map(({ state }) => state), ["saved"])

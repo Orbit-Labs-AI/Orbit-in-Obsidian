@@ -164,7 +164,7 @@
     display: grid;
     justify-items: end;
     align-self: start;
-    block-size: 1.6em;
+    block-size: var(--orbit-lead);
     align-content: center;
   }
 
@@ -241,7 +241,7 @@
 
     .orbit-list-actions {
       block-size: 44px;
-      margin-block: calc((1.6em - 44px) / 2);
+      margin-block: calc((var(--orbit-lead) - 44px) / 2);
     }
   }
 }
