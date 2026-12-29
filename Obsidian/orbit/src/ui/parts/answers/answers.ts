@@ -110,7 +110,7 @@ export const Answers = component({
             "aria-labelledby": of("words"), "aria-describedby": [tally && of("count"), note && of("note"), points.length > 0 && of("points"), says && of("names")].filter(Boolean).join(" ") || undefined, onClick: (event: Event) => { pick(id, event); },
           }, inside),
           tally && live && !says && createElement("span", { ...ui.at("names"), "aria-hidden": "true" }),
-          says && createElement(unfolds ? "button" : "span", {
+          says && createElement(unfolds ? "button" : "p", {
             ...ui.at("names", { open: unfolded }), "data-of": id, ...unfolds && { type: "button", "aria-expanded": unfolded, onClick: () => { unfold(id); } },
           },
           createElement("span", { ...ui.at("all"), id: of("names"), "data-unseen": "" }, all.map((one, at) => createElement("span", { class: "orbit", key: at }, one, at < all.length - 1 && comma))),

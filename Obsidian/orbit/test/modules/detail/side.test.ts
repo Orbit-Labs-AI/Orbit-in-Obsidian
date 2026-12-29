@@ -23,7 +23,7 @@ const writing = (() => ({
   text: (parent: HTMLElement, { base }: { base: { text: string } }) => Object.assign(field(parent, base), { changed() {}, settle: async () => true }),
 })) as unknown as FieldsService;
 
-export async function begin(first: (task: TaskKey) => unknown = item => ({ item })) {
+export async function begin(first: (task: TaskKey) => unknown = item => ({ item }), { visible, dialogs }: { visible?: () => boolean; dialogs?: Key[] } = {}) {
   const world = new World(5), device = new Device(world, [...taskModules], "ada"), orbit = await device.open(), dom = domHost(), end = new AbortController();
   for (const name of ["project", "task", "detail"]) await world.finish(orbit.part(name).start());
   const make = async (title: string) => (await world.finish(orbit.me.call(createTask, { title } as never))).out.tasks[0]!;
@@ -32,8 +32,11 @@ export async function begin(first: (task: TaskKey) => unknown = item => ({ item 
   dom.host.home.win.peek().document.body.append(el);
   const view = { el, signal: end.signal, input: first(one), host: dom.host, title: (words: string) => { titles.push(words); }, close: () => { end.abort(); }, pressed: () => undefined, keep: (look: unknown) => { kept.push(look); } } as unknown as ViewScreen;
   const stay = (until: AbortSignal) => orbit.stay(orbit.me, until);
-  const ui = { host: dom.host, here: dom.host.home, stay, pressed: () => undefined, lines: () => [], open: async (what: { id: string }, input: unknown) => { opened.push([what.id, input]); } } as unknown as Screens;
-  const pair = new Pair(() => { throw new Error("no dialog here"); }), side = new Side(ui, writing, pair, view);
+  const ui = { host: dom.host, here: dom.host.home, stay, pressed: () => undefined, lines: () => [], open: async (what: { id: string }, input: unknown) => { opened.push([what.id, input]); }, ...(visible && { visible }) } as unknown as Screens;
+  const pair = new Pair(() => {
+    if (!dialogs) throw new Error("no dialog here");
+    return { desk: { holds: (item: Key) => dialogs.includes(item), open: async ({ item }: { item: Key }) => { dialogs.push(item); return "dialog" as const; } } as unknown as Desk, get open() { return dialogs.length > 0; }, roomy: true, front() {} };
+  }), side = new Side(ui, writing, pair, view);
   side.desk = new Desk({
     stay: stay(new AbortController().signal), during: stay, pressed: () => undefined, tell() {}, report: error => { reported.push(error); }, say() {}, wait: (ms, run) => world.later(ms, run), random: () => String(world.below(1e9)),
   }, side);
@@ -59,6 +62,18 @@ test("held at the side, the item stands in the view, the next one opens there wi
   side.back();
   await settle();
   deepStrictEqual([side.desk.top?.key, titles.at(-1)], [one, "Print the plates"]);
+});
+
+test("while the view at the side is not shown an item opens in a dialog", { tags: ["detail.side"] }, async () => {
+  const dialogs: Key[] = [], { side, open, one, reported } = await begin(() => ({}), { visible: () => false, dialogs });
+  deepStrictEqual([await open(one), dialogs, side.desk.top], ["dialog", [one], null]);
+  strictEqual(side.open, false);
+  deepStrictEqual(reported, []);
+});
+
+test("the item that the view at the side holds comes forward instead of opening twice", { tags: ["detail.side"] }, async () => {
+  const dialogs: Key[] = [], { open, one, opened } = await begin(item => ({ item }), { visible: () => false, dialogs });
+  deepStrictEqual([await open(one), dialogs, opened], ["side", [], [["detail.side", { item: one }]]]);
 });
 
 test("an empty view says what it is for, and once it is closed items open elsewhere", { tags: ["detail.side"] }, async () => {

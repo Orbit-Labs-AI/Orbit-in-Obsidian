@@ -150,6 +150,23 @@ test("an unchecked colleague invitation names the colleague, not a claim of loca
   assert.equal(ada.identity.owner(lin.host.key!), null);
 });
 
+test("an invitation names the colleague from its link while their join does not count here yet", { tags: ["identity.invite"] }, async t => {
+  const lin = await seat(t, "iPad");
+  await lin.press(join, { name: "Lin" });
+  const { address } = (await lin.orbit.me.call(invite, {})).out;
+  const fields = Object.fromEntries(new URL(address).searchParams);
+  const ada = await seat(t, "Mac");
+  for (const [path, text] of lin.disk.data) if (!text.includes("identity.join")) ada.disk.data.set(path, text);
+  ada.disk.notify();
+  await ada.rest();
+  assert.equal(ada.roster!.of(lin.person), null);
+  const draw = await review(ada, lin.host.key!, fields.invitedBy);
+  const actions = draw().filter(c => c.props.label?.[1]?.startsWith("Confirm as"));
+  assert.deepEqual(actions.map(c => c.props.label?.[1]), ["Confirm as devices of Lin"]);
+  assert.ok(actions[0]?.props.blocked);
+  assert.equal(ada.identity.owner(lin.host.key!), null);
+});
+
 test("confirming Lin's iPad and second device stores the same colleague, separate from the local ownership action", { tags: ["identity.invite", "identity.known-devices"] }, async t => {
   const lin = await seat(t, "iPad"), ada = await seat(t, "Mac"), other = await seat(t, "Laptop");
   await lin.press(join, { name: "Lin" });
