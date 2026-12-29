@@ -277,6 +277,8 @@ export function createEditorServices(
         syncNotePanels,
         focusPanel: () => noteHost.focusPanel(),
         flush: async () => { await Promise.all([writings.flush(), drafts.flush()]); },
+        forgetDraft: key => drafts.forget(key),
+        syncDrafts: () => drafts.sync(),
         isOpen: key => writings.isOpen(key) || drafts.writing(key),
         status: () => {
           const found = look(app, calls.language);

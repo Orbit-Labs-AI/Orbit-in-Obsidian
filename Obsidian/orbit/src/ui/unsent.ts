@@ -39,6 +39,25 @@ export class DeviceWords implements Unsent {
   read(key: DraftKey) { return this.#latest.get(JSON.stringify(key)); }
   writing(key: DraftKey) { return this.#writing.has(JSON.stringify(key)); }
 
+  forget(key: DraftKey) {
+    const id = JSON.stringify(key);
+    if (!this.#writing.has(id)) this.#latest.delete(id);
+  }
+
+  async sync() {
+    if (!this.#loaded) await this.ready;
+    const rows = await this.#port.list();
+    const present = new Set<string>();
+    for (const row of rows) {
+      const id = JSON.stringify(row.key);
+      present.add(id);
+      if (!this.#writing.has(id)) this.#latest.set(id, row);
+    }
+    for (const id of [...this.#latest.keys()]) {
+      if (!present.has(id) && !this.#writing.has(id)) this.#latest.delete(id);
+    }
+  }
+
   write(key: DraftKey, words: Content | null): Promise<void> {
     const id = JSON.stringify(key);
     if (words) this.#latest.set(id, { ...words, key, at: new Date(this.#clock.now()).toISOString() });
@@ -88,6 +107,14 @@ function without(held: Held, secret: readonly string[]): Held | null {
   return Object.keys(values).length ? { values, since: safe(held.since), sent: safe(held.sent ?? {}) } : null;
 }
 
+function hasSecret(held: Held | null, secret: readonly string[]): boolean {
+  if (!held || !secret.length) return false;
+  return secret.some(name =>
+    Object.hasOwn(held.values, name)
+    || Object.hasOwn(held.since, name)
+    || Object.hasOwn(held.sent ?? {}, name));
+}
+
 function encode(held: Held | null, dialog: boolean): Content | null {
   if (!held) return null;
   if (dialog) return {
@@ -111,11 +138,23 @@ export function keepWords(
 ): Keep {
   const { unsent, keep } = host, id = JSON.stringify(key);
   const safe = (value: unknown) => value ? without(value as Held, secret) : null;
-  if (!unsent && "unsent" in host) return { read: () => legacy ? safe(keep.read(legacy)) : null, write: () => false };
-  if (!unsent) return {
-    read: () => safe(keep.read(legacy ?? id)),
-    write: (_, held) => keep.write(legacy ?? id, safe(held)),
+  const scrubKeep = (slotKey: string) => {
+    if (!secret.length) return;
+    const raw = keep.read(slotKey) as Held | null;
+    if (raw && hasSecret(raw, secret)) keep.write(slotKey, safe(raw));
   };
+  if (!unsent && "unsent" in host) {
+    if (legacy) scrubKeep(legacy);
+    return { read: () => { if (legacy) scrubKeep(legacy); return legacy ? safe(keep.read(legacy)) : null; }, write: () => false };
+  }
+  if (!unsent) {
+    const slotKey = legacy ?? id;
+    scrubKeep(slotKey);
+    return {
+      read: () => { scrubKeep(slotKey); return safe(keep.read(slotKey)); },
+      write: (_, held) => keep.write(slotKey, safe(held)),
+    };
+  }
   let states = receipts.get(unsent);
   if (!states) receipts.set(unsent, states = new Map());
   const receipt: Receipt = states.get(id) ?? {
@@ -139,12 +178,21 @@ export function keepWords(
     return true;
   };
   const write = (_: string, held: unknown) => send(encode(safe(held), dialog));
+  const isWriting = () => "writing" in unsent && typeof (unsent as DeviceWords).writing === "function" && (unsent as DeviceWords).writing(key);
+  const scrub = (row: DraftRecord | undefined) => {
+    if (!row || !secret.length) return;
+    const decoded = decode(row, dialog);
+    if (hasSecret(decoded, secret)) send(encode(safe(decoded), dialog));
+  };
   if (old && legacy) {
     if (!unsent.read(key)) write(legacy, old);
     else if (receipt.state.peek() === "kept" && keep.write(legacy, null)) old = undefined;
   }
+  scrub(unsent.read(key));
   return { receipt, read: () => {
     const row = unsent.read(key);
-    return row ? safe(decode(row, dialog)) : null;
+    if (!row) return null;
+    if (!isWriting()) scrub(row);
+    return safe(decode(row, dialog));
   }, write };
 }

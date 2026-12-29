@@ -141,7 +141,20 @@ export default implement(editorModule, context => {
   const stopTriggers = context.items(triggers, syncTriggerItems);
   const stopNoteMarks = context.items(noteMarks, syncNoteMarkItems);
   const stopNotePanels = context.items(notePanels, syncNotePanelItems);
-  context.hear(draftChanged, () => { notifyDraftViews(); });
+  const knownDrafts = new Map<string, DraftKey>();
+  const stopDraftRows = context.live(drafts, {}, rows => {
+    const next = new Map<string, DraftKey>();
+    for (const row of rows) next.set(row.key, draftPartsOf(row));
+    for (const [id, parts] of knownDrafts) {
+      if (!next.has(id)) mounted?.forgetDraft?.(parts);
+    }
+    knownDrafts.clear();
+    for (const [id, parts] of next) knownDrafts.set(id, parts);
+  });
+  context.hear(draftChanged, ({ kind }) => {
+    notifyDraftViews();
+    if (kind === "saved") void mounted?.syncDrafts?.();
+  });
 
   context.hear(leaving, async ({ until }, from) => {
     try {
@@ -157,6 +170,7 @@ export default implement(editorModule, context => {
     openDialogs.clear();
     draftRefreshers.clear();
 
+    stopDraftRows();
     stopDraftPlaces();
     stopTriggers();
     stopNoteMarks();
@@ -282,6 +296,7 @@ export default implement(editorModule, context => {
                 const row = context.get(drafts, entry.key);
                 if (!row) { refresh(); return; }
                 await me.call(deleteDraft, { draft: entry.key }, { expect: row.$.revision });
+                mounted?.forgetDraft?.(entry.parts as unknown as DraftKey);
                 if (!context.signal.aborted) context.emit(draftChanged, { draft: entry.key, module: entry.module, kind: "deleted" });
                 refresh();
               },

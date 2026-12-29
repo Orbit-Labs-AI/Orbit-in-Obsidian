@@ -94,8 +94,13 @@ export function drawMoveToDialog(surface: Surface<Screen, Stay>, engine: SplitEn
       trouble.value = null;
       try {
         if (isArchiveDrop(engine, paths, option.id)) {
-          surface.screen.close();
-          await openArchive(engine, ui, surface.stay, paths);
+          if (ui) {
+            surface.screen.close();
+            await openArchive(engine, ui, ui.stay(engine.context.signal), paths);
+          } else {
+            await openArchive(engine, ui, surface.stay, paths);
+            surface.screen.close();
+          }
           return;
         }
         const { out } = await surface.stay.call(moveFiles, { paths, into: option.id });

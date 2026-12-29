@@ -294,6 +294,33 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     assert.ok(fs.get("Desk/plan.md"), "Undo after dialog close must still revert move");
   });
 
+  it("Move-to archive handoff still reaches lifecycle.open after screen.close aborts surface.stay", async t => {
+    const { world, orbit, dom, ui, engine, opened } = await setupHand(t, { withLifecycle: true });
+    const dialogAbort = new AbortController();
+    let closed = false;
+    const hostEl = dom.dom.window.document.createElement("div");
+    dom.dom.window.document.body.append(hostEl);
+    const screen: Screen = {
+      el: hostEl,
+      signal: dialogAbort.signal,
+      input: { paths: ["Desk/plan.md"] } as Json,
+      title() {},
+      close() { closed = true; dialogAbort.abort(); },
+      pressed: () => undefined,
+      host: dom.host,
+    };
+    const surface = createSurface(screen, orbit.stay(orbit.me, dialogAbort.signal), dom.ground, dom.life);
+    const mounted = mount(dom.host, hostEl, () => drawMoveToDialog(surface, engine, ui));
+    t.after(() => mounted.end());
+    dom.flushFrames();
+    const archiveOpt = hostEl.querySelector<HTMLElement>("[data-opt='Archive']");
+    assert.ok(archiveOpt, "Archive folder must appear in Move-to picker");
+    archiveOpt.click();
+    await world.finish(orbit.still());
+    assert.equal(closed, true);
+    assert.deepEqual(opened, [{ id: openPreview.id, input: { action: "archive", paths: ["Desk/plan.md"] } }]);
+  });
+
   it("shows WaitingMoves AlertBar for a stopped move with Move the rest and Move back, and clears when settled or on new move", async t => {
     const { world, orbit, fs, vault, dom, ui, engine } = await setupHand(t, {
       notes: { "Desk/a.md": "a", "Desk/b.md": "b", "Desk/c.md": "c" },

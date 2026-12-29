@@ -129,7 +129,7 @@ describe("split moves across an interruption or a reused name", { tags: ["split.
     assert.equal(again.map.get(index), "[one](Desk/one.md)");
   });
 
-  it("Move the rest accepts the link repair that the first half made inside the waiting note", async t => {
+  it("Move the rest accepts the link repair that the first half made inside the waiting note and Undo reverses both", async t => {
     const d = await open(t, { [one]: "[two](./two.md)", [two]: "[one](./one.md)" });
     const move = await d.stopAfterOne();
     assert.equal(d.map.get(two), "[one](../Port/one.md)");
@@ -138,6 +138,12 @@ describe("split moves across an interruption or a reused name", { tags: ["split.
     assert.deepEqual(rest.moved, [{ from: two, to: second }]);
     assert.equal(d.map.has(two), false);
     assert.equal(d.orbit.me.get(moves, move)?.state, "done");
+    const back = (await d.world.finish(d.orbit.me.call(undoMove, { move }))).out;
+    assert.deepEqual(back.left, []);
+    assert.equal(d.map.get(one), "[two](./two.md)");
+    assert.equal(d.map.get(two), "[one](./one.md)");
+    assert.equal(d.map.has(first), false);
+    assert.equal(d.map.has(second), false);
   });
 
   it("Move the rest keeps the explicit leave instruction for notes outside the move", async t => {
@@ -158,6 +164,23 @@ describe("split moves across an interruption or a reused name", { tags: ["split.
       tree: { focusedItem: { file: folder } }, fileItems: {}, revealInFolder() {},
       itemsBeingCut: [{ file: d.app.vault.getAbstractFileByPath("Desk/renamed.md")! }],
     };
+    t.after(acceptClipboard(d.app, view, area, "left"));
+    const data = JSON.stringify({ operation: "cut", paths: [one] });
+    const event = Object.assign(new Event("paste", { cancelable: true }), { clipboardData: { getData: () => data } });
+    area.dispatchEvent(event);
+    await d.world.finish(d.orbit.still());
+    assert.ok(event.defaultPrevented);
+    assert.equal(d.map.get(one), "replacement");
+    assert.equal(d.map.has(first), false);
+    assert.equal(d.map.get("Desk/renamed.md"), "original");
+    assert.equal(d.errors.length, 1);
+  });
+
+  it("paste refuses to move a replacement when the receiving view has no cut selection", async t => {
+    const d = await open(t, { [one]: "replacement", "Desk/renamed.md": "original" });
+    const area = new EventTarget() as HTMLElement;
+    const folder = { path: "Port", children: [] } as unknown as TAbstractFile;
+    const view = { tree: { focusedItem: { file: folder } }, fileItems: {}, revealInFolder() {} };
     t.after(acceptClipboard(d.app, view, area, "left"));
     const data = JSON.stringify({ operation: "cut", paths: [one] });
     const event = Object.assign(new Event("paste", { cancelable: true }), { clipboardData: { getData: () => data } });

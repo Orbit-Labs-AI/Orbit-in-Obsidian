@@ -211,4 +211,34 @@ describe("what survives the end of a field", () => {
     const restored = new Draft("account:home", { title: "", token: "" }, await disk.restart(), fakeClock());
     assert.equal(restored.values.peek().title, "after");
   });
+
+  it("excluding a previously saved field scrubs it from durable storage even without typing", async () => {
+    const disk = await slowDevice();
+    const saved = new Draft("account:home", { title: "", note: "" }, disk.keep, fakeClock());
+    saved.fields.title.value = "old heading";
+    await disk.answer();
+    assert.equal(disk.durable.size, 1);
+    const hiddenKeep = keepWords({ unsent: disk.unsent, keep: fakeKeep() }, dialogKey, { dialog: true, secret: ["title"] });
+    const restricted = new Draft("account:home", { title: "", note: "" }, hiddenKeep, fakeClock());
+    assert.equal(restricted.values.peek().title, "");
+    await disk.unsent.flush();
+    assert.equal(disk.durable.size, 0);
+    const reopened = new Draft("account:home", { title: "", note: "" }, await disk.restart(), fakeClock());
+    assert.equal(reopened.values.peek().title, "");
+  });
+
+  it("forgetting an acknowledged draft clears the in-memory cache without dropping an in-flight edit", async () => {
+    const disk = await slowDevice();
+    const first = new Draft("account:home", { title: "" }, disk.keep, fakeClock());
+    first.fields.title.value = "settled heading";
+    await disk.answer();
+    await disk.durable.delete(JSON.stringify(dialogKey));
+    disk.unsent.forget(dialogKey);
+    assert.equal(disk.unsent.read(dialogKey), undefined);
+    const second = new Draft("account:home", { title: "" }, disk.keep, fakeClock());
+    second.fields.title.value = "in flight";
+    disk.unsent.forget(dialogKey);
+    assert.ok(disk.unsent.read(dialogKey)?.text.includes("in flight"));
+    await disk.answer();
+  });
 });

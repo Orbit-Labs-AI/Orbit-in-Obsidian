@@ -9,7 +9,7 @@ export const RIBBON_ALIASES: Readonly<Record<string, string>> = {
   "orbit-board:Open Orbit Board": "orbit-board:Orbit Board",
 };
 
-const PAGE_KEYS = ["file", "path"];
+const PAGE_KEYS = new Set(["file", "path", "note", "paths", "files"]);
 const VOLATILE_KEYS = new Set([...PAGE_KEYS, "query", "searchQuery", "showSearch"]);
 const CAPTURED_KEYS = ["id", "type", "direction", "width", "collapsed", "currentTab", "pinned", "group"];
 export const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -48,7 +48,32 @@ export function withoutTabs(node: unknown, types: readonly string[]): unknown {
   return walk(node);
 }
 
-const withoutPage = (state: Record<string, unknown>) => Object.fromEntries(Object.entries(state).filter(([key]) => !VOLATILE_KEYS.has(key)));
+function stripPage(value: unknown): { readonly value: unknown; readonly namedPage: boolean } {
+  if (Array.isArray(value)) {
+    let namedPage = false;
+    const items = value.map(item => {
+      const next = stripPage(item);
+      if (next.namedPage) namedPage = true;
+      return next.value;
+    });
+    return { value: items, namedPage };
+  }
+  if (!isObj(value)) return { value, namedPage: false };
+  let namedPage = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (PAGE_KEYS.has(key)) {
+      if ((typeof item === "string" && item !== "") || (Array.isArray(item) && item.length > 0)) namedPage = true;
+      continue;
+    }
+    if (VOLATILE_KEYS.has(key)) continue;
+    const next = stripPage(item);
+    if (next.namedPage) namedPage = true;
+    if (isObj(item) && isObj(next.value) && Object.keys(item).length > 0 && Object.keys(next.value).length === 0) continue;
+    out[key] = next.value;
+  }
+  return { value: out, namedPage };
+}
 
 function projectNode(node: unknown): Record<string, unknown> | null {
   if (!isObj(node)) return null;
@@ -57,10 +82,9 @@ function projectNode(node: unknown): Record<string, unknown> | null {
   if (Array.isArray(node.children)) out.children = node.children.map(projectNode).filter(Boolean);
   if (isObj(node.state)) {
     const nested = isObj(node.state.state) ? node.state.state : null;
-    const inner = nested ? withoutPage(nested) : null;
-    const namesPage = nested !== null && PAGE_KEYS.some(k => typeof nested[k] === "string" && nested[k] !== "");
-    const title = namesPage && node.state.title !== undefined ? { title: node.state.type } : {};
-    out.state = { ...node.state, ...title, ...(inner ? { state: inner } : {}) };
+    const cleaned = nested ? stripPage(nested) : null;
+    const title = cleaned?.namedPage && node.state.title !== undefined ? { title: node.state.type } : {};
+    out.state = { ...node.state, ...title, ...(cleaned ? { state: cleaned.value } : {}) };
   }
   return out;
 }
@@ -201,7 +225,7 @@ export function validStartupEntry(entry: StartupEntry): boolean {
 export function startupForTeam(entries: readonly StartupEntry[], isShared: (path: string) => boolean): { readonly kept: readonly StartupEntry[]; readonly leftOut: readonly number[] } {
   const leftOut = entries.flatMap((entry, index) => entry.kind === "note" && !isShared(entry.target) ? [index + 1] : []);
   const kept = entries.filter((_, index) => !leftOut.includes(index + 1)).map(({ state, ...entry }): StartupEntry => {
-    const inner = isObj(state) ? withoutPage(state) : {};
+    const inner = isObj(state) ? stripPage(state).value as Record<string, unknown> : {};
     return Object.keys(inner).length ? { ...entry, state: inner as NonNullable<StartupEntry["state"]> } : entry;
   });
   return { kept, leftOut };

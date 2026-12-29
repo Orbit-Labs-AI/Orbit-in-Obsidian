@@ -485,8 +485,9 @@ describe("in a team, what one person has open or opens stays on the device", { t
 
     const sidebars = sampleSnapshot("Files");
     const about = { id: "about", type: "leaf", state: { type: "backlink", title: "Backlinks for Secret pay", state: { file: "Private/Secret pay.md" } } };
+    const history = { id: "history", type: "leaf", state: { type: "orbit-history.view", title: "History — Secret pay", state: { input: { path: "Notes/Secret pay.md" }, look: "keep-me" } } };
     const published = (await world.finish(orbit.me.call(publishTeamLayout, {
-      sidebars: { ...sidebars, right: { id: "right-split", type: "split", children: [{ id: "tabs", type: "tabs", children: [about] }] } },
+      sidebars: { ...sidebars, right: { id: "right-split", type: "split", children: [{ id: "tabs", type: "tabs", children: [about, history] }] } },
       startupViews: [board, pay],
     }, { press: orbit.press(), key: "offer" }))).out;
     assert.deepEqual(published.leftOut, [2]);
