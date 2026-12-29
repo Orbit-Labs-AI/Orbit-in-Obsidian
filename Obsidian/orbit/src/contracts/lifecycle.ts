@@ -90,7 +90,7 @@ export const impact = operation({
   id: "lifecycle.impact", feature: "lifecycle.preview-impact", does: "read", agent: "may", uses: [files],
   name: { en: "Preview what goes with a file", zh: "预览归档或删除的影响" },
   what: { en: "Shows where files and folders go, which linked records can go along, what stays and why, and which modules could not answer.", zh: "说明文件和文件夹的去向、哪些关联记录可以随行、哪些留下及原因，以及哪些模块无法回答。" },
-  input: shape({ action: away, ...target, to: maybe(path) }),
+  input: shape({ action: actions, ...target, to: maybe(path) }),
   output: shape({
     stamp,
     roots: list(shape({ path, destination: path, folder: flag(), files: whole(0, 10_000_000) }), limits.roots),
@@ -290,6 +290,13 @@ export interface NoteLinks {
   follow(link: string, from: string, mayRead: (path: string) => boolean): { readonly path: string; readonly found: boolean } | null;
   write(path: string, from: string): string;
   watch(changed: () => void): Stop;
+  remember?(paths: readonly string[]): Promise<unknown>;
+  repair?(
+    moves: readonly { readonly from: string; readonly to: string; readonly folder?: boolean }[],
+    remembered: unknown,
+    notes: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<{ readonly unrepaired: readonly { readonly path: string; readonly original: string }[] }>;
 }
 export const noteLinks = service<NoteLinks>("vault.links", { en: "Links can’t be checked on this device.", zh: "这台设备无法检查链接。" });
 
@@ -319,41 +326,37 @@ export const attachmentLists = setting({
 export const lifecycleModule = contract({
   id: "lifecycle", name: { en: "Archive and delete", zh: "归档与删除" },
   what: { en: "Archives, deletes and restores files together with what belongs to them.", zh: "归档、删除和恢复文件，连同属于它们的内容。" },
-  needs: [documentModule], alarms: true, collections: [kept, moves, outcomes], points: [pathRules, reference], events: [fileWent, requested, retried], settings: [archiveDays, archiveFolder, attachmentLists],
-  operations: { archiveNote, deleteNote, impact, listFinds, listMoves, receipt, result, retryMove, settle },
+  needs: [documentModule], alarms: true, collections: [copied, kept, moves, outcomes], points: [pathRules, reference], events: [fileWent, requested, retried, takenBack], settings: [archiveDays, archiveFolder, attachmentLists],
+  operations: { archiveNote, deleteNote, impact, listFinds, listMoves, noteCopies, openPreview, receipt, restoreNote, result, retryMove, settle },
   gives: [
+    command(archiveNote, { needs: "note", icon: "archive", replaces: ["team/orbit-identity/command/archive-document", "personal/orbit-personal/command/archive-note-safely"] }),
     archiveDialog,
+    way("menu", archiveNote, { id: "lifecycle.archive-files-multi", at: "files-multi", group: "change", icon: "archive" }),
+    way("menu", archiveNote, { id: "lifecycle.archive-folder", at: "folder", group: "change", icon: "archive" }),
     way("menu", archiveNote, { id: "lifecycle.archive-menu", at: "file", group: "change", icon: "archive" }),
+    care,
     deleteDialog,
+    way("menu", deleteNote, { id: "lifecycle.delete-files-multi", at: "files-multi", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
+    way("menu", deleteNote, { id: "lifecycle.delete-folder", at: "folder", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
     way("menu", deleteNote, { id: "lifecycle.delete-menu", at: "file", group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
+    findsDialog,
+    movesDialog,
     give(noteMarks, { id: "lifecycle.link-marks", feature: "lifecycle.link-marks", data: { order: 90 } }),
+    command(restoreNote, { needs: "note", icon: "archive-restore", replaces: ["team/orbit-identity/command/restore-document"] }),
+    restoreDialog,
+    way("menu", restoreNote, { id: "lifecycle.restore-file", at: "file", group: "change", icon: "archive-restore" }),
+    way("menu", restoreNote, { id: "lifecycle.restore-files-multi", at: "files-multi", group: "change", icon: "archive-restore" }),
+    way("menu", restoreNote, { id: "lifecycle.restore-folder", at: "folder", group: "change", icon: "archive-restore" }),
     give(waiting, { id: "lifecycle.waiting", feature: "lifecycle.notice-digest", data: {} }),
   ],
   follows: {
     move: { event: requested, runs: "once", feature: "lifecycle.crash-safe" },
     again: { event: retried, runs: "everywhere", feature: "lifecycle.settle-and-retry" },
+    bringBack: { event: takenBack, runs: "everywhere", feature: "lifecycle.restore" },
     noticed: { event: fileWent, runs: "once", feature: "lifecycle.health-check" },
   },
   skill: {
-    en: "Call lifecycle.impact first and tell the person what goes, what stays and which modules could not answer. Use the same paths, its stamp and its expect for lifecycle.archive or lifecycle.delete; the person has to agree. lifecycle.result says what became of it. To settle loose items, pass the stamp and expect from lifecycle.list-finds.",
-    zh: "先调用 lifecycle.impact，告诉本人哪些会随行、哪些留下、哪些模块无法回答。再用同样的路径、它的 stamp 和 expect 调用 lifecycle.archive 或 lifecycle.delete，需要本人同意。结果用 lifecycle.result 查看。处理失去笔记的条目时，带上 lifecycle.list-finds 返回的 stamp 和 expect。",
+    en: "Call lifecycle.impact first and tell the person what goes, what stays and which modules could not answer. Use the same paths, its stamp and its expect for lifecycle.archive, lifecycle.delete or lifecycle.restore; the person has to agree. lifecycle.result says what became of it. To settle loose items, pass the stamp and expect from lifecycle.list-finds.",
+    zh: "先调用 lifecycle.impact，告诉本人哪些会随行、哪些留下、哪些模块无法回答。再用同样的路径、它的 stamp 和 expect 调用 lifecycle.archive、lifecycle.delete 或 lifecycle.restore，需要本人同意。结果用 lifecycle.result 查看。处理失去笔记的条目时，带上 lifecycle.list-finds 返回的 stamp 和 expect。",
   },
 });
-
-export const toBuild = {
-  collections: [copied], events: [takenBack],
-  operations: { noteCopies, openPreview, restoreNote },
-  follows: {
-    bringBack: { event: takenBack, runs: "everywhere", feature: "lifecycle.restore" },
-  },
-  gives: [
-    restoreDialog, findsDialog, movesDialog, care,
-    command(archiveNote, { needs: "note", icon: "archive", replaces: ["team/orbit-identity/command/archive-document", "personal/orbit-personal/command/archive-note-safely"] }),
-    command(restoreNote, { needs: "note", icon: "archive-restore", replaces: ["team/orbit-identity/command/restore-document"] }),
-    ...(["folder", "files-multi"] as const).flatMap(at => [
-      way("menu", archiveNote, { id: `lifecycle.archive-${at}`, at, group: "change", icon: "archive" }),
-      way("menu", deleteNote, { id: `lifecycle.delete-${at}`, at, group: "danger", icon: "trash-2", name: { en: "Delete with its tasks…", zh: "连同任务一起删除…" } }),
-    ]),
-    ...(["file", "folder", "files-multi"] as const).map(at => way("menu", restoreNote, { id: `lifecycle.restore-${at}`, at, group: "change", icon: "archive-restore" })),
-  ],
-} as const;

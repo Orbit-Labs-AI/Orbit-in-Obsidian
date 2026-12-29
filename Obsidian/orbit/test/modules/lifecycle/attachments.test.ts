@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { archiveNote, deleteNote, impact, lifecycleModule, moves, noteLinks, outcomes, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
-import { offer, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { pathRules } from "../../../src/contracts/reference.ts";
+import { contract, give, implement, offer, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { createObsidianLinks, type LinksAppLike } from "../../../src/platform/services/links.ts";
 import { findUnusedAttachments, isAttachmentExclusiveNow, planAttachments } from "../../../src/modules/lifecycle/attachments.ts";
 import { World } from "../../kit/world/world.ts";
@@ -15,7 +16,9 @@ const guardMod: Module = { of: guardModule, load: () => import("../../../src/mod
 class AttachmentsDevice extends VaultDevice {
   readonly #extra: Partial<Setup>;
   constructor(world: World, extra: Partial<Setup> = {}, extraMods: readonly Module[] = []) {
-    super(world, [...extraMods, lifecycle]);
+    const allowContract = contract({ id: "test-access", name: { en: "Access", zh: "权限" }, gives: [give(pathRules, { id: "test-access.allow", feature: "lifecycle.preview-impact", data: {} })] });
+    const allowMod: Module = { of: allowContract, load: async () => ({ default: implement(allowContract, () => ({ gives: { "test-access.allow": () => ({ yes: true }) } })) }) };
+    super(world, extra.workspace?.kind === "team" ? [...extraMods, allowMod, lifecycle] : [...extraMods, lifecycle]);
     this.#extra = extra;
   }
   override setup(): Setup {

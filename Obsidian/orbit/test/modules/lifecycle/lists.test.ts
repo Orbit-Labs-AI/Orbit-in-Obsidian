@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { archiveNote, attachmentLists, deleteNote, impact, lifecycleModule, moves, noteLinks, outcomes, type NoteLinks } from "../../../src/contracts/lifecycle.ts";
-import { offer, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { pathRules } from "../../../src/contracts/reference.ts";
+import { contract, give, implement, offer, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { buildForwarder, collectListIssues, collectMoveHistory, planAttachmentList, syncAttachmentLists } from "../../../src/modules/lifecycle/lists.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
@@ -13,7 +14,9 @@ const guardMod: Module = { of: guardModule, load: () => import("../../../src/mod
 class ListsDevice extends VaultDevice {
   readonly #extra: Partial<Setup>;
   constructor(world: World, extra: Partial<Setup> = {}) {
-    super(world, [guardMod, lifecycle]);
+    const allowContract = contract({ id: "test-access", name: { en: "Access", zh: "权限" }, gives: [give(pathRules, { id: "test-access.allow", feature: "lifecycle.preview-impact", data: {} })] });
+    const allowMod: Module = { of: allowContract, load: async () => ({ default: implement(allowContract, () => ({ gives: { "test-access.allow": () => ({ yes: true }) } })) }) };
+    super(world, extra.workspace?.kind === "team" ? [guardMod, allowMod, lifecycle] : [guardMod, lifecycle]);
     this.#extra = extra;
   }
   override setup(): Setup {
@@ -32,7 +35,8 @@ function makeSimpleLinks(edges: Map<string, Set<string>>, complete = true): Note
     uses: p => [...(edges.get(p) ?? [])].sort(),
     usedBy: p => [...edges.entries()].filter(([, s]) => s.has(p)).map(([k]) => k).sort(),
     leads: () => null,
-    follow: () => null, write: path => path,
+    follow: () => null,
+    write: p => p,
     watch: () => () => {},
   };
 }
@@ -188,7 +192,8 @@ test("deleting a note drops its deleted exclusive attachment row, while an attac
     uses: p => [...(edges.get(p) ?? [])].sort(),
     usedBy: p => [...edges.entries()].filter(([, s]) => s.has(p)).map(([k]) => k).sort(),
     leads: () => null,
-    follow: () => null, write: path => path,
+    follow: () => null,
+    write: p => p,
     watch: cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   };
   const device = new ListsDevice(world, { workspace: { kind: "team", name: "Team" }, services: [offer(noteLinks, links)] });

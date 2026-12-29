@@ -41,7 +41,7 @@ export const describedOf = (ids: FieldIds, has: { readonly note?: unknown; reado
 export const Field = component({
   id: "field-frame",
   name: ["字段框架", "Field frame"],
-  purpose: ["所有输入字段共用的对齐框架：标签、范围、说明、锁定原因、他人改动与纠错提示始终在同一条线上。", "Shared alignment frame for every field: label, scope, help, lock reason, foreign edits and validation error on one line."],
+  purpose: ["所有输入字段共用的对齐框架：标签、范围、说明、锁定原因、他人修改与纠错提示始终在同一条线上。", "Shared alignment frame for every field: label, scope, help, lock reason, foreign edits, and validation error on one line."],
   props: {
     label: s.words(),
     place: s.preset(s.choice("dialog", "settings", "cell", "slip"), "dialog"),
@@ -64,7 +64,7 @@ export const Field = component({
   words: {
     team: ["团队", "Team"],
     person: ["个人", "Person"],
-    device: ["本机", "Device"],
+    device: ["这台设备", "This device"],
     reset: ["恢复默认", "Reset"],
     useDefault: ["恢复默认", "Use default"],
     otherWrote: ["他人刚改为了：", "Changed by others to:"],

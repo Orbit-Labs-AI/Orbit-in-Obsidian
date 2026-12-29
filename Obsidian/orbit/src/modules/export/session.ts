@@ -22,8 +22,8 @@ const words = {
   saved: ["已保存到 {path}", "Saved as {path}"],
   savedAll: ["已在 {path} 保存 {files}", "Saved {files} in {path}"],
   notExported: ["没有导出{notes}：{why}", "Not exported: {notes}. {why}"],
-  notMade: ["无法生成文件：{why}", "The file could not be made: {why}"],
-  lookAt: ["请留意 Word 文件中的这些地方：{list}", "Look at this in the Word file: {list}"],
+  notMade: ["无法生成文件：{why}", "Could not create the file: {why}"],
+  lookAt: ["请留意 Word 文件中的以下内容：{list}", "Check these items in the Word file: {list}"],
 } satisfies Record<string, Words>;
 const holds = (ranges: readonly (readonly [number, number])[]) => (page: number) => !ranges.length || ranges.some(([from, to]) => page >= from && page <= to);
 const filesOf = (count: number) => counted(count, "个文件", "file", "files");
