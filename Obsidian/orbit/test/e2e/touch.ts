@@ -12,7 +12,13 @@ function room() {
   const css = getComputedStyle(document.body);
   const px = (side: string) => parseFloat(css.getPropertyValue("--safe-area-inset-" + side)) || 0;
   const keyboard = parseFloat(css.getPropertyValue("--keyboard-height")) || 0;
-  return { left: px("left"), right: innerWidth - px("right"), top: px("top"), bottom: innerHeight - Math.max(px("bottom"), keyboard) };
+  const view = visualViewport;
+  return {
+    left: Math.max(px("left"), view?.offsetLeft ?? 0),
+    top: Math.max(px("top"), view?.offsetTop ?? 0),
+    right: Math.min(innerWidth - px("right"), view ? view.offsetLeft + view.width : innerWidth),
+    bottom: Math.min(innerHeight - Math.max(px("bottom"), keyboard), view ? view.offsetTop + view.height : innerHeight),
+  };
 }
 
 function inspect(selector: string, target: boolean, safe: ReturnType<typeof room>) {
@@ -31,7 +37,7 @@ function inspect(selector: string, target: boolean, safe: ReturnType<typeof room
     if (!front || !element.contains(front)) return `covered by ${front?.className || front?.tagName || "the window edge"} at ${Math.round(a)},${Math.round(b)}`;
   }
   if (target && (width < 44 || height < 44)) {
-    const hit = (a: number, b: number) => element.contains(document.elementFromPoint(a, b));
+    const hit = (a: number, b: number) => a >= safe.left && a < safe.right && b >= safe.top && b < safe.bottom && element.contains(document.elementFromPoint(a, b));
     if (width < 44 && !(hit(x - 21.99, y) && hit(x + 21.99, y)) || height < 44 && !(hit(x, y - 21.99) && hit(x, y + 21.99)))
       return `under 44 px: ${Math.round(width)} by ${Math.round(height)}`;
   }
@@ -62,13 +68,15 @@ export class Touch extends Hand {
   async #ready(before: number) {
     await this.#app.host.waitFor(origin => {
       const { app } = window as any;
-      return performance.timeOrigin !== origin && app?.isMobile && app.workspace?.layoutReady && !!app.plugins?.plugins?.orbit?.running;
+      return performance.timeOrigin !== origin && app?.isMobile && app.workspace?.layoutReady &&
+        !!app.plugins?.plugins?.orbit?.running && !!app.commands?.commands["orbit:config.open"];
     }, [before], { label: "Orbit in mobile Obsidian after reload", interval: 100, timeout: 15_000 });
     await this.#sized();
   }
 
   async #sized() {
     await this.until("the touch viewport", (width, height) => innerWidth === width && innerHeight === height &&
+      Math.round(visualViewport!.width) === width && Math.round(visualViewport!.height) === height &&
       matchMedia("(hover: none)").matches && navigator.maxTouchPoints > 0, this.#width, this.#height);
     console.log("Touch viewport:", this.#width, this.#height, "usable:", await this.run(room));
   }
@@ -109,13 +117,11 @@ export class Touch extends Hand {
     return { x, y, gestureSourceType: "touch" };
   }
 
-  async tap(selector: string) {
-    await this.#app.host.cdp!.send("Input.synthesizeTapGesture", { ...await this.#finger(selector), duration: 50 });
+  async tap(selector: string, duration = 50) {
+    await this.#app.host.cdp!.send("Input.synthesizeTapGesture", { ...await this.#finger(selector), duration });
   }
 
-  async longPress(selector: string) {
-    await this.#app.host.cdp!.send("Input.synthesizeTapGesture", { ...await this.#finger(selector), duration: 900 });
-  }
+  longPress(selector: string) { return this.tap(selector, 900); }
 
   async swipe(selector: string, xDistance: number, yDistance: number) {
     await this.#app.host.cdp!.send("Input.synthesizeScrollGesture", { ...await this.#finger(selector), xDistance, yDistance, preventFling: true });

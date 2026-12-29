@@ -14,7 +14,7 @@ async function open(hand: Touch) {
   await hand.until("the composer on Forms", selector => document.querySelector(selector), field);
 }
 
-export const unsent = (age: number): TouchStep => [`both edits of the unsent comment survive Page.crash after ${age} ms`, async hand => {
+export const unsent = (age: number): TouchStep => [`both edits of the unsent comment survive Page.crash ${age ? "after " + age + " ms" : "without waiting"}`, async hand => {
   const first = "Words that nobody sent", last = " 没有发出的话", words = first + last;
   await open(hand);
   await hand.write(field, first);

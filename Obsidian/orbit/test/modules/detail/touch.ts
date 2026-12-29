@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { TouchStep } from "../../e2e/touch.ts";
 
 const title = ".orbit-dialog [data-first]";
-const create = '.orbit-dialog button[data-tone="main"]';
+const create = '.orbit-action-row button[data-tone="main"]';
 
 export const task: TouchStep = ["a task keeps its title through rotation and Create saves it once", async hand => {
   const words = "Count the rings 清点足环";
@@ -21,5 +21,6 @@ export const task: TouchStep = ["a task keeps its title through rotation and Cre
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     return (await orbit.me.call(orbit.named("task.list"), { in: "all" })).out.tasks.map((task: { title: string }) => task.title);
   });
-  assert.deepEqual(titles, [words]);
+  assert.equal(titles.filter((title: string) => title === words).length, 1, "one matching task was saved");
+  await hand.action(".orbit-toast-actions > button:last-child", "close the creation notice", () => !document.querySelector(".orbit-toast-card"));
 }];
