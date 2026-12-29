@@ -233,7 +233,7 @@ export function decisionDraftOps(context: Context): Pick<
           if (!row.discardedAt) return true;
           return includeDiscarded === true && !isExpired(row, now);
         })
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
         .slice(0, 100);
 
       const keys = matched.map(row => row.key);
@@ -256,7 +256,7 @@ export function decisionDraftOps(context: Context): Pick<
             closes: row.closes ?? null,
             priority: row.priority,
             source: row.source,
-            updatedAt: row.updatedAt,
+            updatedAt: row.updatedAt ?? new Date(now).toISOString(),
             discardedAt: row.discardedAt ?? null,
             restorableUntil,
           };
@@ -358,14 +358,14 @@ export function draftAlarms(context: Context): () => void {
     const at = Date.parse(row.discardedAt);
     if (!Number.isFinite(at) || now - at > DECISION_DRAFT_UNDO_MS) {
       context.work.forget(`draft-purge:${key}`);
-      void context.own.call(purgeDecisionDraft, { draft: key }, { expect: row.$.revision }).catch(() => {});
+      void Promise.resolve(context.own.call(purgeDecisionDraft, { draft: key }, { expect: row.$.revision })).catch(() => {});
       return;
     }
     const until = at + DECISION_DRAFT_UNDO_MS;
     context.work.at(new Date(until + 50).toISOString(), `draft-purge:${key}`, async () => {
       const latest = context.get(decisionDrafts, key);
       if (latest && isExpired(latest, context.now())) {
-        await context.own.call(purgeDecisionDraft, { draft: key }, { expect: latest.$.revision }).catch(() => {});
+        try { await context.own.call(purgeDecisionDraft, { draft: key }, { expect: latest.$.revision }); } catch {}
       }
     }, "every-device");
   };

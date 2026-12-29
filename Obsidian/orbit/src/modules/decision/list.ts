@@ -45,12 +45,11 @@ export const listView = (context: Context): Draw => (screen, stay) => {
     stay.on(turned, () => { tick.value++; });
     const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly tab?: unknown }, search = state(typeof kept.search === "string" ? kept.search : ""), tab = state(tabs.find(({ id }) => id === kept.tab)?.id as string ?? "current"), after = state(""), failure = state<Words | null>(null);
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
-    const draftsTick = state(0);
-    surface.live(decisionDrafts, {}, () => { draftsTick.value++; });
+    const draftRows = surface.live(decisionDrafts, {});
     const legacy = readLegacyStorageEntries(surface.ground.host.keep, surface.ground.win.peek());
     if (legacy.length) void Promise.resolve(context.own.call(importLegacyDecisionDrafts, { entries: legacy })).catch(() => {});
     const savedDrafts = surface.answer<Of<typeof listDecisionDrafts.output>>(listDecisionDrafts, () => {
-      draftsTick.value;
+      draftRows.value;
       return {};
     });
     const resumeDraft = async (one: Of<typeof listDecisionDrafts.output>["drafts"][number], event: Event) => {

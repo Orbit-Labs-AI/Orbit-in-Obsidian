@@ -34,7 +34,7 @@ export const decisionDrafts = collection({
     priority: one(priorities, { zh: "未保存的优先级", en: "Unsaved priority" }),
     source: one(draftSources, { zh: "草稿来源", en: "Where the draft came from" }),
     legacyKey: maybe(text(200, { zh: "旧版本机存储键，用于去重", en: "Legacy device storage key for idempotent import" })),
-    updatedAt: moment({ zh: "最后保存时间", en: "When the draft was last updated" }),
+    updatedAt: maybe(moment({ zh: "最后保存时间", en: "When the draft was last updated" })),
     discardedAt: maybe(moment({ zh: "丢弃时间；10 秒内可撤销找回", en: "When discarded; restorable within 10 seconds" })),
   },
 });

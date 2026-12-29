@@ -117,7 +117,7 @@ test("component.to-text replaces an interactive block with frozen Markdown in on
     assert.equal(checked.blocks.length, 1);
     const place = checked.blocks[0]!.at!;
 
-    const turned = (await one.world.finish(one.orbit.me.call(toText, { file: "Notes/Weekly.md", at: place, since: checked.since }))).out;
+    const turned = (await one.world.finish(one.orbit.me.call(toText, { file: "Notes/Weekly.md", at: place, ...(checked.since ? { since: checked.since } : {}) }))).out;
     assert.equal(turned.path, "Notes/Weekly.md");
     assert.equal(turned.saved, true);
     assert.match(turned.markdown, /Release checklist/);
@@ -135,14 +135,14 @@ test("component.to-text replaces an interactive block with frozen Markdown in on
 
     const archChecked = (await one.world.finish(one.orbit.me.call(checkBlocks, { file: "Archive/Old.md" }))).out;
     await assert.rejects(
-      () => one.world.finish(one.orbit.me.call(toText, { file: "Archive/Old.md", at: archChecked.blocks[0]!.at!, since: archChecked.since })),
+      () => one.world.finish(one.orbit.me.call(toText, { file: "Archive/Old.md", at: archChecked.blocks[0]!.at!, ...(archChecked.since ? { since: archChecked.since } : {}) })),
       (error: unknown) => error instanceof Refusal && error.code === "archived",
     );
     assert.equal(one.pages.files.get("Archive/Old.md"), archivedNote, "archived note untouched");
 
     const brokenChecked = (await one.world.finish(one.orbit.me.call(checkBlocks, { file: "Notes/Broken.md" }))).out;
     await assert.rejects(
-      () => one.world.finish(one.orbit.me.call(toText, { file: "Notes/Broken.md", at: brokenChecked.blocks[0]!.at!, since: brokenChecked.since })),
+      () => one.world.finish(one.orbit.me.call(toText, { file: "Notes/Broken.md", at: brokenChecked.blocks[0]!.at!, ...(brokenChecked.since ? { since: brokenChecked.since } : {}) })),
       (error: unknown) => error instanceof Refusal && error.code === "wrong",
     );
     assert.equal(one.pages.files.get("Notes/Broken.md"), brokenNote, "broken block untouched");
