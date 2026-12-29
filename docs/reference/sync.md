@@ -119,6 +119,40 @@ Keeps a copy of damaged settings, then leaves sync off or enables Git sync.
 | --- | --- | --- | --- |
 | `enabled` | `boolean` | Yes | — |
 
+### Compare a held incoming change (`sync.compare-held`)
+
+Shows the local copy, the arriving version, the proven author, the rule and the commit of a held incoming change.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; Computer only; uses `transport` |
+| Feature | `sync.skipped-files` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 4000)` | Yes | Path of the file in the vault |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 4000)` | Yes | Path of the file in the vault |
+| `version` | `string (<= 200)` | Yes | — |
+| `local` | `string (<= 2000000) \| null` | Yes | — |
+| `incoming` | `string (<= 2000000) \| null` | Yes | — |
+| `base` | `string (<= 2000000) \| null` | Yes | — |
+| `binary` | `boolean` | Yes | — |
+| `detail` | `object` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `missing` | There is no held incoming change at this path. |
+
 ### Verify and close the held batch (`sync.end-hold`)
 
 Closes the local batch only if its revision still matches.

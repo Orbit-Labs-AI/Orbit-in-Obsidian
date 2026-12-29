@@ -89,7 +89,7 @@ A person or agent listed as a co-sender confirms (or declines) joining as sender
 
 ### Write a message (`message.create`)
 
-Write to people or agents, or let an agent notify, post a notice, or tell the person and other agents. It stands in the Inbox until read and on the board afterwards; an agent wakes only when a person explicitly picks it and sends, and a message written by an agent never wakes another agent.
+Write to people or agents, or let an agent notify with a notice, remind, or tell the person and other agents. It stands in the Inbox until read and stays on the message board afterwards; an agent wakes only when a person explicitly picks it and sends, and a message written by an agent never wakes another agent.
 
 | Property | Value |
 | --- | --- |

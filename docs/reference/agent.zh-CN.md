@@ -15,7 +15,7 @@
 
 ### 并行 Swarm 子任务 (`agent.at-once`)
 
-这台设备每次只处理一个请求，其中最多有四个子任务并行运行。
+每个请求同时最多运行这么多个 Swarm 子任务；这台设备上所有请求合计最多四个。
 
 | 属性 | 值 |
 | --- | --- |
@@ -26,7 +26,7 @@
 
 | 取值 | 说明句 |
 | --- | --- |
-| `2` | 这台设备同时最多运行 2 个 Swarm 子任务。 |
+| `2` | 这台设备上每个请求同时最多运行 2 个 Swarm 子任务。 |
 
 ### 每天可接收的异地请求数 (`agent.daily-remote`)
 
@@ -339,7 +339,7 @@
 | 错误码 | 说明 |
 | --- | --- |
 | `not-connected` | 请先检查这个程序，再连接它。 |
-| `notice-changed` | 说明刚刚变了，请再看一遍。 |
+| `notice-changed` | 说明刚刚已更改，请重新阅读。 |
 
 ### 请求 Agent (`agent.create-request`)
 
@@ -606,7 +606,7 @@
 | `no-answer` | 这个回答已经写入，或已不在这台设备上 |
 | `not-allowed` | 只有 Orbit 自己可以这样记录 |
 
-### 查看 Swarm 子任务 (`agent.list-parts`)
+### 列出 Swarm 子任务 (`agent.list-parts`)
 
 列出一次请求的所有 Swarm 子任务、当前状态、正在做什么以及不重复计算的费用汇总。
 
@@ -1075,7 +1075,7 @@
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 写入 |
+| 类型 | 静默本机写入 |
 | 权限 | 本人或 Agent |
 | 所属功能 | `agent.swarm` |
 
@@ -1088,6 +1088,7 @@
 | `agent` | `string (<= 40)` | 是 | 交给哪个 Agent |
 | `title` | `string (<= 200)` | 是 | 这一步做什么 |
 | `prompt` | `string (<= 60000)` | 是 | 给子任务的指令 |
+| `name` | `string (<= 80)` | 否 | 子任务的名字；用同一个名字再问一次，得到的是同一个子任务 |
 | `model` | `string (<= 200) \| null` | 否 | — |
 | `thinking` | `string (<= 80) \| null` | 否 | — |
 
@@ -1106,10 +1107,13 @@
 | `at-once-limit` | 同时运行的子任务已达上限，请等待其中一个结束。 |
 | `cross-person` | 来自他人的请求不能拆成多个 Swarm 子任务。 |
 | `depth-limit` | Swarm 最多嵌套两层，不能继续向下拆分。 |
+| `model` | 这个程序现在没有这个模型或思考档位，请换一个。 |
+| `not-connected` | 请先检查这个程序，再连接它。 |
 | `not-running` | 只有正在运行中的请求才能拆分或停止子任务。 |
 | `not-trusted` | 只有这台设备的本人可以管理其他 Agent 程序或停止 Swarm 子任务。 |
 | `parts-limit` | 同一次请求最多拆分为 12 个子任务。 |
 | `program-missing` | 这台电脑上没有找到对应的 Agent 程序。 |
+| `secret` | 这段文字里可能有密钥或登录凭据，不能交给 Swarm 子任务。 |
 | `unbounded` | 这个程序的权限无法限制在 Orbit 操作内，因此只为本人只读回答，不能替他人执行。 |
 
 #### 示例
@@ -1170,7 +1174,7 @@
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 写入 |
+| 类型 | 静默本机写入 |
 | 权限 | 本人或 Agent |
 | 所属功能 | `agent.stop` |
 
@@ -1291,7 +1295,7 @@
 | `activity` | `string (<= 240)` | 否 | — |
 | `model` | `string (<= 200) \| null` | 否 | — |
 | `thinking` | `string (<= 80) \| null` | 否 | — |
-| `why` | `enum (18) \| null` | 否 | — |
+| `why` | `enum (36) \| null` | 否 | — |
 | `cost` | `object` | 否 | — |
 | `result` | `string (<= 200000)` | 否 | — |
 | `endedAt` | `date-time` | 否 | — |

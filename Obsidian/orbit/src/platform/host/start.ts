@@ -2,7 +2,7 @@ import { legacyPrivateFolder, orbitFolder, privateFolder } from "../../shared/or
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { gitDesk, receiptScope } from "../../contracts/git-backup.ts";
+import { gitDesk, receiptScope, type GitDesk } from "../../contracts/git-backup.ts";
 import { recordHealth } from "../../contracts/system.ts";
 import type { NoteVersionsController } from "../history/index.ts";
 import { deviceCare, sharedCare } from "../services/system-care.ts";
@@ -239,7 +239,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
 
   const lifetime = new AbortController();
   let orbit: Orbit | undefined, carrying: Promise<void> | undefined;
-  let desk: { close(): Promise<void> } | undefined;
+  let desk: (Pick<GitDesk, "status" | "latest"> & { close(): Promise<void> }) | undefined;
   const stopCarrying = async () => {
     lifetime.abort();
     const active = desk;
@@ -418,7 +418,11 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         profile: unclaimedProfile,
         disk, carrier: sync ? forRecords(carrier, sync) : carrier,
         local, device: identity, clock: time,
-        privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell),
+        privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell, {
+          workspace: space.kind,
+          hasGitDir: async () => Boolean(await app.vault.adapter.stat(".git")),
+          desk: () => desk,
+        }),
         lacks: null, form: formBase, hash, random,
       };
       const opened = orbit = await open(host, {
@@ -532,7 +536,11 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
       ...(git && { leaving: (prepare, signal) => git.leaving(prepare, signal) }),
       local, device: guardedDevice, clock: time,
-      privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell),
+      privacy: vaultPrivacy(git, () => options.carrier ?? setup.environment?.carrier, AbortSignal.any([signal, lifetime.signal]), tell, {
+        workspace: space.kind,
+        hasGitDir: async () => Boolean(await app.vault.adapter.stat(".git")),
+        desk: () => desk,
+      }),
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: formBase, hash, random,
     };

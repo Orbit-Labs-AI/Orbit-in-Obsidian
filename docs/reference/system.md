@@ -37,9 +37,9 @@ Vault note containing your team's custom guide, linked directly from Orbit's bui
 | `""` | The team has no guide of its own, only the built-in one. |
 | Text | The team's own guide is …. |
 
-### Guide on first entry (`system.module-guides`)
+### Module guides on first entry (`system.module-guides`)
 
-The first time a module opens, a floating card points at its main buttons and controls step by step. What you have seen stays on this device; replay or reset it from the guide at any time.
+The first time each module opens, a floating card points step by step to its main buttons and controls. The modules already seen are recorded on this device; you can replay a module guide from the guide at any time, or reset the records for all module guides.
 
 | Property | Value |
 | --- | --- |
