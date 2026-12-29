@@ -293,10 +293,10 @@ export class Store {
   async erase(input: ErasePlan, signal?: AbortSignal): Promise<EraseResult> {
     const { by, targets, revisions } = input;
     const mine = input.scope === "private";
-    if (by.agent || by.person !== this.person || !mine && !this.#host.keys) throw new Refusal("not-allowed", "only a person with erase rights may erase records");
+    if (by.agent || by.person !== this.person) throw new Refusal("not-allowed", "only a person with erase rights may erase records");
     if (!targets.length || targets.length > 500) throw new Refusal(targets.length ? "too-many" : "empty", "choose up to 500 records");
     if (targets.some(t => this.privateRecord(t.id) !== mine)) throw new Refusal("mixed-scope", "private and shared records must be erased separately");
-    if (!mine && targets.some(target => !this.log.rights?.allows(target.in))) throw new Refusal("not-allowed", "this record cannot be erased");
+    if (!mine && (!this.#host.keys || targets.some(target => !this.log.rights?.allows(target.in)))) throw new Refusal("not-allowed", "this record cannot be erased");
     const evidence = mine ? undefined : await evidenceFor(this.log, targets);
     const loaded: AnyCollection[] = [];
     const candidateAttachments = new Set<string>();
