@@ -31,7 +31,8 @@ interface Pictured<T> extends Entries<T> {
 
 /** The way to one goal. `facts` say who and when; they stand on what can be done now and on the chosen one, everything else is a name. */
 export interface DependencyGraphProps<T> extends Pictured<T> {
-  readonly map: CausesMap;
+  /** Null while there is no goal: then `empty` stands there. */
+  readonly map: CausesMap | null;
   /** All of them, the one that is due first on top: a press on the title lists them. */
   readonly goals: readonly MapGoal[];
   /** One of the goals, or a parent on the way that somebody goes into: it is the goal from now on. */

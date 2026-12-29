@@ -41,7 +41,7 @@ export const causes = (place: string, { goal: first = "U-001", map: own, goals =
     ...entries, facts, day: "due", rows: kept.value, map: map.value, goals, chosen, near, ...ties && { ties }, ...trail.value.length && { back: trail.value.at(-1)! }, loose: { count: 41, onOpen: () => { calls.push(["loose"]); } },
     other: id => { const task = tasks.get(id); return { name: task?.title ?? id, ...task && { sign: createElement(StateMark, { state: task.status, words: "none" }) }, onOpen: beside => { calls.push(["open", id, beside]); } }; },
     explains: explains(() => language.value), narrow: () => map.value && rowsOf(map.value, kept.value, language.value), empty: entries.empty,
-    actions: task => [{ id: "graph.open", icon: "square-arrow-out-up-right", label: ["打开", "Open"], onPress: () => { calls.push(["open", task.id, false]); } }, { id: "graph.archive", icon: "archive", label: ["归档这项任务", "Archive this task"], onPress: () => { calls.push(["archive", task.id]); } }],
+    actions: task => [{ id: "graph.open", icon: "external-link", label: ["打开", "Open"], onPress: () => { calls.push(["open", task.id, false]); } }, { id: "graph.archive", icon: "archive", label: ["归档这项任务", "Archive this task"], onPress: () => { calls.push(["archive", task.id]); } }],
     onOpen: (task, beside) => { calls.push(["open", task.id, beside]); },
     onGoal: id => { calls.push(["goal", id]); if (own !== undefined || !uglyMaps[id]) return; if (!goals.some(goal => goal.task === id)) trail.value = [...trail.peek(), goal.peek()]; else trail.value = []; chosen.value = null; goal.value = id; },
     onBack: () => { calls.push(["back"]); const last = trail.peek().at(-1); trail.value = trail.peek().slice(0, -1); chosen.value = null; if (last !== undefined) goal.value = last; },

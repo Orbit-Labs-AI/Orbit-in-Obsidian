@@ -18,13 +18,14 @@ const open = async (screen: Screen, width: number, given: Given = {}, height = 8
     const { causes: build, crowd, tied, looped, uglyGoals } = orbit.causes, { map, ties, crowd: many, manyGoals, ...rest } = given, calls: unknown[][] = [];
     const goals = manyGoals && [...uglyGoals, ...orbit.ugly().tasks.slice(1, 9).map(({ id }) => ({ ...uglyGoals[0]!, task: id, due: null }))];
     const held = build("proof", { ...rest, calls, ...map && { map: map === "none" ? null : looped }, ...goals && { goals }, ...many && crowd(many), ...ties && { ties: tied(calls) } });
+    orbit.clear();
     held.language.value = orbit.settings.language.peek() === "en" ? 1 : 0;
     Object.assign(window, { stand: held });
     orbit.stand("graph", () => orbit.dependencyGraph(held.props()), `position:absolute;inset:0 auto 0 0;width:${width}px;overflow:auto`);
   }, given, width);
   await screen.rest(100);
 };
-const press = async (screen: Screen, at: string) => { await screen.click(await screen.at(at)); await screen.rest(100); };
+const press = async (screen: Screen, at: string, index = 0) => { await screen.click(await screen.at(at, index)); await screen.rest(100); };
 const calls = (screen: Screen) => screen.run(() => stand.calls), chosen = (screen: Screen) => screen.run(() => stand.chosen.value), title = (screen: Screen) => screen.run(root => document.querySelector(`${root}-heading`)!.textContent, root);
 const choose = async (screen: Screen, id: string | null) => { await screen.run((id: string | null) => { stand.chosen.value = id; }, id); await screen.rest(80); };
 const focus = (screen: Screen) => screen.run(() => (document.activeElement as HTMLElement | null)?.dataset.id ?? null);
@@ -42,7 +43,7 @@ const faults = (screen: Screen) => screen.run((root: string) => {
     for (let node = walk.nextNode(); node; node = walk.nextNode()) if (!node.parentElement!.closest("[data-unseen], [hidden]")) { range.selectNodeContents(node); all.push(...range.getClientRects()); }
     return all.filter(box => box.width > 1 && box.height > 1);
   };
-  for (const at of whole.querySelectorAll(`${root}-cell, ${root}-word, ${root}-head, ${root}-ended, ${root}-top, ${root}-told`)) {
+  for (const at of whole.querySelectorAll(`${root}-cell, ${root}-word, ${root}-head, ${root}-ended, ${root}-top, ${root}-told, ${root}-foot`)) {
     const box = at.getBoundingClientRect();
     for (const text of texts(at)) if (text.left < box.left - 1 || text.right > box.right + 1 || text.right > place.right + 1) found.add(`beyond its place: ${short(at)}`);
     for (const said of at.querySelectorAll(`${root}-name`)) if (getComputedStyle(said).display !== "inline" && said.scrollHeight > said.clientHeight + 1 && !at.querySelector(`${root}-whole`)) found.add(`cut: ${short(said)}`);
@@ -70,7 +71,8 @@ const sound = (width: number, language: Language): Proof => ({ name: `at ${width
       await open(screen, width, { goal, ties: true, ...goal === "U-015" && { back: "U-001" } });
       for (const id of looks) { await choose(screen, id); assert.deepEqual(await faults(screen), [], `${goal}, ${id ?? "nothing"} chosen, text ${size}`); }
     }
-    await screen.run(() => { orbit.clear(); });
+    await open(screen, width, { crowd: 74 });
+    for (const id of [null, "C-18", "C-60"]) { await choose(screen, id); assert.deepEqual(await faults(screen), [], `37 steps, ${id ?? "nothing"} chosen, text ${size}`); }
   }
 } });
 
@@ -81,7 +83,7 @@ export const dependencyGraph: readonly Proof[] = [
     assert.match((await title(screen))!, /^交付《长江口海岸候鸟手册》第一版给印厂 1月29日$/);
     assert.deepEqual(await seen(screen), ["U-006", "U-002", "U-007", "U-015", "U-008", "U-009", "U-010", "U-001"]);
     const facts = await screen.run(root => [...document.querySelectorAll(`${root}-facts`)].map(at => `${at.closest<HTMLElement>("[data-id]")!.dataset.id} ${at.querySelectorAll(`${root}-fact`).length}`), root);
-    assert.deepEqual(facts, ["U-006 2", "U-008 1", "U-002 2"], "U-008 says its day because that contradicts another one");
+    assert.deepEqual(facts.sort(), ["U-002 2", "U-006 2", "U-008 1"], "U-008 says its day because that contradicts another one");
     const says = await screen.run(root => document.querySelector(`${root}-says`)!.textContent, root);
     assert.match(says!, /^9 步，18 个工作日。现在能做2 项。3 处日期互相矛盾$/);
     const levels = await screen.run(root => ({ frames: [...document.querySelectorAll(`${root} *`)].filter(at => getComputedStyle(at).boxShadow !== "none" && at.parentElement!.closest(`${root}-cell`)).length, acts: [...document.querySelectorAll(`${root} [role="button"]`)].filter(at => !at.closest("[data-map] [data-id]")).length }), root);
@@ -97,12 +99,17 @@ export const dependencyGraph: readonly Proof[] = [
     await press(screen, name("U-007"));
     assert.deepEqual(await calls(screen), [["open", "U-007", false]]);
     assert.equal(await chosen(screen), "U-007");
-    await press(screen, `${root}-explains .orbit-toolbar [role="button"]:last-of-type, ${root}-explains .orbit-toolbar button:last-of-type`);
+    const shut = async () => [await chosen(screen), await focus(screen), await screen.run(root => document.querySelector(`${root}-explains`) === null, root)];
+    await press(screen, `${root}-close button`);
+    assert.deepEqual(await shut(), [null, "U-007", true], "the focus goes back to its card");
     await choose(screen, "U-007");
     await screen.run(root => { document.querySelector<HTMLElement>(`${root}-explains [role="button"]`)!.focus(); }, root);
     await screen.key("Escape");
     await screen.rest(80);
-    assert.deepEqual([await chosen(screen), await focus(screen), await screen.run(root => document.querySelector(`${root}-explains`), root)], [null, "U-007", null]);
+    assert.deepEqual(await shut(), [null, "U-007", true]);
+    await choose(screen, "U-007");
+    await press(screen, `${root}-foot .orbit-button`);
+    assert.deepEqual(await screen.run(() => [...document.querySelectorAll('.orbit-layer [role^="menuitem"]')].map(at => at.textContent)), ["打开", "归档这项任务"]);
   } },
   { name: "without room beside the way the explanation takes at most 40 % of the height at its lower edge, and the chosen card stays in sight", async run({ screen }) {
     await open(screen, 760);
@@ -123,7 +130,8 @@ export const dependencyGraph: readonly Proof[] = [
     assert.deepEqual([await seen(screen), await words()], [["U-006", "U-002", "U-007", "U-015", "U-001"], ["还有 7 步"]]);
     await choose(screen, "U-010");
     assert.deepEqual([(await seen(screen)).includes("U-006"), (await seen(screen)).includes("U-010")], [true, true]);
-    await press(screen, `${root}-word:last-of-type`);
+    assert.equal((await words()).length, 2);
+    await press(screen, `${root}-word`, 1);
     assert.equal(await chosen(screen), "U-010");
     assert.ok((await seen(screen)).includes("U-011"), "the next step opens");
     await screen.run(card => { document.querySelector<HTMLElement>(card)!.focus(); }, card("U-011"));
