@@ -53,7 +53,9 @@ export function slash(context: Context, notes: DecisionNotes): TriggerCode {
       const text = await ui.notes.text(note);
       if (text == null || signal.aborted) return [];
       try {
-        notes.writable(note, ui.stay(signal));
+        const stay = ui.stay(signal);
+        notes.writable(note, stay);
+        await notes.checkSync(note, stay);
         insertBlock(text, at, "");
       } catch (error) {
         if (error instanceof Refusal) return [];

@@ -8,8 +8,9 @@ import { desk, DELTA, Desk } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Clock } from "./fixture.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
-import { updateSettings, type Module } from "../../../src/kernel/index.ts";
+import { offer, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
+import { syncModule, transport, type Transport } from "../../../src/contracts/sync.ts";
 import { locations } from "../../../src/modules/decision/placement.ts";
 
 const modules: readonly Module[] = [
@@ -147,4 +148,78 @@ test("an outdated location or a protected block never creates an orphan", { tags
   await assert.rejects(one.finish(me.call(quickDecision, input)), { code: "changed" });
   assert.equal(text(), "New words");
   assert.equal([...me.all(decisions)].length, 0);
+});
+
+test("a sync-held note refuses placement and quick conversion without creating a decision or changing the note", { tags: ["decision.place", "decision.quick"] }, async () => {
+  const world = new Clock(903);
+  const road: Transport = {
+    state: { phase: "stopped", waiting: 1, since: null, says: null, cause: "held" },
+    held: () => [[DELTA, "clash"] as const],
+    place: file => file === DELTA ? { at: "held-back", why: "clash" } : null,
+    choices: () => null, choose: async () => false, watch: () => () => {}, use() {}, nudge() {}, async now() {},
+  };
+  class HeldDesk extends Desk {
+    override setup() { return { ...super.setup(), services: [...super.setup().services!, offer(transport, road)] }; }
+  }
+  const one = new HeldDesk(world, undefined, true, [...modules, { of: syncModule, load: () => import("../../../src/modules/sync/index.ts") }]);
+  one.pages.files.set(DELTA, before);
+  await one.open();
+  for (const id of ["document", "decision"]) await world.finish(one.orbit.part(id).start());
+  await world.run();
+  const since = (await one.read({ file: DELTA })).version;
+  const normalized = before.replaceAll("\r\n", "\n");
+  await assert.rejects(one.finish(one.orbit.me.call(quickDecision, { path: DELTA, at: normalized.indexOf("- Smooth"), end: normalized.indexOf("\n\n"), since })), { code: "held-back" });
+  assert.equal([...one.orbit.me.all(decisions)].length, 0);
+  assert.equal(one.pages.files.get(DELTA), before);
+  const decision = (await one.finish(one.orbit.me.call(createDecision, { question: "Which paper?" }))).decisions[0]!;
+  await assert.rejects(one.finish(one.orbit.me.call(placeDecision, { path: DELTA, decision, at: 0, since })), { code: "held-back" });
+  assert.equal(one.pages.files.get(DELTA), before);
+  await one.close();
+});
+
+test("a Team quick conversion opens the vote in one reversible act and leaves no draft if Undo runs or write fails", { tags: ["decision.quick"] }, async () => {
+  const world = new Clock(904);
+  let holdAfter = Infinity, checks = 0;
+  const road: Transport = {
+    state: { phase: "settled", waiting: 0, since: null, says: null, cause: null },
+    held: () => checks >= holdAfter ? [[DELTA, "clash"] as const] : [],
+    place: file => file === DELTA ? (++checks > holdAfter ? { at: "held-back", why: "clash" } : { at: "here", why: null }) : null,
+    choices: () => null, choose: async () => false, watch: () => () => {}, use() {}, nudge() {}, async now() {},
+  };
+  class TeamHeldDesk extends Desk {
+    override setup() {
+      const base = super.setup();
+      return { ...base, person: "ada", workspace: { kind: "team" as const, name: "Press" }, services: [...base.services!, offer(transport, road)] };
+    }
+  }
+  const guarded = [...modules, { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }, { of: syncModule, load: () => import("../../../src/modules/sync/index.ts") }];
+  const one = new TeamHeldDesk(world, undefined, true, guarded);
+  const initial = "Which cover?\n- Linen\n- Paper\n## Delivery";
+  one.pages.files.set(DELTA, initial);
+  const start = async () => {
+    await one.open();
+    for (const id of ["guard", "document", "decision"]) await world.finish(one.orbit.part(id).start());
+    await world.finish(one.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Diary" } }));
+    await world.run();
+  };
+  await start();
+  const since = (await one.read({ file: DELTA })).version;
+  const made = await one.finish(one.orbit.me.call(quickDecision, { path: DELTA, at: initial.indexOf("- Linen"), end: initial.indexOf("## Delivery"), since }));
+  assert.equal(made.shown, "placed");
+  assert.ok(one.pages.files.get(DELTA)!.endsWith("\n## Delivery"));
+  assert.ok(one.orbit.me.get(decisions, made.decision!)!.asked);
+  await one.finish(one.orbit.me.call(undoPlacement, { receipt: made.receipt! }));
+  assert.equal(one.pages.files.get(DELTA), initial);
+  await one.close();
+  await start();
+  assert.equal([...one.orbit.me.all(decisions)].length, 0);
+  checks = 0;
+  holdAfter = 1;
+  const retrySince = (await one.read({ file: DELTA })).version;
+  await assert.rejects(one.finish(one.orbit.me.call(quickDecision, { path: DELTA, at: initial.indexOf("- Linen"), end: initial.indexOf("## Delivery"), since: retrySince })), { code: "held-back" });
+  assert.equal(one.pages.files.get(DELTA), initial);
+  await one.close();
+  await start();
+  assert.equal([...one.orbit.me.all(decisions)].length, 0);
+  await one.close();
 });

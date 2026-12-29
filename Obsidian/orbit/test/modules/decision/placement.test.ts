@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockText, insertBlock, locations, optionsFrom, requestAt } from "../../../src/modules/decision/placement.ts";
+import { blockText, insertBlock, listSelection, locations, optionsFrom, replaceSelection, requestAt } from "../../../src/modules/decision/placement.ts";
 
 const decision = "decision:print";
 const block = () => blockText(decision, 'Which press: "A" or B?');
@@ -31,9 +31,11 @@ test("the whole card takes the quote, callout, or list text indentation without 
 });
 
 test("a selection inside protected syntax and an unfinished tail refuse before writing", { tags: ["decision.place"] }, () => {
-  for (const text of ["---\ntitle: Here\n---\nBody", "~~~js\nHere\n~~~", "%% Here %%", "<!-- Here -->", "a \x60Here\x60 b", "    Here"]) {
+  for (const text of ["---\ntitle: Here\n---\nBody", "~~~js\nHere\n~~~", "%% Here %%", "<!-- Here -->", "a \x60Here\x60 b", "    Here", "Before %%\nHere\n%% after", "Before <!--\nHere\n--> after", "Before %%\nHere"]) {
     assert.throws(() => change(text, text.indexOf("Here") + 1), { code: "unsafe-place" }, text);
   }
+  assert.throws(() => change("Before %%\nHere\n%% after", 2), { code: "unsafe-place" });
+  assert.equal(locations(change("Use `%%` here\nBody", "Use `%%` here\nBody".length)).length, 1);
   for (const open of ["---", "~~~", "\x60\x60\x60js", "%%", "<!--", "$$"]) {
     const text = "Body\n\n" + open + "\nunfinished\n\n";
     const raw = open === "---" ? text.slice(6) : text;
@@ -45,6 +47,12 @@ test("a selection inside protected syntax and an unfinished tail refuse before w
 test("a selection gives the question above and only the list options; a real request is not code, a comment or an answered paragraph", { tags: ["decision.quick", "decision.request"] }, () => {
   const text = "Which paper?\n- Rough\n- Smooth\n\nOther";
   assert.deepEqual(optionsFrom(text, text.indexOf("- Rough"), text.indexOf("\n\n")), { question: "Which paper?", options: ["Rough", "Smooth"] });
+  const rich = "Which cover?\n- [ ] [[Book|蓝色]] and **linen**\n- [x] [Paper](Design.md) ==white==\n## Delivery";
+  const picked = listSelection(rich, rich.indexOf("- [ ]"), rich.indexOf("## Delivery"));
+  assert.deepEqual(picked.options, ["[[Book|蓝色]] and **linen**", "[Paper](Design.md) ==white=="]);
+  const replaced = replaceSelection(picked, block());
+  const next = rich.slice(0, replaced.from) + replaced.insert + rich.slice(replaced.to);
+  assert.ok(next.endsWith("\n## Delivery"), next);
   for (const tag of ["decision", "决策", "decision-needed", "待决策"]) {
     assert.equal(requestAt("#" + tag + " Which paper?", 0), "Which paper?");
   }

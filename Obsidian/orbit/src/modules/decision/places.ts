@@ -2,6 +2,7 @@ import { decisions, decisionPlaces, getDecision, keepPlacements, placementIndex,
 import { documentModule, ensureFile, fileRegister, noteScope, registerChanged, unread, type FileKey, type FileRegister, type NoteScope } from "../../contracts/document.ts";
 import { docmodelModule, noteMoments, type ManagedNotes, type NoteMoments } from "../../contracts/docmodel.ts";
 import { pageChanged } from "../../contracts/services.ts";
+import { syncChanged, syncModule, syncStatus } from "../../contracts/sync.ts";
 import { digest, filesChanged, Refusal, same, type Context, type Item, type Look, type Of, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { locations } from "./placement.ts";
 
@@ -59,6 +60,7 @@ export class DecisionNotes {
   readonly #listeners = new Set<() => void>();
   #register: () => FileRegister | undefined = () => undefined;
   #scope: () => NoteScope | undefined = () => undefined;
+  #syncVersion = 0;
   #door?: ManagedNotes;
 
   constructor(context: Context) {
@@ -77,6 +79,7 @@ export class DecisionNotes {
       if (changed.length) this.#tell();
     }));
     context.hear(registerChanged, () => this.#tell());
+    context.hear(syncChanged, () => { this.#syncVersion++; });
     context.hear(pageChanged, async ({ path, after }, turn) => {
       if (this.#door && this.#scope()?.why(path) == null) await this.record(path, after, turn);
     });
@@ -137,6 +140,57 @@ export class DecisionNotes {
     if (!register) throw off();
     if (register.privacy(path, look) !== "shared" && this.#context.workspace.kind === "team") {
       throw new Refusal("private", { en: "A private note cannot be linked from a shared decision.", zh: "共享决策不能关联私人笔记。" });
+    }
+  }
+
+  async #syncFile(path: string, turn: Speaker): Promise<Of<typeof syncStatus.output>["file"]> {
+    try {
+      return (await turn.call(syncStatus, { file: path })).out.file;
+    } catch (error) {
+      if (error instanceof Refusal && error.code === "missing") return null;
+      if (!(error instanceof Refusal && error.code === "not-allowed")) throw error;
+    }
+    const { promise, resolve, reject } = Promise.withResolvers<Of<typeof syncStatus.output>["file"]>();
+    let done = false;
+    const stop = this.#context.answer(
+      syncStatus, { file: path },
+      out => { if (!done) { done = true; stop(); resolve(out.file); } },
+      error => {
+        if (done) return;
+        done = true;
+        stop();
+        if (error instanceof Refusal && error.code === "missing") resolve(null);
+        else reject(error);
+      },
+    );
+    return promise;
+  }
+
+  async checkSync(path: string, turn: Speaker): Promise<number> {
+    if (!this.#context.isOn(syncModule)) return this.#syncVersion;
+    for (let tries = 0; tries < 2; tries++) {
+      const before = this.#syncVersion;
+      const file = await this.#syncFile(path, turn);
+      if (file?.at === "held-back") {
+        throw new Refusal("held-back", file.says ?? {
+          zh: "这篇笔记因同步冲突或限制被暂留，请先在同步中处理后再修改。",
+          en: "This note is held back by sync. Resolve the sync issue before changing it.",
+        });
+      }
+      if (this.#syncVersion === before) return before;
+    }
+    throw new Refusal("held-back", {
+      zh: "同步状态刚发生变化，这次没有修改笔记，请重试。",
+      en: "Sync state changed while writing. Nothing was changed; try again.",
+    });
+  }
+
+  checkSyncAtCommit(version: number) {
+    if (this.#syncVersion !== version) {
+      throw new Refusal("held-back", {
+        zh: "同步状态刚发生变化，这次没有修改笔记，请重试。",
+        en: "Sync state changed while writing. Nothing was changed; try again.",
+      });
     }
   }
 

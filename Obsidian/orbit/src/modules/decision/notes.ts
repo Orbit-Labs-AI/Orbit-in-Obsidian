@@ -1,5 +1,5 @@
 import {
-  copyDecision, createDecision, decisions, getDecision, placeDecision, quickDecision, startVote, undoPlacement,
+  copyDecision, createDecision, decisions, getDecision, placeDecision, quickDecision, undoPlacement,
   type decisionModule, type DecisionKey, type NoteOperation,
 } from "../../contracts/decision.ts";
 import { openNew } from "../../contracts/detail.ts";
@@ -11,7 +11,7 @@ import { tasks } from "../../contracts/task.ts";
 import { digest, Refusal, undo, type ActId, type By, type Context, type Eye, type Implementation, type Speaker } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { screens, toast } from "../../ui/index.ts";
-import { blockText, insertBlock, optionsFrom, requestAt } from "./placement.ts";
+import { blockText, insertBlock, listSelection, replaceSelection, requestAt } from "./placement.ts";
 import { DecisionNotes } from "./places.ts";
 import { quickForm } from "./quick.ts";
 
@@ -33,12 +33,13 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
       if (out.kept.length) throw changed();
     }
   };
-  const see = async (input: Point, turn: Turn) => {
+  const see = async (input: Point, turn: Turn, checkHold = true) => {
     const path = input.path ?? (!turn.by.agent && ui?.note.peek()?.path);
     const target = input.file ?? path;
     if (!target) throw noNote();
     const door = await notes.door(turn), now = await door.read({ file: target }, turn);
     notes.writable(now.path, turn);
+    if (checkHold) await notes.checkSync(now.path, turn);
     if (input.since !== undefined && now.version !== input.since) throw changed();
     const selected = !turn.by.agent && ui?.notes.picked();
     const selection = selected && selected.path === now.path && selected.spans.length === 1 ? selected.spans[0] : null;
@@ -53,11 +54,13 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
     const door = await notes.door(turn);
     const row = turn.get(decisions, decision);
     if (!row || row.archived || row.$.private) throw missing();
+    const syncAt = await notes.checkSync(now.path, turn);
     const file = notes.file(now.path, turn) ?? (await turn.call(ensureFile, { path: now.path })).out.file;
     const written = await door.write({
       file, key: turn.key, undo: "own step",
       make(current) {
         notes.writable(current.path, turn);
+        notes.checkSyncAtCommit(syncAt);
         if (current.path !== now.path || current.version !== now.version || turn.get(decisions, decision)?.$.revision !== row.$.revision) throw changed();
         return [change];
       },
@@ -94,10 +97,10 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
     } },
     quickDecision: { async run(input, turn) {
       const { now, at, end } = await see(input, turn);
-      const selected = end > at ? optionsFrom(now.text, at, end) : undefined;
+      const selected = end > at ? listSelection(now.text, at, end) : undefined;
       const question = (input.question ?? selected?.question)?.trim();
       const options = (input.options ?? selected?.options ?? []).map(words => ({ words: words.trim() }));
-      insertBlock(now.text, at, "");
+      if (!selected) insertBlock(now.text, at, "");
       if (!selected && !input.question && !input.options && ui && !turn.by.agent) {
         quickForm(context, ui, { path: now.path, at, since: now.version });
         return { shown: "dialog" as const, decision: null, path: now.path, version: now.version, receipt: null, block: "" };
@@ -112,15 +115,11 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
       const voters = project ? [...new Set([...project.members, ...project.lead ? [project.lead] : []])] : [];
       const acts: ActId[] = [];
       try {
-        const made = await turn.call(createDecision, { question, options, related: [file], ...team && { voters, closes } }, { key: "decision:" + turn.key });
+        const made = await turn.call(createDecision, { question, options, related: [file], ...team && { voters, closes, open: true } }, { key: "decision:" + turn.key });
         const decision = made.out.decisions[0]!;
         if (made.act) acts.push(made.act);
-        if (team) {
-          const started = await turn.call(startVote, { decision }, { expect: turn.get(decisions, decision)!.$.revision, key: "start:" + turn.key });
-          if (started.act) acts.push(started.act);
-        }
         const block = blockText(decision, question);
-        const change = selected ? { from: at, to: end, insert: block } : insertBlock(now.text, at, block);
+        const change = selected ? replaceSelection(selected, block) : insertBlock(now.text, at, block);
         const placed = await put(turn, { operation: quickDecision, input, turn }, now, change, decision, block, acts);
         return { shown: "placed" as const, ...placed };
       } catch (failure) {
@@ -129,7 +128,7 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
       }
     } },
     requestDecision: { async run(input, turn) {
-      const { now, at } = await see(input, turn);
+      const { now, at } = await see(input, turn, false);
       const question = requestAt(now.text, at), file = notes.file(now.path, turn);
       if (!question || input.paragraph && !now.text.includes(input.paragraph)) throw new Refusal("not-requested", { zh: "这里没有待处理的决策请求。", en: "There is no outstanding decision request here." });
       const task = input.task && turn.get(tasks, input.task);
@@ -145,13 +144,15 @@ export function noteActions(context: Context, notes: DecisionNotes): Operations 
       const back = backs.get(input.receipt);
       if (!back || !samePerson(back.by, turn.by)) throw missing();
       const { file, version, reverse, acts, decision, revision } = back;
-      const door = await notes.door(turn);
+      const door = await notes.door(turn), now = await door.read({ file }, turn);
+      const syncAt = await notes.checkSync(now.path, turn);
       const written = await door.write({
         file, key: turn.key, undo: "own step",
         make(current) {
           notes.writable(current.path, turn);
+          notes.checkSyncAtCommit(syncAt);
           const row = turn.get(decisions, decision);
-          if (current.version !== version || !row || acts.length && row.$.revision !== revision) throw changed();
+          if (current.path !== now.path || current.version !== version || !row || acts.length && row.$.revision !== revision) throw changed();
           return [reverse];
         },
       }, { operation: undoPlacement, input, turn });
