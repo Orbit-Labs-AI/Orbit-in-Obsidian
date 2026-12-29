@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createComment } from "../../../../src/contracts/comment.ts";
 import { guideContract, noteSeen } from "../../../../src/contracts/system-guide.ts";
 import { guideTop, openGuide } from "../../../../src/contracts/system-reader.ts";
 import { systemModule } from "../../../../src/contracts/system.ts";
@@ -74,6 +73,19 @@ test("in a team somebody new says his name first, and only his own task counts a
   await device.close();
 });
 
+test("when the vault becomes a team's, what was done alone stays done and the name comes first", { tags: ["system.getting-started-guide"] }, async () => {
+  const { world, device, orbit, follow } = await following(solo);
+  await world.finish(orbit.me.call(createTask, { title: "Count the terns" }));
+  await world.finish(orbit.me.call(noteSeen, { seen: "setting" }));
+  for (const { id } of stops) await world.finish(orbit.me.call(noteSeen, { seen: id }));
+  await device.close();
+  device.workspace = team;
+  const one = await follow(await device.open());
+  assert.deepEqual(one.rows(), [["name", false], ["task", true], ["comment", false], ["setting", true], ["tour", true]]);
+  one.stop();
+  await device.close();
+});
+
 test("every step does something real, leads to a page of the guide in both languages, and the list stands above the first page", { tags: ["system.getting-started-guide", "system.interface-tour"] }, () => {
   const known = new Set(guideContract.gives.map(({ id }) => id));
   assert.deepEqual([...known], ["system.first-steps", "system.start-guide"]);
@@ -85,5 +97,4 @@ test("every step does something real, leads to a page of the guide in both langu
     assert.doesNotMatch(en, /\p{Script=Han}/u);
   }
   assert.equal(new Set(steps.map(({ id }) => id)).size, steps.length);
-  void createComment;
 });

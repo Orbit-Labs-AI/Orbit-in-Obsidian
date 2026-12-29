@@ -159,4 +159,17 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
       return !names.includes(gone) && names.includes(stays);
     }, step("comment"), step("setting"));
   }],
+  ["when the vault becomes a team's, Orbit restarts, what was done stays done and one's own name comes first", async () => {
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "comment", on: true, for: "device" }); });
+    await hand.run(async () => { const { app } = window as any; (window as any).before = app.plugins.plugins.orbit.running; for (const folder of ["Collaboration", "Collaboration/team"]) await app.vault.createFolder(folder); });
+    await hand.until("Orbit restarts for the team", () => { const now = (window as any).app.plugins.plugins.orbit.running; return !!now && now !== (window as any).before; });
+    await closeAll();
+    await inGuide();
+    const names = () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list-name")].filter(one => one.getClientRects().length).map(one => one.innerText.trim().split("\n"));
+    if (!(await hand.run(names)).length) await hand.reach("the folded steps", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure button"));
+    await hand.until("the step with one's name", shows, step("name"));
+    const done = two("已完成", "Done"), open = two("待完成", "To do");
+    assert.deepEqual(await hand.run(names), [[open, step("name")], [done, step("task")], [done, step("comment")], [done, step("setting")], [done, step("tour")]]);
+    await picture("14-guide-team");
+  }],
 ]);
