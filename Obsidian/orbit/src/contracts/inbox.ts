@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
+  collection, command, contract, digest, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
@@ -60,6 +60,7 @@ export const marks = collection({
   replaces: ["team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json", "personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json"],
 });
 export type MarkKey = Key<"mark">;
+export const markOf = (person: string, agent: string | null, entry: string): MarkKey => `mark:${digest(JSON.stringify([person, agent, entry]))}`;
 
 export const clock = collection({
   id: "inbox.clock", feature: "inbox.snooze", name: { zh: "收件箱的时钟", en: "Clock of the inbox" }, place: "device",

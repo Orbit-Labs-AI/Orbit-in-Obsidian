@@ -1,11 +1,9 @@
-import { clock, kinds, marks, ring, theClock, waiting, type Kind, type Listed, type MarkKey, type Waiting, type WaitingSource } from "../../contracts/inbox.ts";
-import { digest, Refusal, type Context, type Eye, type Item } from "../../kernel/index.ts";
+import { clock, kinds, markOf, marks, ring, theClock, waiting, type Kind, type Listed, type Waiting, type WaitingSource } from "../../contracts/inbox.ts";
+import { Refusal, type Context, type Eye, type Item } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 
 type Source = Item<Record<never, never>, WaitingSource>;
 const ranks = new Map(Object.keys(kinds).map((id, at) => [id as Kind, at]));
-
-export const markOf = (person: string, agent: string | null, entry: string): MarkKey => `mark:${digest(JSON.stringify([person, agent, entry]))}`;
 
 const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 export function inOrder(a: Listed, b: Listed): number {
