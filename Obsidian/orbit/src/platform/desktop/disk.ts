@@ -18,6 +18,10 @@ async function inspect(file: string) {
 }
 
 async function flush(dir: string) {
+  try { await syncFolder(dir); } catch { await syncFolder(dir); }
+}
+
+async function syncFolder(dir: string) {
   if (process.platform === "win32") return;
   try {
     const handle = await open(dir, "r");
