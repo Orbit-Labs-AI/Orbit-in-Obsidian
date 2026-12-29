@@ -9,8 +9,6 @@ When a legacy Orbit plugin is enabled, the unified package shows only a status l
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Identity and devices](src/modules/identity/README.md) lets you compare device codes and start anew without losing drafts. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
-[Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
-
 [Obsidian Sync](src/platform/obsidian-sync/README.md) reports the state of this device in “Sync and backup”. On a new device Orbit waits while Sync brings in records. If the download stalls, you can start without waiting.
 
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
@@ -117,6 +115,10 @@ A check that fails runs once more on its own at the end. A passing retry is `moo
 `node Obsidian/orbit/test/modules/ui/look.app.check.ts` walks through the choice between Orbit's look and one's own theme in Obsidian; name one of its `appParts` to run that part alone. `npm run check:look` says whether the look in the package is the one its map gives; [the module](src/modules/ui/README.md) explains how to change it.
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` walks through comments on selected words in Obsidian: several passages, one added later, one chosen again, Reading view and a restart. Add `--recovery` to check that a formula never becomes a single digit, a second pane starts without the first pane’s selection, an unsent draft can be edited and attached to a new passage, and a private note offers no change of passage. With `ORBIT_SHOTS=<folder>` it takes pictures in both looks at 1100 and 360 px.
+
+## Sync and backup
+
+[Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs. A clean working branch follows the shared commit once incoming files have landed. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
 
 ## Task comments
 
