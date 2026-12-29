@@ -132,6 +132,7 @@ const count = whole(0, Number.MAX_SAFE_INTEGER);
 export const maintainerRoster = collection({
   id: "guard.maintainers", feature: "guard.maintainer-chain",
   name: { zh: "团队维护者名单", en: "Team maintainer list" },
+  oldRights: guardTeamOldRights["guard.maintainers"],
   key: { roster: key("roster") },
   fields: {
     members: each(personId, MOST_MAINTAINERS, { zh: "当前维护者", en: "Current maintainers" }),
@@ -151,6 +152,7 @@ export type MaintainerRoster = Rec<typeof maintainerRoster>;
 export const protectedRules = collection({
   id: "guard.protected", feature: "guard.protected-paths",
   name: { zh: "受保护路径规则", en: "Protected path rules" },
+  oldRights: guardTeamOldRights["guard.protected"],
   key: { rule: key("rule") },
   fields: {
     paths: each(pathEntry, protectionLimits.maxEntries, { zh: "仅维护者可改的路径", en: "Paths only maintainers can change" }),
@@ -166,6 +168,7 @@ export type ProtectedRules = Rec<typeof protectedRules>;
 export const teamSigners = collection({
   id: "guard.signers", feature: "guard.maintainer-signatures",
   name: { zh: "维护者签名密钥", en: "Maintainer signing keys" },
+  oldRights: guardTeamOldRights["guard.signers"],
   key: { signer: key("signer") },
   shownAs: "principal",
   fields: {
@@ -191,6 +194,7 @@ export type PinMethod = keyof typeof pinMethods;
 export const signerPin = collection({
   id: "guard.signer-pin", feature: "guard.maintainer-signatures", place: "device", most: 1,
   name: { zh: "本机固定的维护者密钥", en: "Pinned maintainer keys on this device" },
+  oldRights: {},
   key: { pin: key("pin") },
   fields: {
     root: maybe(oidText),
@@ -206,6 +210,7 @@ export type SignerPin = Rec<typeof signerPin>;
 export const approvedBuilds = collection({
   id: "guard.approved-builds", feature: "guard.unapproved-plugins",
   name: { zh: "批准的团队插件构建", en: "Approved team plugin builds" },
+  oldRights: guardTeamOldRights["guard.approved-builds"],
   key: { plugin: key("plugin") },
   shownAs: "pluginId",
   fields: {
