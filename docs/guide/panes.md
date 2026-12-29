@@ -29,7 +29,7 @@ Use the folder strip beside a pane’s title to show just one folder or drop ite
 
 ## Make new notes in the right place
 
-Run Orbit’s **New note** command. Enter a title, choose an existing **Folder** and check the path. In a team vault you can also choose **Co-authors**. Press **Create** or Enter to make the note. Orbit will not overwrite an existing file. Press Escape to leave a draft on this device.
+Run Orbit’s **New note** command. Enter a title, choose an existing **Folder** and check the path. Press **Create** or Enter to make the note. Orbit will not overwrite an existing file. Press Escape to leave a draft on this device.
 
 Choose **New note here** or **New folder here** from a folder menu to create an item in that folder. To find a file, expand the pane and open its folder manually.
 
