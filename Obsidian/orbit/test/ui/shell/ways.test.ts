@@ -6,7 +6,7 @@ import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
 import { isUnsaid } from "../../../src/ui/shell/refusal.ts";
 import { taken } from "../../../src/ui/shell/stage.ts";
-import { ask, frontOf, hotkeysOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
+import { ask, frontOf, goes, hotkeysOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const words = (en: string) => ({ en, zh: en }), read = { feature: "t.one", what: words("What"), does: "read", agent: "may" } as const;
@@ -143,10 +143,39 @@ test("a command that needs a note is offered only with one, and its operation ge
   assert.deepEqual(did.splice(0), [{ path: "A.md" }, {}]);
 });
 
+test("a command that lacks only an open note stays with Obsidian, which does not offer it; one that is not allowed goes", async () => {
+  const { offers, named } = await open(), commands = new Map<string, { checkCallback(asks: boolean): boolean }>(), ran: string[] = [];
+  const plugin = { app: { commands: { commands: {} }, hotkeyManager: {} }, addCommand: (one: never) => { commands.set((one as { id: string }).id, one); }, removeCommand: (id: string) => { commands.delete(id); } };
+  const way = named("t.plain"), needs = { ...way, data: { ...way.data, invokes: touch, needs: "note" } } as AnyWay;
+  let note: string | null = null;
+  const ways = new Ways(plugin as never, "en", () => ({ ...offers, note }), way => { ran.push(way.id); });
+  ways.show([needs]);
+  const kept = commands.get("t.plain")!;
+  assert.deepEqual([kept.checkCallback(true), kept.checkCallback(false), ran], [false, true, ["t.plain"]]);
+  note = "A.md";
+  ways.show([needs]);
+  assert.deepEqual([commands.get("t.plain") === kept, kept.checkCallback(true)], [true, true]);
+  denied = ["t.touch"];
+  for (note of ["A.md", null]) {
+    ways.show([needs]);
+    assert.equal(commands.size, 0);
+  }
+});
+
+test("an entry that was withdrawn is refused without a name, before its operation is asked", async () => {
+  const { offers, named } = await open(), way = named("t.plain"), later = { ...way, data: { ...way.data, when: { module: { id: "gone" } } } } as AnyWay;
+  assert.equal(goes(offers, way) instanceof Refusal, false);
+  denied = ["t.plain"];
+  const found = goes(offers, later);
+  assert.ok(found instanceof Refusal && found.says.en === "That can't be used here now.");
+});
+
 test("a command begins with the hotkey of the person, else with its own, and with none while an old command still has it", async () => {
   const { named } = await open(), way = named("t.plain"), at = { ...way, data: { ...way.data, hotkey: "Mod+Shift+M", replaces: ["team/orbit-old/command/say"] } } as AnyWay, nine = { modifiers: ["Mod" as const], key: "9" };
   assert.deepEqual(hotkeysOf(at, {}), [{ modifiers: ["Mod", "Shift"], key: "M" }]);
   assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [nine] }), [nine]);
   assert.deepEqual(hotkeysOf(at, {}, { "orbit-old:say": [] }), []);
   assert.deepEqual(hotkeysOf(at, { "orbit-old:say": {} }), []);
+  assert.deepEqual(hotkeysOf(at, {}, { "other:act": [nine, { modifiers: ["Shift", "Mod"], key: "m" }] }), []);
+  assert.deepEqual(hotkeysOf(at, {}, { "other:act": [{ modifiers: ["Mod"], key: "M" }] }), [{ modifiers: ["Mod", "Shift"], key: "M" }]);
 });

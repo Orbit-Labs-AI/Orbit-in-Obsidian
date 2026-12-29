@@ -59,8 +59,9 @@ function fixture(t) {
   t.after(() => rmSync(cwd, { recursive: true }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")));
   Object.assign(env, { GIT_CONFIG_GLOBAL: join(cwd, "empty"), GIT_CONFIG_NOSYSTEM: "1" });
-  const run = (command, args, expected, folder = cwd) => {
-    const result = spawnSync(command, args, { cwd: folder, encoding: "utf8", env, timeout: 20000 });
+  const start = (command, args, folder = cwd) => spawnSync(command, args, { cwd: folder, encoding: "utf8", env, timeout: 20000 });
+  const run = (command, args, expected, folder) => {
+    const result = start(command, args, folder);
     if (expected) {
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, expected);
@@ -70,6 +71,11 @@ function fixture(t) {
   const git = (...args) => run("git", args);
   const commit = (title, expected) => run("git", ["commit", "--allow-empty", "-m", title], expected);
   const check = (args, expected, folder) => run(process.execPath, [checker, ...args], expected, folder);
+  const warnings = (base, head) => {
+    const result = start(process.execPath, [checker, "range", base, head]);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stderr;
+  };
   const write = (contents, file = "note") => writeFileSync(join(cwd, file), contents);
   git("init", "-q", "-b", "main");
   git("config", "user.name", "Test");
@@ -77,7 +83,7 @@ function fixture(t) {
   write("safe\n");
   git("add", "note");
   commit("chore(repo): initial files");
-  return { cwd, run, git, write, commit, check };
+  return { cwd, run, git, write, commit, check, warnings };
 }
 
 test("a trusted hook copy covers old branches with no scripts and permits real merges", t => {
@@ -189,10 +195,8 @@ test("hooks read the index, strip verbose editor comments and name whitespace er
   check(["message", "message"]);
 });
 
-test("range checks inspect intermediate commits, invalid subjects and a merge's own files", t => {
+test("range checks inspect intermediate commits and a merge's own files", t => {
   const { git, write, commit, check } = fixture(t);
-  commit("not a conventional message");
-  check(["range", "HEAD^", "HEAD"], /type\(scope\)/);
   const base = git("rev-parse", "HEAD");
   write(credential);
   git("add", "note");
@@ -212,20 +216,69 @@ test("range checks inspect intermediate commits, invalid subjects and a merge's 
   check(["range", clean, "HEAD"], /credential: merge-only/);
 });
 
-test("range checks allow up to 140-character subjects while hooks and PR titles keep 120", t => {
-  const { commit, check, write } = fixture(t);
-  const long121 = "feat(ui): " + "a".repeat(111);
-  const long140 = "feat(ui): " + "a".repeat(130);
-  const long141 = "feat(ui): " + "a".repeat(131);
-  assert.throws(() => checkTitle(long121), /up to 120 characters/);
-  assert.throws(() => checkMessage(long121, false), /up to 120 characters/);
-  check(["title", long121], /up to 120 characters/);
-  write(long121 + "\n", "message");
-  check(["message", "message"], /up to 120 characters/);
-  commit(long140);
-  check(["range", "HEAD^", "HEAD"]);
-  commit(long141);
-  check(["range", "HEAD^", "HEAD"], /up to 140 characters/);
+test("titles and commit messages refuse the subjects that a range only warns about", t => {
+  const { git, write, commit, check, warnings } = fixture(t);
+  const refused = ["docs(repo): explain the user\u2019s guide", "docs(repo): \u4e2d\u6587", "wip(detail): draft the page",
+    "merge(ui): bring in the page", "not a conventional message", "feat(ui): " + "a".repeat(111), "feat(ui): " + "a".repeat(131)];
+  for (const title of refused) {
+    assert.throws(() => checkTitle(title), /up to 120 characters/);
+    assert.throws(() => checkMessage(title, false), /up to 120 characters/);
+    check(["title", title], /up to 120 characters/);
+    write(title + "\n", "message");
+    check(["message", "message"], /up to 120 characters/);
+    commit(title);
+    const hash = git("rev-parse", "HEAD").slice(0, 12);
+    assert.match(warnings("HEAD^", "HEAD"), new RegExp(`^Warning: ${hash}: Expected type\\(scope\\).*\\n$`));
+  }
+  assert.equal(warnings("HEAD~" + refused.length, "HEAD").trim().split("\n").length, refused.length);
+  commit("feat(ui): " + "a".repeat(110));
+  assert.equal(warnings("HEAD^", "HEAD"), "");
+});
+
+test("a range refuses a credential in any message, also of a merge or below a subject it warns about", t => {
+  const { git, commit, check, warnings } = fixture(t);
+  for (const message of ["fix(core): update\n\n" + credential, "wip(detail): draft\n\n" + credential, credential]) {
+    commit(message);
+    const hash = git("rev-parse", "HEAD").slice(0, 12);
+    commit("fix(core): go on");
+    check(["range", "HEAD~2", "HEAD"], new RegExp(hash + ": Possible credential in commit message"));
+  }
+  git("switch", "-c", "topic");
+  commit("feat(repo): change");
+  git("switch", "main");
+  git("merge", "--no-ff", "-m", "Merge reviewed work", "topic");
+  assert.equal(warnings("HEAD^", "HEAD"), "");
+  git("commit", "--amend", "-m", "Merge reviewed work\n\n" + credential);
+  check(["range", "HEAD^", "HEAD"], /Possible credential in commit message/);
+});
+
+test("a range refuses generated files and submodules of every commit, also when a later one removes them", t => {
+  const { git, write, commit, check } = fixture(t);
+  write("output\n", "build.log");
+  git("add", "build.log");
+  commit("fix(core): add output");
+  git("rm", "-q", "build.log");
+  commit("fix(core): remove output");
+  check(["range", "HEAD~2", "HEAD"], /generated or local files out of Git: build\.log/);
+  git("update-index", "--add", "--cacheinfo", `160000,${git("rev-parse", "HEAD")},vendor`);
+  commit("fix(core): add a submodule");
+  git("rm", "-q", "--cached", "vendor");
+  commit("fix(core): remove the submodule");
+  check(["range", "HEAD~2", "HEAD"], /Unexpected submodule: vendor/);
+});
+
+test("a range judges whitespace and conflict markers by what is left at its head", t => {
+  const { git, write, commit, check, warnings } = fixture(t);
+  for (const [damaged, error] of [["trailing space \n", /note:1: trailing whitespace/], ["<<<<<<< HEAD\n", /note:1: leftover conflict marker/]]) {
+    write(damaged);
+    git("add", "note");
+    commit("fix(core): damage the note");
+    check(["range", "HEAD^", "HEAD"], error);
+    write("repaired\n" + damaged.length);
+    git("add", "note");
+    commit("fix(core): repair the note");
+    assert.equal(warnings("HEAD~2", "HEAD"), "");
+  }
 });
 
 test("public rules require reviewed merges and the integration check, never activate on private repositories", () => {

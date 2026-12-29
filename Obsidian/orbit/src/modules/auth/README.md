@@ -1,0 +1,40 @@
+# Module `auth`
+
+English | [简体中文](README.zh-CN.md)
+
+Keeps the model accounts of this device. The [contract](../../contracts/auth.ts) declares them. Today there is one way in, an API key at Anthropic, OpenAI or Google. Subscriptions are listed as not open, each with its reason.
+
+## What it does
+
+- An account is a record on this device: provider, name, state, the number of its present key, and when the provider last answered. It never holds the key, a part of it or anything worked out from it.
+- The key lies in the keychain, through the service `secrets`. Other plugins of the same vault can read Obsidian's keychain, so don't promise that only Orbit can. Without a keychain nothing is connected.
+- An account is `ready` only after its provider has said so. The check asks for the list of models, which costs nothing, and waits at most 20 seconds. Without a clear answer a new key stays `unchecked` with the reason, and a key that worked keeps its last answer.
+- Another key raises `revision` before it is stored, so every yes for the old one ends even if storing fails.
+- A key that was exchanged in the keychain itself, or belongs to an earlier time or another account, is not used. The account then asks for its key again.
+- A removed account is out of use at once. Its row goes once the keychain has let go of the key. Until then the row says so, and the next press or start tries again.
+- Which account pays is `model.choose-account`. This module never chooses one.
+
+## Entering a key
+
+A key is never the input of an operation. The window hands it to the point `auth.key-entry`:
+
+```ts
+const { account, state, blocked } = await entry.connect({ provider, label, key }, { caller: stay, press: screen.pressed(event) });
+```
+
+A rejected call has made nothing. Any answer means that the account exists, and `blocked` says what is wrong with it. `replace({ account, key }, …)` gives an account another key. Each call needs a press of its own. Empty the field when another provider is chosen. A key that plainly belongs to another provider is refused before anything is sent.
+
+## Sending with a key
+
+Only the module `model` is given `Keys`, through its contribution to `auth.key-users`. `use({ account, revision, address }, send, signal)` calls `send` with the headers that sign in. It refuses when the account, its key or its state has changed, and when the address isn't on the provider's own host. The signal that `send` gets ends as soon as the account changes, so read the whole answer inside `send`.
+
+## Tests
+
+```sh
+node --test Obsidian/orbit/test/modules/auth/auth.test.ts
+node Obsidian/orbit/test/modules/auth/keychain.app.check.ts
+```
+
+The second needs Obsidian Desktop. In an isolated vault and with a stand-in for the keychain of the system, it connects, restarts, looks for the key on the disk and removes the account.
+
+[`test/kit/accounts.ts`](../../../test/kit/accounts.ts) stands in for the three providers, with sample keys: inside a test as the answer of `createFakeNet`, or as a server on this machine (`serve`) to which an isolated Obsidian is led with `routeToStandIn`. No test reaches a provider.

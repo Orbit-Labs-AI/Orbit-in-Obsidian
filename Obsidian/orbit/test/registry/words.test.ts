@@ -82,7 +82,9 @@ test("teamOnlyHits uses plain phrases from words.jsonl and refuses team-only ter
   assert.deepEqual(ids({ zh: "GitHub 仓库所有者", en: "GitHub repository owner" }), []);
   assert.deepEqual(ids({ zh: "集合的成员", en: "Members of a set" }), []);
   assert.deepEqual(ids({ zh: "审阅 Agent 的修改", en: "Review an agent's changes" }), []);
-  assert.deepEqual(ids({ zh: "通过审阅", en: "Approve review" }), ["approve", "review"]);
+  assert.deepEqual(ids({ zh: "审阅", en: "Reviews" }), []);
+  assert.deepEqual(ids({ zh: "审阅人", en: "Reviewer" }), ["reviewer"]);
+  assert.deepEqual(ids({ zh: "通过审阅", en: "Approve review" }), ["approve"]);
   assert.deepEqual(ids({ zh: "分配给成员", en: "Assign to a member" }), ["assign", "member"]);
   assert.deepEqual(ids({ zh: "维护者设置", en: "Workspace settings" }), ["maintainer"]);
   assert.deepEqual(ids({ zh: "成员设置", en: "Workspace settings" }), ["member"]);

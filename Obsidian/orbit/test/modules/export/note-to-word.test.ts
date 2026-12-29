@@ -190,6 +190,8 @@ describe("HTML and entities", () => {
     ["a list", "<ol><li>one</li><li>two</li></ol>", ["1. one", "2. two"]],
     ["a table", "<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>", ["a | b", "1 | 2"]],
     ["preformatted text", "<pre>a\n  b &lt;</pre>", ["code a\n  b <"]],
+    ["inline code element", "Call <code>fn()</code> and <code>a &lt; b</code> now.", ["Call fn() and a < b now."]],
+    ["formatted link and break inside inline code element", "<code>a **b** <a href=\"https://x.y\">site</a><br>c</code>", ["a b <https://x.y>site</>⏎c"]],
   ];
   for (const [name, md, expected] of cases) {
     it("keep the text of " + name, async () => {
@@ -199,15 +201,28 @@ describe("HTML and entities", () => {
     });
   }
 
-  it("marks reach over other marks until their tag is closed", async () => {
-    const { blocks } = await still("<u>a **b** c</u> d <kbd>K</kbd>");
+  it("marks reach over other marks until their tag is closed, including inline <code> in Word export", async () => {
+    const { blocks } = await still("<u>a **b** <code>fn()</code> c</u> d <kbd>K</kbd>");
     assert.deepEqual(blocks[0]!.is === "paragraph" && blocks[0]!.content, [
       { is: "text", text: "a ", underline: true },
       { is: "text", text: "b", bold: true, underline: true },
+      { is: "text", text: " ", underline: true },
+      { is: "text", text: "fn()", code: true, underline: true },
       { is: "text", text: " c", underline: true },
       { is: "text", text: " d " },
       { is: "text", text: "K", code: true },
     ] satisfies StillRun[]);
+
+    const out = await exportFiles(
+      { "Code.md": "Call <code>fn()</code> and <code>a &lt; b</code> and <code><a href=\"https://x.y\">site</a></code>." },
+      ["Code.md"],
+    );
+    assert.ok(out.text.includes("fn()"), out.text);
+    assert.ok(out.text.includes("a &lt; b"), out.text);
+    assert.ok(out.text.includes("site"), out.text);
+    assert.equal(out.text.includes("&lt;code&gt;"), false, out.text);
+    assert.equal(out.text.includes("<code>"), false, out.text);
+    assert.equal(out.text.includes("&amp;lt;"), false, out.text);
   });
 
   it("drop scripts, styles and what needs a browser, and name them with a sample", async () => {
