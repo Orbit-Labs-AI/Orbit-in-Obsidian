@@ -14,10 +14,11 @@ import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { previousSplit } from "./old.ts";
 import { fileMoves } from "./moves/run.ts";
+import { refused } from "./moves/plan.ts";
 import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces } from "./records.ts";
-import { hiddenVisibility, revealKey } from "./hidden.ts";
+import { hiddenVisibility, protectedPath, revealKey } from "./hidden.ts";
 import { revealInPane, watchFinding } from "./find.ts";
 import { mountMoveToDialog } from "./move-to.ts";
 import { mountSidebar } from "./sidebar.ts";
@@ -82,9 +83,6 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
   const team = gate.team;
   let retryOnGrant = false;
-  let policyRun = false;
-  const observed = new Set<string>();
-  const batch = (moves: readonly { from: string; to: string }[]) => JSON.stringify(moves.map(m => [m.from, m.to]));
 
   const takeoverLegacy = async (caller: Speaker) => {
     const state = context.get(deviceState, context.device);
@@ -112,21 +110,21 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   type Moves = Of<typeof followPaths.input>["moves"];
   const followChanges = async (caller: Speaker, moves: Moves, shared: Moves, policy = false) => {
     engine.classifier.invalidate();
-    const key = batch(shared);
-    const publish = policy || !!shared.length;
-    if (publish) observed.add(key);
-    const prevPolicy = policyRun;
-    if (policy) policyRun = true;
     try {
       const scopes = policy ? [] as const : ["device", "state", "snapshots"] as const;
       const results = await Promise.allSettled(scopes.map(scope => caller.call(followPaths, { scope, moves })));
-      if (publish) await caller.call(followPaths, { scope: "vault", moves: shared });
-      if (policy) await caller.call(followPaths, { scope: "state", moves: [] });
       const failures = results.flatMap(r => r.status === "rejected" ? [r.reason] : []);
       if (failures.length) throw new AggregateError(failures, "Could not follow every file rename");
+      if ((policy || shared.length) && gate.canManage(caller.by)) {
+        try {
+          await caller.call(followPaths, { scope: "vault", moves: shared });
+        } catch (error) {
+          if (error instanceof Refusal && error.code === "privacy-unknown") return;
+          throw error;
+        }
+        if (policy) await caller.call(followPaths, { scope: "state", moves: [] });
+      }
     } finally {
-      policyRun = prevPolicy;
-      observed.delete(key);
       engine.notify("place", policy ? "all" : moves.flatMap(m => [m.from, m.to]));
     }
   };
@@ -238,7 +236,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
   const mayChangeShared = <C extends typeof panes | typeof places | typeof vaultRules>(col: C): MayChange<C> => (change, by) => {
     if (!team) return { yes: true };
-    if (by.restores && !by.maintains) return { yes: false, ...maintainerRefusal };
+    if (!by.maintains) return { yes: false, ...maintainerRefusal };
     const blocked = change.is === "create" ? gate.blockedRecord(col, change.key, change.set)
       : change.is === "restore" ? gate.blockedRecord(col, change.key, change.before)
       : change.is === "change" ? gate.blockedField(col, change.key, change.before, change.field, change.new)
@@ -255,7 +253,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           const op = asked.operation, input = asked.input as { scope?: string; action?: string; stage?: string } | undefined;
           const shared = op === restoreSnapshot || op === splitModule.operations.moveDeviceRulesToVault ||
             op === splitModule.operations.updatePane && !(input?.scope === "device" && (input.action === "hide" || input.action === "show")) ||
-            (op === updateRules || op === importRules || op === followPaths && asked.via !== "automatic") && input?.scope === "vault" ||
+            (op === updateRules || op === importRules || op === followPaths) && input?.scope === "vault" ||
             op === restoreStep && (input?.stage === "begin" || input?.stage === "vault");
           if (shared) gate.requireMaintainer(asked.by);
         }
@@ -374,7 +372,8 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       },
 
       createInPane: {
-        async run({ pane, kind, folder, name }) {
+        async run(input, caller) {
+          const { pane, kind, folder, name } = input;
           const resolved = engine.resolve(context);
           const dState = engine.readDeviceState(context);
           engine.syncClassifier(context);
@@ -406,6 +405,17 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           if (!name?.trim()) {
             for (let n = 1; vaultFiles?.get(outPath); n++) outPath = prefix + itemName + " " + n + suffix;
           }
+          if (engine.isStoreRoot(outPath) || engine.isProtected(outPath) || protectedPath(outPath, engine.configDir()) ||
+              outPath.split("/").some(part => !part || part === "." || part === ".." || /[\\:\x00-\x1f]/.test(part))) {
+            throw new Refusal("protected", { zh: "不能在此处新建文件或文件夹。", en: "Files and folders cannot be created here." });
+          }
+          if (team) {
+            const allowed = guard?.mayCreate?.(outPath, caller.by);
+            if (!allowed) throw refused("rights-unknown");
+            if (!allowed.yes) throw new Refusal(allowed.code, allowed.says);
+          }
+          const may = caller.may(splitModule.operations.createInPane, { ...input, folder: targetFolder });
+          if (!may.yes) throw new Refusal(may.code, may.says);
           if (host?.createFile) return { path: await host.createFile(outPath, kind), pane: targetPane.id };
           if (kind !== "note" || !vaultFiles || vaultFiles.get(outPath) || !await vaultFiles.write(outPath, null, "")) {
             throw new Refusal("conflict", { zh: "未能新建，请检查名称。", en: "Cannot create this item. Check its name." });
@@ -431,8 +441,8 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       followPaths: {
         ...review,
         do(tx, { scope, moves }) {
-          if (scope === "vault" && (tx.via !== "automatic" || !observed.has(batch(moves)))) gate.requireMaintainer(tx.by);
-          follow(engine, tx, scope, moves, policyRun);
+          if (scope === "vault") gate.requireMaintainer(tx.by);
+          follow(engine, tx, scope, moves, !moves.length && tx.via === "automatic");
           engine.markDirty();
           return {};
         },

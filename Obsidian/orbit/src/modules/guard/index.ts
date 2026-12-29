@@ -322,6 +322,10 @@ export default implement(guardModule, (context, caller) => {
       ...guardOldKindGifts,
       "guard.check": {
       get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
+      mayCreate(path, by) {
+        if (privacy(path) === "unknown") return undefined;
+        return team.place({ does: "create", path }, by) ?? { yes: true };
+      },
       excluded(path) {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
         return context.signal.aborted || privacy(clean, false) === "private" ||

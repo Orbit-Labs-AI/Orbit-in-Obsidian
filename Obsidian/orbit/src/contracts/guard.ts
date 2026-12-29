@@ -1,7 +1,7 @@
 import {
   isPrivateVaultPath,
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
-  Refusal, updateSettings, whole, type Name, type Of,
+  Refusal, updateSettings, whole, type By, type May, type Name, type Of,
 } from "../kernel/index.ts";
 import { recordRule } from "./access.ts";
 import { maintainers } from "./maintainers.ts";
@@ -95,6 +95,7 @@ type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces,
 export interface Guard {
   readonly generation: number;
   readonly limit: number;
+  mayCreate?(path: string, by: By): May | undefined;
   excluded(path: string): boolean;
   beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover" | "merge"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
