@@ -315,6 +315,36 @@ test("a cached hit renamed into a closed folder is gone before the batched renam
   v.end();
 });
 
+test("a cold item search uploads after worker startup and replays its set after a reset", async () => {
+  const v = setup(true), view = new AbortController();
+  let sent = false, loads = 0;
+  v.keep.onReset(() => { sent = false; });
+  const query = async () => {
+    const pages = v.keep.find({ words: "needle", kinds: ["task"] }, view.signal, run => {
+      if (!sent) {
+        v.keep.sendItems({ do: "items", set: "one", begins: true, items: [
+          { kind: "task", item: "task:1", title: "needle" },
+        ] });
+        sent = true;
+        loads++;
+      }
+      return run("one");
+    });
+    let result = await pages.next();
+    while (!result.done) result = await pages.next();
+    return result.value.found[0]?.item;
+  };
+  const first = query();
+  await v.world.run(v.world.now + 100);
+  assert.equal(await first, "task:1");
+  v.keep.folders(["Closed"]);
+  const second = query();
+  await v.world.run(v.world.now + 100);
+  assert.equal(await second, "task:1");
+  assert.equal(loads, 2);
+  view.abort(); v.end();
+});
+
 test("an edit made during a read is rechecked and a rebuild does not write to the vault", async () => {
   const v = setup(true);
   v.disk.seed("Page.md", "hit");

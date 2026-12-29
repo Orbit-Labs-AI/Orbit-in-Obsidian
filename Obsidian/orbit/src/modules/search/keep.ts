@@ -24,6 +24,8 @@ interface Home {
   moved(notes: { read: number; all: number }): void;
 }
 
+type Pages = AsyncGenerator<Answer, Answer>;
+type WithItems = (run: (set: string | null) => Pages) => Pages;
 const release = "search:release", ahead = "search:ahead";
 const same = (old: NamedFile, next: NamedFile) =>
   old.changed === next.changed && old.bytes === next.bytes && old.created === next.created;
@@ -300,9 +302,10 @@ export class SearchKeep {
 
   sendItems(message: Extract<ToIndex, { do: "items" }>) {
     if (this.#awake) this.#line!.send(message);
+    else if (message.items) throw new Refusal("stopped", { zh: "请重新搜索。", en: "Run the search again." });
   }
 
-  async *find(input: FindInput, signal: AbortSignal, set: string | null = null): AsyncGenerator<Answer, Answer> {
+  async *find(input: FindInput, signal: AbortSignal, withItems?: WithItems): Pages {
     this.#home.work.forget(release);
     this.#requests++;
     const cancel = () => {
@@ -315,7 +318,8 @@ export class SearchKeep {
         if (!this.#available) return unavailable();
         if (!this.#views || !this.#awake || this.#listing) await this.#refresh();
         if (version !== this.#version) continue;
-        const pages = this.#line!.find(input, signal, set);
+        const run = (set: string | null) => this.#line!.find(input, signal, set);
+        const pages = withItems ? withItems(run) : run(null);
         try {
           for (;;) {
             const step = await pages.next();
