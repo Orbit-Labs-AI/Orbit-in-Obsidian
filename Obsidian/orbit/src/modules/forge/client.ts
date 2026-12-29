@@ -1,0 +1,285 @@
+import { repository } from "../../contracts/project.ts";
+import type { Net } from "../../contracts/services.ts";
+import type { Item, Message, Mode, Problem, Reading } from "../../contracts/forge.ts";
+import { Refusal, type Context } from "../../kernel/index.ts";
+
+const api = "https://api.github.com";
+export const lifetime = 60_000;
+type RecordOf = Record<string, unknown>;
+type Timing = Pick<Context, "work" | "now" | "signal">;
+type Row = { value: Item; id: number; node: string };
+type Comment = { value: Message; id: number };
+type Page<T> = { url: string; tag: string; rows: T[]; next: string };
+type Copy = { size: number; answer: Reading; items: Page<Row>[]; comments: Page<Comment>[]; reviews: Page<Comment>[] };
+class Failure extends Error {
+  readonly problem: Problem;
+  constructor(problem: Problem = "failed") { super(problem); this.problem = problem; }
+}
+export const empty = (why?: Problem): Reading => ({
+  source: "none", checked: 0, partial: false, items: [], conversation: [], ...(why && { problem: why }),
+});
+const object = (raw: unknown): RecordOf => {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Failure();
+  return raw as RecordOf;
+};
+const string = (raw: unknown, max = 65536): string => {
+  if (typeof raw !== "string" || raw.length > max) throw new Failure();
+  return raw;
+};
+const idOf = (id: unknown): number => {
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Failure();
+  return id;
+};
+function when(date: unknown) {
+  const time = string(date, 40);
+  if (!Number.isFinite(Date.parse(time))) throw new Failure();
+  return time;
+}
+const who = (raw: RecordOf) => raw.user === null ? "" : string(object(raw.user).login, 100);
+function row(raw: RecordOf, repo: string, number: number): Row {
+  const id = idOf(raw.number), pull = raw.pull_request !== undefined;
+  if ((number && number !== id) || string(raw.repository_url, 256).toLowerCase() !== api + "/repos/" + repo) throw new Failure("moved");
+  if ((raw.state !== "open" && raw.state !== "closed") || !Array.isArray(raw.labels)) throw new Failure();
+  const merged = pull ? object(raw.pull_request).merged_at : null;
+  if (merged != null && (raw.state !== "closed" || !when(merged))) throw new Failure();
+  const title = string(raw.title, 1024);
+  if (!title.trim() || raw.labels.length > 100) throw new Failure();
+  return { id, node: pull ? string(raw.node_id, 256) : "", value: {
+    number: id, title, kind: pull ? "pull" : "issue", state: merged ? "merged" : raw.state,
+    author: who(raw), updated: when(raw.updated_at), checks: pull ? "unknown" : "none",
+    labels: raw.labels.map(label => string(typeof label === "string" ? label : object(label).name, 100)),
+    ...(number && { body: raw.body === null ? "" : string(raw.body) }),
+  } };
+}
+function comment(raw: RecordOf, review: boolean): Comment {
+  return { id: idOf(raw.id), value: {
+    author: who(raw), body: raw.body === null ? "" : string(raw.body),
+    at: when(review ? raw.submitted_at : raw.created_at), ...(review && { review: string(raw.state, 32) }),
+  } };
+}
+
+function following(link: string, start: string, page: number): string {
+  const match = /<([^>]+)>;\s*rel="next"/i.exec(link);
+  if (!match) {
+    if (/\bnext\b/i.test(link)) throw new Failure();
+    return "";
+  }
+  const next = new URL(match[1]!), base = new URL(start);
+  const alias = /^\/repositories\/\d+(\/.*)$/.exec(next.pathname)?.[1];
+  if (next.origin !== api || next.username || next.password || next.hash || next.href.length > 1024 ||
+    (next.pathname !== base.pathname && alias !== base.pathname.replace(/^\/repos\/[^/]+\/[^/]+\//, "/")) ||
+    ![...base.searchParams].every(([key, value]) => next.searchParams.get(key) === value) ||
+    !(next.searchParams.get("page") === String(page + 1) || (!next.searchParams.has("page") && next.searchParams.has("after")))) throw new Failure();
+  return next.href;
+}
+
+const query = "query($ids:[ID!]!){nodes(ids:$ids){id ... on PullRequest {commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}";
+function checks(node: unknown, id: string): Item["checks"] {
+  const result = object(node);
+  const commits = object(result.commits).nodes;
+  if (result.id !== id || !Array.isArray(commits) || commits.length !== 1) throw new Failure();
+  const rollup = object(object(commits[0]).commit).statusCheckRollup;
+  if (rollup === null) return "none";
+  switch (object(rollup).state) {
+    case "SUCCESS": return "success";
+    case "ERROR": case "FAILURE": return "failure";
+    case "EXPECTED": case "PENDING": return "pending";
+    default: throw new Failure();
+  }
+}
+
+export class GitHub {
+  readonly #ctx: Timing;
+  readonly #net: Net;
+  readonly #token: string;
+  readonly #rejected: () => void;
+  readonly #copies = new Map<string, Copy>();
+  readonly #running = new Map<string, Promise<Reading>>();
+  #life = new AbortController();
+  #until = 0;
+  #closed = false;
+
+  constructor(ctx: Timing, net: Net, token: string, rejected: () => void) {
+    this.#ctx = ctx;
+    this.#net = net;
+    this.#token = token;
+    this.#rejected = rejected;
+    ctx.signal.addEventListener("abort", this.#stop, { once: true });
+  }
+
+  #stop = () => this.end();
+  end() {
+    this.#closed = true;
+    this.#ctx.signal.removeEventListener("abort", this.#stop);
+    this.clear();
+  }
+  clear() {
+    const old = this.#life;
+    this.#life = new AbortController();
+    this.#copies.clear();
+    this.#running.clear();
+    old.abort();
+  }
+
+  async verify(): Promise<{ login: string } | { problem: Problem }> {
+    if (this.#closed) return { problem: "signed-out" };
+    try {
+      const { data } = await this.#ctx.work.run({ signal: this.#life.signal }, caller => this.#ask(api + "/user", caller.signal));
+      const login = string(object(data).login, 100);
+      if (!login || this.#closed) throw new Failure();
+      return { login };
+    } catch (error) { return { problem: error instanceof Failure ? error.problem : "failed" }; }
+  }
+
+  read(repo: string, number = 0, mode: Mode = "open"): Promise<Reading> {
+    if (this.#closed || this.#ctx.signal.aborted) return Promise.resolve(empty("signed-out"));
+    if (!repository(repo) || !Number.isSafeInteger(number) || number < 0) return Promise.resolve(empty("failed"));
+    repo = repo.toLowerCase();
+    const key = repo + "#" + number, saved = this.#copies.get(key);
+    const age = this.#ctx.now() - (saved?.answer.checked ?? 0);
+    if (mode === "copy" || (mode === "open" && saved && age >= 0 && age < lifetime)) {
+      return Promise.resolve(saved ? { ...saved.answer, source: "copy" } : empty());
+    }
+    const active = this.#running.get(key);
+    if (active) return active;
+    const { signal } = this.#life;
+    const reading = this.#ctx.work.run({ signal }, caller => this.#load(repo, number, caller.signal, saved))
+      .then((copy): Reading => {
+        if (signal.aborted) return empty("signed-out");
+        this.#copies.delete(key);
+        this.#copies.set(key, copy);
+        let size = [...this.#copies.values()].reduce((total, kept) => total + kept.size, 0);
+        for (const [name, kept] of this.#copies) {
+          if (this.#copies.size <= 16 && size <= 4_000_000) break;
+          size -= kept.size;
+          this.#copies.delete(name);
+        }
+        return copy.answer;
+      }).catch((error: unknown): Reading => {
+        if (signal.aborted) return empty("signed-out");
+        const why = error instanceof Failure ? error.problem : "failed";
+        if (why === "rejected") { this.end(); this.#rejected(); }
+        else if (["denied", "missing", "gone", "moved"].includes(why)) this.clear();
+        else if (saved) return { ...saved.answer, source: "copy", partial: true, problem: why, ...this.#wait() };
+        return { ...empty(why), ...this.#wait() };
+      }).finally(() => { if (!signal.aborted) this.#running.delete(key); });
+    this.#running.set(key, reading);
+    return reading;
+  }
+
+  #wait() { return this.#until > this.#ctx.now() ? { until: this.#until } : {}; }
+  async #ask(url: string, signal: AbortSignal, tag = "", body?: string) {
+    signal.throwIfAborted();
+    if (this.#wait().until) throw new Failure("limited");
+    if (!this.#net.online) throw new Failure("offline");
+    const headers: Record<string, string> = {
+      "user-agent": "Orbit-in-Obsidian", authorization: "Bearer " + this.#token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28",
+      ...(tag && { "if-none-match": tag }), ...(body && { "content-type": "application/json" }),
+    };
+    const answer = await this.#net.open({ url, headers, why: "GitHub", most: 8 * 1024 * 1024,
+      ...(body && { method: "POST", body }),
+    }, signal).catch((error: unknown) => {
+      if (error instanceof Refusal && error.detail && typeof error.detail === "object" && "redirect" in error.detail) throw new Failure("moved");
+      throw new Failure(this.#net.online ? "failed" : "offline");
+    });
+    signal.throwIfAborted();
+    const { status, headers: h } = answer, now = this.#ctx.now();
+    const exhausted = h["x-ratelimit-remaining"] === "0", retry = h["retry-after"];
+    const until = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? "");
+    const reset = Number(h["x-ratelimit-reset"]) * 1000;
+    const limited = status === 429 || (status === 403 && (exhausted || !!retry));
+    if (exhausted || limited || retry) {
+      const barrier = Math.max(exhausted && Number.isSafeInteger(reset) ? reset : 0, Number.isSafeInteger(until) ? until : 0);
+      this.#until = Math.max(this.#until, barrier > now ? barrier : now + lifetime);
+    }
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let text = "";
+    for await (const chunk of answer.out) text += decoder.decode(chunk, { stream: true });
+    text += decoder.decode();
+    signal.throwIfAborted();
+    if (limited) throw new Failure("limited");
+    if (status === 401) throw new Failure("rejected");
+    if (status === 403) {
+      if (/secondary rate limit|abuse detection/i.test(text)) {
+        this.#until = Math.max(this.#until, now + lifetime);
+        throw new Failure("limited");
+      }
+      throw new Failure("denied");
+    }
+    if (status === 404) throw new Failure("missing");
+    if (status === 410) throw new Failure("gone");
+    if (status !== 200 && status !== 304) throw new Failure();
+    return { status, tag: h.etag ?? "", link: h.link, data: status === 200 ? JSON.parse(text) as unknown : undefined };
+  }
+
+  async #pages<T extends { id: number }>(start: string, parse: (raw: RecordOf) => T, signal: AbortSignal,
+    saved: Page<T>[] = [], max = 5, single = false) {
+    const pages: Page<T>[] = [], seen = new Set<number>();
+    let url = start, changed = false;
+    while (url && pages.length < max) {
+      const old = saved.find(page => page.url === url);
+      const tag = old && (single || old.next || old.rows.length < 100) ? old.tag : "";
+      let reply = await this.#ask(url, signal, tag);
+      if (reply.status === 304 && (!tag || (reply.tag && reply.tag.replace(/^W\//, "") !== tag.replace(/^W\//, "")))) {
+        reply = await this.#ask(url, signal);
+        if (reply.status === 304) throw new Failure();
+      }
+      const same = reply.status === 304;
+      changed ||= !same;
+      const data = single ? [reply.data] : reply.data;
+      if (!same && (!Array.isArray(data) || data.length > 100)) throw new Failure();
+      const rows = same ? old!.rows : (data as unknown[]).map(raw => parse(object(raw)));
+      const next = same && reply.link === undefined ? old!.next : following(reply.link ?? "", start, pages.length + 1);
+      if (next && (!rows.length || single || next === url || pages.some(page => page.url === next))) throw new Failure();
+      for (const row of rows) {
+        if (seen.has(row.id)) throw new Failure();
+        seen.add(row.id);
+      }
+      pages.push({ url, tag: reply.tag || (same ? tag : ""), rows, next });
+      url = next;
+    }
+    if (changed) for (const page of pages.slice(0, -1)) {
+      const check = await this.#ask(page.url, signal, page.tag);
+      if (check.status !== 304 || !page.tag) throw new Failure();
+    }
+    return pages;
+  }
+
+  async #load(repo: string, number: number, signal: AbortSignal, saved?: Copy): Promise<Copy> {
+    const base = api + "/repos/" + repo, path = base + "/issues";
+    const items = await this.#pages(number ? path + "/" + number : path + "?state=all&sort=updated&direction=desc&per_page=100",
+      raw => row(raw, repo, number), signal, saved?.items, 5, !!number);
+    const rows = items.flatMap(page => page.rows);
+    const values = rows.map(row => ({ ...row.value }));
+    let comments: Page<Comment>[] = [], reviews: Page<Comment>[] = [];
+    let problem: Problem | undefined, checking = false;
+    try {
+      if (number) {
+        comments = await this.#pages(path + "/" + number + "/comments?per_page=100", raw => comment(raw, false), signal, saved?.comments, 1);
+        if (values[0]?.kind === "pull") reviews = await this.#pages(base + "/pulls/" + number + "/reviews?per_page=100",
+          raw => comment(raw, true), signal, saved?.reviews, 1);
+      }
+      checking = true;
+      const pulls = rows.flatMap((row, i) => row.node ? [{ id: row.node, item: values[i]! }] : []);
+      for (let offset = 0; offset < pulls.length; offset += 100) {
+        const batch = pulls.slice(offset, offset + 100);
+        const body = JSON.stringify({ query, variables: { ids: batch.map(row => row.id) } });
+        const { data } = await this.#ask(api + "/graphql", signal, "", body);
+        const answer = object(data), nodes = object(answer.data).nodes;
+        if (answer.errors || !Array.isArray(nodes) || nodes.length !== batch.length) throw new Failure();
+        batch.forEach(({ id, item }, i) => { item.checks = checks(nodes[i], id); });
+      }
+    } catch (error) {
+      if (error instanceof Failure && (error.problem === "rejected" ||
+        (!checking && !["limited", "offline", "failed"].includes(error.problem)))) throw error;
+      if (saved && number && (!comments.length || (saved.reviews.length && !reviews.length))) throw error;
+      problem = error instanceof Failure ? error.problem : "failed";
+    }
+    const conversation = [...comments, ...reviews].flatMap(page => page.rows.map(row => row.value))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const partial = !!(problem || items.at(-1)?.next || comments.at(-1)?.next || reviews.at(-1)?.next);
+    const answer: Reading = { source: "live", checked: this.#ctx.now(), partial, items: values, conversation,
+      ...(problem && { problem }), ...this.#wait() };
+    return { answer, items, comments, reviews, size: JSON.stringify(answer).length };
+  }
+}
