@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { requests } from "../../../src/contracts/agent.ts";
+import { isActive, requests } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { privacy } from "../../../src/contracts/context.ts";
 import { connectProgram, listPrograms, programPaths, scanPrograms, type ProgramKind } from "../../../src/contracts/crew.ts";
@@ -107,7 +107,7 @@ export async function desk(t: TestContext, { more = [], onComputer = true, isTea
     },
     async over(request: NewRequest, ms = 8_000) {
       const row = () => lab.orbit.me.get(requests, request.ask.request);
-      for (const end = Date.now() + ms; ["working", "publishing"].includes(row()?.state ?? "working") && Date.now() < end;) { await lab.world.run(lab.world.now + 5); await wait(3); }
+      for (const end = Date.now() + ms; isActive(row()?.state ?? "waiting") && Date.now() < end;) { await lab.world.run(lab.world.now + 5); await wait(3); }
       await lab.pass(50);
       return [row()?.state, row()?.why ?? null] as const;
     },

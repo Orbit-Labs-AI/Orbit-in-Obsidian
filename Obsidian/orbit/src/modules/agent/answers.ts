@@ -1,4 +1,4 @@
-import { cannot, isActive, requests, settleRequest, type Handoff, type Why } from "../../contracts/agent.ts";
+import { BUILT_IN, cannot, isActive, requests, settleRequest, type Handoff, type Why } from "../../contracts/agent.ts";
 import {
   answerRefusals, answers, canRetryUndo, confirmAnswer, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type AnswerSource, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
 } from "../../contracts/answer.ts";
@@ -231,7 +231,7 @@ export class Answers implements Answering {
     this.#context.work.once(`partial:${request}`, "now", async from => {
       const row = this.#context.get(answers, request), asked = this.#context.get(requests, request);
       if (row?.state !== "kept" || row.why !== "broken" || row.whole || !asked || !["stopped", "failed"].includes(asked.state) ||
-        !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
+        row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
       let ready = await this.#fresh({ ...this.#plain(row), state: "writing", why: null, says: null });
       if (ready.state === "kept") return this.#keep(request, ready, row.$.revision);
       if (isNote(ready.to)) {
