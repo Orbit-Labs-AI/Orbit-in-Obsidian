@@ -249,7 +249,7 @@ export function isHidden(el: Element, ctx: InspectContext): boolean {
       }
     }
     if (!hidden && isSrHidden(el, ctx)) hidden = true;
-    if (!hidden && ownStyle.display !== "contents") {
+    if (!hidden && ownStyle.display !== "contents" && el !== ctx.rootEl) {
       const r = rectOf(el, ctx);
       if (r.width < 0.5 || r.height < 0.5) hidden = true;
     }

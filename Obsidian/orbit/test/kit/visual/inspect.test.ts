@@ -1553,3 +1553,33 @@ test("three planted faults turn red at the right elements while a healthy page s
   assert.ok(findings.some(f => f.code === "truncated-without-reveal" && f.target.selector.includes("orbit-cut-label")));
   assert.ok(findings.some(f => f.code === "text-clipped" && f.target.selector.includes("orbit-last-row")));
 });
+
+test("zero-height section root holding a fixed dialog taller than the viewport still reports clipped controls", () => {
+  const doc = new FakeDocument(800, 600, false);
+  const section = doc.el({
+    tag: "section",
+    rect: { left: 8, top: 8, width: 400, height: 0 },
+    clientWidth: 400,
+    clientHeight: 0,
+  });
+  const dialog = doc.el({
+    classes: ["orbit-tall-dialog"],
+    rect: { left: 0, top: 0, width: 300, height: 1800 },
+    style: { position: "fixed" },
+  });
+  const save = doc.el({
+    tag: "button",
+    classes: ["orbit-bottom-save"],
+    text: "Save",
+    rect: { left: 16, top: 1760, width: 80, height: 28 },
+    style: { position: "absolute" },
+  });
+  dialog.append(save);
+  section.append(dialog);
+  doc.body.append(section);
+
+  const findings = runInspect(section, { checks: ["unreachable-clipping"] });
+  assert.deepEqual(findings.map(f => f.code), ["element-clipped"]);
+  assert.ok(findings[0]!.target.selector.includes("orbit-bottom-save"));
+  assert.equal(findings[0]!.related, undefined);
+});

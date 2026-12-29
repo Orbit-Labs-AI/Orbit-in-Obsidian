@@ -78,6 +78,9 @@ const FIXTURE_HTML = `<!doctype html>
   .txt-b { position: absolute; left: 32px; top: 2px; }
   .occlude-box { position: relative; height: 48px; }
   .occluded-btn { position: absolute; left: 8px; top: 8px; width: 96px; height: 28px; }
+  .trapped-pane { width: 180px; height: 48px; overflow: hidden; margin-top: 8px; }
+  .trapped-list { width: 180px; height: 120px; overflow-y: auto; }
+  .trapped-row { height: 28px; line-height: 28px; }
   .stuck-panel { position: absolute; left: 0; top: 0; width: 140px; height: 44px; background: rgba(200,200,200,0.95); }
   .dialog-body { width: 200px; height: 48px; overflow: auto; border: 1px solid #ccc; }
   .dialog-wide { width: 340px; height: 24px; }
@@ -170,8 +173,17 @@ const FIXTURE_HTML = `<!doctype html>
       <span class="txt-b">Orbit Kernel</span>
     </div>
     <div class="occlude-box">
-      <button class="occluded-btn" type="button">Row action</button>
+      <button class="occluded-btn orbit-occluded-btn" type="button">Row action</button>
       <div class="stuck-panel"></div>
+    </div>
+    <div class="trapped-pane">
+      <div class="trapped-list">
+        <div class="trapped-row">Row 1</div>
+        <div class="trapped-row">Row 2</div>
+        <div class="trapped-row">Row 3</div>
+        <div class="trapped-row">Row 4</div>
+        <div class="trapped-row orbit-trapped-last">Last list row unreachable</div>
+      </div>
     </div>
     <div class="dialog-body">
       <div class="dialog-wide">Unexpected horizontal overflow inside dialog</div>
@@ -407,6 +419,8 @@ async function runBrowserCheck(): Promise<void> {
 
     const hasFailure = (code: Finding["code"], token: string) =>
       data.failing.some(f => f.code === code && f.target.selector.includes(token));
+    assert.equal(hasFailure("control-occluded", "orbit-occluded-btn"), true);
+    assert.equal(hasFailure("text-clipped", "orbit-trapped-last"), true);
     assert.equal(hasFailure("container-horizontal-spill", "orbit-blocked-scroll"), true);
     assert.equal(hasFailure("text-clipped", "orbit-glow-cut"), true);
     assert.equal(hasFailure("truncated-without-reveal", "orbit-no-reveal"), true);
