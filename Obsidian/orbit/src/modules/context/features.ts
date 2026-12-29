@@ -17,7 +17,7 @@ export const features = [
     id: "context.pack",
     zh: "组装本地请求上下文包",
     en: "Pack context for one local request",
-    what: "Reads notes, passages, tables, comment threads, tasks and projects as the caller and gives each source a citation for one local Ask.",
+    what: "Reads notes, passages, tables, visible comments and threads, tasks and projects as the caller and gives each source a citation for one local Ask.",
   },
   {
     id: "context.privacy",

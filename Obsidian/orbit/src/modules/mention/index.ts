@@ -1,5 +1,5 @@
 import { agentModule, drivers, requests as rows, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
-import { comments } from "../../contracts/comment.ts";
+import { comments, visibleComment } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
@@ -73,9 +73,14 @@ export function wireMention(context: Context): { readonly around: Around; readon
     }
     offers.renew();
   });
-  const madeIn = (source: Key): Known => {
+  const madeIn = (source: Key): Known | "hidden" => {
     if (!source.startsWith("comment:")) return "unsure";
-    try { return context.get(comments, source as Key<"comment">) || context.fate(comments, source as Key<"comment">) === "deleted" ? "here" : "never"; } catch (error) {
+    const id = source as Key<"comment">;
+    try {
+      if (visibleComment(context, id)) return "here";
+      const fate = context.fate(comments, id);
+      return fate === "unknown" ? "never" : fate === "on-its-way" ? "unsure" : "hidden";
+    } catch (error) {
       if (error instanceof Refusal) return "unsure";
       throw error;
     }
