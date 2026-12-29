@@ -6,7 +6,7 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { expectState, VaultDevice } from "./harness.ts";
 
-test("two devices apart give the same file two keys: both stay valid forever, agree on canonical key, and survive rename, delete, restore and restart", async () => {
+test("two devices apart give the same file two keys: both stay valid forever, agree on canonical key, and survive rename, delete, restore and restart", { tags: ["store.note-metadata-log"] }, async () => {
   const world = new World(30);
   const hub = new Hub(world);
   const mac = new VaultDevice(world, [], "ada");
@@ -106,7 +106,7 @@ test("two devices apart give the same file two keys: both stay valid forever, ag
   deepStrictEqual(mini.orbit.problems, []);
 });
 
-test("three devices apart give the same file three keys and all three converge across a rename", async () => {
+test("three devices apart give the same file three keys and all three converge across a rename", { tags: ["store.note-metadata-log"] }, async () => {
   const world = new World(31);
   const hub = new Hub(world);
   const a = new VaultDevice(world, [], "ada");
@@ -157,7 +157,7 @@ test("three devices apart give the same file three keys and all three converge a
   }
 });
 
-test("two moves to one path keep separate keys and one stable choice for new comments", async () => {
+test("two moves to one path keep separate keys and one stable choice for new comments", { tags: ["store.note-metadata-log"] }, async () => {
   const world = new World(55), hub = new Hub(world);
   const a = new VaultDevice(world, [], "ada"), b = new VaultDevice(world, [], "bob");
   for (const d of [a, b]) {
@@ -188,7 +188,7 @@ test("two moves to one path keep separate keys and one stable choice for new com
   }
 });
 
-test("a carrier departure survives restart and a replacement key reaches a third device before the move", async () => {
+test("a carrier departure survives restart and a replacement key reaches a third device before the move", { tags: ["store.note-metadata-log"] }, async () => {
   const world = new World(53);
   const hub = new Hub(world);
   const a = new VaultDevice(world, [], "ada");

@@ -635,7 +635,7 @@ test("solo devices witness each other only in private acts and an unknown profil
   await stranger.orbit.close();
 });
 
-for (const bad of [undefined, "{", "[3]"]) test(`a damaged private index (${bad}) rebuilds without changing devices or exposing records`, async () => {
+for (const bad of [undefined, "{", "[3]"]) test(`a damaged private index (${bad}) rebuilds without changing devices or exposing records`, { tags: ["store.device-caches"] }, async () => {
   const { me, orbit, local, disk } = await start();
   const item = await me.call(write, secret);
   await orbit.close();
