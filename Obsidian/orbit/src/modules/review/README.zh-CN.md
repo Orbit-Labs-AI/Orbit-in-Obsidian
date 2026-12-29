@@ -10,4 +10,4 @@
 - 无 Git 版本核验：`review.approve` 会保存通过时的笔记全文快照（`review.reviews.snapshot`）；之后无论在 Obsidian 内外修改正文，都会自动标为 `changed`，并可一键打开 `ui` 的 `Diff` 对比组件（`reviewDiff` 调用 `h(Diff, { before, after, names })`）查看改动并再次通过。
 - 结论归本人：`review.approve`、`review.send-back` 和 `review.reopen` 为 `agent: "never"`，点击、回车与 `Mod+Enter` 均携带本人按键；Agent 可以调用 `review.submit`、`review.revise`、`review.list` 和 `review.check`。
 - 双设备并发：两台设备同时作出的结论都会保留在 `decisions` 中；以较新版本的结论为准，另一条同时显示且不丢失；若针对完全相同的版本，退回优先于通过。
-- 界面：笔记顶部显示一行无边框细线审阅条（通过 `Screens.noteTop` 挂载），`review` 条目详情在 `detail` 弹窗中打开；收件箱待办入口（`inbox.waiting`）待 `inbox` 模块合入后接入。
+- 界面：笔记顶部显示一行无边框细线审阅条（通过 `Screens.noteTop` 挂载），`review` 条目详情在 `detail` 弹窗中打开，并将等待处理的审阅贡献给 `inbox.waiting`。

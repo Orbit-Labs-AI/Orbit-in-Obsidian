@@ -1,5 +1,5 @@
 import { drafts } from "../../contracts/editor.ts";
-import { threads, type NotePassage, type SelectionRow, type Thread } from "../../contracts/comment.ts";
+import { comments, projectThread, threads, type NotePassage, type SelectionRow, type Thread } from "../../contracts/comment.ts";
 import type { AnchorKey, Anchors, Evidence, Shown } from "../../contracts/anchor.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { By, Key, Look, Stop, Watch } from "../../kernel/index.ts";
@@ -23,18 +23,28 @@ export function passagesOf(rows: readonly Thread[], shown: ReadonlyMap<AnchorKey
 }
 
 export function watchPassages(
-  context: Pick<Watch, "live">, anchors: Anchors, same: Same, file: FileKey, show: (all: readonly NotePassage[]) => void,
+  context: Pick<Watch, "live" | "wrote">, anchors: Anchors, same: Same, file: FileKey, show: (all: readonly NotePassage[]) => void,
 ): Stop {
   let rows: readonly Thread[] = [], shown: ReadonlyMap<AnchorKey, Shown> | null = null, stopAnchors: Stop | undefined, ended = false;
   const tell = () => { if (shown && !ended) show(passagesOf(rows, shown)); };
-  const stopRows = context.live(threads, { where: row => row.anchors.length > 0 && same(row.on, file) }, found => {
-    rows = found;
+  const showRows = (visible: readonly Thread[]) => {
+    rows = visible;
     if (!rows.length) {
       stopAnchors?.();
       stopAnchors = undefined;
       shown = new Map();
     } else stopAnchors ??= anchors.watch(file, all => { shown = all; tell(); });
     tell();
+  };
+  let stopComments: Stop | undefined;
+  const stopRows = context.live(threads, { where: row => row.anchors.length > 0 && same(row.on, file) }, found => {
+    stopComments?.();
+    const covered = new Set(found.filter(row => Object.keys(row.covered).length).map(row => row.thread));
+    if (!covered.size) return showRows(found);
+    stopComments = context.live(comments, { where: row => !!row.thread && covered.has(row.thread) }, live => {
+      const byThread = Map.groupBy(live, row => row.thread);
+      showRows(found.filter(row => !covered.has(row.thread) || projectThread(context, row, byThread.get(row.thread) ?? []).thread));
+    });
   });
-  return () => { ended = true; stopRows(); stopAnchors?.(); };
+  return () => { ended = true; stopRows(); stopComments?.(); stopAnchors?.(); };
 }
