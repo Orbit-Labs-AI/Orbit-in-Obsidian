@@ -6,7 +6,7 @@ import {
 } from "../../../src/contracts/alphaino.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { BUILT_IN, drivers, requests } from "../../../src/contracts/agent.ts";
-import { contract, implement, key, operation, Orbit, shape, undo, writes } from "../../../src/kernel/index.ts";
+import { contract, flag, implement, key, operation, Orbit, shape, text, undo, writes } from "../../../src/kernel/index.ts";
 import { keepSources } from "../../../src/modules/alphaino/chats.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
@@ -16,8 +16,18 @@ const stage = operation({
   input: shape({ request: key("request"), on: requests.fields.on, run: key("run"), state: requests.fields.state }),
   writes: [writes(requests, { create: true, fields: ["state"] })],
 });
-const agent = contract({ id: "agent", collections: [requests, answers], points: [drivers], operations: { stage } });
+const writing = operation({
+  id: "agent.writing", feature: "agent.progress", name: label, what: label, does: "write", silent: true, agent: "asks",
+  input: shape({ request: key("request"), run: key("run"), words: text(100), whole: flag() }),
+  writes: [writes(answers, { create: true })],
+});
+const agent = contract({ id: "agent", collections: [requests, answers], points: [drivers], operations: { stage, writing } });
 const staged = implement(agent, () => ({ operations: {
+  writing(tx, { request, run, words, whole }) {
+    tx.create(answers, {
+      state: "writing", text: words, whole, agent: { id: BUILT_IN, session: run, model: null }, session: "here", drew: false,
+    }, { key: request });
+  },
   stage(tx, { request, on, run, state }) {
     if (tx.get(requests, request)) tx.change(requests, request, { state });
     else tx.create(requests, { state, run, on, digest: "", session: "here", until: "2099-01-01T00:00:00Z" }, { key: request });
@@ -120,6 +130,7 @@ test("a request owns its answer, not just its agent; active work blocks deletion
   await me.call(stage, { ...input, state: "working" });
   await assert.rejects(async () => remove(), { code: "at-work" });
   await me.call(stage, { ...input, state: "publishing" });
+  await me.call(writing, { ...answer, run });
   await assert.rejects(async () => remove(), { code: "at-work" });
   for (const other of [me, agent("run:another"), agent(run, "someone-else")]) {
     await assert.rejects(async () => other.call(addAnswer, answer), { code: "not-yours" });
@@ -185,6 +196,117 @@ test("the last exchange orders the list, a title filters it, and history pages n
   const older = (await me.call(getChat, { chat, before: latest })).out;
   assert.deepEqual([older.turns[0]?.words, older.left], [first.words, 0]);
   await assert.rejects(async () => me.call(getChat, { chat: other, before: latest }), { code: "missing" });
+});
+
+test("restoring or starting a chat cannot be undone over later words", { tags: ["alphaino.chat-list"] }, async t => {
+  const { me, orbit } = await open(t);
+  const started = await me.call(createQuestion, first);
+  await me.call(deleteChat, read, { expect: me.get(chats, chat)!.$.revision });
+  const restored = await me.call(restoreChat, read, { expect: orbit.store.lookUp.deleted(chats, chat)!.$.revision });
+  await me.call(createQuestion, { chat, words: "An hour later" });
+  for (const act of [restored.act!, started.act!]) await assert.rejects(async () => me.call(undo, { act }), { code: "changed" });
+  assert.deepEqual((await me.call(getChat, read)).out.turns.map(q => q.words), [first.words, "An hour later"]);
+});
+
+test("an offline deletion racing another device's next question has a visible conflict", { tags: ["alphaino.follow-devices"] }, async t => {
+  const a = await open(t);
+  await a.me.call(createQuestion, first);
+  const b = await open(t, { disk: a.disk.fork(), seed: 41 });
+  await a.me.call(deleteChat, read, { expect: a.me.get(chats, chat)!.$.revision });
+  await b.me.call(createQuestion, { chat, words: "On the ferry" });
+  for (const [from, to] of [[a, b], [b, a]] as const) {
+    for (const [name, body] of from.disk.data) if (!to.disk.data.has(name)) to.disk.data.set(name, body);
+    await to.orbit.store.look();
+    const row = to.me.get(chats, chat) ?? to.orbit.store.lookUp.deleted(chats, chat);
+    assert.ok(row?.$.open.some(one => one.is === "deleted-unseen"));
+    assert.equal([...to.me.all(turns)].length, 2);
+  }
+});
+
+test("only the exact answer being placed may appear, not a tool call during work or an altered retained answer", { tags: ["alphaino.live-answer"] }, async t => {
+  const { me, orbit } = await open(t);
+  await me.call(createQuestion, first);
+  const run = "run:held", as = orbit.as({ person: "ann", agent: { id: BUILT_IN, session: run } }, "agent");
+  const request = "request:kept", stamp = { request, run, on: [turn] } as const, input = { request, words: "Half", whole: false } as const;
+  await me.call(stage, { ...stamp, state: "working" });
+  await assert.rejects(async () => as.call(addAnswer, input), { code: "over" });
+  await me.call(stage, { ...stamp, state: "publishing" });
+  await assert.rejects(async () => as.call(addAnswer, input), { code: "over" });
+  await me.call(stage, { ...stamp, state: "stopped" });
+  await me.call(writing, { ...input, run });
+  await assert.rejects(async () => as.call(addAnswer, { ...input, whole: true }), { code: "over" });
+  await assert.rejects(async () => as.call(addAnswer, { ...input, words: "All" }), { code: "over" });
+  const { out } = await as.call(addAnswer, input);
+  assert.equal(me.get(turns, out.turn)?.whole, false);
+});
+
+test("source records cannot be backfilled, overwritten or undone; an exact retry is safe", { tags: ["alphaino.answer-sources"] }, async t => {
+  const { me, orbit } = await open(t);
+  const as = orbit.as({ person: "ann" }, "automatic"), run = "run:sealed";
+  const reading = { request: "request:sources", sources: [], left: 1, earlier: 0 } as const;
+  const stamp = { request: reading.request, run, on: [turn] } as const;
+  await assert.rejects(async () => keepSources(as, reading), { code: "missing" });
+  await me.call(stage, { ...stamp, state: "working" });
+  await keepSources(as, reading);
+  const row = me.get(readings, readingOf(reading.request))!;
+  await assert.rejects(async () => me.call(undo, { act: row.$.made.act }), { code: "not-allowed" });
+  await keepSources(as, reading);
+  await assert.rejects(async () => keepSources(as, { ...reading, left: 2 }), { code: "not-allowed" });
+  assert.equal(me.get(readings, row.reading)?.$.made.act, row.$.made.act);
+  const other = { ...reading, request: "request:closed" } as const;
+  await me.call(stage, { ...stamp, request: other.request, state: "answered" });
+  await assert.rejects(async () => keepSources(as, other), { code: "not-allowed" });
+});
+
+test("a duplicate whose look races the first log write is still the very same question", { tags: ["alphaino.chat"] }, async t => {
+  const { me, disk } = await open(t);
+  const paused = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  disk.hook = async (kind, path) => {
+    if (kind !== "write" || !path.startsWith("private/log/")) return;
+    paused.resolve();
+    await resume.promise;
+  };
+  const writing = Promise.resolve(me.call(createQuestion, first));
+  await Promise.race([paused.promise, writing.then(() => assert.fail("did not pause"))]);
+  resume.resolve();
+  for (let n = 0; n < 4; n++) await Promise.resolve();
+  const retry = Promise.resolve(me.call(createQuestion, first));
+  const [once, twice] = await Promise.all([writing, retry]);
+  assert.deepEqual(once.out, twice.out);
+  assert.equal([...me.all(turns)].length, 1);
+});
+
+test("changing attachments does not reset the chosen model or evict an older unsent question", { tags: ["alphaino.attach", "alphaino.model-choice"] }, async t => {
+  const { me } = await open(t);
+  await me.call(setNext, { chat: NEW, about: [], files: [], model: first.model, thinking: first.thinking });
+  await me.call(setNext, { chat: NEW, about, files });
+  const choice = () => { const row = me.get(nexts, nextOf(NEW)); return [row?.model, row?.thinking, row?.files]; };
+  assert.deepEqual(choice(), [first.model, first.thinking, files]);
+  for (let index = 0; index < 201; index++) {
+    const { out: { chat } } = await me.call(createQuestion, { words: "Boat " + index });
+    await me.call(setNext, { chat, about, files });
+    await me.call(setNext, { chat, about: [], files: [] });
+  }
+  assert.deepEqual(choice(), [first.model, first.thinking, files]);
+});
+
+test("a clipped pair does not give back a spare character, and renaming during the read does not lose the chat", { tags: ["alphaino.chat"] }, async t => {
+  const { me, disk } = await open(t);
+  await me.call(createQuestion, { turn, words: "?" });
+  await me.call(createQuestion, { chat, words: "a".repeat(199) + "🚢" });
+  const paused = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  disk.hook = async (kind, path) => {
+    if (kind !== "read" || !path.startsWith("private/")) return;
+    delete disk.hook;
+    paused.resolve();
+    await resume.promise;
+  };
+  const reading = Promise.resolve(me.call(getChat, { chat, budget: 200 }));
+  await Promise.race([paused.promise, reading.then(() => assert.fail("did not pause"))]);
+  await me.call(updateChat, { chat, title: "New name" });
+  resume.resolve();
+  const { out } = await reading;
+  assert.deepEqual([out.title, out.turns.length, out.left], ["New name", 1, 1]);
 });
 
 test("empty text cannot start a chat, clear its title or counterfeit its sources", { tags: ["alphaino.answer-sources", "alphaino.chat"] }, async t => {
