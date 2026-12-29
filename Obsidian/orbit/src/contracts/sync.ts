@@ -136,7 +136,7 @@ export const recordHold = operation({
   id: "sync.record-hold", feature: "sync.holds", does: "write", silent: true, agent: "never",
   name: { zh: "记录暂缓同步的批次", en: "Record a batch that holds sync" },
   what: { zh: "在本机保留批次信息，以便中断后继续。", en: "Keeps a local record so this batch can resume after an interruption." },
-  input: batch, output: held, writes: [setStop, removeStop],
+  input: batch, output: held, writes: [setStop],
 });
 export const syncHold = operation({
   id: "sync.hold", feature: "sync.holds", does: "reach", agent: "may",
@@ -144,11 +144,18 @@ export const syncHold = operation({
   what: { zh: "记录操作并等待当前同步结束。整批修改完成后用返回的编号继续同步。", en: "Records the operation and waits for the current sync to finish. Release the returned ID when the batch is complete." },
   input: batch, output: held, says: (input, language) => input.for[language],
 });
+const releaseInput = shape({ token: ticket, unfinished: maybe(flag()) });
+export const endHold = operation({
+  id: "sync.end-hold", feature: "sync.holds", does: "write", silent: true, agent: "never",
+  name: { zh: "核对并结束暂缓的批次", en: "Verify and close the held batch" },
+  what: { zh: "仅当本机的批次版本仍相同时才会结束。", en: "Closes the local batch only if its revision still matches." },
+  input: releaseInput, writes: [removeStop, writes(stops, { fields: ["left"] })],
+});
 export const syncRelease = operation({
-  id: "sync.release", feature: "sync.holds", does: "write", silent: true, agent: "may",
+  id: "sync.release", feature: "sync.holds", does: "reach", agent: "may",
   name: { zh: "结束暂缓同步的批次", en: "Finish a batch of changes" },
   what: { zh: "仅结束指定批次。未完成的批次继续暂缓同步。", en: "Releases only this batch. An unfinished batch continues to hold sync." },
-  input: shape({ token: ticket, unfinished: maybe(flag()) }), writes: [removeStop, writes(stops, { fields: ["left"] })],
+  input: releaseInput, says: (_, language) => language === "zh" ? "结束暂缓同步的批次" : "Finish a held sync batch",
 });
 export const syncPause = operation({
   id: "sync.pause", feature: "sync.control-commands", does: "write", silent: true, agent: "may", when: { device: "computer" },
@@ -161,7 +168,7 @@ export const syncResume = operation({
   id: "sync.resume", feature: "sync.control-commands", does: "write", silent: true, agent: "may", when: { device: "computer" },
   name: { zh: "继续同步", en: "Resume sync" },
   what: { zh: "继续本机暂停的同步，不影响尚未完成的批次。", en: "Resumes Git sync here without releasing unfinished batches." },
-  input: shape({}), writes: [removeStop],
+  input: shape({}), writes: [writes(stops, { fields: ["since", "until"] })],
   replaces: ["team/orbit-sync/operation/sync.resume"],
 });
 export const syncSettle = operation({
@@ -335,7 +342,7 @@ export const syncModule = contract({
   settings: [gitCarries],
   signals: [syncChanged],
   operations: {
-    syncChoose, chooseDevice, followAgain, syncHeld, syncHold, keepBranch, markEditing, syncNow, openSync, syncPause, syncPresence,
+    syncChoose, chooseDevice, endHold, followAgain, syncHeld, syncHold, keepBranch, markEditing, syncNow, openSync, syncPause, syncPresence,
     recordChoice, recordHold, syncRelease, syncResume, syncSettle, syncStatus,
   },
   gives: [

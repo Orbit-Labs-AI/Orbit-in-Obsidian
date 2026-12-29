@@ -1,7 +1,7 @@
 import { obsidianSync } from "../../contracts/obsidian-sync.ts";
 import { surroundings } from "../../contracts/services.ts";
 import {
-  decisions, gitCarries, recordChoice, recordHold, stops, syncDevice, syncHold, syncPause, syncRelease,
+  decisions, endHold, gitCarries, recordChoice, recordHold, stops, syncDevice, syncHold, syncPause, syncRelease,
   transport, type Transport,
 } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Context, type Name, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
@@ -74,15 +74,20 @@ export async function controls(context: Context, tell: () => void) {
     let count = 0;
     for (const prior of tx.all(stops)) {
       if (prior.token === "pause") continue;
-      if (prior.operation === input.operation) {
-        if (active.has(prior.token) && !prior.left) throw new Refusal("busy", prior.for);
-        tx.delete(stops, prior.token);
-      } else count++;
+      if (prior.operation === input.operation && active.has(prior.token) && !prior.left) throw new Refusal("busy", prior.for);
+      count++;
     }
     if (count >= 128) throw new Refusal("full", pending);
     const token = tx.create(stops, { ...input, since: tx.now, left: false });
     tx.onSaved(() => { active.add(token); reserved.delete(input.operation); road?.suspend(true); });
     return { token };
+  }
+
+  async function release(input: Of<typeof syncRelease.input>, turn: Speaker) {
+    const row = context.own.get(stops, input.token);
+    if (!row || input.token === "pause") throw changed();
+    await context.own.call(endHold, input, { expect: row.$.revision, signal: turn.signal });
+    update();
   }
 
   function finish(tx: Tx, { token, unfinished }: Of<typeof syncRelease.input>) {
@@ -123,6 +128,11 @@ export async function controls(context: Context, tell: () => void) {
         async run(input: Of<typeof syncHold.input>, turn: Speaker) {
           const { out } = await context.own.call(recordHold, input, { signal: turn.signal });
           try {
+            for (const row of context.own.all(stops)) {
+              if (row.token !== "pause" && row.token !== out.token && row.operation === input.operation && !active.has(row.token)) {
+                await release({ token: row.token }, turn);
+              }
+            }
             await road?.drained();
             turn.signal.throwIfAborted();
             return out;
@@ -133,7 +143,8 @@ export async function controls(context: Context, tell: () => void) {
           }
         },
       },
-      syncRelease: finish,
+      endHold: finish,
+      syncRelease: { run: release },
       syncPause(tx: Tx, { minutes }: Of<typeof syncPause.input>) {
         const until = minutes ? new Date(Date.parse(tx.now) + minutes * 60_000).toISOString() : null;
         const current = tx.get(stops, "pause");
@@ -142,7 +153,7 @@ export async function controls(context: Context, tell: () => void) {
         tx.onSaved(() => road?.suspend(true));
       },
       syncResume(tx: Tx) {
-        if (tx.get(stops, "pause")) tx.delete(stops, "pause");
+        if (tx.get(stops, "pause")?.since) tx.change(stops, "pause", { since: null, until: null });
       },
       recordChoice(tx: Tx, { version }: Of<typeof recordChoice.input>) {
         if (!broken || version !== broken) throw changed();
