@@ -14,10 +14,6 @@
     stroke-dasharray: 5 4;
   }
 
-  .orbit-ties-line[data-state="no"] {
-    stroke: var(--orbit-crit);
-  }
-
   .orbit-ties-verdict {
     position: fixed;
     z-index: 96;
