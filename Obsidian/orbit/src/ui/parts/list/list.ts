@@ -59,8 +59,10 @@ function Cells({ line, chosen, asked, how, doing }: Inside) {
   /** Two at most stand below the name: quiet words at the left and what ends the line, such as a day, at the right. */
   const told = facts.flatMap((fact, place) => fact.beside || isNothing(drawn[place]) ? [] : [{ fact, words: drawn[place] }]), end = told.findLast(({ fact }) => fact.end), first = quiet.length ? [] : told.filter(one => one !== end).slice(-1);
   const fact = ({ fact, words }: typeof told[number], last: boolean) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
-  const under = [...quiet, ...first.map(one => fact(one, false)), phone && line.open !== null && foldSign(line, doing.fold), end && fact(end, true)].filter(one => !isNothing(one));
-  return [name, acts, under.length > 0 && cell("under", under), !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
+  const second = [...quiet, ...first.map(one => fact(one, false)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
+  /** A day alone needs no line of its own: it ends the first one. */
+  const under = second.length && end ? [...second, fact(end, true)] : second;
+  return [name, !second.length && end && cell("end", fact(end, true)), acts, under.length > 0 && cell("under", under), !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
 }
 /** Where a line stands. The focus, the place and news above change only this. */
 function LineView({ index, away, stop, ...inside }: Outside) {

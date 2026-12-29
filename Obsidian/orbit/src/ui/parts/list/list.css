@@ -224,7 +224,7 @@
 
   /* In a narrow place a row has two lines at most: the name, and below its first letter two facts. The air between two rows is the same whether they have one line or two. */
   .orbit-list[data-slim] .orbit-list-line {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     align-content: center;
     column-gap: 0;
   }
@@ -233,8 +233,17 @@
     padding-block: 8px;
   }
 
+  .orbit-list-end {
+    grid-area: 1 / 2;
+    padding-inline-start: 12px;
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
   .orbit-list-under {
-    grid-area: 2 / 1;
+    grid-area: 2 / 1 / 3 / 3;
     display: flex;
     align-items: baseline;
     gap: 12px;
@@ -272,7 +281,7 @@
   }
 
   .orbit-list[data-slim] .orbit-list-actions {
-    grid-area: 1 / 2 / 3 / 3;
+    grid-area: 1 / 3 / 3 / 4;
   }
 
   .orbit-list[data-slim] .orbit-list-line:not(:has(> .orbit-list-under)) > .orbit-list-actions {
