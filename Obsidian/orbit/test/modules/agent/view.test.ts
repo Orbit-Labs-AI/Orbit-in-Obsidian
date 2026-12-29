@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { stopRequest } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
+import type { FieldsService } from "../../../src/contracts/editor.ts";
 import { commentOf, type CommentAct } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
-import { lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
+import { drawRequests, lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Desk, no, refused, TEXT } from "./desk.ts";
+import { NOTE, NoteDesk } from "./note-desk.ts";
 
 const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", over: null, seen: "1" } as const;
 const changed = { ...kept, now: "Ten pay.", seen: "2" } as const;
@@ -31,12 +34,43 @@ test("the button names what will happen, also for an answer that is not finished
 test("the line at a request says what became of the answer, apart from how the run ended", { tags: ["agent.progress"] }, () => {
   for (const state of ["writing", "undoing"] as const) {
     const pending = lineOf("answered", { state });
-    assert.equal(pending.mark, "waiting");
-    assert.match(pending.says[1], state === "writing" ? /saved/ : /taken back/);
+    assert.equal(pending.mark, "running");
+    assert.deepEqual(pending.says, state === "writing" ? ["正在写入", "Being written"] : ["正在撤销", "Being taken back"]);
+    const doubtful = lineOf("failed", { state, why: "unclear" });
+    assert.equal(doubtful.mark, "failed");
+    assert.match(doubtful.says[0], /复制回答/);
+    assert.match(doubtful.says[1], /copy the answer/);
   }
   const says = (state: "answered" | "stopped", became: "placed" | "dropped" | "undone" | null) => lineOf(state, became ? { state: became } : undefined).says[1];
   assert.deepEqual([says("answered", "placed"), says("answered", "dropped"), says("answered", "undone")], ["Answered", "The answer was thrown away", "The answer was taken back"]);
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
+});
+
+test("an unconfirmed answer can be read and copied, but no press can alter it", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ raw: pane.text, panes: [pane] }); return then(write === null); };
+  await desk.go();
+  const { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
+  let copied = "";
+  Object.defineProperty(win, "navigator", { configurable: true, value: { clipboard: { writeText: async (text: string) => { copied = text; } } } });
+  const fields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; } })) as unknown as FieldsService;
+  try {
+    await drawRequests(desk.answering, () => ({ host, fields }))({
+      el, signal: life.signal, input: { on: sent.ask.request, done: true }, title() {}, close() {}, pressed: () => desk.orbit.press(),
+    }, desk.orbit.stay(desk.orbit.me, life.signal));
+    await desk.pass();
+    flushFrames();
+    assert.ok(el.textContent?.includes(TEXT), el.textContent ?? "empty");
+    assert.match(el.textContent!, /Check the original place/);
+    const buttons = [...el.querySelectorAll("button")];
+    assert.deepEqual(buttons.map(button => button.textContent?.trim()), ["Copy the answer"]);
+    buttons[0]!.click();
+    await desk.pass();
+    flushFrames();
+    assert.equal(copied, TEXT);
+    assert.equal(desk.became(sent)?.state, "writing");
+    assert.equal(errors.length, 0, String(errors[0]));
+  } finally { dispose(); }
 });
 
 test("the line of an answer says in both languages how many newer replies it doesn't know", { tags: ["agent.progress"] }, () => {

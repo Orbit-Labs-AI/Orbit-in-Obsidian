@@ -82,7 +82,9 @@ export class MemoryPages implements Pages {
   #join(path: string): boolean {
     const raw = this.files.get(path), panes = this.panes(path), base = this.#base.get(path)
     if (raw === undefined || !panes.length || raw === base) return true
-    const was = new FileText(base!).text, theirs = diffChanges(was, new FileText(raw).text), ours = diffChanges(was, panes[0]!.text)
+    const saved = new FileText(raw).text
+    if (saved === panes[0]!.text) { this.#base.set(path, raw); return true }
+    const was = new FileText(base!).text, theirs = diffChanges(was, saved), ours = diffChanges(was, panes[0]!.text)
     if (theirs.some(a => ours.some(b => !(a.to <= b.from || b.to <= a.from) || (a.from === a.to && b.from === b.to && a.from === b.from)))) return false
     const mine = ChangeSet.of(ours, was.length), joined = ChangeSet.of(theirs, was.length).map(mine).apply(panes[0]!.state.doc).toString()
     for (const pane of panes) this.#show(pane, joined)
