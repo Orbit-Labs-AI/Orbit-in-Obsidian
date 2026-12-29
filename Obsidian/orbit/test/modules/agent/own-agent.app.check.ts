@@ -32,6 +32,7 @@ const small = async (name: string) => {
     document.body.classList.toggle("theme-light", !night);
     (window as any).app.plugins.plugins.orbit.shell.host.language.value = language;
   }, night, language);
+  await hand.run(() => { const { leftSplit, rightSplit } = (window as any).app.workspace; leftSplit.collapse(); rightSplit.collapse(); });
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 2, mobile: true });
   await look(true, "zh");
   await new Promise(done => setTimeout(done, 400));
