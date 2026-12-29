@@ -196,7 +196,7 @@
 | `competing` | [`decision.vote`](decision.zh-CN.md) | 问题或选项有两个版本，请先选定一个。 |
 | `conflict` | [`component.add-row`](component.zh-CN.md) | 这一行可能已经加过，请先看一下表格。 |
 | `conflict` | [`docmodel.patch`](docmodel.zh-CN.md) | 无法确定之前那次是否已经写入。 |
-| `cross-person` | [`agent.start-part`](agent.zh-CN.md) | 来自他人的请求不能拆分成多个 Agent 分工执行。 |
+| `cross-person` | [`agent.start-part`](agent.zh-CN.md) | 来自他人的请求不能拆成多个 Swarm 子任务。 |
 | `cut` | [`docmodel.patch`](docmodel.zh-CN.md) | 只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。 |
 | `damaged` | [`search.list-excerpts`](search.zh-CN.md) | 这个文件已损坏，无法读取 |
 | `day-limit` | [`agent.create-request`](agent.zh-CN.md) | {person} 的这台设备今天接收的请求已满，本地零点后再试。 |
@@ -238,7 +238,7 @@
 | `denied` | [`forge.update-item`](forge.zh-CN.md) | GitHub 不允许这个账号在此执行这项操作。 |
 | `denied` | [`guard.hand-over-maintainers`](guard.zh-CN.md) | 只有已验证的超级管理员可以任免维护者。 |
 | `denied` | [`sync.resolve-conflict`](sync.zh-CN.md) | 你没有修改这个文件的权限。两个版本都已保留。 |
-| `depth-limit` | [`agent.start-part`](agent.zh-CN.md) | 分工最多嵌套两层，不能继续向下拆分。 |
+| `depth-limit` | [`agent.start-part`](agent.zh-CN.md) | Swarm 最多嵌套两层，不能继续向下拆分。 |
 | `details-changed` | [`memory.merge`](memory.zh-CN.md) | 说明在读过之后又改了，请重新读一遍 |
 | `details-changed` | [`memory.update`](memory.zh-CN.md) | 说明在读过之后又改了，请重新读一遍 |
 | `drag-in-progress` | [`layout.apply-team-layout`](layout.zh-CN.md) | 正在拖放中，请松手后再切换布局。 |
@@ -804,9 +804,9 @@
 | `not-trusted` | [`agent.purge-requests`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
 | `not-trusted` | [`agent.receive-request`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
 | `not-trusted` | [`agent.resume-request`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
-| `not-trusted` | [`agent.start-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止分工。 |
+| `not-trusted` | [`agent.start-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止 Swarm 子任务。 |
 | `not-trusted` | [`agent.start-request`](agent.zh-CN.md) | 这台设备没有确认这个请求 |
-| `not-trusted` | [`agent.stop-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止分工。 |
+| `not-trusted` | [`agent.stop-part`](agent.zh-CN.md) | 只有这台设备的本人可以管理其他 Agent 程序或停止 Swarm 子任务。 |
 | `not-trusted` | [`agent.stop-request`](agent.zh-CN.md) | 只有这台设备的本人可以停止请求 |
 | `not-trusted` | [`agent.undo-proposal`](agent.zh-CN.md) | 只有本人可以撤销修改建议 |
 | `not-voting` | [`decision.apply`](decision.zh-CN.md) | 现在不能投票 |

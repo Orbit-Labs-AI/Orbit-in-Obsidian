@@ -1,5 +1,5 @@
 import { getHelp, skillTexts, type SkillTexts } from "../../contracts/tool.ts";
-import { updateSettings, type Context, type Eye, type Language, type Of } from "../../kernel/index.ts";
+import type { Context, Eye, Language, Of } from "../../kernel/index.ts";
 import { guideAccess, type GuideWhenEnv } from "../../shared/guide/index.ts";
 import { loadGuideBody, loadGuideMeta } from "../../ui/guide-pack.ts";
 import { Catalogue, formatOperationDetail, formatOperationShort, paginate, permissionTag } from "./catalogue.ts";
@@ -59,7 +59,7 @@ export function createHelpHandler(context: Context, catalogue: Catalogue) {
       const rest = lowerAbout === "guide" ? "" : about.slice(6).trim();
       const env: GuideWhenEnv = {
         workspace,
-        role: workspace === "team" && context.own.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" : undefined,
+        role: workspace === "team" && eye.by.person === context.me && context.role() === "maintainer" ? "maintainer" : undefined,
       };
       const access = guideAccess(await loadGuideMeta(), env);
       if (!rest) {
@@ -89,7 +89,7 @@ export function createHelpHandler(context: Context, catalogue: Catalogue) {
         if (readable.redirectedFrom) {
           lines.push(language === "zh"
             ? `（已从当前不可见的 guide/${readable.redirectedFrom} 转到本页）`
-            : `(Redirected here from guide/${readable.redirectedFrom}, which is not visible in this workspace)`);
+            : `(Redirected here from guide/${readable.redirectedFrom}, which is not visible to you)`);
         }
         lines.push("", readable.markdown);
         return paginate(lines.join("\n"), part);

@@ -5,13 +5,11 @@ import { test } from "node:test";
 import { emptyPackedGuide, packBytes } from "../../../scripts/guide-pack.ts";
 import { drivers } from "../../../src/contracts/agent.ts";
 import { getHelp, limits, skillTexts, toolModule } from "../../../src/contracts/tool.ts";
-import { agentEntry, collection, contract, give, key, offer, operation, shape, text, writes, type Context, type Eye } from "../../../src/kernel/index.ts";
+import { agentEntry, collection, contract, give, key, offer, operation, shape, text, writes } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { bundledSkillTexts } from "../../../src/platform/skills.ts";
 import type { GuideBody, GuideMeta } from "../../../src/shared/guide/index.ts";
 import { loadGuideBody, loadGuideMeta, setGuidePackForTest } from "../../../src/ui/guide-pack.ts";
-import type { Catalogue } from "../../../src/modules/tool/catalogue.ts";
-import { createHelpHandler } from "../../../src/modules/tool/help.ts";
 import { serveSkill } from "../../../src/modules/tool/skills.ts";
 import { drive, start, words } from "../../kernel/review/desk.ts";
 
@@ -330,41 +328,81 @@ test("tool.help lists and resolves guide/<page> in the active language without e
     }
     const missZh = await world.finish(device.orbit.me.call(getHelp, { about: "guide/不存在", language: "zh" }));
     assert.match(missZh.out.text, /没有找到指南页面/);
+
+    setGuidePackForTest(emptyPackedGuide());
+    await Promise.all([loadGuideMeta(), loadGuideBody()]);
+    const noPack = await world.finish(device.orbit.me.call(getHelp, { about: "guide/start", language: "en" }));
+    assert.match(noPack.out.text, /No guide page/i);
   } finally {
     await device.close();
     setGuidePackForTest(undefined);
   }
+});
 
-  const stubCatalogue = {} as unknown as Catalogue;
-  const stubEye = { by: { person: "owner" } } as unknown as Eye;
-  const stubContext = (kind: "solo" | "team", maintainer: boolean) => ({
-    workspace: { kind },
-    has: () => false,
-    say: (pair: { zh: string; en: string }) => pair.en,
-    own: { may: () => ({ yes: kind === "team" && maintainer }) },
-  }) as unknown as Context;
+async function startTeamGuideKernel(role?: "maintainer") {
+  const packed = { ...emptyPackedGuide(), meta: packBytes(JSON.stringify(syntheticGuideMeta)), body: packBytes(JSON.stringify(syntheticGuideBody)) };
+  const toolPart = modules.find(({ of }) => of === toolModule)!;
+  const host = contract({ id: "agent", name: words("test agent"), uses: [agentEntry] });
+  const { world, device } = await start([toolPart, drive(host, () => ({}))], "ada");
+  await device.close();
+  const baseSetup = device.setup.bind(device);
+  device.setup = () => {
+    const s = baseSetup();
+    return {
+      ...s,
+      person: "ada",
+      workspace: { kind: "team" as const, name: "Team" },
+      environment: { device: "computer" as const, ...(role ? { role } : {}) },
+    };
+  };
+  setGuidePackForTest(packed);
+  await Promise.all([loadGuideMeta(), loadGuideBody()]);
+  await device.open();
+  await world.finish(device.orbit.part("agent").start());
+  await world.finish(device.orbit.part("tool").start());
+  return { world, device };
+}
 
+test("tool.help guide/<page> serves maintainer pages to the local maintainer in a real team kernel, never a cross-actor", { tags: ["tool.help"] }, async () => {
+  const { world, device } = await startTeamGuideKernel("maintainer");
   try {
-    setGuidePackForTest(packed);
-    const teamMember = createHelpHandler(stubContext("team", false), stubCatalogue);
-    const teamList = await teamMember({ about: "guide/", language: "en" }, stubEye);
-    assert.match(teamList.text, /guide\/team-space/);
-    assert.doesNotMatch(teamList.text, /guide\/lead-space/);
-    const teamPage = await teamMember({ about: "guide/team-space", language: "en" }, stubEye);
-    assert.match(teamPage.text, /TEAM_ONLY_SECRET_BODY/);
-    const leadAsMember = await teamMember({ about: "guide/lead-space", language: "en" }, stubEye);
-    assert.match(leadAsMember.text, /No guide page/i);
-    assert.doesNotMatch(leadAsMember.text, /MAINTAINER_ONLY_SECRET_BODY/);
+    const maintainerList = await world.finish(device.orbit.me.call(getHelp, { about: "guide/", language: "en" }));
+    assert.match(maintainerList.out.text, /guide\/start/);
+    assert.match(maintainerList.out.text, /guide\/team-space/);
+    assert.match(maintainerList.out.text, /guide\/lead-space/);
 
-    const maintainer = createHelpHandler(stubContext("team", true), stubCatalogue);
-    const leadAsMaintainer = await maintainer({ about: "guide/lead-space", language: "zh" }, stubEye);
-    assert.match(leadAsMaintainer.text, /维护者专属私密标记/);
+    const maintainerLead = await world.finish(device.orbit.me.call(getHelp, { about: "guide/lead-space", language: "en" }));
+    assert.match(maintainerLead.out.text, /MAINTAINER_ONLY_SECRET_BODY/);
+    const maintainerLeadZh = await world.finish(device.orbit.me.call(getHelp, { about: "guide/lead-space", language: "zh" }));
+    assert.match(maintainerLeadZh.out.text, /维护者专属私密标记/);
 
-    setGuidePackForTest(emptyPackedGuide());
-    const soloEmpty = createHelpHandler(stubContext("solo", false), stubCatalogue);
-    const noPack = await soloEmpty({ about: "guide/start", language: "en" }, stubEye);
-    assert.match(noPack.text, /No guide page/i);
+    const other = device.orbit.as({ person: "lin" }, "window");
+    const otherList = await world.finish(other.call(getHelp, { about: "guide/", language: "en" }));
+    assert.match(otherList.out.text, /guide\/team-space/);
+    assert.doesNotMatch(otherList.out.text, /guide\/lead-space/);
+    const otherLead = await world.finish(other.call(getHelp, { about: "guide/lead-space", language: "en" }));
+    assert.match(otherLead.out.text, /No guide page/i);
+    assert.doesNotMatch(otherLead.out.text, /MAINTAINER_ONLY_SECRET_BODY/);
   } finally {
+    await device.close();
+    setGuidePackForTest(undefined);
+  }
+});
+
+test("tool.help guide/<page> hides maintainer pages from a team member in a real team kernel", { tags: ["tool.help"] }, async () => {
+  const { world, device } = await startTeamGuideKernel();
+  try {
+    const list = await world.finish(device.orbit.me.call(getHelp, { about: "guide/", language: "zh" }));
+    assert.match(list.out.text, /guide\/team-space/);
+    assert.doesNotMatch(list.out.text, /guide\/lead-space|维护者空间/);
+
+    const teamPage = await world.finish(device.orbit.me.call(getHelp, { about: "guide/team-space", language: "zh" }));
+    assert.match(teamPage.out.text, /团队专属私密标记/);
+    const leadPage = await world.finish(device.orbit.me.call(getHelp, { about: "guide/lead-space", language: "zh" }));
+    assert.match(leadPage.out.text, /没有找到指南页面/);
+    assert.doesNotMatch(leadPage.out.text, /维护者专属私密标记|MAINTAINER_ONLY_SECRET_BODY/);
+  } finally {
+    await device.close();
     setGuidePackForTest(undefined);
   }
 });
