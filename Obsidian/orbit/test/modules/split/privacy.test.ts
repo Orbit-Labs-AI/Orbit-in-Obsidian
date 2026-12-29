@@ -148,6 +148,7 @@ test("a later rename cannot repeat a now-private original spelling or undo origi
   await move("Shared", "Later");
   await meet();
   assert.ok(!edits().includes("Notes"));
+  assert.deepEqual(ann.orbit.problems.map(p => p.where), []);
   assert.ok(!JSON.stringify(ben.orbit.me.get(vaultRules, "default")!.legacy).includes("Notes"));
   const active = [...ben.orbit.me.all(places)].find(row => row.kind === "audit")!;
   assert.ok(active);

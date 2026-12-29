@@ -1,6 +1,6 @@
 import {
   restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, markKind, panes, places,
-  saveLocalRules, snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, toggleKindVisibility, togglePane,
+  saveLocalRules, snapshots, splitHost, splitModule, switchSection, updatePane, updateRules, vaultRules, toggleKindVisibility, togglePane,
   settingShowHidden, settingHiddenExceptions, settingLayout, toggleUnified, openFiles,
   type FolderEntry, type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
@@ -34,6 +34,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   const host = optionalService<SplitHostAdapter>(context, splitHost);
   const engine = new SplitEngine(context, vaultFiles, host, privacy);
   const { gate } = engine;
+  const review = { checkUndo: gate.checkUndo, async look() { return context.newest(deviceRules); } };
 
   const paneKey = key("pane"), choiceKey = key("choice");
   const dots = host?.dots;
@@ -200,7 +201,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       for (const path of updated) {
         const folder = vaultFiles?.get(path)?.folder ?? false;
         const old = local.places[path];
-        const next: { section?: Of<typeof switchSection.input>["section"]; kind?: PlaceEntry["kind"] } = {
+        const next: { section?: Of<typeof switchSection.input>["section"]; kind?: NonNullable<PlaceEntry["kind"]> } = {
           ...(old?.section ? { section: old.section } : {}),
           ...(old?.kind ? { kind: old.kind } : {}),
         };
@@ -229,7 +230,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       const id = gate.key(path);
       const old = own ? devicePlaces[path] : tx.get(places, id);
       const before: PlaceEntry = { ...(old?.section ? { section: old.section } : {}), ...(old?.kind ? { kind: old.kind } : {}) };
-      const next: { section?: Of<typeof switchSection.input>["section"]; kind?: PlaceEntry["kind"] } = { ...before };
+      const next: { section?: Of<typeof switchSection.input>["section"]; kind?: NonNullable<PlaceEntry["kind"]> } = { ...before };
 
       if ("section" in input) {
         const { reason } = engine.classifier.explainSection(path, folder);
@@ -342,7 +343,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
     operations: {
       restoreStep: {
-        checkUndo: gate.checkUndo,
+        ...review,
         do(tx, { snapshot, stage }) {
           if (stage === "begin" || stage === "vault") checkTeam(tx);
           const rec = tx.get(snapshots, snapshot);
@@ -467,7 +468,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       },
 
       followPaths: {
-        checkUndo: gate.checkUndo,
+        ...review,
         do(tx, { scope, moves }) {
           if (scope === "vault" && !observed.has(batch(moves))) checkTeam(tx);
           follow(engine, tx, scope, moves, policyRun);
@@ -477,7 +478,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       },
 
       importRules: {
-        checkUndo: gate.checkUndo,
+        ...review,
         do(tx, { patterns, scope }) {
           if (scope === "device") {
             engine.ensureDeviceState(tx);
@@ -559,7 +560,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       },
 
       markKind: {
-        checkUndo: gate.checkUndo,
+        ...review,
         do: changePlace,
       },
 
@@ -627,7 +628,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       },
 
       undoLastChange: {
-        checkUndo: gate.checkUndo,
+        ...review,
         do(tx) {
           const choices = [...tx.all(places)].flatMap(row => {
             const prior = row.prior;
@@ -703,7 +704,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       status(_, eye) { return engine.status(eye); },
 
       switchSection: {
-        checkUndo: gate.checkUndo,
+        ...review,
         do: changePlace,
       },
 
@@ -739,7 +740,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       undoDeviceChange(tx, { entryId }) { return undoLocal(tx, entryId); },
 
       updatePane: {
-        checkUndo: gate.checkUndo,
+        ...review,
         do(tx, { action, pane, name, section, folders, order, scope }) {
           const current = [...engine.readConfiguredPanes(tx)];
 
@@ -809,14 +810,14 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
               ...p, folders: p.folders.filter(f => !assigned.has(f.path.toLowerCase())),
             });
           }
-          const { shared } = gate.share(tx, { panes: { next, settle: pane }, replacePaneFolders: true });
+          const { shared } = gate.share(tx, { panes: { next, ...(pane && { settle: pane }) }, replacePaneFolders: true });
           engine.markDirty();
           return { panes: shared && team ? next.map(p => ({ ...p, folders: p.folders.filter(f => gate.isShared(f.path)) })) : next };
         },
       },
 
       updateRules: {
-        checkUndo: gate.checkUndo,
+        ...review,
         do(tx, { scope, patterns, hiddenExceptions, places: nextPlaces, paneFolders, clearPlaces }) {
           const checked = engine.validatePatterns(patterns);
           if (!checked.ok) {

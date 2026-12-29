@@ -103,15 +103,14 @@ export function follow(engine: SplitEngine, tx: Tx, scope: string, moves: readon
   const retiredIds = new Set<string>();
   for (const row of tx.all(places)) {
     const openFiles = row.$.open
-      .filter(o => o.is === "other-value" && o.field === "file" && typeof o.value === "string")
-      .map(o => o.value as string);
+      .flatMap(o => o.is === "other-value" && o.field === "file" && typeof o.value === "string" ? [o.value] : []);
     const hasOpenPrivateFile = gate.team && openFiles.some(f => !gate.isShared(f));
     const hasContent = row.file != null || row.section != null || row.kind != null;
     if (!hasContent && !row.prior && !row.alternatives && !row.$.open.length) continue;
 
     const hasPrivateOrigin = gate.team && Boolean(row.prior?.origin && (!isKey(row.prior.origin) || (() => {
       const originFile = tx.get(places, row.prior!.origin!)?.file;
-      return originFile !== undefined && !gate.isShared(originFile);
+      return originFile != null && !gate.isShared(originFile);
     })()));
     const from = row.file ?? (gate.team && isKey(row.path) ? openFiles[0] : row.path);
     if (!from) {

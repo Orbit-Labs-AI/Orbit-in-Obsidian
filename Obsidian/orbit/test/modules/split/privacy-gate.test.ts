@@ -70,7 +70,7 @@ async function guardPair(options: {
   const at = async (d: typeof ann, path: string) => (await world.finish(d.orbit.me.call(inspectPath, { path }))).out;
   return {
     world, ann, ben, call: ann.orbit.me.call, meet, move, at, ignored,
-    setFolder(f: string | null) { privFolder = f; },
+    setFolder(f: string) { privFolder = f; },
   };
 }
 
@@ -412,7 +412,7 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
     const newActs = edits().trim().split("\n").filter(Boolean).map(l => JSON.parse(l));
     for (const act of newActs) {
       assert.equal(act.words, undefined);
-      for (const ch of act.do) {
+      for (const ch of act.do ?? []) {
         if (ch.in === places.id) assert.ok(Object.values(ch.set).every(v => v === null));
         else assert.ok(!JSON.stringify(ch.set).includes("Diary") && !JSON.stringify(ch.set).includes("Notes"));
       }

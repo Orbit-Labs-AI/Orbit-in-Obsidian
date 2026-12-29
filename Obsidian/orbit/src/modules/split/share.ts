@@ -28,7 +28,7 @@ export function cleanPath(raw: string): string {
   return s.replace(/\/+$/g, "").trim();
 }
 
-export type LegacyPattern = GlobRule & { readonly original?: string | undefined };
+export type LegacyPattern = GlobRule & { readonly original?: string };
 
 export interface PlaceWrite {
   readonly section?: FileSection | null;
@@ -254,7 +254,7 @@ export class ShareGate {
       if (!live) continue;
       if (!isKey(row.path)) return true;
       if (row.file && !this.isShared(row.file)) return true;
-      if (row.prior?.origin && (!isKey(row.prior.origin) || (() => { const f = look.get(places, row.prior!.origin!)?.file; return f !== undefined && !this.isShared(f); })())) return true;
+      if (row.prior?.origin && (!isKey(row.prior.origin) || (() => { const f = look.get(places, row.prior!.origin!)?.file; return f != null && !this.isShared(f); })())) return true;
       if (row.$.open.some(o => o.is === "other-value" && o.field === "file" && typeof o.value === "string" && !this.isShared(o.value))) return true;
     }
     const paneRow = look.get(panes, "default");
@@ -435,7 +435,7 @@ export class ShareGate {
     let localPaneFolders: Record<string, readonly FolderEntry[] | null> | undefined;
 
     if (plan.places || plan.replacePlaces) {
-      const liveTargets = new Set<string>();
+      const liveTargets = new Set<string>(), origins = new Set<string>();
       const retireRows = new Set<string>();
 
       if (plan.replacePlaces) {
@@ -462,7 +462,7 @@ export class ShareGate {
           if (this.team && prior?.origin) {
             if (isKey(prior.origin)) {
               const originFile = tx.get(places, prior.origin)?.file;
-              if (originFile !== undefined && !this.isShared(originFile)) prior = { choice: prior.choice, before: prior.before };
+              if (originFile != null && !this.isShared(originFile)) prior = { choice: prior.choice, before: prior.before };
             } else if (this.isShared(prior.origin)) {
               prior = { choice: prior.choice, before: prior.before, origin: sharedKey(prior.origin) };
             } else {
@@ -479,6 +479,7 @@ export class ShareGate {
               : null;
           }
 
+          if (prior?.origin) origins.add(prior.origin);
           if (!nextSection && !nextKind && !prior) {
             if (old) retireRows.add(id);
             continue;
@@ -570,7 +571,7 @@ export class ShareGate {
           if (row.file != null) patch.file = null;
           if (row.section != null) patch.section = null;
           if (row.kind != null) patch.kind = null;
-          if (row.prior != null) patch.prior = null;
+          if (row.prior && !origins.has(rowId)) patch.prior = null;
           if (row.alternatives != null) patch.alternatives = null;
           if (Object.keys(patch).length) tx.change(places, row.path, patch);
         });
