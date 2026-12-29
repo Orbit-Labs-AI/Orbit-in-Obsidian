@@ -184,13 +184,18 @@ test("a closed vault follows a whole move but not two notes that went different 
   }
   await d.start();
   const id = await d.make("Reference", ["Together", "Apart"]);
-  for (const folder of ["Together", "Apart"]) for (const n of [1, 2]) await d.registerNote(folder + "/" + n + ".md");
+  const first = await d.registerNote("Together/1.md"), second = await d.registerNote("Together/2.md");
+  await d.registerNote("Apart/1.md");
+  await d.registerNote("Apart/2.md");
   await d.close();
   d.vault.moveFolderSilent("Together", "Moved");
   d.vault.moveFolderSilent("Apart", "Left");
   d.vault.seedFolder("Right");
   assert.ok(d.vault.renameSilent("Left/2.md", "Right/2.md"));
   await d.start();
+  const register = await d.register();
+  assert.equal(register.keyOf("Moved/1.md", d.orbit.me), first);
+  assert.equal(register.keyOf("Moved/2.md", d.orbit.me), second);
   assert.deepEqual(d.paths(id), ["Apart", "Moved"]);
   assert.equal((await d.home("Moved/1.md")).home, id);
   assert.equal((await d.home("Left/1.md")).home, null);
@@ -216,6 +221,10 @@ test("a member who loses the maintainer role cannot change folders directly, thr
   await assert.rejects(world.finish(orbit.me.call(connectProject, input, { press: orbit.press() })), refused);
   const agent = orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent");
   await assert.rejects(world.finish(agent.call(connectProject, input)), refused);
+  for (const source of ["command", "link"]) {
+    const caller = orbit.as({ person: "ada" }, source);
+    await assert.rejects(world.finish(caller.call(connectProject, input, { press: orbit.press() })), refused);
+  }
   await assert.rejects(world.finish(orbit.me.call(undo, { act })), refused);
   assert.deepEqual(d.paths(project), ["A"]);
   const rename = await world.finish(orbit.me.call(updateProject, { project, set: { name: "Renamed" } }));
