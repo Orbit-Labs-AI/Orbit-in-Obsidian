@@ -2,9 +2,6 @@
 
 English | [简体中文](calendar.zh-CN.md)
 
-> [!CAUTION]
-> This guide is awaiting human review.
-
 Run **Open the calendar** from the command palette to see tasks and decisions by date. Open an item to read it or use its menu to change the date.
 
 ## Open the calendar

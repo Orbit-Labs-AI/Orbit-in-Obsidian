@@ -7,7 +7,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `search` |
-| 依赖 | `index` |
+| 依赖 | [`docmodel`](docmodel.zh-CN.md)、`jobs`、[`model`](model.zh-CN.md)、[`store`](store.zh-CN.md) |
 | 适用范围 | 可开关 |
 | 平台 | 15 全平台，6 有差异（[详情](platforms.zh-CN.md)） |
 

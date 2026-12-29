@@ -8,16 +8,18 @@ Orbit 运行在 Obsidian 里，把任务、评论、决策、导出和设置收�
 
 > 请只在新建的空测试仓库里使用这个版本，不要放进有真实笔记的仓库，也不要和旧版 Orbit 插件同时启用。如果要在已有 Orbit 的测试仓库中演练切换，请先阅读[从旧版本换过来](earlier.zh-CN.md)。
 
-你需要电脑版 Obsidian 1.15 或更新版本（macOS、Windows 或 Linux），以及已校验的插件 zip 安装包（一键离线安装包尚未发布）。解压后会得到一个 `orbit` 文件夹，包含 `main.js`、`manifest.json` 和 `styles.css`。
+请使用电脑版 Obsidian 1.15.0 或更新版本（macOS、Windows 或 Linux）。可以从发布包里的离线安装程序安装，也可以用只有插件的 ZIP，或从源码构建。
 
 ## 安装 Orbit
 
 请在电脑上完成安装。
 
-1. 在 Obsidian 左下角打开仓库菜单，选“管理仓库”。在“创建新仓库”旁点“创建”，取个名字（例如 `Orbit test`），选一个在其他仓库之外的普通文件夹，然后点“创建”。
-2. 打开 Obsidian 设置（左下角齿轮），进入“第三方插件”，点“已安装插件”旁的文件夹图标找到 `.obsidian/plugins/`，然后完全退出 Obsidian。
-3. 把 `orbit` 文件夹复制到 `.obsidian/plugins/` 中，让 `main.js`、`manifest.json` 和 `styles.css` 直接位于 `.obsidian/plugins/orbit/` 下（macOS 在访达里按 Cmd+Shift+. 显示隐藏文件夹；Windows 在文件资源管理器里开启显示隐藏项目；Linux 按 Ctrl+H）。
-4. 重新打开测试仓库，进入“第三方插件”，如有提示则关闭安全模式，点“已安装插件”旁的刷新图标，开启 Orbit in Obsidian。
+1. 在 Obsidian 左下角打开仓库菜单，选“管理仓库”。在“创建新仓库”旁点“创建”，取个名字（例如 `Orbit Test`），选一个在其他仓库之外的普通文件夹，然后点“创建”。先打开一次这个仓库，再完全退出 Obsidian。使用发布包时，在[发布页面](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)找到 `orbit-installer.zip`，并与同一版本的 `SHA256SUMS` 条目核对。
+2. 把整个安装包解压到仓库之外的新文件夹，并让其中的文件保持在一起；不要打开里面的插件 ZIP。macOS 双击 `Install-Orbit.command`；Windows 双击 `Install-Orbit.cmd`；Linux 在解压后的文件夹里运行 `bash ./install.sh`。
+3. 核对 Obsidian 已知仓库列表中的完整路径。只有一个仓库时，在 `Install into this vault? [Y/n]` 处按 Enter 接受，或输入 `n` 停止。有多个仓库时，输入 `Orbit Test` 旁边的编号。如果提示退出 Obsidian，请退出并按 Enter，或输入 `q` 停止。安装程序会按内置校验值和发布信息核对安装包，并且只启用插件 `orbit`。
+4. 看到 `Installed Orbit in Obsidian` 后，重新打开测试仓库。如有提示，在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件，并确认 Orbit in Obsidian 已开启。
+
+使用只有插件的 ZIP 时，先核对那个文件在发布版 `SHA256SUMS` 中的条目，再按[手动安装](../install.zh-CN.md#手动安装)把其中的 `orbit` 文件夹复制到 `.obsidian/plugins/`。从源码构建会生成同样的三个文件到 `Obsidian/orbit/dist/`；命令见[包说明](../../Obsidian/orbit/README.zh-CN.md#从源码构建)。如果被 Gatekeeper 或 SmartScreen 拦截，请保持系统保护开启，并重新核对下载来源和校验值。
 
 关掉设置后，Orbit 立即就能使用，不会改动你当前的主题。
 
@@ -34,6 +36,8 @@ Orbit 运行在 Obsidian 里，把任务、评论、决策、导出和设置收�
 指南首页的上方有一份简短的清单：写下一项任务、评论一篇笔记、找到一项设置、熟悉界面。下一步会说明它的用处，并带有一个直接打开对应位置的按钮；旁边的**查看做法**会打开讲解它的页面。真正做完后，这一步会自动标为完成。写过任务和评论后，清单会收成一行，点这一行可以再次展开。
 
 **熟悉界面**会开始导览，依次介绍看板、收件箱、评论和决策。卡片开着的时候，你可以直接试用它介绍的位置。随时可以关掉卡片，之后在指南里从停下的地方继续，重启后也一样。已停用的功能不会出现在导览里。
+
+在这台设备上第一次打开某个模块时，还会有一个浮动卡片逐步指出它的主要操作。随时可以关掉；指南里可以重看每个模块的引导，也可以重置，让它们在下次打开时再次出现。
 
 ## 先试这五件事
 

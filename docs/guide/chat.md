@@ -6,6 +6,8 @@ AlphainO is the agent that comes inside Orbit. It works on your computer and pho
 
 ## Begin a chat
 
+Run **Open AlphainO** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux), or press the AlphainO sign in the ribbon, to open the chat beside your notes; it brings forward your last chat. With a note open, run **Ask AlphainO about this** from the command palette, or choose it from the editor or file menu, to start a new chat about the selected passage or the note. On a phone or tablet, where there may be no ribbon, use the command palette or choose AlphainO from the menu of an Orbit page title. You can also switch to the AlphainO view from Orbit’s places.
+
 Before asking AlphainO, set the model and spending limit in [Choose models and limit the cost](models.md), then tell AlphainO how to answer.
 
 Keep API keys and subscription credentials in your local sign-in settings, never in a message.

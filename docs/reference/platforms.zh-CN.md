@@ -64,14 +64,14 @@
 | [`split`](split.zh-CN.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.zh-CN.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.zh-CN.md) | 32 | 21 | 11 | 0 |
-| [`system`](system.zh-CN.md) | 30 | 11 | 19 | 0 |
+| [`system`](system.zh-CN.md) | 31 | 12 | 19 | 0 |
 | [`task`](task.zh-CN.md) | 52 | 51 | 1 | 0 |
 | [`telemetry`](telemetry.zh-CN.md) | 3 | 2 | 1 | 0 |
 | [`template`](template.zh-CN.md) | 13 | 13 | 0 | 0 |
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 17 | 16 | 1 | 0 |
-| 合计 | 1063 | 878 | 185 | 0 |
+| 合计 | 1064 | 879 | 185 | 0 |
 
 ## 各模块平台差异
 

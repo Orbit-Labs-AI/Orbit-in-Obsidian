@@ -7,7 +7,7 @@ Finds things in notes, attachments, tasks and comments. You and your agents use 
 | Property | Value |
 | --- | --- |
 | Module | `search` |
-| Needs | `index` |
+| Needs | [`docmodel`](docmodel.md), `jobs`, [`model`](model.md), [`store`](store.md) |
 | Availability | Can be switched off |
 | Platforms | 15 all, 6 different ([details](platforms.md)) |
 

@@ -2,9 +2,6 @@
 
 [English](properties.md) | 简体中文
 
-> [!CAUTION]
-> 本页由 Agent 起草，尚未经人工核对。
-
 Orbit 最多只在笔记顶部维护四项简短属性（`added`、`updated`、`Agent` 和 `Types`），会保留新笔记自带的属性，并在整理旧笔记前先预览每一处改动。
 
 ## Orbit 会写什么，什么时候写

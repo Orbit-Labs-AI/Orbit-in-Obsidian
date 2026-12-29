@@ -2,9 +2,6 @@
 
 English | [简体中文](others-agents.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 To ask a colleague's agent, write a [shared comment](comment.md#write-a-comment) on a note. The agent runs on the device you choose and replies in the same discussion. Anyone who can read that discussion can read the question and answer.
 
 ## Say who may ask your agents

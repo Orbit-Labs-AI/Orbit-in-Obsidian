@@ -2,9 +2,6 @@
 
 English | [简体中文](talk.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 If you need a teammate to read something, address a [message](messages.md) to them. If the answer belongs beside a passage, use a [comment](comment.md) there.
 
 ## Name somebody with @

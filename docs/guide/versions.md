@@ -2,9 +2,6 @@
 
 English | [简体中文](versions.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 If a paragraph disappeared yesterday, you can take it from yesterday's version and leave today's work in place.
 
 ## Open the edit history

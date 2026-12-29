@@ -114,7 +114,7 @@ Permanently removes words of the reviewed records from Orbit’s own logs, local
 | --- | --- |
 | Kind | External action |
 | Rights | Person only |
-| Feature | `store.erase-private` |
+| Feature | `store.erase-shared` |
 
 #### Input
 

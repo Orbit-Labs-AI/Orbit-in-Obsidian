@@ -7,7 +7,7 @@ Builds a citable, revision-checked packet for a request from a note, passage, co
 | Property | Value |
 | --- | --- |
 | Module | `context` |
-| Needs | [`docmodel`](docmodel.md), `index`, [`ops`](ops.md) |
+| Needs | [`docmodel`](docmodel.md), [`ops`](ops.md), [`search`](search.md) |
 | Availability | Can be switched off |
 | Platforms | 4 all |
 

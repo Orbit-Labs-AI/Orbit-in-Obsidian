@@ -2,9 +2,6 @@
 
 English | [简体中文](team-done.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Run **Open Activity** and choose **Since your last visit** under **Time**. The team view starts with changes by other people and agents. Turn on **Include what I did** to see your own work alongside theirs.
 
 ## Read what happened while you were away

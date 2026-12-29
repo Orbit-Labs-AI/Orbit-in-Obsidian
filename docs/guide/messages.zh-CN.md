@@ -2,9 +2,6 @@
 
 [English](messages.md) | 简体中文
 
-> [!CAUTION]
-> 本页由 Agent 起草，尚未经人工核对。
-
 想让 Agent 下次工作时读到一段话，就给它留消息。想让它现在开始工作，请[发送请求](ask-agent.zh-CN.md)。
 
 ## 阅读消息和报告

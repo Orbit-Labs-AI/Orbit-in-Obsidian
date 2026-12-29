@@ -2,9 +2,6 @@
 
 [English](talk.md) | 简体中文
 
-> [!CAUTION]
-> 本页由 Agent 起草，尚未经人工核对。
-
 想让同事看到一件事，就把[消息](messages.zh-CN.md)直接发给对方。想让回答留在某段原文旁边，就在那里写[评论](comment.zh-CN.md)。
 
 ## 用 @ 提到某个人

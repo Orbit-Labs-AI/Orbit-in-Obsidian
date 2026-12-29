@@ -44,15 +44,32 @@ bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 
 ## 手动安装
 
-如果下载的是单独的插件压缩包，请把上面命令中的文件名换成实际文件名，再核对同一版本 `SHA256SUMS` 中这个文件的校验值。不要拿安装包的校验值来比对。校验值缺失或不符时，请停止安装。如果[从源码构建](../README.zh-CN.md#在测试仓库中安装)，请使用 `Obsidian/orbit/dist/` 中的文件。
+如果下载的是单独的插件压缩包，请把上面命令中的文件名换成实际文件名，再核对同一版本 `SHA256SUMS` 中这个文件的校验值。不要拿安装包的校验值来比对。校验值缺失或不符时，请停止安装。如果[从源码构建](../README.zh-CN.md#安装)，请使用 `Obsidian/orbit/dist/` 中的文件。
 
 1. 在测试仓库中打开“设置 → 第三方插件”，点“已安装插件”旁的文件夹图标找到 `.obsidian/plugins/`，然后退出 Obsidian。要显示隐藏文件夹，可在访达里按 `Cmd+Shift+.`，在文件资源管理器中选择“查看 → 显示 → 隐藏的项目”，或在 Linux 上按 `Ctrl+H`。
 2. 解压已校验的插件压缩包，将其中的 `orbit` 文件夹复制到 `.obsidian/plugins/`。如果从源码构建，请自行新建该文件夹。确保 `main.js`、`manifest.json` 和 `styles.css` 直接位于 `.obsidian/plugins/orbit/` 下，不要多套一层目录。
 3. 重新打开测试仓库，允许使用第三方插件，刷新“已安装插件”列表，启用 Orbit in Obsidian。
 
-## 确认安装成功
+## 从源码构建
 
-关闭设置。Orbit 会直接启动，不会改动你当前的主题（如果因某项设置需要选择而弹出“Orbit 可以用了”，请点“开始使用”）。在 macOS 上按 `Cmd+P`，在 Windows 和 Linux 上按 `Ctrl+P` 打开命令面板。运行“打开看板”，新建一个测试任务，重启 Obsidian 后检查任务是否还在。Orbit 把记录存放在仓库根目录的 `Orbit-Ob/` 中，笔记仍是 Markdown 文件。
+源码构建产出的三个程序文件与发布包相同。电脑上的 Obsidian 需为 `1.15.0` 及以上，Node.js 需为 22.19 及以上（`package.json`；持续集成运行 Node.js 26），并且只为测试仓库构建。
+
+```sh
+git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
+cd Orbit-in-Obsidian
+npm ci --ignore-scripts
+npm run build
+```
+
+`npm run build` 把 `main.js`、`manifest.json`、`styles.css` 和 `THIRD_PARTY_NOTICES.txt` 写入 `Obsidian/orbit/dist/`，该目录不纳入 Git。按[手动安装](#手动安装)把 `main.js`、`manifest.json` 和 `styles.css` 复制到 `Orbit Test/.obsidian/plugins/orbit/`，然后刷新插件列表并启用 Orbit in Obsidian。源码上要跑的检查见[参与贡献](../CONTRIBUTING.zh-CN.md)。
+
+## 首次启动
+
+重新打开测试仓库并关闭设置。Orbit 会立即启动，不改动你当前的主题。首页 **Orbit 可以用了** 说明在这台设备上从哪里打开看板、收件箱和设置：电脑在右下角，平板在左侧边栏，手机在右下角的菜单。需要你选择的设置和选项列在它下面，例如窗口的外观；带下划线的词都可以改。点 **开始使用** 确认。这一页最多出现两次。
+
+在 macOS 上按 `Cmd+P`，在 Windows 和 Linux 上按 `Ctrl+P` 打开命令面板，运行 **打开看板**。新建一个测试任务，重启 Obsidian 后检查任务是否还在。Orbit 把记录存放在仓库根目录的 `Orbit-Ob/` 中，笔记仍是 Markdown 文件。
+
+在 Orbit 的各个位置中，**上手步骤** 列出这个工作空间里可以先做的事，并根据记录把每一项标为已完成，不需要手动勾选。其中 **熟悉界面** 一项会开始导览，逐一介绍 Orbit 的主要位置。每一处都可以试一试，导览会从上次停下的地方继续。
 
 ## 在 iPhone 与 iPad 上安装
 

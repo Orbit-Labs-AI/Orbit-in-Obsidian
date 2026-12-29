@@ -6,6 +6,8 @@ AlphainO 是 Orbit 自带的 Agent。无需安装别的程序，它在电脑和�
 
 ## 开始对话
 
+在命令面板运行**打开 AlphainO**（macOS 按 Cmd+P，Windows 和 Linux 按 Ctrl+P），或点功能区里的 AlphainO 图标，就能在笔记旁打开对话，并回到上一次的对话。打开笔记时，可以在命令面板运行**就这里问 AlphainO**，或在编辑器和文件菜单中选择它，就选中的原文或这篇笔记开始新对话。手机和平板上可能没有功能区，可以用命令面板，或在 Orbit 页面标题的菜单里选择 AlphainO。也可以从 Orbit 的位置列表切换到 AlphainO 视图。
+
 提问之前，先在[选择模型，控制费用](models.zh-CN.md)里选好模型和费用上限，再设定 AlphainO 的回答方式。
 
 请在本机登录设置中管理 API 密钥和订阅凭据，不要写进消息。

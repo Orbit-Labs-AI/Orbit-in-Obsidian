@@ -2,9 +2,6 @@
 
 English | [简体中文](automate.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Each time you create a task, AlphainO can look through your notes and leave a comment on the task. Set this up on the device where you want the rule to run.
 
 ## Make a rule

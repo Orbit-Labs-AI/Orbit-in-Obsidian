@@ -2,9 +2,6 @@
 
 English | [简体中文](messages.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Leave a message when you want your agent to read something the next time it works. To start work now, [send a request](ask-agent.md).
 
 ## Read messages and reports

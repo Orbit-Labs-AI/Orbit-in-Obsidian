@@ -2,9 +2,6 @@
 
 [English](others-agents.md) | 简体中文
 
-> [!CAUTION]
-> 本页由 Agent 起草，尚未经人工核对。
-
 想请其他成员的 Agent 回答，就在笔记里写一条[共享评论](comment.zh-CN.md#写评论)。Agent 在你选的设备上工作，回到同一条讨论里作答。能读这条讨论的人都能看到问题和回答。
 
 ## 规定谁可以叫你的 Agent

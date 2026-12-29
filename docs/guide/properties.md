@@ -2,9 +2,6 @@
 
 English | [简体中文](properties.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Orbit keeps at most four short properties at the top of your notes (`added`, `updated`, `Agent` and `Types`), preserves properties a new note already carries, and previews every change before tidying older notes.
 
 ## What Orbit writes, and when

@@ -2,98 +2,146 @@
 
 English | [简体中文](privacy.zh-CN.md)
 
-Orbit keeps your notes as ordinary Markdown files inside your vault and disables network requests and external processes by default (`host.offline-default`). Nothing leaves your device until you enable a feature that requires it, such as AlphainO, link cards, Obsidian Sync, Git sync/backup, or GitHub. The community build has no usage-data sender. In a direct build that includes one, [usage reporting](#usage-data) is off by default.
+Orbit in Obsidian stores your notes and records locally first. Your notes remain ordinary Markdown files in the vault, and Orbit keeps its structured records in an append-only event log under `Orbit-Ob/log/` inside the vault. What leaves a device depends on which sync transport you choose, which model providers you consent to, whether the build contains the optional usage-data module, and which external programs you explicitly connect.
+
+This page describes the behavior implemented in the code on branch `next` on 2026-12-30. Where a product decision differs from the current implementation, both are stated plainly.
 
 ## What is stored where
 
-| Data | Location | Synced with vault? |
+| Data | Where it lives | How it moves |
 | --- | --- | --- |
-| Notes and attachments | Ordinary Markdown and asset files in your vault | Only if you use a sync service |
-| Shared Orbit records (tasks, comments, decisions, reviews, settings) | `Orbit-Ob/log/` inside your vault (you can generate `Orbit-Ob/README.md` to explain the folder) | Yes, via Git (required for team spaces) or personal Obsidian Sync when `Sync all other types` is enabled |
-| Private Orbit records | `Orbit-Ob/private/log/` inside your vault (folder separation is not encryption) | Excluded from team Git sync; can sync across your own devices in a personal vault with Obsidian Sync |
-| Plugin files | `<vault>/.obsidian/plugins/orbit/` (`main.js`, `manifest.json`, `styles.css`) | Only if plugin sync is turned on |
-| Device-local state (device ID, sync choice, recovery records) | Obsidian WebView `localStorage` and `IndexedDB` (including `private/pages-recovery/<id>.json` before rewriting a note) | No |
-| Model API keys | Obsidian `secretStorage` / operating system keychain | No |
+| Notes, attachments, and note text | Ordinary Markdown files and attachments in the vault | Carried by whichever vault transport you use: none, Obsidian Sync, or Git. |
+| Shared structured records (tasks, comments, decisions, reviews, settings) | Append-only event logs under `Orbit-Ob/log/` in the vault; readable derived pages `Orbit-Ob/Tasks.md` and `Orbit-Ob/README.md` | Authoritative state is the event log, not the readable task page. Synced records travel with the vault carrier. |
+| Personal-workspace private files and private records | Under the private store path (`Orbit-Ob/private/` on vault disk when carried, or local device storage) via `PrivateFolder` | `PrivateFolder` reports reach `this-device` or `my-devices`. A personal vault carries private work to your other devices only when the carrier carries it and private backup inclusion allows it. |
+| Private work inside a shared or team workspace | When shared sync or Obsidian Sync is the carrier, Orbit writes private paths to the local IndexedDB database `orbit:profile` on this device and shows once: "This vault is shared. Private work stays on this device only." | Never written to shared vault records or Git on that path. It stays on this device and is not sent to other members. |
+| Device identity, confirmed-device keys, and local drafts | IndexedDB database `orbit:profile` (object store `local`, keys scoped by vault profile image), outside vault files | Bound to this device. Survives vault sync and Git pulls, but not clearing Obsidian's app storage or reinstalling into a fresh profile. |
+| API keys and stored credentials | Obsidian Secret Storage (`app.secretStorage`) through `createObsidianSecrets` in `src/platform/services/secrets.ts` | Secret IDs are SHA-256 derived names prefixed with `orbit-`. Keys are never written into vault files or Orbit sync records by Orbit. |
+| Pi subscription profiles for external `@Pi` | Separate Pi profile directories outside the vault on a computer | Managed by Pi's own sign-in files per profile; Orbit never passes those tokens to AlphainO. |
+| Model accounts metadata, consents, servers, and usage | Device-scoped collections (`auth.accounts`, plus `model.payers`, `model.consents`, `model.servers`, and `model.exchanges`) | Declared with `place: "device"`; metadata stays on this device and belongs to the person who created it on this device. Secret values stay in key storage. |
 
-Before sharing the vault or its history, exclude both `Orbit-Ob/private/` and the older `Orbit/private/`. Check the history for copies of private files.
+Important limits on these locations:
 
-Removing a vault folder deletes its notes and `Orbit-Ob/` records; Obsidian may keep a small amount of device-local WebView data for that vault. Remove connected model accounts first so their keys leave the keychain.
+- **IndexedDB is not a backup.** Because device identity, device trust lists, and shared-vault private records live in IndexedDB (`orbit:profile`) rather than in the vault folder, copying or Git-cloning the vault folder to another machine does not copy them. Clearing Obsidian's IndexedDB/site data, using a cleaner tool, or moving to a new OS profile can remove them. After local storage is cleared, choosing your earlier name only re-links display bylines on past work; it does not restore private records, keys, or local drafts.
+- **Key storage scope.** `app.secretStorage` belongs to Obsidian, not exclusively to Orbit. As the GitHub connection dialog states in `src/modules/forge/connection/page.ts`, secrets saved there can be read by other plugins in the same vault. If key storage is unavailable or you choose a session-only credential option where offered, session credentials stay in memory and disappear when Orbit unloads. Removing a key in Orbit deletes it from this device's key storage, not from the provider's website; revoke or delete the key at the provider too if it may be compromised.
+- **Do not hand-edit records.** Do not edit, rename, or delete files under `Orbit-Ob/` while Orbit is running. Recognized records in legacy `Orbit/` are copied once into `Orbit-Ob/` when importing, and the originals are left in place as backups; unrelated files in `Orbit/` are not moved.
+
+## Team Git exclusion and sharing boundaries
+
+Team workspaces use Git on a computer for sync. Orbit applies both file-level skip rules and a strict cryptographic-history proof before writing private records in a Git team.
+
+**Folders skipped by Git sync and private sorting.** Any folder named `private` (case-insensitive), `私有`, or `私人` at any depth, plus `Orbit-Ob/private/` and legacy `Orbit/private/`, is treated as private. Orbit also skips dot-prefixed hidden files and folders, Git-ignored files, files larger than 50 MB, and files converted by Git LFS or Git filters during Git sync. Trailing spaces or dots do not make a private folder public. Individual skip rules and Git exclusion do not erase copies that were already pushed earlier.
+
+**Strict proof before private writes in a Git team.** Before `PrivateFolder` writes private data in a Git team without shared sync, `provePrivateFolder` in `src/platform/desktop/git/private.ts` checks both private folders with Git and returns `excluded` only if all of these hold:
+
+1. `git check-ignore` with `--no-index` matches each private folder with a specific ignore pattern (the pattern must name `private` or the private folder path, so a blanket rule does not count);
+2. `git ls-files --cached` reports neither private folder as already tracked by Git;
+3. the repository is not a shallow clone (`--is-shallow-repository` must be `false`);
+4. `git rev-list --all --reflog --full-history` finds no commits or reflog entries touching either private folder.
+
+If any check fails or returns unknown, private work in that Git team is refused with the message that nothing private was written. Keep a full clone and keep the Orbit-managed ignore rules intact.
+
+**Managed `.gitignore` block.** When Git live backup or shared Obsidian-file backup is set up, Orbit writes a marked block between `# BEGIN Orbit Sync: shared Obsidian files` and `# END Orbit Sync` in `.gitignore` (backing up the previous file through the guard first). The block ignores the private roots and the bulk of `.obsidian/`, allowing only the named shared Obsidian configuration files, enabled plugin build files, the active theme, and enabled CSS snippets. Do not add an ignore rule for all of `Orbit-Ob/`: shared records need `Orbit-Ob/log/` to sync, and preflight blocks switching when `Orbit-Ob` is Git-ignored.
+
+**Automatic sorting of Git-ignored files.** On a computer in a team using Git sync, the device setting `guard.private-sort` (**Sort Git-ignored files**) defaults to true. During Git sync passes it moves stray Git-ignored files into the private folder (`Orbit-Ob/private` by default, or the configured `guard.private-folder` when it is also Git-ignored) under the same relative path. Moving a shared file into a private or Git-ignored folder removes its shared copy while keeping the local file; it does not remove copies already pushed to a remote.
+
+**Private-only checks and kept versions.**
+
+- Private file reads and writes go through `privateFiles`, which refuses access to agent runs whose answer may be shared and to people who do not own the record. A mixed change touching both private and shared records is refused with code `private` and the instruction to keep private and shared changes separate.
+- Private file names and local sorting reports are gated by the caller's private-read scope: an outside caller without that scope cannot enumerate private names.
+- Before replacing a file or applying an incoming merge, Orbit keeps the previous version in local IndexedDB (`private/versions/`) for 30 days, capped at 512 MiB or 20,000 versions (`src/platform/host/versions.ts`). Kept versions never sync. If a new copy would exceed those limits, Orbit refuses with `full` ("There is no room for another 30-day copy. This file has not been replaced.") rather than overwriting without a local backup. Orbit does not automatically evict recent snapshots in that path to make room.
+- Deleting or archiving a record hides it in current views. It does not erase earlier words from the append-only log, local kept versions, or Git history. Before connecting a team to an existing vault, Orbit warns that anyone you share the vault or its Git history with can see existing copies of private paths in the folder or its history.
+
+**What membership controls do and do not revoke.** Confirming or removing a device in Orbit controls trust and agent requests, not filesystem access. Removing a member or device in Orbit stops that device from asking your agents after removal syncs, but a clone already on that machine keeps its files. To cut off future sync and reads, also remove the user's repository access on GitHub or device access in your Obsidian Sync account, and rotate shared credentials if needed. Likewise, shared team text remains in Git history even if later deleted in a view.
+
+## AlphainO, model providers, and the disclosure gate
+
+Before AlphainO sends text to a model provider, Orbit requires a human-granted consent record bound to that exact destination, account, model, and price.
+
+**The disclosure notice.** Opening **Who receives what you ask** (dialog `model.terms`, or **Read and decide** under Agents) shows the provider, model, destination address, paying account, price per million tokens (or that the price is unknown), and your configured limits. The notice also names onward routing or plan quota where relevant, and for Google notes that on the free tier Google may use sent content to improve its products because Orbit cannot detect the key's tier.
+
+**Human-only grant, exact-match enforcement, and revocation.**
+
+- Granting consent calls `model.create-consent`, which is declared with `agent: "never"`. An agent cannot click agree for you, choose which account pays, or paste a subscription sign-in code into an API key field.
+- The input carries the identifier `notice` of the disclosure text you read. If the destination, account, key, model, or price changes after that notice was read, `model.create-consent` refuses with `changed` and asks you to read it again, showing what you read last time.
+- Consent rows live in `model.consents` with `place: "device"` and are matched to this device and person (or a linked device identity belonging to you) by `belongsTo` in `src/shared/model/profiles.ts`. Consent is per purpose or work type (`work`, for example answering or searching) and per account and model.
+- You or an agent can withdraw consent with `model.delete-consent` (**Stop sending**) for one purpose or all uses of an account. Revoking stops new sends immediately, and live listeners in `src/platform/services/access.ts` abort or close in-progress network requests when the consent row changes or is removed.
+
+**What is allowed onto the network.**
+
+- Checking a model server (`model.check-server`) can only issue a `GET` request to the server's `/models` path with no request body. It lists models so you can choose one, sends no note text, and grants no permission to send prompts.
+- Actual model traffic must pass both the consent check and `model.reserve-request`, and `DeviceAccess` in `src/platform/services/access.ts` allows requests only through Orbit's model worker routes to the consented server origin with only permitted headers. Every built-in provider route in `src/shared/model/routes.ts` parses and validates the outgoing request body with `route.read` (exposed through `outgoing`) before it can leave:
+  - OpenAI-compatible Responses and chat requests must have `store` set to false where the field exists, use streaming as declared, and contain only allowed message, tool, and reasoning fields.
+  - Inline images are accepted only as `data:` URLs or base64 image data. External image URLs, `file_id`, `file_url`, and remote document references are rejected by the route validator (returning `null`), so Orbit refuses to send them.
+  - If a model cannot enforce your **Maximum tokens per answer** cap (`model.longest-answer`, default 16,000 tokens; `0` lets the model decide) by rewriting the outgoing body through `route.cut`, nothing is sent.
+
+**Spending limit and cost records.** Before a request leaves, `model.reserve-request` reserves its highest estimated cost using published prices. The device setting `model.month-limit` defaults to 20 estimated US dollars per month (`0` means no limit). A request that could push the month's estimate past the limit is refused with `month-limit` before sending. Interrupted requests or responses missing complete usage counts stay reserved at their maximum estimate. Requests to a model server of your own are not stopped by this limit. Unknown prices are omitted from the dollar sum rather than guessed. These figures are local estimates, not your provider's invoice; view them with `model.list-usage`.
+
+**Accounts and subscriptions.** AlphainO's direct accounts (`auth.accounts`) accept only method `api-key`. Keys are checked by asking the provider's model list (Anthropic adds the browser access header on mobile). Built-in direct routes cover Anthropic, Google, OpenAI, DeepSeek, Moonshot AI, MiniMax, xAI, OpenRouter, Groq, and Mistral, plus OpenAI-compatible servers of your own. On a computer you can also connect an external Pi installation (Pi 1.12 or later) for `@Pi` using ChatGPT (Codex), GitHub Copilot, or Google AI Ultra subscriptions; those profiles live outside the vault, do not share sign-in with AlphainO, and never fall back to an API key if Pi is signed out.
+
+**Search embeddings and ranking.** Local semantic search on a computer downloads EmbeddingGemma 2 only after you review the Apache 2.0 licence and file size and accept the download, reserving an extra 512 MiB of free disk space and refusing a cache path inside your vault or behind a symlink. Semantic search and ranking models can alternatively use a Google API account or a server of your own; each use has its own consent, and changing the model or paying account withdraws pending permission. On phones and tablets, Orbit searches words, names, and pinyin rather than loading vector models.
+
+**MCP, command line, and agent tools.** External agents do not get raw database access. Inside AlphainO and over MCP, Orbit exposes three tools — `help`, `read`, and `change` — which route to declared operations and enforce the same permission levels (`agent: "may"`, `agent: "asks"`, and `agent: "never"`), revision checks (`expect`), idempotency keys, and plan approval dialogs in Orbit. Details are in [Privacy-safe interfaces](#external-program-access) below.
+
+## External program access
+
+On a computer, under **Agents** → **Other programs** (settings part `tool.programs`, connect dialog `tool.connect`), you can connect external programs such as Claude Code, Codex, or Pi through MCP or CLI:
+
+- Each connected program gets its own named access entry in `tool.accesses` with a secret credential. The local HTTP listener binds only to `127.0.0.1`, serves only `POST` on `/mcp`, rejects any request with a browser `Origin` header or an unrecognized `Host` header with status 403, and refuses bodies above 1 MiB with status 413.
+- Bearer tokens are verified against stored hashes with constant-time comparison (`src/modules/tool/outside/index.ts`). Disconnecting or deleting the access entry revokes that credential. Programs started per run can also receive an ephemeral session URL and secret that expire when the run ends.
+- Calls from outside pass through `outside`, which tags them as coming from `program`, `command-line`, or `link`. Approval in chat does not count for operations that ask first: Orbit presents a plan window, and links from web pages never count as personal approval.
+- MCP is not available on phones or tablets. The desktop CLI entry `obsidian orbit:request request=<ticket>` takes a staged JSON request ticket up to 1 MiB, checks the target vault path, runs the declared operation, and writes the reply atomically.
 
 ## Usage data
 
-The community build (`npm run build`) omits the sender, its settings and the upload address. The build check in `Obsidian/orbit/scripts/distribution.ts` rejects a community bundle that includes them.
+Orbit's usage-data feature is an optional build-time module, and its runtime default is off. Code behavior verified on 2026-12-30 differs from earlier owner notes that called for default-on reporting; both facts matter when reading a build's privacy behavior.
 
-A direct build made with `--usage` includes the sender. Orbit neither counts usage for these reports nor sends them until the first-run page has shown you the disclosure and you turn on **Send usage data**. Reading the notice alone leaves reporting off.
+**Which builds contain a sender.** The telemetry module is linked into the plugin only when `ORBIT_USAGE` is true (`src/main.ts` and `src/modules/usage.ts`). Running `npm run build` without flags sets usage reporting off by default in `Obsidian/orbit/scripts/build.ts`, and `checkDistribution` in `Obsidian/orbit/scripts/distribution.ts` verifies that the resulting community bundle contains:
 
-### Exact fields in a usage-data message
+- no files from `src/modules/telemetry/`;
+- no `telemetry.send` or `telemetry.sent` strings and no `modules/telemetry` path string;
+- no receiver URL, no `/v1/days` route string, and no telemetry upload URL.
 
-After you opt in, Orbit can send a daily summary when online. It uses the `v: 1` format in `Obsidian/orbit/src/shared/usage.ts` and may retry a queued summary for up to 14 days.
+Both `draft-release.yml` and `next-package.yml` invoke `npm run build` without `--usage`, so packages built by those workflows contain no usage-data sender, no usage-data switch, and no packed usage-data guide section. Passing `--usage` (permitted only with `--distribution=direct`) produces a direct build that includes the sender module and settings. `npm run check:public` runs this distribution check and passed on trunk commit `16bc2020376` on 2026-12-30.
 
-| Field | What it holds |
+**What happens in a direct build with `--usage`.** The `telemetry.send` setting (id `telemetry.send`, label **Send usage data**) has default value false (`normal: false` in `src/contracts/telemetry.ts`). The sender starts counting or sending only when all of these are true:
+
+1. the first-start sheet recorded on this device that the setting was disclosed (`start.told` contains `telemetry.send`);
+2. the setting is enabled and not locked by policy;
+3. the effective setting source is a person or this device (`choice.from` is `"person"` or `"device"`), not a remote script or an unapproved change;
+4. the device is online according to both surroundings and network service checks.
+
+Switching **Send usage data** off takes effect at once: it aborts any in-flight request, stops counting new operations, clears unsent counts in the journal, saves the cleared state before any further delivery, and removes unsent backlog rows. Setting changes by an agent require asking the person (`agent: "asks"` on the setting).
+
+**Destination and transport in current source.** In `Obsidian/orbit/scripts/build.ts` on this commit, the constant `receiver` is `http://127.0.0.1:8411`. The sender posts to that base plus `route` (`/v1/days`) over `POST` with content type `text/plain;charset=UTF-8`. Because that destination is loopback, a build compiled with unchanged source can send only to a process listening on the same computer at port 8411; it cannot upload to the Mac mini or a remote domain. Earlier owner decisions specify a receiver on a subdomain of `fhxgs.cc` and background sending by default after first-page disclosure. Until the owner updates `receiver`, defaults, and the stale default-on sentence in `host.offline-default` feature text together, treat loopback configuration and off-by-default code as the truth of this build, and do not configure a non-HTTPS public receiver because payloads would travel unencrypted.
+
+**Exact fields in one daily message.** Each message is one UTC day for one version on one device, validated by `check` in `src/shared/usage.ts` before every send (and validated on the server with the same schema):
+
+| Field | Type and meaning |
 | --- | --- |
-| `id` | Random 128-bit identifier generated fresh per message; links nothing across days |
-| `day`, `version`, `app` | UTC date, Orbit version, and Obsidian major.minor version (for example `1.16`) |
-| `system`, `workspace`, `carrier` | OS class (`mac`, `windows`, `linux`, `ios`, `android`, `other`), `solo` or `team`, and sync carrier (`none`, `git`, `obsidian-sync`) |
-| `notes` | Count bucket only (lower bounds `0`, `100`, `1,000`, `10,000`, `100,000`) |
-| `first` | Boolean flags indicating first report this day, week, or month |
-| `uses` | Operation name, actor (`person`, `agent`, `itself`), duration bucket (`<0.1s`, `<1s`, `<10s`, `>=10s`), count bucket (`0`, `1`, `2`, `6`, `21`, `101`), top 4 refusal codes, and `fresh` flag |
-| `errors` | Module/operation name (or `orbit`), error class (such as `TypeError`), up to 8 `line:column` positions inside `main.js`, count bucket, and `fresh` flag |
+| `v` | Schema number `1`. |
+| `id` | A fresh random 128-bit value generated for each message; it links nothing across messages or days. |
+| `day` | UTC calendar date of the day being reported. |
+| `version` | Orbit build version string. |
+| `app` | Obsidian version without its last number component. |
+| `system` | One of `mac`, `windows`, `linux`, `ios`, `android`, or `other`. |
+| `workspace` | Workspace kind: `solo` or `team`. |
+| `carrier` | Vault carrier reported by the host: `none`, `git`, or `obsidian-sync`. |
+| `notes` | Coarse class `0` to `4` of note count, using lower bounds 0, 100, 1,000, 10,000, and 100,000 (from host index count, never scanning note contents). |
+| `first` | Three booleans (`day`, `week`, `month`) marking whether this is this device's first counted message for that UTC day, Monday-based week, or calendar month. |
+| `uses` | Per declared operation ID and actor (`person`, `agent`, or `itself`): count classes across four duration buckets (under 0.1 s, under 1 s, under 10 s, 10 s or longer), at most 4 most frequent refusal codes (codes only, never refusal messages), and a monthly first-seen flag. |
+| `errors` | Up to 20 unexpected error entries per day (ordinary refusals are not recorded as errors). Each entry names the registered operation, module name, or `orbit` in `in`, one of 12 fixed JavaScript error class names in `kind` (never an error message), up to 8 `line:column` positions in `at` taken only from `plugin:orbit` bundle frames (function names and source file paths are excluded), a count class in `times`, and a flag in `fresh`. |
 
-Usage-data messages never include note text, titles, file paths, prompts, comments, or API keys.
+Count classes come from the lower bounds 0, 1, 2, 6, 21, and 101, so exact call counts above thresholds are reported as buckets rather than exact integers (with `fresh` and timing buckets bounded). A serialized message must pass schema and size validation and stay within 65,536 bytes before any network call is made.
 
-### How to inspect or switch off usage data
+**Schedule, retries, retention, and inspection.**
 
-In builds compiled with `--usage`, open Settings → Orbit in Obsidian → Maintenance:
-
-- **See what was sent** shows today’s counts, queued summaries and the last 30 days of results. **May have arrived** means Orbit cannot confirm receipt.
-- Turn off **Send usage data** to stop counting, cancel any current request and clear the queue. This cannot recall a message already delivered.
-
-## AlphainO and model providers
-
-AlphainO runs locally per person and sends requests only to a provider account or model server you connect. On a computer, you can connect a hosted provider with your own API key or a configured model server of your own, such as Ollama, LM Studio, vLLM, or llama.cpp, with or without a key. Keys and credentials never enter the vault, prompts, logs, or sync, and existing private conversations, context, or private attachments are never retroactively published to a team. See [Choose models and limit the cost](guide/models.md) for connecting an account, choosing a model, and approving each use.
-
-AlphainO itself does not sign in with a subscription. Pi subscription sign-ins are separate: on a computer with Pi 1.12 or later, you can add ChatGPT (Codex), GitHub Copilot, or Google AI Ultra under **Other agent programs** and choose the model when asking `@Pi`. Each profile stores its credentials in its own isolated Pi directory outside the vault and never signs AlphainO in or passes it a token.
-
-| Provider | Endpoint host | Key storage | Billing |
-| --- | --- | --- | --- |
-| Anthropic | `api.anthropic.com` | OS keychain (`secretStorage`) | Your Anthropic API account |
-| Google | `generativelanguage.googleapis.com` | OS keychain (`secretStorage`) | Your Google API account |
-| OpenAI | `api.openai.com` | OS keychain (`secretStorage`) | Your OpenAI API account |
-| DeepSeek | `api.deepseek.com` | OS keychain (`secretStorage`) | Your DeepSeek API account |
-| Kimi (Moonshot AI) | `api.moonshot.ai` | OS keychain (`secretStorage`) | Your Moonshot AI API account |
-| MiniMax | `api.minimax.io` | OS keychain (`secretStorage`) | Your MiniMax API account |
-| xAI | `api.x.ai` | OS keychain (`secretStorage`) | Your xAI API account |
-| OpenRouter | `openrouter.ai` | OS keychain (`secretStorage`) | Your OpenRouter API account |
-| Groq | `api.groq.com` | OS keychain (`secretStorage`) | Your Groq API account |
-| Mistral AI | `api.mistral.ai` | OS keychain (`secretStorage`) | Your Mistral AI API account |
-| Model server of your own (computer only) | Host you configure | OS keychain, or none for a keyless server (`method: "none"`) | Your own server |
-
-For OpenRouter, Orbit requests one model, requires the selected host to support the request parameters, and disables provider fallback; OpenRouter still selects the first host. The dialog explains this before sending.
-
-For a model server of your own, local or private-network addresses may use `http`, while internet addresses require `https`. Only you can check its model list. That check sends no notes and does not give permission to send content: you agree separately for each use, such as answering questions or searching, and a keyless server does not unlock other network requests.
-
-Other plugins in the same vault can also read Obsidian's keychain (`secretStorage`), so Orbit does not promise that only Orbit can read stored keys.
-
-### What reaches the provider
-
-- Your question, plus the notes and images AlphainO reads to answer it.
-- Nothing is sent until you explicitly approve the disclosure dialog (`model.disclosure`), which names the provider, host, account label, and estimated token price (or notes when the price is unknown).
-- For Google keys, the dialog notes that on the free tier Google may use submitted content to improve its products; Orbit cannot tell whether your key uses a free or paid tier.
-- Changing the provider, endpoint, key, model, price, or disclosure wording asks for approval again. An agent can withdraw permission, never grant it.
-- Monthly estimated cost limit: defaults to 20 USD per device (`model.month-limit`, range `0` to `10,000`, where `0` removes the limit). Orbit estimates cost from published prices; stopped requests or answers without complete usage counts remain charged at their highest estimate. Actual provider bills can differ. When a hosted model has no published price, Orbit adds no estimated cost for it, but once the monthly estimated limit is reached, Orbit still blocks all hosted models, including unpriced ones. A model server of your own is exempt from the monthly limit, and the consent notice says so.
-- Removing an account: open Settings → Orbit in Obsidian → Agent and remove the account. Orbit deletes the key from this device's keychain immediately; the key stays valid at the provider until you revoke it there.
-
-> The preview notes report no tests of AlphainO with live provider APIs. Use non-sensitive text for your first test.
-
-## Other optional network features
-
-- Public link cards: the `web` service accepts only HTTPS on port 443. It sends no caller headers, cookies, or credentials. On mobile, each request requires a tap and uses Obsidian's `requestUrl`, which does not expose DNS results or automatic redirects.
-- Obsidian Sync (personal vaults only): traffic is handled directly by Obsidian's own Sync service under your Obsidian account. Team spaces require Git rather than Obsidian Sync.
-- Git sync/backup and GitHub (desktop only): required for team spaces and optional for personal vaults; disabled unless configured. Phones and tablets do not run Git.
+- Sending happens after the end of the UTC day plus up to 1 hour of random jitter, and only while online and enabled. Retry delays after temporary failures are 1, 4, 16, and then 24 hours. Redirect responses are not followed to another address.
+- A device gives up on a queued day after 14 days. HTTP `204` marks a day sent; `400` or `413` marks it refused locally; `410` means the version is ended and devices stop sending that build until updated. Other statuses (such as `429` or `503`) are retried later.
+- Local daily records (sent, waiting, possibly delivered, refused) are kept on this device for 30 days after settling, with the journal list capped at 90 days.
+- To inspect exact payloads, open **Maintenance** in Orbit settings and use **See what was sent** (settings part `telemetry.sent`, dialog `telemetry.messages`) in a build that includes telemetry. It lists each day's state and word-for-word message body, including the last 30 days of settled messages, what is waiting, and today's counts. Operation `telemetry.list-messages` returns the same `body` strings and may be called by an agent without network access. Nothing is sent merely because you inspect it.
 
 ## Related pages
 
-- [Choose models and limit the cost](guide/models.md) — provider accounts, Pi subscription profiles for `@Pi`, model servers of your own, and the monthly limit.
-- [Install Orbit in Obsidian](install.md) — disconnecting accounts and removing the plugin.
-- [Troubleshooting](troubleshooting.md) — AlphainO consent, key, and error messages.
-- [FAQ](faq.md) — quick answers about offline mode, editions, and subscriptions.
+- [SUPPORT.md](../SUPPORT.md): platform status and diagnostic report export (`system.copy-report`).
+- [Troubleshooting](troubleshooting.md) and [FAQ](faq.md).
+- [Privacy in model and sync guides](guide/models.md) and [Keep your computers in step](guide/devices.md).

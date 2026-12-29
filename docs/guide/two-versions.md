@@ -2,9 +2,6 @@
 
 English | [简体中文](two-versions.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 You changed the title on one computer and finished a paragraph on another. When Git brings the two copies together, you usually get both changes. If you wrote two different titles, that passage waits for your choice.
 
 ## What is joined by itself

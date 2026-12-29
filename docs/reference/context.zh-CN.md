@@ -7,7 +7,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `context` |
-| 依赖 | [`docmodel`](docmodel.zh-CN.md)、`index`、[`ops`](ops.zh-CN.md) |
+| 依赖 | [`docmodel`](docmodel.zh-CN.md)、[`ops`](ops.zh-CN.md)、[`search`](search.zh-CN.md) |
 | 适用范围 | 可开关 |
 | 平台 | 4 全平台 |
 
