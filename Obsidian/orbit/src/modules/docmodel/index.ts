@@ -133,7 +133,10 @@ export default implement(docmodelModule, context => {
 
   return {
     gives: {
-      "docmodel.moment": { of: path => (notes ? context.use(pages).panes(path)[0]?.state.doc : undefined) ?? JSON.stringify(vault?.get(path)) },
+      "docmodel.moment": {
+        of: path => (notes ? context.use(pages).panes(path)[0]?.state.doc : undefined) ?? JSON.stringify(vault?.get(path)),
+        read: doorFor(docmodelModule.id, house, () => true).read,
+      },
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
