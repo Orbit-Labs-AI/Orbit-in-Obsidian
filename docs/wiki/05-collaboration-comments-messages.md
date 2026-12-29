@@ -57,7 +57,7 @@ sequenceDiagram
 
 A comment stands beside the note and leaves its text alone. One thread can point to one passage or several, to a whole block, or to the note itself. Tasks, decisions and reviews use the same threads in their dialogs, so writing, drafts and reminders work the same way everywhere.
 
-Select some words and press Cmd+Shift+M (Ctrl+Shift+M on Windows and Linux) to start writing. To comment on a whole paragraph, table or picture, press Cmd+Shift+K and choose the block. Where the pane is wide enough, threads stand in the margin beside the text; in a narrow pane they fold into a small mark. The sidebar lists every thread of the note in the order of the text. Words that you have not sent stay on this device, even if you turn to another note or restart Obsidian. For the steps, see [Comment on a note](../guide/comment.md).
+Select some words and press Cmd+Shift+M (Ctrl+Shift+M on Windows and Linux) to start writing. To comment on a whole paragraph, table or picture, press Cmd+Shift+K and choose the block. Where the pane is wide enough, threads stand in the margin beside the text; in a narrow pane they collapse into a small mark. The sidebar lists every thread of the note in the order of the text. Words that you have not sent stay on this device, even if you turn to another note or restart Obsidian. For the steps, see [Comment on a note](../guide/comment.md).
 
 ### When a thread is settled
 
@@ -140,9 +140,9 @@ The line above the button, **Who is asked when you send**, lists the agent, mode
 | Picked a name from the @ list | It becomes a request only when you press the button |
 | Named another member's agent or a tool outside Orbit | Orbit asks once; nothing leaves until **Send request** |
 
-If the comment is posted and the request is refused or Orbit closes between the two, a line below says the comment is posted and the agents are not asked yet, with **Ask now** and **Discard**. A request from a deleted comment or thread stays hidden until it is restored.
+If the comment is posted and the request is refused or Orbit closes between the two, a line below says the comment is posted and the agents are not asked yet, with **Ask now** and **Discard**. After a comment or thread is deleted, its request stays hidden until the comment or thread is restored.
 
-A name written in a shared note makes a reminder in each named member's Inbox once, when it is new. Moving the passage keeps its read state and a rewrite can tell again unless the note sets `orbit_notify_rewrites` to false; quoted passages, code, your own edits and agents are left out. **Send mentions again** posts one whole-note comment naming each recipient once, without the sender and without starting an agent; it needs owner, contributor or maintainer rights, or `orbit_notify_senders`.
+A new name written in a shared note leaves one reminder in each named member's Inbox. Moving the passage keeps its read state and a rewrite can tell again unless the note sets `orbit_notify_rewrites` to false; quoted passages, code, your own edits and agents are left out. **Send mentions again** posts one whole-note comment naming each recipient once, without the sender and without starting an agent; it needs owner, contributor or maintainer rights, or `orbit_notify_senders`.
 
 ### What an agent can do
 
@@ -171,9 +171,9 @@ Under **Days on the board** a message stays 1 to 90 days, 30 by default. This de
 
 ### Read and put away
 
-Messages stand by day, newest first, with the sender, the title and the first words. A press opens one with its whole text, the present names of the notes, tasks and decisions it is about, and its replies. What you wrote and what was put away stay folded. **Filter** narrows by what you wrote, what came to you, what went to your agents, team member and unread; search finds messages also after they no longer stand on the board.
+Messages stand by day, newest first, with the sender, the title and the first words. A press opens one with its whole text, the present names of the notes, tasks and decisions it is about, and its replies. What you wrote and what was put away stay collapsed. **Filter** narrows by what you wrote, what came to you, what went to your agents, team member and unread; search finds messages also after they no longer stand on the board.
 
-Opening a message marks it read on the board and in the Inbox, on every device, and each agent has marks of its own. **Put away** folds read messages and **Put back** returns them. Search still finds a message after it leaves the board, because leaving the board does not delete it.
+Opening a message marks it read on the board and in the Inbox, on every device, and each agent has marks of its own. **Put away** collapses read messages and **Put back** returns them. Search still finds a message after it leaves the board, because leaving the board does not delete it.
 
 ### Withdraw, reply and say Got it
 
@@ -310,7 +310,7 @@ Orbit's own acts come from the log; imported task history keeps its original aut
 
 Where Git runs, the page reads recent commits while somebody reads the page: in a team the commits say who changed a note, and where no commit explains a change it says another device. An author Orbit does not know stands with the name given in Git. Alone, Git only fills in what is older than this device's record. A failed or slow source is named above the list and holds up none of the others.
 
-Each change says where it was made: on this device, on another device of yours, by an agent or outside Orbit. The device knows it from the way the change came in and does not guess from the last keys. A note edit becomes a line when the writing pauses, not with every save; a mention or a task in it is told at once because it has an entry of its own.
+Each change says where it was made: on this device, on another device of yours, by an agent or outside Orbit. The device knows it from the way the change came in and does not guess from whoever typed last. A note edit becomes a line when the writing pauses, not with every save; a mention or a task in it is told at once because it has an entry of its own.
 
 On a phone or tablet there is no Git, so the page shows what this device has noted. Alone the page shows what you, your other devices and your agents did; in a team it starts with what others did and hides your own hands until **Include what I did**.
 
