@@ -1,0 +1,127 @@
+import { generatedTasks, renderStoreReadme } from "../../contracts/store-pages.ts";
+import { decodeLog, logChecksum } from "../../kernel/store/log.ts";
+import { privateFileHash, sha256Hex } from "../../kernel/store/private.ts";
+import { legacyOrbitFolder, legacyOrbitRoot, orbitFolder, privateFolder } from "../../shared/orbit-root.ts";
+import { hash } from "./device.ts";
+import type { Local } from "./local.ts";
+import type { Tell } from "./messages.ts";
+
+interface Access {
+  type(path: string): Promise<string | undefined>;
+  names(dir: string): Promise<string[]>;
+  read(path: string): Promise<Uint8Array>;
+  create(relative: string, bytes: Uint8Array, confirm: () => void): Promise<boolean>;
+}
+
+const marker = "migration/orbit-ob/1";
+const conflict = /^private\/conflicts\/([a-zA-Z0-9_-]+)\.json$/;
+const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+export function sameBytes(a: Uint8Array, b: Uint8Array) {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+async function* candidates(access: Access) {
+  if (await access.type(legacyOrbitRoot) !== "folder") return;
+  yield "README.md";
+  yield "Tasks.md";
+  for (const name of ["log", "private/log", "private/files", "private/conflicts"]) {
+    if (name.startsWith("private/") && await access.type(legacyOrbitFolder + "private") !== "folder") continue;
+    const dir = legacyOrbitFolder + name;
+    if (await access.type(dir) !== "folder") continue;
+    for (const child of await access.names(dir)) {
+      const path = name + "/" + child;
+      if (name.endsWith("log")) {
+        if (!/^[a-z0-9-]{1,40}$/.test(child) || await access.type(legacyOrbitFolder + path) !== "folder") continue;
+        for (const file of await access.names(legacyOrbitFolder + path)) {
+          const relative = path + "/" + file;
+          if (logChecksum(relative)) yield relative;
+        }
+      } else if (privateFileHash(path) || conflict.test(path)) yield path;
+    }
+  }
+}
+
+async function identified(path: string, bytes: Uint8Array) {
+  const binary = privateFileHash(path);
+  if (binary) return await sha256Hex(bytes) === binary;
+  let text: string;
+  try { text = decode.decode(bytes); }
+  catch (error) { if (error instanceof TypeError) return false; throw error; }
+  if (logChecksum(path)) {
+    const log = await decodeLog(path, text, hash);
+    return !log.warning && log.acts.length > 0;
+  }
+  if (path === "README.md") {
+    const normalized = text.replaceAll("\r\n", "\n");
+    return normalized === renderStoreReadme("team") || normalized === renderStoreReadme("solo");
+  }
+  if (path === "Tasks.md") return !!generatedTasks(text);
+  const id = conflict.exec(path)?.[1];
+  if (!id) return false;
+  try {
+    const entry = JSON.parse(text);
+    return entry?.schema === 1 && entry.id === id && typeof entry.path === "string" && !!entry.path &&
+      (entry.kind === "text" || entry.kind === "frontmatter") && Number.isFinite(entry.at) &&
+      Number.isSafeInteger(entry.from) && Number.isSafeInteger(entry.to) && entry.to >= entry.from &&
+      [entry.base, entry.ours, entry.theirs].every(value => typeof value === "string");
+  } catch (error) { if (error instanceof SyntaxError) return false; throw error; }
+}
+
+async function destination(access: Access, target: string) {
+  let dir = "";
+  for (const part of target.split("/").slice(0, -1)) {
+    dir = dir ? dir + "/" + part : part;
+    const type = await access.type(dir);
+    if (!type) return undefined;
+    if (type !== "folder") return "blocked";
+  }
+  return access.type(target);
+}
+
+export function rootMigration(access: Access) {
+  async function previousLog(local: Local, path: string) {
+    if (!path.startsWith("log/") || !logChecksum(path) || (await local.read([marker])).has(marker)) return;
+    const source = legacyOrbitFolder + path;
+    if (await access.type(source) !== "file") return;
+    return decode.decode(await access.read(source));
+  }
+  async function migrateRoot(local: Local, tell: Tell, confirm: () => void, canCopyPrivate: (target: string) => boolean) {
+    if ((await local.read([marker])).has(marker)) return;
+    const collisions: string[] = [];
+    let deferred = false;
+    for await (const path of candidates(access)) {
+      confirm();
+      const source = legacyOrbitFolder + path, target = orbitFolder + path;
+      if (await access.type(source) !== "file") continue;
+      const bytes = await access.read(source);
+      if (!await identified(path, bytes)) continue;
+      let type = await destination(access, target);
+      if (!type) {
+        if (target.startsWith(privateFolder) && !canCopyPrivate(target)) { deferred = true; continue; }
+        if (!await access.create(path, bytes, confirm)) type = await destination(access, target);
+      }
+      if (type && type !== "file" || !sameBytes(await access.read(target), bytes)) {
+        if (!type) throw new Error("Orbit could not verify the migrated file");
+        collisions.push(path);
+      }
+    }
+    confirm();
+    if (collisions.length) {
+      const first = collisions[0]!;
+      tell({
+        en: `Orbit kept both versions of ${collisions.length} conflicting file(s). Compare ${legacyOrbitFolder}${first} with ${orbitFolder}${first}. Nothing was overwritten.`,
+        zh: `有 ${collisions.length} 个文件冲突，Orbit 已保留两个版本。请对比 ${legacyOrbitFolder}${first} 和 ${orbitFolder}${first}。未覆盖任何文件。`,
+      });
+    }
+    if (deferred) {
+      tell({
+        en: `Private files remain in ${legacyOrbitFolder}private/. Exclude both private folders from shared sync and reload Orbit to finish copying them.`,
+        zh: `私密文件仍在 ${legacyOrbitFolder}private/。请在共享同步中排除新旧两个私密文件夹，再重新加载 Orbit 完成复制。`,
+      });
+      return;
+    }
+    await local.write(new Map([[marker, { collisions }]]));
+  }
+  return { previousLog, migrateRoot };
+}

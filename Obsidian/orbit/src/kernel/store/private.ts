@@ -10,6 +10,8 @@ export const MAX_PRIVATE_FILE_BYTES = 20_000_000, SYNC_STANDARD_BYTES = 5_000_00
 const FILE_PATH = /^private\/files\/([0-9a-f]{64})\.bin$/, OWNED = "private/owned/";
 interface StoredFile { readonly disk: Disk; readonly rel: string; readonly name: string }
 interface Age { readonly since: number; readonly checked?: number }
+export const privateFileHash = (path: string) => FILE_PATH.exec(path)?.[1];
+
 export interface FileRemoval { readonly at: number; readonly trash: boolean }
 interface Sweep {
   readonly keep: ReadonlySet<string>;
@@ -18,7 +20,7 @@ interface Sweep {
   readonly current: () => boolean;
 }
 
-const sha256Hex = async (bytes: Uint8Array): Promise<string> =>
+export const sha256Hex = async (bytes: Uint8Array): Promise<string> =>
   Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource)), b => b.toString(16).padStart(2, "0")).join("");
 
 function isDiskFull(error: unknown): boolean {
@@ -177,7 +179,7 @@ export class PrivateFolder {
   async damagedFiles(): Promise<Health["aside"]> {
     const out: Health["aside"][number][] = [];
     for (const [rel, source] of [...this.#damaged]) {
-      const name = FILE_PATH.exec(rel)?.[1], disk = source === "local" ? this.#host.local : this.#host.disk;
+      const name = privateFileHash(rel), disk = source === "local" ? this.#host.local : this.#host.disk;
       if (!name) { this.#damaged.delete(rel); continue; }
       try {
         const raw = disk.readBytes ? await disk.readBytes(rel) : undefined;
@@ -192,7 +194,7 @@ export class PrivateFolder {
     if (!this.carried || !this.#host.carrier) return [];
     const out: Health["held"][number][] = [];
     for (const rel of await this.#host.disk.list("private/files")) {
-      const name = FILE_PATH.exec(rel)?.[1], info = name && this.#host.disk.stat ? await this.#host.disk.stat(rel).catch(() => undefined) : undefined;
+      const name = privateFileHash(rel), info = name && this.#host.disk.stat ? await this.#host.disk.stat(rel).catch(() => undefined) : undefined;
       if (!name || !info || this.#host.carrier.arrived({ path: rel, bytes: info.bytes, sum: name }) === "yes") continue;
       const can = this.carries(rel, info.bytes);
       if (can?.yes === false) out.push({ path: rel, why: can.why, says: can.says });
@@ -205,7 +207,7 @@ export class PrivateFolder {
     const nearExpiry = this.#host.clock.now() - PRIVATE_FILE_RETENTION_MS + DAY;
     for (const disk of [this.#host.local, this.#host.disk]) if (disk.stat) {
       for (const rel of await disk.list("private/files")) {
-        const name = FILE_PATH.exec(rel)?.[1];
+        const name = privateFileHash(rel);
         if (!name) continue;
         const age: Age | null = decoded(await this.#host.local.read(this.#retentionPath(disk, name)));
         if (age && age.since > nearExpiry) continue;

@@ -2,11 +2,12 @@ import { register } from "./location.ts";
 import { database, local, type Local } from "./local.ts";
 import { blocked, busy, lost, unavailable, type Tell } from "./messages.ts";
 import { projection } from "./storage.ts";
+import type { rootMigration } from "./migrate-root.ts";
 import type { Storage } from "./disk.ts";
 
 interface Place {
   folder: string;
-  files: Storage & { number?(): Promise<string>; devices?(): Promise<string[]> };
+  files: Storage & { number?(): Promise<string>; devices?(): Promise<string[]>; previousLog?: ReturnType<typeof rootMigration>["previousLog"] };
 }
 
 async function claim(image: string, signal: AbortSignal, tell: Tell) {
@@ -40,7 +41,8 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell, appId
   try {
     db = await database(fail, signal, () => tell(blocked));
     const index = local(db, "folders", fail);
-    const registration = await register(index, spot, devices, signal, files.read);
+    const registration = await register(index, spot, devices, signal, async (path, image) =>
+      await files.read(path) ?? files.previousLog?.(local(db!, image, fail), path));
     const { image, movedTo } = registration;
     const release = await claim(image, signal, tell);
     try {

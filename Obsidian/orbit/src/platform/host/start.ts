@@ -189,6 +189,16 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder, deleted) => git?.touched(path, { folder, deleted }));
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
     signal.throwIfAborted();
+    if (!provisional && memory.writable()) {
+      await place.files.migrateRoot(memory.local, tell, () => {
+        signal.throwIfAborted();
+        if (!memory.writable() || status.paused()) throw new Refusal("read-only", lost);
+      }, path => {
+        if (space.kind === "solo" || !sync.active) return true;
+        const sharing = sync.carries(path, 1);
+        return !sharing.yes && sharing.why === "excluded";
+      });
+    }
     const storage = guarded(place.files, memory.writable, tell, status.paused);
     const vault = app.vault as { getConfig?(key: string): unknown };
     let userName: unknown;

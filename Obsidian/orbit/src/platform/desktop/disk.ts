@@ -1,5 +1,6 @@
-import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { rootMigration, sameBytes } from "../host/migrate-root.ts";
 import { listing, partial, parts, type Storage } from "../host/disk.ts";
 
 function absent(error: unknown): boolean {
@@ -25,7 +26,7 @@ async function syncFolder(dir: string) {
   finally { await handle.close(); }
 }
 
-export function computer(root: string, skipped?: (path: string) => void): Storage & { number(): Promise<string>; devices(): Promise<string[]> } {
+export function computer(root: string, skipped?: (path: string) => void): Storage & { number(): Promise<string>; devices(): Promise<string[]> } & ReturnType<typeof rootMigration> {
   let keeps: Storage["keeps"] = process.platform === "win32" ? "app" : "power";
   async function flush(dir: string) {
     if (keeps === "app") return;
@@ -52,6 +53,34 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
     return file;
   }
 
+  async function names(dir: string) {
+    try { return await readdir(await physical(dir.split("/"))); }
+    catch (error) { if (absent(error)) return []; throw error; }
+  }
+
+  async function writeStaged(path: string, data: string | Uint8Array, confirm?: () => void, exclusive = false) {
+    const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
+    const handle = await open(tmp, "wx");
+    try {
+      try {
+        confirm?.();
+        await handle.writeFile(data);
+        await handle.sync();
+      } finally { await handle.close(); }
+      if (exclusive) {
+        if (typeof data === "string" || !sameBytes(await readFile(tmp), data)) throw new Error("Orbit could not verify the staged file");
+        confirm?.();
+        try { await link(tmp, file); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") return false; throw error; }
+      } else {
+        confirm?.();
+        await rename(tmp, file);
+      }
+    } finally { await rm(tmp, { force: true }); }
+    await flush(dir);
+    return true;
+  }
+
   return {
     get keeps() { return keeps; },
     async number() {
@@ -59,15 +88,23 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
       if (!dev || !ino) return "";
       return birthtimeNs > 0n ? dev + ":" + ino + ":" + birthtimeNs : dev + ":" + ino;
     },
+    ...rootMigration({
+      names,
+      async type(path) {
+        try {
+          const info = await lstat(join(root, path));
+          return info.isDirectory() ? "folder" : info.isFile() ? "file" : "other";
+        } catch (error) { if (absent(error)) return undefined; throw error; }
+      },
+      read: async path => readFile(await physical(path.split("/"))),
+      create: (path, data, confirm) => writeStaged(path, data, confirm, true),
+    }),
     async devices() {
       try { return (await readdir(await physical(parts("log")), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name); }
       catch (error) { if (absent(error)) return []; throw error; }
     },
     list: listing({
-      async names(dir) {
-        try { return await readdir(await physical(dir.split("/"))); }
-        catch (error) { if (absent(error)) return []; throw error; }
-      },
+      names,
       async stat(path) {
         const stat = await inspect(join(root, path));
         if (stat) return { type: stat.isDirectory() ? "folder" : stat.isFile() ? "file" : "other", size: stat.size, mtime: stat.mtimeMs };
@@ -88,40 +125,8 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
       const info = await inspect(await physical(parts(path)));
       return info?.isFile() ? { bytes: info.size, changed: info.mtimeMs } : undefined;
     },
-    async write(path, text, confirm) {
-      const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
-      const handle = await open(tmp, "wx");
-      try {
-        try {
-          confirm?.();
-          await handle.writeFile(text);
-          await handle.sync();
-        } finally { await handle.close(); }
-        confirm?.();
-        await rename(tmp, file);
-      } catch (error) {
-        await rm(tmp, { force: true });
-        throw error;
-      }
-      await flush(dir);
-    },
-    async writeBytes(path, bytes, confirm) {
-      const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
-      const handle = await open(tmp, "wx");
-      try {
-        try {
-          confirm?.();
-          await handle.writeFile(bytes);
-          await handle.sync();
-        } finally { await handle.close(); }
-        confirm?.();
-        await rename(tmp, file);
-      } catch (error) {
-        await rm(tmp, { force: true }).catch(() => {});
-        throw error;
-      }
-      await flush(dir);
-    },
+    async write(path, text, confirm) { await writeStaged(path, text, confirm); },
+    async writeBytes(path, bytes, confirm) { await writeStaged(path, bytes, confirm); },
     async remove(path) {
       const file = await physical(parts(path));
       await unlink(file);

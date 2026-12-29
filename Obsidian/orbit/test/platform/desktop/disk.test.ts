@@ -1,10 +1,12 @@
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
 import fs, { mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { computer } from "../../../src/platform/desktop/disk.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
 import { partial } from "../../../src/platform/host/disk.ts";
 
 async function vault(t: TestContext) {
@@ -12,6 +14,24 @@ async function vault(t: TestContext) {
   t.after(() => rm(root, { force: true, recursive: true }));
   return { root, disk: computer(root) };
 }
+
+test("only content-addressed private bytes migrate, without following links or refreshing an existing copy", { tags: ["store.locate-folder"] }, async t => {
+  const { root, disk } = await vault(t), local = projection();
+  const bytes = new Uint8Array([0, 255, 32, 194, 0]), name = createHash("sha256").update(bytes).digest("hex") + ".bin";
+  const dir = join(root, "Orbit/private/files"), other = "f".repeat(64) + ".bin";
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, name), bytes);
+  await writeFile(join(dir, other), "not an attachment");
+  if (process.platform !== "win32") await symlink(join(dir, name), join(dir, "e".repeat(64) + ".bin"));
+  const run = () => disk.migrateRoot(local, () => assert.fail("unexpected conflict"), () => {}, () => true);
+  await run();
+  assert.deepEqual(await readdir(join(root, "Orbit-Ob/private/files")), [name]);
+  assert.deepEqual(new Uint8Array(await readFile(join(dir, name))), bytes);
+  assert.deepEqual(await disk.readBytes!("private/files/" + name), bytes);
+  await disk.remove("private/files/" + name);
+  await run();
+  assert.equal(await disk.readBytes!("private/files/" + name), undefined);
+});
 
 test("a completed write is a whole UTF-8 file; a crash leaves no visible fragment", { tags: ["host.atomic-write"] }, async t => {
   const { root, disk } = await vault(t);
