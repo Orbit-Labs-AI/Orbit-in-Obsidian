@@ -78,7 +78,7 @@ function mountView(
     fields: makeFakeFields(),
     asker: state(null),
     fileOf: async () => NOTE_KEY,
-    about: on => on === NOTE_KEY ? { name: "Harbour", path: "Notes/Harbour.md", key: NOTE_KEY, keys: [NOTE_KEY] } : null,
+    about: on => on === NOTE_KEY ? { name: "Harbour", path: "Notes/Harbour.md", key: NOTE_KEY, keys: [NOTE_KEY], scope: "shared" } : null,
     privacy: () => "shared",
     same: (a, b) => a === b,
     device: device.orbit.store.device,
@@ -200,6 +200,7 @@ test("partsOf exposes copy and remove parts in action order and hides remove whe
     reactions: {},
     $: { revision: "r2", made: { act: "a2", n: 2, at: "2026-12-29T00:01:00Z", by: { person: "me" }, device: "dev-1" }, last: { act: "a2", n: 2, at: "2026-12-29T00:01:00Z", by: { person: "me" }, device: "dev-1" }, open: [], private: false },
   };
+  const canRemove = state(true);
   const closed = state<readonly [string, string] | null>(null);
   const dom = domHost();
   try {
@@ -215,6 +216,8 @@ test("partsOf exposes copy and remove parts in action order and hides remove whe
       fields: makeFakeFields(),
       thread: state(threadRow) as any,
       closed: closed as any,
+      canRemove,
+      remove: async () => {},
       credit: state({ device: "dev-1" }),
       notePath: () => "Notes/Harbour.md",
       author: () => ({ kind: "me", name: "Me" }),
@@ -227,6 +230,7 @@ test("partsOf exposes copy and remove parts in action order and hides remove whe
     assert.equal(copied, "Copy **me**");
 
     closed.value = ["只读", "Read-only"];
+    canRemove.value = false;
     const closedActs = parts.flatMap(part => part.acts?.(commentRow as any) ?? []);
     assert.deepEqual(closedActs.map(a => a.id), ["copy"]);
   } finally {

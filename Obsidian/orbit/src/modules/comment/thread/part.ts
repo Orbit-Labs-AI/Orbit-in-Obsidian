@@ -16,6 +16,8 @@ export interface ThreadGround {
   readonly fields: FieldsService;
   readonly thread: Live<Thread>;
   readonly closed: Live<Words | null>;
+  readonly canRemove: Live<boolean>;
+  remove(one: Comment): Promise<void>;
   readonly credit: Live<AuthorCredit>;
   readonly trash?: TrashReads;
   notePath(): string;

@@ -2,7 +2,7 @@ import type { Comment, SelectionKey, SelectionRow, Thread, ThreadKey } from "../
 import type { drafts } from "../../../contracts/editor.ts";
 import type { Key, Rec } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Disclosure, h, ItemLink, Native, state, UnfoldingAction,
+  ActionRow, AlertBar, Disclosure, fill, h, ItemLink, Native, UnfoldingAction,
   type Child, type Live, type Words,
 } from "../../../ui/index.ts";
 import { standingOf } from "../rules.ts";
@@ -10,7 +10,7 @@ import { writeKey, type CommentEnv } from "../thread/ground.ts";
 import type { ThreadProjection, ThreadRemoval } from "../thread/remove.ts";
 import { firstWords } from "../window/preview.ts";
 import { draftedOn, startOn, unsentOn } from "../window/sending.ts";
-import { words } from "../window/words.ts";
+import { onDevice, words } from "../window/words.ts";
 
 export interface NoteViewOptions {
   readonly env: CommentEnv;
@@ -28,7 +28,11 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
   const { env, all, saved, picked, selected, removal, viewOf, onOpenThread, onOpenDraft } = options;
   const { around, stay, host, barrier, canWrite, canRestore, readOnly, previewOf, say } = env;
   const { about, same, privacy } = around;
-  const opened = state(true);
+  const fold = (key: string, label: Words, count: number, waits: boolean, draw: () => Child) =>
+    count > 0 && h(Disclosure, {
+      key, label, place: "comment." + key,
+      folds: [{ id: key, waits, says: fill(words.counted, { name: label, n: count }), draw }],
+    });
 
   const list = (
     key: string,
@@ -36,10 +40,8 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
     rows: readonly { readonly row: Thread; readonly first: Comment }[],
     open: boolean,
   ): Child =>
-    rows.length > 0 && h(
-      Disclosure,
-      { key, title: label, summary: asWritten(String(rows.length)), place: "comment." + key, ...(open ? { open: opened } : {}) },
-      ...rows.map(({ row, first }) =>
+    fold(key, label, rows.length, open, () =>
+      rows.map(({ row, first }) =>
         h(ItemLink, { key: row.thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => onOpenThread(row.thread) }),
       ),
     );
@@ -57,10 +59,7 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
 
   const trashSection = (goneThreads: readonly Child[], goneComments: readonly Comment[]): Child => {
     const total = goneThreads.length + goneComments.length;
-    if (total === 0) return null;
-    return h(
-      Disclosure,
-      { key: "deleted", title: words.deletedSection, summary: asWritten(String(total)), place: "comment.deleted" },
+    return fold("deleted", words.deletedSection, total, false, () => [
       ...goneThreads,
       ...goneComments.map(row =>
         trashRow(
@@ -70,17 +69,15 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
           canRestore(row) ? () => removal.restore("comment", row) : undefined,
         ),
       ),
-    );
+    ]);
   };
 
   const unsentList = (aboutKey: Key): Child => {
     void saved.value;
     void picked.value;
     const unsent = unsentOn(stay, aboutKey, same);
-    return unsent.length > 0 && h(
-      Disclosure,
-      { key: "unsent", title: words.unsent, summary: asWritten(String(unsent.length)), place: "comment.unsent", open: opened },
-      ...unsent.map(({ selection, preview }) =>
+    return fold("unsent", words.unsent, unsent.length, true, () =>
+      unsent.map(({ selection, preview }) =>
         h(ItemLink, {
           key: selection,
           title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }),
@@ -108,7 +105,7 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
             "del-thread:" + row.thread,
             first ? previewOf(first.said.text) : say(words.deleted),
             () => onOpenThread(row.thread),
-            canWrite(row) ? () => removal.restore("thread", row) : undefined,
+            canWrite(row, "visibility") ? () => removal.restore("thread", row) : undefined,
           ),
         );
       } else {
@@ -120,7 +117,7 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
     const scope = privacy(aboutKey);
     return [
       env.trouble(),
-      scope === "private" && h(AlertBar, { key: "private", text: words.privateStart }),
+      scope === "private" && h(AlertBar, { key: "private", text: stay.workspace.kind === "team" ? onDevice.privateStart : words.privateStart }),
       readOnly()
         ? null
         : scope === "unknown" && !barrier.value

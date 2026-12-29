@@ -242,10 +242,10 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
         parent.appendChild(box);
       },
     }) as never,
-    asker: signal(null),
-    fileOf: async () => NOTE,
-    about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on] }),
+    about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on], scope: "shared" }),
     same: (a, b) => a === b,
+    asker: signal(null),
+    fileOf: async path => path as Key<"file">,
   };
   drawWindow(around)(
     {
@@ -325,7 +325,7 @@ test("solo two-kernel unsigned: another device's comment reads Me, on another de
 
   const secondRow = a.orbit.me.get(comments, second)!;
   assert.equal(a.identity.author(secondRow.$.made), null);
-  assert.equal(checkDeleteRight(secondRow, a.orbit.me.by, creditFor(a.host.id, a.identity)), "not-yours");
+  assert.equal(checkDeleteRight(secondRow, a.orbit.me.by, creditFor(a.orbit.me.by, a.host.id, a.identity)), "not-yours");
 });
 
 test("solo two-kernel signed: another device shows its device name before trust, updates to Me after trust, and rights stay gated by trust", async t => {
@@ -568,6 +568,7 @@ test("talk-32: wired comment window names a colleague's agent from identity.byli
 
   const regContract = contract({ id: "fake-reg", gives: [give(fileRegister, { id: "fake.reg", feature: "document.files", data: {} })] });
   const fakeReg: FileRegister = {
+    privacy: () => "shared",
     keyOf: path => path === "Harbour.md" ? NOTE : undefined,
     about: key => key === NOTE
       ? { is: "here", path: "Harbour.md", key: NOTE, keys: [NOTE], file: { path: "Harbour.md", size: 0, mtime: 0 } as never }

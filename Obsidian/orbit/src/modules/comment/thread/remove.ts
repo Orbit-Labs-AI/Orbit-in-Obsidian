@@ -5,8 +5,8 @@ import {
 import { undo, type ActId, type Gesture, type Name, type Stay } from "../../../kernel/index.ts";
 import { toast, type From, type Ground, type Words } from "../../../ui/index.ts";
 import { checkDeleteRight } from "../rules.ts";
-import { reasonOf, words } from "../window/words.ts";
-import type { PartOf, ThreadGround, TrashReads } from "./part.ts";
+import { words } from "../window/words.ts";
+import type { PartOf, TrashReads } from "./part.ts";
 
 const both = ({ zh, en }: Name): Words => [zh, en];
 
@@ -134,41 +134,9 @@ export function createRemoval(host: RemovalHost): ThreadRemoval {
   };
 }
 
-async function deleteEntry(at: ThreadGround, row: Comment): Promise<void> {
-  const threadRow = at.thread.peek();
-  let act: ActId | undefined;
-  const done = await at.attempt(async () => {
-    const out = await at.stay.call(deleteComment, { comment: row.comment }, { expect: [row.$.revision, threadRow.$.revision] });
-    act = out.act;
-  }, { deleting: true });
-  if (!done) return;
-  at.trashChanged?.();
-  toast(at.ground, {
-    key: "comment-delete:" + row.comment,
-    text: words.deletedCommentToast,
-    action: {
-      label: words.undo,
-      onPress: from => undoDeleted({
-        stay: at.stay,
-        ground: at.ground,
-        canWrite: () => at.closed.peek() === null,
-        findGone: () => at.trash?.comments().find(one => one.comment === row.comment),
-        pressed: event => at.pressed(event),
-        report: text => at.report?.(text),
-        fail: error => {
-          const shown = both(reasonOf(error));
-          at.report?.(shown);
-          return shown;
-        },
-        trashChanged: () => at.trashChanged?.(),
-      }, "comment", row.comment, act, from),
-    },
-  });
-}
-
 export const removePart: PartOf = at => ({
   acts(one) {
-    if (at.closed.value !== null) return [];
+    if (!at.canRemove.value) return [];
     const problemRight = checkDeleteRight(one, at.stay.by, at.credit.value);
     if (problemRight === "not-yours") return [];
     return [{
@@ -179,7 +147,7 @@ export const removePart: PartOf = at => ({
       section: "danger",
       ...(problemRight
         ? { blocked: both(commentRefusals[problemRight]), onPress: () => {} }
-        : { onPress: () => deleteEntry(at, one) }),
+        : { onPress: () => at.remove(one) }),
     }];
   },
 });

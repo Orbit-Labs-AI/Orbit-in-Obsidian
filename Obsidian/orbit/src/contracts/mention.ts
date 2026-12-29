@@ -3,7 +3,7 @@ import {
   type Gesture,
 } from "../kernel/index.ts";
 import { comments, threads } from "./comment.ts";
-import { notePanels, triggers } from "./editor.ts";
+import { notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
 
@@ -297,6 +297,29 @@ export interface Asker {
   unfinished(): Promise<readonly Unfinished[]>;
 }
 
+/** A field with Send in which an agent can be asked: of a comment, a chat or a message. */
+export interface AskingField {
+  /** The key that the written words will have, made from the key of the sending. */
+  source(sending: string): Key;
+  /** What the words are about, behind the words themselves. */
+  about(): readonly Handle[];
+  /** Who is asked where nobody was picked: the agent of a chat, with what was chosen for it; nobody in a comment. */
+  otherwise(): Recipient | null;
+  /** Writes the words under the key of the sending. A second call with the same key writes nothing new. */
+  write(said: { readonly words: string; readonly names: readonly Name[]; readonly about: readonly Handle[]; readonly source: Key }, sending: string): Promise<unknown>;
+}
+/** The one way from a field to an agent. The asker gets it as `box`, so that no module carries a sending of its own. */
+export interface AskingBox {
+  /** The `send` of the composer in `element`. The press and the terms that stood in the line go along; without them nothing leaves and the draft stays. */
+  send(element: HTMLElement, life: FieldLife, field: AskingField): ComposerOptions["send"];
+  /** Asks again about words that stand there already, on the terms that are shown; `with` names what goes along besides. Answers with the reason if nobody was asked. */
+  again(source: Key, to: Recipient, event: Event, along?: readonly Handle[]): Promise<Words | null>;
+  /** Draws below written words that nobody was asked for them, why, and Ask now and Discard; nothing once they were asked. */
+  under(source: Key, place: HTMLElement): () => void;
+  /** Draws the line of a field where nobody was picked: agent, model, account, thinking level and destination. With `change` its model and level can be chosen; null means as this device is set. */
+  line(to: Recipient, place: HTMLElement, change?: (wish: Wish) => void): () => void;
+}
+
 export const asking = point<Record<never, never>, Asker>({
   id: "mention.asking", feature: "mention.ask", name: { zh: "请求 Agent 的唯一入口", en: "The one way to ask an agent" },
 });
@@ -369,7 +392,7 @@ export const storeSending = operation({
   feature: "mention.unasked",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "存下将要发出的请求", en: "Store the requests that are about to leave" },
   what: { zh: "在文字发出之前，把原样请求存到这台设备；已经存下的不能改写，文字或请求已经发出后也不再存。", en: "Keep the exact requests on this device before the words leave; what is stored is never rewritten, and nothing is stored once the words or a request have left." },
   input: shape({
@@ -388,7 +411,7 @@ export const settleSending = operation({
   feature: "mention.unasked",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "清除已有结果的发送", en: "Clear a sending that is settled" },
   what: { zh: "只清除每个请求都已有结果，或文字确定没有发出的记录。", en: "Clear a record only when every request is known, or its words certainly never left." },
   input: shape({ key: sendingKey }),
@@ -401,11 +424,23 @@ export const putAwayRequest = operation({
   feature: "mention.ask-here",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "may",
   name: { zh: "收起笔记里的请求", en: "Put a request away in its note" },
   what: { zh: "一个已经结束的请求不再显示在它的笔记里；保留的回答仍在这台设备上。", en: "A request that has ended is no longer shown in its note; an answer that was kept stays on this device." },
   input: shape({ request: key("request"), at: text(40) }),
   writes: [writes(putAway, { create: true })],
+});
+
+export const showRequest = operation({
+  id: "mention.show-request",
+  feature: "mention.ask-here",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { zh: "重新显示收起的请求", en: "Show a hidden request again" },
+  what: { zh: "让收起的请求回到原来的笔记里，不重新发送。", en: "Show a hidden request in its note without sending it again." },
+  input: shape({ request: key("request") }),
+  writes: [writes(putAway, { delete: true })],
 });
 
 export const mentionModule = contract({
@@ -414,7 +449,7 @@ export const mentionModule = contract({
   what: { zh: "把 @ 变成人、Agent 或条目，并把请求交给 Agent。", en: "Turns an @ into a person, an agent or an item, and hands requests to agents." },
   collections: [putAway, sendings],
   reads: [comments, threads],
-  operations: { putAwayRequest, settleSending, storeSending },
+  operations: { putAwayRequest, settleSending, showRequest, storeSending },
   points: [asking],
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),

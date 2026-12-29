@@ -5,9 +5,10 @@ import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view
 import type { DecorationSet } from "@codemirror/view";
 import type { Pane } from "../../kernel/index.ts";
 import { outlast } from "../../shared/markdown/edits.ts";
+import { caretLayer } from "./caret.ts";
 
 const KEPT = 10_000;
-const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror"];
+const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror", "orbit.withdraw"];
 
 /**
  * One change of an editor and the one before it. `isExact`: these are the very keys that somebody pressed, not a comparison of two texts.
@@ -19,9 +20,10 @@ const start = (doc: Text): Edited => ({ doc, changes: null, isExact: false, answ
 const edited = StateField.define<Edited>({
   create: ({ doc }) => start(doc),
   update(last, tr) {
-    if (!tr.docChanged) return last;
+    const isExact = EXACT.some(event => tr.isUserEvent(event));
+    if (!tr.docChanged || (!isExact && tr.newDoc.eq(tr.startState.doc))) return last;
     const from = last.count < KEPT ? last : start(tr.startState.doc);
-    return { doc: tr.newDoc, changes: tr.changes, isExact: EXACT.some(event => tr.isUserEvent(event)), answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
+    return { doc: tr.newDoc, changes: tr.changes, isExact, answers: [...taken(tr), ...tr.effects.flatMap(effect => (effect.is(returned) ? [effect.value] : []))], count: from.count + 1, before: from };
   },
 });
 
@@ -151,4 +153,4 @@ export const asMirror = (changes: TransactionSpec["changes"], ends?: string): Tr
   ({ ...(changes && { changes }), ...(ends !== undefined && { effects: hide.of(ends) }), userEvent: "orbit.mirror", annotations: Transaction.addToHistory.of(false) });
 
 /** For every editor of a note. */
-export const noteLayer: Extension = [edited, answers, deletions, arrivals];
+export const noteLayer: Extension = [edited, answers, deletions, arrivals, caretLayer];

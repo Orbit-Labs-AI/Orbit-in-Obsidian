@@ -38,7 +38,6 @@ export function due(at: string, nowMs: number, closed: boolean): Said {
   return { text: [`${text[0]}，还有 ${days} 天`, `${text[1]}, in ${days} days`], tone: "ink" };
 }
 
-/** Everything about it, for whoever looks closer. */
 export function atClock(at: string, nowMs: number): Words | null {
   const date = dateOf(at);
   if (!date) return null;
@@ -46,6 +45,7 @@ export function atClock(at: string, nowMs: number): Words | null {
   return days === 0 ? clock(date) : join(day(date, new Date(nowMs), days), clock(date));
 }
 
+/** Everything about it, for whoever looks closer. */
 export function whole(at: string): Words {
   const date = dateOf(at);
   return date ? both(date, { dateStyle: "full", ...at.length === 10 ? {} : { timeStyle: "long" } }) : asWritten(at);

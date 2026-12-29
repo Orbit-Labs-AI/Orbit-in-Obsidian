@@ -9,9 +9,9 @@ import {
 } from "../../../ui/index.ts";
 import { checkDeleteThreadRight, standingOf } from "../rules.ts";
 import { replyIn } from "../window/sending.ts";
-import { words } from "../window/words.ts";
+import { onDevice, words } from "../window/words.ts";
 import { createThreadEntries, type ThreadEntries } from "./entries.ts";
-import { writeKey, type CommentEnv } from "./ground.ts";
+import type { CommentEnv } from "./ground.ts";
 import type { PassageSet } from "./passages.ts";
 import type { ThreadProjection, ThreadRemoval } from "./remove.ts";
 
@@ -35,14 +35,14 @@ export interface ThreadDrawer {
   clear(): void;
 }
 
-function factLine(count: number, writable: boolean, resolved: boolean, isPrivate: boolean): Child {
+function factLine(count: number, writable: boolean, resolved: boolean, isPrivate: boolean, keeping: typeof words | typeof onDevice): Child {
   if (writable && resolved) {
-    return sentence(isPrivate ? words.isResolvedPrivate : words.isResolved, {}, "side");
+    return sentence(isPrivate ? keeping.isResolvedPrivate : words.isResolved, {}, "side");
   }
   if (writable && isPrivate) {
     return count === 1
-      ? sentence(words.factOnePrivate, {}, "side")
-      : sentence(words.factManyPrivate, { n: asWritten(String(count)) }, "side");
+      ? sentence(keeping.factOnePrivate, {}, "side")
+      : sentence(keeping.factManyPrivate, { n: asWritten(String(count)) }, "side");
   }
   return count === 1
     ? sentence(words.factOne, {}, "side")
@@ -66,7 +66,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     clear();
     const rowLive = state(row);
     const own = life.child();
-    const threadGround = env.threadGround(rowLive, own);
+    const threadGround = env.threadGround(rowLive, one => removal.remove("comment", rowLive.peek(), one), own);
     const inSight = derived(() => said.value.flatMap(({ thread, comment }) => thread === row.thread ? [comment] : []).join(" "));
     const entries = createThreadEntries(env, threadGround, inSight);
     active = { id: row.thread, row: rowLive, entries };
@@ -103,7 +103,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
         h(EmptyState, {
           key: "absent",
           reason: goneThread ? words.deleted : row ? words.wordless : words.absent,
-          ...(goneThread && canWrite(goneThread)
+          ...(goneThread && canWrite(goneThread, "visibility")
             ? { exits: [{ label: words.restoreThread, onPress: () => removal.restore("thread", goneThread) }] }
             : {}),
         }),
@@ -115,13 +115,14 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     const visibleComments = view.visible;
     const standing = standingOf(row).is;
     const resolved = standing === "resolved";
-    const target = writeKey(about, row.on);
-    const scope = privacy(target);
+    const page = about(row.on);
+    const target = page?.key ?? row.on;
+    const scope = page?.scope ?? privacy(target);
     const writable = canWrite(row);
     const canPoint = writable && scope === "shared";
     const deletedStamp = view.deletedBeforeReply as Stamp | null;
     const deleter = deletedStamp ? whoOf(deletedStamp) : null;
-    const canDeleteThread = writable && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
+    const canDeleteThread = canWrite(row, "visibility") && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
 
     const moreLines: Line[] = [];
     if (canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages) {
@@ -142,8 +143,8 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
       });
     }
 
-    const endActions: Child[] = !writable ? [] : [
-      ...(standing !== "resolved-unseen"
+    const endActions: Child[] = [
+      ...(writable && standing !== "resolved-unseen"
         ? [h(UnfoldingAction, {
             key: "resolve",
             icon: resolved ? "rotate-ccw" : "check",
@@ -170,7 +171,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
       : undefined;
 
     return [
-      factLine(visibleComments.length, writable, resolved, Boolean(row.$.private)),
+      factLine(visibleComments.length, writable, resolved, Boolean(row.$.private), stay.workspace.kind === "team" ? onDevice : words),
       deleter && h(KeptAfterDelete, {
         key: "deleted-before-reply",
         who: deleter.words,
@@ -181,9 +182,9 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
         ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
         : h(AlertBar, {
             key: "changed",
-            text: row.$.private ? words.formerlyPrivate : words.formerlyShared,
+            text: env.closedReason(row)!,
             ...(onStartOtherScope
-              ? { exits: [{ label: row.$.private ? words.startShared : words.startPrivate, onPress: () => onStartOtherScope(target) }] }
+              ? { exits: [{ label: scope === "private" ? words.startPrivate : words.startShared, onPress: () => env.attempt(async () => onStartOtherScope(page ? await around.fileOf(page.path) : target)) }] }
               : {}),
           })),
       writable && standing === "resolved-unseen" && h(AlertBar, {

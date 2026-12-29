@@ -1,3 +1,4 @@
+import { localRights } from "../../../contracts/access.ts";
 import type { Anchors, Evidence } from "../../../contracts/anchor.ts";
 import { comments, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
@@ -5,14 +6,13 @@ import type { FieldsService } from "../../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
-import { Refusal, type Gesture, type Key, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
+import { Refusal, type Gesture, type Key, type Look, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
-import type { TargetPrivacy } from "../../../shared/privacy.ts";
 import {
   AlertBar, derived, fill, h, state,
   type Child, type Ground, type Host, type Life, type Live, type Surface, type ThreadAuthor, type Words,
 } from "../../../ui/index.ts";
-import { matchesScope } from "../privacy.ts";
+import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
   canRestoreComment, creditFor, resolveIdentity, taskBarrier,
   type AuthorCredit, type IdentitySource,
@@ -20,7 +20,7 @@ import {
 import { firstWords } from "../window/preview.ts";
 import type { Asks, Writes } from "../window/sending.ts";
 import { unaskedIn, type Unasked } from "../window/unasked.ts";
-import { reasonOf, words } from "../window/words.ts";
+import { onDevice, reasonOf, words } from "../window/words.ts";
 import type { ThreadGround, TrashReads } from "./part.ts";
 
 export type Meant = { readonly on: Key } & ({ readonly selection: SelectionKey } | { readonly thread: ThreadKey; readonly anchor?: import("../../../contracts/anchor.ts").AnchorKey });
@@ -36,8 +36,8 @@ export interface Around {
   readonly fields: FieldsService;
   readonly asker: Live<Asker | null>;
   fileOf(path: string): Promise<Key<"file">>;
-  about(on: Key): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
-  privacy(on: Key): TargetPrivacy;
+  about(on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[]; readonly scope: ReturnType<CurrentPrivacy> } | null;
+  readonly privacy: CurrentPrivacy;
   same(one: Key, other: Key): boolean;
   readonly device?: string | null;
   readonly trash?: TrashReads;
@@ -45,7 +45,7 @@ export interface Around {
 }
 
 export const both = ({ zh, en }: Name): Words => [zh, en];
-export const writeKey = (about: Around["about"], on: Key): Key => about(on)?.key ?? on;
+export const writeKey = (about: Around["about"], on: Key, eye?: Look): Key => about(on, eye)?.key ?? on;
 
 export interface WhoNamed {
   readonly author: ThreadAuthor;
@@ -75,7 +75,7 @@ export interface CommentEnv {
   path(): string;
   previewOf(text: string): string;
   readOnly(): boolean;
-  canWrite(row: Thread): boolean;
+  canWrite(row: Thread, change?: DiscussionChange): boolean;
   canRestore(row: Comment): boolean;
   closedReason(row: Thread): Words | null;
   whoOf(made: Stamp): WhoNamed;
@@ -89,7 +89,7 @@ export interface CommentEnv {
   trouble(): Child;
   bumpTrash(): void;
   writer(writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number): (element: HTMLElement, own: Life) => () => void;
-  threadGround(thread: Live<Thread>, own?: Life): ThreadGround;
+  threadGround(thread: Live<Thread>, remove: ThreadGround["remove"], own: Life): ThreadGround;
 }
 
 export function createCommentEnv(
@@ -130,22 +130,25 @@ export function createCommentEnv(
 
   const credit = derived(() => {
     void identityTick.value;
-    return creditFor(device, resolveIdentity(identity) ?? identityNow.value);
+    return creditFor(stay.by, device, resolveIdentity(identity) ?? identityNow.value, localRights(stay, stay.by).maintains);
   });
 
-  const canWrite = (row: Thread) =>
-    !barrier.value && matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
+  const canWrite = (row: Thread, change: DiscussionChange = "content") =>
+    !barrier.value && matchesScope(privacy(writeKey(about, row.on), change), row, change) && matchesScope(privacy(row.on, change), row, change);
 
   const canRestore = (row: Comment) => {
     const parent = row.thread && stay.get(threads, row.thread);
-    return Boolean(parent && row.$.private === parent.$.private && canWrite(parent) && canRestoreComment(row, stay.by, credit.value));
+    return Boolean(parent && row.$.private === parent.$.private && canWrite(parent, "visibility") && canRestoreComment(row, stay.by, credit.value));
   };
 
   const closedReason = (row: Thread): Words | null => {
     if (barrier.value) return both(barrier.value);
     if (canWrite(row)) return null;
-    const scope = privacy(writeKey(about, row.on));
-    return scope === "unknown" ? words.unknown : row.$.private ? words.formerlyPrivate : words.formerlyShared;
+    const scope = about(row.on)?.scope ?? privacy(row.on);
+    if (scope === "unknown") return words.unknown;
+    if (row.$.private) return words.formerlyPrivate;
+    if (scope !== "private") return words.earlierLocation;
+    return stay.workspace.kind === "team" ? onDevice.formerlyShared : words.formerlyShared;
   };
 
   const note = derived(() => on.value && about(on.value));
@@ -252,7 +255,7 @@ export function createCommentEnv(
 
   const bumpTrash = () => { trashTick.value += 1; };
 
-  const threadGround = (thread: Live<Thread>, own: Life = life): ThreadGround => ({
+  const threadGround = (thread: Live<Thread>, remove: ThreadGround["remove"], own: Life): ThreadGround => ({
     stay,
     life: own,
     host,
@@ -260,6 +263,8 @@ export function createCommentEnv(
     fields,
     thread,
     closed: derived(() => closedReason(thread.value)),
+    canRemove: derived(() => canWrite(thread.value, "visibility")),
+    remove,
     credit,
     ...(trash ? { trash } : {}),
     notePath: path,

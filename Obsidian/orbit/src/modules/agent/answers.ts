@@ -20,6 +20,7 @@ type Confirmation = Of<typeof confirmAnswer.input> & { readonly from: Speaker; r
 interface Turn { readonly signal: AbortSignal; readonly isLive: () => boolean; readonly from: Speaker; readonly press?: Gesture | undefined; readonly expect?: Revision }
 
 const TRIES = 3;
+const PREVIEW_INTERVAL = 250;
 const EMPTY = { text: "", sources: [], inverse: null, to: null, why: null, says: null, press: null } as const;
 const IN_DOUBT: ReadonlySet<string> = new Set(["failed", "not-saved", "uncertain", "conflict"]);
 const refusal = (code: keyof typeof answerRefusals): Refusal => new Refusal(code, answerRefusals[code]);
@@ -34,6 +35,9 @@ interface Growing {
   readonly handoff: Handoff;
   readonly outer: Speaker;
   text: string;
+  shown: string;
+  queued: boolean;
+  saving?: Promise<void>;
   drew: boolean;
   readonly sources: Set<AnswerSource>;
   to: Placement | null;
@@ -58,7 +62,7 @@ export class Answers implements Answering {
     this.#context = context;
     this.#runs = runs;
     context.hear(leaving, async () => {
-      for (const draft of this.#drafts.values()) if (!draft.finishing && !draft.handoff.signal.aborted) await this.#breakOff(draft);
+      for (const draft of this.#drafts.values()) if (!draft.finishing && !draft.handoff.signal.aborted) await this.#savePreview(draft);
     });
     context.items(privacy, all => { this.#classifiers = all; });
     const changed = () => {
@@ -85,7 +89,7 @@ export class Answers implements Answering {
   begin(handoff: Handoff, packet?: ContextPacket): Draft {
     const { request, signal } = handoff, outer = this.#runs.outerOf(handoff);
     if (!outer || this.#drafts.has(request) || !this.#isLive(handoff)) throw cannot("over");
-    const to = this.#placementOf(handoff.ask), draft: Growing = { handoff, outer, text: "", sources: new Set(), drew: false, to };
+    const to = this.#placementOf(handoff.ask), draft: Growing = { handoff, outer, text: "", shown: "", queued: false, sources: new Set(), drew: false, to };
     const read = (packet: ContextPacket) => {
       draft.drew ||= privateIn(packet);
       const threads = new Set<ThreadKey>();
@@ -110,15 +114,22 @@ export class Answers implements Answering {
       }, (error: unknown) => ({ error }));
     }
     void over(signal).then(async () => {
-      this.#drafts.delete(request);
-      this.#tell(request, null);
-      if (this.#changed.has(request) && !this.#context.signal.aborted) this.#retry();
-      if (!this.#context.signal.aborted && !draft.finishing) await this.#breakOff(draft);
+      this.#context.work.forget(`preview:${request}`);
+      try { if (!draft.finishing) await this.#savePreview(draft); }
+      finally {
+        this.#drafts.delete(request);
+        this.#tell(request, null);
+        if (this.#changed.has(request) && !this.#context.signal.aborted) this.#retry();
+      }
     }).catch(error => this.#report(error));
     return {
       get text() { return draft.text; },
       read,
-      say: whole => { if (!draft.finishing && !signal.aborted) this.#tell(request, draft.text = whole); },
+      say: whole => {
+        if (draft.finishing || signal.aborted) return;
+        draft.text = whole;
+        this.#queuePreview(draft);
+      },
       finish: () => draft.finishing ??= signal.aborted ? Promise.resolve("not-placed") : this.#finish(draft),
     };
   }
@@ -126,7 +137,7 @@ export class Answers implements Answering {
   follow(request: RequestKey, show: Show): () => void {
     const all = this.#watching.get(request) ?? new Set<Show>();
     this.#watching.set(request, all.add(show));
-    this.#show(show, this.#drafts.get(request)?.text ?? null);
+    this.#show(show, this.#drafts.get(request)?.shown ?? null);
     return () => { if (all.delete(show) && !all.size && this.#watching.get(request) === all) this.#watching.delete(request); };
   }
   async undoing(request: RequestKey, caller: Speaker, when?: "press"): Promise<TakeBack | null> {
@@ -185,13 +196,34 @@ export class Answers implements Answering {
     };
   }
 
-  async #breakOff(draft: Growing): Promise<void> {
-    if (draft.text.trim()) await this.#keep(draft.handoff.request, this.#keptOf(draft, { whole: false, state: "kept", why: "broken" }));
+  #queuePreview(draft: Growing): void {
+    if (draft.queued || draft.saving || draft.finishing || draft.handoff.signal.aborted) return;
+    draft.queued = true;
+    this.#context.work.after(draft.shown ? PREVIEW_INTERVAL : 0, `preview:${draft.handoff.request}`, async () => {
+      draft.queued = false;
+      await this.#savePreview(draft);
+    });
+  }
+
+  async #savePreview(draft: Growing): Promise<void> {
+    while (draft.saving) await draft.saving;
+    const { text, handoff: { request, signal } } = draft;
+    if (this.#context.signal.aborted || draft.finishing || text === draft.shown || !text.trim()) return;
+    const row = this.#keptOf(draft, { whole: false, state: "kept", why: "broken" });
+    draft.saving = this.#keep(request, row).then(() => {
+      draft.shown = text;
+      if (!signal.aborted) this.#tell(request, text);
+    }, error => { if (!this.#context.signal.aborted) this.#report(error); });
+    await draft.saving;
+    delete draft.saving;
+    if (draft.text !== text) this.#queuePreview(draft);
   }
 
   async #finish(draft: Growing): Promise<Why | null> {
     if (!draft.text.trim()) return "no-answer";
     const { handoff } = draft, { request } = handoff;
+    this.#context.work.forget(`preview:${request}`);
+    await draft.saving;
     let row: Kept;
     try {
       const problem = await draft.reading;
@@ -203,6 +235,7 @@ export class Answers implements Answering {
       row = this.#keptOf(draft, { state: "kept", why: "refused", says: error instanceof Refusal ? error.says : null });
     }
     await this.#keep(request, row);
+    if (!handoff.signal.aborted && row.text !== draft.shown) this.#tell(request, draft.shown = row.text);
     try {
       await handoff.publish(async signal => {
         if (row.why === "asks") return null;
@@ -269,6 +302,7 @@ export class Answers implements Answering {
     if (this.#writing.has(request)) throw refusal(row.state === "undoing" ? "being-undone" : "being-written");
     this.#writing.add(request);
     const way = wayTo(request, row), undo = row.state === "undoing";
+    const byPerson = undo || !!row.press && row.drew && isNote(row.to);
     if (isNote(row.to) || row.inverse && "file" in row.inverse) this.#unsettled.add(request);
     let fate: Fate | undefined, failure: Refusal | undefined;
     try {
@@ -276,7 +310,7 @@ export class Answers implements Answering {
         if (turn.expect) await this.#keep(request, row, turn.expect);
         try {
           if (!way) throw refusal("no-place");
-          const run = undo ? turn.from : this.#as(row.agent, way, turn);
+          const run = byPerson ? turn.from : this.#as(row.agent, way, turn);
           if (!undo && !row.press && row.drew && !await this.#private(run, row.to)) throw new Refusal("private", keptWhys.private);
           if (!undo && this.#gone(row.to)) fate = { is: "gone" };
           else if (!undo && !row.press && this.#removed(row.sources)) {
@@ -288,11 +322,12 @@ export class Answers implements Answering {
           else this.#report(error);
         }
       }
+      if (!fate && failure?.code === "private" && !undo && row.drew) fate = { is: "never" };
       if (!fate) {
         const sure = failure && !IN_DOUBT.has(failure.code);
         try {
           fate = !way ? { is: "never" } : await this.#context.work.run({ lane: "now" }, from =>
-            way.became(undo ? from : this.#as(row.agent, way, { from, signal: from.signal, isLive: () => true })));
+            way.became(byPerson ? from : this.#as(row.agent, way, { from, signal: from.signal, isLive: () => true })));
         } catch (error) {
           if (!(error instanceof Refusal)) this.#report(error);
           fate = { is: sure ? "never" : "unclear" };

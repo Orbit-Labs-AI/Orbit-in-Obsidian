@@ -88,7 +88,7 @@ function mountWindow(
     fields: makeFakeFields(),
     asker: state(null),
     fileOf: async () => NOTE_KEY,
-    about: on => on === NOTE_KEY ? { name: "Harbour", path: "Notes/Harbour.md", key: NOTE_KEY, keys: [NOTE_KEY] } : null,
+    about: on => on === NOTE_KEY ? { name: "Harbour", path: "Notes/Harbour.md", key: NOTE_KEY, keys: [NOTE_KEY], scope: "shared" } : null,
     privacy: () => "shared",
     same: (a, b) => a === b,
     device: device.orbit.store.device,
@@ -246,7 +246,7 @@ test("mere note rename does not refuse toast Undo while losing write scope still
     const { thread, comment } = made.out;
 
     const view = mountWindow(world, dom, device, { on: NOTE_KEY, thread }, {
-      about: on => on === NOTE_KEY ? { name: "Harbour", path: notePath, key: NOTE_KEY, keys: [NOTE_KEY] } : null,
+      about: on => on === NOTE_KEY ? { name: "Harbour", path: notePath, key: NOTE_KEY, keys: [NOTE_KEY], scope } : null,
       privacy: () => scope,
     });
     try {

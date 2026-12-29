@@ -10,7 +10,7 @@ export { commentOf, draftOf, namesFit, sourceOf, threadOf };
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
 
 export function taskBarrier(workspace: TargetWorkspace, key: TaskKey, row: Task | undefined) {
-  if (classifyTarget(workspace, undefined, key, () => !!row && !row.$.private) !== "shared") {
+  if (workspace.kind === "team" || classifyTarget(workspace, undefined, key, () => row) !== "shared") {
     return workspace.kind === "team"
       ? { zh: "团队工作区暂时不能在任务中发表评论", en: "Task comments aren’t available in team workspaces yet" }
       : { zh: "任务已删除或暂时不可用，只能查看已有讨论", en: "This task was deleted or is unavailable. You can still read the discussion." };
@@ -95,7 +95,7 @@ export type DeleteRefusal = "old-record" | "unknown-author" | "not-yours";
 export type Wrote = { readonly by?: By | undefined; readonly device: string | null; readonly old?: unknown };
 export type CommentByline = { readonly you: boolean; readonly name: string; readonly person: string | null; readonly agent: { readonly name: string; readonly model: string | null; readonly mine: boolean } | null };
 export interface CommentIdentity { author(wrote: Wrote): string | null; byline?(wrote: Wrote): CommentByline; mine?(): readonly string[]; }
-export interface AuthorCredit { readonly device?: string | null | undefined; readonly author?: ((wrote: Wrote) => string | null) | undefined; readonly mine?: Iterable<string> | undefined; }
+export interface AuthorCredit { readonly maintains?: boolean; readonly device?: string | null | undefined; readonly author?: ((wrote: Wrote) => string | null) | undefined; readonly mine?: Iterable<string> | undefined; }
 
 export const isKnownPerson = (person: string | undefined | null): person is string =>
   Boolean(person && person.trim() && person !== "unknown");
@@ -112,7 +112,8 @@ export type IdentitySource = CommentIdentity | (() => CommentIdentity | undefine
 export const resolveIdentity = (given: IdentitySource | undefined): CommentIdentity | undefined =>
   typeof given === "function" ? given() : given;
 
-export const creditFor = (device: string | null | undefined, identity?: CommentIdentity): AuthorCredit => ({
+export const creditFor = (by: By, device: string | null | undefined, identity?: CommentIdentity, maintains = false): AuthorCredit => ({
+  maintains: maintains && !by.agent,
   device: device ?? null,
   ...(identity ? { author: wrote => identity.author(wrote) } : {}),
   mine: identity?.mine?.(),
@@ -129,7 +130,7 @@ export function authorPerson(made: Wrote, credit?: AuthorCredit): string | null 
   return raw.person === "me" ? (credit?.device && made.device === credit.device ? "me" : null) : raw.person;
 }
 
-export function checkDeleteRight(record: { readonly $: { readonly made: MadeStamp } }, by: By, credit?: AuthorCredit): DeleteRefusal | null {
+export function checkAuthorRight(record: { readonly $: { readonly made: MadeStamp } }, by: By, credit?: AuthorCredit): DeleteRefusal | null {
   const { made } = record.$;
   if (isOld(made)) return "old-record";
   const raw = authorOf(made);
@@ -138,6 +139,10 @@ export function checkDeleteRight(record: { readonly $: { readonly made: MadeStam
   if (!person || !myIdsFor(by, credit?.mine).has(person)) return "not-yours";
   if (by.agent && raw.agent?.id !== by.agent.id) return "not-yours";
   return null;
+}
+
+export function checkDeleteRight(record: { readonly $: { readonly made: MadeStamp } }, by: By, credit?: AuthorCredit): DeleteRefusal | null {
+  return credit?.maintains && !by.agent ? null : checkAuthorRight(record, by, credit);
 }
 
 export function checkDeleteThreadRight(
@@ -154,6 +159,7 @@ export function checkDeleteThreadRight(
   }
   return null;
 }
+
 
 export function canRestoreComment(row: Comment, by: By, credit: AuthorCredit): boolean {
   return !checkDeleteRight(row, by, credit) || !checkDeleteRight({ $: { made: row.$.last } }, by, credit);

@@ -4,7 +4,7 @@ import {
   type Comment, type CommentKey, type SelectionKey, type SelectionRow, type Thread, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import { drafts } from "../../../contracts/editor.ts";
-import { Refusal, type Draw, type Key, type Rec, type Stay } from "../../../kernel/index.ts";
+import { Refusal, type Draw, type Key, type Look, type Rec, type Stay } from "../../../kernel/index.ts";
 import { AlertBar, derived, fill, h, mount, state, type Child, type Surface, type Words } from "../../../ui/index.ts";
 import { createNoteDrawer } from "../note/index.ts";
 import { both, createCommentEnv, writeKey, type Around, type Meant } from "../thread/ground.ts";
@@ -87,7 +87,7 @@ function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInpu
     stay,
     ground: env.ground,
     ...(trash ? { trash } : {}),
-    canWrite: env.canWrite,
+    canWrite: row => env.canWrite(row, "visibility"),
     viewOf,
     pressed: env.pressed,
     markPressed: env.markPressed,
@@ -151,13 +151,13 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 
 export interface Shell {
   readonly about: Around["about"];
-  here(): Promise<WindowInput | null>;
+  here(eye: Look): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
 export const commentWindow = ({ here, open, about: locate }: Shell) => ({
-  async openNew({ on }: { readonly on?: Key | null }) {
-    const target = on ? { on: writeKey(locate, on) } : await here();
+  async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
+    const target = on ? { on: writeKey(locate, on, eye) } : await here(eye);
     if (!target) throw new Refusal("no-note", openNew.refuses["no-note"]);
     await open(target);
     return { shown: "here" } as const;
