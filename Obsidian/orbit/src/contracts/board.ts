@@ -1,7 +1,8 @@
-import { collection, command, contract, either, flag, json, key, list, maybe, named, number, one, operation, orNull, shape, text, view, way, whole, writes } from "../kernel/index.ts"
-import type { Key, Language, Of, Rec, Type } from "../kernel/index.ts"
-import { detailModule } from "./detail.ts"
+import { collection, command, contract, either, flag, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
+import type { Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
+import { detailModule, noRoom, type Line, type Mark } from "./detail.ts"
 import { projects } from "./project.ts"
+import { clipboard } from "./services.ts"
 import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskModule, tasks, updateTask } from "./task.ts"
 
 export interface Name {
@@ -152,6 +153,12 @@ export const todayParts = {
 } as const satisfies Record<string, Name>
 export type TodayPart = keyof typeof todayParts
 
+/** When an open task is due, in parts that don't overlap, so that several can be chosen. */
+export const dueTimes = {
+  overdue: { zh: "逾期", en: "Overdue" }, today: { zh: "今天", en: "Today" }, week: { zh: "7 天内", en: "Within 7 days" }, later: { zh: "以后", en: "Later" }, none: { zh: "没有日期", en: "No date" },
+} as const satisfies Record<string, Name>
+export type DueTime = keyof typeof dueTimes
+
 export interface ShownField {
   readonly name: Name
   readonly alone?: Name
@@ -164,6 +171,40 @@ export interface ShownField {
   readonly rare?: true
 }
 export interface Chip { readonly name: Name; readonly filters: Filters; readonly tone?: "crit" | "warn" | "ai"; readonly for?: "team" }
+
+/** One item of a kind as plain values. The board knows neither its record nor its rules: what can be changed, by whom and with which words comes from `detail.items`. */
+export interface KindRow {
+  readonly key: Key
+  readonly title: string
+  readonly revision: Revision
+  readonly mark?: Mark
+  readonly values: Readonly<Record<string, Value | readonly Value[]>>
+  readonly parent?: Key | null
+  /** The one line that matters below its title, such as whose turn it is. */
+  readonly line?: Line
+  /** What the search finds it by, besides its title. */
+  readonly search?: string
+}
+export interface KindData {
+  /** As in `detail.items`, such as "decision". */
+  readonly of: string
+  readonly name: Name
+  readonly icon: string
+  readonly fields: Readonly<Record<string, ShownField>>
+  readonly chips: Readonly<Record<string, Chip>>
+  /** The layouts that make sense for it, each as it begins. */
+  readonly views: Readonly<Partial<Record<Exclude<Layout, "today">, BoardView>>>
+  readonly states?: RowSource<KindRow>["states"]
+  readonly finished?: string
+}
+export interface KindCode {
+  /** All that the caller may see, archived ones too; the same for the board, for `board.list` and for a block in a note. */
+  rows(look: Look, today: string): readonly KindRow[]
+  watch(stay: Stay, again: () => void): Stop
+  /** The values of a field in their order, for headings and filters; without them those that occur. */
+  values?(field: string, look: Look): readonly { readonly value: Value; readonly label: string }[]
+}
+export const kinds = point<KindData, KindCode>({ id: "board.kinds", feature: "board.kinds", name: { zh: "看板能显示的条目", en: "What the board can show" } })
 const said = (zh: string, en: string): Name => ({ zh, en })
 export const taskKind = {
   of: "task",
@@ -190,6 +231,7 @@ export const taskKind = {
     rank: { name: said("手动排序", "Manual order"), can: ["order"] },
     ready: { name: said("可开始", "Ready"), can: ["filter"] },
     overdue: { name: said("逾期", "Overdue"), can: ["filter"] },
+    when: { name: said("何时截止", "Due"), can: ["filter"] },
     concerns: { name: said("与谁有关", "Concerns"), for: "team", can: ["filter"] },
     today: { name: said("今天的位置", "Place on Today"), can: ["filter"] },
   },
@@ -248,7 +290,7 @@ export const refusals = {
   closed: { zh: "它已经结束，请先重新打开", en: "It is closed; reopen it first" }, "only-done": { zh: "放到这里只会改状态，其他请另外修改", en: "Here only the state changes; change the rest by itself" },
   cycle: { zh: "不能放到它自己的子任务下面", en: "It can't go below its own subtask" }, "read-only": { zh: "这里不能修改", en: "This can't be changed here" },
   "missing-id": { zh: "它已不在这里", en: "It is no longer here" }, "ambiguous-id": { zh: "有两项用了同一个编号，请先处理", en: "Two items have the same ID; settle that first" },
-  "no-gap": { zh: "两项的顺序相同，请先移动其中一项", en: "The two have the same place; move one of them first" },
+  "no-gap": noRoom,
 } as const satisfies Record<string, Name>
 
 export type ViewKey = Key<"view">
@@ -344,7 +386,11 @@ export const openBoard = operation({
   id: "board.open", feature: "board.open", does: "read", agent: "may",
   name: { zh: "打开看板", en: "Open the board" },
   what: { zh: "打开看板，可以指定视图或筛选；只影响这一次打开。", en: "Opens the board, with a view or filters if you like, for this visit only." },
-  input: shape({ of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }) }),
+  input: shape({
+    of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }),
+    path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or the notes of this folder, by its path in the vault" })),
+    person: maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" })),
+  }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   refuses: { "no-view": noView, "no-kind": noKind },
   example: { input: { view: { layout: "list", filters: { overdue: [true] } } }, output: { shown: "here" } },
@@ -387,6 +433,13 @@ export const countWaiting = operation({
   id: "board.count-waiting", feature: "board.waiting", does: "read", agent: "may",
   name: { zh: "统计等我处理的条目", en: "Count what waits for you" }, what: { zh: "等本人验收的任务数，不必打开看板。", en: "How many tasks wait for this person to accept, without opening the board." },
   input: shape({}), output: shape({ count: whole(0, 100_000) }), example: { input: {} },
+})
+
+export const copyViewLink = operation({
+  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "never", uses: [clipboard],
+  name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "链接打开这个视图；没有保存过的样子写在链接里。", en: "The link opens this view; how it looks stands in the link if it isn't saved." },
+  input: shape({ of: kindOf, start, view: maybe(boardView) }),
+  says: (_, language) => language === "zh" ? "复制视图的链接" : "Copy a link to the view",
 })
 
 export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })

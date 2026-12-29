@@ -1,7 +1,7 @@
-import { act, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
+import { act, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
 import { Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { asking, compared, looked, type Question as Asked } from "../../shared/question.ts";
-import { moveInOrder, rankAfter } from "../../shared/rank.ts";
+import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { controlOf } from "./rules.ts";
 
@@ -119,8 +119,8 @@ export class Page {
     const now = this.now.peek(), item = this.item;
     if (now?.fate !== "here" || !item || now.mayNot.includes(name)) return false;
     const part = this.parts.find(one => one.name === name)?.data, write = this.data.fields[name]?.write as ((item: Seen, change: unknown) => Act) | undefined;
-    const add = part?.add as { typed?(item: Seen, words: string, rank: string): Act; chosen?(item: Seen, one: Seen, rank: string): Act } | undefined;
-    const asked = write ? write(item, this.data.fields[name]!.type.merges === "each" ? {} : now.values[name] ?? null) : add?.typed?.(item, "x", "a") ?? add?.chosen?.(item, item, "a");
+    const add = part?.add as { typed?(item: Seen, words: string, rank: string): Act; chosen?(item: Seen, all: readonly Seen[], rank: string): Act } | undefined;
+    const asked = write ? write(item, this.data.fields[name]!.type.merges === "each" ? {} : now.values[name] ?? null) : add?.typed?.(item, "x", "a") ?? add?.chosen?.(item, [item], "a");
     return asked !== undefined && this.stay.may(asked.by).yes;
   }
   choices(name: string): readonly Choice[] { return this.code.choices(name, this.key, this.stay); }
@@ -183,11 +183,11 @@ export class Page {
     return done;
   }
 
-  async add(part: string, given: { readonly words: string } | { readonly one: Seen }, event?: unknown): Promise<boolean> {
-    const add = this.parts.find(one => one.name === part)!.data.add as unknown as { typed(item: Seen, words: string, rank: string): Act; chosen(item: Seen, one: Seen, rank: string): Act }, item = this.item;
+  async add(part: string, given: { readonly words: string } | { readonly all: readonly Seen[] }, event?: unknown): Promise<boolean> {
+    const add = this.parts.find(one => one.name === part)!.data.add as unknown as { typed(item: Seen, words: string, rank: string): Act; chosen(item: Seen, all: readonly Seen[], rank: string): Act }, item = this.item;
     if (!item) return false;
     const rows = (this.rows[part]?.peek() ?? []).map(row => ({ key: row.key, rank: row.rank ?? "" })), rank = rankAfter(rows, `${item.revision.length}${item.key}${rows.length}`);
-    return this.#try(part, "one" in given ? add.chosen(item, given.one, rank) : add.typed(item, given.words, rank), this.#own(part), event);
+    return this.#try(part, "all" in given ? add.chosen(item, given.all, rank) : add.typed(item, given.words, rank), this.#own(part), event);
   }
   remove(part: string, row: Row, event?: unknown): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part), event); }
   #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }
@@ -201,8 +201,9 @@ export class Page {
     order.splice(to, 0, ...order.splice(from, 1));
     if (!item || from === to || !rows[from] || !rows[to]) return false;
     if (rows.some(row => row.rank === undefined)) return this.#try(part, move(item, rows[from].item ?? { key: rows[from].key as Key, title: rows[from].title, revision: item.revision }, { rank: "", order }), [part], event);
-    for (const { row, rank } of moveInOrder(rows as readonly (Row & { readonly rank: string })[], from, to)) if (!await this.#try(part, move(item, row.item!, { rank, order }), [], event)) return false;
-    return true;
+    const rank = rankIn(rows as readonly (Row & { readonly rank: string })[], from, to);
+    if (rank === null) { this.#fail(part, new Refusal("no-gap", noRoom)); return false; }
+    return this.#try(part, move(item, rows[from].item!, { rank, order }), [], event);
   }
 
   async undo(event?: unknown): Promise<boolean> {

@@ -2,13 +2,14 @@ import { layouts, type Layout } from "../../../contracts/board.ts"
 import { createTask } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
-  AlertBar, Button, columns, component, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
+  AlertBar, Button, component, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Screens, type Surface, type Words,
 } from "../../../ui/index.ts"
 import { Board, pair, type Row } from "./board.ts"
-import { edit, finishing, steps } from "./change.ts"
+import { edit, steps } from "./change.ts"
 import { display, wordsOfDisplay } from "./display.ts"
 import { controls, filters, inEffect, wordsOfFilter } from "./find.ts"
-import { Rows, whens } from "./rows.ts"
+import { Lanes } from "./lanes.ts"
+import { Rows } from "./rows.ts"
 import { BoardTable } from "./table.ts"
 import { Trash, TrashFoot, words as trashWords, TRASH_STEP } from "./trash.ts"
 import { unsupportedLine, ViewHeading, ViewNews } from "./views.ts"
@@ -44,8 +45,7 @@ const Shown = component({
 }, ui => {
   const { board, rows } = ui.props.peek()
   const today = derived(() => rows.today()), items = derived(() => rows.items())
-  const means = (row: Row, lane: string) => board.means(row.item, lane)
-  const move = (row: Row, lane: string, event: Event) => { const going = board.move(row.item, lane, event); return going === "ask" ? finishing(board, row.item)(board.from(row.key, event)) : going }
+  const lanes = new Lanes(rows)
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
     : h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
@@ -56,9 +56,9 @@ const Shown = component({
     if (!drawn.length) return nothing()
     const entries = rows.entries(drawn, view, null)
     if (layout === "table") return h(BoardTable, { key: entries.place, board, entries })
-    if (layout !== "columns") { const own = { ...entries, key: entries.place }; return list<Row>(own) }
-    const by = view.group ?? "status"
-    return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by, part: rows.part, parts: whens, ...by !== "project" && { group: rows.project, groups: rows.projects.value }, widths: board.widths, means, onMove: move })
+    if (layout === "columns") return lanes.draw(entries)
+    const own = { ...entries, key: entries.place }
+    return list<Row>(own)
   }
 })
 
@@ -139,7 +139,7 @@ const BoardPage = component({
     if (event.key === "/") { take(); find(el); return }
     if (event.key === "f") { take(); filters(board)({ ...from, at: el.querySelector(".orbit-page-tools") ?? at }); return }
     const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], item = id && rows.items().find(row => row.key === id)?.item
-    if (event.key === "n") { take(); void board.create({ project: item ? item.project : undefined }); return }
+    if (event.key === "n") { take(); void board.create(item && item.project ? { project: item.project } : {}); return }
     if (!item) return
     const opens = event.key === "s" ? (board.stepsOf(item).some(step => !step.destroys) ? steps(board, item) : undefined) : KEYS[event.key] && (event.key !== "a" || board.people) && board.mayField(item, KEYS[event.key]!) ? edit(board, item, KEYS[event.key]!) : undefined
     if (opens) { take(); opens(from) }
@@ -168,7 +168,7 @@ const BoardPage = component({
   }
 })
 
-export const draw = (surface: Surface<Screen, Stay>, device: string) => {
-  const board = new Board(surface, device)
+export const draw = (surface: Surface<Screen, Stay>, device: string, lines?: Screens["lines"]) => {
+  const board = new Board(surface, device, lines)
   return () => h(BoardPage, { board })
 }

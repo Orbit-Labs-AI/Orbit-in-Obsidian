@@ -1,7 +1,8 @@
 import { deepEqual, equal, ok } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, boardView, moveCard, refusals, taskKind, todayParts, type BoardView, type Put } from "../../../src/contracts/board.ts"
-import { finishTask, limits, statuses, steps, taskModule, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { boardModule, boardView, moveCard, refusals, taskKind, todayParts, type BoardView, type Put, type Value } from "../../../src/contracts/board.ts"
+import { finishTask, limits, statuses, steps, taskItem, taskModule, type Assignee, type Status, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { begunIn } from "../../../src/modules/board/begin.ts"
 import { askedOf, fieldsOf, lookOf } from "../../../src/modules/board/looks.ts"
 import { orderOf, sortOf } from "../../../src/modules/board/view/table.ts"
 import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
@@ -10,6 +11,7 @@ import { boardRows, tally } from "../../../src/modules/board/rows/rows.ts"
 import { localDay } from "../../../src/shared/day.ts"
 import { knownIn, Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
+import { Lanes } from "../../../src/modules/board/view/lanes.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { older } from "../../../src/modules/board/view/trash.ts"
 import { data, reading } from "./world.ts"
@@ -145,7 +147,7 @@ test("the overdue number of a heading and of a column counts the rows that stand
     for (const row of rows.items()) if (row.item.overdue) slow.set(row.group, (slow.get(row.group) ?? 0) + 1)
     ok(slow.size > 0)
     deepEqual(new Map(rows.late.value), slow, group)
-    const said = Object.fromEntries(rows.lanes().map(lane => [lane.id, lane.more ? Number(/\d+/.exec(String((lane.more as readonly string[])[1]))![0]) : 0]))
+    const said = Object.fromEntries(new Lanes(rows).all().map(lane => [lane.id, lane.more ? Number(/\d+/.exec(String((lane.more as readonly string[])[1]))![0]) : 0]))
     for (const [value, n] of slow) equal(said[String(value ?? "")], n, `${group} ${String(value)}`)
   }
 })
@@ -154,6 +156,23 @@ for (const name of ["ugly", "solo"] as const) test(`on Today of ${name} the numb
   const { items, source, known } = reading(data(name)), counts = tally(items, source, askedOf({ layout: "list" }), { fields: ["assignees"] }).values["assignees"]!
   ok(known.length > 1)
   for (const { value, count } of counts) equal(count, boardRows(items, source, askedOf({ layout: "list", filters: { assignees: [value] } })).count, String(value))
+})
+
+test("when a task is due can be filtered by several at once, and what is closed is due no more", () => {
+  const { items, source, asking: { today } } = reading(data("ugly")), of = (...when: Value[]) => boardRows(items, source, { layout: "table", group: null, levels: false, done: "all", showCanceled: true, filters: { when } }).rows.flatMap(row => row.kind === "item" ? [row.item] : [])
+  const open = items.filter(item => item.status !== "done" && item.status !== "canceled"), late = of("overdue"), dated = of("overdue", "today", "week", "later"), bare = of("none")
+  deepEqual([late.length, dated.length, bare.length], [open.filter(item => item.due && item.due < today).length, open.filter(item => item.due).length, open.filter(item => !item.due).length])
+  ok(late.length && bare.length && of("overdue", "none").length === late.length + bare.length)
+})
+
+test("what a new task has when it is begun in a group, a column or a band, and where none can begin", () => {
+  const ada: Assignee = { to: "person", person: "ada" as never }, helper: Assignee = { to: "agent", person: "ada" as never, agent: "alphaino" as never }
+  const begun = (...places: [string, Value][]) => begunIn(places.map(([field, value]) => ({ field, value })), [ada, helper])
+  deepEqual(begun(["status", "in-progress"], ["project", "project:guide"]), { status: "in-progress", project: "project:guide" })
+  deepEqual([begun(["assignees", "ada/alphaino"]), begun(["parents", "task:book"], ["priority", "high"]), begun(["tags", "print"]), begun(["project", null])], [{ assignees: [helper] }, { parent: "task:book", priority: "high" }, { tags: ["print"] }, {}])
+  deepEqual([begun(["status", "done"]), begun(["status", "in-review"]), begun(["assignees", "gone"]), begun(["askedBy", "ada"]), begun(["files", "file:a"])], [null, null, null, null, null])
+  const takes = taskItem.creates!.by.input as { check(value: unknown): { readonly ok: boolean } }
+  for (const places of [["status", "todo"], ["project", "project:guide"], ["priority", "low"], ["parents", "task:book"], ["acceptor", "ada"], ["assignees", "ada"], ["tags", "print"]] as [string, Value][]) ok(takes.check({ title: "One", ...begun(places) }).ok, places[0])
 })
 
 test("a drop is refused before it is let go", () => {
@@ -202,7 +221,7 @@ test("alone, no word of the board names a colleague and no field of the team can
   deepEqual(fieldsOf({ layout: "table", fields: ["status", "acceptor", "askedBy", "assignees", "due"] }, "solo", true), ["status", "assignees", "due"])
 })
 
-test("Display grouping, sorting, fields and counts match a slow linear count on ugly, solo and broken", () => {
+test("Display grouping, sorting, fields and counts match a slow linear count on ugly, solo and broken", { tags: ["board.group-by", "board.sort"] }, () => {
   for (const name of ["ugly", "solo", "broken"] as const) {
     const { items, source } = reading(data(name))
     for (const group of ["project", "status", "priority", "assignees", "tags", "parents", null] as const) {

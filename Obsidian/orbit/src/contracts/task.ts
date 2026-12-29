@@ -1,6 +1,6 @@
 import { createProject, noPerson, projects } from "./project.ts";
 import {
-  collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
+  collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
@@ -556,6 +556,32 @@ export const steps = {
   "send-back": { zh: "退回", en: "Send back", from: taskRights["send-back"].from, by: updateTask }, "put-off": { zh: "放回待规划", en: "Put off", from: taskRights["put-off"].from, by: updateTask },
   cancel: { zh: "取消任务", en: "Cancel task", from: taskRights["cancel"].from, by: cancelTask }, reopen: { zh: "重新打开", en: "Reopen", from: taskRights["reopen"].from, by: reopenTask },
 } as const satisfies Record<string, Name & { readonly from: readonly (Status | "archived" | "deleted")[]; readonly by: { readonly id: string } }>;
+export type TaskStep = Exclude<keyof typeof steps, "accept-again">;
+
+/** The one step from a state to another, for the operation, the rights and a card that is dropped. Null where it is there already, or closed the other way and has to be reopened first. */
+export function stepBetween(from: Status, to: Status): TaskStep | null {
+  const over = to === "done" || to === "canceled";
+  if (from === to) return null;
+  if (from === "done" || from === "canceled") return over ? null : "reopen";
+  if (over) return to === "canceled" ? "cancel" : from === "in-review" ? "accept" : "finish";
+  if (to === "in-review") return "submit";
+  if (from === "in-review") return "send-back";
+  return to === "in-progress" ? "start" : to === "backlog" ? "put-off" : from === "backlog" ? "plan" : "pause";
+}
+
+export const defaultDue = setting({
+  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 0, for: "person", level: "advanced", at: "general/work", order: 10,
+  name: { zh: "新任务的截止日期", en: "Due date of a new task" }, short: { zh: "新任务几天后截止", en: "New tasks are due after" },
+  what: { zh: "只填在新建任务的页面上，新建前可以改掉或清空；Agent 和其他入口新建的任务不会带上。", en: "It is only filled in on the page of a new task, where it can be changed or cleared before you create it; tasks made by agents or anywhere else don't get it." },
+  words: [
+    { zh: "默认 截止 日期 到期 一周后", en: "default due date deadline in a week" },
+    { zh: "新建任务时自动带上日期", en: "give every new task a date" },
+  ],
+  says: {
+    none: { zh: "新任务{没有}截止日期，由你填写。", en: "A new task has {no due date} until you set one." },
+    some: { zh: "新任务默认 {<n> 天}后截止。", en: "A new task is due after {<n|day|days>}." },
+  },
+});
 
 const on = itemKind("task");
 const f = tasks.fields, givenTo = each(assignee, limits.members, one => one.person + (one.to === "agent" ? "/" + one.agent : ""), f.assignees.says);
@@ -593,19 +619,19 @@ export const taskItem = on.item({
       name: other["subtasks"]!, place: "main", order: 200, as: "rows",
       add: {
         name: { zh: "添加子任务", en: "Add a subtask" }, typed: ({ key }, title, rank) => act(createTask, { title, parent: key, rank }, []),
-        chosen: ({ key }, one, rank) => act(moveTask, { tasks: [one.key], parent: key, rank }, [one.revision]),
+        chosen: ({ key }, all, rank) => act(moveTask, { tasks: all.map(one => one.key), parent: key, rank }, all.map(one => one.revision)),
       },
       move: (_task, moved, { rank }) => act(moveTask, { tasks: [moved.key], rank }, [moved.revision]),
     }),
     prerequisites: on.part<Prerequisite extends Key<infer K> ? K : never>({
       name: { zh: "它在等", en: "It waits for" }, place: "beside", order: 100, as: "rows",
-      add: { name: { zh: "添加前置", en: "Add a prerequisite" }, chosen: ({ key }, one) => act(updateTask, { tasks: [key], set: { prerequisites: { add: [one.key] } } }, []) },
+      add: { name: { zh: "添加前置", en: "Add a prerequisite" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { prerequisites: { add: all.map(one => one.key) } } }, []) },
       move: ({ key, revision }, _moved, { order }) => act(updateTask, { tasks: [key], set: { prerequisites: { order: order as readonly Prerequisite[] } } }, [revision]),
     }),
     dependents: on.part({ name: { zh: "在等它", en: "Waiting for it" }, place: "beside", order: 110, as: "rows" }),
     related: on.part<Related extends Key<infer K> ? K : never>({
       name: taskFields.related, place: "beside", order: 120, as: "rows",
-      add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, one) => act(updateTask, { tasks: [key], set: { related: { add: [one.key] } } }, []) },
+      add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { related: { add: all.map(one => one.key) } } }, []) },
     }),
   },
   creates: {

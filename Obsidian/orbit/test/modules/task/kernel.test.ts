@@ -1,9 +1,10 @@
 import { resolveConflict, undo } from "../../../src/kernel/index.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { act, sift } from "../../../src/contracts/detail.ts";
 import type { Task, TaskKey } from "../../../src/contracts/task.ts";
 import {
-  archiveTask, assignTask, cancelTask, createTask, deleteTask, finishTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, createTask, deleteTask, finishTask, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask, tasks, updateTask,
 } from "../../../src/contracts/task.ts";
 import { helper, judged, only, people, two } from "./fixture.ts";
 
@@ -246,4 +247,31 @@ test("A8: an agent that read an older state is refused what changed since", { ta
   await alice.me(updateTask, { tasks: [key], set: { title: "Print 200 copies" } });
   await meet();
   await assert.rejects(bob.agent(updateTask, { tasks: [key], set: { title: "Print the book (draft)" } }, { expect: saw }), only("stale|changed"));
+});
+
+test("several tasks that are put below another in one act stand there in the order that was given, each with a rank of its own", async () => {
+  const { alice, key } = await two(), make = async (title: string) => (await alice.me(createTask, { title })).out.tasks[0] as TaskKey, [first, second, third] = [await make("One"), await make("Two"), await make("Three")];
+  await alice.me(moveTask, { tasks: [third, first, second], parent: key, rank: "n00000001H1" });
+  const ranks = [third, first, second].map(one => alice.get(one).rank);
+  assert.deepEqual([...ranks].sort(), ranks);
+  assert.equal(new Set(ranks).size, 3);
+  await assert.rejects(alice.me(moveTask, { tasks: [first], rank: "0" }), only("invalid"));
+});
+
+test("of several that were chosen, those that would be refused stay out with the reason of the refusal, and trying writes nothing", async () => {
+  const { alice, bob, key, meet, world } = await two(), make = async (title: string) => (await alice.me(createTask, { title })).out.tasks[0] as TaskKey;
+  const [closed, moved, above] = [await make("Closed"), await make("Changed"), await make("Above")];
+  await alice.me(moveTask, { tasks: [key], parent: above });
+  await meet();
+  const seen = new Map([key, closed, moved, above].map(one => [one, alice.get(one).$.revision]));
+  await alice.me(cancelTask, { tasks: [closed] });
+  seen.set(closed, alice.get(closed).$.revision);
+  await bob.me(updateTask, { tasks: [moved], set: { due: "2027-01-10" } });
+  await meet();
+  const before = [key, closed, moved, above].map(one => alice.get(one).$.revision);
+  const due = await world.finish(sift(alice.orbit.me, [key, closed, moved], one => act(updateTask, { tasks: [one], status: "in-progress" }, [seen.get(one)!])));
+  assert.deepEqual([due.goes, due.left.map(({ one, why }) => [one, why.en.length > 0])], [[key], [[closed, true], [moved, true]]]);
+  const below = await world.finish(sift(alice.orbit.me, [moved, above], one => act(moveTask, { tasks: [one], parent: key }, [alice.get(one).$.revision])));
+  assert.deepEqual([below.goes, below.left.map(({ one, why }) => [one, why.en])], [[moved], [[above, moveTask.refuses.circle.en]]]);
+  assert.deepEqual([key, closed, moved, above].map(one => alice.get(one).$.revision), before);
 });

@@ -18,6 +18,7 @@ export const features = [
   {"id":"task.document-task","zh":"整篇笔记就是任务","en":"A note that is a task","what":"A note that is a piece of work as a whole stands in the list as one task and keeps its text.","level":"advanced"},
   {"id":"task.documents","zh":"任务的笔记与附件","en":"Notes and files of a task","what":"Ties notes and attachments to a task in the order people give them and shows at a note which tasks are about it."},
   {"id":"task.documents-follow","zh":"任务的笔记移动后仍能找到","en":"Notes of a task are found after a move","what":"A tied note is found again after it was renamed or moved, also when another one takes its old name."},
+  {"id":"task.default-due","zh":"新任务的截止日期","en":"Due date of a new task","what":"The page of a new task begins with a due date so many days ahead, where it can be changed or cleared; none at first.","level":"advanced"},
   {"id":"task.due","zh":"就地改截止日期","en":"Change the due date in place","what":"A calendar with quick choices sets or clears the day."},
   {"id":"task.edit","zh":"修改任务","en":"Change a task","what":"Changes the fields of one or several tasks from a form, a list or an agent, which names the version it has read. Only what was changed is saved, and of two versions of a field a person chooses.","solo":"changed: without people"},
   {"id":"task.estimate","zh":"预计用时","en":"Estimate of a task","what":"Says in working days how long a task will take, for the chain of tasks that decides the end."},

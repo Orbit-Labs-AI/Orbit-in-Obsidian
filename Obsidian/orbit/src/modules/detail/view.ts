@@ -297,7 +297,7 @@ export class PageView extends View {
   }
   rare(): readonly MenuLine[] {
     const { page, screen: { ui } } = this, now = page.now.value;
-    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
+    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key })];
   }
 
   fieldNames(names: readonly string[]): Words { const all = names.map(name => name === "state" ? words.state : this.nameOf(name)); return [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]; }
@@ -372,7 +372,7 @@ export class PageView extends View {
   }
   add(part: Part, close: () => void): Child {
     const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown };
-    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => { void page.add(name, { one: value as Seen }, event); }, close, can.typed ? { make: (typed, event) => { void page.add(name, { words: typed }, event); } } : {});
+    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => { void page.add(name, { all: [value as Seen] }, event); }, close, can.typed ? { make: (typed, event) => { void page.add(name, { words: typed }, event); } } : {});
   }
   mark(name: string): Child {
     return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
