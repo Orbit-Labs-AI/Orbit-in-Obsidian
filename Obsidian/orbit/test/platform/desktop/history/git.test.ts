@@ -303,6 +303,25 @@ test("reports off, empty, partial, and ignored notes cleanly with bilingual sour
   }
 });
 
+test("a failed backup read with readable HEAD reports partial Git history and wording that names it", { tags: ["history.git-source"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  await write("note.md", "head\n");
+  const head = await commit("head");
+  const detach = bindBackupHistory(root, async () => { throw new Error("backup unreadable"); });
+  t.after(detach);
+  const source = gitSource(root);
+  t.after(() => source.dispose());
+  const listed = await source.list("note.md", { most: 20, after: null, since: null }, t.signal);
+  assert.equal(listed.state, "partial");
+  assert.deepEqual(listed.versions.map(v => v.id), ["git:" + head]);
+  assert.equal(listed.mark, null);
+  assert.match(sourceSays.git.partial.zh, /部分历史/);
+  assert.match(sourceSays.git.partial.zh, /备份读取失败/);
+  assert.match(sourceSays.git.partial.en, /part of Git’s history/);
+  assert.match(sourceSays.git.partial.en, /backup couldn’t be read/);
+  assert.doesNotMatch(sourceSays.git.partial.en, /cloned without/);
+});
+
 test("supports SHA-256 repositories with reftable storage", { tags: ["history.git-source"] }, async t => {
   const { root, write, commit } = await lab(t, "--object-format=sha256", "--ref-format=reftable");
   await write("note.md", "alpha\nbeta\n");
