@@ -7,16 +7,9 @@ export {
   MAX_EXTENSIONS,
   VOTE_GRACE_MS,
   isHumanActor,
-  type ActionCheck,
-  type ActionName,
   type Actor,
   type AgentRef,
-  type AllowedActions,
-  type AppliedState,
-  type ApplyAct,
   type BallotEvent,
-  type BallotValidationInput,
-  type BallotValidationResult,
   type CountOptions,
   type CountedBallot,
   type CountedDecision,
@@ -24,30 +17,23 @@ export {
   type DecisionInput,
   type DecisionOption,
   type DecisionPhase,
-  type DecisionProposal,
   type DecisionStatus,
   type EarlyCloseClockCheck,
   type ExtensionAct,
   type LateBallotChange,
   type LifecycleEvent,
   type NextChangeReason,
-  type PersonActionPermission,
-  type ProposalKind,
-  type RevisitAct,
-  type RevisitState,
   type Tally,
   type TallyResult,
   type TiebreakAct,
   type VoidBallot,
   type VoidReason,
   type VoteMode,
-  type VotePermission,
   type WaitingFor,
   type WordingChangeKind,
   type WordingPolicy,
   type WordingRevision,
   type WordingState,
-  type WorkspaceKind,
 } from "./types.ts";
 export {
   checkEarlyCloseClock,
@@ -55,13 +41,11 @@ export {
   formatMoment,
   laterMoment,
   parseMoment,
-  parseRevisitMoment,
   wakeDelay,
 } from "./time.ts";
 export { resolveWording, type ResolvedWording } from "./wording.ts";
 export { computeTally, prepareBallots, type PreparedBallots, type TallyComputation } from "./ballots.ts";
-export { canAct, computeAllowedActions, resolveTieBreaker } from "./actions.ts";
-export { countDecision, countDecisions, validateBallot } from "./count.ts";
+export { countDecision } from "./count.ts";
 export {
   HELD_VOTE_TEXT,
   LEGACY_DEFINITION,

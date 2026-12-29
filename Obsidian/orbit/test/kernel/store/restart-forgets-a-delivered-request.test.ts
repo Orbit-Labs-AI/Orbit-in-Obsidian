@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { open } from "./adapter.ts";
 import { turn } from "./disk.ts";
 
-test("a checkpoint during delivery cannot remember the act but forget to notify the follower", async () => {
+test("a checkpoint during delivery cannot remember the act but forget to notify the follower", { tags: ["store.delivery-receipts"] }, async () => {
   const source = await open(1);
   await source.create("news");
   let heard = 0;
