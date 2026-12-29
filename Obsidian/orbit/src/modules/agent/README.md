@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Hands one request that a person has confirmed to the built-in agent on this device and says truly how far it came. The [contract](../../contracts/agent.ts) holds the terms, the states and the three seams below. For a shared comment, [delivery](../delivery/README.md) verifies the request and supplies the permission to run here. Only the answer can be written.
+Hands one request that a person has confirmed to the built-in agent, or to an agent program that he has connected on this computer, and says truly how far it came. The [contract](../../contracts/agent.ts) holds the terms, the states and the three seams below. Other people's agents, other devices and changes to anything but the answer are not part of it.
 
 ## What holds
 
@@ -48,10 +48,22 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 - If an answer ends inside a code fence, formula or comment, "Copy the answer" still takes the original text. The preview shows the exact closing line that will be added when you insert it. If the document model cannot safely complete the text, there is no insertion button.
 - A kept answer is written by a click alone: `agent.view-answer` shows it beside what stands in the note now. `agent.place-answer` takes the `seen` of that look, which belongs to the answer revision, the file, its version and the blocks, and refuses with `moved` if any of them has changed. The write that claims a placement or Undo checks this revision again. When two windows race, a successful `agent.drop-answer` cannot be followed by placement.
 
+## Agent programs on this computer
+
+Claude Code, Codex, Antigravity and Pi answer as agents of their own once the person has installed them. [`programs.ts`](programs.ts) knows which are there, [`program-driver.ts`](program-driver.ts) runs one for a request, and [`harness.ts`](harness.ts) is the line to its process. How to talk with a program is in a file for each protocol: [`once.ts`](once.ts) for Claude Code and Codex, which answer one question for each start, [`acp.ts`](acp.ts) for Antigravity, which speaks the Agent Client Protocol, and [`rpc.ts`](rpc.ts) for the RPC mode of Pi.
+
+- No program starts by itself. *Check* (`agent.scan-programs`) needs the person's press and asks each program only for its version, and Pi for its list of models. A check holds for the place that it looked at.
+- A program answers only after the person has connected it (`agent.connect-program`). He first reads who receives his words, whose sign-in pays and what the program can reach. His yes is kept on this device with the digest of that notice, so a changed notice asks again. Disconnecting also ends an answer under way.
+- The program gets what its own agent may read, packed as it is for AlphainO in [`question.ts`](../../shared/agent/question.ts). A private source stays out of a question that is asked where others read. This is checked before the program starts, and again when it is ready for the question.
+- The question goes in through the input and never stands in the command. The program runs in an empty folder of its own, which goes when it has ended.
+- Claude Code runs without any tools and is stopped if it reports one. Pi has none of its own. While the point `tool.outside` opens a door, Pi gets the tools of Orbit through [`orbit-bridge.ts`](orbit-bridge.ts), with the rights of this run: it can look things up, but a run that only answers changes nothing. The secret lies in Pi's own folder and ends with the run. The tools of Codex can only be switched off by name, so Orbit can't promise that a newer version reads nothing else. Antigravity follows its own permissions: Orbit offers it no files and no terminal, says no to every step it asks for, and stops it if it works without asking. In a team the answers of these two wait for the person before they go where others read.
+- Orbit looks for no sign-in and copies none. Only an answer shows whether a program is signed in.
+- The program is ended after its answer, by Stop, after the longest run and when Orbit closes. What it says about tokens and cost is kept with the request.
+
 ## For the program that does the work
 
 Give one item to the point `agent.drivers` with `agent: "alphaino"`. Without exactly one, the agent is unavailable. A program that reaches a model names the operation for it as `sends`, so that `as.may` answers by the rules of the agent; the person's own call starts it.
 
 1. `terms(request, as)` reads what is known on this device and calls no provider. `as` is the agent as a caller: it may only read, `as.get` says at once what the agent sees of a record at this moment, and it ends with the preview. The kernel is told where the answer will stand, taken from the request that was admitted: only if that is a private place does the agent see anything private, in the preview as in the run. It is asked for the offer and again at the click. `cannot("limit")` and the like refuse in words; with a sentence of its own, `cannot(code, says)`, the person reads that one.
-2. `handoff.as` is the same for the run and ends with it. `run(handoff)` works until `handoff.signal` ends and answers with `null` or the reason why there is no answer. A run ends after 15 minutes, including across sleep; the deadline is checked again before the program starts and before a write is admitted.
+2. `handoff.as` is the same for the run and ends with it. `run(handoff)` works until `handoff.signal` ends and answers with `null` or the reason why there is no answer. A run ends after the time in *Longest run* (`agent.minutes`), including across sleep; the deadline is checked again before the program starts and before a write is admitted.
 3. `handoff.publish(write)` is the only way to an answer, once for each run. `write` is called when the store has noted that the answer is being written, so a stop before that prevents it and a later one is refused. `write` ends when its outcome is certain, or refuses with `uncertain`. The end of `run` closes the handoff: a write already admitted keeps its 60-second grace, a later one is refused.

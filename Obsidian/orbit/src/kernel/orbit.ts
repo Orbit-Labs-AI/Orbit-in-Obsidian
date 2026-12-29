@@ -72,7 +72,7 @@ export interface Context extends Watch {
   readonly work: Jobs;
   has(service: Service): boolean;
   now(): number;
-  use<T>(service: Service<T>, from?: Speaker): T;
+  use<T>(service: Service<T>, from?: Speaker | Eye): T;
   index<C extends AnyCollection, I extends LiveIndex<C>>(of: C, make: (wrote: (key: KeyOf<C>, field: FieldOf<C>) => Stamp | null) => I, changed: () => void): I;
   newest(of: Collection<any>, scope?: "shared"): (Stamp & { readonly read?: number }) | undefined;
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
@@ -121,14 +121,9 @@ function requestOf(who: Caller, person: string): RequestVia | undefined {
   return who.via === "window" || who.via === "note" ? who.via : undefined;
 }
 
-export type Provider<T> = T | { readonly for: (who: {
-  readonly module: string;
-  readonly by: By;
-  readonly signal: AbortSignal;
-  readonly readPrivate?: () => boolean;
-  readonly via?: RequestVia;
-  readonly localOperation?: string;
-}) => T };
+export type ServiceCall = { readonly via?: RequestVia; readonly localOperation?: string; readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean } &
+  ({ readonly pressed: true; readonly operation: string; takePress(): boolean } | { readonly pressed?: false });
+export type Provider<T> = T | { readonly for: (who: ServiceCall) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
@@ -826,9 +821,12 @@ export class Orbit {
       }),
       has: service => this.#has(part.id, service),
       now: () => this.host.clock.now(),
-      use: <T>(service: Service<T>, from?: Speaker): T => {
+      use: <T>(service: Service<T>, from?: Speaker | Eye): T => {
         living();
-        if (from && this.#callers.get(from)?.own) throw denied();
+        const inspection = from && !("call" in from) ? this.#gate.inspecting(from) : undefined;
+        if (from && !("call" in from) && (!inspection || inspection.signal.aborted || service.only !== "named")) throw denied();
+        const speaker = from && "call" in from ? from : undefined;
+        if (inspection?.own || speaker && this.#callers.get(speaker)?.own) throw denied();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
           get: (speaker, of, key) => {
@@ -862,20 +860,22 @@ export class Orbit {
           const cause = from && who.cause;
           const localOperation = cause && cause.device === this.store.device && cause.by.person === this.person
             && !cause.by.agent && (cause.via === "window" || cause.via === "note") && !cause.cause ? cause.op : undefined;
-          return provider.for(Object.freeze({ module: part.id, by: who.by, signal: life, readPrivate,
-            ...(via && { via }), ...(localOperation && { localOperation }),
-          }));
+          const press = from && turn.pressed?.owner === part.id ? turn.pressed : undefined;
+          const base = { module: part.id, by: who.by, signal: life, readPrivate, ...(via && { via }), ...(localOperation && { localOperation }) };
+          return provider.for(Object.freeze(press ? {
+            ...base, pressed: true as const, operation: press.operation, takePress: () => !life.aborted && press.take(),
+          } : { ...base, pressed: false as const }));
         };
         const both = (turn: Caller) => turn === caller ? signal : AbortSignal.any([signal, turn.signal]);
         if (service.only === "named") {
-          const turn = from ? source(from) : caller, life = both(turn);
+          const turn = inspection ?? (speaker ? source(speaker) : caller), life = both(turn);
           return held(service as Service<object>, given(turn, life) as object, life, () => {
             living();
             if (life.aborted) throw new Refusal("over", "the callback is over");
           }) as T;
         }
         if (!provider || typeof provider !== "object" || !("for" in provider)) return provider as T;
-        const turn = source(from), bind = () => given(turn, both(turn));
+        const turn = source(speaker), bind = () => given(turn, both(turn));
         return turn === caller ? slot(services, service, bind) as T : bind();
       },
       index: (of, make, changed) => {

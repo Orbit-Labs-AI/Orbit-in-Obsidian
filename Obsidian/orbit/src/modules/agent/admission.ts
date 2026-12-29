@@ -14,11 +14,11 @@ export function checked({ ask, until }: { ask: Of<typeof asked>; until: string }
   return { ask, until };
 }
 
-export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit): void {
+export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit, knownAgent: (agent: string) => boolean = agent => agent === BUILT_IN): void {
   const { ask, until } = request, had = look.get(requests, ask.request);
   if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && (ask.to.person !== me || ask.wish.at))) throw cannot("not-trusted");
   if (permit && (look.by.agent || !permit.valid())) throw cannot("rule");
-  if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
+  if (permit ? ask.to.agent !== BUILT_IN : !knownAgent(ask.to.agent)) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
   let active = 0;

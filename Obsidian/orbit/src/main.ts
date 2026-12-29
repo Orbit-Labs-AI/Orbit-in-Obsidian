@@ -6,6 +6,8 @@ import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSy
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { handback, listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
+import { registerCommand } from "./platform/command.ts";
+import { takeOutside } from "./ui/shell/external.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
@@ -215,6 +217,7 @@ export default class OrbitPlugin extends Plugin {
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
+      if (services.desktop) registerCommand(active, async () => { await this.ready; return this.running?.orbit; }, takeOutside, language);
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         language,
         registerEditorExtension: extension => active.registerEditorExtension(extension),

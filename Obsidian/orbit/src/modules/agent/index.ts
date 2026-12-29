@@ -1,14 +1,20 @@
 import { agentModule, cannot, createRequest, permission, requests, type Permit, type Terms, requestsOn, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { answers as kept } from "../../contracts/answer.ts";
+import { crewRefusals } from "../../contracts/crew.ts";
 import { fields } from "../../contracts/editor.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import type { PartCode } from "../../contracts/detail.ts";
 import { implement, Refusal, type Eye, type Key, type Of, type Tx } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
+import { acp } from "./acp.ts";
 import { admit, checked, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
 import { drawBounds } from "./bounds.ts";
+import { once } from "./once.ts";
+import { ProgramDriver, Starts } from "./program-driver.ts";
+import { Programs } from "./programs.ts";
 import { Runs } from "./requests.ts";
+import { rpc } from "./rpc.ts";
 import { drawRequests, undoBeside } from "./view.ts";
 
 export default implement(agentModule, async context => {
@@ -22,14 +28,14 @@ export default implement(agentModule, async context => {
       const request = checked(input);
       const permit = remote ? allowed?.(request) : undefined;
       if (remote && !permit) throw cannot("not-trusted");
-      admit(request, context.me, runs.session, context.now(), eye, permit);
+      admit(request, context.me, runs.session, context.now(), eye, permit, agent => runs.hasAgent(agent));
       return { terms: await runs.terms(request, eye.signal, permit), permit, request, now: context.now() };
     },
     do(tx: Tx, _input: Input, { terms, permit, request, now }: { terms: Terms; permit?: Permit; request: NewRequest; now: number }) {
       const { ask, until } = request;
-      admit(request, context.me, runs.session, now, tx, permit);
+      admit(request, context.me, runs.session, now, tx, permit, agent => runs.hasAgent(agent));
       tx.create(requests, {
-        state: "waiting", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, permit),
+        agent: ask.to.agent, state: "waiting", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, permit),
         ...permit && { from: permit.from },
       }, { key: ask.request });
       return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
@@ -41,8 +47,21 @@ export default implement(agentModule, async context => {
     return { host: ui.host, screens: ui, fields: context.use(fields) };
   });
   const asked: PartCode["rows"] = (item, stay, show) => requestsOn(stay, item, found => { show(found.map(({ request }) => ({ key: request, title: "" }))); });
+  const known = new Programs(context), starts = new Starts(), parts = { programs: known, answers, starts };
   return {
-    gives: { "agent.rules": drawBounds, "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) }, "agent.here": { session: runs.session }, "agent.answers-here": answers, "agent.below-comment": { draw, acts: undoBeside(answers) }, "agent.requests-here": { draw } },
+    gives: {
+      "agent.rules": drawBounds,
+      "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
+      "agent.here": { session: runs.session },
+      "agent.answers-here": answers,
+      "agent.below-comment": { draw, acts: undoBeside(answers) },
+      "agent.requests-here": { draw },
+      "agent.programs-now": known,
+      "agent.program-agy": new ProgramDriver(context, "agy", { ...parts, harness: acp }),
+      "agent.program-claude": new ProgramDriver(context, "claude", { ...parts, harness: once }),
+      "agent.program-codex": new ProgramDriver(context, "codex", { ...parts, harness: once }),
+      "agent.program-pi": new ProgramDriver(context, "pi", { ...parts, harness: rpc }),
+    },
     operations: {
       ...answers.operations,
       settleRequest(tx, { request, answer }) {
@@ -50,6 +69,15 @@ export default implement(agentModule, async context => {
         const row = tx.get(requests, request);
         if (row && (row.state === "stopped" || row.state === "failed" && !tx.get(kept, request)?.whole)) tx.change(requests, request, { answer });
         else if (row?.state === "failed" || row?.state === "publishing") tx.change(requests, request, { state: "answered", why: null, answer });
+      },
+      listPrograms: (_input, eye) => ({ canRunHere: known.canRunHere, note: known.canRunHere ? null : crewRefusals["desktop-only"], programs: [...known.list(eye)] }),
+      scanPrograms: { look: ({ kinds }, eye) => known.check(kinds, eye), do: (tx, _input, found) => ({ programs: [...known.keep(tx, found)] }) },
+      connectProgram(tx, input) { known.connect(tx, input); },
+      disconnectProgram(tx, { kind }) { known.disconnect(tx, kind); },
+      askProgram: { run: ({ run }) => starts.begin(run) },
+      noteModels(tx, { run, kind, models }) {
+        if (!starts.isRunning(run)) throw cannot("over");
+        known.note(tx, kind, models);
       },
       createRequest: accept(false),
       receiveRequest: accept(true),

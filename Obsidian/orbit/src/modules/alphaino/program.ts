@@ -10,7 +10,8 @@ import { keepSources } from "./chats.ts";
 import { cite, unmarked } from "./cite.ts";
 import { history, turnIn } from "./history.ts";
 import { pictures, type Attached } from "./pictures.ts";
-import { askingIn, isConfirmed, questionFor, sentOf, withQuestion, type Reading } from "./question.ts";
+import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
+import { questionFor, withQuestion, type Reading } from "./question.ts";
 import { talk, whyOf, type Ended, type Errand, type Talk } from "./talk.ts";
 
 const MOST_READ = 60_000;
@@ -119,10 +120,7 @@ export class Program implements Driver {
     }));
     const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
-    if (!shared) return draft.finish();
-    if (latest) for (const source of latest.packet.sources) if (!source.private) shared.delete(source.address);
-    const ready = shared.size === 0 && !!latest && isConfirmed(ask, latest) && latest.isCurrent();
-    return draft.finish(() => ready && latest.isCurrent("publishing"));
+    return draft.finish(shared && sharedAtPublication(ask, shared, latest));
   }
 
   async sendQuestion({ run, request }: Of<typeof sendQuestion.input>, by: Speaker["by"]): Promise<void> {
@@ -142,22 +140,12 @@ export class Program implements Driver {
   }
 
   async #read(as: Reader, ask: Ask, takes: () => (line: Key) => boolean): Promise<Reading> {
-    const asking = askingIn(ask), packer = await this.#packer();
-    let said: string | null = null;
-    const packet = await packer.pack(as, ask, MOST_READ, () => {
-      const isTaken = takes();
-      said = null;
-      return ({ key, text }) => {
-        if (key !== asking) return isTaken(key);
-        said = text.slice(text.indexOf("\n") + 1);
-        return true;
-      };
-    });
+    const reading = await readQuestion(await this.#packer(), as, ask, MOST_READ, takes), { packet } = reading;
     const turn = turnIn(ask), chat = turn && await history(this.#context, as, ask, turn);
-    if (!chat) return { packet, said, isCurrent: phase => packer.isCurrent(packet, phase) };
+    if (!chat) return reading;
     const omitted = packet.omitted.filter(one => one.address !== turn && one.address !== chat.from);
     if (packet.sources.some(one => one.changed) || omitted.some(one => ["changed", "gone", "not-allowed", "not-here"].includes(one.why))) throw cannot("unavailable", NOT_THERE);
-    return { packet: { ...packet, omitted }, said: ask.words, chat, isCurrent: phase => chat.current() && packer.isCurrent(packet, phase) };
+    return { packet: { ...packet, omitted }, said: ask.words, chat, isCurrent: phase => chat.current() && reading.isCurrent(phase) };
   }
 
   /** `question` is asked for the size of a request, and once more when the door has nothing left to wait for. */
