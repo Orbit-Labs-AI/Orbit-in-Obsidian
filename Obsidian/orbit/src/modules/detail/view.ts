@@ -13,7 +13,7 @@ import {
 import { RepeatEditor } from "./repeat.ts";
 import { Blank } from "./blank.ts";
 import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
-import { arrange, controlOf, hasValue, nameOfField, ticked } from "./rules.ts";
+import { arrange, controlOf, hasValue, nameOfField, takesNull, ticked } from "./rules.ts";
 import type { Screen } from "./screen.ts";
 
 type Empty = Record<string, never>;
@@ -38,6 +38,7 @@ const words = {
   unreadable: ["无法显示这个值。", "This value cannot be shown."],
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
   keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
+  clearDue: ["清除截止日期", "Clear due date"],
   notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
 } satisfies Record<string, Words>;
 
@@ -577,6 +578,24 @@ export class BlankView extends View {
       const field = screen.writing(life).field(element, shape === "line" ? { ...both, shape, onSubmit: () => { this.#text?.focus(); } } : { ...both, shape });
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
     } });
+  }
+  override word(name: string): Child | Words {
+    const base = super.word(name), field = this.blank.data.fields[name]!;
+    if (!field.write || controlOf(field.type) !== "day" || !takesNull(this.blank.data, name) || !hasValue(this.source.values()[name]) || !this.source.may(name)) return base;
+    return [
+      base as Child,
+      h(UnfoldingAction, {
+        key: `${name}:clear`, icon: "x", label: words.clearDue, words: "icon",
+        onPress: ({ at }: From) => {
+          const place = at.closest(".orbit-sentence-pattern-place"), doc = at.ownerDocument;
+          this.blank.change(name, null);
+          queueMicrotask(() => {
+            const word = place?.querySelector<HTMLElement>(".orbit-editable-word");
+            if (word && doc.activeElement === doc.body) word.focus({ preventScroll: true });
+          });
+        },
+      }),
+    ];
   }
   path(): Child { return sentence(pair(this.blank.data.creates!.name), {}); }
   heading(): Child { const [name] = Object.entries(this.blank.data.fields).find(([, field]) => field.in === "title")!; return this.typing(name, "line", this.source.data.fields[name]!.name); }

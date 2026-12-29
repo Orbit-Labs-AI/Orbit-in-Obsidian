@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { after, before, describe, test, type TestContext } from "node:test";
 import type { TaskKey } from "../../../src/contracts/task.ts";
+import { addDays, localDay } from "../../../src/shared/day.ts";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
@@ -383,4 +384,39 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.key("Escape");
     await until(() => !document.querySelector("[role=alertdialog]"));
   }, { query: "&rights" }));
+
+  test("task.default-due: empty page shows the default due day, one press clears it, and creating keeps either the default or none", { tags: ["task.default-due"] }, t => use(t, async ({ screen, press, until }) => {
+    const week = addDays(localDay(Date.now()), 7);
+    await screen.run(() => detail.openNew());
+    await until(() => document.querySelector(".orbit-dialog") !== null && document.querySelector(".orbit-dialog .orbit-sentence-pattern .orbit-unfolding-action") !== null);
+    const before = await screen.run(() => {
+      const line = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].find(el => el.querySelector(".orbit-editable-word"))!;
+      const word = line.querySelector<HTMLElement>(".orbit-editable-word")!.getBoundingClientRect();
+      const btn = line.querySelector<HTMLElement>(".orbit-unfolding-action")!.getBoundingClientRect();
+      const dlg = document.querySelector<HTMLElement>(".orbit-dialog")!.getBoundingClientRect();
+      return { text: line.innerText, w: btn.width, h: btn.height, inside: btn.left >= dlg.left && btn.right <= dlg.right, sameRow: Math.abs(btn.top + btn.height / 2 - (word.top + word.height / 2)) < 16 };
+    });
+    ok(before.text.includes("due ") && !before.text.includes("no due date"), before.text);
+    ok(before.w >= 24 && before.h >= 24 && before.inside && before.sameRow, JSON.stringify(before));
+    await press("Clear due date");
+    await until(() => {
+      const line = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].find(el => el.querySelector(".orbit-editable-word"));
+      return Boolean(line && line.innerText.includes("no due date") && !line.querySelector(".orbit-unfolding-action"));
+    });
+    await screen.click(await screen.at(".orbit-dialog-title .standin-field"));
+    await screen.type("Cleared due task");
+    await press("Create");
+    await until(none);
+    const firstKey = await screen.run(() => detail.all()[0]!);
+    strictEqual(await screen.run((k: TaskKey) => detail.get(k)?.due, firstKey), null);
+
+    await screen.run(() => detail.openNew());
+    await until(() => document.querySelector(".orbit-dialog .orbit-sentence-pattern .orbit-unfolding-action") !== null);
+    await screen.click(await screen.at(".orbit-dialog-title .standin-field"));
+    await screen.type("Default due task");
+    await press("Create");
+    await until(none);
+    const secondKey = await screen.run((first: TaskKey) => detail.all().find(k => k !== first)!, firstKey);
+    strictEqual(await screen.run((k: TaskKey) => detail.get(k)?.due, secondKey), week);
+  }));
 });
