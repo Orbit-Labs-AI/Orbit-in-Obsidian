@@ -20,5 +20,18 @@
       "https://github.com/nk2028/opencc-data"
     ],
     "license": "Apache-2.0"
+  },
+  {
+    "name": "obsidianmd/obsidian-skills",
+    "version": "1.2.4",
+    "usedIn": "Obsidian/orbit/skills/obsidian-skills/",
+    "data": "Bundled Obsidian format skills (json-canvas, obsidian-bases, obsidian-markdown) and reference sheets.",
+    "sources": [
+      "https://github.com/obsidianmd/obsidian-skills"
+    ],
+    "license": "MIT",
+    "copyright": [
+      "Copyright (c) 2026 Steph Ango (@kepano)"
+    ]
   }
 ]

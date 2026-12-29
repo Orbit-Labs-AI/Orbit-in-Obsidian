@@ -240,6 +240,11 @@ export const actions: readonly Proof[] = [
           e(Button, { icon: "arrow-left", label: ["回到这篇笔记的全部讨论", "Back to all discussions"], onPress }), e(Button, { icon: "plus", label: ["补充另一处原文", "Add another passage"], onPress })), "width:320px;margin:0 20px");
       });
       await screen.rest(60);
+      await screen.run(() => {
+        const place = document.querySelector<HTMLElement>("#row-lines")!, widths = [...place.querySelectorAll<HTMLElement>(".orbit-action-row > .orbit-button")].map(button => button.getBoundingClientRect().width);
+        place.style.width = `${Math.ceil(Math.max(...widths) + Math.min(...widths) * 0.25)}px`;
+      });
+      await screen.rest(60);
       const seen = await screen.run(() => {
         const place = document.querySelector("#row-lines")!.getBoundingClientRect(), signs = [...document.querySelectorAll("#row-lines .orbit-action-row > .orbit-button > .orbit-icon")].map(one => one.getBoundingClientRect());
         return { lines: new Set(signs.map(one => Math.round(one.top))).size, starts: signs.map(one => Math.round(one.left - place.left)), end: Math.round(place.right - document.querySelector("#row-lines .orbit-action-row-end > :last-child .orbit-icon")!.getBoundingClientRect().right) };

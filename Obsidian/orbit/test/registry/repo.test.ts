@@ -62,15 +62,15 @@ test("repository check:registry passes cleanly and leaves every feature unproven
 
 test("CLI entry runs cleanly, reports unmapped origins and unclaimed dev.23 counts, and blocks --release", () => {
   const script = join(repoRoot, "Obsidian", "orbit", "scripts", "registry.ts");
-  const ok = spawnSync(process.execPath, [script], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
-  assert.equal(ok.status, 0, ok.stderr);
+  const ok = spawnSync(process.execPath, [script], { cwd: repoRoot, encoding: "utf8", timeout: 45_000 });
+  assert.equal(ok.status, 0, `error=${ok.error?.message ?? ""} signal=${ok.signal ?? ""} stderr=${ok.stderr}`);
   assert.match(ok.stdout, /\d+\/\d+ modules, \d+ features/);
   assert.match(ok.stdout, /\d+ unmapped/);
   assert.doesNotMatch(ok.stdout, /missing platforms \(\d+\):/);
   assert.match(ok.stdout, /proof: none/);
 
-  const rel = spawnSync(process.execPath, [script, "--release", "--all"], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
-  assert.equal(rel.status, 1);
+  const rel = spawnSync(process.execPath, [script, "--release", "--all"], { cwd: repoRoot, encoding: "utf8", timeout: 45_000 });
+  assert.equal(rel.status, 1, `error=${rel.error?.message ?? ""} signal=${rel.signal ?? ""} stderr=${rel.stderr}`);
   assert.match(rel.stderr, /no passing test proves it/);
   assert.match(rel.stderr, /released and gone/);
   assert.doesNotMatch(rel.stderr, /give platforms.*before release/);

@@ -28,10 +28,10 @@ const picture = async (name: string) => { await rest(); await hand.picture(name)
 const toMain = () => hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-body:not([inert]) button[data-tone='main']")!.focus(); });
 const text = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "");
 const stands = (words: string) => hand.until(`"${words}" stands in the dialog`, words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), words);
-const notesTab = (n: number) => hand.until(`the notes tab shows ${n}`, (n: number) => {
+const notesTab = (n: number) => hand.until(`the notes tab shows ${n}`, (n: number, name: string) => {
   const tab = document.querySelector<HTMLElement>('.orbit-dialog [data-fold="notes"]');
-  return tab?.querySelector<HTMLElement>(".orbit-disclosure-name")?.innerText.trim() === say("笔记", "Notes") && tab.querySelector<HTMLElement>(".orbit-disclosure-count")?.innerText.trim() === String(n);
-}, n);
+  return tab?.querySelector<HTMLElement>(".orbit-disclosure-name")?.innerText.trim() === name && tab.querySelector<HTMLElement>(".orbit-disclosure-count")?.innerText.trim() === String(n);
+}, n, say("笔记", "Notes"));
 const titled = (title: string) => hand.until(`the page of "${title}"`, title => document.querySelector<HTMLElement>(".orbit-dialog-title :is(.cm-content, .markdown-rendered)")?.innerText.trim() === title, title);
 /** Each step begins on the page of the project in a dialog of its own, whatever the one before left behind. */
 const onPage = async () => {

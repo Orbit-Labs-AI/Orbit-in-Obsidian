@@ -25,10 +25,14 @@ const fingerprintText = text(120, { zh: "SSH 密钥指纹（SHA256:...）", en: 
 const wordsShape = shape({ zh: text(600), en: text(600) });
 const count = whole(0, Number.MAX_SAFE_INTEGER);
 const termId = text(120, { zh: "维护者变更记录编号", en: "Maintainer transition ID" });
+const eraseActId = text(80, { zh: "已接受抹除操作编号", en: "Accepted erase act ID" });
+const eraseDigest = text(64, { zh: "已接受抹除操作摘要", en: "Accepted erase act digest" });
+const acceptedErase = shape({ act: eraseActId, sum: eraseDigest });
 const termEntry = shape({
   at: moment(),
   before: list(personId, MOST_MAINTAINERS),
   after: list(personId, MOST_MAINTAINERS),
+  erased: maybe(list(acceptedErase, 10_000)),
 });
 
 /**
@@ -398,6 +402,7 @@ export const teamGuardStatus = operation({
     lastPrivateSort: orNull(shape({
       at: moment(), moved: count, removed: count, secrets: count, waiting: count, failed: count,
     })),
+    hasAcceptedErases: maybe(flag()),
   }),
   example: { input: {} },
 });
@@ -415,7 +420,7 @@ export const handOverMaintainers = operation({
     successor: maybe(text(120, { zh: "接任的超级管理员", en: "Next super administrator" })),
     confirmDiverged: maybe(flag({ zh: "确认将当前有效维护者名单重新写齐", en: "Confirm saving the resolved maintainer list as canonical" })),
   }),
-  output: shape({ maintainers: list(personId, MOST_MAINTAINERS), diverged: flag() }),
+  output: shape({ maintainers: list(personId, MOST_MAINTAINERS), diverged: flag(), keptAdministrator: maybe(flag()) }),
   writes: [writes(maintainerRoster, { create: true, fields: ["administrator", "members", "written", "terms", "logins", "source"] })],
   refuses: {
     denied: { zh: "只有已验证的超级管理员可以任免维护者。", en: "Only the verified super administrator can appoint or remove maintainers." },
@@ -427,6 +432,22 @@ export const handOverMaintainers = operation({
   says: ({ add = [], remove = [], successor }, language) => language === "zh"
     ? `更新维护者名单（新增 ${add.length}，移除 ${remove.length}）${successor ? `，将管理权转交给 ${successor}` : ""}`
     : `Update maintainers (add ${add.length}, remove ${remove.length})${successor ? ` and transfer authority to ${successor}` : ""}`,
+});
+
+export const keepErases = operation({
+  id: "guard.keep-erases", feature: "guard.hand-over-maintainers", does: "write", agent: "may", when: teamMaintainer,
+  name: { zh: "续签已接受的彻底抹除清单", en: "Keep accepted shared erases" },
+  what: {
+    zh: "由 Orbit 自己调用：当某个签名密钥被移除后，由当前维护者重新签名确认此前已接受的共享抹除。",
+    en: "Called by Orbit itself: a present maintainer signs previously accepted shared erases when a signing key is removed.",
+  },
+  input: shape({}),
+  output: shape({ count }),
+  writes: [writes(maintainerRoster, { create: true, fields: ["terms"] })],
+  refuses: {
+    denied: { zh: "只有已验证的维护者可以续签已接受的抹除清单。", en: "Only a verified maintainer can sign accepted erases." },
+  },
+  says: (_, language) => language === "zh" ? "续签已接受的彻底抹除清单" : "Keep accepted shared erases",
 });
 
 export const updateProtectedPaths = operation({

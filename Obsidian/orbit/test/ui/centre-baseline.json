@@ -433,22 +433,6 @@
   },
   {
     "page": "gallery/bar-chart#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/bar-chart#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/bar-chart#3",
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
@@ -486,14 +470,6 @@
     "metric": "bars",
     "count": 2,
     "limit": 1
-  },
-  {
-    "page": "gallery/chart-grid#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
   },
   {
     "page": "gallery/chart-grid#0",
@@ -501,22 +477,6 @@
     "owner": "ui",
     "metric": "actions",
     "count": 9,
-    "limit": 5
-  },
-  {
-    "page": "gallery/chart-grid#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/chart-grid#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 6,
     "limit": 5
   },
   {
@@ -724,7 +684,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
+    "count": 2,
     "limit": 1
   },
   {
@@ -756,7 +716,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
+    "count": 2,
     "limit": 1
   },
   {
@@ -780,7 +740,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 4,
+    "count": 3,
     "limit": 1
   },
   {
@@ -796,23 +756,15 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 4,
+    "count": 3,
     "limit": 1
-  },
-  {
-    "page": "gallery/dependency-graph#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
   },
   {
     "page": "gallery/dependency-graph#4",
     "size": "1100x800",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
+    "count": 2,
     "limit": 1
   },
   {
@@ -820,7 +772,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 3,
+    "count": 2,
     "limit": 1
   },
   {
@@ -884,22 +836,6 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dialog#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/dialog#6",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "levels",
     "count": 2,
     "limit": 1
   },
@@ -1076,7 +1012,7 @@
     "size": "1100x800",
     "owner": "ui",
     "metric": "actions",
-    "count": 11,
+    "count": 7,
     "limit": 5
   },
   {
@@ -1158,14 +1094,6 @@
     "metric": "levels",
     "count": 3,
     "limit": 2
-  },
-  {
-    "page": "gallery/margin#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
   },
   {
     "page": "gallery/margin#2",
@@ -1331,25 +1259,9 @@
     "page": "gallery/picker#0",
     "size": "1100x800",
     "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/picker#0",
-    "size": "1100x800",
-    "owner": "ui",
     "metric": "bars",
     "count": 2,
     "limit": 1
-  },
-  {
-    "page": "gallery/picker#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "levels",
-    "count": 3,
-    "limit": 2
   },
   {
     "page": "gallery/picker#0",
@@ -1448,14 +1360,6 @@
     "limit": 2
   },
   {
-    "page": "gallery/schedule#2",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 25,
-    "limit": 5
-  },
-  {
     "page": "gallery/switch#5",
     "size": "390x844",
     "owner": "ui",
@@ -1480,8 +1384,8 @@
     "limit": 4
   },
   {
-    "page": "gallery/thread#0",
-    "size": "390x844",
+    "page": "gallery/thread#1",
+    "size": "1100x800",
     "owner": "ui",
     "metric": "lineKinds",
     "count": 5,
@@ -1489,18 +1393,10 @@
   },
   {
     "page": "gallery/thread#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "lineKinds",
-    "count": 6,
-    "limit": 4
-  },
-  {
-    "page": "gallery/thread#1",
     "size": "390x844",
     "owner": "ui",
     "metric": "lineKinds",
-    "count": 6,
+    "count": 5,
     "limit": 4
   },
   {
@@ -1620,7 +1516,7 @@
     "size": "1100x800",
     "owner": "ui",
     "metric": "levels",
-    "count": 4,
+    "count": 3,
     "limit": 2
   },
   {
@@ -1628,7 +1524,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "levels",
-    "count": 4,
+    "count": 3,
     "limit": 2
   },
   {
@@ -1636,7 +1532,7 @@
     "size": "1100x800",
     "owner": "ui",
     "metric": "levels",
-    "count": 4,
+    "count": 3,
     "limit": 2
   },
   {
@@ -1644,7 +1540,7 @@
     "size": "390x844",
     "owner": "ui",
     "metric": "levels",
-    "count": 4,
+    "count": 3,
     "limit": 2
   },
   {

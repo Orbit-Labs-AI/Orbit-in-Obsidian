@@ -1,7 +1,8 @@
+import { PRODUCT_NAME } from "../../kernel/brand.ts";
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"system.build-rollback","zh":"启动失败后恢复上次可用版本","en":"Restore the last working build after startup failure","what":"Keep the build that ran for 30 seconds on this device. After two failed starts offer one-press recovery without blocking startup or replacing later edits.","platforms":{"mobile":"no: restoring a failed build replaces plugin files on a computer; on a phone or tablet update Orbit in Obsidian"}},
+  {"id":"system.build-rollback","zh":"启动失败后恢复上次可用版本","en":"Restore the last working build after startup failure","what":"Keep the build that ran for 30 seconds on this device. After two failed starts offer one-press recovery without blocking startup or replacing later edits.","platforms":{"mobile":`no: restoring a failed build replaces plugin files on a computer; on a phone or tablet update ${PRODUCT_NAME}`}},
   {"id":"system.bundle-build","zh":"统一单插件构建与版本校验","en":"Single-plugin bundle build and version checks","what":"Bundle the plugin entry and shared stylesheets, verify deterministic transforms and syntax, and validate package version and build stamp.","level":"advanced","platforms":{"mobile":"no: building the bundle runs on a computer with Node"}},
   {"id":"system.card-diagnostics","zh":"记录链接卡片抓取诊断","en":"Record link card fetch diagnostics","what":"Record link card fetch timings, refusals and errors without addresses, messages or remote response bodies.","level":"advanced","platforms":"all"},
   {"id":"system.clean-device-and-rebuild","zh":"清理本机冗余文件并重建缓存","en":"Clean up device files and rebuild caches","what":"Rebuild local record indexes in one step, report the entry count and elapsed time, and keep notes, drafts, settings and unsynced work intact.","solo":"changed: omit Git sync cleanup items when Git is off","level":"advanced","platforms":"all"},

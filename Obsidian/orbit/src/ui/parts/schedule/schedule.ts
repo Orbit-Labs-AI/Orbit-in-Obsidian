@@ -243,7 +243,6 @@ export const Schedule = component({
 
   const rootRef = createRef<HTMLElement>();
   const bodyRef = createRef<HTMLElement>();
-  const axisRef = createRef<HTMLElement>();
   const splitterRef = createRef<HTMLElement>();
 
   let stopKeyboardLift: (() => void) | null = null;
@@ -1380,49 +1379,151 @@ export const Schedule = component({
 
     const dayIndexClamped = (d: Day) => Math.max(0, Math.min(days.length - 1, daysBetween(rangeStart, d)));
 
-    return createElement("div", { ...ui.at("timeline"), style: { gridTemplateColumns: `${leftW}px 8px minmax(0, 1fr)` } },
-      createElement("div", ui.at("tree"),
-        createElement("div", { ...ui.at("tree-head"), style: { blockSize: `${TIMELINE_HEAD_PX}px` } }, ui.say(ui.props.value.label)),
-        rows.map(row => {
-          if (row.kind === "group") {
-            const key = `group:${row.id}`;
-            return createElement("div", { ...ui.at("tree-row", { group: true }), key, style: { blockSize: `${rowPx}px` } },
-              createElement("button", {
-                ...ui.at("fold-btn"),
-                type: "button",
-                "aria-expanded": !row.folded,
-                onClick: () => toggleFold(key),
-              },
-              createElement(Icon, { name: row.folded ? "chevron-right" : "chevron-down" }),
-              createElement("span", ui.at("tree-group-name"), ui.say(row.name)),
-              createElement("span", ui.at("count"), row.count)));
-          }
-          const { entry, depth, hasChildren, folded: isFolded } = row;
-          const key = `item:${entry.item.id}`;
-          return createElement("div", {
-            ...ui.at("tree-row", { done: entry.done }),
-            key,
-            style: { blockSize: `${rowPx}px`, paddingInlineStart: `${8 + Math.min(depth, 3) * 12}px` },
-            "data-schedule-item": entry.item.id,
-            "data-schedule-tip": "",
-          },
-          hasChildren
-            ? createElement("button", {
-              ...ui.at("fold-icon"),
-              type: "button",
-              "aria-expanded": !isFolded,
-              onClick: () => toggleFold(key),
-            },
-            createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("fold")),
-            createElement(Icon, { name: isFolded ? "chevron-right" : "chevron-down" }))
-            : createElement("span", ui.at("fold-gap")),
-          createElement("span", ui.at("chip-sign"), entrySign(entry)),
+    const columns = `${leftW}px 8px ${trackWidth}px`, from = leftW + 8;
+    const label = (row: TimelineRow) => {
+      if (row.kind === "group") {
+        const key = `group:${row.id}`;
+        return createElement("div", { ...ui.at("tree-row", { group: true }), role: "cell", style: { inlineSize: `${leftW}px` } },
           createElement("button", {
-            ...ui.at("tree-title"),
+            ...ui.at("fold-btn"),
             type: "button",
-            onClick: (event: MouseEvent) => ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey),
-          }, createElement("span", ui.at("tree-text"), entry.item.title)));
+            "aria-expanded": !row.folded,
+            onClick: () => toggleFold(key),
+          },
+          createElement(Icon, { name: row.folded ? "chevron-right" : "chevron-down" }),
+          createElement("span", ui.at("tree-group-name"), ui.say(row.name)),
+          createElement("span", ui.at("count"), row.count)));
+      }
+      const { entry, depth, hasChildren, folded: isFolded } = row;
+      const key = `item:${entry.item.id}`;
+      return createElement("div", {
+        ...ui.at("tree-row", { done: entry.done }),
+        role: "cell",
+        style: { inlineSize: `${leftW}px`, paddingInlineStart: `${8 + Math.min(depth, 3) * 12}px` },
+        "data-schedule-item": entry.item.id,
+        "data-schedule-tip": "",
+      },
+      hasChildren
+        ? createElement("button", {
+          ...ui.at("fold-icon"),
+          type: "button",
+          "aria-expanded": !isFolded,
+          onClick: () => toggleFold(key),
+        },
+        createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("fold")),
+        createElement(Icon, { name: isFolded ? "chevron-right" : "chevron-down" }))
+        : createElement("span", ui.at("fold-gap")),
+      createElement("span", ui.at("chip-sign"), entrySign(entry)),
+      createElement("button", {
+        ...ui.at("tree-title"),
+        type: "button",
+        onClick: (event: MouseEvent) => ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey),
+      }, createElement("span", ui.at("tree-text"), entry.item.title)));
+    };
+    const track = (row: TimelineRow) => {
+      if (row.kind === "group") return createElement("div", { ...ui.at("axis-row", { group: true }), role: "cell" });
+      const { entry } = row;
+      if (!entry.start || !entry.end) return createElement("div", { ...ui.at("axis-row"), role: "cell" });
+      const isDragged = activeDrag?.id === entry.item.id;
+      const previewStart = isDragged && activeDrag?.change?.start ? activeDrag.change.start : isDragged && activeDrag?.change?.to && !entry.span ? activeDrag.change.to : entry.start;
+      const previewEnd = isDragged && activeDrag?.change?.due ? activeDrag.change.due : isDragged && activeDrag?.change?.to && !entry.span ? activeDrag.change.to : entry.end;
+      const visible = previewEnd >= rangeStart && previewStart <= rangeEnd;
+      const clampedStart = previewStart < rangeStart ? rangeStart : previewStart;
+      const clampedEnd = previewEnd > rangeEnd ? rangeEnd : previewEnd;
+      const colStart = daysBetween(rangeStart, clampedStart);
+      const colSpan = Math.max(1, daysBetween(clampedStart, clampedEnd) + 1);
+      const leftPx = colStart * colPx + 2;
+      const barWidth = Math.max(colPx - 4, colSpan * colPx - 4);
+      const contBefore = previewStart < rangeStart;
+      const contAfter = previewEnd > rangeEnd;
+
+      return createElement("div", { ...ui.at("axis-row"), role: "cell" },
+        visible && createElement("div", {
+          ...ui.at("bar", {
+            done: entry.done,
+            overdue: entry.overdue,
+            conflict: Boolean(entry.conflict),
+            point: !entry.span,
+            locked: Boolean(entry.item.locked),
+            dragged: isDragged,
+          }),
+          style: { insetInlineStart: `${leftPx}px`, inlineSize: `${barWidth}px` },
+          "data-schedule-item": entry.item.id,
+          "data-schedule-tip": "",
+          role: "button",
+          tabIndex: 0,
+          onClick: (event: MouseEvent) => ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey),
+          onContextMenu: (event: MouseEvent) => {
+            event.preventDefault();
+            openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
+          },
+        },
+        createElement("span", { class: "orbit", "data-unseen": "" }, `${entry.item.title} · ${formatItemSpan(entry, lang, today)}`),
+        canEdit && !entry.item.locked && createElement("span", { ...ui.at("handle", { side: "start" }), "data-resize": "start", "aria-hidden": "true" }),
+        contBefore && createElement("span", { ...ui.at("cont"), "aria-hidden": "true" }, "←"),
+        createElement("span", { ...ui.at("bar-title"), "aria-hidden": "true" }, entry.item.title),
+        contAfter && createElement("span", { ...ui.at("cont"), "aria-hidden": "true" }, "→"),
+        canEdit && !entry.item.locked && createElement("span", { ...ui.at("handle", { side: "end" }), "data-resize": "end", "aria-hidden": "true" })));
+    };
+    const line = (row: TimelineRow, at: number) => createElement("div", {
+      ...ui.at("time-row", { group: row.kind === "group" }),
+      role: "row",
+      key: row.kind === "group" ? `group:${row.id}` : `item:${row.entry.item.id}`,
+      style: { gridColumn: "1", gridRow: String(at + 2), gridTemplateColumns: columns, blockSize: `${rowPx}px` },
+    }, label(row), track(row));
+
+    return createElement("div", { ...ui.at("timeline"), role: "table", style: { gridTemplateColumns: `${from + trackWidth}px` } },
+      createElement("div", { ...ui.at("axis-cols"), style: { insetInlineStart: `${from}px`, insetBlockStart: `${TIMELINE_HEAD_PX}px`, inlineSize: `${trackWidth}px`, blockSize: `${bodyHeight}px`, gridTemplateColumns: `repeat(${days.length}, ${colPx}px)` }, "aria-hidden": "true" },
+        days.map(day => {
+          const dm = mark?.(day);
+          const weekend = dm?.kind === "workday" ? false : (dm?.kind === "holiday" || isWeekend(day));
+          return createElement("span", { ...ui.at("axis-col", { weekend }), key: day });
         })),
+      todayIndex >= 0 && createElement("span", {
+        ...ui.at("today-line"),
+        "aria-hidden": "true",
+        style: { insetInlineStart: `${from + todayIndex * colPx + Math.floor(colPx / 2)}px`, insetBlockStart: `${TIMELINE_HEAD_PX}px`, blockSize: `${bodyHeight}px` },
+      }),
+      connectors.length > 0 && createElement("svg", {
+        class: "orbit orbit-schedule-links",
+        style: { insetInlineStart: `${from}px`, insetBlockStart: `${TIMELINE_HEAD_PX}px` },
+        width: String(trackWidth),
+        height: String(bodyHeight),
+        viewBox: `0 0 ${trackWidth} ${bodyHeight}`,
+        "aria-hidden": "true",
+      },
+      connectors.map(edge => {
+        const x1 = (dayIndexClamped(edge.fromDay) + 1) * colPx - 4;
+        const y1 = edge.fromRow * rowPx + rowPx / 2;
+        const x2 = dayIndexClamped(edge.toDay) * colPx + 4;
+        const y2 = edge.toRow * rowPx + rowPx / 2;
+        const midX = x1 + 10;
+        const d = x2 >= x1 + 8
+          ? `M ${x1} ${y1} H ${(x1 + x2) / 2} V ${y2} H ${x2}`
+          : `M ${x1} ${y1} H ${midX} V ${(y1 + y2) / 2} H ${x2 - 10} V ${y2} H ${x2}`;
+        return createElement("path", {
+          key: `${edge.fromId}->${edge.toId}`,
+          class: edge.conflict ? "orbit orbit-schedule-link-warn" : "orbit orbit-schedule-link",
+          d,
+        });
+      })),
+      createElement("div", { ...ui.at("time-head"), role: "row", style: { gridColumn: "1", gridRow: "1", gridTemplateColumns: columns, blockSize: `${TIMELINE_HEAD_PX}px` } },
+        createElement("div", { ...ui.at("tree-head"), role: "columnheader", style: { inlineSize: `${leftW}px` } }, ui.say(ui.props.value.label)),
+        createElement("div", { ...ui.at("axis-head"), role: "cell", style: { gridTemplateColumns: `repeat(${days.length}, ${colPx}px)` } },
+          days.map(day => {
+            const dp = parseIsoParts(day)!;
+            const dm = mark?.(day);
+            const weekend = dm?.kind === "workday" ? false : (dm?.kind === "holiday" || isWeekend(day));
+            const isToday = day === today;
+            return createElement("div", {
+              ...ui.at("axis-day", { today: isToday, weekend, holiday: dm?.kind === "holiday", workday: dm?.kind === "workday" }),
+              key: day,
+              "data-day": day,
+              "aria-current": isToday ? "date" : undefined,
+            },
+            createElement("span", ui.at("axis-wd"), weekdayHeader(weekdayOf(day), lang)),
+            createElement("span", ui.at("axis-num"), dp.day === 1 ? formatShortDay(day, lang) : String(dp.day)));
+          }))),
       createElement("div", {
         ...ui.at("splitter"),
         ref: splitterRef,
@@ -1432,15 +1533,10 @@ export const Schedule = component({
         "aria-valuemin": leftBounds.minPx,
         "aria-valuemax": leftBounds.maxPx,
         tabIndex: 0,
+        style: { gridColumn: "1", gridRow: `1 / span ${rows.length + 1}`, insetInlineStart: `${leftW}px` },
         onDblClick: () => {
-          const tree = rootRef.current?.querySelector<HTMLElement>(".orbit-schedule-tree");
-          if (!tree) return;
           let widest = leftBounds.minPx;
-          for (const el of tree.querySelectorAll<HTMLElement>(".orbit-schedule-tree-text")) {
-            const row = el.closest<HTMLElement>(".orbit-schedule-tree-row");
-            const extra = row ? row.getBoundingClientRect().left - tree.getBoundingClientRect().left + 56 : 56;
-            widest = Math.max(widest, Math.ceil(el.scrollWidth + extra));
-          }
+          for (const el of rootRef.current?.querySelectorAll<HTMLElement>(".orbit-schedule-tree-text") ?? []) widest = Math.max(widest, Math.ceil(el.scrollWidth + 56));
           customLeft.value = Math.max(leftBounds.minPx, Math.min(leftBounds.maxPx, widest));
           saveKept();
         },
@@ -1455,111 +1551,7 @@ export const Schedule = component({
       },
       createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("resizeLeft")),
       createElement("span", { ...ui.at("splitter-line"), "aria-hidden": "true" })),
-      createElement("div", { ...ui.at("axis"), ref: axisRef },
-        createElement("div", { ...ui.at("axis-inner"), style: { inlineSize: `${trackWidth}px` } },
-          createElement("div", { ...ui.at("axis-head"), style: { blockSize: `${TIMELINE_HEAD_PX}px`, gridTemplateColumns: `repeat(${days.length}, ${colPx}px)` } },
-            days.map(day => {
-              const dp = parseIsoParts(day)!;
-              const dm = mark?.(day);
-              const weekend = dm?.kind === "workday" ? false : (dm?.kind === "holiday" || isWeekend(day));
-              const isToday = day === today;
-              return createElement("div", {
-                ...ui.at("axis-day", { today: isToday, weekend, holiday: dm?.kind === "holiday", workday: dm?.kind === "workday" }),
-                key: day,
-                "data-day": day,
-              },
-              createElement("span", ui.at("axis-wd"), weekdayHeader(weekdayOf(day), lang)),
-              createElement("span", ui.at("axis-num"), dp.day === 1 ? formatShortDay(day, lang) : String(dp.day)));
-            })),
-          createElement("div", { ...ui.at("axis-body"), style: { blockSize: `${bodyHeight}px` } },
-            createElement("div", { ...ui.at("axis-cols"), style: { gridTemplateColumns: `repeat(${days.length}, ${colPx}px)` }, "aria-hidden": "true" },
-              days.map(day => {
-                const dm = mark?.(day);
-                const weekend = dm?.kind === "workday" ? false : (dm?.kind === "holiday" || isWeekend(day));
-                return createElement("span", { ...ui.at("axis-col", { weekend }), key: day });
-              })),
-            todayIndex >= 0 && createElement("span", {
-              ...ui.at("today-line"),
-              "aria-hidden": "true",
-              style: { insetInlineStart: `${todayIndex * colPx + Math.floor(colPx / 2)}px` },
-            }),
-            connectors.length > 0 && createElement("svg", {
-              class: "orbit orbit-schedule-links",
-              width: String(trackWidth),
-              height: String(bodyHeight),
-              viewBox: `0 0 ${trackWidth} ${bodyHeight}`,
-              "aria-hidden": "true",
-            },
-            connectors.map(edge => {
-              const x1 = (dayIndexClamped(edge.fromDay) + 1) * colPx - 4;
-              const y1 = edge.fromRow * rowPx + rowPx / 2;
-              const x2 = dayIndexClamped(edge.toDay) * colPx + 4;
-              const y2 = edge.toRow * rowPx + rowPx / 2;
-              const midX = x1 + 10;
-              const d = x2 >= x1 + 8
-                ? `M ${x1} ${y1} H ${(x1 + x2) / 2} V ${y2} H ${x2}`
-                : `M ${x1} ${y1} H ${midX} V ${(y1 + y2) / 2} H ${x2 - 10} V ${y2} H ${x2}`;
-              return createElement("path", {
-                key: `${edge.fromId}->${edge.toId}`,
-                class: edge.conflict ? "orbit orbit-schedule-link-warn" : "orbit orbit-schedule-link",
-                d,
-              });
-            })),
-            rows.map((row, rowIdx) => {
-              if (row.kind === "group") {
-                return createElement("div", {
-                  ...ui.at("axis-row", { group: true }),
-                  key: `gr-${row.id}`,
-                  style: { blockSize: `${rowPx}px`, insetBlockStart: `${rowIdx * rowPx}px` },
-                });
-              }
-              const { entry } = row;
-              if (!entry.start || !entry.end) return null;
-              const isDragged = activeDrag?.id === entry.item.id;
-              const previewStart = isDragged && activeDrag?.change?.start ? activeDrag.change.start : isDragged && activeDrag?.change?.to && !entry.span ? activeDrag.change.to : entry.start;
-              const previewEnd = isDragged && activeDrag?.change?.due ? activeDrag.change.due : isDragged && activeDrag?.change?.to && !entry.span ? activeDrag.change.to : entry.end;
-              const visible = previewEnd >= rangeStart && previewStart <= rangeEnd;
-              const clampedStart = previewStart < rangeStart ? rangeStart : previewStart;
-              const clampedEnd = previewEnd > rangeEnd ? rangeEnd : previewEnd;
-              const colStart = daysBetween(rangeStart, clampedStart);
-              const colSpan = Math.max(1, daysBetween(clampedStart, clampedEnd) + 1);
-              const leftPx = colStart * colPx + 2;
-              const barWidth = Math.max(colPx - 4, colSpan * colPx - 4);
-              const contBefore = previewStart < rangeStart;
-              const contAfter = previewEnd > rangeEnd;
-
-              return createElement("div", {
-                ...ui.at("axis-row"),
-                key: `tr-${entry.item.id}`,
-                style: { blockSize: `${rowPx}px`, insetBlockStart: `${rowIdx * rowPx}px` },
-              },
-              visible && createElement("div", {
-                ...ui.at("bar", {
-                  done: entry.done,
-                  overdue: entry.overdue,
-                  conflict: Boolean(entry.conflict),
-                  point: !entry.span,
-                  locked: Boolean(entry.item.locked),
-                  dragged: isDragged,
-                }),
-                style: { insetInlineStart: `${leftPx}px`, inlineSize: `${barWidth}px` },
-                "data-schedule-item": entry.item.id,
-                "data-schedule-tip": "",
-                role: "button",
-                tabIndex: 0,
-                onClick: (event: MouseEvent) => ui.props.peek().onOpen?.(entry.item, event, event.metaKey || event.ctrlKey),
-                onContextMenu: (event: MouseEvent) => {
-                  event.preventDefault();
-                  openItemMenu(entry, event.currentTarget as HTMLElement, event, { x: event.clientX, y: event.clientY });
-                },
-              },
-              createElement("span", { class: "orbit", "data-unseen": "" }, `${entry.item.title} · ${formatItemSpan(entry, lang, today)}`),
-              canEdit && !entry.item.locked && createElement("span", { ...ui.at("handle", { side: "start" }), "data-resize": "start", "aria-hidden": "true" }),
-              contBefore && createElement("span", { ...ui.at("cont"), "aria-hidden": "true" }, "←"),
-              createElement("span", { ...ui.at("bar-title"), "aria-hidden": "true" }, entry.item.title),
-              contAfter && createElement("span", { ...ui.at("cont"), "aria-hidden": "true" }, "→"),
-              canEdit && !entry.item.locked && createElement("span", { ...ui.at("handle", { side: "end" }), "data-resize": "end", "aria-hidden": "true" })));
-            })))));
+      rows.map(line));
   };
 
   return props => {
@@ -1608,7 +1600,7 @@ export const Schedule = component({
         createElement(UnfoldingAction, { icon: "chevron-left", label: ui.words("prev"), words: "icon", toward: "end", onPress: () => stepPeriod(-1) }),
         createElement(Button, { label: ui.words("today"), onPress: () => focusDayCell(today) }),
         createElement(UnfoldingAction, { icon: "chevron-right", label: ui.words("next"), words: "icon", toward: "start", onPress: () => stepPeriod(1) }),
-        createElement("h2", { ...ui.at("range"), id: ui.id("range-title") }, rangeTitle)),
+        createElement("h2", { ...ui.at("range"), id: ui.id("range-title"), ...isNarrow && { hidden: true } }, rangeTitle)),
       createElement("div", ui.at("controls"),
         !isNarrow && m === "timeline" && createElement(Segmented, {
           label: ui.words("scaleLabel"),
@@ -1632,7 +1624,7 @@ export const Schedule = component({
           on: f.on,
           tone: f.tone,
         }))),
-      agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount)),
+      !isNarrow && agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount)),
 
     !hasVisibleItems && createElement("p", ui.at("empty-banner"),
       props.empty ? (isWordsPair(props.empty) ? ui.say(props.empty) : props.empty) : ui.say("emptyRange")),
@@ -1644,6 +1636,7 @@ export const Schedule = component({
           ? renderTimeline(range.days, today, lang, timelineRows.value, props.mark)
           : renderMonthOrWeek(m, range.weeks, a, today, ws, lang, idx, props.mark, props.solo)),
 
+    isNarrow && agenda("overdue", WORDS.overdueTitle, WORDS.overdueCount),
     agenda("undated", WORDS.undatedTitle, WORDS.undatedCount),
 
     activeDrag && createElement("div", {

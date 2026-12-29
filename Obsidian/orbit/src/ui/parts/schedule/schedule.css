@@ -66,6 +66,14 @@
     overflow-wrap: anywhere;
   }
 
+  .orbit-schedule[data-mode="narrow"] .orbit-schedule-toolbar .orbit-filter-chip {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-schedule[data-mode="narrow"] .orbit-disclosure-word {
+    font-size: 1em;
+  }
+
   .orbit-schedule-overdue {
     display: grid;
   }
@@ -533,14 +541,35 @@
   }
 
   .orbit-schedule-timeline {
+    position: relative;
     display: grid;
-    align-items: stretch;
+    overflow-x: auto;
+    overflow-y: hidden;
     border-block-start: 1px solid var(--orbit-line);
     border-block-end: 1px solid var(--orbit-line);
   }
 
-  .orbit-schedule-tree {
-    min-inline-size: 0;
+  .orbit-schedule-time-head,
+  .orbit-schedule-time-row {
+    display: grid;
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-schedule-time-head {
+    font-size: var(--orbit-small);
+  }
+
+  .orbit-schedule-time-row[data-group] {
+    font-weight: 600;
+  }
+
+  .orbit-schedule-tree-head,
+  .orbit-schedule-tree-row {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    grid-column: 1 / -1;
+    grid-row: 1;
     background: var(--orbit-ground);
   }
 
@@ -561,7 +590,6 @@
     min-inline-size: 0;
     padding-inline-end: 6px;
     border-block-end: 1px solid var(--orbit-line);
-    font-size: var(--orbit-side);
   }
 
   .orbit-schedule-tree-row[data-group] {
@@ -632,10 +660,13 @@
   }
 
   .orbit-schedule-splitter {
-    position: relative;
+    position: sticky;
+    z-index: 2;
+    justify-self: start;
     display: flex;
     align-items: stretch;
     justify-content: center;
+    inline-size: 8px;
     cursor: col-resize;
     touch-action: none;
   }
@@ -650,22 +681,10 @@
     background: var(--orbit-here);
   }
 
-  .orbit-schedule-axis {
-    min-inline-size: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-
-  .orbit-schedule-axis-inner,
-  .orbit-schedule-axis-body {
-    position: relative;
-  }
-
   .orbit-schedule-axis-head {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 2;
     display: grid;
+    grid-column: 3;
+    grid-row: 1;
     border-block-end: 1px solid var(--orbit-line);
     background: var(--orbit-ground);
   }
@@ -676,7 +695,6 @@
     align-items: center;
     justify-content: center;
     border-inline-end: 1px solid var(--orbit-line);
-    color: var(--orbit-soft);
     font-size: var(--orbit-small);
     line-height: 1.2;
     font-variant-numeric: tabular-nums;
@@ -684,7 +702,6 @@
 
   .orbit-schedule-axis-cols {
     position: absolute;
-    inset: 0;
     display: grid;
     pointer-events: none;
   }
@@ -695,7 +712,6 @@
 
   .orbit-schedule-today-line {
     position: absolute;
-    inset-block: 0;
     inline-size: 1px;
     background: var(--orbit-here);
     pointer-events: none;
@@ -703,7 +719,6 @@
 
   .orbit-schedule-links {
     position: absolute;
-    inset: 0;
     pointer-events: none;
   }
 
@@ -721,8 +736,9 @@
   }
 
   .orbit-schedule-axis-row {
-    position: absolute;
-    inset-inline: 0;
+    position: relative;
+    grid-column: 3;
+    grid-row: 1;
     border-block-end: 1px solid var(--orbit-line);
   }
 
