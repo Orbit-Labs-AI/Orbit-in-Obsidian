@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startWay } from "../../../../src/contracts/system-guide.ts";
 import type { Name } from "../../../../src/kernel/index.ts";
 import { steps as firstSteps } from "../../../../src/modules/system/guide/steps.ts";
 import { stops } from "../../../../src/modules/system/guide/stops.ts";
@@ -63,11 +62,18 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   if (form !== "computer") await hand.emulate(form);
   else if (language === "zh") await reloaded(() => hand.run(() => { setTimeout(() => location.reload(), 0); }));
   await hand.run(theme => { (window as any).app.changeTheme(theme); }, form === "phone" ? "obsidian" : "moonstone");
-  await hand.until("the first page offers the guide", words => [...document.querySelectorAll<HTMLElement>(".orbit-setting-sheet")].some(one => one.innerText.includes(words)), say(startWay.data.name!));
-  assert.doesNotMatch(await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText), OF_A_TEAM);
-  await picture("1-first-page");
-  await hand.reach("the guide on the first page", button, say(startWay.data.name!), ".orbit-dialog");
-  await hand.until("the page closes and the guide opens", words => !document.querySelector(".orbit-dialog") && document.body.innerText.includes(words), progress(0));
+  await hand.until("Orbit and its settings are ready", () => Boolean((window as any).app?.commands?.commands?.["orbit:config.open"]) && Boolean((window as any).app?.setting) && Boolean((window as any).app?.plugins?.plugins?.orbit?.running));
+  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
+  await hand.run(async () => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.still();
+    await orbit.me.call(orbit.named("config.open"), { page: "general" });
+  });
+  const guideEntry = two("打开指南", "Open the guide");
+  await hand.until("General settings offer the guide", words => [...document.querySelectorAll<HTMLElement>(".modal.mod-settings button, .modal.mod-settings [role='button']")].some(el => el.innerText.trim() === words || el.getAttribute("aria-label") === words), guideEntry);
+  await picture("1-settings");
+  await hand.reach("the guide in General settings", button, guideEntry, ".modal.mod-settings");
+  await hand.until("Settings closes and the guide opens", words => !document.querySelector(".modal.mod-settings") && document.body.innerText.includes(words), progress(0));
 }, [
   ["somebody new finds four open steps above the first page of the guide", async () => {
     assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list-name")].map(one => one.innerText.trim().split("\n"))), ["task", "comment", "setting", "tour"].map(id => [two("待完成", "To do"), step(id)]));
@@ -119,7 +125,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await press("the tour", step("tour"));
     await hand.until("the card of the board", card, say(stop("board").name));
     assert.deepEqual(await hand.run(pointed), marked("board"));
-    assert.equal(await hand.run(words => document.querySelector<HTMLElement>("[role=dialog]")!.innerText.includes(words), form === "tablet" ? "在这个侧边栏里" : "在这个菜单里"), touch, "where the sign is hidden, the card says in what");
+    assert.equal(await hand.run(words => document.querySelector<HTMLElement>("[role=dialog]")!.innerText.includes(words), two(form === "tablet" ? "在这个侧边栏里" : "在这个菜单里", form === "tablet" ? "In this sidebar." : "In this menu.")), touch, "where the sign is hidden, the card says in what");
     assert.equal(await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("system.start-tour"), {})).out.active; }), true, "while the card stands the tour says that it is under way");
     await hand.until("still one card", () => document.querySelectorAll("[role=dialog]:not([data-leaving])").length === 1);
     assert.deepEqual(await hand.run(pointed), marked("board"), "the mark survives a card that takes the place of another");
@@ -127,7 +133,8 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await hand.reach("try the board", button, say(stop("board").by.name), "[role=dialog]");
     await hand.until("the board opens beside the card", () => !!document.querySelector(".workspace-leaf.mod-active [data-type='orbit-board'], .workspace-leaf.mod-active .orbit-page"));
     await picture("8-tour-tried");
-    await hand.reach("a layout tab of the board", name => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active [role=tab], .workspace-leaf.mod-active button")].find(one => one.getClientRects().length && one.innerText.trim() === name), two("列表", "List"));
+    if (form === "phone") await hand.reach("a fold of the board", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-stem-fold"));
+    else await hand.reach("a layout tab of the board", name => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active [role=tab], .workspace-leaf.mod-active button")].find(one => one.getClientRects().length && one.innerText.trim() === name), two("列表", "List"));
     assert.equal(await hand.run(card, say(stop("board").name)), true, "a press in the board leaves the card open");
     await hand.reach("the next stop", button, two("下一处", "Next"), "[role=dialog]");
     await hand.until("the card of the inbox", card, say(stop("inbox").name));
@@ -192,7 +199,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     assert.deepEqual(await hand.run(names), [[done, step("name")], [open, step("sync")], ...before]);
     assert.equal(await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("identity.get"), {})).out.called; }), "Ann");
     await hand.reach("the button for sync", button, two("打开同步页", "Open the sync page"), STEPS);
-    await hand.until("the page says what carries the vault", shows, two("这台设备上的修改只留在这里", "Changes stay on this device"));
+    await hand.until("the page says what carries the vault", shows, two("需要 Git 同步", "Git sync required"));
     await picture("16-sync");
   }],
 ]);

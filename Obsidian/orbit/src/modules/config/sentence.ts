@@ -367,8 +367,8 @@ const ALT_READING: Readonly<Record<string, string>> = {
   行: "hang", 重: "zhong", 调: "diao", 长: "zhang", 弹: "dan", 省: "xing", 藏: "zang",
 };
 
-export function aliasesOf(setting: Pick<Setting, "name" | "what" | "words" | "replaces">): readonly string[] {
-  const out = new Set([setting.what.zh, setting.what.en]);
+export function aliasesOf(setting: Pick<Setting, "name" | "words" | "replaces"> & { readonly what?: Name }): readonly string[] {
+  const out = new Set([setting.what?.zh, setting.what?.en].filter((one): one is string => Boolean(one)));
   for (const { zh, en } of [setting.name, ...setting.words ?? []]) {
     if (zh) out.add(zh);
     if (en) out.add(en);

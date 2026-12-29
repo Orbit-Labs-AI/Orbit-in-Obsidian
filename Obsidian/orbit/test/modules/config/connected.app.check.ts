@@ -14,6 +14,14 @@ const hand = new Hand((method, params) => session.host.cdp!.send(method, params)
 let pane = hand;
 const shows = (words: string) => document.body.innerText.includes(words);
 const said = (words: string) => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
+const switchTarget = (name: string) => {
+  const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+  return row?.querySelector<HTMLElement>("[role=switch]");
+};
+const switchIs = (name: string, want: boolean, at: Hand = pane) => at.until(`the switch of ${name}`, (name: string, want: string) => {
+  const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+  return row?.querySelector<HTMLElement>("[role=switch]")?.getAttribute("aria-checked") === want;
+}, name, want ? "true" : "false");
 const ready = () => hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running && (window as any).app.commands.commands["orbit:config.open"]);
 const lead = async (work: () => Promise<unknown>) => {
   await hand.run(own => { (window as any).app.vault.setConfig("settingsPopoutWindow", own); }, own);
@@ -56,28 +64,33 @@ if (scenario === "first") {
     assert.doesNotMatch(words, /team|member|colleague/i);
     assert.ok(await hand.run(() => "orbit:card.refresh" in (window as any).app.commands.commands));
   });
-  step("the line on usage data is changed there, and Escape closes the page", async () => {
-    await hand.press("the word", "sends its makers");
-    await hand.press("no", "sends no");
-    await hand.until("the sentence follows", stands, "sends no usage data");
-    await hand.until("the slip has closed", () => document.querySelectorAll(".orbit-layer").length === 1);
+  step("the switch on usage data is changed there, and Escape closes the page", async () => {
+    await switchIs("Send anonymous usage data", false);
+    await hand.reach("the usage switch", switchTarget, "Send anonymous usage data");
+    await switchIs("Send anonymous usage data", true);
     await hand.key("Escape", "Escape", 27);
     await hand.until("the page is gone", gone);
   });
-  step("after a restart it does not come again, and the word is kept", async () => {
+  step("an unconfirmed page comes once more, the switch is kept, and then it does not come again", async () => {
+    pane = hand; await session.relaunch();
+    await ready();
+    await hand.until("the page stands again", stands, "Send anonymous usage data");
+    await switchIs("Send anonymous usage data", true);
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the page is gone", gone);
     pane = hand; await session.relaunch();
     await ready();
     await quiet();
     assert.ok(await hand.run(gone));
     await open("maintenance");
-    await hand.until("the word is kept", said, "Orbit sends no usage data.");
+    await switchIs("Send anonymous usage data", true);
   });
 } else if (scenario === "again") {
   step("Obsidian ends while the page stands: it comes once more, and a press outside closes it", async () => {
-    await hand.until("the page stands", stands, "Orbit sends");
+    await hand.until("the page stands", stands, "Send anonymous usage data");
     pane = hand; await session.relaunch();
     await ready();
-    await hand.until("the page stands again", stands, "Orbit sends");
+    await hand.until("the page stands again", stands, "Send anonymous usage data");
     for (const type of ["mousePressed", "mouseReleased"]) await session.host.cdp!.send("Input.dispatchMouseEvent", { type, x: 8, y: 300, button: "left", clickCount: 1 });
     await hand.until("the page is gone", gone);
     pane = hand; await session.relaunch();
@@ -254,7 +267,7 @@ if (scenario === "first") {
     if (zh) await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
     if (await hand.run(stands, zh ? "开始使用" : "Start")) { await hand.press("go", zh ? "开始使用" : "Start"); await hand.until("start is closed", gone); }
     await open("writing");
-    await hand.until("Writing is open", said, zh ? "会联网加载" : "This device goes online");
+    await hand.until("Writing is open", said, zh ? "联网加载链接卡片" : "Fetch link cards online");
     await new Promise(done => setTimeout(done, 600));
     await hand.picture("writing");
     await hand.clickOn(".modal-setting-back-button");
@@ -290,13 +303,15 @@ if (scenario === "first") {
     assert.ok(await pane.run(() => ![...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.offsetParent && one.innerText.startsWith("Features"))), "the pages make room");
     await pane.picture("pinyin");
     await type("langauge");
-    await pane.until("a typing mistake is forgiven", found, "Orbit speaks");
-    await walk("the same language as Obsidian");
+    await pane.until("a typing mistake is forgiven", found, "Interface language");
+    await walk("Same as Obsidian");
     await pane.key("Enter", "Enter", 13);
-    await pane.until("the slip opens", () => document.activeElement?.getAttribute("role") === "radio");
-    await pane.key("ArrowDown", "ArrowDown", 40);
+    await pane.until("the menu opens", () => document.activeElement?.getAttribute("role") === "menu");
+    await pane.key("e", "KeyE", 69);
     await pane.key("Enter", "Enter", 13);
-    await pane.until("the word has changed", (before: string) => { const now = document.querySelector<HTMLElement>(".orbit-setting-find-results [role=button].orbit-editable-word, .orbit-setting-find-results .orbit-editable-word [role=button], .orbit-setting-find-results [role=button]"); return now && !document.querySelector(".orbit-setting-find-results")!.textContent!.includes(before); }, "the same language as Obsidian");
+    await pane.until("the word has changed", () => document.querySelector<HTMLElement>(".orbit-setting-find-results .orbit-setting-select-now")?.innerText.trim() === "English");
+    await pane.key("Escape", "Escape", 27);
+    await pane.until("the menu closes", () => !document.querySelector("[role=menu]"));
   });
   step("a complaint leads to its cause, and its button mends it", async () => {
     await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.update"), { set: { "card.fetch-online": false }, for: "device" }); });
@@ -305,7 +320,7 @@ if (scenario === "first") {
     await pane.picture("cause");
     await walk("Go online");
     await pane.key("Enter", "Enter", 13);
-    await pane.until("it is mended", found, "Done. If it still happens");
+    await pane.until("it is mended", found, "Fixed. If the issue persists");
     await pane.picture("mended");
   });
   step("a feature that is off is named first and switched on there", async () => {
@@ -335,44 +350,50 @@ if (scenario === "first") {
     assert.doesNotMatch(words, /team|member|colleague/i);
     await close();
   });
-  step("a word of this device and a word of mine are changed", async () => {
+  step("a switch of this device and one of mine are changed", async () => {
     await open("writing");
-    await pane.until("the page stands", said, "This device goes online to load link cards.");
-    await pane.press("the device's word", "goes online");
-    await pane.press("the other choice", "stays offline");
-    await pane.until("the sentence follows", said, "This device stays offline");
-    await pane.press("mine", "becomes a link card");
-    await pane.press("the other choice", "stays a plain link");
-    await pane.until("the sentence follows", said, "stays a plain link");
+    await pane.until("the page stands", said, "While a card loads, the website sees the network address of this device.");
+    await switchIs("Fetch link cards online", false);
+    await pane.reach("the device's switch", switchTarget, "Fetch link cards online");
+    await switchIs("Fetch link cards online", true);
+    await switchIs("Paste links as cards", true);
+    await pane.reach("my switch", switchTarget, "Paste links as cards");
+    await switchIs("Paste links as cards", false);
     await pane.picture("changed");
   });
   step("both are there after a restart", async () => {
     pane = hand; await session.relaunch();
     await ready();
     await open("writing");
-    await pane.until("the device's stands", said, "This device stays offline");
-    await pane.until("mine stands", said, "stays a plain link");
+    await switchIs("Fetch link cards online", true);
+    await switchIs("Paste links as cards", false);
   });
 } else {
   const command = () => "orbit:card.refresh" in (window as any).app.commands.commands;
-  const switches = () => pane.run(() => [...document.querySelectorAll<HTMLInputElement>(".vertical-tab-content .orbit-checkbox input")].map(one => ({ on: one.checked, left: Math.round(one.getBoundingClientRect().left), top: one.getBoundingClientRect().top })));
-  const turn = async (at: number) => { await pane.run(at => { document.querySelectorAll<HTMLElement>(".vertical-tab-content .orbit-checkbox input")[at]!.focus(); }, at); await pane.key(" ", "Space", 32); };
+  const switches = () => pane.run(() => [...document.querySelectorAll<HTMLElement>(".vertical-tab-content .orbit-setting-row")].flatMap(row => {
+    const box = row.querySelector<HTMLElement>("[role=switch]");
+    if (!box) return [];
+    return [{ name: row.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() ?? "", on: box.getAttribute("aria-checked") === "true", locked: box.getAttribute("aria-disabled") === "true", left: Math.round(box.getBoundingClientRect().left) }];
+  }));
+  const focusSwitch = (name: string) => pane.run(name => {
+    const row = [...document.querySelectorAll<HTMLElement>(".vertical-tab-content .orbit-setting-row")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === name);
+    row?.querySelector<HTMLElement>("[role=switch]")?.focus();
+  }, name);
+  const turn = async (name: string) => { await focusSwitch(name); await pane.key(" ", "Space", 32); };
   step("the page has one line per feature, its boxes on one edge", async () => {
     await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:card.refresh"); });
     await hand.until("the view stands", shows, "cards stand here");
     await open("features");
     await pane.until("the features stand", said, "Shows links as cards");
-    await pane.until("a line is as high as its words", () => { const [one, two] = [...document.querySelectorAll(".vertical-tab-content .orbit-checkbox input")].map(one => one.getBoundingClientRect().top); return two! - one! > 20 && two! - one! < 90; });
-    const all = await switches();
-    assert.deepEqual([all.length, new Set(all.map(({ left }) => left)).size, all.every(({ on }) => on)], [2, 1, true]);
+    await pane.until("the switches stand", () => document.querySelectorAll(".vertical-tab-content .orbit-setting-row [role=switch]").length >= 2);
+    const all = await switches(), active = all.filter(one => !one.locked);
+    assert.deepEqual([active.map(({ name }) => name), active.every(({ on }) => on), new Set(all.map(({ left }) => left)).size], [["Link cards", "Thumbnails"], true, 1]);
     await pane.picture("features");
   });
   step("switched off, its command goes, its view and its page say so", async () => {
-    await turn(0);
-    await pane.until("what goes with it is named", shows, "Without Link cards, these stop too: Thumbnails.");
-    await pane.picture("takes");
-    await pane.press("yes", "Switch off");
-    await pane.until("it is off", said, "Switched off; its notes and records are still there.");
+    await turn("Link cards");
+    await pane.until("what goes with it is named", shows, "Switched off Link cards (and Thumbnails).");
+    await pane.until("notes and records stay", shows, "Notes and records stay.");
     await pane.until("the other one says why", said, "Needs Link cards, which is off.");
     assert.equal(await hand.run(command), false);
     await pane.picture("off");
@@ -384,10 +405,10 @@ if (scenario === "first") {
   step("switched on again, both are back, and the focus stays on the switch", async () => {
     await open("features");
     await pane.until("the features stand", said, "Needs Link cards");
-    await turn(0);
+    await turn("Link cards");
     await hand.until("the command is back", command);
-    await pane.until("the focus is back on the box", () => document.activeElement?.matches(".orbit-checkbox input"));
-    assert.deepEqual((await switches()).map(({ on }) => on), [true, true]);
+    await pane.until("the focus is back on the switch", () => document.activeElement?.getAttribute("role") === "switch" && document.activeElement?.getAttribute("aria-disabled") !== "true");
+    assert.deepEqual((await switches()).filter(one => !one.locked).map(({ on }) => on), [true, true]);
     await close();
     await hand.until("the view is back", shows, "cards stand here");
   });
