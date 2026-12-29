@@ -26,13 +26,13 @@ If a destination differs, Orbit keeps both versions. Compare the two paths in th
 The new `orbit` plugin replaces the former Team and Personal plugin sets. Installing it does not convert all historical data or switch your sync service. Keep real vaults on their current setup until the release notes confirm support for your migration.
 
 1. To rehearse the switch, use an isolated test vault with synthetic records. Keep plugin lists local and disconnect it from shared remotes. Record which plugins are enabled before changing them.
-2. In “Settings → Community plugins”, disable the old Orbit plugins, including `orbit-sync` if present. Leave their files in place. Quit Obsidian and run the installer as above. It refuses to install if a conflicting plugin is still enabled, including IDs starting with `orbit-collab-`. If an installed old plugin becomes active, Orbit pauses so the two versions cannot write at the same time.
-3. If the installer identifies a team vault, it stops even on a dry run. Only a maintainer should repeat the dry run with `--team-vault` or `-TeamVault` and keep that flag for installation. This does not bypass the legacy plugin check. Team spaces require Git. Obsidian Sync is for personal vaults only.
+2. Keep the old Orbit plugins enabled, including `orbit-sync` if present, and run the installer as above: it installs and enables `orbit` without changing the old plugins, their folders, their `data.json` or their place in `community-plugins.json`. Open Obsidian and click **Orbit is asleep. Check the switch** in the status bar (on a phone, open the lasting notice); if the team shares its plugin list through Orbit Sync, the installer leaves that shared list unchanged and says so, so stop sharing the active plugin list (or let a maintainer roll Orbit out) before enabling Orbit.
+3. If the installer identifies a team vault, it stops even on a dry run. Only a maintainer should repeat the dry run with `--team-vault` or `-TeamVault` and keep that flag for installation. Team spaces require Git. Obsidian Sync is for personal vaults only.
 4. Once Orbit is running, use **Review legacy plugins** in the command palette if available. Choose **Check only**, review the counts, then choose **Import records** only if you want to proceed. Inspect **Needs review** for unreadable or conflicting records. Import leaves source files intact and does not follow later edits by old plugins. If these controls are missing, stop rather than moving files by hand.
 
 ### Older builds
 
-Several downloads carry the version `0.1.0-dev.24`. Check the archive against the `SHA256SUMS` on its release page, and see [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for what was actually tried.
+The former Team plugin set has releases from `0.1.0-dev.20` to `0.1.0-dev.23` (ten plugins), and the former Personal plugin set up to `0.0.12` (eight plugins); the unified plugin replaces both. Several downloads carry the version `0.1.0-dev.24`. Check the archive against the `SHA256SUMS` on its release page, and see [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for what was actually tried.
 
 ### Legacy plugins recognized by Orbit
 
@@ -68,4 +68,4 @@ Check the removal list. Remove only `--dry-run` or `-DryRun` and repeat to delet
 
 - [Install Orbit in Obsidian](install.md) — fresh test-vault setup and checksums.
 - [Troubleshooting](troubleshooting.md) — if Orbit stays asleep beside old plugins.
-- [Archived guides for former plugins](human/en-US/orbit-collab/index.md) — historical reference kept while old plugin code remains in the repository.
+- [Archived guides for former plugins](guide/earlier.md) — historical reference kept while old plugin code remains in the repository.

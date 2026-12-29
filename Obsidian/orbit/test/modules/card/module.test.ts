@@ -476,7 +476,7 @@ test("real public web channel reads short head of a 1 MiB page without rejecting
     later: world.later.bind(world),
     ports: {
       lookup: async host => host === "private.example" ? ["127.0.0.1"] : ["93.184.216.34"],
-      verify: async () => ["93.184.216.34"],
+      verify: async () => ({ kind: "public", addresses: ["93.184.216.34"] }),
       proxy: async () => "DIRECT",
       send: async () => ({
         status: 200,

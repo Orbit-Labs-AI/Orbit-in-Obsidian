@@ -172,7 +172,7 @@ function makeRowFacts(row: Task, look: Look, who: ReturnType<typeof identities>)
 }
 
 function itemsOf(rows: readonly Task[], index: Index, { look, me, device, workspace, today }: Asking, before: Tasks | undefined, incremental: boolean, rowFactsOf: WeakMap<Item, RowFacts>): readonly Item[] {
-  const who = identities(workspace, me, device), sees = new Map<ProjectKey, boolean>()
+  const who = identities(workspace, me, device, { old: true }), sees = new Map<ProjectKey, boolean>()
   const projectOf = (key: TaskKey) => {
     const project = index.project(key)
     if (project && !sees.has(project)) sees.set(project, look.get(projectRecords, project) !== undefined)

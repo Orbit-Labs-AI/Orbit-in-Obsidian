@@ -50,7 +50,9 @@ export class Table {
   missing: (id: string) => readonly { device: string; since: string }[] = () => NONE;
 
   readonly recovery: Recovery | undefined;
-  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery) {
+  readonly review: ((act: Act, change: Change) => boolean) | undefined;
+  constructor(of: AnyCollection, order = new Order(), recovery?: Recovery, review?: (act: Act, change: Change) => boolean) {
+    this.review = review;
     this.of = of;
     this.recovery = recovery;
     this.#order = order;
@@ -244,7 +246,7 @@ export class Table {
     return allowed;
   }
   replay(acts: Iterable<Act>, authors: Table = this): void {
-    for (const line of this.#order.replay(acts)) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id) this.fold(stampOf(line), c);
+    for (const line of this.#order.replay(acts)) if (authors.admits(line)) for (const c of line.do) if (c.in === this.of.id && authors.review?.(line, c) !== false) this.fold(stampOf(line), c);
   }
   lastChanges(id: string): string[] {
     const row = this.rows.get(id);

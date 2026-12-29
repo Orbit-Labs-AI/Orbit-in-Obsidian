@@ -52,14 +52,31 @@ export function measure(values: Amounts, note: NoteDay, n = 1) {
 
 function entries(records: Iterable<DayCount>, { me, device, who, here, consent, private: allow = true }: Scope): Entry[] {
   const out: Entry[] = [], replaced = new Set<string>();
+  const consented = (person: string | null, day: Day, madeAt?: string, since?: string) => {
+    if (person !== null && person === me && who === me) return true;
+    const cutoff = consent?.after(person) ?? -Infinity;
+    if (cutoff === -Infinity) return true;
+    if (!Number.isFinite(cutoff)) return false;
+    const cutDay = new Date(cutoff).toISOString().slice(0, 10) as Day;
+    if (day < addDays(cutDay, -1)) return false;
+    if (day > addDays(cutDay, 1)) return true;
+    if (since !== undefined) {
+      const time = Date.parse(since);
+      return Number.isFinite(time) && time >= cutoff;
+    }
+    const time = madeAt ? Date.parse(madeAt) : NaN;
+    return Number.isFinite(time) && time > cutoff;
+  };
   for (const row of here?.pending ?? []) {
     if (row.apart && (!allow || who !== me)) continue;
+    if (!consented(me, row.day, undefined, row.since ?? undefined)) continue;
     replaced.add(countKey(row.day, row.from, me, device, row.apart));
     out.push({ ...row, person: me });
   }
   for (const [day, open] of here?.open ?? []) {
     for (const apart of [false, true]) {
       if (apart && (!allow || who !== me)) continue;
+      if (who !== me && (consent?.after(me) ?? -Infinity) !== -Infinity) continue;
       const notes = apart ? open.apart : open.shared;
       if (!Object.keys(notes).length) continue;
       replaced.add(countKey(day, "counted", me, device, apart));
@@ -71,6 +88,7 @@ function entries(records: Iterable<DayCount>, { me, device, who, here, consent, 
     const person = authorOf(row.$.made)?.person;
     if (!person && (row.from !== "old" || who !== "everyone" || row.$.private)) continue;
     if (row.$.private && (!allow || person !== me || who !== me)) continue;
+    if (!consented(person ?? null, row.day, row.$.made?.at ?? undefined, row.since ?? undefined)) continue;
     out.push({ ...row, person: person ?? "", day: row.day });
   }
   const reported = new Set(out.filter(row => row.from === "git").map(row => row.day + "/" + row.person));

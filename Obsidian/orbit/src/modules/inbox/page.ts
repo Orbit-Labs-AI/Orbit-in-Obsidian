@@ -29,7 +29,7 @@ const words = {
   missing: ["有些内容没能读取，列表不完整：{why}", "Some of it could not be read, so this list is not complete: {why}"], failed: ["没有完成：{why}", "That did not work: {why}"], again: ["重试", "Try again"],
   newRows: ["上方有 {n} 条新内容", "{n} new items above"], jumpNew: ["查看新内容", "Jump to new"],
   settledNote: ["近期已结清 {n} 条：{summary}", "{n} recently settled: {summary}"],
-  task: ["任务", "Task"], since: ["等待时间", "Waiting since"], where: ["在哪里", "Where"],
+  task: ["任务", "Task"], since: ["等待起始时间", "Waiting since"], where: ["在哪里", "Where"],
 } as const satisfies Record<string, Words>;
 
 /** What is asked, who asks it where that is somebody else, and the place where words are the question themselves. A task that is due says so by its date. */
@@ -142,8 +142,8 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
       if (!shown.length) return;
       return guarded(() => leavingFlush.track(markShownRead(stay, shown)), shown[0]?.entry);
     };
-    const open = async (one: Listed) => {
-      const act = sourceOf(one)?.opens?.(one);
+    const open = async (one: Listed, beside = false) => {
+      const act = sourceOf(one)?.opens?.(one, beside);
       if (await guarded(() => act ? stay.call(act.by, act.input) : stay.call(openItem, { item: one.item }), one.entry) && readOnOpen(one)) await set([one], { read: true });
     };
     const putOff = (one: Listed, ms: number) => set([one], { until: new Date(context.now() + ms).toISOString() });
@@ -208,6 +208,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
 
     const closeReply = () => { const one = replying.peek(); replying.value = null; sendingReply = false; if (one) focusRow(one.entry); };
     const replyBox = (one: Listed) => (element: HTMLElement, own: Life) => {
+      for (const type of ["keydown", "click", "auxclick", "contextmenu", "pointerdown"] as const) own.on(element, type, event => { event.stopPropagation(); });
       const writes = sourceOf(one)!.reply!(one, stay), label = () => fill(words.answer, { title: one.title })[language.peek() === "zh" ? 0 : 1];
       const { field } = context.use(fields)(own).composer(element, {
         ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
@@ -275,7 +276,8 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
     });
     const name = (one: Listed) => one.title, idOf = (one: Listed) => one.entry;
     const belongs = (one: Listed) => one.kind === "due" && one.where && asWritten(one.where), unread = (one: Listed) => !one.read && !isAway();
-    const more = (one: Listed) => view.more(one) ?? (one.line && expanded.value.has(one.entry) ? asWritten(one.line) : null);
+    const more = (one: Listed) => replying.value?.entry === one.entry ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) })
+      : view.more(one) ?? (one.line && expanded.value.has(one.entry) ? asWritten(one.line) : null);
     const again = { label: words.again, onPress: () => { dismissedMissing.value = null; turn.value++; } };
 
     const nothing = (): Child => search.value.trim()
@@ -320,7 +322,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
         ...showControls && { views: { label: words.which, options: options.value, value: of } },
         ...renewing && { beside: words.renewing },
         news: [view.narrowed(), news()],
-        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
+        foot: answer && answer.entries.length > 0 && foot(answer),
       },
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after: ask, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));

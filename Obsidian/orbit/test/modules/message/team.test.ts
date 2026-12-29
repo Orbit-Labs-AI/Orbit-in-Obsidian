@@ -327,8 +327,10 @@ test("message.recipients (team) and board.notices-tab (release updates share Inb
   });
   assert.ok(teamChoices.some(c => c.recipient.to === "everyone"));
   assert.ok(teamChoices.some(c => c.recipient.to === "person" && c.recipient.person === "gh-bob"));
-  assert.ok(teamChoices.some(c => c.recipient.to === "agents-of" && c.recipient.person === "gh-bob"));
-  assert.ok(teamChoices.some(c => c.recipient.to === "agent" && c.recipient.person === "gh-bob" && c.recipient.agent === "pi"));
+  assert.equal(teamChoices.some(c => c.recipient.to === "agents-of"), false);
+  const bobPi = teamChoices.find(c => c.recipient.to === "agent" && c.recipient.person === "gh-bob" && c.recipient.agent === "pi");
+  assert.ok(bobPi);
+  assert.equal(bobPi.place?.device, "d2");
 
   const soloChoices = discoverSoloRecipients({
     me: "me",

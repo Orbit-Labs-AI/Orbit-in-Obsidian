@@ -1,6 +1,7 @@
 .orbit:is(.orbit, #\#),
 .orbit:is(.orbit, #\#)::before,
-.orbit:is(.orbit, #\#)::after {
+.orbit:is(.orbit, #\#)::after,
+.orbit > :is(:not(svg), #\#) {
   all: revert-layer;
   direction: revert-layer;
   unicode-bidi: revert-layer;
@@ -14,7 +15,8 @@
     --orbit-crit: color-mix(in srgb, var(--text-error) 52%, var(--text-normal));
     --orbit-warn: color-mix(in srgb, var(--text-warning) 34%, var(--text-normal));
     --orbit-good: color-mix(in srgb, var(--text-success) 34%, var(--text-normal));
-    --orbit-ai: color-mix(in srgb, var(--color-purple) 28%, var(--text-normal));
+    /* Cyan on purpose: Obsidian's own accent is purple, and an agent must not look like what is chosen. Only Orbit's own look, whose accent is ink, has it in purple. */
+    --orbit-ai: color-mix(in srgb, var(--color-cyan) 28%, var(--text-normal));
     --orbit-edge: var(--background-modifier-border-hover);
     --orbit-focus: var(--orbit-here);
   }
@@ -27,7 +29,7 @@
       --orbit-crit: oklch(from var(--text-error) min(l, 0.5) c h);
       --orbit-warn: oklch(from var(--text-warning) min(l, 0.49) c h);
       --orbit-good: oklch(from var(--text-success) min(l, 0.47) c h);
-      --orbit-ai: oklch(from var(--color-purple) min(l, 0.47) c h);
+      --orbit-ai: oklch(from var(--color-cyan) min(l, 0.47) c h);
     }
 
     body.theme-dark {
@@ -37,7 +39,7 @@
       --orbit-crit: oklch(from var(--text-error) max(l, 0.77) c h);
       --orbit-warn: oklch(from var(--text-warning) max(l, 0.77) c h);
       --orbit-good: oklch(from var(--text-success) max(l, 0.77) c h);
-      --orbit-ai: oklch(from var(--color-purple) max(l, 0.77) c h);
+      --orbit-ai: oklch(from var(--color-cyan) max(l, 0.77) c h);
     }
   }
 

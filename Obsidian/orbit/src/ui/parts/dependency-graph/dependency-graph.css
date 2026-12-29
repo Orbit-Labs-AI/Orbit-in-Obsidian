@@ -32,6 +32,25 @@
     white-space: nowrap;
   }
 
+  /* The caption over the first column marks what can be done now, as the lead in the head did. */
+  .orbit-dependency-graph-now {
+    justify-self: start;
+    min-block-size: 24px;
+    cursor: pointer;
+  }
+
+  .orbit-dependency-graph-now[data-active] {
+    padding-inline: 0.375em;
+    border-radius: var(--orbit-round);
+    background: var(--orbit-chosen);
+  }
+
+  @media (hover: none) {
+    .orbit-dependency-graph-now {
+      min-block-size: var(--orbit-target);
+    }
+  }
+
   .orbit-dependency-graph-fact:first-child > .orbit-editable-word {
     margin-inline-start: calc(-1 * var(--orbit-air));
   }
@@ -405,7 +424,7 @@
     }
 
     .orbit-dependency-graph-change {
-      padding-block: 0.375em;
+      padding-block: calc((44px - 1.35em) / 2);
     }
 
     .orbit-dependency-graph-explains .orbit-dependency-graph-name {

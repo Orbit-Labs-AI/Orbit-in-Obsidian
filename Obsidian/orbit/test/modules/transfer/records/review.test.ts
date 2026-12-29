@@ -3,7 +3,8 @@ import { test, type TestContext } from "node:test";
 import { ensureFile, fileRegister, type FileRegister } from "../../../../src/contracts/document.ts";
 import { createMember } from "../../../../src/contracts/identity.ts";
 import { privateFolder } from "../../../../src/contracts/guard.ts";
-import { approveReview, checkReview, evaluateReview, reopenReview, reviews, reviewKeyOf, reviseReview, sendBackReview, submitReview, versionOf, type Review } from "../../../../src/contracts/review.ts";
+import { listWaiting } from "../../../../src/contracts/inbox.ts";
+import { approveReview, checkReview, evaluateReview, giveBackReview, listReviews, reopenReview, reviews, reviewKeyOf, reviseReview, sendBackReview, submitReview, updateReview, versionOf, type Review } from "../../../../src/contracts/review.ts";
 import { files as vaultFiles, offer, updateSettings, type Operation } from "../../../../src/kernel/index.ts";
 import { World } from "../../../kit/world/world.ts";
 import { VaultFiles } from "../../document/harness.ts";
@@ -51,7 +52,7 @@ async function importNotes(t: TestContext, team: boolean, notes: Record<string, 
     request.edition = "mixed";
     await world.finish(orbit.part("guard").start());
     await call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } });
-    await call(createMember, { members: [{ name: "Ada", username: "ada" }] });
+    await call(createMember, { members: [{ name: "Ada", username: "ada" }, { name: "Bob", username: "bob" }] });
   }
   await world.finish(orbit.part("document").start());
   let register!: FileRegister;
@@ -67,7 +68,7 @@ async function importNotes(t: TestContext, team: boolean, notes: Record<string, 
   host.person = login => login === "me" ? person : login;
   await run();
   const row = (path: string) => orbit.me.get(reviews, reviewKeyOf(host.file(path, "")!))!;
-  return { call, row, tied, count: () => [...orbit.me.all(reviews)].length };
+  return { world, orbit, call, row, tied, count: () => [...orbit.me.all(reviews)].length };
 }
 
 test("a solo vault can act on each imported Personal review without creating another review", { tags: ["review.legacy"] }, async t => {
@@ -103,12 +104,13 @@ test("a solo vault can act on each imported Personal review without creating ano
 
 test("with private storage enabled in a team, shared Personal notes keep live shared review keys and private notes stay private", { tags: ["review.legacy"] }, async t => {
   const path = "Docs/Personal.md", hidden = "Private/Own.md", text = "---\norbit_review: pending\n---\nDraft";
-  const { call, row, count } = await importNotes(t, true, { [path]: text, [hidden]: text });
+  const { world, orbit, call, row, count } = await importNotes(t, true, { [path]: text, [hidden]: text });
   equal(count(), 2);
   equal(row(hidden).$.private, true);
   const key = row(path).review;
-  equal((await call(submitReview, { path, people: ["gh-ada"] })).review, key);
-  equal((await call(approveReview, { path, version: versionOf(text) })).review, key);
+  equal((await call(submitReview, { path, people: ["gh-bob"] })).review, key);
+  const approved = await world.finish(orbit.as({ person: "gh-bob" }, "window").call(approveReview, { path, version: versionOf(text) }, { press: orbit.press() }));
+  equal(approved.out.review, key);
   equal(row(path).$.private, false);
   equal((await call(checkReview, { path })).approved, true);
   equal(count(), 2);
@@ -184,4 +186,116 @@ test("a Personal review keeps its date without a list of reviewers", { tags: ["r
   equal(done.asked.length, 0);
   deepStrictEqual([done.decisions[0]?.by, done.decisions[0]?.at, done.decisions[0]?.version], ["me", "2026-09-04T00:00:00.000Z", ""]);
   await device.close();
+});
+
+test("quality-60: imported dev.23 team reviews preserve approvals, open inbox turns, bare note requests, and reviewer rights", { tags: ["review.legacy"] }, async t => {
+  const world = new World(), vault = new VaultFiles(() => world.now, () => {});
+  const approvedId = "40000000-0000-4000-8000-000000000011";
+  const openId = "40000000-0000-4000-8000-000000000012";
+  const approvedPath = "Docs/Approved.md", openPath = "Docs/Open.md", barePendingPath = "Docs/BareOpen.md", bareRevisedPath = "Docs/BareRevised.md";
+  const notes: Record<string, string> = {
+    [approvedPath]: "---\nReviewer: [bob]\n---\n> [!success|orbit-review-" + approvedId + "] Agent 撰写 · bob 已审阅通过\n\nApproved body.\n",
+    [openPath]: "---\nReviewer: [bob]\n---\n> [!danger|orbit-review-" + openId + "] Agent 撰写 · 待 bob 审阅\n\nOpen body.\n",
+    [barePendingPath]: "---\nReviewer: [bob]\n---\n> [!danger] Agent 撰写 · 待 bob 审阅\n\nBare pending body.\n",
+    [bareRevisedPath]: "---\nReviewer: [bob]\norbit_review_round: 2\n---\n> [!info] Agent 撰写 · 已修改，待 bob 复审\n\nBare revised body.\n",
+  };
+  for (const [path, text] of Object.entries(notes)) vault.seed(path, text);
+  const alice = "gh-alice", bob = "gh-bob";
+  const { files, host, orbit, device, run } = await setup("team-dev23", world, alice, false, [...all, "guard", "identity", "inbox"], [offer(vaultFiles, vault.service)]);
+  t.after(() => device.close());
+  files.clear();
+  const callAs = async <I, O>(person: string, op: Operation<I, O>, input: NoInfer<I>) =>
+    (await world.finish(orbit.as({ person }, "window").call(op, input, { press: orbit.press() }))).out;
+  await world.finish(orbit.part("guard").start());
+  await callAs(alice, updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } });
+  await callAs(alice, createMember, { members: [{ name: "Alice", username: "alice" }, { name: "Bob", username: "bob" }] });
+  await world.finish(orbit.part("document").start());
+  await world.finish(orbit.part("review").start());
+  await world.finish(orbit.part("inbox").start());
+  let register!: FileRegister;
+  const stop = orbit.me.items(fileRegister, items => { if (items[0]?.code) register = items[0].code; });
+  t.after(stop);
+  await world.finish(orbit.still());
+  for (const [path, text] of Object.entries(notes)) {
+    files.set(path, Buffer.from(text));
+    await callAs(alice, ensureFile, { path });
+  }
+  const put = (name: string, actor: string, entityId: string, patch: object, parents: string[] = [], vote = false) => {
+    const event = {
+      schema: 1, id: name, actor, at: name.startsWith("open") ? start : at, parents, patch,
+      entity: vote ? "ballot" : "decision", entityId: vote ? entityId + "--" + actor : entityId,
+    };
+    files.set("Collaboration/log/events/2026-09/" + name + ".json", Buffer.from(JSON.stringify(event)));
+  };
+  put("open-app", "alice", approvedId, { title: "审阅：Approved", status: "open", eligible: ["bob"], owner: "alice", allowOther: false,
+    options: [{ id: "approve" }, { id: "revise" }], rationale: "审阅 [[Docs/Approved|Approved]] · round:1:pending:" + start + " · @alice" });
+  put("vote-app", "bob", approvedId, { decisionId: approvedId, choices: ["approve"], withdrawn: false }, [], true);
+  put("close-app", "bob", approvedId, { status: "closed", outcome: "approve" }, ["open-app"]);
+  put("open-wait", "alice", openId, { title: "审阅：Open", status: "open", eligible: ["bob"], owner: "alice", allowOther: false,
+    options: [{ id: "approve" }, { id: "revise" }], rationale: "审阅 [[Docs/Open|Open]] · round:1:pending:" + start + " · @alice" });
+
+  host.file = path => register.keyOf(path, orbit.me) ?? null;
+  host.private = path => register.privacy(path, orbit.me) !== "shared";
+  host.person = login => login === "me" ? alice : "gh-" + login;
+  await run();
+
+  const approvedNow = await callAs(bob, checkReview, { path: approvedPath });
+  equal(approvedNow.state, "approved");
+  equal(approvedNow.holding?.kind, "approve");
+  equal(approvedNow.holding?.by, bob);
+  equal(approvedNow.approvedVersion, null);
+  equal(approvedNow.approved, false);
+  deepStrictEqual(approvedNow.people.map(one => [one.person, one.is]), [[bob, "approved"]]);
+  deepStrictEqual(approvedNow.turn, []);
+
+  let removedAnswered = "";
+  try { await callAs(alice, updateReview, { path: approvedPath, people: { remove: [bob] } }); } catch (error) { removedAnswered = (error as { code: string }).code; }
+  equal(removedAnswered, "answered");
+
+  const openNow = await callAs(bob, checkReview, { path: openPath });
+  equal(openNow.state, "waiting");
+  equal(openNow.askedBy?.person, alice);
+  deepStrictEqual(openNow.turn, [bob]);
+  ok(openNow.can.includes("approve"));
+  ok(openNow.can.includes("send-back"));
+  ok(openNow.can.includes("give-back"));
+
+  const barePendingNow = await callAs(bob, checkReview, { path: barePendingPath });
+  equal(barePendingNow.state, "waiting");
+  equal(barePendingNow.round, 1);
+  equal(barePendingNow.askedBy, null);
+  deepStrictEqual(barePendingNow.turn, [bob]);
+  ok(barePendingNow.can.includes("approve"));
+  ok(barePendingNow.can.includes("send-back"));
+  ok(barePendingNow.can.includes("give-back"));
+
+  const bareRevisedNow = await callAs(bob, checkReview, { path: bareRevisedPath });
+  equal(bareRevisedNow.state, "revised");
+  equal(bareRevisedNow.round, 2);
+  equal(bareRevisedNow.askedBy, null);
+  deepStrictEqual(bareRevisedNow.turn, [bob]);
+
+  const bobInbox = await callAs(bob, listWaiting, {});
+  const inboxPaths = bobInbox.entries.filter(one => one.kind === "review").map(one => one.where).sort();
+  deepStrictEqual(inboxPaths, [barePendingPath, bareRevisedPath, openPath].sort());
+
+  const bobList = await callAs(bob, listReviews, { person: bob, waitingOnly: true });
+  deepStrictEqual(bobList.reviews.map(one => one.path).sort(), [barePendingPath, bareRevisedPath, openPath].sort());
+
+  let bobUpdated = "";
+  try { await callAs(bob, updateReview, { path: openPath, due: "2027-01-15" }); } catch (error) { bobUpdated = (error as { code: string }).code; }
+  equal(bobUpdated, "not-yours");
+  await callAs(alice, updateReview, { path: openPath, due: "2027-01-15" });
+  equal((await callAs(bob, checkReview, { path: openPath })).due, "2027-01-15");
+
+  const verdict = await callAs(bob, approveReview, { path: openPath, version: versionOf(notes[openPath]!) });
+  equal(verdict.state, "approved");
+  equal((await callAs(bob, checkReview, { path: openPath })).approved, true);
+
+  const sentBack = await callAs(bob, sendBackReview, { path: barePendingPath, version: versionOf(notes[barePendingPath]!), reason: "Clarify section 1" });
+  equal(sentBack.state, "sent-back");
+
+  const gaveBack = await callAs(bob, giveBackReview, { path: bareRevisedPath, note: "Out of office" });
+  equal(gaveBack.state, "revised");
+  deepStrictEqual((await callAs(bob, checkReview, { path: bareRevisedPath })).turn, []);
 });

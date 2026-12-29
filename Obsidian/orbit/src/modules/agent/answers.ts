@@ -3,7 +3,8 @@ import {
   answerRefusals, answers, canRetryUndo, confirmAnswer, drawsOnPrivate, dropAnswer, keepAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type AnswerSource, type Draft, type KeptAnswer, type KeptWhy, type NotePlacement, type Placement, type TakeBack,
 } from "../../contracts/answer.ts";
 import { isTeamTurn } from "../../contracts/alphaino.ts";
-import { comments, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
+import { comments, threads, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "../../contracts/comment.ts";
+import { itemRules, type ItemRule } from "../../contracts/comment-items.ts";
 import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contracts/context.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
@@ -58,6 +59,7 @@ export class Answers implements Answering {
   readonly #changed = new Set<RequestKey>();
   readonly #recording = new Map<RequestKey, Kept | Key | null>();
   #classifiers: readonly Item<Record<never, never>, PrivacyClassifier>[] = [];
+  #itemRules: readonly Item<{ readonly kind: string }, ItemRule>[] = [];
 
   constructor(context: Context, runs: Pick<Runs, "session" | "outerOf">) {
     this.#context = context;
@@ -66,6 +68,7 @@ export class Answers implements Answering {
       for (const draft of this.#drafts.values()) if (!draft.finishing && !draft.handoff.signal.aborted) await this.#savePreview(draft);
     });
     context.items(privacy, all => { this.#classifiers = all; });
+    context.items(itemRules, all => { this.#itemRules = all; });
     const changed = () => {
       for (const request of this.#unsettled) this.#changed.add(request);
       if (this.#changed.size) this.#retry();
@@ -231,6 +234,7 @@ export class Answers implements Answering {
       const row = this.#context.get(answers, request), asked = this.#context.get(requests, request);
       if (row?.state !== "kept" || row.why !== "broken" || row.whole || !asked || !["stopped", "failed"].includes(asked.state) ||
         asked.from || row.to?.how === "turn" && isTeamTurn(row.to.turn) || row.agent.id !== BUILT_IN || !asked.run || row.agent.session !== asked.run || this.#writing.has(request)) return;
+      if (!await this.#localOnly(row.to, from)) return;
       let ready = await this.#fresh({ ...this.#plain(row), state: "writing", why: null, says: null });
       if (ready.state === "kept") return this.#keep(request, ready, row.$.revision);
       if (isNote(ready.to)) {
@@ -321,10 +325,40 @@ export class Answers implements Answering {
   }
   async #private(run: Speaker, to: Kept["to"]): Promise<boolean> {
     if (to?.how === "turn") return !isTeamTurn(to.turn);
-    if (!isNote(to) || !this.#classifiers.length) return false;
-    const file = fileOf(to.place) as Key, { out: { path } } = await run.call(getBlocks, { file, budget: 200 });
+    if (!isNote(to)) return false;
+    return await this.#filePrivate(fileOf(to.place) as Key, run);
+  }
+  async #filePrivate(file: Key, run: Speaker): Promise<boolean> {
+    if (!this.#classifiers.length) return false;
+    let path: string;
+    try { ({ out: { path } } = await run.call(getBlocks, { file, budget: 200 })); }
+    catch { return false; }
     for (const item of this.#classifiers) if (await (item.code ?? await item.load()).classify(file, path) !== "private") return false;
     return true;
+  }
+  async #itemPrivate(on: Key, run: Speaker): Promise<boolean> {
+    const kind = on.slice(0, on.indexOf(":"));
+    const [rule, more] = this.#itemRules.filter(one => one.data.kind === kind);
+    if (!rule || more) return false;
+    try {
+      const code = rule.code ?? await rule.load();
+      const talk = code.of(on, this.#context.look(run));
+      return "private" in talk && talk.private === true;
+    } catch { return false; }
+  }
+  async #privatePlace(to: Kept["to"], run: Speaker): Promise<boolean> {
+    if (!to) return false;
+    if (to.how === "turn") return !isTeamTurn(to.turn);
+    if (to.how === "reply") return this.#context.get(threads, to.thread)?.$.private === true;
+    if (to.how === "comment") {
+      const target = "at" in to.on ? fileOf(to.on.at) : to.on.item;
+      return target.startsWith("file:") ? await this.#filePrivate(target as Key, run) : await this.#itemPrivate(target as Key, run);
+    }
+    return await this.#filePrivate(fileOf(to.place) as Key, run);
+  }
+  async #localOnly(to: Kept["to"], run: Speaker): Promise<boolean> {
+    if (this.#context.workspace.kind !== "team") return true;
+    return await this.#privatePlace(to, run);
   }
   proves(request: RequestKey, answer: Key | null): boolean { return this.#recording.get(request) === answer; }
 
@@ -430,10 +464,11 @@ export class Answers implements Answering {
     const suffix = isNote(place) ? place.closing ?? "" : "";
     const removed = this.#removed(row.sources ?? undefined);
     const lost = this.#gone(to) ? "gone" : typeof found === "string" ? found : !place ? "unsafe" : removed ? "removed" : suffix ? "close" : isNote(to) && now && now.over !== null && isStill(to, now) ? "unsure" : null;
+    const local = whole || await this.#localOnly(to, this.#context.own);
     return { to: place, seen: {
       text: text + suffix, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: lost === "unsafe" || lost === "close" ? keptWhys[lost] : null, drew }) : row.says ?? null, how: to?.how ?? null,
       was: isNote(to) ? to.was : null, now: now && wordsOf(now), over: now?.over ?? null,
-      seen: way && way.chat !== "team" ? digest(JSON.stringify([row.$.revision, text, place, press, removed])) : null,
+      seen: way && way.chat !== "team" && local ? digest(JSON.stringify([row.$.revision, text, place, press, removed])) : null,
     } };
   }
 

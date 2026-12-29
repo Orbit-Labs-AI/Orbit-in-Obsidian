@@ -6,9 +6,9 @@ import { px } from "../../place.ts";
 const CORNERS = ["below-end", "below-start", "above-start", "above-end"] as const;
 /** A refusal that no corner can hold whole stands in one of these on a compact window. */
 const BANNERS = ["above-start", "above-end", "below-start", "below-end"] as const;
-const PRESSES = "a[href], button, input, select, textarea, summary, label, iframe, audio, video, [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='option'], [role^='menuitem'], [role='slider'], [data-line], .orbit-dialog-head, .orbit-dialog-title, .orbit-dialog-foot, .orbit-confirm-title, .orbit-confirm-foot, .modal-title, .modal-header, .modal-button-container, [data-decides]";
+const PRESSES = "a[href], button, input, select, textarea, summary, label, iframe, audio, video, [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='option'], [role^='menuitem'], [role='slider'], [data-line], .orbit-dialog-head, .orbit-dialog-title, .orbit-dialog-foot, .orbit-confirm-title, .orbit-confirm-foot, .modal-title, .modal-header, .modal-button-container, [data-decides], .orbit-popover, [data-kind='popover']";
 /** So near to a message nothing begins that can be pressed. */
-const NEAR_PX = 4, STEP_PX = 8, COMPACT_PX = 640;
+const NEAR_PX = 4, STEP_PX = 8, COMPACT_PX = 640, OPEN_CARD = ".orbit-margin-card[data-open]";
 
 /** How many things that can be pressed lie below a message, found point by point: so whatever is cut off, covered or asleep there does not count. */
 function crowd(card: Element, fronts: readonly Element[], presses: string): number {
@@ -50,7 +50,9 @@ function lift(stack: HTMLElement, ground: Ground, bars: readonly Element[], feet
 
 export function settleIn(stack: HTMLElement, ground: Ground, banner = false) {
   const win = ground.win.peek(), room = roomOf(win), feet = bottomFeet(ground, room);
-  const { elements, presses, bars } = ground.host.front(win), fronts = [...inFront(ground), ...elements];
+  const { elements, presses, bars } = ground.host.front(win);
+  const cards = [...win.document.querySelectorAll<Element>(OPEN_CARD)].filter(card => card.getClientRects().length > 0);
+  const fronts = [...inFront(ground), ...elements, ...cards];
   const card = stack.querySelector<HTMLElement>(":scope > .orbit-toast-card"), now = CORNERS.find(corner => corner === stack.dataset.corner);
   const all = presses ? `${PRESSES}, ${presses}` : PRESSES;
   stack.dataset.asks = "";

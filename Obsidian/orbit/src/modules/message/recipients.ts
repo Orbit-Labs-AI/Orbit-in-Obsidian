@@ -1,4 +1,4 @@
-import type { IdentityReads } from "../../contracts/identity.ts";
+import type { IdentityReads, Place } from "../../contracts/identity.ts";
 import { concernOf, type Message, type Recipient } from "../../contracts/message.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { asWritten, fill, type Language, type PickerOption, type Words } from "../../ui/index.ts";
@@ -8,6 +8,7 @@ export interface RecipientChoice {
   readonly id: string;
   readonly recipient: Recipient;
   readonly option: PickerOption;
+  readonly place?: Place | undefined;
 }
 
 export interface SoloRecipientInput {
@@ -64,7 +65,7 @@ export function discoverSoloRecipients({
   const addAgent = (
     agentId: string,
     displayName: string,
-    extra: { readonly status?: "ready" | "off"; readonly on?: string } = {},
+    extra: { readonly status?: "ready" | "off"; readonly on?: string; readonly place?: Place } = {},
   ) => {
     const trimmed = agentId.trim();
     if (!trimmed) return;
@@ -77,6 +78,7 @@ export function discoverSoloRecipients({
     choices.push({
       id,
       recipient,
+      ...(extra.place ? { place: extra.place } : {}),
       option: {
         id,
         label: asWritten(labelName),
@@ -97,7 +99,7 @@ export function discoverSoloRecipients({
 
   for (const remote of identity?.places() ?? []) {
     if (!remote.mine) continue;
-    addAgent(remote.agent, remote.name || remote.agent, { on: remote.on });
+    addAgent(remote.agent, remote.name || remote.agent, { on: remote.on, place: remote });
   }
 
   const mine = mineOf("solo", me, identity);
@@ -116,20 +118,7 @@ export function discoverSoloRecipients({
     }
   }
 
-  if (choices.some(one => one.recipient.to === "agent")) {
-    const allAgents: Recipient = { to: "agents-of", person: me };
-    const allId = recipientKey(allAgents, true);
-    choices.push({
-      id: allId,
-      recipient: allAgents,
-      option: {
-        id: allId,
-        label: words.allMyAgents,
-        person: { name: language === "zh" ? words.allMyAgents[0] : words.allMyAgents[1], kind: "agent" },
-        keywords: [words.allMyAgents[0], words.allMyAgents[1], "*"],
-      },
-    });
-  }
+
 
   const selfRecipient: Recipient = { to: "person", person: me };
   const selfId = recipientKey(selfRecipient, true);
@@ -166,7 +155,7 @@ export function discoverTeamRecipients({
     option: {
       id: "everyone",
       label: words.everyoneTeam,
-      keywords: [words.everyone[0], words.everyone[1], "*"],
+      keywords: [words.everyone[0], words.everyone[1]],
     },
   });
   seen.add("everyone");
@@ -180,7 +169,7 @@ export function discoverTeamRecipients({
     if (!people.has(trimmed)) people.set(trimmed, label);
   };
 
-  const addAgent = (personId: string, agentId: string, displayName: string, extra: { readonly status?: "ready" | "off"; readonly on?: string } = {}) => {
+  const addAgent = (personId: string, agentId: string, displayName: string, extra: { readonly status?: "ready" | "off"; readonly on?: string; readonly place?: Place } = {}) => {
     const p = personId.trim(), a = agentId.trim();
     if (!p || !a) return;
     const recipient: Recipient = { to: "agent", person: p, agent: a };
@@ -191,6 +180,7 @@ export function discoverTeamRecipients({
     choices.push({
       id,
       recipient,
+      ...(extra.place ? { place: extra.place } : {}),
       option: {
         id,
         label: asWritten(displayName.trim() || a),
@@ -207,7 +197,7 @@ export function discoverTeamRecipients({
   }
   for (const remote of identity?.places() ?? []) {
     addPerson(remote.person);
-    addAgent(remote.person, remote.agent, remote.name || remote.agent, { on: remote.on });
+    addAgent(remote.person, remote.agent, remote.name || remote.agent, { on: remote.on, place: remote });
   }
   for (const row of history) {
     if (row.$.private || row.$.made.old) continue;
@@ -238,24 +228,7 @@ export function discoverTeamRecipients({
         },
       });
     }
-    const allAgentsRec: Recipient = { to: "agents-of", person: personId };
-    const aid = recipientKey(allAgentsRec, false);
-    if (!seen.has(aid)) {
-      seen.add(aid);
-      const allLabel: Words = personId === me
-        ? words.allMyAgents
-        : [words.allAgentsOf[0].replace("{who}", label), words.allAgentsOf[1].replace("{who}", label)];
-      choices.push({
-        id: aid,
-        recipient: allAgentsRec,
-        option: {
-          id: aid,
-          label: allLabel,
-          person: { name: language === "zh" ? allLabel[0] : allLabel[1], kind: "agent" },
-          keywords: [personId, allLabel[0], allLabel[1], "*"],
-        },
-      });
-    }
+
   }
 
   return choices;

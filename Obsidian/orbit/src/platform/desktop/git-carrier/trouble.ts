@@ -57,7 +57,24 @@ export class Trouble extends Error {
   constructor(kind: TroubleKind) { super("Carrier: " + kind); this.name = "Trouble"; this.kind = kind; }
 }
 
+function words(error: unknown): string {
+  let raw = "";
+  if (error instanceof GitError) raw = [error.kind, error.detail.trim()].filter(Boolean).join(" ");
+  else if (error instanceof Error) {
+    const code = (error as { code?: unknown }).code;
+    raw = typeof code === "string" ? code : "";
+  }
+  const text = raw
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|glpat-[A-Za-z0-9_-]+|Bearer\s+\S+)\b/gi, " ")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+|\b[\w.-]+@[^\s:]+:\S+|\S*[\\/]\S*/gi, " ")
+    .replace(/[\\/"'`@]+/g, " ").replace(/[^A-Za-z0-9 .,_=:()+-]/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
+  return text ? " (" + text + ")" : "";
+}
+
 export function explained(error: unknown): readonly [Phase, Name] {
   if (error instanceof Trouble) return troubles[error.kind];
-  return (error instanceof GitError && git[error.kind]) || ["failed", { zh: "同步没有完成。" + again.zh, en: "Sync didn't finish. " + again.en }];
+  const known = error instanceof GitError ? git[error.kind] : undefined;
+  if (known) return known;
+  const detail = words(error);
+  return ["failed", { zh: "同步没有完成。" + again.zh + detail, en: "Sync didn't finish. " + again.en + detail }];
 }

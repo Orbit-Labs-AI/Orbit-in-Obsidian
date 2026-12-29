@@ -265,10 +265,11 @@ const steps: [string, () => Promise<void>][] = [
         buttons: [...row.querySelectorAll<HTMLElement>("button")].map(one => one.innerText.trim()),
       })));
       assert.ok(text.includes(L.myDevices), text);
-      assert.equal(offered.length, 3);
+      assert.equal(offered.length, 4);
       assert.deepEqual(offered[0], { words: [L.myName, L.myNameEmpty], buttons: [L.rename] });
       assert.deepEqual([offered[1]!.words[1], offered[1]!.buttons], [L.thisDevice, [L.rename]]);
-      assert.deepEqual(offered[2], { words: ["AlphainO"], buttons: [L.rename] });
+      assert.deepEqual([offered[2]!.words[1], offered[2]!.buttons], [L.hint, []], "how another device comes in stands where the devices are");
+      assert.deepEqual(offered[3], { words: ["AlphainO"], buttons: [L.rename] });
       const statusHidden = await hand.run(() => {
         const item = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
         return !item || item.style.display === "none" || item.textContent?.trim() === "";
@@ -344,7 +345,6 @@ const steps: [string, () => Promise<void>][] = [
     async () => {
       await hand.run(async () => {
         const { app } = window as any;
-        app.vault.setConfig("settingsPopoutWindow", false);
         const { orbit } = app.plugins.plugins.orbit.running;
         await orbit.me.call(orbit.named("config.open"), { page: "identity" });
       });

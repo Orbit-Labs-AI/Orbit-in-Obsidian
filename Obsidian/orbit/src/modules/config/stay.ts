@@ -1,6 +1,7 @@
 import { watchPoint } from "../../shared/points.ts";
 import { deviceSettings, fences, personSettings, settings, settingsParts, statusItems, updateSettings, views, ways, type AnyOperation, type Contract, type Gesture, type Given, type Look, type Name, type Point, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { maintainersChanged } from "../../contracts/guard-team.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
@@ -93,7 +94,8 @@ function adaptDocumentCheck(out: unknown): readonly Finding[] | undefined {
 /** The kernel as the pages of the settings see it. */
 export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways): SettingsStay {
   const { workspace } = stay, team = workspace.kind === "team";
-  const carrier = state(device.carrier);
+  const carrier = state(device.carrier), roleTick = state(0);
+  if (team) stay.on(maintainersChanged, () => { roleTick.value += 1; });
   const identity = state<IdentityReads | undefined>(undefined), identityTick = state(0);
   if (typeof stay.items === "function") watchPoint(stay, identityReads, code => { identity.value = code; });
   stay.on(identityChanged, () => { identityTick.value += 1; });
@@ -103,6 +105,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     me: stay.me, signal: stay.signal, form: device.form,
     get carrier() { return carrier.value; },
     get workspace() {
+      void roleTick.value;
       return team ? { kind: "team" as const, name: workspace.name, role: stay.role() === "maintainer" ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
     setting: of => stay.setting(of as never),
@@ -121,7 +124,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
           id: of.id, name: of.name ?? { zh: of.id, en: of.id }, ...of.what && { what: of.what }, state, takes, needs: [...of.needs ?? [], ...of.when?.module ? [of.when.module] : []].map(({ id }) => id),
           ...of.fixed || !of.name ? { fixed: true as const } : {}, ...isReachable(of, env) ? {} : { reachable: false }, ...says ? { says } : {}, ...of.settings ? { settings: of.settings as readonly Setting[] } : {},
         }));
-        const now = JSON.stringify(next.map(one => [one.id, shown(one.state), one.says, one.reachable !== false]));
+        const now = JSON.stringify([own.workspace.kind === "team" ? own.workspace.role : null, ...next.map(one => [one.id, shown(one.state), one.says, one.reachable !== false])]);
         if (now === before) return;
         before = now;
         operations = new Map(here.filter(one => one.state !== "off").flatMap(({ of }) => Object.values(of.operations ?? {}).map(one => [one.id, one] as const)));

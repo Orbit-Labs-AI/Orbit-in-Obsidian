@@ -439,6 +439,10 @@
     color: var(--orbit-soft);
   }
 
+  .orbit-thread-resolved > [data-reopen] > .orbit-button[data-tone="quiet"] {
+    margin-inline-start: 0;
+  }
+
   .orbit-thread-resolved-toggle {
     flex: 1 1 200px;
     flex-wrap: wrap;

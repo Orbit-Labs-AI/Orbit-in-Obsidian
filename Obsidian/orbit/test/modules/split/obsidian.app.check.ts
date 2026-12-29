@@ -972,13 +972,12 @@ if (scenario === "solo-private") {
   step("settings page shows split live status summary card", async () => {
     await hand.run(async () => {
       const app = (window as any).app;
-      app.vault.setConfig("settingsPopoutWindow", false);
       const { orbit } = app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("config.open"), { page: "files" });
     });
     await hand.until("settings shows split status card", () => {
       const text = document.body.innerText;
-      return text.includes("Current counts:") || text.includes("当前统计：");
+      return text.includes("Names, order and visibility of panes") || text.includes("分栏的名称、顺序与显示");
     });
     await settle();
     await hand.picture("settings");

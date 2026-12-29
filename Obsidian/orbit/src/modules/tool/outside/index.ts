@@ -1,6 +1,6 @@
 import { keepIntent } from "../../../contracts/docmodel.ts";
 import {
-  accesses, change, getHelp, getSteps, localDoor, runSteps, skillTexts,
+  accesses, change, getHelp, getSteps, isSideEffectFreeRead, localDoor, outsideRefusals, runSteps, skillTexts,
   type Outside, type OutsideReply, type OutsideRequest, type Outsider,
 } from "../../../contracts/tool.ts";
 import {
@@ -240,14 +240,16 @@ export class OutsideHub implements Outside {
     }
     if (toolName === "read") {
       const op = args["operation"];
-      if (typeof op !== "string" || !op) {
-        return { ok: false, code: "invalid", error: "Missing operation name" };
+      if (typeof op !== "string" || !op.trim()) {
+        return { ok: false, code: "invalid", error: this.#context.say(outsideRefusals["invalid-operation"]) };
       }
       const target = this.#operations.get(op);
-      if (target && target.does !== "read") {
-        return { ok: false, code: "read-only", error: "The read tool only calls read operations" };
+      if (!target) return { ok: false, code: "unknown", error: this.#context.say(outsideRefusals.unknown, { name: op }) };
+      if (!isSideEffectFreeRead(target)) {
+        const says = target.does === "read" ? outsideRefusals["read-side-effect"] : outsideRefusals["read-only"];
+        return { ok: false, code: "read-only", error: this.#context.say(says) };
       }
-      return this.#execute(who, boundRun, { operation: op, input: (args["input"] ?? {}) as Json }, signal);
+      return this.#execute(who, boundRun, { operation: target.id, input: (args["input"] ?? {}) as Json }, signal);
     }
     return this.#execute(who, boundRun, { operation: runSteps.id, input: args }, signal);
   }
@@ -297,7 +299,7 @@ export class OutsideHub implements Outside {
   ): Promise<OutsideReply> {
     const operation = this.#operations.get(request.operation);
     if (!operation) {
-      return { ok: false, code: "unknown", error: `Unknown operation: ${request.operation}` };
+      return { ok: false, code: "unknown", error: this.#context.say(outsideRefusals.unknown, { name: request.operation }) };
     }
     if (operation.agent === "never" || ("silent" in operation && operation.silent)) {
       return { ok: false, code: "not-allowed", error: "This operation cannot be called from outside" };
@@ -329,6 +331,9 @@ export class OutsideHub implements Outside {
       }
 
       if (operation.does === "read") {
+        if (!isSideEffectFreeRead(operation)) {
+          return { ok: false, code: "read-only", error: this.#context.say(outsideRefusals["read-side-effect"]) };
+        }
         const { out } = await run.call(operation, request.input, { signal: combined });
         return { ok: true, result: (out ?? null) as Json };
       }
