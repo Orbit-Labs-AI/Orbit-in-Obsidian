@@ -35,7 +35,7 @@
     cursor: pointer;
   }
 
-  .orbit-dependency-graph :is(.orbit-dependency-graph-change, .orbit-dependency-graph-day, .orbit-dependency-graph-fact, .orbit-dependency-graph-word-name) > .orbit-icon {
+  .orbit-dependency-graph :is(.orbit-dependency-graph-change, .orbit-dependency-graph-fact, .orbit-dependency-graph-word-name) > .orbit-icon {
     display: inline-block;
     vertical-align: -0.1875em;
   }
@@ -52,44 +52,51 @@
 
   .orbit-dependency-graph-day {
     margin-inline-start: 0.625em;
-    color: var(--orbit-soft);
     font-size: var(--orbit-part);
     font-weight: 400;
     white-space: nowrap;
   }
 
-  .orbit-dependency-graph :is(.orbit-dependency-graph-day, .orbit-dependency-graph-fact, .orbit-dependency-graph-word-name) > .orbit-icon {
+  .orbit-dependency-graph :is(.orbit-dependency-graph-fact, .orbit-dependency-graph-word-name) > .orbit-icon:first-child {
     margin-inline-end: 0.25em;
-    color: var(--orbit-crit);
-  }
-
-  .orbit-dependency-graph-day[data-late],
-  .orbit-dependency-graph-day[data-late] > .orbit-time {
-    color: var(--orbit-crit);
   }
 
   .orbit-dependency-graph-together {
     white-space: nowrap;
   }
 
-  .orbit-dependency-graph-press {
+  .orbit-dependency-graph-says {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.5em;
+  }
+
+  .orbit-dependency-graph-leads {
     display: inline-flex;
     align-items: center;
-    gap: 0.375em;
-    min-block-size: var(--orbit-target);
+    min-block-size: 24px;
     cursor: pointer;
   }
 
-  .orbit-dependency-graph-press:hover {
+  .orbit-dependency-graph-leads > .orbit-icon {
+    font-size: 0.875em;
+  }
+
+  .orbit-dependency-graph-leads:hover {
     text-decoration: underline 1px;
     text-underline-offset: 0.25em;
   }
 
-  .orbit-dependency-graph-wrong-says {
+  .orbit-dependency-graph-fault-says {
+    display: flex;
+    align-items: center;
+    gap: 0.375em;
     color: var(--orbit-crit);
   }
 
   .orbit-dependency-graph-ended {
+    padding-block-end: 0.25em;
     color: var(--orbit-soft);
     font-size: 0.875em;
   }
@@ -168,15 +175,15 @@
     fill: var(--orbit-here);
   }
 
-  .orbit-dependency-graph-line[data-late] {
-    stroke: var(--orbit-crit);
-  }
-
   .orbit-dependency-graph-line[data-late] > .orbit-dependency-graph-way {
     stroke-dasharray: 5 4;
   }
 
-  .orbit-dependency-graph-line[data-late] > .orbit-dependency-graph-tip {
+  .orbit-dependency-graph-line[data-first] {
+    stroke: var(--orbit-crit);
+  }
+
+  .orbit-dependency-graph-line[data-first] :is(.orbit-dependency-graph-tip, circle) {
     fill: var(--orbit-crit);
   }
 
@@ -185,7 +192,7 @@
   }
 
   .orbit-dependency-graph-wrong > circle {
-    fill: var(--orbit-crit);
+    fill: var(--orbit-soft);
     stroke: var(--orbit-ground);
     stroke-width: 1.5px;
   }
@@ -336,8 +343,8 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-dependency-graph-fact[data-late],
-  .orbit-dependency-graph-fact[data-late] > .orbit-time {
+  .orbit-dependency-graph-fact[data-first],
+  .orbit-dependency-graph-word[data-first] .orbit-icon:first-child {
     color: var(--orbit-crit);
   }
 
@@ -433,6 +440,7 @@
   }
 
   @media (hover: none) {
+    .orbit-dependency-graph-leads,
     .orbit-dependency-graph-into {
       min-block-size: 44px;
     }

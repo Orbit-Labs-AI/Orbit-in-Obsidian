@@ -36,7 +36,9 @@ export const Item = component({
     id: s.text(), row: s.own<Row | undefined>(), beside: s.own<Beside | null>(), look: s.own<Look>(), column: s.number(), how: s.own<How>(), doing: s.own<Doing>(),
     /** How many are open in a parent, or for how many a card stands. */
     count: s.number(),
-    now: s.flag(), late: s.flag(), outside: s.flag(), port: s.flag(),
+    now: s.flag(), outside: s.flag(), port: s.flag(),
+    /** Its day contradicts another one; of all of them it is what has to be settled first, and no line says so. */
+    late: s.flag(), first: s.flag(),
     /** It is part of something else than the goal; the chosen one says of what. */
     apart: s.flag(),
   },
@@ -50,10 +52,10 @@ export const Item = component({
     if (isCut(at) && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true; else cut.value = isCut(at);
   });
   const { at } = doing;
-  return ({ id, row, beside, look, column, how, count, now, late, outside, port, apart }) => {
+  return ({ id, row, beside, look, column, how, count, now, late, first, outside, port, apart }) => {
     const say = (words: Words) => ui.say(words), known = row !== undefined, mine = chosen.value, unread = known && how.unread?.(row) === true, several = look === "more";
     const sign = known ? how.sign?.(row) : beside?.sign, opens = !several && (known || beside?.onOpen !== undefined), name = several ? [say(fill(WORDS.more, { count }))] : known ? named({ ...how, ...!mine && { after: undefined } }, row, say, at("after")) as Child[] : [beside?.name ?? ""];
-    const facts = !known ? [] : (now || mine ? how.facts : late ? how.facts.filter(fact => fact.id === how.day) : []).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), belongs = known && mine ? how.belongs?.(row, apart) : null;
+    const facts = !known ? [] : (now || mine ? how.facts : late && look !== "goal" ? how.facts.filter(fact => fact.id === how.day) : []).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), belongs = known && mine ? how.belongs?.(row, apart) : null;
     const line = (part: string, ...kids: unknown[]) => createElement("div", at(part), ...kids as Child[]);
     doing.widths.value;
     return createElement("div", {
@@ -64,7 +66,7 @@ export const Item = component({
         createElement("span", { ...at("name", { whole: whole.value }), ref: title, ...opens && { "data-open": "" } }, unread && createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("unread"), " "), ...name)),
       cut.value && !whole.value && line("quiet", createElement("span", { ...at("whole"), role: "button", tabIndex: 0, "data-whole": "", onClick: () => { whole.value = true; }, onKeyDown: byKeys(() => { whole.value = true; }) }, ui.say("whole"))),
       !isNothing(belongs) && line("quiet", drawCell(say, belongs)),
-      facts.length > 0 && line("facts", facts.map(([fact, cell]) => { const wrong = late && fact.id === how.day; return createElement("span", { ...at("fact", { late: wrong }), key: fact.id }, wrong && createElement(Icon, { name: "circle-alert" }), createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, cell), wrong && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", ui.say("late"))); })),
+      facts.length > 0 && line("facts", facts.map(([fact, cell]) => { const wrong = late && fact.id === how.day; return createElement("span", { ...at("fact", { late: wrong, first: wrong && first }), key: fact.id }, wrong && createElement(Icon, { name: "circle-alert" }), createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, cell), wrong && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", ui.say("late"))); })),
       look === "parent" && count > 0 && line("quiet", createElement("span", { ...at("into"), role: "button", "data-into": id }, ui.say(count === 1 ? "part" : fill(WORDS.parts, { count })), createElement(Icon, { name: "chevron-right" }))),
       mine && outside && line("quiet", ui.say("outside"))),
     port && createElement("i", { ...at("port"), "data-port": id, "aria-hidden": "true" }));

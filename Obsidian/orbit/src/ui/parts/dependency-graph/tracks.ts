@@ -1,10 +1,8 @@
-import type { Ways } from "./ways.ts";
-
 /** Lengths are in letters, so everything grows with the text. Below the first the picture gives way to rows, from the second on the explanation stands beside it. */
 export const NARROW = 32.5, BESIDE = 56.25;
 /** How far the lanes of lines lie apart, and what an arrowhead needs in front of a card. */
 export const LANE = 0.3125, HEAD = 0.8125;
-const LEAST = 11, MOST = 20.625, SIGNED = 1.5;
+const LEAST = 11, MOST = 20.625;
 
 /** Where the middle of a lane stands in the space before a column. */
 export const laneAt = ({ all, left, right }: Tracks, gap: number, lane: number, of: number) => {
@@ -44,9 +42,9 @@ export function openColumns(room: number, columns: number, wanted: readonly numb
   return new Set(all.slice(0, 1));
 }
 
-/** Where the columns stand. Lanes and signs that need more room widen the space before a column; no column is wider than a name can be read well. */
-export function layTracks(room: number, all: readonly Track[], { beside, signs }: Pick<Ways, "beside" | "signs">, words: number): Tracks {
-  const sizes = sizesAt(room), gaps = all.slice(1).map((_, at) => Math.max(sizes.gap, beside[at]! * LANE + HEAD + 0.625 + (signs.has(at) ? SIGNED : 0))), free = room - sum(gaps), open = all.filter(track => track.open).length, folded = all.length - open;
+/** Where the columns stand. Lanes that need more room widen the space before a column; no column is wider than a name can be read well. */
+export function layTracks(room: number, all: readonly Track[], lanes: readonly number[], words: number): Tracks {
+  const sizes = sizesAt(room), gaps = all.slice(1).map((_, at) => Math.max(sizes.gap, (lanes[at] ?? 0) * LANE + HEAD + 0.625)), free = room - sum(gaps), open = all.filter(track => track.open).length, folded = all.length - open;
   const word = folded ? between(sizes.word, (free - open * LEAST) / folded, words) : 0, wide = open ? between(0, (free - folded * word) / open, MOST) : 0, widths = all.map(track => track.open ? wide : word), left: number[] = [], right: number[] = [];
   widths.forEach((width, at) => { left.push(at ? right[at - 1]! + gaps[at - 1]! : 0); right.push(left[at]! + width); });
   return { all, left, right, css: widths.flatMap((width, at) => at ? [gaps[at - 1]!, width] : [width]).map(width => `${Math.round(width * 1000) / 1000}em`).join(" ") };

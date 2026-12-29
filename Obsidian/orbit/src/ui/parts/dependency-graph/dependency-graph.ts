@@ -24,7 +24,7 @@ import { Time } from "../time/time.ts";
 import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 import { Item, WORDS as ITEM, type Doing, type How } from "./items.ts";
 import { Lines, PORT, SPACE, type Geometry } from "./lines.ts";
-import { columnsOf, sheetOf, type Piece } from "./sheet.ts";
+import { columnsOf, sheetOf, unsaid, type Piece } from "./sheet.ts";
 import { BESIDE, LANE, NARROW, layTracks, openColumns } from "./tracks.ts";
 import { waysOf, type Way } from "./ways.ts";
 
@@ -32,7 +32,7 @@ const LEAST_HIGH_EM = 20, ROW_EM = 6, WHEEL_PX = 40, SWIPE_PX = 48, PAUSE_MS = 3
 const WORDS = {
   ...ITEM,
   back: ["回到", "Back to"], goals: ["换一个终点", "Another goal"], loose: ["{count} 项没有关联的任务", "{count} tasks without relations"], ended: ["已结束 {count} 项", "{count} finished"], steps: ["还有 {count} 步", "{count} more steps"], step: ["还有 1 步", "1 more step"], end: ["终点", "Goal"],
-  goalLate: ["早于最后一项任务或自己的子任务", "before its last task or a subtask of its own"], contradicts: ["有日期互相矛盾", "some days contradict each other"], hidden: ["其中有日期互相矛盾", "Some days in them contradict each other"],
+  contradict: ["{count} 处日期互相矛盾", "{count} days contradict each other"], contradicts: ["1 处日期前后矛盾", "1 day contradicts another one"], some: ["日期有矛盾", "a day contradicts another one"], hidden: ["其中有日期互相矛盾", "Some days in them contradict each other"],
   close: ["关闭说明", "Close the explanation"], actions: ["可以做什么", "What one can do"], none: ["没有", "Nothing"],
   faults: ["有 {count} 处要先处理", "{count} things have to be settled first"], loop: ["{count} 项互相等待，谁都无法开始", "{count} tasks wait for each other, so none can begin"], waitsFor: ["等待", "waits for"], partOf: ["属于", "is part of"], contains: ["包含", "contains"], related: ["相关的是", "is related to"],
   cut: ["让“{a}”不再等“{b}”", "“{a}” no longer waits for “{b}”"], cutPart: ["把“{a}”移出“{b}”", "Take “{a}” out of “{b}”"],
@@ -84,7 +84,7 @@ export const DependencyGraph = component({
     const [first = 0, ...others] = asked.value, near = Array.from({ length: last.value + 1 }, (_, column) => column).sort((a, b) => Math.abs(a - first) - Math.abs(b - first) || b - a), next = openColumns(wide.value, last.value + 1, [Math.min(first, last.value), 0, last.value, ...others, ...near]);
     return next.size === stood.size && [...next].every(column => stood.has(column)) ? stood : stood = next;
   });
-  const sheet = derived(() => sheetOf(map.value, open.value)), found = derived(() => waysOf(sheet.value, map.value.lines)), tracks = derived(() => layTracks(wide.value, sheet.value.tracks, found.value, Math.max(0, ...sheet.value.pieces.map(piece => piece.is === "word" ? wideOf(ui.say(wordsOf(piece))) + (piece.late ? 1.25 : 0) : 0))));
+  const sheet = derived(() => sheetOf(map.value, open.value)), found = derived(() => waysOf(sheet.value, map.value.lines)), tracks = derived(() => layTracks(wide.value, sheet.value.tracks, found.value.beside, Math.max(0, ...sheet.value.pieces.map(piece => piece.is === "word" ? wideOf(ui.say(wordsOf(piece))) + (piece.late ? 2.25 : 1) : 0))));
   const below = (row: number) => SPACE + Math.max(0, (found.value.below.get(row) ?? 1) - 1) * LANE;
   const rows = long(ui, derived(() => sheet.value.rows), { guess: derived(() => em.value * ROW_EM), more: 2 }), geometry = derived((): Geometry => ({ em: em.value, tracks: tracks.value, top: rows.top, below }));
 
@@ -222,7 +222,7 @@ export const DependencyGraph = component({
   /** The other goals, the one that is due first on top; what leads to none of them stands below the list. */
   const others = popover({ title: WORDS.goals, head: "heard", draw: close => {
     const { goals, loose, onGoal } = props.value, options = goals.map(({ task, due, steps, late }): PickerOption => {
-      const about = [due === null ? null : dayWords(due), counted(steps, "步", "step", "steps"), late ? WORDS.contradicts : null].filter(words => words !== null);
+      const about = [due === null ? null : dayWords(due), counted(steps, "步", "step", "steps"), late ? WORDS.some : null].filter(words => words !== null);
       return { id: task, label: asWritten(nameOf(task)), note: [about.map(words => words[0]).join("，"), about.map(words => words[1]).join(", ")] };
     });
     return createElement("div", at("goals"),
@@ -230,29 +230,36 @@ export const DependencyGraph = component({
       loose && loose.count > 0 && createElement(Button, { label: fill(WORDS.loose, { count: loose.count }), icon: "arrow-right", onPress: () => { close(); return loose.onOpen(); } }));
   } }), change: Opens = Object.assign((from: Parameters<Opens>[0]) => { query.value = ""; return others(from); }, { opens: "dialog" } as const), title = pressing(ui, () => ({ onPress: change, blocked: undefined }));
 
+  /** Words that lead somewhere: the sign behind them says so at rest. */
+  const leads = (key: string, words: Words, press: () => void, expanded?: boolean) => createElement("span", { ...at("leads"), key, role: "button", tabIndex: 0, "data-leads": key, "aria-expanded": expanded, onClick: press, onKeyDown: byKeys(press) }, ui.say(words), createElement(Icon, { name: "chevron-right" }));
+  /** The cards whose day contradicts another one, from now to the goal; each press leads to the next. */
+  const wrongs = derived(() => map.value.items.filter(item => item.late).sort((a, b) => a.column - b.column || a.row - b.row).map(idOf)), nextWrong = () => { const all = wrongs.peek(); choose(all[(all.indexOf(current.peek() ?? "") + 1) % all.length]!); };
+  /** Red is what is late already and, of all that contradicts, only what has to be settled first; a loop comes before any day. */
+  const alone = derived(() => unsaid(map.value.items, map.value.lines)), first = derived(() => map.value.faults.length ? null : stopOf(wrongs.value[0] ?? null)?.item.key ?? null);
+
   const head = () => {
-    const { back, goals, loose } = props.value, { goal: { task, due, steps: count, days, now, late }, faults } = map.value, whole = (words: Words) => createElement("span", at("together"), ui.say(words)), changes = goals.length > 1 || loose !== undefined && loose.count > 0;
-    const name = [nameOf(task), due !== null && createElement("span", { ...at("day", { late }), key: "day" }, late && createElement(Icon, { name: "circle-alert" }), createElement(Time, { at: due, as: "due" }), late && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", ui.say("goalLate")))];
-    const all = whole(counted(count, "步", "step", "steps")), can = whole([`${now} 项`, `${now}`]), first = faults[0];
+    const { back, goals, loose } = props.value, { goal: { task, due, steps: count, days, now }, faults } = map.value, whole = (words: Words) => createElement("span", at("together"), ui.say(words)), changes = goals.length > 1 || loose !== undefined && loose.count > 0;
+    const name = [nameOf(task), due !== null && createElement("span", { ...at("day"), key: "day" }, createElement(Time, { at: due, as: "due" }))];
+    const all = whole(counted(count, "步", "step", "steps")), can = whole([`${now} 项`, `${now}`]), fault = faults[0];
     return createElement("header", { ...at("head"), key: "head" },
-      back !== undefined && createElement("div", at("back"), createElement("span", { ...at("press"), role: "button", tabIndex: 0, onClick: () => props.peek().onBack(), onKeyDown: byKeys(() => props.peek().onBack()) }, createElement(Icon, { name: "chevron-left" }), createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("back"), " "), nameOf(back))),
+      back !== undefined && createElement("div", at("back"), createElement("span", { ...at("leads"), role: "button", tabIndex: 0, onClick: () => props.peek().onBack(), onKeyDown: byKeys(() => props.peek().onBack()) }, createElement(Icon, { name: "chevron-left" }), createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("back"), " "), nameOf(back))),
       createElement("h2", { ...at("heading"), id: ui.id("label") }, changes ? createElement("span", { ...at("change"), role: "button", tabIndex: 0, ...title.popup(), onClick: title.press, onKeyDown: byKeys(title.press) }, name, createElement(Icon, { name: "chevron-down" })) : name),
-      count > 0 && createElement("div", at("says"), days === null ? now ? sentence(["{all}。现在能做{can}。", "{all}. {can} can be done now."], { all, can }) : sentence(["{all}。现在还没有能做的。", "{all}. Nothing can be done now."], { all })
-        : now ? sentence(["{all}，{days}。现在能做{can}。", "{all}, {days}. {can} can be done now."], { all, days: whole(counted(days, "个工作日", "working day", "working days")), can }) : sentence(["{all}，{days}。现在还没有能做的。", "{all}, {days}. Nothing can be done now."], { all, days: whole(counted(days, "个工作日", "working day", "working days")) })),
-      first && createElement("div", at("wrong-says"), createElement("span", { ...at("press"), role: "button", tabIndex: 0, "aria-expanded": told.value === FAULTS, onClick: () => tell(FAULTS), onKeyDown: byKeys(() => tell(FAULTS)) }, createElement(Icon, { name: "circle-alert" }), ui.say(faults.length > 1 ? fill(WORDS.faults, { count: faults.length }) : first.is === "loop" ? fill(WORDS.loop, { count: new Set(first.path).size }) : first.is))));
+      count > 0 && createElement("div", at("says"), createElement("span", { class: "orbit", key: "says" }, days === null ? now ? sentence(["{all}。现在能做{can}。", "{all}. {can} can be done now."], { all, can }) : sentence(["{all}。现在还没有能做的。", "{all}. Nothing can be done now."], { all })
+        : now ? sentence(["{all}，{days}。现在能做{can}。", "{all}, {days}. {can} can be done now."], { all, days: whole(counted(days, "个工作日", "working day", "working days")), can }) : sentence(["{all}，{days}。现在还没有能做的。", "{all}, {days}. Nothing can be done now."], { all, days: whole(counted(days, "个工作日", "working day", "working days")) })), " ", wrongs.value.length > 0 && leads("wrong", wrongs.value.length === 1 ? WORDS.contradicts : fill(WORDS.contradict, { count: wrongs.value.length }), nextWrong)),
+      fault && createElement("div", { ...at("fault-says"), key: "faults" }, createElement(Icon, { name: "circle-alert" }), leads("faults", faults.length > 1 ? fill(WORDS.faults, { count: faults.length }) : fault.is === "loop" ? fill(WORDS.loop, { count: new Set(fault.path).size }) : WORDS[fault.is], () => tell(FAULTS), told.value === FAULTS)));
   };
-  const ended = () => { const count = map.value.closed.length; return count > 0 && createElement("div", { ...at("ended"), key: "ended" }, createElement("span", { ...at("press"), role: "button", tabIndex: 0, "aria-expanded": told.value === ENDED, onClick: () => tell(ENDED), onKeyDown: byKeys(() => tell(ENDED)) }, createElement(Icon, { name: "circle-check" }), ui.say(fill(WORDS.ended, { count })))); };
+  const ended = () => { const count = map.value.closed.length; return count > 0 && createElement("div", { ...at("ended"), key: "ended" }, leads("ended", fill(WORDS.ended, { count }), () => tell(ENDED), told.value === ENDED)); };
 
   /** Each piece in its place on the grid of the rows that are drawn. */
   const draw = (piece: Piece, style: Record<string, string>) => {
     if (piece.is === "word") {
       const { late } = piece;
-      return createElement("div", { ...at("word", { late }), key: piece.key, "data-word": piece.track > (sheet.value.tracks.findIndex(track => track.from === (asked.value[0] ?? 0))) ? 1 : -1, role: "button", tabIndex: -1, style }, createElement("span", at("word-name"), late && createElement(Icon, { name: "circle-alert" }), ui.say(wordsOf(piece)), late && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", ui.say("hidden"))));
+      return createElement("div", { ...at("word", { late, first: late && piece.items.some(item => item.key === first.value) }), key: piece.key, "data-word": piece.track > (sheet.value.tracks.findIndex(track => track.from === (asked.value[0] ?? 0))) ? 1 : -1, role: "button", tabIndex: -1, style }, createElement("span", at("word-name"), late && createElement(Icon, { name: "circle-alert" }), ui.say(wordsOf(piece)), late && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", ui.say("hidden")), createElement(Icon, { name: "chevron-right" })));
     }
     const { item } = piece, id = idOf(item), { other, parent, ties } = props.value, row = byId.value.get(id);
     return createElement("div", { ...at("place"), key: item.key, style }, createElement(Item, {
       id, row, beside: row === undefined && item.is !== "more" ? other(id) : null, look: item.is, column: item.column, how: how.value, doing, count: item.is === "parent" ? item.parts.all - item.parts.done : item.is === "more" ? item.tasks.length : 0,
-      now: item.column === 0 && item.is !== "goal", late: item.late, outside: item.outside, port: ties !== undefined && row !== undefined, apart: row !== undefined && ![null, goal.value].includes(parent?.(row) ?? null),
+      now: item.column === 0 && item.is !== "goal", late: item.late, first: first.value === item.key && alone.value.has(item.key), outside: item.outside, port: ties !== undefined && row !== undefined, apart: row !== undefined && ![null, goal.value].includes(parent?.(row) ?? null),
     }));
   };
   const plane = () => {
@@ -261,7 +268,7 @@ export const DependencyGraph = component({
     return createElement("div", { ...at("plane"), ref: rows.body, style: { gridTemplateColumns: tracks.value.css } },
       createElement("i", { ...at("fill"), key: "\nabove", ref: rows.above, "aria-hidden": "true", style: { gridRow: "1", blockSize: `${above}px` } }),
       sheet.value.rows.slice(from, to).map((key, index) => createElement("i", { ...at("row"), key: `row ${key}`, "data-card": key, "aria-hidden": "true", style: { gridRow: `${index + 2}` } })),
-      createElement(Lines, { key: "\nlines", ways: found.value.ways, geometry, span: rows.span, on: isOn, ties: props.value.ties !== undefined, at }),
+      createElement(Lines, { key: "\nlines", ways: found.value.ways, geometry, span: rows.span, on: isOn, first: first.value, ties: props.value.ties !== undefined, at }),
       pieces.filter(piece => piece.row >= from && piece.row < to || piece === away).map(piece => draw(piece, place(piece))),
       createElement("i", { ...at("fill"), key: "\nbelow", ref: rows.below, "aria-hidden": "true", style: { gridRow: `${to - from + 2}`, blockSize: `${under}px` } }));
   };
