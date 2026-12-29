@@ -289,6 +289,12 @@ export interface PartData {
   readonly when?: When;
 }
 
+export interface SettingConflict<T = Json> {
+  readonly value: T;
+  readonly locked: boolean;
+  readonly wrote: Stamp;
+}
+
 export interface SettingExplain<T = Json> {
   readonly value: T;
   readonly from: "normal" | "team" | "person" | "device";
@@ -296,6 +302,8 @@ export interface SettingExplain<T = Json> {
   readonly wrote: Stamp | null;
   readonly team?: T;
   readonly reset?: { readonly for: "team" | "person" | "device"; readonly to: T; readonly from: "normal" | "team" | "person" };
+  readonly conflicts?: readonly SettingConflict<T>[];
+  readonly held?: true;
 }
 
 export interface ModuleState {
@@ -547,7 +555,7 @@ export const config = declare({
     switchOff,
   ],
   skill: {
-    zh: "用户说设置不对或某个功能不工作时，先用 config.list 或 config.explain，再用 config.update。",
-    en: "When somebody says that a setting is wrong or something doesn't work, ask config.list or config.explain first, then use config.update.",
+    zh: "用户说设置不对或某个功能不工作时，用 config.open 打开对应设置，或用 config.update 修改设置。",
+    en: "When somebody says that a setting is wrong or something doesn't work, open the setting with config.open or change it with config.update.",
   },
 });

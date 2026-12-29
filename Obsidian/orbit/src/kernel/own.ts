@@ -91,7 +91,7 @@ export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
 export function doings(
   store: Store,
   find: (name: string) => Collection<any> | undefined,
-  check: (module: string, name: string, value: Json, layer: "team" | "person" | "device", lock: boolean | undefined) => Json,
+  check: (module: string, name: string, value: Json, layer: "team" | "person" | "device", lock: boolean | undefined, via: string) => Json,
   solo: boolean,
   soloOwner: (person: string) => boolean = () => false,
 ): Map<string, Doing> {
@@ -215,7 +215,7 @@ export function doings(
     [updateSettings.id, { do(tx, input: Of<typeof updateSettings.input>) {
       for (const [id, value] of Object.entries(input.set)) {
         const module = id.split(".")[0]!;
-        put(tx, input.for, module, id, check(module, id, value, input.for, input.lock), input.lock);
+        put(tx, input.for, module, id, check(module, id, value, input.for, input.lock, tx.via), input.lock);
       }
     } }],
     [switchModule.id, { do: (tx, { module, on, for: layer }) => put(tx, layer, "orbit", `on.${module}`, on) }],

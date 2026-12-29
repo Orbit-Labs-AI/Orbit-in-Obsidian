@@ -1,4 +1,4 @@
-import { settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Stay } from "../../kernel/index.ts";
+import { settingsParts, updateSettings, type AnyOperation, type Gesture, type Given, type Stamp as KernelStamp, type Stay } from "../../kernel/index.ts";
 import { surroundingsChanged } from "../../contracts/services.ts";
 import { belongs, state } from "../../ui/index.ts";
 import type { Finding, Json, ModuleState, Setting, SettingExplain, SettingsPartItem, SettingsStay, SettingsTab, Stamp } from "../../contracts/config.ts";
@@ -12,14 +12,21 @@ export interface Ways {
   note(): string | null;
 }
 
-export function explained<T>(stay: Pick<Stay, "explain" | "nameOf">, of: Setting<T>): SettingExplain<T> {
-  const resolved = stay.explain(of as never);
-  const wrote = resolved.wrote ?? undefined;
+function toStamp(stay: Pick<Stay, "nameOf">, wrote?: KernelStamp | null): Stamp | null {
   const by = authorOf(wrote), at = writtenAt(wrote);
-  const stamp: Stamp | null = wrote && by && at !== null && wrote.device !== null ? {
+  return wrote && by && at !== null && wrote.device !== null ? {
     act: wrote.act, at: Date.parse(at), device: wrote.device,
     by: by.agent ? { kind: "agent", id: by.agent.id, owner: by.person, name: stay.nameOf(by.person) } : { kind: "person", id: by.person, name: stay.nameOf(by.person) },
   } : null;
+}
+
+export function explained<T>(stay: Pick<Stay, "explain" | "nameOf">, of: Setting<T>): SettingExplain<T> {
+  const resolved = stay.explain(of as never);
+  const stamp = toStamp(stay, resolved.wrote ?? undefined);
+  const conflicts = resolved.conflicts?.flatMap(item => {
+    const wrote = toStamp(stay, item.wrote);
+    return wrote ? [{ value: item.value as T, locked: item.locked, wrote }] : [];
+  });
   return {
     value: resolved.value as T,
     from: resolved.from,
@@ -27,6 +34,8 @@ export function explained<T>(stay: Pick<Stay, "explain" | "nameOf">, of: Setting
     wrote: stamp,
     ...(resolved.team !== undefined ? { team: resolved.team as T } : {}),
     ...(resolved.reset ? { reset: { for: resolved.reset.for, to: resolved.reset.to as T, from: resolved.reset.from } } : {}),
+    ...(conflicts?.length ? { conflicts } : {}),
+    ...(resolved.held ? { held: true as const } : {}),
   };
 }
 
