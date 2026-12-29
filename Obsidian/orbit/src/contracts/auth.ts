@@ -2,7 +2,7 @@ import {
   collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Of, type Speaker,
 } from "../kernel/index.ts";
 import { supplies } from "./door.ts";
-import { net, secrets } from "./services.ts";
+import { net, secrets, surroundings } from "./services.ts";
 
 const account = key("account", { zh: "哪个账号", en: "Which account" });
 const provider = text(80, { zh: "哪家服务商，如 anthropic", en: "Which provider, such as anthropic" });
@@ -37,7 +37,6 @@ export type AccountLine = Of<typeof line>;
 const way = shape({ provider, providerName: text(80), method: one(["api-key", "plan"]), name: words, blocked });
 export type ConnectWay = Of<typeof way>;
 
-const computer = { device: "computer" } as const;
 const gone = { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." };
 const naming = {
   "no-name": { zh: "请给账号起一个名字。", en: "Give the account a name." },
@@ -46,21 +45,21 @@ const naming = {
 };
 
 export const listWays = operation({
-  id: "auth.list-ways", feature: "auth.ways", does: "read", agent: "may", when: computer,
+  id: "auth.list-ways", feature: "auth.ways", does: "read", agent: "may",
   name: { zh: "列出连接方式", en: "List ways to connect" },
   what: { zh: "列出能连接的模型服务商和方式，不能用的方式附原因。", en: "The model providers and ways to connect them, with the reason where one isn't open." },
   input: shape({}), output: shape({ ways: list(way, 100), blocked }),
   example: { input: {} },
 });
 export const listAccounts = operation({
-  id: "auth.list-accounts", feature: "auth.api-key", does: "read", agent: "may", when: computer,
+  id: "auth.list-accounts", feature: "auth.api-key", does: "read", agent: "may",
   name: { zh: "列出模型账号", en: "List model accounts" },
   what: { zh: "列出这台设备上的模型账号和它们是否可用，不含密钥。", en: "The model accounts on this device and whether they work, never a key." },
   input: shape({ provider: maybe(provider) }), output: shape({ accounts: list(line, 100), blocked }),
   example: { input: { provider: "anthropic" } },
 });
 export const createAccount = operation({
-  id: "auth.create-account", feature: "auth.api-key", does: "write", silent: true, agent: "never", when: computer, uses: [secrets],
+  id: "auth.create-account", feature: "auth.api-key", does: "write", silent: true, agent: "never", uses: [secrets],
   name: { zh: "添加模型账号", en: "Add a model account" },
   what: { zh: "在这台设备上添加一个还没有密钥的账号。密钥只在窗口里填写。", en: "Adds an account without a key on this device. The key is only entered in the window." },
   input: shape({ provider, label }), output: shape({ account }),
@@ -72,7 +71,7 @@ export const createAccount = operation({
   },
 });
 export const updateAccount = operation({
-  id: "auth.update-account", feature: "auth.api-key", does: "write", silent: true, agent: "never", when: computer, uses: [secrets],
+  id: "auth.update-account", feature: "auth.api-key", does: "write", silent: true, agent: "never", uses: [secrets],
   name: { zh: "修改模型账号", en: "Change a model account" },
   what: { zh: "改名字，或者让现在的密钥马上失效，好换一个新的。", en: "Changes its name, or ends the present key at once so that another can take its place." },
   input: shape({ account, label: maybe(label), newKey: maybe(flag({ zh: "换一个密钥", en: "Another key" })) }),
@@ -80,7 +79,7 @@ export const updateAccount = operation({
   refuses: { ...naming, gone },
 });
 export const checkAccount = operation({
-  id: "auth.check-account", feature: "auth.key-check", does: "write", silent: true, agent: "may", when: computer, uses: [secrets, net],
+  id: "auth.check-account", feature: "auth.key-check", does: "write", silent: true, agent: "may", uses: [secrets, net, surroundings],
   name: { zh: "检查模型账号", en: "Check a model account" },
   what: { zh: "看密钥还在不在，再问服务商它能不能用，不产生费用。", en: "Looks whether the key is still there and asks the provider whether it works, which costs nothing." },
   input: shape({ account }), output: standing,
@@ -88,7 +87,7 @@ export const checkAccount = operation({
   refuses: { gone },
 });
 export const deleteAccount = operation({
-  id: "auth.delete-account", feature: "auth.remove-account", does: "write", silent: true, agent: "never", when: computer, uses: [secrets],
+  id: "auth.delete-account", feature: "auth.remove-account", does: "write", silent: true, agent: "never", uses: [secrets],
   name: { zh: "移除模型账号", en: "Remove a model account" },
   what: { zh: "账号马上停用，密钥随后从钥匙串删除。服务商那边的密钥仍然有效。", en: "The account ends at once, and its key is then deleted from the keychain. At the provider the key stays valid." },
   input: shape({ account }),
@@ -96,7 +95,7 @@ export const deleteAccount = operation({
   refuses: { gone },
 });
 export const finishRemoval = operation({
-  id: "auth.finish-removal", feature: "auth.remove-account", does: "write", silent: true, agent: "asks", when: computer, uses: [secrets],
+  id: "auth.finish-removal", feature: "auth.remove-account", does: "write", silent: true, agent: "may", uses: [secrets],
   name: { zh: "完成移除", en: "Finish a removal" },
   what: { zh: "密钥已经不在钥匙串里时，把正在移除的账号从列表去掉。", en: "Takes an account that is being removed off the list once its key has left the keychain." },
   input: shape({ account }),
@@ -106,17 +105,17 @@ export const finishRemoval = operation({
 
 const forAccount = shape({ account });
 export const connecting = dialog({
-  id: "auth.connect", feature: "auth.api-key", name: { zh: "连接账号", en: "Connect an account" }, icon: "key-round", size: "medium", when: computer,
+  id: "auth.connect", feature: "auth.api-key", name: { zh: "连接账号", en: "Connect an account" }, icon: "key-round", size: "medium",
   input: shape({ provider: maybe(provider) }),
 });
 export const newKey = dialog({
-  id: "auth.new-key", feature: "auth.api-key", name: { zh: "换一个密钥", en: "Enter another key" }, icon: "key-round", size: "small", when: computer, input: forAccount,
+  id: "auth.new-key", feature: "auth.api-key", name: { zh: "换一个密钥", en: "Enter another key" }, icon: "key-round", size: "small", input: forAccount,
 });
 export const renaming = dialog({
-  id: "auth.rename", feature: "auth.api-key", name: { zh: "给账号改名", en: "Rename the account" }, icon: "pencil", size: "small", when: computer, input: forAccount,
+  id: "auth.rename", feature: "auth.api-key", name: { zh: "给账号改名", en: "Rename the account" }, icon: "pencil", size: "small", input: forAccount,
 });
 export const removing = dialog({
-  id: "auth.remove", feature: "auth.remove-account", name: { zh: "移除账号", en: "Remove the account" }, icon: "trash-2", size: "small", when: computer, input: forAccount,
+  id: "auth.remove", feature: "auth.remove-account", name: { zh: "移除账号", en: "Remove the account" }, icon: "trash-2", size: "small", input: forAccount,
 });
 
 export interface Pressed { readonly caller: Speaker; readonly press: Gesture | undefined }
