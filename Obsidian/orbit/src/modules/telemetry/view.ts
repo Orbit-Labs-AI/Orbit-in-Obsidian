@@ -77,7 +77,7 @@ export function draw(screen: Screen, stay: Stay) {
             h(SettingIntro, { text: message.facts }),
             message.rows.length ? h(PropertyList, { label: ["调用次数、耗时和错误", "Calls, durations and errors"], properties: message.rows }) : null,
             h(Disclosure, { label: ["发送内容", "Message body"], place: messages.id, folds: [{
-              id: "exact", says: [`查看原文（${body.length} B）`, `Exact message (${body.length} B)`],
+              id: "exact", says: [`查看原文（${body.length} 字节）`, `Exact message (${body.length} B)`],
               draw: () => h(PlainField, { label: ["发送内容", "Message body"], kind: "code", value: bytes, locked: ["只读，可复制。", "Read-only. You can copy this."] }),
             }] }),
           ] : selected.state === "counting" ? h(SettingIntro, { text: pair(labels.next) }) : null,
