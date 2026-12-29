@@ -212,20 +212,22 @@ export interface Banner {
 }
 
 export interface Banners {
+  readonly os: "mac" | "windows" | "linux";
+  changed?(tell: () => void, signal: AbortSignal): void;
   readonly state: BannerState;
   /** A window of this vault has the keyboard, so what Orbit says in it is seen. */
   readonly inFront: boolean;
-  ask(by: Gesture): Promise<BannerState>;
+  ask(): Promise<BannerState>;
   /** True once the system has taken it, which does not say that anybody saw it. It is closed when the signal ends. */
   show(banner: Banner, signal: AbortSignal): Promise<boolean>;
   /** Opens the page of the system where Obsidian is allowed to send notifications. Not there on systems without such a page. */
-  openSettings?(by: Gesture): Promise<void>;
+  openSettings?(): Promise<void>;
 }
 
 export const banners: Service<Banners> = service<Banners>("banners", {
   en: "This device has no banners of the system. Orbit tells you inside Obsidian instead.",
   zh: "这台设备没有系统横幅，Orbit 会在 Obsidian 里告诉你。",
-}, "named");
+}, ["notify"]);
 
 export interface SaveAs {
   save(name: string, data: Uint8Array, by: Gesture): Promise<string | null>;
