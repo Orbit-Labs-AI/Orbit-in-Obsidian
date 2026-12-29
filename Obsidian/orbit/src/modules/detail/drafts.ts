@@ -12,15 +12,30 @@ export interface SavedDraft {
   readonly text: string;
   readonly base: DraftBase | null;
   readonly at: string;
+  readonly sending: string | null;
+}
+
+export interface FieldDraftOptions {
+  readonly random?: () => string;
+  readonly done?: (draft: SavedDraft) => Promise<boolean>;
 }
 
 interface SlotState {
-  desired: { readonly text: string; readonly base: DraftBase | null; readonly at: string } | null;
+  desired: { readonly text: string; readonly base: DraftBase | null; readonly at: string; readonly sending: string | null } | null;
   dirty: boolean;
   pending: number;
   pumping: boolean;
   full: boolean;
   saving: Promise<unknown>;
+}
+
+let fallbackSeq = 0;
+function nextToken(random?: () => string): string {
+  return `detail:${random ? random() : `${Date.now().toString(36)}-${++fallbackSeq}`}`;
+}
+
+export function draftKeyOf(stay: Stay, itemKey: string, slot: string): DraftKey {
+  return ["detail", stay.me, stay.workspace.name, itemKey, slot];
 }
 
 export function draftId(key: DraftKey): string {
@@ -47,6 +62,34 @@ function matchesItem(parts: DraftKey, person: string, workspace: string, itemKey
   return parts.length >= 5 && parts[0] === "detail" && parts[1] === person && parts[2] === workspace && parts[3] === itemKey;
 }
 
+export async function draftActKey(stay: Stay, itemKey: string, slot: string, words: string, random?: () => string): Promise<string | undefined> {
+  const key = draftKeyOf(stay, itemKey, slot);
+  const id = draftId(key);
+  const row = stay.get(drafts, id);
+  if (!row) return undefined;
+  const { text } = await stay.text(drafts, id, "text");
+  if (text !== words) return undefined;
+  if (row.sending) return row.sending;
+  const sending = nextToken(random);
+  try {
+    await stay.call(setDraft, {
+      draft: id,
+      module: "detail",
+      parts: [...key],
+      preview: row.preview,
+      text,
+      base: row.base ?? null,
+      sending,
+    }, { expect: row.$.revision });
+    return sending;
+  } catch (error) {
+    if (error instanceof Refusal && (error.code === "changed" || error.code === "missing" || error.code === "full")) {
+      return stay.get(drafts, id)?.sending ?? sending;
+    }
+    throw error;
+  }
+}
+
 export async function clearItemDrafts(stay: Stay, itemKey: string): Promise<void> {
   const rows = [...stay.all(drafts)].filter(row => matchesItem(partsOf(row), stay.me, stay.workspace.name, itemKey));
   for (const row of rows) {
@@ -64,15 +107,19 @@ export class FieldDrafts {
   readonly #stay: Stay;
   readonly #itemKey: string;
   readonly #report: (error: unknown) => void;
+  readonly #random: (() => string) | undefined;
+  readonly #done: ((draft: SavedDraft) => Promise<boolean>) | undefined;
   readonly #slots = new Map<string, SlotState>();
   #disk = new Map<string, SavedDraft>();
   #loadGen = 0;
   #ended = false;
 
-  constructor(stay: Stay, itemKey: string, life: Life, report: (error: unknown) => void) {
+  constructor(stay: Stay, itemKey: string, life: Life, report: (error: unknown) => void, options: FieldDraftOptions = {}) {
     this.#stay = stay;
     this.#itemKey = itemKey;
     this.#report = report;
+    this.#random = options.random;
+    this.#done = options.done;
     const stop = stay.live(drafts, {}, rows => { void this.#sync(rows); });
     life.own(() => {
       this.#ended = true;
@@ -81,7 +128,7 @@ export class FieldDrafts {
   }
 
   keyOf(slot: string): DraftKey {
-    return ["detail", this.#stay.me, this.#stay.workspace.name, this.#itemKey, slot];
+    return draftKeyOf(this.#stay, this.#itemKey, slot);
   }
 
   hasOnDisk(slot: string): boolean {
@@ -103,8 +150,12 @@ export class FieldDrafts {
       return;
     }
     const entry = this.#slot(slot);
+    const current = entry.pending > 0 || entry.full ? entry.desired : this.#disk.get(slot);
+    const sending = slot.startsWith("add:")
+      ? (current && current.text === text && current.sending ? current.sending : nextToken(this.#random))
+      : null;
     const at = new Date().toISOString();
-    entry.desired = { text, base, at };
+    entry.desired = { text, base, at, sending };
     entry.dirty = true;
     entry.pending += 1;
     this.#rebuild();
@@ -172,6 +223,7 @@ export class FieldDrafts {
                 preview: previewOf(wanted.text),
                 text: wanted.text,
                 base: wanted.base,
+                sending: wanted.sending,
               });
               entry.full = false;
             } else {
@@ -222,14 +274,45 @@ export class FieldDrafts {
     }
     const texts = await this.#stay.texts(drafts, matched.map(({ row }) => row.key), "text");
     if (this.#ended || gen !== this.#loadGen) return;
-    const next = new Map<string, SavedDraft>();
-    for (const { row, parts } of matched) {
+    const loaded = matched.map(({ row, parts }) => {
       const slot = parts[4]!;
       const at = row.at ?? writtenAt(this.#stay.wrote(drafts, row.key, "text")) ?? "";
-      next.set(slot, { slot, key: parts, text: texts.get(row.key) ?? row.preview, base: row.base ?? null, at });
+      const draft: SavedDraft = {
+        slot,
+        key: parts,
+        text: texts.get(row.key) ?? row.preview,
+        base: row.base ?? null,
+        at,
+        sending: row.sending ?? null,
+      };
+      return { row, draft };
+    });
+    const settled = this.#done
+      ? await Promise.all(loaded.map(async item => {
+          const slotState = this.#slots.get(item.draft.slot);
+          if (!item.draft.sending || (slotState && (slotState.pending > 0 || slotState.full))) return false;
+          try {
+            return await this.#done!(item.draft);
+          } catch {
+            return false;
+          }
+        }))
+      : loaded.map(() => false);
+    if (this.#ended || gen !== this.#loadGen) return;
+    const next = new Map<string, SavedDraft>();
+    const stale: Rec<typeof drafts>[] = [];
+    for (let i = 0; i < loaded.length; i += 1) {
+      const { row, draft } = loaded[i]!;
+      if (settled[i]) stale.push(row);
+      else next.set(draft.slot, draft);
     }
     this.#disk = next;
     this.#rebuild();
+    for (const row of stale) {
+      void Promise.resolve(this.#stay.call(deleteDraft, { draft: row.key }, { expect: row.$.revision })).catch((error: unknown) => {
+        if (!(error instanceof Refusal && (error.code === "missing" || error.code === "changed"))) this.#report(error);
+      });
+    }
   }
 
   #rebuild(): void {
@@ -237,7 +320,7 @@ export class FieldDrafts {
     for (const [slot, entry] of this.#slots) {
       if (entry.pending > 0 || entry.full) {
         if (entry.desired) {
-          merged.set(slot, { slot, key: this.keyOf(slot), text: entry.desired.text, base: entry.desired.base, at: entry.desired.at });
+          merged.set(slot, { slot, key: this.keyOf(slot), text: entry.desired.text, base: entry.desired.base, at: entry.desired.at, sending: entry.desired.sending });
         } else {
           merged.delete(slot);
         }

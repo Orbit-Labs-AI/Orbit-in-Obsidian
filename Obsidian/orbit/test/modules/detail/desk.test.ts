@@ -1184,3 +1184,94 @@ test("W1: creating or forgetting a blank deletes its plain-field drafts from edi
   await world.finish(desk.forget(second.key));
   strictEqual(me.get(drafts, draftId(secondView.drafts.keyOf("estimate"))), undefined);
 });
+
+test("W1: J3 crash between adding and clearing a pending subtask does not duplicate it", async () => {
+  const world = new World(11), device = new Device(world, modules, "ada"), here = await begin(device);
+  const [key] = await here.make({ title: "Buoys" }) as [TaskKey];
+  const page = await here.open(key), view = viewOf(here, page);
+  view.recordDraft("add:subtasks", "Coast", null);
+  await world.run();
+  const actKey = here.me.get(drafts, draftId(view.drafts.keyOf("add:subtasks")))?.sending ?? undefined;
+  ok(await world.finish(page.add("subtasks", { words: "Coast" }, click)));
+  device.cut("killed");
+  const again = await begin(device);
+  await world.run();
+  const pg = await again.open(key), v2 = viewOf(again, pg);
+  await world.run();
+  const same = () => [...again.me.all(tasks)].filter(t => t.title === "Coast" && t.parent === key).length;
+  const offered = v2.restoredDraft("add:subtasks");
+  if (offered) await world.finish(pg.add("subtasks", { words: offered.text }, click));
+  strictEqual(offered, undefined);
+  strictEqual(same(), 1);
+  strictEqual(again.me.get(drafts, draftId(v2.drafts.keyOf("add:subtasks"))), undefined);
+  ok(actKey, "add:subtasks draft carries a durable act key");
+  ok(await world.finish(pg.add("subtasks", { words: "Coast", key: actKey }, click)));
+  strictEqual(same(), 1);
+  v2.recordDraft("add:subtasks", "Coast", null);
+  await world.run();
+  ok(await world.finish(pg.add("subtasks", { words: "Coast" }, click)));
+  v2.drafts.clear("add:subtasks");
+  await world.run();
+  strictEqual(same(), 2, "a fresh draft with a new act key still creates a second subtask with the same title");
+  await device.close();
+});
+
+test("W1: J3 crash between making a project and clearing its draft does not duplicate the project on page or blank", async () => {
+  const world = new World(12), device = new Device(world, modules, "ada"), here = await begin(device);
+  const [key] = await here.make({ title: "Harbor" }) as [TaskKey];
+  const page = await here.open(key), view = viewOf(here, page);
+  view.recordDraft("add:project", "Polar Atlas", { text: "", revision: page.item!.revision });
+  await world.run();
+  const pageKey = here.me.get(drafts, draftId(view.drafts.keyOf("add:project")))?.sending ?? undefined;
+  ok(pageKey, "add:project draft on page carries a durable act key");
+  ok(await world.finish(page.make("project", "Polar Atlas", click)));
+  device.cut("killed");
+
+  const again = await begin(device);
+  await world.run();
+  const pg = await again.open(key), v2 = viewOf(again, pg);
+  await world.run();
+  const named = (title: string) => [...again.me.all(projects)].filter(p => p.name === title);
+  strictEqual(named("Polar Atlas").length, 1);
+  strictEqual(again.me.get(tasks, key)?.project, named("Polar Atlas")[0]!.key);
+  strictEqual(v2.restoredDraft("add:project"), undefined);
+  strictEqual(again.me.get(drafts, draftId(v2.drafts.keyOf("add:project"))), undefined);
+  ok(await world.finish(pg.make("project", "Polar Atlas", click, pg.item, pageKey)));
+  strictEqual(named("Polar Atlas").length, 1);
+
+  const stale = pg.item!;
+  const other = (await world.finish(again.me.call(createProject, { name: "Other Harbor" }))).out.project;
+  await world.finish(again.me.call(moveTask, { tasks: [key], project: other }));
+  await world.run();
+  v2.recordDraft("add:project", "South Beacon", { text: String(stale.title), revision: stale.revision });
+  await world.run();
+  const retryKey = again.me.get(drafts, draftId(v2.drafts.keyOf("add:project")))?.sending ?? undefined;
+  ok(retryKey);
+  strictEqual(await world.finish(pg.make("project", "South Beacon", click, stale)), false);
+  strictEqual(named("South Beacon").length, 1);
+  ok(v2.restoredDraft("add:project"), "draft stays offered when createProject succeeded but attaching failed");
+  ok(await world.finish(pg.make("project", "South Beacon", click, pg.item, retryKey)));
+  strictEqual(named("South Beacon").length, 1, "retrying attach reuses the created project instead of making a second one");
+  strictEqual(again.me.get(tasks, key)?.project, named("South Beacon")[0]!.key);
+
+  await world.finish(again.desk.openNew("task.create", {}));
+  const blank = again.blank(), bView = blankOf(again, blank);
+  bView.recordDraft("add:project", "Northern Lights", { text: "", revision: "" });
+  await world.run();
+  const blankKey = again.me.get(drafts, draftId(bView.drafts.keyOf("add:project")))?.sending ?? undefined;
+  ok(blankKey, "add:project draft on blank carries a durable act key");
+  ok(await world.finish(blank.make("project", "Northern Lights", click)));
+  device.cut("killed");
+
+  const third = await begin(device);
+  await world.run();
+  ok(await world.finish(third.desk.resume(blank.key)));
+  const resumed = third.blank(), rView = blankOf(third, resumed);
+  await world.run();
+  const lights = [...third.me.all(projects)].filter(p => p.name === "Northern Lights");
+  strictEqual(lights.length, 1);
+  strictEqual(resumed.values.peek()["project"], lights[0]!.key);
+  strictEqual(rView.restoredDraft("add:project"), undefined);
+  strictEqual(third.me.get(drafts, draftId(rView.drafts.keyOf("add:project"))), undefined);
+  await device.close();
+});

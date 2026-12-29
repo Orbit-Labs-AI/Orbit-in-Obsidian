@@ -1,7 +1,7 @@
 import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
 import type { ActId, Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
-import { clearItemDrafts, type FieldDrafts } from "./drafts.ts";
+import { clearItemDrafts, draftActKey, type FieldDrafts } from "./drafts.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";
 
@@ -72,13 +72,29 @@ export class Blank {
   }
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
-  make(name: string, words: string, event?: unknown): Promise<boolean> {
+  make(name: string, words: string, event?: unknown, key?: string): Promise<boolean> {
     if (this.busy.peek()) return Promise.resolve(false);
     const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
-    const making = Promise.resolve(this.#send({ by, input }, event)).then(
-      ({ out }) => { this.#set(name, (made as (out: unknown) => unknown)(out)); return null; },
-      (error: unknown) => this.trouble.value = reasonOf(error),
-    );
+    const making = (async (): Promise<Name | null> => {
+      try {
+        const actKey = key ?? await draftActKey(this.#ports.stay, this.key, `add:${name}`, words, this.#ports.random);
+        let out: unknown;
+        if (actKey) {
+          const outcome = await this.#ports.stay.became(by, actKey);
+          if (outcome.is === "done") out = outcome.out;
+          else ({ out } = await this.#send({ by, input }, event, { key: actKey }));
+        } else {
+          ({ out } = await this.#send({ by, input }, event));
+        }
+        const value = (made as (out: unknown) => unknown)(out);
+        const list = this.data.fields[name]?.type.merges === "each";
+        if (list || this.values.peek()[name] !== value) this.#set(name, value);
+        await this.#keep(false);
+        return null;
+      } catch (error) {
+        return this.trouble.value = reasonOf(error);
+      }
+    })();
     const chain = Promise.all([this.#making, making]).then(([before, now]) => {
       if (this.#making === chain) this.#making = Promise.resolve(null);
       return now ?? before;

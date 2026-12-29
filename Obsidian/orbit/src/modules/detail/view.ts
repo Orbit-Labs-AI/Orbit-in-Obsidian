@@ -1,9 +1,9 @@
-import { placesOf, unitOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
 import { repeatWords } from "../../shared/days/repeat.ts";
-import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
+import type { Day, Key, Name, Revision, Stamp, Type } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { deletionOf, endOf, newsOf, questionWords } from "../../shared/question.ts";
@@ -80,7 +80,7 @@ interface Source {
   change(name: string, value: unknown, event?: Event, seen?: Seen | null): unknown;
   may(name: string): boolean;
   mayMake(name: string): boolean;
-  make(name: string, words: string, event?: Event, seen?: Seen | null): unknown;
+  make(name: string, words: string, event?: Event, seen?: Seen | null, key?: string): unknown;
   choices(name: string): readonly Choice[];
   nameOf(name: string, value: unknown): string;
   problem(name: string): { readonly says: Name; readonly changed: boolean } | null;
@@ -106,8 +106,8 @@ abstract class View {
     this.source = source;
     this.workspace = workspace;
     this.life = life;
-    const { stay, report } = screen.desk.ports;
-    this.drafts = new FieldDrafts(stay, source.key, life, report);
+    const { stay, report, random } = screen.desk.ports;
+    this.drafts = new FieldDrafts(stay, source.key, life, report, { random, done: draft => this.draftDone(draft) });
     const names = Object.keys(source.data.fields);
     this.asked = Object.fromEntries([...names, ...parts].map(name => [name, state("")]));
   }
@@ -124,6 +124,15 @@ abstract class View {
   }
   recordDraft(slot: string, raw: string, base: DraftBase | null): void {
     this.drafts.save(slot, raw, base);
+  }
+  protected async draftDone(draft: SavedDraft): Promise<boolean> {
+    if (!draft.sending || !draft.slot.startsWith("add:")) return false;
+    const name = draft.slot.slice(4), field = this.source.data.fields[name];
+    if (!field?.make) return false;
+    const outcome = await this.screen.desk.ports.stay.became(field.make.act(draft.text || "x").by, draft.sending);
+    if (outcome.is !== "done") return false;
+    const value = (field.make.made as (out: unknown) => unknown)(outcome.out), current = this.source.values()[name];
+    return field.type.merges === "each" ? Array.isArray(current) && current.some(one => idOf(one) === idOf(value)) : idOf(current) === idOf(value);
   }
   plainSchema(type: Type<any>) {
     const schema = (type.of?.json ?? type.json) as { readonly minimum?: number; readonly maximum?: number; readonly type?: string };
@@ -179,7 +188,7 @@ abstract class View {
     return false;
   }
 
-  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => unknown, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event) => unknown; readonly held?: Held } = {}): Child {
+  picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => unknown, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event, key?: string) => unknown; readonly held?: Held } = {}): Child {
     const byId = new Map<string, unknown>(), options = (): readonly PickerOption[] => {
       const all = [...choices()], had = chosen().filter(value => !all.some(one => idOf(one.value) === idOf(value))).map(value => ({ value, title: this.source.nameOf(name, value) }) as Choice);
       return [...had, ...all].map(one => { byId.set(idOf(one.value), one.value); return { id: idOf(one.value), label: asWritten(one.title), ...(one.under && { note: asWritten(one.under) }), ...(one.mark && { state: one.mark }) }; });
@@ -190,11 +199,17 @@ abstract class View {
       label, options, kind: "generic", workspace: this.workspace === "solo" ? "personal" : "team", wakeableOnly: false, multiple: more.multiple === true, showSearch: true, inline: false,
       query: this.asked[name]!, selectedIds: () => chosen().map(idOf), onClose: reason => { if (held && reason === "done") return; this.asked[name]!.value = ""; if (slot && reason === "escape") this.drafts.clear(slot); close(); },
       ...(make && { onCreate: (query: string, event: Event) => {
+        const submit = async () => {
+          if (slot) await this.drafts.settle();
+          const current = slot ? this.drafts.get(slot) : undefined;
+          const key = current && current.text === query ? current.sending ?? undefined : undefined;
+          return make(query, event, key);
+        };
         if (!held) {
-          void Promise.resolve(make(query, event)).then(ok => { if (ok !== false) shut(); else this.asked[name]!.value = query; });
+          void submit().then(ok => { if (ok !== false) shut(); else this.asked[name]!.value = query; });
           return;
         }
-        void this.apply(name, () => make(query, event), held, shut, () => { this.asked[name]!.value = query; });
+        void this.apply(name, submit, held, shut, () => { this.asked[name]!.value = query; });
       } }),
       onSelect: (option: PickerOption, event: Event) => {
         const one = byId.get(option.id), had = chosen().some(each => idOf(each) === option.id);
@@ -296,7 +311,7 @@ abstract class View {
     });
     if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.apply(name, () => this.commit(name, day || null, undefined, held.seen), held, () => { this.drafts.clear(name); close(); }); }, onClose: reason => { if (reason === "escape") this.drafts.clear(name); if (reason !== "done") close(); } });
     if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => this.commit(name, had ? null : one, event, held.seen), close,
-      { held, ...(this.source.mayMake(name) && { make: (words, event) => this.source.make(name, words, event, held.seen) }) });
+      { held, ...(this.source.mayMake(name) && { make: (words, event, key) => this.source.make(name, words, event, held.seen, key) }) });
     if (control === "many" || control === "words") {
       return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => this.commit(name, had ? { remove: [one] } : { add: [one] }, event), close,
         { multiple: true, held, ...(control === "words" && { make: (words: string, event: Event) => this.commit(name, { add: [words] }, event) }) });
@@ -481,7 +496,7 @@ abstract class View {
       const save = h(Button, { label: words.save, onPress: async ({ event }: From) => {
         const ok = control === "words"
           ? await this.commit(name, { add: [addDraft.text] }, event, this.source.seen())
-          : await this.source.make(name, addDraft.text, event, this.source.seen());
+          : await this.source.make(name, addDraft.text, event, this.source.seen(), addDraft.sending ?? undefined);
         if (ok !== false) this.drafts.clear(slot);
       } });
       return named
@@ -566,7 +581,7 @@ export class PageView extends View {
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
     super(screen, {
-      data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, seen: () => page.item, change: (name, value, event, seen) => page.change(name, value, event, seen ?? undefined), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words, event, seen) => page.make(name, words, event, seen ?? undefined),
+      data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, seen: () => page.item, change: (name, value, event, seen) => page.change(name, value, event, seen ?? undefined), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words, event, seen, key) => page.make(name, words, event, seen ?? undefined, key),
       choices: name => page.choices(name), nameOf: (name, value) => { void this.#identityTick.value; void this.#identity.value; return page.code.nameOf(name, value, stay); },
       problem: name => { const found = page.troubles.peek().get(name); return found ? { says: found.says, changed: Boolean(found.wanted) } : null; }, forget: name => page.forget(name),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
@@ -585,6 +600,33 @@ export class PageView extends View {
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => { this.#identityTick.value += 1; });
     }
+  }
+
+  protected override async draftDone(draft: SavedDraft): Promise<boolean> {
+    if (!draft.sending) return false;
+    const { stay } = this.screen.desk.ports;
+    const seen = this.page.item ?? { key: this.page.key, title: "", revision: "" as Revision };
+    if (draft.slot.startsWith("add:")) {
+      const name = draft.slot.slice(4), part = this.page.parts.find(one => one.name === name)?.data;
+      if (part?.add?.typed) {
+        const op = (part.add.typed as (item: Seen, words: string, rank: string) => Act)(seen, draft.text || "x", "a").by;
+        return (await stay.became(op, draft.sending)).is === "done";
+      }
+      const field = this.page.data.fields[name];
+      if (field?.make) {
+        const outcome = await stay.became(field.make.act(draft.text || "x").by, draft.sending);
+        if (outcome.is !== "done") return false;
+        if (!field.write) return true;
+        const writeOp = (field.write as (item: Seen, value: unknown) => Act)(seen, (field.make.made as (out: unknown) => unknown)(outcome.out)).by;
+        return (await stay.became(writeOp, `${draft.sending}:set`)).is === "done";
+      }
+    }
+    if (draft.slot.startsWith("step:")) {
+      const id = draft.slot.slice(5), now = this.page.now.peek();
+      const step = now && "steps" in now ? now.steps.find(one => one.id === id) : undefined;
+      if (step) return (await stay.became(step.act({ words: draft.text, along: [] }).by, draft.sending)).is === "done";
+    }
+    return false;
   }
 
   path(): Child {
@@ -803,7 +845,7 @@ export class PageView extends View {
         this.#restoredStep.value = this.drafts.hasOnDisk(slot) ? step.id : null;
         const composer = screen.writing(life).composer(element, {
           shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
-          send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? questionWords.gone)) },
+          send: async (typed, sending) => await page.confirm(typed, this.chosen.peek(), null, sending.key) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? questionWords.gone)) },
         });
         this.#stepComposer = composer;
         life.own(() => { if (this.#stepComposer === composer) this.#stepComposer = null; if (this.#restoredStep.peek() === step.id) this.#restoredStep.value = null; });
@@ -842,7 +884,7 @@ export class PageView extends View {
   }
   add(part: Part, close: () => void): Child {
     const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown }, slot = `add:${name}`;
-    const inner = () => this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => page.add(name, { all: [value as Seen] }, event), close, can.typed ? { make: (typed, event) => page.add(name, { words: typed }, event) } : {});
+    const inner = () => this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => page.add(name, { all: [value as Seen] }, event), close, can.typed ? { make: (typed, event, key) => page.add(name, { words: typed, ...(key && { key }) }, event) } : {});
     if (!can.typed) return inner();
     return h(Opened, {
       hold: () => {
@@ -886,7 +928,7 @@ export class PageView extends View {
     }, this.mark(name), pendingAdd && sentence(words.draftAddActs, {
       field: pair(data.add!.name),
       text: asWritten(pendingAdd.text),
-      add: h(Button, { label: words.add, onPress: async ({ event }: From) => { if (await page.add(name, { words: pendingAdd.text }, event)) this.drafts.clear(`add:${name}`); } }),
+      add: h(Button, { label: words.add, onPress: async ({ event }: From) => { if (await page.add(name, { words: pendingAdd.text, ...(pendingAdd.sending && { key: pendingAdd.sending }) }, event)) this.drafts.clear(`add:${name}`); } }),
       discard: h(Button, { label: words.discard, onPress: () => { this.drafts.clear(`add:${name}`); } }),
     }, "side"), list({ ...this.rows(part), rows }));
   }
@@ -927,7 +969,7 @@ export class BlankView extends View {
   constructor(screen: Screen, blank: Blank, life: Life) {
     const { stay } = blank;
     super(screen, {
-      data: blank.data, key: blank.key, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event) => blank.make(name, words, event),
+      data: blank.data, key: blank.key, values: () => blank.values.value, seen: () => null, change: (name, value) => blank.change(name, value), may: name => blank.may(name), mayMake: name => blank.mayMake(name), make: (name, words, event, _seen, key) => blank.make(name, words, event, key),
       choices: name => blank.code.choices(name, null, stay), nameOf: (name, value) => blank.code.nameOf(name, value, stay),
       problem: () => { const found = blank.trouble.peek(); return found ? { says: found, changed: false } : null; }, forget: () => { blank.trouble.value = null; },
     }, stay.workspace.kind, life, Object.keys(blank.data.parts));
