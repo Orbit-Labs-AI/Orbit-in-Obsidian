@@ -150,12 +150,13 @@ test("a command that needs a note is offered only with one, and its operation ge
   assert.deepEqual(did.splice(0), [{ path: "A.md" }, {}, { paths: ["A.md"] }]);
 });
 
-test("a command that lacks only an open note stays with Obsidian, which does not offer it; one that is not allowed goes", async () => {
+test("a command that lacks only an open note or link stays with Obsidian; one that is not allowed goes", async () => {
   const { offers, named } = await open(), commands = new Map<string, { checkCallback(asks: boolean): boolean }>(), ran: string[] = [];
   const plugin = { app: { commands: { commands: {} }, hotkeyManager: {} }, addCommand: (one: never) => { commands.set((one as { id: string }).id, one); }, removeCommand: (id: string) => { commands.delete(id); } };
   const way = named("t.plain"), needs = { ...way, data: { ...way.data, invokes: touch, needs: "note" } } as AnyWay;
-  let note: string | null = null;
-  const ways = new Ways(plugin as never, "en", () => ({ ...offers, note }), way => { ran.push(way.id); });
+  let note: string | null = null, link: Offers["link"] = null;
+  let linkReads = 0;
+  const ways = new Ways(plugin as never, "en", () => ({ ...offers, note, get link() { linkReads++; return link; } }), way => { ran.push(way.id); });
   ways.show([needs]);
   const kept = commands.get("t.plain")!;
   assert.deepEqual([kept.checkCallback(true), kept.checkCallback(false), ran], [false, true, ["t.plain"]]);
@@ -171,6 +172,20 @@ test("a command that lacks only an open note stays with Obsidian, which does not
     ways.show([needs]);
     assert.equal(commands.size, 0);
   }
+  const inspect = { ...way, data: { ...way.data, invokes: touchLink, needs: "link" } } as AnyWay;
+  denied = [];
+  note = "Plain.md";
+  ways.show([inspect]);
+  assert.equal(linkReads, 0);
+  const current = commands.get(inspect.id)!;
+  assert.equal(current.checkCallback(true), false);
+  note = "Small.md";
+  link = { path: note, line: 4 };
+  assert.equal(current.checkCallback(true), true);
+  denied = [touchLink.id];
+  assert.equal(current.checkCallback(true), false);
+  ways.show([inspect]);
+  assert.equal(commands.size, 0);
 });
 
 test("an entry that was withdrawn is refused without a name, before its operation is asked", async () => {

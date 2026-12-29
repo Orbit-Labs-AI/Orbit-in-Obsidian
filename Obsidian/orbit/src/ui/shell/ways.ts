@@ -41,13 +41,14 @@ function fitAbout(invokes: AnyOperation, about: Json | undefined): Json | undefi
 }
 
 /** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
-export function ask({ orbit, note, link, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+export function ask(offers: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
+  const { orbit, note, dialogs, open } = offers;
   if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
   let spot: LinkSpot | null | undefined;
   if (needs === "link") {
     spot = isObject(about) && typeof about.path === "string" && typeof about.line === "number"
       ? { path: about.path, line: about.line }
-      : link;
+      : offers.link;
     if (!spot) return new Refusal("missing", { zh: "先把光标放在链接所在的行。", en: "Put the cursor on a line with a link first." });
   }
   const fitted = fitAbout(invokes, about);
@@ -95,8 +96,16 @@ const commandOffers = (offers: Offers, way: AnyWay) => way.data.fits
   ? !(absence(offers.orbit, way.module, way.data.when) ? gone() : ask(offers, way) instanceof Refusal)
   : offered(offers, way);
 /** Obsidian keeps a command that only lacks what is open now or fails fits, so that its hotkey can be set and pressed at any time. */
-const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && ((way.data.needs && !offers.note) || way.data.fits)
-  ? !absence(offers.orbit, way.module, way.data.when) && offers.orbit.me.may(way.data.invokes, way.data.input).yes : offered(offers, way);
+function stands(offers: Offers, way: AnyWay) {
+  const { data } = way;
+  if (data.kind !== "command" || !(data.needs || data.fits)) return offered(offers, way);
+  if (!data.fits && data.needs === "note" && offers.note) {
+    const go = goes(offers, way);
+    if (!(go instanceof Refusal)) return true;
+    if (go.reason !== "unchanged") return false;
+  }
+  return !absence(offers.orbit, way.module, data.when) && offers.orbit.me.may(data.invokes, data.input).yes;
+}
 
 /** The one sign of this module that only shows something, which is where one chooses. With several nobody says which it is, so there is none. */
 export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string): AnyWay | undefined {
