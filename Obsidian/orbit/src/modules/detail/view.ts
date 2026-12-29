@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
@@ -609,12 +610,7 @@ export class PageView extends View {
     });
     life.effect(() => { if (reveal.value) this.#unfolded.value = reveal.value; });
     if (typeof stay.items === "function") {
-      life.own(stay.items(identityReads, items => {
-        const item = items[0];
-        if (!item) { this.#identity.value = undefined; return; }
-        if (item.code) { this.#identity.value = item.code; return; }
-        void item.load().then(code => { if (!life.ended) this.#identity.value = code; }, () => {});
-      }));
+      life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code; }).dispose);
     }
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => { this.#identityTick.value += 1; });
@@ -673,7 +669,11 @@ export class PageView extends View {
   }
   tools(): readonly ToolbarAction[] {
     const trail = this.screen.desk.trail.value, at = trail ? trail.among.indexOf(trail.anchor) : -1, go = (step: 1 | -1) => () => this.screen.desk.go(step);
-    return at < 0 || trail!.among.length < 2 ? [] : [
+    const tools = shownOf(this.page.now.value)?.tools?.map(({ id, icon, name, run }): ToolbarAction => ({
+      id, icon, label: pair(name), onPress: ({ event }) => run(event),
+    })) ?? [];
+    return at < 0 || trail!.among.length < 2 ? tools : [
+      ...tools,
       { id: "previous", icon: "chevron-up", label: words.previous, onPress: go(-1), ...(at === 0 && { blocked: words.nothing }) },
       { id: "next", icon: "chevron-down", label: words.next, onPress: go(1), ...(at === trail!.among.length - 1 && { blocked: words.nothing }) },
     ];
@@ -684,6 +684,7 @@ export class PageView extends View {
     const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name), at = screen.say(label);
     const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined, asked = hint && screen.say(pair(hint));
     if (!base) return sentence(words.loading, {}, "side");
+    if (field.literal) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement) => { element.textContent = base.text; } });
     if (!field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
@@ -850,7 +851,7 @@ export class PageView extends View {
       facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
       sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
-      onOpen: row => row.item && this.go(row.item.key),
+      onOpen: row => row.item ? this.go(row.item.key) : row.to && this.go(row.to),
     };
     this.#lists.set(name, found);
     return found;
@@ -907,7 +908,8 @@ export class PageView extends View {
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
-      return h(Native, { key: name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: screen.desk.at.peek() }); } });
+      const at = screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
+      return h(Native, { key: here ? `${name}:${here}` : name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: here }); } });
     }
     const pendingAdd = data.add?.typed && page.may(name) ? this.restoredDraft(`add:${name}`) : undefined;
     return [

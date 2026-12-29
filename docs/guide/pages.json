@@ -2797,6 +2797,7 @@
           ],
           "owns": [
             "notify.kind-settings",
+            "notify.news",
             "notify.banner-preview"
           ],
           "says": "What it shows on a locked screen."
@@ -2878,7 +2879,11 @@
             "logs"
           ],
           "owns": [
-            "agent.activity-credit"
+            "agent.activity-credit",
+            "logs.acts",
+            "logs.report",
+            "logs.runs",
+            "logs.state"
           ]
         }
       ]
@@ -3086,9 +3091,12 @@
           "zh": "在合适的位置新建笔记",
           "for": "everybody",
           "from": [
+            "document",
             "split"
           ],
           "owns": [
+            "document.agent-create-update",
+            "document.create-attributed",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -3570,7 +3578,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-guard",
+            "forge.publish-guard",
             "export.redact"
           ],
           "says": "The list of what is taken out; read the preview.",
@@ -3588,7 +3596,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-pr"
+            "forge.publish-pr"
           ]
         },
         {
@@ -3600,7 +3608,7 @@
             "forge"
           ],
           "owns": [
-            "export.publish-issue"
+            "forge.publish-issue"
           ]
         },
         {
@@ -3612,8 +3620,8 @@
             "forge"
           ],
           "owns": [
-            "export.published-list",
-            "export.publish-resume"
+            "forge.published-list",
+            "forge.publish-resume"
           ]
         }
       ]
@@ -4639,7 +4647,7 @@
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
-        "export.publish-record",
+        "forge.publish-record",
         "forge.cards",
         "forge.lazy-start",
         "forge.snapshots",
@@ -4773,6 +4781,7 @@
         "comment.agent-write",
         "editor.find-drafts",
         "genui.skill",
+        "logs.agent-read",
         "mention.places",
         "review.list",
         "search.agent-find",

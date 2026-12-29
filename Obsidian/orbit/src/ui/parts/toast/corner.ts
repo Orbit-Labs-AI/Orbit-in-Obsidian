@@ -4,7 +4,7 @@ import { px } from "../../place.ts";
 
 /** In this order they are tried. A window as narrow as the messages has only two of them. */
 const CORNERS = ["below-end", "below-start", "above-start", "above-end"] as const;
-const PRESSES = "a[href], button, input, select, textarea, summary, label, iframe, audio, video, [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='option'], [role^='menuitem'], [role='slider'], [data-line]";
+const PRESSES = "a[href], button, input, select, textarea, summary, label, iframe, audio, video, [contenteditable]:not([contenteditable='false']), [tabindex]:not([tabindex='-1']), [role='button'], [role='link'], [role='switch'], [role='checkbox'], [role='radio'], [role='tab'], [role='option'], [role^='menuitem'], [role='slider'], [data-line], .orbit-dialog-head, .orbit-dialog-title, .orbit-dialog-foot, .orbit-confirm-title, .orbit-confirm-foot, .modal-title, .modal-header, .modal-button-container, [data-decides]";
 /** So near to a message nothing begins that can be pressed. */
 const NEAR_PX = 4, STEP_PX = 8;
 
@@ -45,25 +45,21 @@ function lift(stack: HTMLElement, ground: Ground, bars: readonly Element[], feet
   stack.style.marginInline = `${px(room.left)} ${px(right)}`;
 }
 
-/**
- * Puts the messages into the first corner in which the newest one covers nothing that can be pressed in front of the views, and tells
- * how many have room there; none, where no corner is free. While its corner is free it stays there, so that it does not wander.
- */
-export function settleIn(stack: HTMLElement, ground: Ground): { readonly fits: number; readonly fronts: readonly Element[]; readonly bars: readonly Element[]; readonly feet: readonly Element[] } {
+export function settleIn(stack: HTMLElement, ground: Ground) {
   const win = ground.win.peek(), room = roomOf(win), feet = bottomFeet(ground, room);
-  const { elements, presses, bars } = ground.host.front(win), fronts = [...inFront(ground), ...elements], roomBottom = room.top + room.height;
-  const cards = [...stack.querySelectorAll<HTMLElement>(":scope > .orbit-toast-card")].reverse(), all = presses ? `${PRESSES}, ${presses}` : PRESSES, now = CORNERS.find(corner => corner === stack.dataset.corner);
-  const roomFor = (corner: string) => {
-    stack.dataset.corner = corner;
-    const last = cards.findIndex((card, index) => { const { top, bottom } = card.getBoundingClientRect(); return index > 0 && (top < room.top || bottom > roomBottom) || fronts.length > 0 && covers(card, fronts, all); });
-    return last < 0 ? cards.length : last;
-  };
+  const { elements, presses, bars } = ground.host.front(win), fronts = [...inFront(ground), ...elements];
+  const card = stack.querySelector<HTMLElement>(":scope > .orbit-toast-card"), now = CORNERS.find(corner => corner === stack.dataset.corner);
+  const all = presses ? `${PRESSES}, ${presses}` : PRESSES;
   stack.dataset.asks = "";
   stack.dataset.corner = CORNERS[0];
   lift(stack, ground, bars, feet);
-  let fits = 0;
-  for (const corner of fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : CORNERS) if ((fits = roomFor(corner))) break;
+  const order = fronts.length && now ? [now, ...CORNERS.filter(one => one !== now)] : CORNERS;
+  const fits = !!card && order.some(corner => {
+    stack.dataset.corner = corner;
+    const { top, bottom } = card.getBoundingClientRect();
+    return top >= room.top && bottom <= room.top + room.height && (!fronts.length || !covers(card, fronts, all));
+  });
   if (!fits) stack.dataset.corner = CORNERS[0];
   delete stack.dataset.asks;
-  return { fits, fronts, bars, feet };
+  return { fits, fronts, feet };
 }
