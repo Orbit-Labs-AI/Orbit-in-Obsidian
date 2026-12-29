@@ -83,7 +83,7 @@ export class GitCarrier implements Carrier, Transport {
   #receive?: ((paths: readonly string[]) => Promise<void>) | undefined;
   #lookup: Parameters<Guard["ignoresChanged"]>[0];
   #wasOff = false;
-  #requested: Guard | null = null;
+  #requested: Guard | null | false = false;
   #changing = false;
   #restart = false;
   #choice: GitChoice | null | undefined;
@@ -149,7 +149,7 @@ export class GitCarrier implements Carrier, Transport {
   }
 
   use(on: boolean, guard: Guard | null, receive?: (paths: readonly string[]) => Promise<void>): void {
-    this.#requested = on ? guard : null;
+    this.#requested = on ? guard : false;
     this.#receive = receive;
     this.#apply();
   }
@@ -166,7 +166,7 @@ export class GitCarrier implements Carrier, Transport {
       for (;;) {
         const choice = this.#choice, previous = this.#guard;
         const allowed = choice === undefined || !!choice && accepts(choice, "sync");
-        const target = allowed && !this.#life?.aborted ? this.#requested : null;
+        const target = allowed && !this.#life?.aborted ? this.#requested : false;
         if (!target || this.#restart) {
           this.#restart = false;
           this.#guard = null;
@@ -174,7 +174,12 @@ export class GitCarrier implements Carrier, Transport {
           try { this.#stop(); }
           finally { if (previous) detach(previous); }
           if (previous) continue;
-          if (!target) break;
+          if (!target) {
+            const cause = target === null ? "unguarded" : "off";
+            if (this.#state.cause === cause) break;
+            this.#show(this.#says(new Trouble(cause)));
+            continue;
+          }
         }
         if (refresh || target !== this.#guard) {
           refresh = false;
@@ -188,7 +193,7 @@ export class GitCarrier implements Carrier, Transport {
             this.#lookup = undefined;
             this.#guard = previous;
             if (previous !== target) detach(target);
-            this.#requested = null;
+            this.#requested = false;
             continue;
           }
           if (previous && previous !== target) detach(previous);
