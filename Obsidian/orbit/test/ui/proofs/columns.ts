@@ -439,4 +439,61 @@ export const columns: readonly Proof[] = [
     assert.deepEqual(occluded, []);
     assert.deepEqual(touchRes, [[], "已锁定"]);
   } },
+  { name: "the last open column narrows with Shift+ArrowLeft when spare room exists and shows no right resize edge when folded strips follow with no spare", async run({ screen }) {
+    await screen.size(1480, 700);
+    await screen.run(() => {
+      const widths = orbit.state<Readonly<Record<string, number>>>({});
+      const list = [{ id: "a1", lane: "a" }, { id: "b1", lane: "b" }, { id: "d1", lane: "done" }, { id: "x1", lane: "canceled" }];
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "last-open-spare", empty: ["空", "Empty"], rows: list,
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane, widths,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "done", name: ["完", "Done"], folded: true }, { id: "canceled", name: ["取消", "Canceled"], folded: true }],
+      }), "height:420px;width:1400px;overflow:auto");
+      Object.assign(window, { held: { widths } });
+    });
+    await screen.rest(90);
+    const before = await screen.run(() => ({
+      a: Math.round(document.querySelector('.orbit-columns-lane[data-lane="a"]')!.getBoundingClientRect().width),
+      b: Math.round(document.querySelector('.orbit-columns-lane[data-lane="b"]')!.getBoundingClientRect().width),
+      bEdge: document.querySelector('.orbit-columns-edge[data-line="b"]') !== null,
+    }));
+    assert.equal(before.bEdge, true, "last open column with spare room has a right edge");
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-lane[data-lane="b"] .orbit-columns-head')!.focus());
+    await screen.key("Shift+ArrowLeft");
+    await screen.rest(50);
+    const after = await screen.run(() => ({
+      a: Math.round(document.querySelector('.orbit-columns-lane[data-lane="a"]')!.getBoundingClientRect().width),
+      b: Math.round(document.querySelector('.orbit-columns-lane[data-lane="b"]')!.getBoundingClientRect().width),
+      said: document.querySelector(".orbit-columns-said")!.textContent,
+    }));
+    assert.ok(after.b < before.b - 10, `last open column must narrow on Shift+ArrowLeft with spare room: before=${JSON.stringify(before)}, after=${JSON.stringify(after)}`);
+    assert.equal(after.a, before.a, `preceding column stays unchanged when narrowing into spare: before=${JSON.stringify(before)}, after=${JSON.stringify(after)}`);
+    assert.match(after.said ?? "", /^“乙”宽 \d+ 个字$/);
+
+    await screen.run(() => {
+      orbit.clear();
+      const widths = orbit.state<Readonly<Record<string, number>>>({});
+      const list = [{ id: "a1", lane: "a" }, { id: "b1", lane: "b" }, { id: "c1", lane: "c" }, { id: "d1", lane: "done" }, { id: "x1", lane: "canceled" }];
+      orbit.stand("board", () => orbit.columns({
+        label: ["看板", "Board"], place: "last-open-full", empty: ["空", "Empty"], rows: list,
+        id: r => r.id, name: r => r.id, facts: [], lane: r => r.lane, widths,
+        lanes: [{ id: "a", name: ["甲", "A"] }, { id: "b", name: ["乙", "B"] }, { id: "c", name: ["丙", "C"] }, { id: "done", name: ["完", "Done"], folded: true }, { id: "canceled", name: ["取消", "Canceled"], folded: true }],
+      }), "height:420px;width:1000px;overflow:auto");
+    });
+    await screen.rest(90);
+    const full = await screen.run(() => ({
+      edges: [...document.querySelectorAll<HTMLElement>(".orbit-columns-edge")].map(el => el.dataset.line),
+      b: Math.round(document.querySelector('.orbit-columns-lane[data-lane="b"]')!.getBoundingClientRect().width),
+      c: Math.round(document.querySelector('.orbit-columns-lane[data-lane="c"]')!.getBoundingClientRect().width),
+    }));
+    assert.deepEqual(full.edges, ["a", "b"], "last open column has no right edge when folded strips follow and spare is zero");
+    await screen.run(() => document.querySelector<HTMLElement>('.orbit-columns-lane[data-lane="c"] .orbit-columns-head')!.focus());
+    await screen.key("Shift+ArrowLeft");
+    await screen.rest(50);
+    const fullAfter = await screen.run(() => ({
+      b: Math.round(document.querySelector('.orbit-columns-lane[data-lane="b"]')!.getBoundingClientRect().width),
+      c: Math.round(document.querySelector('.orbit-columns-lane[data-lane="c"]')!.getBoundingClientRect().width),
+    }));
+    assert.ok(fullAfter.c < full.c - 10 && fullAfter.b > full.b + 10, `Shift+ArrowLeft with zero spare narrows c into b: ${JSON.stringify([full, fullAfter])}`);
+  } },
 ];
