@@ -953,20 +953,43 @@ test("drafts keep a real multi-field kernel revision, long vault-path draft key 
   await device.close();
 });
 
-test("a draft is saved in the name of the editor while runs of agents are at work in it", { tags: ["editor.find-drafts"] }, async () => {
-  const world = new World(36), agents = contract({ id: "agent", name: { zh: "智能体", en: "Agent" }, uses: [agentEntry] });
+/** A device on which runs of agents may list drafts and nothing else. */
+async function openWithRuns(world: World, more: readonly Module[] = []) {
+  const agents = contract({ id: "agent", name: { zh: "智能体", en: "Agent" }, uses: [agentEntry] });
   let context: Context | undefined;
-  const { device, orbit, fake } = await openDevice(world, [editor, { of: agents, load: async () => ({ default: implement(agents, given => { context = given; return {}; }) }) }]);
-  await world.finish(orbit.part("agent").start());
-  await world.finish(orbit.part("editor").start());
-  const run = (id: string) => context!.use(agentEntry).open({ from: orbit.me, agent: { id }, signal: new AbortController().signal,
+  const opened = await openDevice(world, [editor, ...more, { of: agents, load: async () => ({ default: implement(agents, given => { context = given; return {}; }) }) }]);
+  await world.finish(opened.orbit.part("agent").start());
+  await world.finish(opened.orbit.part("editor").start());
+  const run = (id: string) => context!.use(agentEntry).open({ from: opened.orbit.me, agent: { id }, signal: new AbortController().signal,
     bounds: ({ operation }) => operation === listDrafts ? { yes: true } : { yes: false, code: "not-allowed", says: { zh: "不可", en: "No" } } });
+  return { ...opened, run };
+}
+
+test("a draft is saved in the name of the editor while runs of agents are at work in it", { tags: ["editor.find-drafts"] }, async () => {
+  const world = new World(36), { device, orbit, fake, run } = await openWithRuns(world);
   const [ao, bo] = [run("ao"), run("bo")];
   for (let wait = 0; wait < 40; wait++) {
     const key: DraftKey = ["comment", "ada", "n" + wait], reads = [ao.call(listDrafts, {}), bo.call(listDrafts, {})];
     const saved = (async () => { for (let i = 0; i < wait; i++) await null; await fake.store().put({ key, text: "Draft " + wait, at: new Date(world.now).toISOString() }); })();
     await world.finish(Promise.all([...reads, saved]));
     assert.ok(orbit.me.get(drafts, JSON.stringify(key)), "after " + wait + " steps");
+  }
+  await device.close();
+});
+
+test("editor.composer: what a person types while a run of an agent is at work in the editor is on the disk", { tags: ["editor.composer"] }, async () => {
+  const world = new World(47), { seen, talkProbe, talkModule } = consumerPair();
+  const { device, orbit, fake, run } = await openWithRuns(world, [talkModule]);
+  await world.finish(orbit.me.call(talkProbe, {}));
+  const box = seen.talk!(createFakeLife()).composer(fake.parent(), { label: "Comment", draft: ["comment", "ada", "typed"], send: async () => ({ done: true }) });
+  await world.run(world.now + 20);
+  const agent = run("ao");
+  for (let wait = 0; wait < 40; wait++) {
+    const listing = agent.call(listDrafts, {}), words = `Typed ${wait} steps into the run`;
+    for (let i = 0; i < wait; i++) await null;
+    fake.typeIn(box, words);
+    await world.finish(listing);
+    assert.ok(device.local.peek("kernel/device.editor.drafts")?.includes(words), words);
   }
   await device.close();
 });
