@@ -16,10 +16,27 @@ test("a Git alias in the vault cannot make an executable outside it trusted", { 
   const path = process.env.PATH;
   process.env.PATH = root + ":" + path;
   try {
-    const repo = await openGit(root, t.signal, { gitPath: join(root, "git") });
+    const repo = await openGit(root, t.signal);
     await repo.dispose();
   } finally { process.env.PATH = path; }
   await assert.rejects(stat(marker), { code: "ENOENT" });
+});
+
+test("an explicit Git choice never runs a wrapper or silently falls back to another version", { tags: ["git.program"], skip: process.platform === "win32" }, async t => {
+  const { root, home } = await lab(t);
+  const folder = join(home, "工具 程序"), file = join(folder, "git"), marker = join(home, "wrapper-used");
+  await mkdir(folder);
+  const path = process.env.PATH;
+  process.env.PATH = folder + ":" + path;
+  try {
+    await assert.rejects(openGit(root, t.signal, { gitPath: file }), { kind: "no-git" });
+    await mkdir(file);
+    await assert.rejects(openGit(root, t.signal, { gitPath: file }), { kind: "no-git" });
+    await rm(file, { recursive: true });
+    await writeFile(file, '#!/bin/sh\necho used > "' + marker + '"\necho git version 2.37.0\n', { mode: 0o755 });
+    await assert.rejects(openGit(root, t.signal, { gitPath: file }), { kind: "no-git" });
+    await assert.rejects(stat(marker), { code: "ENOENT" });
+  } finally { process.env.PATH = path; }
 });
 
 test("missing and old Git give different stop reasons", { tags: ["git.program"], skip: process.platform === "win32" }, async t => {

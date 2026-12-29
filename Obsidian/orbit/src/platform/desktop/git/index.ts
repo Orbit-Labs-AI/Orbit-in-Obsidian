@@ -1,4 +1,4 @@
-import { access, link, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, mkdir, mkdtemp, open, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -35,6 +35,19 @@ const standardGit = (file: string) => {
     : /^\/(?:usr\/(?:local\/)?bin|bin|(?:opt\/homebrew|usr\/local)\/(?:bin|Cellar\/git)|opt\/local\/bin|Library\/Developer\/CommandLineTools|Applications\/Xcode\.app|run\/current-system\/sw\/bin|nix\/store|home\/linuxbrew\/\.linuxbrew)\//.test(path);
 };
 
+async function nativeProgram(path: string) {
+  if (!(await stat(path)).isFile()) return false;
+  const handle = await open(path, "r");
+  try {
+    const bytes = Buffer.alloc(4);
+    if ((await handle.read(bytes, 0, 4, 0)).bytesRead !== 4) return false;
+    if (process.platform === "win32") return bytes.readUInt16BE() === 0x4d5a;
+    if (process.platform === "linux") return bytes.readUInt32BE() === 0x7f454c46;
+    const formats = [0xfeedface, 0xfeedfacf, 0xcafebabe, 0xcafebabf];
+    return formats.includes(bytes.readUInt32BE()) || formats.includes(bytes.readUInt32LE());
+  } finally { await handle.close(); }
+}
+
 async function binary(root: string, preferred?: string, signal?: AbortSignal) {
   const name = process.platform === "win32" ? "git.exe" : "git";
   const folders = process.platform === "win32" ? ["C:\\Program Files\\Git\\cmd", "C:\\Program Files (x86)\\Git\\cmd", "C:\\ProgramData\\chocolatey\\bin"]
@@ -42,9 +55,11 @@ async function binary(root: string, preferred?: string, signal?: AbortSignal) {
       "/Applications/Xcode.app/Contents/Developer/usr/bin"]
     : ["/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin", "/home/linuxbrew/.linuxbrew/bin"];
   folders.unshift(...(process.env.PATH ?? "").split(delimiter).filter(isAbsolute));
-  const path = new Set(folders);
-  if (preferred && isAbsolute(preferred) && basename(preferred) === name && (path.has(dirname(preferred)) || standardGit(preferred))) {
-    folders.unshift(dirname(preferred));
+  const path = new Set(folders), selected = preferred?.trim();
+  const explicit = !!selected && selected !== name && selected !== "git";
+  if (explicit) {
+    if (!isAbsolute(selected) || basename(selected).toLowerCase() !== name || /[\0\r\n]|(?:^|[\\/])\.\.(?:[\\/]|$)/.test(selected)) throw new GitError("no-git");
+    folders.splice(0, folders.length, dirname(selected));
   }
   const outside = (file: string) => {
     const rel = relative(root.toLowerCase(), file.toLowerCase());
@@ -55,10 +70,11 @@ async function binary(root: string, preferred?: string, signal?: AbortSignal) {
   for (const dir of new Set(folders)) {
     if (process.platform === "darwin" && dir === "/usr/bin") continue;
     try {
-      const candidate = join(dir, name);
+      const candidate = explicit ? selected : join(dir, name);
       if (!outside(candidate) || /^(?:\\\\|\/\/)/.test(candidate)) continue;
       const file = await realpath(candidate);
-      if (seen.has(file) || !outside(file) || !path.has(dir) && !standardGit(file)) continue;
+      if (seen.has(file) || !outside(file) || process.platform === "darwin" && file === "/usr/bin/git") continue;
+      if (explicit && ((!path.has(dirname(file)) && !standardGit(file)) || !await nativeProgram(file))) continue;
       seen.add(file);
       await access(file, constants.X_OK);
       const git = new GitProcess(root, { binary: file });
