@@ -487,15 +487,18 @@
     outline: 2px solid var(--background-modifier-border-focus);
     outline-offset: 1px;
   }
+  /* No frame and no ground: what stands here belongs to the text above it, and an answer that grows here will be text itself. */
   .orbit-note-panel {
-    margin-block: 6px;
-    padding: 8px 10px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--radius-m);
-    background: var(--background-secondary);
+    margin-block-end: 6px;
     font-family: var(--font-interface);
     font-size: var(--font-ui-small);
     line-height: var(--line-height-normal);
     user-select: text;
+  }
+
+  .orbit-note-panel[data-beside] {
+    display: inline-flex;
+    margin: 0 0 0 4px;
+    vertical-align: middle;
   }
 }
