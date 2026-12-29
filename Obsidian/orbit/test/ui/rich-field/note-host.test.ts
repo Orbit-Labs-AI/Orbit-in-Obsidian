@@ -713,6 +713,33 @@ test(
   },
 );
 
+test("note marks name the source version and changes map both ways", { tags: ["editor.live-field"] }, async () => {
+  const host = createNoteHost();
+  let seen!: NoteMarkHost;
+  const watcher: ContributedNoteMarks = {
+    id: "mark.version",
+    data: {},
+    code: { watch(h) { seen = h; return () => {}; } },
+  };
+  host.activate({ triggers: () => [], noteMarks: () => [watcher], notePanels: () => [], isSuggestOpen: () => false });
+  const pane = new NotePaneHarness("one two", host.extension, { note: "A.md" });
+  await flushMicrotasks();
+  const before = seen.version;
+  const offsets: number[] = [];
+  seen.onChange((_spans, step) => {
+    if (step) offsets.push(step.mapPos(4), step.invertedDesc.mapPos(8));
+    seen.set([{ id: "two", from: 8, to: 11 }], seen.version);
+  });
+  pane.dispatch({ changes: { from: 0, insert: "new " } });
+  await flushMicrotasks();
+  assert.deepEqual(offsets, [8, 4]);
+  assert.notEqual(seen.version, before);
+  assert.equal(seen.set([{ id: "two", from: 4, to: 7 }], before), false);
+  assert.deepEqual(pane.collectDecorations().marks.map(m => m.from), [8]);
+  pane.destroy();
+  host.deactivate();
+});
+
 test(
   "editor.note-marks draws inline/line/block marks and badges, survives typing, works in two panes and popout, exposes no CodeMirror, and clears on module off and 10x toggle",
   { tags: ["editor.live-field"] },
