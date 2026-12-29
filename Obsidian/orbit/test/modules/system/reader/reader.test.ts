@@ -30,6 +30,7 @@ import {
 } from "../../../../src/ui/index.ts";
 import type { Declared } from "../../../../src/ui/shell/stage.ts";
 import { placesOf } from "../../../../src/ui/shell/ways.ts";
+import type { ModuleState } from "../../../../src/contracts/config.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 import { createStandinStay, loadRegisterSettings } from "../../config/standin.ts";
 
@@ -107,14 +108,14 @@ test("system.guide-reader: start does not unpack anything; first open unpacks la
     assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 }, "start must not unpack guide meta or body");
 
     // First openGuide call unpacks meta once (not body until the view renders)
-    const first = await world.finish(orbit.me.call(openGuide, { page: "tasks", section: "write" }));
+    const first = await orbit.me.call(openGuide, { page: "tasks", section: "write" });
     assert.deepEqual(first.out, { page: "tasks", section: "write" });
     assert.equal(ui.opened.length, 1);
     assert.equal(ui.opened[0]!.what, guideView);
     assert.deepEqual(guideUnpackCounts(), { meta: 1, body: 0 });
 
     // Second openGuide call reuses memoized meta without re-unpacking
-    await world.finish(orbit.me.call(openGuide, { page: "settings" }));
+    await orbit.me.call(openGuide, { page: "settings" });
     assert.deepEqual(guideUnpackCounts(), { meta: 1, body: 0 });
 
     // First loadGuideBody unpacks body once and memoizes
@@ -195,8 +196,8 @@ test("system.guide-reader: solo openGuide redirects team page to its common targ
   const packed = packGuide(repoRoot);
   setGuidePackForTest(packed);
   try {
-    const { device, orbit, world } = await openReaderDevice({ kind: "solo", name: "Personal" });
-    const redirected = await world.finish(orbit.me.call(openGuide, { page: "share-tasks", section: "give" }));
+    const { device, orbit } = await openReaderDevice({ kind: "solo", name: "Personal" });
+    const redirected = await orbit.me.call(openGuide, { page: "share-tasks", section: "give" });
     assert.deepEqual(redirected.out, { page: "tasks" });
     await device.close();
   } finally {
@@ -210,8 +211,21 @@ test("system.guide-reader: settings groups carry features for How this works whi
   const packed = packGuide(repoRoot);
   setGuidePackForTest(packed);
   try {
-    const { modules } = loadRegisterSettings();
-    const stay = createStandinStay(modules, { workspace: { kind: "solo" } });
+    const settings = loadRegisterSettings();
+    const byModule = new Map<string, typeof settings[number][]>();
+    for (const s of settings) {
+      const mod = s.id.split(".")[0]!;
+      byModule.set(mod, [...(byModule.get(mod) ?? []), s]);
+    }
+    const modules: ModuleState[] = [...byModule.entries()].map(([id, list]) => ({
+      id,
+      name: { zh: id, en: id },
+      what: { zh: id, en: id },
+      state: "running",
+      takes: [],
+      settings: list,
+    }));
+    const { stay } = createStandinStay({ modules, workspace: { kind: "solo" } });
     const rootGroups = buildTabGroups({ host: fakeHost("en"), stay, modules, language: "en" });
     const pages = rootGroups[0]!.rows.filter((r): r is Extract<typeof r, { groups: readonly unknown[] }> => "groups" in r);
     const general = pages.find(p => p.id === "general");
