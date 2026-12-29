@@ -4,8 +4,10 @@ import {
 } from "../../contracts/review.ts";
 import { sends, type ItemCode, type ItemNow, type Line, type Mark, type Row, type Seen } from "../../contracts/detail.ts";
 import { registerChanged, registeredFiles, type FileRegister } from "../../contracts/document.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { filesChanged, Refusal, type Context, type Draw, type Name, type Operation, type Stay } from "../../kernel/index.ts";
 import { ActionRow, AlertBar, Button, h, mount, PlainField, sentence, state, toast, type From, type Words } from "../../ui/index.ts";
+import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { reviewDiff } from "./diff.ts";
 import { findReviewsForFile, mergeReviews, noteTitle } from "./state.ts";
 
@@ -43,8 +45,10 @@ function follow(stay: Stay, tell: () => void) {
     void Promise.resolve().then(() => { queued = false; if (!ended && !stay.signal.aborted) tell(); });
   };
   const stop = [stay.live(reviews, {}, defer), stay.live(registeredFiles, {}, defer), stay.rights(defer)];
+  if (typeof stay.items === "function") stop.push(stay.items(identityReads, defer));
   stay.on(filesChanged, defer);
   stay.on(registerChanged, defer);
+  if (typeof stay.on === "function") stay.on(identityChanged, defer);
   return () => { ended = true; for (const end of stop) end(); };
 }
 
@@ -123,6 +127,14 @@ function actionsDraw(_context: Context): Draw {
 }
 
 export function page(context: Context, getRegister: () => Promise<FileRegister | undefined>): ItemCode {
+  let identityNow: IdentityReads | undefined;
+  const stopIdentity = context.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow = undefined; return; }
+    if (item.code) { identityNow = item.code; return; }
+    void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
+  });
+  context.defer(stopIdentity);
   return {
     watch(item, stay, show) {
       const key = item as ReviewKey;
@@ -177,6 +189,18 @@ export function page(context: Context, getRegister: () => Promise<FileRegister |
       },
     },
     choices: () => [],
-    nameOf: (_, value, stay) => stay.nameOf(String(value)),
+    nameOf: (of, value, stay) => {
+      if (of === "person") {
+        const [zh, en] = authorLabel(nameAuthor({ person: String(value) }, {
+          me: stay.me,
+          workspace: stay.workspace.kind,
+          device: context.device,
+          identity: identityNow,
+          nameOf: id => stay.nameOf(id),
+        }));
+        return stay.say({ zh, en });
+      }
+      return stay.nameOf(String(value));
+    },
   };
 }

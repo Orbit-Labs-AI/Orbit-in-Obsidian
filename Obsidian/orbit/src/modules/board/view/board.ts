@@ -1,11 +1,13 @@
 import { layouts, refusals, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
+import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
 import { deletedPlaces, listDeleted, priorities, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { asWritten, derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { asAct, dropOf, type Drop } from "../moves.ts"
+import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
 import { localDay } from "../../../shared/day.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { planDrop } from "../rows/drop.ts"
@@ -70,6 +72,9 @@ export class Board {
   readonly #projects = state<readonly Project[] | null>(null)
   readonly #sharedNames: Live<string>
   readonly #rights = state(0)
+  readonly #identity = state<IdentityReads | undefined>(undefined)
+  readonly #identityTick = state(0)
+  readonly #device: string
   readonly #call: Send
   readonly #moving = new Map<string, Promise<unknown>>()
   #now = new WeakMap<Item, ItemNow | null>()
@@ -78,6 +83,7 @@ export class Board {
 
   constructor(surface: Surface<Screen, Stay>, device: string) {
     this.surface = surface
+    this.#device = device
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
@@ -114,6 +120,17 @@ export class Board {
     })
     life.own(stay.rights(() => { this.#now = new WeakMap(); show(this.#rights, this.#rights.peek() + 1) }))
     life.own(stay.items(itemPages, all => { this.#now = new WeakMap(); this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }))
+    if (typeof stay.items === "function") {
+      life.own(stay.items(identityReads, all => {
+        const item = all[0]
+        if (!item) { this.#identity.value = undefined; return }
+        if (item.code) { this.#identity.value = item.code; return }
+        void item.load().then(code => { if (!life.ended) this.#identity.value = code }, () => {})
+      }))
+    }
+    if (typeof stay.on === "function") {
+      stay.on(identityChanged, () => { this.#identityTick.value += 1 })
+    }
 
     const day = () => { this.today.value = localDay(clock.now()) }
     const alarm = () => { day(); life.after(untilMidnight(clock.now()), alarm) }
@@ -139,6 +156,8 @@ export class Board {
     this.#sharedNames = derived(() => [...sharedNames(this.known.value)].sort().join("\n"))
     this.source = derived(() => {
       const language = host.language.value
+      void this.#identity.value
+      void this.#identityTick.value
       return sourceOf({ say: name => name[language], person: one => this.person(one), personOf: id => this.personOf(id), fileOf: key => this.fileName(key), items: this.tasks.value?.items ?? [], projects: this.projects.value, known: this.known.value }, { me: stay.me, today: this.today.value, workspace: stay.workspace.kind })
     })
     this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value))
@@ -162,11 +181,33 @@ export class Board {
   get alone() { return this.stay.workspace.kind === "solo" }
   get people() { return !this.alone || this.known.value.length > 0 }
   chips() { return Object.entries(CHIPS).filter(([, chip]) => !(this.alone && chip.for)) }
-  person(one: Assignee): string {
-    const name = this.code.value?.nameOf("assignees", one, this.stay) ?? (one.to === "agent" ? one.agent : one.person)
-    return one.to === "agent" && this.#sharedNames.value.split("\n").includes(one.agent) ? `${name} (${this.person({ to: "person", person: one.person })})` : name
+  author(input: AuthorInput) {
+    void this.#identityTick.value
+    const nameOf = typeof this.stay.nameOf === "function" ? (id: string) => this.stay.nameOf(id) : undefined
+    return nameAuthor(input, {
+      me: this.stay.me,
+      workspace: this.stay.workspace.kind,
+      device: this.#device,
+      identity: this.#identity.value,
+      nameOf,
+    })
   }
-  personOf(id: string) { return this.code.value?.nameOf("person", id, this.stay) ?? id }
+  authorWords(input: AuthorInput): Words {
+    return authorLabel(this.author(input))
+  }
+  person(one: Assignee): string {
+    const lang = this.surface.ground.host.language.value === "zh" ? 0 : 1
+    if (one.to === "agent") {
+      const named = this.author({ person: one.person, agent: one.agent })
+      const name = named.name[lang]
+      return this.#sharedNames.value.split("\n").includes(one.agent) ? `${name} (${this.personOf(one.person)})` : name
+    }
+    return this.personOf(one.person)
+  }
+  personOf(id: string) {
+    const lang = this.surface.ground.host.language.value === "zh" ? 0 : 1
+    return this.author({ person: id }).name[lang]
+  }
   fileName(key: string) { const name = this.stay.nameOf(key as Key); return name.includes("/") ? name.slice(name.lastIndexOf("/") + 1) : name }
 
   set(change: { readonly [K in keyof BoardView]?: BoardView[K] | undefined }) {
@@ -333,6 +374,7 @@ export class Board {
     const holds = (row: Task) => name === "assignees" || name === "tags" || same(row[name], seen) || this.#last !== null && "act" in this.#last.back && this.stay.wrote(taskRecords, item.key, name)?.act === this.#last.back.act
     return this.act(item, revision => write({ key: item.key, title: item.title, revision: revision(item.key) }, change), event, () => fill(words.saved, { title: item.title }), { ...asks && { asks }, holds })
   }
+  changedStamp(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name) }
   changedBy(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name)?.by }
   isNow(item: Item, title = item.title) {
     return (row: Task | undefined): Words => {

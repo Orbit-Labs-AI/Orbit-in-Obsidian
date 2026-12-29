@@ -230,7 +230,16 @@ export const moveCard = operation({
       to.status && statuses[to.status][language], to.priority && priorities[to.priority][language],
       to.project !== undefined && (to.project === null ? taskKind.fields.project.none[language] : nameOf(to.project)),
       to.parent !== undefined && (to.parent === null ? noParent[language] : nameOf(to.parent)),
-      ...(to.assignees?.add ?? []).map(one => `+ ${nameOf(one.to === "agent" ? one.agent : one.person)}`), ...(to.assignees?.remove ?? []).map(one => `− ${nameOf(one.to === "agent" ? one.agent : one.person)}`),
+      ...(to.assignees?.add ?? []).map(one => {
+        if (one.to === "agent") return `+ ${one.agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent"}`
+        const who = nameOf(one.person)
+        return `+ ${who !== one.person ? who : (language === "zh" ? "一位成员" : "a person")}`
+      }),
+      ...(to.assignees?.remove ?? []).map(one => {
+        if (one.to === "agent") return `− ${one.agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent"}`
+        const who = nameOf(one.person)
+        return `− ${who !== one.person ? who : (language === "zh" ? "一位成员" : "a person")}`
+      }),
       to.rank !== undefined && taskKind.fields.rank.name[language],
     ].filter(Boolean)
     return language === "zh" ? `移动“${nameOf(task)}”：${parts.join("，")}` : `Move ${nameOf(task)}: ${parts.join(", ")}`

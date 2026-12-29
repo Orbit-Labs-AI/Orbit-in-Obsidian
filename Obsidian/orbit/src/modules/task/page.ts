@@ -1,12 +1,13 @@
 import type { Choice, ItemCode, ItemNow, Line, Mark, Row, Seen, Step, Told } from "../../contracts/detail.ts";
 import { act } from "../../contracts/detail.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { projects } from "../../contracts/project.ts";
 import {
   archiveTask, assignTask, cancelTask, deleteTask, finishTask, moveTask, reopenTask, restoreTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
@@ -237,7 +238,10 @@ class Source {
     if (this.#shows.size > 1) show();
     else {
       const tell = () => { this.#index = undefined; for (const each of [...this.#shows]) each(); };
-      this.#stops = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell), this.work.sources.watch(this.stay, tell)];
+      const stops: Stop[] = [this.stay.live(tasks, {}, tell), this.stay.live(projects, {}, tell), this.stay.rights(tell), this.work.sources.watch(this.stay, tell)];
+      if (typeof this.stay.items === "function") stops.push(this.stay.items(identityReads, tell));
+      if (typeof this.stay.on === "function") this.stay.on(identityChanged, tell);
+      this.#stops = stops;
     }
     return () => {
       if (!this.#shows.delete(show) || this.#shows.size) return;
@@ -247,6 +251,21 @@ class Source {
     };
   }
 
+  #identity: IdentityReads | undefined;
+  setIdentity(identity: IdentityReads | undefined) { this.#identity = identity; }
+  named(input: AuthorInput) {
+    return nameAuthor(input, {
+      me: this.stay.me,
+      workspace: this.stay.workspace.kind,
+      device: this.work.context.device,
+      identity: this.#identity,
+      nameOf: id => this.stay.nameOf(id),
+    });
+  }
+  authorText(input: AuthorInput): string {
+    const [zh, en] = authorLabel(this.named(input));
+    return this.stay.say({ zh, en });
+  }
   find(key: TaskKey) { return this.stay.get(tasks, key) ? this.index.rows.get(key) : this.work.deleted(this.stay, key); }
   name(project: Key<"project"> | null) { return project && this.stay.get(projects, project)?.name; }
   held(row: Task) { return rights(this.work.context, this.stay, this.stay.by, row); }
@@ -269,7 +288,11 @@ class Source {
     };
     if (!index.rows.has(key)) {
       const by = authorOf(row.$.last), at = writtenAt(row.$.last), day = at ? { day: localDay(at) as Day } : undefined;
-      const who = by?.agent ? by.agent.id : solo ? undefined : by ? { person: by.person } : undefined;
+      const who = by?.agent
+        ? this.authorText(row.$.last)
+        : solo
+          ? (by && this.named(row.$.last).otherDevice ? this.authorText(row.$.last) : undefined)
+          : by ? { person: by.person } : undefined;
       const line: Line = day
         ? { words: who ? says.deletedBy : !solo && !by ? says.deletedByUnknown : says.deletedOn, with: { day, ...who && { person: who } } }
         : { words: who ? says.deletedByNoDay : !solo && !by ? says.deletedUnknown : says.deletedNoDay, with: { ...who && { person: who } } };
@@ -306,10 +329,29 @@ class Source {
 }
 
 export function page(work: Work): ItemCode {
+  let identityNow: IdentityReads | undefined;
   const sources = new WeakMap<Stay, Source>();
+  const liveSources = new Set<Source>();
+  const stopIdentity = work.context.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow = undefined; for (const source of liveSources) source.setIdentity(undefined); return; }
+    if (item.code) { identityNow = item.code; for (const source of liveSources) source.setIdentity(item.code); return; }
+    void item.load().then(code => {
+      if (work.context.signal.aborted) return;
+      identityNow = code;
+      for (const source of liveSources) source.setIdentity(code);
+    }, () => {});
+  });
+  work.context.defer(() => { stopIdentity(); liveSources.clear(); });
   const of = (stay: Stay) => {
     let source = sources.get(stay);
-    if (!source) sources.set(stay, source = new Source(work, stay));
+    if (!source) {
+      source = new Source(work, stay);
+      source.setIdentity(identityNow);
+      sources.set(stay, source);
+      liveSources.add(source);
+      stay.signal.addEventListener("abort", () => { liveSources.delete(source!); }, { once: true });
+    }
     return source;
   };
   const rows = (draw: (row: Task, source: Source, readOnly: boolean) => readonly Row[]) => ({
@@ -337,11 +379,29 @@ export function page(work: Work): ItemCode {
     for (const row of source.index.rows.values()) for (const one of source.held(row).held.assignees) add(one);
     return [...found.values()];
   };
+  const sayAuthor = (input: AuthorInput, stay: Stay): string => {
+    const [zh, en] = authorLabel(nameAuthor(input, {
+      me: stay.me,
+      workspace: stay.workspace.kind,
+      device: work.context.device,
+      identity: identityNow,
+      nameOf: id => stay.nameOf(id),
+    }));
+    return stay.say({ zh, en });
+  };
   const nameOf = (of: string, value: unknown, stay: Stay): string => {
     if (of === "project") return stay.get(projects, value as Key<"project">)?.name ?? stay.say(says.away);
     if (of === "parent") return stay.get(tasks, value as TaskKey)?.title ?? stay.say(says.away);
-    if (of === "assignees") { const one = value as Assignee; return one.to === "agent" ? one.agent : nameOf("person", one.person, stay); }
-    return value === stay.me ? stay.say({ zh: "我", en: "Me" }) : String(value);
+    if (of === "assignees") {
+      const one = value as Assignee;
+      return one.to === "agent"
+        ? sayAuthor({ person: one.person, agent: one.agent }, stay)
+        : sayAuthor({ person: one.person }, stay);
+    }
+    if (of === "person" || of === "askedBy" || of === "acceptor" || of === "editors") {
+      return sayAuthor({ person: String(value) }, stay);
+    }
+    return String(value);
   };
 
   return {
