@@ -30,9 +30,10 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
     const args=screen.input as Args|undefined;
     const path=args?.path??ui.note.peek()?.path;
     const bib=args?.text?.startsWith("@")?parseFile(args.text).rows[0]:undefined;
-    const query=state(bib?.title??args?.text??""), candidates=state<readonly c.Candidate[]>([]), last=state(""),report=state("");
+    const kept=(screen.look??{}) as {readonly query?:unknown;readonly unconfirmed?:unknown;readonly dupes?:unknown};
+    const query=state(bib?.title??args?.text??(typeof kept.query==="string"?kept.query:"")), candidates=state<readonly c.Candidate[]>([]), last=state(""),report=state("");
     const title=pair(cite?c.citeDialog.name:c.referencesView.name);
-    const filter=state(false),dupes=state(false),narrow=state(true),exporting=state(false),dest=state("References.bib");
+    const filter=state(kept.unconfirmed===true),dupes=state(kept.dupes===true),narrow=state(true),exporting=state(false),dest=state("References.bib");
     const picked=c.openReferences.input.check(screen.input);
     if(!cite && picked.ok && picked.value.reference) void ui.open(c.referenceDialog,{reference:picked.value.reference});
     async function choose(reference:Reference) {
@@ -51,6 +52,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
     }
     mount(screen,stay,surface=>{
       surface.title(title);
+      if(!cite) surface.life.effect(()=>{screen.keep?.({query:query.value,unconfirmed:filter.value,dupes:dupes.value});});
       surface.life.size(screen.el,box=>{narrow.value=box.width<510;});
       const all=surface.live<Ref>(c.references,{where:(row:Ref)=>!row.into});
       return ()=>{

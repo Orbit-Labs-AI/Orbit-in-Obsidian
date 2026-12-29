@@ -401,7 +401,7 @@ test("the registered owners check actual changes, including undo and conflict ch
     of: contract({ id: of.id, collections: of.collections!, gives: of.gives?.filter(g => g.to === recordRules) ?? [] }),
     load: async () => ({ default: () => ({}) }),
   }));
-  const device = new Device(world, [...access, ...installed], "ann");
+  const device = new Device(world, [...access, ...installed], "ann", { privacy: { tell() {} } });
   device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
   const orbit = await device.open();
   t.after(() => device.close());
@@ -435,7 +435,8 @@ test("the registered owners check actual changes, including undo and conflict ch
   const review = row("review.reviews", "review:one", { "decisions/answer": decision });
   const snapshot = row("review.texts", "review-text:one", { text: "Reviewed" });
   const records = [reminders, route, file, publication, view, project, mark, startup, tabs, offer, config, letter, receipt, link, move, outcome, edit, report, review, snapshot];
-  await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.seed", do: records }));
+  await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.seed", do: records.filter(record => record !== tabs) }));
+  await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.seed", do: [tabs] }, undefined, undefined, true));
   const changes = [file, publication].map(({ in: name, id }) => ({ in: name, id, seen: [], set: { path: "After.md" } }));
   await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.rename", do: changes }));
   const may = (record: Change, by: By, set?: Change["set"], operation: Operation = resolveConflict) => guard.may({
