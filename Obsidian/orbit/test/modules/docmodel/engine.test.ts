@@ -28,7 +28,7 @@ test("a person, a colleague and an agent write into one note at once on the real
     pages.seed(PATH, (d.chance(0.3) ? "\uFEFF" : "") + Array.from({ length: 8 }, (_, i) => "B" + i + ". Some words about it, state s0.").join("\n\n").replaceAll("\n", ends) + ends)
     const notes = new Notes({
       pages: pages.service, signal: stop.signal, guards: () => [], exists: path => pages.files.has(path), disk: async () => { throw new Error("No key is used here.") }, keyOf: () => null, lost: "", soon: () => {}, mount: () => ({ draw() {}, end() {} }),
-      intents: { get: key => intents.get(key), async set(key, intent) { await null; intents.set(key, intent) } },
+      intents: { get: key => intents.get(key), async set(key, intent) { await null; intents.set(key, intent) }, async drop(key) { intents.delete(key) } },
     })
     const open: MemoryPane[] = [], state = new Map<number, string>(), said: string[] = [], answers: string[] = []
     let n = 0

@@ -432,9 +432,9 @@ export const checked = (tree: MarkdownTree, changes: readonly Change[], guards: 
 const inWords = (tree: MarkdownTree) => unitsOf(tree).all.map(({ block }) => `${pathOf(tree, block)} ${tree.source(block)}`)
 /**
  * What the changes do outside the regions of `own`, as edits that `plan` takes to the same blocks. null: they can't be said so.
- * Inside is only what lies in one of these regions before and after.
+ * Inside is only what lies in one of these regions before and after. No edit may span a region of `others`.
  */
-export function editsOutside(tree: MarkdownTree, changes: readonly Change[], own: readonly Guard[]): readonly Edit[] | null {
+export function editsOutside(tree: MarkdownTree, changes: readonly Change[], own: readonly Guard[], others: readonly Guard[] = []): readonly Edit[] | null {
   const spans = own.flatMap(({ regions }) => [...regions(tree)]), regionOf = ({ from, to }: Change) => spans.find(span => span.from <= from && to <= span.to && (to > from || (span.from < from && from < span.to)))
   const inner = changes.filter(change => regionOf(change)), moves = Edits.of(inner), kept = inner.length ? reparse(tree, inner) : tree, now = own.flatMap(({ regions }) => [...regions(kept)])
   const isInside = inner.every(change => { const span = regionOf(change)!, from = moves.mapPos(span.from, -1), to = moves.mapPos(span.to, 1); return from === to || now.some(region => region.from === from && region.to === to) })
@@ -442,6 +442,6 @@ export function editsOutside(tree: MarkdownTree, changes: readonly Change[], own
   if (!outer.length) return []
   const wanted = reparse(tree, outer)
   if (wanted.text === tree.text) return []
-  const edits = wayBack(wanted, tree), said = edits.length ? plan(tree, edits, place => proveInSource(tree, place)) : null
+  const edits = wayBack(wanted, tree), said = edits.length ? plan(tree, edits, place => proveInSource(tree, place), others) : null
   return said && !("refused" in said) && inWords(said.after).join("\0") === inWords(wanted).join("\0") ? edits : null
 }
