@@ -1,4 +1,5 @@
-import type { Actor, Known, RecordRule } from "../../contracts/access.ts";
+import { madeBy } from "../../shared/held.ts";
+import { recordAccess, type Actor, type Known, type RecordChange, type RecordRule } from "../../contracts/access.ts";
 import type { AnyCollection, Change, Each, Look, May, Solid } from "../../kernel/index.ts";
 
 type Values = Readonly<Record<string, unknown>>;
@@ -45,6 +46,17 @@ function values(of: AnyCollection, set: Values, before?: Values): Values {
 export function known(look: Look, of: AnyCollection, key: string, deleted = false): Known<AnyCollection> | null {
   const before = look.get(of, key) ?? (deleted ? look.deleted(of, key) : undefined);
   return before ? { before, wrote: (field, member) => look.wrote(of, key, field, member) } : null;
+}
+
+export function mayRevertOwnWrite<C extends AnyCollection>(change: RecordChange<C>, by: Actor): May {
+  if (!by.restores) return recordAccess(true);
+  if (by.agent || change.is === "create") return recordAccess(false);
+  if (change.is === "change") {
+    const stamp = change.wrote(change.field);
+    return recordAccess(!!stamp && madeBy(stamp, by));
+  }
+  const { made, last } = change.before.$;
+  return recordAccess(madeBy(made, by) && madeBy(last, by));
 }
 
 export function effects(look: Look, changes: readonly Change[], actor: Actor, visible?: Look) {

@@ -28,7 +28,7 @@ test("the device starts the guarded recorder without opening a page, follows bot
     async saves() { throw new Error("no history"); }, async worktrees() { throw new Error("no worktrees"); },
     async excluded() { return { entries: [{ path: "held.md", why: "busy" }], next: null }; },
   };
-  const world = new World(), device = new Device(world, [...modules.filter(({ of }) => ["sync", "guard", "docmodel"].includes(of.id)), entry]);
+  const world = new World(), device = new Device(world, [...modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id)), entry]);
   device.setup = () => ({ person: "me", workspace: { kind: "solo", name: "Vault" }, environment: { device: "computer" }, services: [offer(gitDesk, desk)] });
   const orbit = await device.open();
   t.after(async () => { await device.close(); assert.equal(life?.aborted, true); });
