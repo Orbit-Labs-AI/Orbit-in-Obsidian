@@ -86,7 +86,7 @@ export const guardReasons = {
 
 export type GuardReason = keyof typeof guardReasons;
 export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
-type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
+type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces, scope?: "history") => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
   readonly limit: number;
