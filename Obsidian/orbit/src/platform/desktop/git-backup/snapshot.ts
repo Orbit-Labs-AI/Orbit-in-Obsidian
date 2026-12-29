@@ -2,7 +2,7 @@ import { logFolder } from "../../../shared/orbit-root.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 import { readLine } from "../../../kernel/store/act.ts";
-import { commitTitle, Conversions, freezeBatch, ignoredPaths, pathIssue, reversions, revisions, shareIssue, Spellings, unchanged, type SourceFiles } from "../git-carrier/outgoing.ts";
+import { commitTitle, Conversions, freezeBatch, ignoredPaths, pathIssue, reversions, revisions, shareIssue, Spellings, unchanged, logPieces, type SourceFiles } from "../git-carrier/outgoing.ts";
 import { Trouble } from "../git-carrier/trouble.ts";
 import { most } from "../git-carrier/left-out.ts";
 
@@ -92,7 +92,8 @@ export async function snapshot(source: Source, plan: Plan, signal: AbortSignal) 
     });
     const checked = new Map(files.map(file => [file.path, file.gone ? undefined : file.version]));
     if (!current()) throw new Trouble("policy");
-    for (const [path, why] of await guard.going(files, signal)) held.set(path, why);
+    const logs = await logPieces(source, files, tracked, new Set(files.map(file => file.path)), true, () => true, signal);
+    for (const [path, why] of await guard.going(files, signal, logs)) held.set(path, why);
     for (const file of files) {
       const issue = shareIssue(file.path, file.ignored, guard);
       if (issue && !held.has(file.path)) held.set(file.path, issue);

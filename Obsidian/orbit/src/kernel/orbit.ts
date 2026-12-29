@@ -1038,7 +1038,7 @@ export class Orbit {
         if (!this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) throw new Refusal("forbidden", "Only the roster owner can check team records");
         return this.store.teamRights.review(judge, alive.signal, known);
       },
-      inspectLog: (name, raw) => this.store.log.decode(name, raw),
+      inspectLog: (name, raw) => this.store.log.decode(name, raw, false, true),
       preservesLog: (original, candidate) => this.store.preservesLog(original, candidate),
       acceptedErases: () => this.store.acceptedErases(),
       unbackedErases: () => this.store.unbackedErases(),

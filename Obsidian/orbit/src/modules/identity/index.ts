@@ -198,7 +198,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         }
         if (next !== own) list.set(me.key, next);
       }
-      return rules.hasLeft(list.get(me.key)!) ? undefined : rules.hear(list, me, found);
+      return rules.hasLeft(list.get(me.key)!) ? undefined : rules.hear(list, me, found, found.keys(), adminOf());
     };
 
     const keep = (tx: Tx, list: Map<Source, Row>, found: Found) => {
@@ -206,7 +206,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         const own = list.get(me.key)!, called = myself()?.name ?? own.beforeJoin ?? first.called;
         if (own.card && own.card.called !== called) list.set(me.key, { ...own, card: { ...own.card, called } });
       }
-      const card = rules.ownCard(list, me, found.get(me.key), tx.get(known, me.key)?.card);
+      const card = rules.ownCard(list, me, found.get(me.key), tx.get(known, me.key)?.card, adminOf());
       save(tx, list.set(me.key, { ...list.get(me.key)!, card }).values());
     };
 
@@ -229,7 +229,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         const changed = Array.isArray(row) ? row : [row];
         for (const one of changed) list.set(one.source, one);
         const others = changed.filter(one => one.source !== me.key).map(one => one.source);
-        keep(tx, others.length ? rules.hear(list, me, found, others) : list, found);
+        keep(tx, others.length ? rules.hear(list, me, found, others, adminOf()) : list, found);
       },
     });
 
@@ -248,15 +248,27 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const roster = directory(context, now, me, announce);
     let chain: Maintainers | undefined;
     let stopChain: (() => void) | undefined;
-    if (team) {
-      context.defer(context.items(maintainers, ([item]) => {
-        stopChain?.();
-        chain = item?.code;
-        stopChain = chain?.watch(() => context.work.once("maintainers", "now", turn => { announce(turn); }));
-      }));
-      context.defer(() => { stopChain?.(); });
-    }
     const maintains: Maintains = person => chain?.maintains(person) ?? null;
+    const selfIsAdmin = (admin: PersonId): boolean => {
+      if (me.person === admin) return true;
+      const ownMember = roster.list().find(member => member.me);
+      return ownMember?.stands === "confirmed" && !ownMember.left && ownMember.key === admin;
+    };
+    const adminOf = (): rules.AdminCheck => {
+      if (!team || !chain) return null;
+      const admin = chain.administrator();
+      if (!admin) return null;
+      return person => {
+        if (person === admin) return true;
+        if (person === me.person) return selfIsAdmin(admin);
+        const entry = roster.of(person);
+        return entry?.stands === "confirmed" && entry.key === admin;
+      };
+    };
+    const isAdmin = (): boolean => {
+      const check = adminOf();
+      return check !== null && (typeof check === "function" ? check(me.person) : check === me.person);
+    };
     const verifiedRole = (ids: readonly PersonId[]): "administrator" | "maintainer" | null => {
       if (!team || !chain) return null;
       const admin = chain.administrator();
@@ -281,7 +293,16 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         schedulePublish();
       });
     context.live(devices, {}, refresh);
-    if (team) context.live(people, {}, () => { refresh(); places!.again(); });
+    if (team) {
+      context.live(people, {}, () => { refresh(); places!.again(); });
+      context.defer(context.items(maintainers, ([item]) => {
+        stopChain?.();
+        chain = item?.code;
+        if (chain) refresh();
+        stopChain = chain?.watch(() => context.work.once("maintainers", "now", turn => { refresh(); announce(turn); }));
+      }));
+      context.defer(() => { stopChain?.(); });
+    }
     const previous = new Map<Source, Rec<typeof known>>();
     context.live(known, {}, (rows, change, caller) => {
       if (over()) return;
@@ -347,12 +368,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           }),
           stoppedKeys,
           restoredConflict: own.conflict,
-          waiting: rules.waitingCount(list, me, claims.keys()),
+          waiting: rules.waitingCount(list, me, claims.keys(), adminOf()),
           others: [...(host.others ?? [])],
         };
       },
       localAgents: () => reads.here().agents,
-      owner: key => rules.owner(now(), me, first, key),
+      owner: key => rules.owner(now(), me, first, key, adminOf()),
       byline: wrote => {
         const line = rules.byline(now(), me, first, wrote, claimOf, language(), host.former);
         const shown = team ? inTeam(line, wrote, me, roster.of, claiming) : line;
@@ -363,29 +384,30 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         const label = context.get(earlierNames, login)?.label;
         return label && label !== login ? { ...shown, name: label + " (@" + login + ")" } : shown;
       },
-      who: (id, written) => rules.who(now(), me, id, written, isPrivate(written)),
-      author: wrote => rules.author(now(), me, wrote, isPrivate(wrote)),
+      who: (id, written) => rules.who(now(), me, id, written, isPrivate(written), adminOf()),
+      author: wrote => rules.author(now(), me, wrote, isPrivate(wrote), adminOf()),
       mine: () => {
         const ids = rules.mine(now(), me);
         if (!team || over()) return ids;
         return [...new Set([...ids, ...roster.list().filter(member => member.me).flatMap(({ key }) => roster.of(baseOf(key))?.key === key ? [key, baseOf(key)] : [key])])];
       },
       devicesOf: person => rules.devicesOf(now(), me, claims, person),
-      places: () => rules.places(now(), me),
-      verify: (purpose, signed) => rules.verify(now, me, purpose, signed),
+      places: () => rules.places(now(), me, adminOf()),
+      verify: (purpose, signed) => rules.verify(now, me, purpose, signed, adminOf()),
       isHere: to => host.key !== null && !over() && to.key === me.key && to.device === me.device,
-      answers: agent => rules.answers(now(), me, agent),
-      mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to),
-      vouches: (key, device, person, act) => act ? rules.signedFor(now(), me, claims, key, device, person, act) : rules.vouches(now(), me, key, device, person),
+      answers: agent => rules.answers(now(), me, agent, me.key, adminOf()),
+      mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to, adminOf()),
+      vouches: (key, device, person, act) => act ? rules.signedFor(now(), me, claims, key, device, person, act, adminOf()) : rules.vouches(now(), me, key, device, person, adminOf()),
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
       isCurrent: () => context.newest(devices)?.read === heard || (isAwaited = true, false),
     };
 
     const unanswered = () => {
       const list = effective();
+      const admin = adminOf();
       return [...claims.values()].map(({ card }) => card).filter(({ key }) => {
         const row = list.get(key);
-        return key !== me.key && !rules.isGone(list, me, key) && (!row || (!row.self && row.answer === null));
+        return key !== me.key && !rules.isGone(list, me, key, admin) && (!row || (!row.self && row.answer === null));
       });
     };
 
@@ -410,7 +432,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         linkRecords: byHand<Of<typeof linkRecords.input>>((list, { source }, found) =>
           rules.claim(list, me, source, found.get(source), true),
         ),
-        listAgents: (_, eye) => [...rules.places(listOf(eye), me)],
+        listAgents: (_, eye) => [...rules.places(listOf(eye), me, adminOf())],
         listDevices: async (_, eye) => {
           await read(_, eye);
           const found = foundIn(eye);
@@ -419,7 +441,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             ? existing
             : rules.begin(me, first, listOf(eye, host.previous ?? rules.unsignedKey(me.device)), host.previous, host.former, found);
           const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
-          return [...rules.rows(list, me, first, found.values(), seenAt, host.former)];
+          return [...rules.rows(list, me, first, found.values(), seenAt, host.former, adminOf())];
         },
         keepFolders: { async run(_, turn) { await places?.run(turn); } },
         planFolder: planned,
@@ -484,7 +506,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           },
         },
         trustDevice: byHand<Of<typeof trustDevice.input>>((list, input, found) =>
-          acceptDevices(list, me, input, found, team),
+          acceptDevices(list, me, input, found, team, adminOf()),
         ),
         unlinkRecords: byHand<Of<typeof unlinkRecords.input>>((list, { source, undecided }, found, tx) => {
           if (tx.by.agent && list.get(source)?.answer === "yes") throw new Refusal("person-only", identityRefusals["person-only"]);
@@ -531,14 +553,14 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.card": drawCard,
         "identity.reads": reads,
         "identity.members": roster,
-        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, role: memberRole, folders: () => places!.waits() } : undefined),
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, isAdmin, role: memberRole, folders: () => places!.waits() } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
         "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host?.language : undefined, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
         "identity.workspace": drawWorkspace,
         "identity.waiting": waitingForDevices(context, async eye => {
           await read(undefined, eye);
           const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
-          return [...rules.rows(listOf(eye), me, first, foundIn(eye).values(), seenAt)];
+          return [...rules.rows(listOf(eye), me, first, foundIn(eye).values(), seenAt, undefined, adminOf())];
         }),
       },
     };

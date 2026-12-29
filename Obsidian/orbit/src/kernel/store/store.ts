@@ -9,7 +9,7 @@ import { decoded, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
 import { TeamRights, type TeamAct } from "./team-rights.ts";
-import { withoutCollections } from "./scrub-legacy.ts";
+import { SCRUBBED, withoutCollections } from "./scrub-legacy.ts";
 import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
@@ -204,7 +204,9 @@ export class Store {
 
   preservesLog(original: Act, candidate: Act): boolean {
     if ((candidate.erase || candidate.redacted) && !this.log.signed.has(candidate)) return false;
+    if (this.log.signed.has(original) && (candidate.op !== SCRUBBED || candidate.do.length > 0) && !this.log.signed.has(candidate)) return false;
     if (JSON.stringify(original) === JSON.stringify(candidate)) return true;
+    if (canonical(withoutCollections(this.#neverShared)(original)) === canonical(candidate)) return true;
     if (!candidate.redacted) return false;
     const targets = new Set<string>(), eraseActs = new Set<ActId>();
     for (const c of candidate.do) if (c.redacted) {
