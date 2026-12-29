@@ -1,1 +1,1 @@
-export const { Scope, getIcon, Menu, Modal, Notice, PluginSettingTab, Setting } = window.orbitProof.obsidian;
+export const { Platform, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, Menu, Modal, Notice, PluginSettingTab, Setting } = window.orbitProof.obsidian;

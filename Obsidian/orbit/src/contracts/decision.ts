@@ -261,7 +261,7 @@ export const decisionRefusals = {
   "ballots-cast": { zh: "已经有人投票。请说明只是更正，还是换了问题重新投。", en: "People have voted. Say whether this is only a correction, or a new question that everybody answers again." },
   "too-few": { zh: "投票的人还不够，不能现在结束。可以改设截止时间。", en: "Too few have voted to end it now. You can set a deadline instead." }, tied: { zh: "平票，由平票拍板人选定", en: "It is a tie; the tie-breaker chooses" },
   "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
-  "draft-first": { zh: "Agent 只能先存为草稿，开始投票要由人同意", en: "An agent makes a draft; a person agrees before the vote starts" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
+  "draft-first": { zh: "请先创建草稿，再开始投票", en: "Create a draft before starting a vote" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
   deadline: { zh: "请给出新的截止时间，或写明不设截止时间。", en: "Say until when people can vote, or that there is no deadline." },
   unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
   "unknown-person": { zh: "请先确认你的身份。", en: "Confirm your identity first." },
@@ -342,16 +342,16 @@ export const updateDecision = operation({
 
 const words = { question: maybe(f.question), options: maybe(list(shape({ id: optionId, words: text(limits.option) }), limits.options, { zh: "改写哪些选项", en: "Options with new words" })) };
 export const correctWording = operation({
-  id: "decision.correct", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "never",
+  id: "decision.correct", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "may",
   name: { zh: "更正措辞", en: "Correct the wording" },
-  what: { zh: "改正错字或说法，意思不变：已投的票照样算数。已有结果时，要先重新决定。只能由人做。", en: "Mends a slip without changing the meaning: votes go on counting. What has been decided has to be reopened first. Only a person does this." },
+  what: { zh: "改正错字或说法，意思不变：已投的票照样算数。只有人能保留已投的票。Agent 可在投票前更正，投票后请用 decision.reword 重新提问。", en: "Corrects a slip without changing the meaning. Only a person can keep existing votes. An agent can correct before a ballot is cast or use decision.reword to ask anew." },
   input: shape({ decision: it, wording: seen, ...words }), output: written,
   writes: [writes(decisions, { fields: ["question", "options", "same"] })],
-  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option", "decided"),
+  refuses: refuses("reworded", "competing", "untitled", "no-option", "same-option", "decided", "ballots-cast"),
   says: saysOf({ zh: "更正措辞", en: "Correct the wording" }),
 });
 export const reword = operation({
-  id: "decision.reword", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "never",
+  id: "decision.reword", feature: "decision.wording", does: "write", when: { workspace: "team" }, agent: "may",
   name: { zh: "换个问题重新投", en: "Ask anew" },
   what: { zh: "真正改变问题、选项或答法，所有人重新投票；原来的票保留在历史里。", en: "Really changes the question, the options or how one answers. Everybody votes again; the old votes stay in the history." },
   input: shape({
@@ -364,7 +364,7 @@ export const reword = operation({
   says: saysOf({ zh: "换个问题重新投", en: "Ask anew" }),
 });
 export const startVote = operation({
-  id: "decision.start", feature: "decision.start-end", does: "write", when: { workspace: "team" }, agent: "asks",
+  id: "decision.start", feature: "decision.start-end", does: "write", when: { workspace: "team" }, agent: "may",
   name: { zh: "开始投票", en: "Start the vote" }, what: { zh: "把草稿交给大家投票，投票人随即看到。", en: "Opens a draft for votes. The voters see it at once." },
   input: shape({ decision: it, review: maybe(review), rules: draftRules, closes: maybe(orNull(either(day(), moment()))) }), output: written,
   writes: [writes(decisions, { fields: ["asked", "closes", "voters", "quorum", "tieBreaker", "several", "own", "majority"] })],
@@ -417,9 +417,9 @@ export const conclude = operation({
 });
 
 export const applyDecision = operation({
-  id: "decision.apply", feature: "decision.apply", does: "write", agent: "never", shown: true, when: { workspace: "team" },
+  id: "decision.apply", feature: "decision.apply", does: "write", agent: "may", when: { workspace: "team" },
   name: { zh: "落实结果", en: "Carry it out" },
-  what: { zh: "一次完成结果带来的改动：开始、取消或交办相关任务，新建后续任务。先逐项列出，确认后才写入；笔记不变，其中的卡片会显示结果。", en: "Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Each is listed before anything is written. Notes stay as they are; their card shows the outcome." },
+  what: { zh: "一次完成结果带来的改动：开始、取消或交办相关任务，新建后续任务。按看到的决策版本执行，可撤销。笔记不变，其中的卡片会显示结果。", en: "Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Uses the decision revision you saw and offers Undo. Notes stay as they are; their card shows the outcome." },
   input: shape({ decision: it, review, ...steps }),
   output: written,
   writes: [writes(decisions, { fields: ["applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
@@ -439,7 +439,7 @@ export const reopenDecision = operation({
 });
 
 export const archiveDecision = operation({
-  id: "decision.archive", feature: "decision.archive", does: "write", agent: "asks",
+  id: "decision.archive", feature: "decision.archive", does: "write", agent: "may",
   name: { zh: "归档决策", en: "Archive a decision" },
   what: { zh: "收起决策，仍可查看；不再提醒，也不再让任务等待。", en: "Puts decisions out of sight. They stay readable, remind nobody and hold up no task." },
   input: shape({ decisions: which }), output: written,
@@ -448,7 +448,7 @@ export const archiveDecision = operation({
   replaces: ["personal/orbit-personal/operation/choice.archive"],
 });
 export const deleteDecision = operation({
-  id: "decision.delete", feature: "decision.delete", does: "write", agent: "asks",
+  id: "decision.delete", feature: "decision.delete", does: "write", agent: "may",
   name: { zh: "删除决策", en: "Delete a decision" },
   what: { zh: "放进回收站，可以恢复；等它的任务不再等待。", en: "Moves decisions to the trash, from where they can be restored. Tasks no longer wait for them." },
   input: shape({ decisions: which }), output: written,
@@ -457,7 +457,7 @@ export const deleteDecision = operation({
   replaces: ["team/orbit-decisions/operation/decision.delete", "personal/orbit-personal/operation/choice.delete"],
 });
 export const restoreDecision = operation({
-  id: "decision.restore", feature: "decision.delete", does: "write", agent: "asks",
+  id: "decision.restore", feature: "decision.delete", does: "write", agent: "may",
   name: { zh: "恢复决策", en: "Restore a decision" },
   what: { zh: "从回收站取回；不在回收站的，从归档取回。", en: "Brings decisions back out of the trash, or out of the archive when they aren't in the trash." },
   input: shape({ decisions: which }), output: written,
