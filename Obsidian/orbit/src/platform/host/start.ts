@@ -163,7 +163,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     signal.throwIfAborted();
     orbit = await Orbit.open(kernel(host), modules, { ...setup, ...(git && { services: [...setup.services ?? [], provide(transport, git)] }), workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
     await orbit.settled;
-    carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); }, clashed() {}, proven() {}, state() {} }, lifetime.signal);
+    carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); } }, lifetime.signal);
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {
       if (!path.startsWith("log/" + offer.device + "/") || !file.holds.toString()) continue;

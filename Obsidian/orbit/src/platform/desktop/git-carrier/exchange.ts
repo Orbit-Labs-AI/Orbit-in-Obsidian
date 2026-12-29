@@ -1,6 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
-import type { CarrierPort, FilePlace, HeldWhy, Piece } from "../../../contracts/sync.ts";
+import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../../contracts/sync.ts";
 import { GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
 import type { Folder } from "./folder.ts";
 import { isNote, isOld, isPrivate, most, neverMoves } from "./left-out.ts";
@@ -45,6 +45,7 @@ export class Exchange {
   readonly #attributes = new Set<string>();
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
+  readonly #picks = new Map<string, { version: string; action: HeldAction; applied: boolean }>();
   readonly #sending = new Set<string>();
   readonly #apart = new Map<string, string | null>();
   readonly #decisions = new Map<"going" | "coming", string[]>();
@@ -207,10 +208,27 @@ export class Exchange {
     this.#dirty = true;
   }
 
+  #version(path: string) { return (this.#is.folder.files.get(path)?.oid ?? "-") + ":" + (this.#there.get(path) ?? "-"); }
+
+  choices(path: string) {
+    const reason = this.held.get(path);
+    return reason === "clash" || reason === "emptied" || reason === "uncertain"
+      ? { version: this.#version(path), actions: ["send", "take"] as const } : null;
+  }
+
+  async choose(path: string, version: string, action: HeldAction, run: () => Promise<void>) {
+    if (this.choices(path)?.version !== version || this.#picks.has(path) || !await this.#is.folder.unchanged(path)) return false;
+    const pick = { version, action, applied: false };
+    this.#picks.set(path, pick);
+    try { await run(); return pick.applied; } finally { this.#picks.delete(path); }
+  }
+
   #way(path: string) {
     const here = this.#is.folder.files.get(path)?.oid ?? null, there = this.#there.get(path) ?? null;
     const base = this.#apart.has(path) ? this.#apart.get(path)! : there;
     if (here === there) return "settled";
+    const pick = this.#picks.get(path);
+    if (pick?.version === this.#version(path)) return pick.action === "send" ? "out" : "in";
     if (here === base || here === null && there !== base) return "in";
     return there === base || there === null ? "out" : "clash";
   }
@@ -242,7 +260,7 @@ export class Exchange {
     }
     for (const path of this.#open) {
       const prior = this.held.get(path);
-      if (prior === "clash") continue;
+      if ((prior === "clash" || prior === "uncertain") && this.#picks.get(path)?.version !== this.#version(path)) continue;
       let end = path.length;
       while (end > 0 && names.get(path.slice(0, end).normalize("NFC").toLowerCase()) !== null) end = path.lastIndexOf("/", end - 1);
       if (end > 0 || folder.blocked.has(path)) { this.held.set(path, "name"); continue; }
@@ -346,7 +364,7 @@ export class Exchange {
         const path = paths[offset++]!;
         const bytes = await folder.frozen(path);
         if (bytes && lfs(bytes)) this.held.set(path, "type-off");
-        else if (bytes && this.#there.has(path) && empty(bytes)) this.held.set(path, "emptied");
+        else if (bytes && this.#there.has(path) && empty(bytes) && this.#picks.get(path)?.version !== this.#version(path)) this.held.set(path, "emptied");
         else { pages.push({ path, bytes }); size += bytes?.length ?? 0; }
       }
       if (!pages.length) continue;
@@ -370,6 +388,8 @@ export class Exchange {
       } finally { this.#sending.clear(); }
       await passed("pushed");
       for (const path of names) {
+        const pick = this.#picks.get(path);
+        if (pick?.version === this.#version(path) && pick.action === "send") pick.applied = true;
         this.#newLog ||= path.startsWith("Orbit/log/") && folder.files.has(path);
         this.#set(path, "100644", folder.files.get(path)?.oid ?? null);
         this.#apart.delete(path);
@@ -379,7 +399,7 @@ export class Exchange {
       this.#settle();
       await this.#save(signal);
       this.#delivered();
-      port.proven();
+      port.proven?.();
     }
     return true;
   }
@@ -422,6 +442,8 @@ export class Exchange {
       const seen = folder.files.get(path)?.oid ?? null;
       if (this.#touched.has(path)) return;
       this.#authorized();
+      const pick = this.#picks.get(path), chosen = pick?.version === this.#version(path) && pick.action === "take";
+      if (seen && !(note && isNote(path))) await this.#is.guard.beforeWrite(path, (await folder.frozen(path))!, "carrier");
       const put = note && isNote(path) ? await note(path, seen, bytes) :
         await folder.put(path, seen, bytes, async () => {
           if (bytes) await passed("written");
@@ -432,6 +454,7 @@ export class Exchange {
       if (!put) { this.touch(path); if (note && isNote(path)) this.held.set(path, "open"); return; }
       this.#apart.delete(path);
       this.#dirty = true;
+      if (chosen) pick.applied = true;
       this.#newLog ||= path.startsWith("Orbit/log/") && !!bytes;
       brought.push(bytes ? { path } : { path, gone: true });
       await passed("landed");
@@ -467,7 +490,7 @@ export class Exchange {
       }
       this.#authorized();
       this.held.set(path, "clash");
-      port.clashed(path, found[1] ?? null, ours, found[0]!);
+      port.clashed?.(path, found[1] ?? null, ours, found[0]!);
     }
   }
 

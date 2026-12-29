@@ -40,9 +40,9 @@ export interface Carrier {
 
 export interface CarrierPort {
   brought(files: readonly { readonly path: string; readonly gone?: true; readonly author?: string }[], whole: boolean): void;
-  clashed(path: string, base: Uint8Array | null, ours: Uint8Array, theirs: Uint8Array): void;
-  proven(): void;
-  state(now: CarrierState): void;
+  clashed?(path: string, base: Uint8Array | null, ours: Uint8Array, theirs: Uint8Array): void;
+  proven?(): void;
+  state?(now: CarrierState): void;
 }
 
 export const heldReasons = {
@@ -51,7 +51,7 @@ export const heldReasons = {
   hidden: { zh: "隐藏文件不同步", en: "Hidden files stay on this device" },
   name: { zh: "磁盘上已有仅大小写或写法不同的同名文件，或系统不支持这个名称", en: "The disk already has this name spelled differently, or can't use the name" },
   emptied: { zh: "文件内容被清空或替换为零，远端仍保留原文", en: "This file is empty or filled with zeros. The server still has the previous contents" },
-  restored: { zh: "文件与旧检出版本相同，请确认未从备份还原后再同步", en: "This matches the old checkout. Check whether a backup was restored before sending it" },
+  uncertain: { zh: "写入期间文件又有改动，已保留两个版本，请选择要使用的版本", en: "The file changed during installation. Both versions are safe. Choose which one to use" },
   "type-off": { zh: "它由 Git LFS 等工具转换，Orbit 暂不同步", en: "A tool such as Git LFS converts it, which Orbit can't do yet" },
   "other-types-off": { zh: "Obsidian Sync 没有开启“同步所有其他文件类型”", en: "“Sync all other types” is off in Obsidian Sync" },
   full: { zh: "空间不足", en: "There is no room for it" },
