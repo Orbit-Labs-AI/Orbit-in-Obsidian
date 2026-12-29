@@ -1,18 +1,21 @@
-import { boardModule, type BoardView } from "../../../../src/contracts/board.ts"
+import { boardModule, createView, deleteView, listViews, updateView, views as savedViews, type BoardView } from "../../../../src/contracts/board.ts"
 import { detailModule } from "../../../../src/contracts/detail.ts"
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts"
 import { projectModule } from "../../../../src/contracts/project.ts"
 import { createTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
 import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
 import { screens } from "../../../../src/ui/host.ts"
+import { retry } from "../../../../src/ui/shell/absence.ts"
 import type { Host } from "../../../../src/ui/index.ts"
 import { pageHost } from "../../../ui/gallery/host.ts"
 import themes from "../../../ui/host/themes.json" with { type: "json" }
 import ugly from "../../../ui/gallery/ugly.json" with { type: "json" }
 import { standIn } from "../../detail/page/fields.ts"
+import { rights } from "../../detail/page/rights.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
 import { fill } from "./fill.ts"
+import { guests, lines, stays } from "./guests.ts"
 
 const modules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../../src/modules/project/index.ts") }, { of: taskModule, load: () => import("../../../../src/modules/task/index.ts") }, { of: detailModule, load: () => import("../../../../src/modules/detail/index.ts") },
@@ -49,8 +52,12 @@ export async function start() {
   wear(asked.get("theme") ?? "orbit-light", asked.get("size") ?? "16")
   let orbit!: Orbit
   const place = document.querySelector<HTMLElement>("#place")!, opened: unknown[] = []
-  let shown: AbortController | undefined
-  const pressed = (event: unknown) => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined
+  let shown: AbortController | undefined, pressCount = 0
+  const pressed = (event: unknown) => {
+    if (!(event as Event | undefined)?.isTrusted) return undefined
+    pressCount += 1
+    return orbit.press()
+  }
   const show = async (input: unknown = {}) => {
     shown?.abort()
     const { signal } = shown = new AbortController()
@@ -60,22 +67,34 @@ export async function start() {
     })
     await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, orbit.stay(orbit.me, signal))
   }
-  orbit = await Orbit.open(kernel(), modules, {
+  const guard = rights()
+  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
-      offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed, lines: () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
+      offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again: (module: string) => { retry(orbit, module) }, pressed, lines: asked.has("guests") ? lines(about => { opened.push(about) }) : () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
       offer(fields, standIn as unknown as FieldsService),
     ],
   })
   await orbit.caughtUp()
   const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
   const keys = data ? await fill(orbit, data, me) : new Map<string, TaskKey>()
-  const view = asked.get("view")
-  await show(view ? { view: JSON.parse(view) as BoardView } : {})
+  const view = asked.get("view"), startParam = asked.get("start")
+  const initialInput: Record<string, unknown> = {}
+  if (startParam) initialInput.start = startParam
+  if (view) initialInput.view = JSON.parse(view) as BoardView
+  await show(initialInput)
   Object.assign(window, { board: {
     orbit, show, keys, opened, errors: around.errors, waiting: around.waiting, speak: around.speak, wear,
-    get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, archived: row.archived, assignees: row.assignees.length } },
+    pressCount: () => pressCount,
+    stays: () => ({ begun: stays.length, open: stays.filter(one => !one.aborted).length }),
+    listViews: () => orbit.me.call(listViews, {}).then(res => res.out.views),
+    seedView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(createView, input as never).then(res => res.out.view),
+    changeView: (input: object, asPerson?: string) => (asPerson ? orbit.as({ person: asPerson }, "window") : orbit.me).call(updateView, input as never),
+    deleteView: (view: string) => orbit.me.call(deleteView, { view } as never, { expect: [orbit.me.get(savedViews, view as never)!.$.revision] }),
+    get: (id: string) => { const row = orbit.me.get(tasks, keys.get(id)!) as Task | undefined; return row && { status: row.status, due: row.due, title: row.title, project: row.project, parent: row.parent, priority: row.priority, estimate: row.estimate, archived: row.archived, assignees: row.assignees.length } },
     all: () => [...orbit.me.all(tasks)].map(row => ({ title: row.title, status: row.status, parent: row.parent })),
+    make: (input: object) => orbit.me.call(createTask, input as never).then(done => done.out.tasks[0]!),
+    hide: (key: string) => { guard.hidden.add(key); orbit.rightsChanged() },
     add: (title: string, parent: string) => orbit.me.call(createTask, { title, parent: keys.get(parent)! }).then(() => null),
     change: (id: string, set: object) => orbit.me.call(updateTask, { tasks: [keys.get(id)!], set } as never).then(() => null),
     end: () => { shown?.abort(); place.replaceChildren() },

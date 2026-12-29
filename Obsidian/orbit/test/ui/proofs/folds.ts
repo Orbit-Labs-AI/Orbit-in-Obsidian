@@ -49,6 +49,49 @@ export const folds: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await count(), await seen(screen)], [[1, null], [true]]);
   } },
+  { name: "at 360 px a Disclosure keeps its heading, arrow and number on one line and puts a beside action below", async run({ screen }) {
+    await screen.size(360, 640, true);
+    await screen.run(() => {
+      const { createElement: e, Disclosure, Button } = orbit;
+      orbit.speak("en");
+      orbit.stand("narrow-fold", () => e(Disclosure, {
+        title: ["后续任务", "Dependent tasks"],
+        summary: ["1", "1"],
+        action: e(Button, { icon: "plus", label: ["添加后续任务", "Add a task that follows"], onPress: () => {} }),
+      }, e("p", { class: "orbit" }, "Order the paper")), "width:320px;padding:20px");
+    });
+    await screen.rest(40);
+    const narrow = await screen.run(() => {
+      const head = document.querySelector<HTMLElement>("#narrow-fold .orbit-disclosure-head")!;
+      const title = head.querySelector<HTMLElement>(".orbit-disclosure-title > span:first-child")!.getBoundingClientRect();
+      const sign = head.querySelector<HTMLElement>(".orbit-disclosure-sign")!.getBoundingClientRect();
+      const chip = head.querySelector<HTMLElement>(".orbit-chip")!.getBoundingClientRect();
+      const action = head.querySelector<HTMLElement>(".orbit-button")!.getBoundingClientRect();
+      const mid = (r: DOMRect) => r.top + r.height / 2;
+      return {
+        titleSignDelta: Math.round(Math.abs(mid(title) - mid(sign))),
+        titleChipDelta: Math.round(Math.abs(mid(title) - mid(chip))),
+        actionBelow: action.top >= Math.max(title.bottom, sign.bottom, chip.bottom) - 2,
+        overflow: head.scrollWidth > head.clientWidth + 1,
+      };
+    });
+    assert.ok(narrow.titleSignDelta <= 4, `heading and arrow stay on one line: ${JSON.stringify(narrow)}`);
+    assert.ok(narrow.titleChipDelta <= 4, `heading and count stay on one line: ${JSON.stringify(narrow)}`);
+    assert.equal(narrow.actionBelow, true, `action goes below at 360 px: ${JSON.stringify(narrow)}`);
+    assert.equal(narrow.overflow, false, `no horizontal overflow: ${JSON.stringify(narrow)}`);
+
+    await screen.size(1100, 760, false);
+    await screen.run(() => { document.querySelector<HTMLElement>("#narrow-fold")!.style.width = "640px"; });
+    await screen.rest(40);
+    const wide = await screen.run(() => {
+      const head = document.querySelector<HTMLElement>("#narrow-fold .orbit-disclosure-head")!;
+      const title = head.querySelector<HTMLElement>(".orbit-disclosure-title > span:first-child")!.getBoundingClientRect();
+      const action = head.querySelector<HTMLElement>(".orbit-button")!.getBoundingClientRect();
+      const mid = (r: DOMRect) => r.top + r.height / 2;
+      return { sameLine: Math.abs(mid(title) - mid(action)) <= 4 };
+    });
+    assert.equal(wide.sameLine, true, `wide layout keeps action beside heading: ${JSON.stringify(wide)}`);
+  } },
   { name: "Advanced wraps its Reset action inside 328 px at phone width and 20 px English type without horizontal spill", async run({ screen }) {
     await screen.size(360, 760, true);
     await screen.run(() => {

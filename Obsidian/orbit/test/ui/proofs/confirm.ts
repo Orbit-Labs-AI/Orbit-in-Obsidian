@@ -4,6 +4,7 @@ import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
 declare const orbit: Bench;
+type Two = { wait: { value: boolean }; second(): void };
 type Acts = { acts: { did: string[]; end: (() => void) | null; fail: (() => void) | null } };
 const asks = (screen: Screen) => screen.run(() => document.querySelectorAll(".orbit-confirm").length);
 const focused = (screen: Screen) => screen.run(() => document.activeElement!.textContent);
@@ -68,5 +69,72 @@ export const confirms: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await asks(screen), await screen.run(() => document.querySelectorAll(".orbit-popover").length), await focused(screen)], [0, 1, "里面的删除"]);
     await screen.key("Escape");
+  } },
+  { name: "destructive Cancel always shows its ring regardless of opener, while non-destructive main button stays quiet on pointer open and rings on keyboard open", async run({ screen }) {
+    const ringState = () => screen.run(() => {
+      const active = document.activeElement as HTMLElement | null;
+      const cs = active ? getComputedStyle(active) : null;
+      return {
+        text: active?.textContent ?? "",
+        ring: Boolean(cs && cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0),
+      };
+    });
+    await screen.run(stand, "danger" as const);
+    await screen.click(await screen.at(ask));
+    await screen.rest(40);
+    assert.deepEqual(await ringState(), { text: "取消", ring: true }, "destructive Cancel shows ring even when opened by pointer");
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual([await asks(screen), await did(screen)], [0, []]);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#view button")!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await ringState(), { text: "取消", ring: true }, "destructive Cancel shows ring when opened by keyboard");
+    await screen.key("Escape");
+    await screen.rest(40);
+
+    await screen.run(() => { orbit.clear(); });
+    await screen.run(stand, "main" as const);
+    await screen.click(await screen.at(ask));
+    await screen.rest(40);
+    assert.deepEqual(await ringState(), { text: "删除", ring: false }, "non-destructive filled button needs no ring when opened by pointer");
+    await screen.key("Shift");
+    assert.deepEqual(await ringState(), { text: "删除", ring: true }, "first key lights non-destructive filled button");
+    await screen.key("Escape");
+    await screen.rest(40);
+
+    await screen.run(() => { document.querySelector<HTMLElement>("#view button")!.focus(); });
+    await screen.key("Enter");
+    await screen.rest(40);
+    assert.deepEqual(await ringState(), { text: "删除", ring: true }, "non-destructive filled button rings at once when opened by keyboard");
+    await screen.key("Escape");
+  } },
+  { name: "a press in the very turn in which a reason to wait came does nothing, and while one question works Escape still closes another one in front of it", async run({ screen }) {
+    const look = async () => { await screen.rest(40); return [await asks(screen), await did(screen)]; };
+    await screen.run(() => {
+      const acts: Acts["acts"] = { did: [], end: null, fail: null }, { createElement: e, Button, confirm, state } = orbit, wait = state(false), says = ["找不回来。", "For good."] as const;
+      const first = confirm(() => ({ title: ["第一个？", "First?"], says, act: { label: ["删除", "Delete it"], blocked: wait.value ? ["先看一眼", "Look first"] : undefined, onPress: () => new Promise<void>(done => { acts.did.push("first"); acts.end = done; }) } }));
+      const second = confirm({ title: ["第二个？", "Second?"], says, act: { label: ["删除", "Delete it"], onPress: () => { acts.did.push("second"); } } });
+      orbit.stand("view", ground => {
+        Object.assign(window, { acts, wait, second: () => { second({ at: document.body, event: new Event("click"), ground, life: ground.view }); } });
+        return e(Button, { label: ["删掉", "Delete"], onPress: first });
+      }, "padding: 40px");
+    });
+    await screen.click(await screen.at(ask));
+    await screen.rest(40);
+    await screen.run((yes: string) => { (window as unknown as Two).wait.value = true; document.querySelector<HTMLElement>(yes)!.click(); }, yes);
+    assert.deepEqual(await look(), [1, []]);
+    await screen.run(() => { (window as unknown as Two).wait.value = false; });
+    await screen.rest(40);
+    await screen.click(await screen.at(yes));
+    await screen.run(() => { (window as unknown as Two).second(); });
+    assert.deepEqual(await look(), [2, ["first"]]);
+    await screen.key("Escape");
+    assert.deepEqual(await look(), [1, ["first"]], "the one in front is closed");
+    await screen.key("Escape");
+    assert.deepEqual(await look(), [1, ["first"]], "the one that works stays");
+    await screen.run(() => { (window as unknown as Acts).acts.end!(); });
+    assert.deepEqual(await look(), [0, ["first"]]);
   } },
 ];
