@@ -11,7 +11,7 @@ const idShape = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 const kindSet: ReadonlySet<string> = new Set(kinds);
 const uniqueByKind = new Set<Kind>(["operation", "setting", "view"]);
 const freeId = new Set<Kind>(["property", "view", "fence", "link"]);
-const featureFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms"]);
+const featureFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms", "platformsZh"]);
 const mergeFields = new Set(["id", "zh", "en", "what", "solo", "level", "platforms", "from", "fate", "why"]);
 const platformKeys = new Set<string>([...platforms, "mobile"]);
 const platformNote = /^(?:another way|no): \S.*$/;
@@ -87,6 +87,32 @@ export function validatePlatforms(value: unknown, at: string, errors: string[]):
     });
     if (allNo) {
       errors.push(`${at}: platforms cannot mark all five platforms as "no"; a feature must work on at least one platform`);
+      ok = false;
+    }
+  }
+  return ok;
+}
+
+export function validatePlatformsZh(value: unknown, platforms: Platforms | undefined, at: string, errors: string[]): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    errors.push(`${at}: platformsZh must be an object of Chinese platform sentences keyed by platform`);
+    return false;
+  }
+  let ok = true;
+  for (const [key, note] of Object.entries(value as Record<string, unknown>)) {
+    if (!platformKeys.has(key)) {
+      errors.push(`${at}: platformsZh.${key} names an unknown platform; use mac, windows, linux, tablet, phone or mobile`);
+      ok = false;
+      continue;
+    }
+    if (typeof platforms !== "object" || platforms === null || Array.isArray(platforms) || !(key in platforms)) {
+      errors.push(`${at}: platformsZh.${key} has no matching platform exception in platforms`);
+      ok = false;
+      continue;
+    }
+    if (!text(note)) {
+      errors.push(`${at}: platformsZh.${key} must be a non-empty Chinese sentence`);
       ok = false;
     }
   }
@@ -470,13 +496,14 @@ export function check(input: RegistryInput, release = false) {
       const at = `${m.id}/features#${f.id}`;
       const extra = Object.keys(f).filter(k => !featureFields.has(k));
       if (extra.length || !text(f.what) || (f.solo !== undefined && !soloProduct.test(f.solo)) || (f.level !== undefined && f.level !== "advanced")) {
-        errors.push(`${at}: keep only id, zh, en, what, optional solo ("hidden" or "changed: …"), level ("advanced") and platforms`);
+        errors.push(`${at}: keep only id, zh, en, what, optional solo ("hidden" or "changed: …"), level ("advanced"), platforms and platformsZh`);
       }
       if (f.platforms !== undefined) validatePlatforms(f.platforms, at, errors);
       else if (release) errors.push(`${at}: give platforms ("all" or platform exceptions) before release`);
       else if (anyPlatforms) {
         errors.push(`${at}: give platforms; ${m.id} already names platforms on another feature, so finish every row of ${m.id}`);
       }
+      validatePlatformsZh(f.platformsZh, f.platforms, at, errors);
       checkPrefix("feature", f.id, m.id);
       if (home.has(f.id)) errors.push(`${f.id}: in ${home.get(f.id)} and in ${m.id}; keep one`);
       else {
