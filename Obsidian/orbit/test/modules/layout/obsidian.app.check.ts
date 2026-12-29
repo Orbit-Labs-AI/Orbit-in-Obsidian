@@ -102,7 +102,7 @@ step("status bar hosts text-width slider, commands adjust CSS vars, per-note edi
 });
 
 step("solo mode layout.offers hides team text and opens cross-device tabs cleanly across sizes", async () => {
-  await hand.run(() => (window as any).app.commands.executeCommandById("orbit:layout.open-offers"));
+  await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("layout.open-offers"), {}); });
   await hand.until("solo empty offers dialog", () => Boolean(document.querySelector(".orbit-dialog")));
   for (const dark of [false, true]) {
     for (const width of [1100, 760, 360]) {
@@ -181,7 +181,7 @@ step("team mode shows concurrent offers side by side across en/zh, light/dark, 1
       });
     }
 
-    await hand.run(() => (window as any).app.commands.executeCommandById("orbit:layout.open-offers"));
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("layout.open-offers"), {}); });
     await hand.until("two concurrent team offers rendered", () =>
       [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(el =>
         el.innerText.includes("Writing setup") && el.innerText.includes("Review setup")));

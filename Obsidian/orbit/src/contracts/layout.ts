@@ -376,14 +376,9 @@ export const settingTextWidthDefault = setting({
   replaces: [{ key: "team/orbit-identity/setting/textWidthDefault", read: legacyWidthToPx }, { key: "personal/orbit-personal/setting/textWidthDefault", read: legacyWidthToPx }],
 });
 
-export const cmdApplyTeamLayout = command(applyTeamLayout, { replaces: ["team/orbit-sync/command/apply-team-layout"] });
 export const cmdNarrowText = command(setTextWidth, { id: "layout.narrow-text", name: { zh: "收窄正文", en: "Make text narrower" }, input: { delta: -TEXT_WIDTH_STEP }, needs: "note", replaces: ["team/orbit-identity/command/text-width-narrower", "personal/orbit-personal/command/text-width-narrower"] });
 export const dialogOffers = dialog({ id: "layout.offers", feature: "layout.team-sidebars", name: { zh: "窗口布局与接续标签页", en: "Window layout and tab offers" }, icon: "layout-panel-left", size: "medium" });
-export const cmdOpenDeviceTabs = command(openDeviceTabs);
-export const cmdOpenOffers = command(openOffers);
-export const cmdResetSidebarDefaults = command(resetSidebarDefaults);
 export const cmdResetTextWidth = command(resetTextWidth, { needs: "note", replaces: ["team/orbit-identity/command/text-width-reset", "personal/orbit-personal/command/text-width-reset"] });
-export const cmdRestorePreviousSidebars = command(restorePreviousSidebars);
 export const statusTextWidth = give(statusItems, { id: "layout.text-width-status", feature: "layout.text-width", order: 20, when: { device: "computer" }, data: { id: "layout.text-width-status", feature: "layout.text-width", name: { zh: "正文宽度", en: "Text width" }, icon: "move-horizontal" } });
 export const cmdWidenText = command(setTextWidth, { id: "layout.widen-text", name: { zh: "加宽正文", en: "Make text wider" }, input: { delta: TEXT_WIDTH_STEP }, needs: "note", replaces: ["team/orbit-identity/command/text-width-wider", "personal/orbit-personal/command/text-width-wider"] });
 
@@ -396,7 +391,7 @@ export const layoutModule = contract({
   signals: [textWidthChangedSignal],
   settings: [settingStatusBarEntries, settingTextWidthDefault],
   properties: [editorWidthProperty],
-  gives: [cmdApplyTeamLayout, give(startsWithOrbit, { id: "layout.boot", feature: "layout.status-bar", data: null }), cmdNarrowText, dialogOffers, cmdOpenDeviceTabs, cmdOpenOffers, cmdResetSidebarDefaults, cmdResetTextWidth, cmdRestorePreviousSidebars, statusTextWidth, cmdWidenText],
+  gives: [give(startsWithOrbit, { id: "layout.boot", feature: "layout.status-bar", data: null }), cmdNarrowText, dialogOffers, cmdResetTextWidth, statusTextWidth, cmdWidenText],
 });
 
 export type StatusItemOpens = Given;
