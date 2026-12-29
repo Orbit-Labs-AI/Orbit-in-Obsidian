@@ -7,6 +7,7 @@ import type { MarkdownTree } from "../../shared/markdown/tree.ts"
 import { asWritten } from "./notes.ts"
 import type { Notes } from "./notes.ts"
 import { unix } from "./patch.ts"
+import type { ResolvedNote } from "./reading.ts"
 import type { Edit, Patched } from "./types.ts"
 import { refuse } from "./words.ts"
 
@@ -28,10 +29,9 @@ const inFull = (path: string, tree: MarkdownTree, version: Version): NoteText =>
 
 export interface House {
   readonly notes: Notes | undefined
+  noteAt(file: string, turn: Caller): Promise<ResolvedNote>
   /** The regions of all modules are at hand afterwards. */
-  ready(): Promise<void>
-  /** Finds the note, and is ready. */
-  noteAt(file: string): Promise<string>
+  writable(file: string, turn: Caller, isNew?: boolean): Promise<ResolvedNote & { mayWrite(path?: string): string | null }>
   keyFor(turn: Caller, module: string, key: string | undefined): string | undefined
   filesFor(turn: Caller): Files
 }
@@ -54,28 +54,34 @@ export function doorFor(module: string, house: House, isHeld: () => boolean): Ma
   return {
     async read({ file }, turn) {
       mayRead(file, turn)
-      const path = await house.noteAt(file), now = await mayRead(path, turn).now(path, turn.by)
+      const { path, check } = await house.noteAt(file, turn)
+      const now = await mayRead(path, turn).now(path, turn.by, check)
+      check()
       mayRead(path, turn)
       if (!now.ok) throw refuse(now.refused, now.version, "read")
       return inFull(path, now.tree, now.version)
     },
     async write({ file, key, undo, make }, work) {
       mayWork(file, work)
-      const { turn } = work, path = await house.noteAt(file)
-      return answered(path, await mayWork(path, work).write({
-        path, by: turn.by, key: house.keyFor(turn, module, key), module, undo, work: nameOf(work), life: turn.signal,
+      const { turn } = work, { path, check, mayWrite } = await house.writable(file, turn)
+      const result = await mayWork(path, work).write({
+        path, check: mayWrite, by: turn.by, key: house.keyFor(turn, module, key), module, undo, work: nameOf(work), life: turn.signal,
         ask: () => { mayWork(path, work) },
         askFor: (edits, since) => mayPatch(path, work, edits, since),
         make: (tree, version) => make(inFull(path, tree, version)).map(({ from, to, insert }) => ({ from, to, insert: unix(insert) })),
-      }))
+      })
+      check()
+      return answered(path, result)
     },
     async create({ path: asked, key, text: given }, work) {
       const text = unix(given), path = canonical(asked), { turn } = work
       const ask = () => { const notes = mayWork(path, work); mayPatch(path, work, [{ do: "insert", at: "" as never, where: "end", text }]); return notes }
       ask()
       if (!/[^/]\.md$/i.test(path)) throw new Refusal("invalid", { en: `The path of a note ends in .md: "${asked}".`, zh: `笔记的路径以 .md 结尾：“${asked}”。` })
-      await house.ready()
-      return answered(path, await ask().create({ path, by: turn.by, key: house.keyFor(turn, module, key), module, work: nameOf(work), text, put: (path, text) => { ask(); return house.filesFor(turn).write(path, null, text) } }))
+      const { check, mayWrite } = await house.writable(path, turn, true)
+      const result = await ask().create({ path, check: mayWrite, by: turn.by, key: house.keyFor(turn, module, key), module, work: nameOf(work), text, put: (path, text) => { mayWrite(); ask(); return house.filesFor(turn).write(path, null, text) } })
+      check()
+      return answered(path, result)
     },
   }
 }

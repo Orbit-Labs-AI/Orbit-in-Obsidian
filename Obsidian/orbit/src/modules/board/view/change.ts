@@ -1,8 +1,7 @@
-import type { ItemNow, Seen, Step } from "../../../contracts/detail.ts"
-import { priorities, statuses, taskFields, type Task } from "../../../contracts/task.ts"
+import type { ItemNow, Step } from "../../../contracts/detail.ts"
+import { priorities, statuses, taskFields } from "../../../contracts/task.ts"
 import { authorLabel, authorOf } from "../../../shared/author.ts"
-import { asking, compared, deletionOf, endOf, looked, newsOf, questionWords, unsure, type Question } from "../../../shared/question.ts"
-import { AlertBar, asWritten, Button, component, confirm, dateSlip, derived, EditableWord, fill, h, ItemLink, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, type State, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
+import { AlertBar, asWritten, Button, component, dateSlip, derived, EditableWord, fill, h, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, type State, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { refusals, taskKind } from "../../../contracts/board.ts"
 import { archived, type Item } from "../tasks.ts"
 import { pair, type Board, type EditField, type Row } from "./board.ts"
@@ -12,82 +11,37 @@ const words = {
   state: ["改变状态", "Change the state"], due: ["设置截止日期", "Set the due date"], priority: ["设置优先级", "Set the priority"], project: ["移到项目", "Move to a project"], assignees: ["交给谁做", "Give it to somebody"], agent: ["交给 Agent", "Give it to an agent"],
   whoChanged: ["{who}刚改为：{now}", "{who} has just changed it to: {now}"], changed: ["刚在别处改为：{now}", "Just changed elsewhere to: {now}"], keep: ["保留：{now}", "Keep: {now}"], put: ["改为：{mine}", "Change to: {mine}"],
   open: ["打开任务", "Open the task"], archive: ["归档", "Archive"], unarchive: ["取回", "Take it out of the archive"],
-  cancel: ["取消", "Cancel"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"],
+  cancel: ["取消", "Cancel"], delete: ["删除", "Delete"],
+  overtaken: ["刚在别处改过，请看过再决定。", "It has just been changed elsewhere. Look at it before you decide."], over: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], seen: ["我看过了", "I have seen it"],
 } as const satisfies Record<string, Words>
 
 export const StepSlip = component({
-  id: "board-steps", name: ["任务的下一步", "Steps of a task"], purpose: ["任务现在能进入的状态；还有未完成的子任务时，先写出它们的名称。", "The states that a task can go to now. Where open subtasks go along, they are named first."],
-  props: { board: s.own<Board>(), item: s.own<Item>(), close: s.own<() => void>(), first: s.optional(s.text()) }, words, role: "group", keys: [], states: { rest: ["几个步骤", "Some steps"], asks: ["先确认", "Asks first"], changed: ["确认前被别处改过", "Changed elsewhere before it was confirmed"] },
+  id: "board-steps", name: ["任务的下一步", "Steps of a task"], purpose: ["任务现在能进入的状态，按一下就做。只有离不开原因的一步，先写原因。", "The states that a task can go to now, each with one press. Only a step that is nothing without its reason asks for that first."],
+  props: { board: s.own<Board>(), item: s.own<Item>(), close: s.own<() => void>() }, words, role: "group", keys: [], states: { rest: ["几个步骤", "Some steps"], asks: ["先写原因", "Asks for the reason"], changed: ["写原因时被别处改过", "Changed elsewhere while the reason is written"] },
 }, ui => {
-  const { board, item, close, first } = ui.props.peek(), now = state<ItemNow | null>(null), question = state<Question | null>(null), typed = state("")
-  let waits = first, sending = false
-  const code = board.code.peek(), stepsNow = () => now.value?.fate === "here" ? now.value.steps : []
-  const compare = () => {
-    const asked = question.peek(), steps = now.peek()?.fate === "here" ? stepsNow() : [], begins = waits && steps.find(step => step.id === waits)
-    if (begins) { waits = undefined; question.value = asking(begins) } else if (asked && !sending) question.value = compared(asked, steps.find(step => step.id === asked.step.id), board.reads)
+  const { board, item, close } = ui.props.peek(), now = state<ItemNow | null>(null), asked = state<Step | null>(null), reason = state("")
+  const code = board.code.peek()
+  if (code) ui.life.own(code.watch(item.key, board.stay, next => { now.value = next }))
+  const begin = (step: Step, { event }: From) => {
+    if (step.words?.needed) { asked.value = step; return }
+    const came = board.take(item, step, event)
+    close()
+    return came
   }
-  if (code) ui.life.own(code.watch(item.key, board.stay, next => { now.value = next; compare() }))
-  const go = async (step: Step, along: readonly Seen[], event: Event) => {
-    if (sending) return
-    sending = true
-    const confirmed = { ...item, title: step.item.title }
-    const came = await board.act(confirmed, () => step.act({ words: typed.peek().trim(), along }), event, board.isNow(confirmed), { asks: true })
-    sending = false
-    if (came !== "changed") return close()
-    question.value ??= asking(step)
-    compare()
-    question.value = unsure(question.value)
-  }
+  const send = async (step: Step, { event }: From) => { if (await board.take(item, step, event, { words: reason.peek().trim(), asks: true }) !== "changed") close() }
   return () => {
-    const asked = question.value, steps = stepsNow().filter(step => !step.destroys)
-    if (asked?.gone) return [h(AlertBar, { tone: "warn", text: pair(endOf(asked)!), exits: [{ label: pair(questionWords.close), onPress: close }] })]
     if (now.value && now.value.fate !== "here") return sentence(pair(refusals[now.value.fate === "deleted" ? "missing-id" : "read-only"]), {})
-    if (!asked) return steps.length ? h(Toolbar, { label: words.state, along: "column", edge: "start", words: "shown", actions: steps.map((step): ToolbarAction => ({
-      id: step.id, icon: step.icon, label: pair(step.name), onPress: from => { if (step.along?.items.length || step.words?.needed || step.says) question.value = asking(step); else return go(step, [], from.event) },
-    })) }) : now.value && sentence(pair(refusals["read-only"]), {})
-    const { step, again } = asked, along = step.along?.items ?? [], blocked = step.words?.needed && !typed.value.trim() ? pair(step.words.name) : undefined
+    const step = asked.value, steps = now.value?.steps.filter(one => !one.destroys) ?? []
+    if (!step) return steps.length ? h(Toolbar, { label: words.state, along: "column", edge: "start", words: "shown", actions: steps.map((one): ToolbarAction => ({ id: one.id, icon: one.icon, label: pair(one.name), onPress: from => begin(one, from) })) }) : now.value && sentence(pair(refusals["read-only"]), {})
+    const fresh = steps.find(one => one.id === step.id), old = fresh?.item.revision !== step.item.revision, name = pair(step.words!.name)
     return [
-      again && h(AlertBar, { tone: "warn", text: pair(newsOf(asked)), exits: [{ label: pair(questionWords.seen), onPress: () => { question.value = looked(asked) } }, { label: pair(questionWords.drop), onPress: close }] }),
-      along.length > 0 && sentence(pair(step.along!.name), {}),
-      along.map(one => h(ItemLink, { key: one.key, title: one.title, to: "task", onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })),
-      (step.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
-      step.words && h(PlainField, { label: pair(step.words.name), value: typed }),
-      !again && h(Button, { label: along.length ? fill(step.id === "accept" ? words.acceptAll : step.id === "archive" ? words.archiveAll : words.finishAll, { n: along.length + 1 }) : pair(step.name), tone: "main", blocked, onPress: (from: From) => go(step, along, from.event) }),
-      !again && h(Button, { label: words.cancel, onPress: close }),
+      old && h(AlertBar, { tone: "warn", text: fresh ? words.overtaken : words.over, exits: fresh ? [{ label: words.seen, onPress: () => { asked.value = fresh } }] : [] }),
+      h(PlainField, { label: name, value: reason }),
+      h(Button, { label: pair(step.name), tone: "main", blocked: old ? fresh ? words.overtaken : words.over : reason.value.trim() ? undefined : name, onPress: (from: From) => send(step, from) }),
+      h(Button, { label: words.cancel, onPress: close }),
     ]
   }
 })
-
-const DeleteNews = component({
-  id: "board-delete-news", name: ["删除前的变化", "Changes before deleting"], purpose: ["确认删除时，任务或子任务又变了，就写出来，看过才能删除。", "Names what has changed in the task or its subtasks while the question stands; it can be deleted only after a look."],
-  props: { board: s.own<Board>(), item: s.own<Item>(), question: s.own<State<Question>>(), sending: s.own<() => boolean>() }, words, role: "none", keys: [], states: { rest: ["没有变化", "Nothing has changed"], changed: ["有变化", "Something has changed"] },
-}, ui => {
-  const { board, item, question, sending } = ui.props.peek(), code = board.code.peek()
-  if (code) ui.life.own(code.watch(item.key, board.stay, now => { if (!sending()) question.value = compared(question.peek(), now.fate === "here" ? now.steps.find(step => step.id === "delete") : undefined, board.reads) }))
-  return () => {
-    const { news } = deletionOf(question.value)
-    return news && h(AlertBar, { tone: "warn", text: pair(news), exits: question.value.gone ? [] : [{ label: pair(questionWords.seen), onPress: () => { question.value = looked(question.peek()) } }] })
-  }
-})
-/** What is deleted is what the question showed, also when it changes while it stands there. */
-const deleting = (board: Board, item: Item, step: Step): Opens => Object.assign((from: From) => {
-  const question = state(asking(step))
-  let sending = false
-  return confirm(() => {
-    const { step } = question.value, { title, says, items, act, blocked } = deletionOf(question.value)
-    return {
-      title: pair(title), says: pair(says), items, also: h(DeleteNews, { board, item, question, sending: () => sending }),
-      act: { label: pair(act), blocked: blocked && pair(blocked), onPress: async ({ event }: From) => {
-        const confirmed = { ...item, title: step.item.title }
-        sending = true
-        const came = await board.act(confirmed, () => step.act({ words: "", along: step.along?.items ?? [] }), event, board.isNow(confirmed), { asks: true })
-        sending = false
-        if (came === "changed") question.value = unsure(question.peek())
-        return came !== "changed"
-      } },
-    }
-  })(from)
-}, { opens: "dialog" } as const)
 
 type Single = "due" | "start" | "estimate" | "priority"
 type PickField = Exclude<EditField, Single>
@@ -150,8 +104,11 @@ const EditSlip = component({
   }
 })
 
-export const steps = (board: Board, item: Item, first?: string): Opens => popover({ title: words.state, head: "heard", draw: close => h(StepSlip, { board, item, close, first }) })
-export const finishing = (board: Board, item: Item): Opens => steps(board, item, item.row.status === "in-review" ? "accept" : "finish")
+export const steps = (board: Board, item: Item): Opens => popover({ title: words.state, head: "heard", draw: close => h(StepSlip, { board, item, close }) })
+export const finishing = (board: Board, item: Item) => ({ event }: From) => {
+  const step = board.stepsOf(item).find(one => one.id === (item.row.status === "in-review" ? "accept" : "finish"))
+  return step && board.take(item, step, event)
+}
 export const slipOf = (board: Board, item: Item, field: EditField) => (close: () => void): Child =>
   field === "due" || field === "start" || field === "estimate" || field === "priority" ? h(EditSlip, { board, item, field, close }) : h(Pick, { board, item, field, close })
 export const edit = (board: Board, item: Item, field: "due" | "priority" | "assignees" | "project"): Opens =>
@@ -170,8 +127,7 @@ export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAct
   const now = board.now(item)
   if (now?.fate !== "here") return [open]
   const all = board.stepsOf(item), stepOf = (id: string) => all.find(step => step.id === id)
-  const run = (step: Step, said: (row: Task | undefined) => Words = board.isNow(item)) => (from: From) =>
-    board.act(item, () => step.act({ words: "", along: [] }), from.event, said)
+  const run = (step: Step) => ({ event }: From) => board.take(item, step, event)
   const at = (opens: Opens) => ({ event }: From) => opens(board.from(key, event))
   const states = all.filter(step => !["archive", "unarchive", "delete", "give-back"].includes(step.id))
   const unarchive = stepOf("unarchive"), archive = stepOf("archive"), giveBack = stepOf("give-back"), del = stepOf("delete")
@@ -181,8 +137,8 @@ export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAct
     ...states.length ? [{ id: "state", icon: "circle-dot", label: words.state, onPress: at(steps(board, item)) }] : [],
     ...(["due", "priority", "assignees", "project"] as const).filter(field => (field !== "assignees" || board.people) && (field !== "project" || board.projects.peek().length) && board.mayField(item, field)).map((field): ToolbarAction => ({ id: field, icon: SIGNS[field], label: field === "assignees" && board.alone ? words.agent : words[field], onPress: at(edit(board, item, field)) })),
     ...board.offeredFor(item),
-    ...giveBack ? [{ id: "give-back", icon: giveBack.icon, label: pair(giveBack.name), onPress: run(giveBack, () => pair(giveBack.after)) }] : [],
-    ...archive ? [{ id: "archive", icon: "archive", label: words.archive, onPress: archive.along?.items.length ? at(steps(board, item, "archive")) : run(archive) }] : [],
-    ...del ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: at(deleting(board, item, del)) }] : [],
+    ...giveBack ? [{ id: "give-back", icon: giveBack.icon, label: pair(giveBack.name), onPress: run(giveBack) }] : [],
+    ...archive ? [{ id: "archive", icon: "archive", label: words.archive, onPress: run(archive) }] : [],
+    ...del ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: run(del) }] : [],
   ]
 }
