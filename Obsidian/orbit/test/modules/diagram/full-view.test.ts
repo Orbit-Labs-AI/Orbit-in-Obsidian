@@ -17,7 +17,7 @@ describe("diagram full-view shared dialog", () => {
     assert.match(css, /@media\s*\(hover:\s*none\)[\s\S]*?\.orbit-diagrams-zoombar[\s\S]*?opacity:\s*1/);
   });
 
-  test("the full view shows its scale, zooms and pans by mouse, touch and keyboard, copies, saves, and follows the language", { tags: ["diagram.full-view", "diagram.copy-image", "diagram.language"] }, async () => {
+  test("the full view shows its scale, zooms and pans by mouse, touch and keyboard, copies, saves, and follows the language", { tags: ["diagram.full-view", "diagram.copy-image"] }, async () => {
     const { createDiagramFullView, FULL_VIEW_ICONS } = await import("../../../src/modules/diagram/full-view.ts");
     const env = domHost();
     const icons: string[] = [];
