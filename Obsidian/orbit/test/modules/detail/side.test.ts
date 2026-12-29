@@ -1,8 +1,8 @@
-import { deepStrictEqual, match, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { sideView } from "../../../src/contracts/detail.ts";
 import type { FieldsService } from "../../../src/contracts/editor.ts";
-import { createTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { createTask, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Key, Screen as ViewScreen } from "../../../src/kernel/index.ts";
 import { Desk } from "../../../src/modules/detail/desk.ts";
 import { Pair } from "../../../src/modules/detail/pair.ts";
@@ -44,11 +44,15 @@ export async function begin(first: (task: TaskKey) => unknown = item => ({ item 
 }
 
 test("held at the side, the item stands in the view, the next one opens there with a way back, and Obsidian keeps which", async () => {
-  const { el, side, titles, kept, reported, one, two, open, settle } = await begin();
+  const { world, orbit, el, side, titles, kept, reported, one, two, open, settle } = await begin();
   deepStrictEqual(reported, []);
   strictEqual(side.desk.top?.key, one);
   match(el.textContent!, /Print the plates/);
   deepStrictEqual([titles.at(-1), kept.at(-1)], ["Print the plates", { item: one }]);
+  match(el.textContent!, /Jan 5/);
+  await world.finish(orbit.me.call(updateTask, { tasks: [one], set: { due: null } } as never));
+  await settle();
+  doesNotMatch(el.textContent!, /Jan 5/);
   strictEqual(await open(two), "side");
   match(el.textContent!, /Order the paper/);
   deepStrictEqual([titles.at(-1), kept.at(-1)], ["Order the paper", { item: two }]);
