@@ -595,7 +595,14 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   for (const [path, text] of hub.files) await disk.write(path, text);
   const time = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock: time });
   t.after(() => sync.dispose());
-  const session = start(app, guard, { person: "bob" }, () => {}, { language: "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => assert.fail("unexpected restart") });
+  let restarted = false;
+  const openHost = () => start(app, guard, {}, () => {}, { language: "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => { restarted = true; } });
+  const initialHost = openHost();
+  try {
+    await (await initialHost.ready).changePerson({ kind: "signIn", name: "bob" });
+    assert.ok(restarted);
+  } finally { await initialHost.close(); }
+  const session = openHost();
   try {
     const { orbit: cold } = await session.ready;
     assert.equal(cold.me.workspace.kind, "team");

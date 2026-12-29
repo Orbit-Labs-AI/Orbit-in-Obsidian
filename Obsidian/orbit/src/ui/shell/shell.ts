@@ -14,7 +14,6 @@ import { Places, type Place } from "../parts/places/places.ts";
 import { mount } from "../mount.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import { toast } from "../parts/toast/toast.ts";
-import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Life, Win } from "../life.ts";
 import { pair, type Language, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";

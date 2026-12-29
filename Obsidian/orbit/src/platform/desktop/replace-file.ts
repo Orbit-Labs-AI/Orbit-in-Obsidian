@@ -89,12 +89,17 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
       const before = await present(files.lstat(place));
       if (before && !before.isFile()) throw new Error("Not a regular file");
       const handle = await files.open(temporary, "wx", before ? before.mode & 0o777 : 0o666);
+      let failed = false;
       try {
         opened = await files.lstat(temporary);
         await handle.writeFile(bytes);
         await handle.sync();
+      } catch (error) {
+        failed = true;
+        throw error;
       } finally {
-        await handle.close();
+        try { await handle.close(); }
+        catch (error) { if (!failed) throw error; }
       }
       const staged = prepared = await files.lstat(temporary);
       if (opened.ino !== staged.ino || opened.dev !== staged.dev || staged.size !== bytes.byteLength) throw new Error("Staged file changed");

@@ -82,7 +82,7 @@ function fakeIdentityModule(options: {
         const reads: IdentityReads = {
           here: () => ({
             device: context.device, key: null, code: null, person: context.me, called: context.me, name: context.me,
-            agents: [], sure: true, restoredConflict: false, stoppedBy: [], stoppedKeys: [], waiting: 0,
+            agents: [], sure: true, restoredConflict: false, stoppedBy: [], stoppedKeys: [], waiting: 0, others: [],
           }),
           localAgents: () => [],
           owner: () => null,
