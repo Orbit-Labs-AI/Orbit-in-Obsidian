@@ -6,4 +6,30 @@
   .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
     visibility: hidden;
   }
+
+  .orbit-note-frame {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 1;
+    border-radius: var(--orbit-round);
+    outline: 2px solid var(--orbit-here);
+    background: color-mix(in srgb, var(--orbit-here) 8%, transparent);
+    pointer-events: none;
+  }
+
+  .orbit-note-frame[hidden] {
+    display: none;
+  }
+
+  .orbit-note-strip {
+    flex: none;
+    padding: 4px 16px;
+    border-block-end: 1px solid var(--orbit-line);
+    outline: none;
+  }
+
+  .orbit-note-strip > orbit-root {
+    display: block;
+    block-size: auto;
+  }
 }

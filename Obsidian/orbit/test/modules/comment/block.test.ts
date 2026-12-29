@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { openOnBlock } from "../../../src/contracts/comment.ts";
 import { Blocks, type Chosen, type Step } from "../../../src/modules/comment/block/choose.ts";
+import { chooseBlock } from "../../../src/modules/comment/block/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
+import { state, type NotePointing } from "../../../src/ui/index.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { A, side, TEAM } from "./side-stand.ts";
 
 const NOTE = [
   "# Harbour", "", "Boats leave before noon.", "", "## Fees", "- one boat", "  - in winter", "- two boats", "", "The fee is due.", "",
@@ -77,4 +82,113 @@ test("five thousand lines are walked without a pause", { tags: ["comment.write"]
     worst = Math.max(worst, performance.now() - begun);
   }
   assert.ok(worst < 50, Math.round(worst) + " ms for one key");
+});
+
+/** Somebody chooses in this note, beginning at these words. A press at x means the character with that number. */
+function choosing(t: { after(end: () => void): void }, begin: string) {
+  const dom = domHost(), { document } = dom.win, strip = document.createElement("div"), place = document.createElement("div"), text = state(NOTE), taken: string[] = [];
+  document.body.append(strip, place);
+  strip.tabIndex = -1;
+  let framed = "";
+  const life = dom.host.life.child();
+  const pointing: NotePointing = { ground: { ...dom.host.home }, life, text, begin: NOTE.indexOf(begin), strip, place, frame: span => { framed = span ? text.peek().slice(span.from, span.to) : ""; }, at: event => event.clientX };
+  chooseBlock(dom.host, pointing, (from, span) => { taken.push(from.slice(span.from, span.to)); });
+  t.after(() => { dom.dispose(); assert.deepEqual(dom.errors.map(String), []); });
+  const press = (type: string, words: string, more: MouseEventInit = {}) => place.dispatchEvent(new dom.win.MouseEvent(type, { bubbles: true, cancelable: true, clientX: text.peek().indexOf(words), ...more }));
+  return {
+    strip, text, taken, life, press, flush: () => { dom.flushFrames(); },
+    get framed() { return framed; },
+    keys(...all: readonly string[]) {
+      for (const one of all) strip.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: one.replace("Shift+", ""), shiftKey: one.startsWith("Shift+"), bubbles: true, cancelable: true }));
+      dom.flushFrames();
+    },
+    button(label: string) {
+      const found = [...strip.querySelectorAll("button")].find(one => [one.textContent?.trim(), one.getAttribute("aria-label")].includes(label));
+      assert.ok(found, label + " in " + strip.textContent);
+      found.click();
+      dom.flushFrames();
+    },
+  };
+}
+
+test("a table, a formula, two items in a row and a section are taken by key alone, to the character", { tags: ["comment.write", "comment.exact-selection"] }, t => {
+  for (const [begin, keys, words] of [
+    ["The fee", ["ArrowDown"], "| Boat | Fee |\n| --- | --- |\n| Anna | 40 |"], ["pay();", ["ArrowDown"], "$$\na^2\n$$"],
+    ["one boat", ["Shift+ArrowDown"], "- one boat\n  - in winter\n- two boats"], ["one boat", ["ArrowLeft", "ArrowLeft"], NOTE.slice(NOTE.indexOf("## Fees"), NOTE.indexOf("\n\n## Crew"))],
+    ["Boats", ["End"], "![[anna.png]]"], ["Boats", ["ArrowLeft", "ArrowRight", "ArrowDown", "ArrowUp"], "Boats leave before noon."],
+  ] as const) {
+    const h = choosing(t, begin);
+    h.keys(...keys);
+    assert.equal(h.framed, words, "it is framed");
+    h.keys("Enter", "Enter");
+    assert.deepEqual([h.taken, h.life.ended], [[words], true]);
+  }
+});
+
+test("it says what is chosen and where it stands, and Escape leaves nothing behind", { tags: ["comment.write"] }, t => {
+  const h = choosing(t, "one boat"), said = () => h.strip.querySelector("[role=status]")!.textContent;
+  assert.equal(said(), "List item · Harbour › Fees");
+  h.keys("Shift+ArrowDown");
+  assert.equal(said(), "2 blocks · Harbour › Fees");
+  h.keys("End");
+  assert.equal(said(), "Embed · Harbour › Crew");
+  h.keys("Escape");
+  assert.deepEqual([h.taken, h.life.ended], [[], true]);
+});
+
+test("a press chooses, dragging or Shift takes all between, and a second press opens the box", { tags: ["comment.write"] }, t => {
+  const h = choosing(t, "Boats");
+  h.press("mousedown", "one boat");
+  h.press("mousemove", "two boats", { buttons: 1 });
+  assert.equal(h.framed, "- one boat\n  - in winter\n- two boats");
+  h.press("click", "two boats", { detail: 1 });
+  h.press("mousemove", "pay();");
+  assert.equal(h.framed, "- one boat\n  - in winter\n- two boats", "without a press nothing follows the pointer");
+  h.press("mousedown", "| Anna");
+  h.press("click", "| Anna", { detail: 1 });
+  h.press("mousedown", "The fee", { shiftKey: true });
+  assert.equal(h.framed, "The fee is due.\n\n| Boat | Fee |\n| --- | --- |\n| Anna | 40 |", "upwards too");
+  h.press("mousedown", "a^2");
+  h.press("click", "a^2", { detail: 2 });
+  assert.deepEqual(h.taken, ["$$\na^2\n$$"]);
+});
+
+test("a finger has the same steps as buttons", { tags: ["comment.write"] }, t => {
+  const h = choosing(t, "in winter");
+  h.button("Larger");
+  assert.equal(h.framed, "- one boat\n  - in winter");
+  h.button("Smaller");
+  assert.equal(h.framed, "- in winter");
+  h.button("The next one too");
+  assert.equal(h.framed, "- in winter\n- two boats");
+  h.button("Comment");
+  assert.deepEqual(h.taken, ["- in winter\n- two boats"]);
+});
+
+test("while others write, the same words stay chosen, and what is deleted gives way to the next block", { tags: ["comment.write"] }, t => {
+  const h = choosing(t, "two boats");
+  h.text.value = NOTE.replace("Boats leave", "A new line.\n\nBoats leave");
+  assert.equal(h.framed, "- two boats");
+  h.text.value = h.text.value.replace("- two boats", "- two boats and more");
+  assert.equal(h.framed, "- two boats and more");
+  h.text.value = h.text.value.replace("- two boats and more\n", "");
+  h.keys("Enter");
+  assert.equal(h.taken.length, 1);
+  assert.doesNotMatch(h.taken[0]!, /two boats/);
+});
+
+test("an agent only asks for it, and on a private note the box says that it is about the whole note", { tags: ["comment.write"] }, async t => {
+  const h = await side(t, TEAM), diary = "Private/Diary.md", input = () => h.openedDialogs.at(-1)?.input;
+  await h.share("");
+  await h.go(A);
+  const answer = await h.world.finish(h.device.orbit.as({ person: "me", agent: { id: "crew" } }, "agent").call(openOnBlock, {}));
+  assert.deepEqual([answer.out, h.openedDialogs.length], [{ shown: "offered" }, 0]);
+  h.services.files.put(diary, "# Diary\n\nOnly for me.\n");
+  h.services.files.flush();
+  await h.settle();
+  await h.go(diary);
+  await h.world.finish(h.me.call(openOnBlock, {}));
+  assert.deepEqual(input(), { on: await h.keyOf(diary), selected: true });
+  await h.go(null);
+  await assert.rejects(h.world.finish(h.me.call(openOnBlock, {})), { code: "no-note" });
 });

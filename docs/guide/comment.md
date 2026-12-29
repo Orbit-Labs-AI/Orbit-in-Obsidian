@@ -12,6 +12,8 @@ Use a comment when you want to record a question or thought alongside a note whi
 2. Run **Comment on the selection or the note** (its first shortcut is Cmd+Shift+M on macOS, Ctrl+Shift+M on Windows and Linux).
 3. Type inside **Write a comment** (Markdown works, and Enter starts a new line), then press **Comment** or Cmd+Enter (Ctrl+Enter on Windows and Linux). Typing alone posts nothing.
 
+To comment on a whole paragraph, list item, table, formula, picture or section, run **Choose a block and comment on it** (first shortcut Cmd+Shift+K on macOS, Ctrl+Shift+K on Windows and Linux). A frame shows what is chosen. The up and down arrows go to another block, the left arrow takes what stands around it, such as the list or the section, the right arrow what is inside, and Shift with an arrow adds the next one. Enter opens the box, Esc leaves. With a mouse or a finger press the block; the line above the note has the same steps as buttons. In the editor, both ways to comment also stand in the menu of a right click or a long press.
+
 To attach another passage from the same note while writing or inside an open thread, press **Add another passage**, select the words in the note, and press **It's this one**. On an open thread, pick **Add it to this thread** or **Start another thread**. To drop one passage from a multi-passage draft, press **Take this passage out**.
 
 If Orbit can't place a selection inside the note, press **Comment on the whole note** or select again in the editor. On a private note, comments are kept with your private notes and cover the whole note. Pressing **Comment** twice or retrying after an interruption never creates a second copy, and typing an `@` name alone sends no request.

@@ -1,14 +1,15 @@
-import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
-import { commentRefusals, comments, commentSideView, commentWindowDialog, forgetSelection, mostPassages, openNew, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
+import { anchors as anchorsPoint, type Anchors, type Evidence, type Span } from "../../contracts/anchor.ts";
+import { commentRefusals, comments, commentSideView, commentWindowDialog, forgetSelection, mostPassages, openNew, openOnBlock, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Point, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
-import { screens, type Screens } from "../../ui/host.ts";
+import { screens, type Picked, type Screens } from "../../ui/host.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
 import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
-import { state, toast, type Words } from "../../ui/index.ts";
+import { state, toast, type Life, type Words } from "../../ui/index.ts";
+import { chooseBlock } from "./block/index.ts";
 import { createCommentModule } from "./index.ts";
 import { noteMarksOf } from "./marks/index.ts";
 import type { CommentIdentity } from "./rules.ts";
@@ -203,30 +204,50 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
   const places = placesBefore({ async show(input) { await getScreens().open(commentWindowDialog, dialogInput(input)); return true; } });
 
+  /** What stands at these places of the note becomes a comment of its own, or what the person said he was choosing it for. */
+  const pointedAt = async (on: FileKey, { text, spans }: Pick<Picked, "text" | "spans">, eye: Look): Promise<WindowInput | null> => {
+    const wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null, engine = await anchorsNow();
+    if (!engine || !spans.length) return null;
+    const { version } = engine.see(on, text);
+    const reads = await Promise.all(spans.slice(0, mostPassages).map(async span => (await engine.read(on, version, span)).read));
+    const input = await placed(on, reads, getStay(getScreens()), wanted);
+    stopMeaning();
+    return input;
+  };
+  /** Somebody is choosing a block now. */
+  let choosing: Life | null = null;
+  const open = (input: WindowInput) => { choosing?.end(); return places.show(input); };
+
   const pane = commentWindow({
     about,
     async here(eye) {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
-      const picked = ui.notes.picked(), on = await keyFor(current.path, ui, eye), wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null;
+      const picked = ui.notes.picked(), on = await keyFor(current.path, ui, eye);
       if (!picked || eye.by.agent || currentPrivacy(on, "content", eye) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
-      const engine = await anchorsNow();
-      if (!engine || !picked.spans.length) return { on, selected: true };
-      const { version } = engine.see(on, picked.text);
-      const reads = await Promise.all(picked.spans.slice(0, mostPassages).map(async span => (await engine.read(on, version, span)).read));
-      const input = await placed(on, reads, getStay(ui), wanted);
-      stopMeaning();
-      return input;
+      return await pointedAt(on, picked, eye) ?? { on, selected: true };
     },
-    open: input => places.show(input),
+    open,
+    async choose() {
+      const ui = getScreens(), current = ui.note.value;
+      if (!current) throw new Refusal("no-note", openOnBlock.refuses["no-note"]);
+      const on = await keyFor(current.path, ui, context);
+      if (currentPrivacy(on) !== "shared") return open({ on, selected: true });
+      choosing?.end();
+      choosing = ui.host.life.child();
+      const pointing = ui.notes.point?.(current.path, choosing);
+      const taken = (text: string, span: Span) => { void pointedAt(on, { text, spans: [span] }, context).then(input => open(input ?? { on, selected: true })).catch(error => { ui.host.report(error, ui.here); }); };
+      if (!pointing || !chooseBlock(ui.host, pointing, taken)) await open({ on });
+    },
     async list({ all, path }) {
       const ui = getScreens();
       if (path && ui.note.value?.path !== path) await ui.notes.show(path);
       if (sides.size) for (const side of sides) side.list(all === true); else listing = all === true;
       await ui.open(commentSideView);
     },
-    offer(open) {
-      toast(getScreens().here, { key: "comment.open-list", text: words.offered, action: { label: words.showList, onPress: () => open() }, lasting: true });
+    offer(what, open) {
+      const said = what === "list" ? { text: words.offered, label: words.showList } : { text: words.asksBlock, label: words.pickBlock };
+      toast(getScreens().here, { key: "comment.offered-" + what, text: said.text, action: { label: said.label, onPress: () => open() }, lasting: true });
     },
   });
 

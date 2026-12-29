@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { commentModule } from "../../../src/contracts/comment.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
 import {
-  LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, restoreHotkeys, translateExportedShortcuts, translateHotkeys,
+  LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, ORBIT_DEFAULT_HOTKEYS, restoreHotkeys, translateExportedShortcuts, translateHotkeys,
 } from "../../../src/modules/transfer/commands.ts";
 
 describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeover"] }, () => {
@@ -124,4 +125,11 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.equal(res.externalUnchanged.length, 1);
     assert.equal(res.externalUnchanged[0]?.id, "app:open-settings");
   });
+});
+
+it("whoever had a shortcut for a comment finds it on a command that exists", { tags: ["comment.write"] }, () => {
+  const declared = new Set((commentModule.gives ?? []).flatMap(one => "kind" in one && one.kind === "command" ? ["orbit:" + one.id] : []));
+  const led = LEGACY_COMMAND_ENTRIES.flatMap(({ oldFullId, newFullId }) => newFullId?.startsWith("orbit:comment.") ? [[oldFullId, newFullId] as const] : []);
+  assert.deepEqual(led.filter(([, now]) => !declared.has(now)), []);
+  for (const now of ORBIT_DEFAULT_HOTKEYS.keys()) if (now.startsWith("orbit:comment.")) assert.ok(declared.has(now), now);
 });

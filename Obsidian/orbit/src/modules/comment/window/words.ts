@@ -66,6 +66,8 @@ export const words = {
   noteUnknown: both(passage.unknown),
   offered: ["Agent 想给你看看评论", "Your agent wants to show you comments"],
   showList: ["显示评论", "Show comments"],
+  asksBlock: ["Agent 想知道评论针对哪一块", "Your agent asks which block the comment is about"],
+  pickBlock: both(labels["pick-block"]),
   whileWriting: both(passage["while-writing"]),
   whole: ["评论整篇笔记", "Comment on the whole note"],
   failed: ["没有完成：{reason}", "Not done: {reason}"],

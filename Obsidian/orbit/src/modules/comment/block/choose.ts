@@ -81,6 +81,9 @@ export class Blocks {
     return null;
   }
 
+  /** From the upper end to the lower one, whichever was chosen first. */
+  ordered({ first, last }: Chosen): Chosen { return this.extent(first).from <= this.extent(last).from ? { first, last } : { first: last, last: first }; }
+
   /** The headings below which it stands, from the outermost. */
   trail(chosen: Chosen): readonly string[] {
     const span = this.span(chosen);

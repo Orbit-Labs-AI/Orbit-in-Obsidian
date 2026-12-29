@@ -110,7 +110,12 @@ export function pointIn(app: App, host: Host, leaf: WorkspaceLeaf, sections: Sec
   if (held !== null) scroller.style.position = "relative";
   scroller.append(frame);
   view.contentEl.before(strip);
-  life.own(() => { frame.remove(); strip.remove(); if (held !== null) scroller.style.position = held; });
+  life.own(() => {
+    if (strip.contains(page.activeElement)) (mode === "source" ? column : scroller).focus({ preventScroll: true });
+    frame.remove();
+    strip.remove();
+    if (held !== null) scroller.style.position = held;
+  });
 
   let framed: Span | null = null;
   const lay = () => {
