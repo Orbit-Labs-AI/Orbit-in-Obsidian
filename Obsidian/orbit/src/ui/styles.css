@@ -55,6 +55,7 @@
 @import "./parts/thread/thread.css";
 @import "./parts/interactive-block/interactive-block.css";
 @import "./shell/shell.css";
+@import "./shell/paste-strip.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";
 @import "../modules/export/dialog.css";
