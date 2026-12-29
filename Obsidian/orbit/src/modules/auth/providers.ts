@@ -9,7 +9,7 @@ export interface Provider {
   readonly begins: readonly string[];
   readonly list: { readonly path: string; readonly holds: string; readonly headers?: Readonly<Record<string, string>> };
   readonly plan: { readonly name: Words; readonly why: string; readonly says: Words };
-  signIn(key: string): Readonly<Record<string, string>>;
+  signIn(key: string, web: boolean): Readonly<Record<string, string>>;
   refuses(status: number, body: string): boolean;
 }
 
@@ -23,7 +23,7 @@ export const providers: readonly Provider[] = [
   {
     id: "anthropic", name: "Anthropic", host: "api.anthropic.com", begins: ["sk-ant-"],
     list: { path: "/v1/models?limit=1", holds: "data", headers: { "anthropic-version": "2023-06-01" } },
-    signIn: key => ({ "x-api-key": key }), refuses: status => status === 401,
+    signIn: (key, web) => ({ "x-api-key": key, ...web && { "anthropic-dangerous-direct-browser-access": "true" } }), refuses: status => status === 401,
     plan: plan("Claude 订阅", "Claude subscription", "not-allowed", {
       zh: "Anthropic 不允许别的程序用这种订阅登录。可以改用 API 密钥。",
       en: "Anthropic doesn't allow other programs to sign in with this subscription. An API key works.",
