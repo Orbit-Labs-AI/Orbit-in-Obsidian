@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { settingsTab, type SettingsTab } from "../../../src/contracts/config.ts";
 import { noteScope } from "../../../src/contracts/document.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { closedFolders, find, rebuildIndex, searchModule, searchStatus } from "../../../src/contracts/search.ts";
+import { closedFolders, copyFound, deleteSearch, find, forgetSearches, keepRecent, rebuildIndex, recentSearches, rememberSearch, savedSearches, saveSearch, searchModule, searchStatus } from "../../../src/contracts/search.ts";
 import { createTask } from "../../../src/contracts/task.ts";
-import { agentEntry, contract, give, implement, offer, updateSettings, type Context } from "../../../src/kernel/index.ts";
+import { agentEntry, contract, give, implement, offer, undo, updateSettings, type Context } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import searchImpl from "../../../src/modules/search/index.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
@@ -31,7 +31,7 @@ const agentContract = contract({
   uses: [agentEntry],
 });
 
-async function setup(withScope = true) {
+async function setup(withScope = true, team = false) {
   const world = new World();
   let agents!: Context;
   let notifyScope: (() => void) | undefined;
@@ -55,6 +55,7 @@ async function setup(withScope = true) {
       const base = this.kit.setup(super.setup());
       return {
         ...base,
+        ...team && { workspace: { kind: "team" as const, name: "Harbour" } },
         services: [
           ...base.services!,
           offer(settingsTab, { device: { form: "computer" } } as unknown as SettingsTab),
@@ -104,6 +105,71 @@ async function setup(withScope = true) {
     async close() { await device.close(); },
   };
 }
+
+test("a saved search stays private in a team, keeps relative days, refuses a stale deletion and can be restored", { tags: ["search.saved"] }, async () => {
+  const v = await setup(true, true);
+  try {
+    const { orbit, world } = v, me = orbit.me;
+    const question = { words: "港口", changed: { ref: "last-days", days: 7 } } as const;
+    const { out: { search } } = await world.finish(me.call(saveSearch, { name: "本周", question }));
+    const read = () => me.get(savedSearches, search);
+    assert.equal(read()?.$.private, true);
+    assert.deepEqual(read()?.question.changed, { ref: "last-days", days: 7 });
+    assert.equal([...me.all(savedSearches, "shared")].length, 0);
+    const before = read()!.$.revision;
+    await world.finish(me.call(saveSearch, { name: "本周港口", question, search }, { expect: before }));
+    await assert.rejects(world.finish(me.call(deleteSearch, { search }, { expect: before })), { code: "changed" });
+    const removed = await world.finish(me.call(deleteSearch, { search }, { expect: read()!.$.revision }));
+    assert.equal(!!read(), false);
+    await world.finish(me.call(undo, { act: removed.act! }, { press: orbit.press() }));
+    assert.equal(read()?.name, "本周港口");
+    assert.deepEqual(read()?.question.changed, { ref: "last-days", days: 7 });
+  } finally { await v.close(); }
+});
+
+test("a press remembers only the selected search on this device, never while disabled; forgetting checks revisions", { tags: ["search.recent"] }, async () => {
+  const v = await setup();
+  try {
+    const { orbit, world } = v, me = orbit.me;
+    const remember = (words: string, press = orbit.press()) => world.finish(me.call(rememberSearch, { question: { words } }, { press }));
+    const recent = () => [...me.all(recentSearches)];
+    const once = orbit.press();
+    await remember("port", once);
+    await assert.rejects(remember("second", once), { code: "person-only" });
+    await remember("port");
+    await remember("harbour");
+    assert.equal(recent().length, 2);
+    await world.finish(me.call(updateSettings, { for: "device", set: { [keepRecent.id]: false } }));
+    await remember("hidden");
+    assert.equal(recent().length, 2);
+    const one = recent().find(one => one.question.words === "port")!;
+    await world.finish(me.call(forgetSearches, { recent: one.recent }, { press: orbit.press(), expect: one.$.revision }));
+    assert.deepEqual(recent().map(one => one.question.words), ["harbour"]);
+    await world.finish(me.call(forgetSearches, {}, { press: orbit.press(), expect: recent().map(one => one.$.revision) }));
+    assert.equal(recent().length, 0);
+  } finally { await v.close(); }
+});
+
+test("copy takes a single press and writes links for every visible page but no closed note", { tags: ["search.copy"] }, async () => {
+  const v = await setup();
+  try {
+    const { orbit, world, device } = v;
+    for (let index = 0; index < 201; ++index) device.kit.files.seed(`Notes/Harbour ${index}.md`, "harbour");
+    device.kit.files.seed("Personal/Harbour.md", "harbour");
+    await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [closedFolders.id]: ["Personal"] } }));
+    const { out: { task } } = await world.finish(orbit.me.call(createTask, { title: "Harbour [today](x)" }));
+    await assert.rejects(world.finish(orbit.me.call(copyFound, { words: "harbour" })), { code: "person-only" });
+    assert.equal(device.kit.clipboard.written.length, 0);
+    const { out } = await world.finish(orbit.me.call(copyFound, { words: "harbour" }, { press: orbit.press() }));
+    assert.equal(out.copied, 202);
+    assert.equal(device.kit.clipboard.written.length, 1);
+    const copied = device.kit.clipboard.written[0]!.text;
+    assert.equal(copied.split("\n").length, 202);
+    assert.match(copied, /\[\[Notes\/Harbour 200\.md\]\]/);
+    assert.ok(copied.includes(encodeURIComponent(task)));
+    assert.ok(!copied.includes("Personal/") && !copied.includes("[today](x)"));
+  } finally { await v.close(); }
+});
 
 test("joined search module finds notes and items together on a cold worker, respects closed folders and rebuilds", async () => {
   const v = await setup(true);
