@@ -268,6 +268,7 @@ export interface FileInfo {
   readonly path: string;
   readonly bytes: number;
   readonly changed: number;
+  readonly created?: number;
   readonly folder: boolean;
 }
 
