@@ -16,7 +16,7 @@
 {"id":"comment.open-on-block","name":{"zh":"选择一个块并评论","en":"Choose a block and comment on it"},"when":"a note is open","hotkey":"Mod+Shift+K","replaces":["team/orbit-comments/command/comment-structure","personal/orbit-personal/command/comment-structure"]}
 {"id":"comment.open-all","name":{"zh":"在侧边栏显示全部评论","en":"Show all comments in the sidebar"}}
 {"id":"comment.open-list","name":{"zh":"在侧边栏显示评论","en":"Show comments in the sidebar"},"replaces":["team/orbit-comments/command/show-sidebar","personal/orbit-personal/command/show-sidebar"]}
-{"id":"comment.toggle-margin","name":{"zh":"显示或收起正文旁边的评论","en":"Show or hide comments beside the text"},"when":"a note is open","replaces":["team/orbit-comments/command/toggle-margin","personal/orbit-personal/command/toggle-margin"]}
+{"id":"comment.toggle-margin","name":{"zh":"展开或收起页边的评论","en":"Expand or collapse the comments beside the text"},"when":"a note is open","replaces":["team/orbit-comments/command/toggle-margin","personal/orbit-personal/command/toggle-margin"]}
 {"id":"compose.move-blocks","name":{"zh":"把所选内容移到另一篇笔记…","en":"Move the selection to another note…"},"when":"a note is open"}
 {"id":"compose.split-note","name":{"zh":"按小标题拆分…","en":"Split at headings…"},"when":"a note is open"}
 {"id":"compose.join-notes","name":{"zh":"合并笔记…","en":"Join notes…"},"when":"a note is open"}
@@ -110,6 +110,7 @@
 {"old":"personal/orbit-personal/command/rebuild-caches","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-sync/command/clean-up","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-projects/command/clear-cache","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
+{"id":"mention.open","name":{"zh":"就此处向 Agent 提问","en":"Ask an agent here"},"when":"a note is open"}
 {"id":"mention.resend","name":{"zh":"重新发送本页提及","en":"Send mentions again"},"when":"a note is open; team","replaces":["team/orbit-notify/command/resend-mentions"]}
 {"old":"team/orbit-projects/command/connect","fate":"place","says":{"zh":"设置，GitHub。","en":"Settings, GitHub."}}
 {"old":"team/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}

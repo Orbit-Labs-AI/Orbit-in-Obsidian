@@ -149,7 +149,7 @@ test("a mobile window request opens the PDF in a new tab at the requested page",
   });
   try {
     await notes.show(file.path, undefined, undefined, { beside: "window", page: 12 });
-    assert.deepEqual(opened, [["tab", "Harbour/Tides.pdf", { eState: { subpath: "#page=12" } }]]);
+    assert.deepEqual(opened, [["tab", "Harbour/Tides.pdf", { active: true, eState: { subpath: "#page=12" } }]]);
   } finally { life.end(); }
 });
 

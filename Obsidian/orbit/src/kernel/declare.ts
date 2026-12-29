@@ -320,6 +320,7 @@ export interface Contract {
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];
   readonly reads?: readonly AnyCollection[];
+  readonly writeReads?: readonly AnyCollection[];
   readonly collections?: readonly AnyCollection[];
   readonly operations?: Readonly<Record<string, Operation>>;
   readonly events?: readonly Event<any>[];

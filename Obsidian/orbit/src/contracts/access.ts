@@ -362,7 +362,7 @@ export const accessModule = contract({
   name: { zh: "权限", en: "Permissions" },
   what: { zh: "说明谁能修改文件夹、笔记和记录，并在写入、撤销或选择版本之前按同一规则检查。", en: "Says who may change a folder, a note or a record, and asks the same rules before a change, an undo or a choice between versions." },
   events: [ruleChanged, ruleCreated],
-  collections: [crossings, places, editRequests], reads: [tasks, known, decisions, settings], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
+  collections: [crossings, places, editRequests], reads: [known, settings], writeReads: [tasks, decisions], settings: [enforceRules], points: [goingRule, accessReads, placeRules, recordRules, sightRules, touches],
   operations: { askToEdit, carryRules, checkAccess, clearCrossings, confirmPeople, deleteRule, importTeamPlaces: oldPlaceWriter.team, importSoloPlaces: oldPlaceWriter.solo, listCrossings, listPlaces, noteCrossings, openAccess, protectPlace, setPriority, updateRule },
   gives: [
     give(kinds, { id: "access.block", feature: "access.rules-block", order: 68, data: {
