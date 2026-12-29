@@ -1,5 +1,6 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  collection, command, contract, day, flag, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, day, flag, give, key, list, maybe, moment, named, number, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { About, By, Day, Eye, Key, Moment, Name, Of, Rec, Stamp } from "../kernel/index.ts";
 import { digest } from "../kernel/index.ts";
@@ -109,18 +110,20 @@ const dayFields = {
   rest: maybe(shape({ notes: count, ...noteDay.fields }, { zh: "超出 500 篇的部分合计", en: "What lies beyond 500 notes, in one sum" })),
   arrived: maybe(shape({ notes: count, words: count, cut: count }, { zh: "这天同步过来的修改；只有当天没有别的设备统计时才算作外部写入", en: "Changes that arrived by sync; they count as from outside only on days that no other device has counted" })),
   changes: maybe(count), attachments: maybe(count), commits: maybe(count),
-  mentions: maybe(named(count, limits.people, text(80), { zh: "写下的文字提到了谁、几次", en: "Whom the written text names, and how often" })),
-  counts: maybe(named(count, limits.metrics, text(100), { zh: "旧版记录中的任务、评论等数量，按指标编号", en: "Tasks, comments and the like from old records, by metric" })),
+  mentions: named(count, limits.people, text(80), { zh: "写下的文字提到了谁、几次", en: "Whom the written text names, and how often" }),
+  counts: named(count, limits.metrics, text(100), { zh: "旧版记录中的任务、评论等数量，按指标编号", en: "Tasks, comments and the like from old records, by metric" }),
 } as const;
 /**
  * What one person wrote on one day, as one device or Git knows it. Its author is that person, so nobody can write for somebody else.
  * The devices of a person add up. Git, and a device that saw a note arrive, tell of the same writing once more: see `writingOf` in modules/metrics/writing.ts.
  */
 export const days = collection({
+  oldRights: {},
   id: "metrics.days", feature: "metrics.incremental", name: { zh: "每日统计", en: "Counts of a day" },
   key: { count: key("count") }, fields: dayFields,
   quiet: ["day", "from", "since", "estimated", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions", "counts"],
 });
+export const oldCountWriter = oldWriter(days, "metrics.incremental");
 export type DayCount = Rec<typeof days>;
 export type CountKey = Key<"count">;
 /** The same for whoever counts the same: one record for each day, person and device. Git says the same on every computer, so its part of a day has one. `apart` is what stays private. */
@@ -133,7 +136,7 @@ export const updateDays = operation({
   name: { zh: "记下每日统计", en: "Keep the counts of days" },
   what: { zh: "写入本人在这台设备上或 Git 历史中的每日数字，供本人的其他设备读取；在团队中也计入合计。只含数字，不含路径、标题和文字。", en: "Keeps the person’s own numbers of a day, from this device or from Git’s history, for his other devices and, in a team, for its sums. Numbers only: no path, title or text." },
   input: shape({
-    days: list(shape({ ...told, day: theDay, from: one(["counted", "git"]) }), limits.atOnce),
+    days: list(shape({ ...told, mentions: maybe(told.mentions), day: theDay, from: one(["counted", "git"]) }), limits.atOnce),
     private: maybe(flag({ zh: "只留在本人的设备上", en: "Stays on the person’s own devices" })),
   }),
   writes: [writes(days, { create: true, fields: ["day", "from", "since", "notes", "rest", "arrived", "changes", "attachments", "commits", "mentions"] })],
@@ -346,7 +349,8 @@ export const toBuild = {
 
 export const metricsModule = contract({
   id: "metrics", name: { zh: "统计", en: "Statistics" }, what: { zh: "统计写作、任务、评论、决策和审阅，每个数字都说明算法。", en: "Counts writing, tasks, comments, decisions and reviews, each number with its definition." },
-  operations: { listDefinitions }, points: [counted],
+  collections: [days], operations: { importTeam: oldCountWriter.team, importSolo: oldCountWriter.solo, listDefinitions }, points: [counted],
+  gives: [give(oldKinds, { id: "metrics.old", feature: "metrics.incremental", data: { feature: "metrics.incremental" } })],
   skill: {
     zh: "引用统计数字之前，用 metrics.list-definitions 看清它算了什么、没有算什么。",
     en: "Before quoting a number of the statistics, read in metrics.list-definitions what it counts and what it leaves out.",

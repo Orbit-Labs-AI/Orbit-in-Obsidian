@@ -18,6 +18,8 @@ The earliest legacy installations (`orbit-service`, `orbit-core-service`, `Orbit
 
 When Orbit starts awake on a computer with earlier plugins installed, it reads `hotkeys.json` once and adds translated Orbit shortcuts without overwriting existing Orbit shortcuts or unrelated plugin shortcuts. It also records which earlier settings and draft files exist on disk without editing or deleting them.
 
+Statistics keeps earlier task counts by day. In a Personal vault, the daily word counts on this device stay private. If task history and the daily counts record the same work, Orbit counts it once.
+
 PDF export reads existing `orbit-pdf` settings (`replaceBuiltin` and `customCss`) from `orbit-pdf/data.json`. Your earlier plugin folders, settings files, and drafts remain in place so you can return to them.
 
 ## What needs you
