@@ -21,7 +21,7 @@ export function fileIssue(error: unknown): HeldWhy {
   if (["EBUSY", "EPERM", "EACCES", "ENOENT", "EMFILE", "ENFILE", "EAGAIN"].includes(code ?? "")) return "busy";
   if (["full", "not-saved", "off", "ENOSPC", "EDQUOT"].includes(code ?? "")) return "full";
   if (code === "EEXIST") return "uncertain";
-  if (["ENAMETOOLONG", "EINVAL", "ENOTDIR", "EISDIR", "ELOOP", "EXDEV", "ENOTSUP"].includes(code ?? "")) return "name";
+  if (["ENAMETOOLONG", "EINVAL", "ENOTDIR", "EISDIR", "ELOOP"].includes(code ?? "")) return "name";
   throw error;
 }
 const busy = () => Object.assign(new Error("File changed"), { code: "EBUSY" });

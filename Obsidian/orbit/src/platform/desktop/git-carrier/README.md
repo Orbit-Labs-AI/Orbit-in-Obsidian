@@ -31,7 +31,7 @@ The [crash cases](../../../../test/platform/desktop/git-carrier/cut.test.ts) and
 | Displaced, name free | Restore the prior file without replacing anything. A recorded deletion needs no replacement. |
 | Installed or receipt complete | Recognize the installed file by identity and finish the checkpoint before judging later edits. |
 | A third version appeared | Leave the current file alone and keep a visible `Orbit kept` copy beside it. Check for an open file before moving it and before removing the displaced version. A save racing a deletion returns to the original name. Only this path waits until a choice, even when its current contents match the server. |
-| Index installed | Recognize Orbit’s own index by its file identity and complete the branch comparison. Never remove another program’s lock. |
+| Index installed | Match Orbit’s index by file identity and compare its tree with the commits between the old branch and the shared tip. Finish that move before following newer commits. Advance the checkpoint only with the branch. Never remove another program’s lock. |
 
 ## What can stop a round
 
@@ -45,6 +45,7 @@ No stop is stored. Correct its cause and request “Send and fetch changes now�
 | Missing author, detached or missing branch, no upstream, changed or different addresses | Check the branch and its upstream. Publish a new branch once with Git. Return to the previous binding or explicitly switch sync off and on to change it. |
 | Unrelated or rewritten history | Ask the repository owner to reconcile the histories. Orbit will not overwrite the upstream. |
 | Hook, signing or automatic line-ending conversion | Use Git directly; Orbit will not bypass these settings. |
+| No hard links or separate volumes | Use one volume with hard link support for the vault and its Git directory. Orbit stops rather than replacing a file without exclusive access. |
 | Owner unknown, lock, unfinished operation or explicit pause | Close competing windows, finish the Git operation or resume. Ask for help with an unreadable lock. |
 | Offline, timeout, rejected update or policy change | Reconnect or allow a fresh check. Authentication, permission and remote hook refusals need sign-in or the repository owner. |
 | Disk full, ownership, damage or other failure | Free space, check access and ask for help repairing the working copy. Keep recovery files until both versions are safe. |

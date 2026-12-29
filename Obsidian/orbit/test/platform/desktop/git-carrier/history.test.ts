@@ -398,3 +398,71 @@ for (const boundary of ["landed", "brought"] as const) test("a displaced save at
   assert.equal(again.carrier.place("Plan.md")?.at, "elsewhere");
   assert.equal(await s.there(kept!), null);
 });
+
+test("unstaging lets a clean checkout catch up without losing the person's changes", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await a.write("mine.txt", "staged");
+  await a.git("add", "mine.txt");
+  await a.write("mine.txt", "newer");
+  await b.write("Plan.md", "peer");
+  await b.now();
+  await a.now();
+  assert.equal(await a.git("show", ":mine.txt"), "staged");
+  await a.git("reset");
+  await a.now();
+  assert.equal(await a.git("rev-parse", "HEAD"), await s.at(s.server, "rev-parse", "main"));
+  assert.equal(await a.read("mine.txt"), "newer");
+  assert.equal(await a.git("status", "--short"), "");
+});
+
+test("an interrupted index install follows a later peer commit on restart", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  const from = await a.git("rev-parse", "HEAD");
+  await b.write("Plan.md", "peer one");
+  await b.now();
+  const rename = fs.rename;
+  const index = join(a.root, ".git/index");
+  try {
+    fs.rename = async (source, dest) => {
+      await rename(source, dest);
+      if (dest === index) throw new Error("interrupted before branch update");
+    };
+    syncBuiltinESMExports();
+    await a.now();
+  } finally { fs.rename = rename; syncBuiltinESMExports(); }
+  await a.stop();
+  assert.equal(await a.git("rev-parse", "HEAD"), from);
+  assert.equal(await a.git("show", ":Plan.md"), "peer one");
+  await b.write("later.txt", "peer two");
+  await b.now();
+  const again = await s.open("A");
+  await again.now();
+  assert.equal(await again.git("rev-parse", "HEAD"), await b.git("rev-parse", "HEAD"));
+  assert.equal(await again.git("status", "--short"), "");
+});
+
+test("a volume without hard links and a full disk never masquerade as another owner", { tags: ["sync.second-window-lock"] }, async t => {
+  const s = await shared(t);
+  await s.folder("A");
+  const link = fs.link;
+  const causes = [];
+  try {
+    for (const code of ["ENOTSUP", "EXDEV", "ENOSPC"]) {
+      fs.link = async () => { throw Object.assign(new Error(code), { code }); };
+      syncBuiltinESMExports();
+      const a = await s.open("A");
+      const state = await a.now();
+      causes.push(state.cause);
+      await a.stop();
+    }
+  } finally { fs.link = link; syncBuiltinESMExports(); }
+  assert.deepEqual(causes, ["volume", "volume", "no-space"]);
+});
+
+test("stopping a lock claim preserves cancellation", { tags: ["sync.second-window-lock"] }, async t => {
+  const s = await shared(t), a = await s.folder("A");
+  const signal = AbortSignal.abort();
+  await assert.rejects(takeLock(join(a.root, ".git"), clock(), signal), { name: "AbortError" });
+});

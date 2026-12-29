@@ -24,6 +24,7 @@ const troubles = {
   hooks: ["stopped", { zh: "这个仓库有自己的提交或推送检查（hook），Orbit 不会绕过它们", en: "This repository has its own checks for commits or pushes (hooks), and Orbit doesn't pass them over" }],
   addresses: ["stopped", { zh: "这个仓库的收取地址和推送地址不同，Orbit 还不支持", en: "This repository fetches from one address and pushes to another, which Orbit can't follow yet" }],
   "separate-history": ["stopped", { zh: "这里与远端没有共同的提交，请检查连接的仓库和分支", en: "There is no shared commit. Check the repository and branch you connected" }],
+  volume: ["stopped", { zh: "此磁盘不支持硬链接，或仓库与 Git 目录位于不同磁盘，无法安全安装文件", en: "This volume does not support hard links, or the vault and Git directory are on different volumes. Orbit cannot install files safely" }],
   owner: ["stopped", { zh: "无法确认同步锁的拥有者，请关闭其他窗口，再检查 Git 目录里的锁文件", en: "Cannot identify the sync lock owner. Close other windows and check the lock in the Git directory" }],
   rewritten: ["stopped", { zh: "远端的历史被改写了，Orbit 没有改动这里的任何文件", en: "The history on the server was rewritten; Orbit has changed no file here" }],
   locked: ["paused", { zh: "另一个程序正在使用这个仓库", en: "Another program is using this repository" }],

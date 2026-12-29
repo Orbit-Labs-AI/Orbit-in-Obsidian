@@ -141,7 +141,17 @@ class Repository extends Recorder {
     if (!installed) await this.#git.read(["read-tree", to], { env: { GIT_INDEX_FILE: next }, signal });
     await link(next, lock).catch(error => { if (error.code === "EEXIST") throw new GitError("locked"); throw error; });
     try {
-      if (await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", installed ? to : from, "--"], { signal })) return;
+      const differs = (commit: string) => this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", commit, "--"], { signal });
+      if (await differs(installed ? to : from)) {
+        if (!installed) return;
+        const history = await this.#git.text(["rev-list", "--ancestry-path", from + ".." + to], { signal });
+        let match;
+        for (const candidate of history.split("\n").slice(1)) {
+          if (!await differs(oid(candidate, this.objectFormat))) { match = candidate; break; }
+        }
+        if (!match) return;
+        to = match;
+      }
       await verify();
       if (await this.head(signal) !== from || await this.#git.text(["symbolic-ref", "HEAD"], { signal }) !== ref) return;
       if (!installed) {
@@ -151,7 +161,7 @@ class Repository extends Recorder {
       }
       await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", ref, to, from], { signal });
       moved = true;
-      return true;
+      return to;
     } finally {
       if (await twins(next, lock)) await rm(lock);
       if (moved || !await twins(next, index)) await rm(next, { force: true });

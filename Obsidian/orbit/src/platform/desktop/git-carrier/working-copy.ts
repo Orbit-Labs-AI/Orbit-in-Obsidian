@@ -121,16 +121,20 @@ export class WorkingCopy {
     const { shared, track } = this.points;
     if (shared === track) return;
     await this.verify(signal);
-    const moved = this.#head === track && await this.#repo.follow(this.#branch, track, shared, async () => {
-      await this.#alone();
-      if (this.#mark !== await this.#signature(true)) throw new Trouble("locked");
-    }, signal);
-    if (moved) {
-      this.#head = shared;
+    if (this.#head !== track && await this.#repo.mergeBase(track, this.#head, signal) !== track) return;
+    if (this.#head === shared) return this.advance({ track: shared }, signal);
+    while (this.#head !== shared) {
+      const moved = await this.#repo.follow(this.#branch, this.#head, shared, async () => {
+        await this.#alone();
+        if (this.#mark !== await this.#signature(true)) throw new Trouble("locked");
+      }, signal);
+      if (!moved) return;
+      this.#head = moved;
       const mark = await this.#signature();
       if (mark.split("/").slice(0, -2).join("/") === this.#mark.split("/").slice(0, -2).join("/")) this.#mark = mark;
+      await this.advance({ track: moved }, signal);
+      if (moved !== shared) await this.verify(signal);
     }
-    await this.advance({ track: shared }, signal);
   }
 
   async save() {
