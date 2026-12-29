@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { basename } from "node:path/posix";
 import { describe, it, type TestContext } from "node:test";
 import type { App, TAbstractFile } from "obsidian";
-import { enforceRules, protectPlace, updateRule } from "../../../src/contracts/access.ts";
+import { enforceRules, placeRules, protectPlace, refusals as accessRefusals, updateRule, type Touch } from "../../../src/contracts/access.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { createInPane, importRules, splitHost } from "../../../src/contracts/split.ts";
 import { continueMove, copyFiles, linkHost, moveFiles, moveHost, moves, undoMove } from "../../../src/contracts/split-moves.ts";
-import { files, offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
+import { contract, files, give, implement, offer, Orbit, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { acceptClipboard } from "../../../src/platform/services/explorer-paste.ts";
 import { createLinkHost, createMoveHost } from "../../../src/platform/services/split-moves.ts";
@@ -20,14 +20,29 @@ const { createMetadataCache } = await import(new URL("../../../../orbit-testkit/
 const one = "Desk/one.md", two = "Desk/two.md", index = "Index.md";
 const first = "Port/one.md", second = "Port/two.md";
 const pair = { [one]: "one", [two]: "two" };
+const splitReal: Module = { of: splitMod.of, load: () => import("../../../src/modules/split/index.ts") };
+function notReadyFor(path: string): Module {
+  const of = contract({
+    id: "test.not-ready",
+    name: { zh: "暂不可用的位置规则", en: "A place rule that is briefly not ready" },
+    gives: [give(placeRules, { id: "test.not-ready.places", feature: "access.check", data: {} })],
+  });
+  return {
+    of,
+    load: async () => ({ default: implement(of, () => ({
+      gives: { "test.not-ready.places": (touch: Touch) => "path" in touch && touch.path === path
+        ? { yes: false, code: "not-ready", says: accessRefusals["not-ready"], ask: [], from: null } : null },
+    })) }),
+  };
+}
 type Cut = { world: World; disk: Device["disk"]; local: Device["local"]; notes: Record<string, string> };
 
-async function open(t: TestContext, notes: Record<string, string>, previous?: Cut, team: boolean | "ready" | "late" = false, maintainer = false, host: Parameters<typeof makeHost>[0] = {}) {
+async function open(t: TestContext, notes: Record<string, string>, previous?: Cut, team: boolean | "ready" | "late" = false, maintainer = false, host: Parameters<typeof makeHost>[0] = {}, more: readonly Module[] = []) {
   const world = previous?.world ?? new World(824);
   const others = modules.filter(m => ["access", "guard", "document", "docmodel"].includes(m.of.id));
-  const parts = team === "ready" ? [splitMod, ...others] : team === "late" ? [splitMod, ...others.map(m => m.of.id !== "guard" ? m : {
+  const parts = team === "ready" ? [splitReal, ...others, ...more] : team === "late" ? [splitReal, ...others.map(m => m.of.id !== "guard" ? m : {
     of: { ...guardModule, when: { role: "maintainer" as const } }, load: () => import("../../../src/modules/guard/index.ts"),
-  })] : [splitMod];
+  }), ...more] : [splitMod, ...more];
   const device = new Device(world, parts, "alice");
   if (previous) {
     device.disk = previous.disk.after("killed", device.fuse);
@@ -83,6 +98,7 @@ async function open(t: TestContext, notes: Record<string, string>, previous?: Cu
   if (team && maintainer) orbit.setRole("maintainer");
   if (team === "ready") await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("split").start());
+  for (const extra of more) await world.finish(orbit.part(extra.of.id).start());
   await world.finish(orbit.settled);
   await world.finish(orbit.still());
   return {
@@ -369,5 +385,98 @@ describe("split moves across an interruption or a reused name", { tags: ["split.
     await assert.rejects(d.world.finish(d.orbit.me.call(moveFiles, input)), { reason: "rights-unknown" });
     await assert.rejects(d.world.finish(d.orbit.me.call(copyFiles, input)), { reason: "rights-unknown" });
     assert.deepEqual(Object.fromEntries(d.map), pair);
+  });
+
+  it("a move leaves the links in a note the person may not change and says where", async t => {
+    const source = "Notes/one.md", locked = "Notes/Index.md", notes = { [source]: "one", [locked]: "[one](Notes/one.md)", "Notes/Port/keep.md": "keep" };
+    const d = await open(t, notes, undefined, "ready");
+    d.orbit.setRole("maintainer");
+    await d.world.finish(d.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    await d.world.finish(d.orbit.me.call(protectPlace, { path: locked, locked: true }, { press: d.orbit.press() }));
+    const member = d.orbit.as({ person: "sam" }, "window");
+    await d.world.finish(d.orbit.still());
+    const out = (await d.world.finish(member.call(moveFiles, { paths: [source], into: "Notes/Port" }))).out;
+    assert.deepEqual([out.moved, d.map.get(locked), out.lost.map(item => item.note)],
+      [[{ from: source, to: "Notes/Port/one.md" }], "[one](Notes/one.md)", [locked]]);
+  });
+
+  it("an agent's move never names a private note that links to the moved file", async t => {
+    const source = "Desk/one.md", secret = "Private/secret.md", before = "[one](../Desk/one.md)", notes = { [source]: "one", [secret]: before, "Port/keep.md": "keep" };
+    const d = await open(t, notes, undefined, "ready");
+    d.orbit.setRole("maintainer");
+    await d.world.finish(d.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    const agent = d.orbit.as({ person: "alice", agent: { id: "assistant" } }, "agent");
+    await d.world.finish(d.orbit.still());
+    const out = (await d.world.finish(agent.call(moveFiles, { paths: [source], into: "Port" }))).out;
+    assert.deepEqual([out.moved, out.lost, d.map.get(secret)], [[{ from: source, to: "Port/one.md" }], [], before]);
+  });
+
+  it("a linking note whose privacy is unknown stops the move instead of leaving its link broken", async t => {
+    const source = "Desk/one.md", odd = "Weird /Index.md", link = "[one](../Desk/one.md)";
+    const d = await open(t, { [source]: "one", [odd]: link, "Port/keep.md": "keep" }, undefined, "ready");
+    d.orbit.setRole("maintainer");
+    await d.world.finish(d.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    await d.world.finish(d.orbit.still());
+    await assert.rejects(d.world.finish(d.orbit.me.call(moveFiles, { paths: [source], into: "Port" })), { code: "rights-unknown" });
+    assert.deepEqual([d.map.get(odd), d.map.has(source), d.map.has("Port/one.md")], [link, true, false]);
+  });
+
+  it("a linking note whose edit rule is not ready stops the move instead of skipping its link", async t => {
+    const source = "Desk/one.md", linker = "Index.md", link = "[one](Desk/one.md)";
+    const d = await open(t, { [source]: "one", [linker]: link, "Port/keep.md": "keep" }, undefined, "ready", false, {}, [notReadyFor(linker)]);
+    d.orbit.setRole("maintainer");
+    await d.world.finish(d.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    await d.world.finish(d.orbit.still());
+    await assert.rejects(d.world.finish(d.orbit.me.call(moveFiles, { paths: [source], into: "Port" })), { code: "not-ready" });
+    assert.deepEqual([d.map.get(linker), d.map.has(source), d.map.has("Port/one.md")], [link, true, false]);
+  });
+
+  it("moving owned notes together out of another's folder never names a moved note as untouched", async t => {
+    const source = "Desk/one.md", other = "Desk/two.md", link = "[one](Desk/one.md)";
+    const d = await open(t, { [source]: "one", [other]: link, "Port/keep.md": "keep" }, undefined, "ready");
+    d.orbit.setRole("maintainer");
+    await d.world.finish(d.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    await d.world.finish(d.orbit.me.call(updateRule, { path: "Desk", edits: "owners", owners: { add: ["bob"] } }));
+    await d.world.finish(d.orbit.me.call(updateRule, { path: source, owners: { add: ["sam"] } }));
+    await d.world.finish(d.orbit.me.call(updateRule, { path: other, owners: { add: ["sam"] } }));
+    const member = d.orbit.as({ person: "sam" }, "window");
+    await d.world.finish(d.orbit.still());
+    const out = (await d.world.finish(member.call(moveFiles, { paths: [source, other], into: "Port" }))).out;
+    assert.deepEqual([out.moved, out.lost, d.map.get("Port/two.md")?.includes("Desk/one.md")],
+      [[{ from: source, to: "Port/one.md" }, { from: other, to: "Port/two.md" }], [], false]);
+  });
+
+  it("a move that moves nothing records no untouched links", async t => {
+    const source = "Desk/one.md", locked = "Index.md", note = "[one](Desk/one.md)";
+    const d = await open(t, { [source]: "one", [locked]: note, "Port/keep.md": "keep" }, undefined, "ready");
+    d.orbit.setRole("maintainer");
+    await d.world.finish(d.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    await d.world.finish(d.orbit.me.call(protectPlace, { path: locked, locked: true }, { press: d.orbit.press() }));
+    const member = d.orbit.as({ person: "sam" }, "window");
+    await d.world.finish(d.orbit.still());
+    t.mock.method(d.files, "move", async () => false);
+    const out = (await d.world.finish(member.call(moveFiles, { paths: [source], into: "Port" }))).out;
+    assert.ok(out.move);
+    assert.deepEqual([out.moved, out.lost, out.left.map(item => item.why), d.orbit.me.get(moves, out.move)?.lost], [[], [], ["busy"], []]);
+    assert.equal(d.map.get(locked), note);
+  });
+
+  it("Move the rest records a still untouched note once, not again", async t => {
+    const note = "[one](Desk/one.md) [two](Desk/two.md)";
+    const d = await open(t, { [one]: "one", [two]: "two", [index]: note }, undefined, "ready");
+    d.orbit.setRole("maintainer");
+    await d.world.finish(d.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    await d.world.finish(d.orbit.me.call(protectPlace, { path: index, locked: true }, { press: d.orbit.press() }));
+    const member = d.orbit.as({ person: "sam" }, "window");
+    await d.world.finish(d.orbit.still());
+    const move = d.files.move.bind(d.files);
+    const busy = t.mock.method(d.files, "move", async (...args: Parameters<typeof move>) => args[0] === two ? false : move(...args));
+    const part = (await d.world.finish(member.call(moveFiles, { paths: [one, two], into: "Port" }))).out;
+    busy.mock.restore();
+    assert.ok(part.move);
+    assert.deepEqual([part.moved, part.lost.map(item => item.note)], [[{ from: one, to: first }], [index]]);
+    const rest = (await d.world.finish(member.call(continueMove, { move: part.move, how: "rest" }))).out;
+    assert.deepEqual([d.orbit.me.get(moves, part.move)?.lost.map(item => item.note), rest.lost.map(item => item.note), d.map.get(index)],
+      [[index], [index], note]);
   });
 });
