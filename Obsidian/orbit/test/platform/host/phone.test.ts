@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { Time, turn } from "../../kernel/store/disk.ts";
-import { guarded } from "../../../src/platform/host/storage.ts";
+import { guarded, projection, recover } from "../../../src/platform/host/storage.ts";
 import { partial, phone, watched } from "../../../src/platform/host/disk.ts";
 
 function vault() {
@@ -17,7 +17,7 @@ function vault() {
       return { files: [...files.keys()].filter(within), folders: [...dirs].filter(within) };
     },
     async mkdir(dir: string) { dirs.add(dir); },
-    async write(path: string, text: string) { assert.match(path, /^Orbit\/log\/me\/\..+\.part$/); files.set(path, text); },
+    async write(path: string, text: string) { assert.match(path, /^Orbit\/(?:private\/)?log\/me\/\..+\.part$/); files.set(path, text); },
     async read(path: string) { return files.get(path)!; },
     async rename(from: string, to: string) {
       if (!files.has(from) || files.has(to)) throw new Error("Not a free destination");
@@ -205,4 +205,30 @@ test("a replacement withdrawn by sync while being read cannot cost the last phon
   assert.equal(files.get(backup), "saved");
   await disk.list("log", 10);
   assert.equal(await disk.read(path), "saved");
+});
+
+test("one scan of shared and private logs carries a phone recovery retry through the storage guards", { tags: ["store.busy-retry", "store.atomic-staging"] }, async () => {
+  const adapter = vault(), { files, read } = adapter, clock = new Time(), life = new AbortController();
+  const privatePath = "private/" + path, old = backup.replace("Orbit/log/", "Orbit/private/log/");
+  const filesOnPhone = phone(adapter, () => {});
+  await filesOnPhone.write(path, "shared");
+  await filesOnPhone.write(privatePath, "private");
+  files.set(old, "last private copy");
+  adapter.read = async name => { if (name === "Orbit/" + privatePath) throw new Error("offline"); return read(name); };
+  const protectedFiles = guarded(filesOnPhone, () => true, () => assert.fail("unexpected save failure"));
+  const disk = watched(await recover(protectedFiles, projection(), () => assert.fail("no divergence")), clock, () => {});
+  const scan = () => disk.list("log", 10, "private/log");
+  let resumed: ReturnType<typeof scan> | undefined;
+  disk.watch(() => { resumed = scan(); }, life.signal);
+  assert.deepEqual((await scan()).map(entry => entry.path).sort(), [path, privatePath]);
+  assert.equal(files.get(old), "last private copy");
+  assert.equal(clock.due.size, 1);
+  adapter.read = read;
+  clock.advance(2_000);
+  assert.ok(resumed);
+  await resumed;
+  assert.equal(files.has(old), false);
+  assert.equal(clock.due.size, 0);
+  assert.equal(await disk.read(privatePath), "private");
+  life.abort();
 });
