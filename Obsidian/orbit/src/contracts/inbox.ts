@@ -253,8 +253,7 @@ export const inboxModule = contract({
   gives: [
     way("link", openInbox, { id: "inbox.link" }),
     inboxView,
-    command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read",
-      "team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] }),
+    command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read"] }),
     way("ribbon", openInbox, { id: "inbox.ribbon", icon: "inbox" }),
   ],
   skill: {

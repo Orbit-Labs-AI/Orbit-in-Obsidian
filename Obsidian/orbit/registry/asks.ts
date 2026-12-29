@@ -76,6 +76,7 @@ export const stays = [
   { kind: "operation", id: "auth.create-account", gate: "never", zone: "talk", rule: "only-person-knows", why: "Connects a billing account with an API key entered by the person in the window." },
   { kind: "operation", id: "auth.delete-account", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently deletes the API key from the system keychain." },
   { kind: "operation", id: "auth.update-account", gate: "never", zone: "talk", rule: "irreversible", why: "Replacing a key permanently overwrites the active key in the system keychain." },
+  { kind: "operation", id: "calendar.announce", gate: "never", zone: "work", rule: "internal", why: "Records the day of the notification on this device so no agent can consume it before delivery." },
   { kind: "operation", id: "comment.import-comments", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "comment.import-comments-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "comment.import-threads", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },

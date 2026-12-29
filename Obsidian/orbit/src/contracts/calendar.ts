@@ -1,10 +1,10 @@
 import {
-  collection, command, contract, day, dialog, flag, give, key, list, maybe, named, one, operation, orNull, point, setting, shape, signal, statusItems, text, view, way, whole, writes,
+  collection, command, contract, day, flag, give, key, list, maybe, named, one, operation, orNull, point, setting, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Day, Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Mark } from "./detail.ts";
 
-export const limits = { entries: 10_000, undated: 200, days: 400, title: 300, read: 1_000 } as const;
+export const limits = { entries: 10_000, undated: 200, days: 400, title: 300, read: 10_000 } as const;
 
 /** What a date means for the thing that has it. `reminds`: a person is told of it from three days before. */
 export const sorts = {
@@ -23,6 +23,7 @@ const has = {
   title: text(limits.title), under: orNull(text(limits.title, { zh: "所在的项目或父任务", en: "The project or the parent task that it is in" })),
   project: orNull(key("project")), mark: orNull(text<Mark>(20, { zh: "状态", en: "Its state" })),
   over: flag({ zh: "已经结束", en: "It is over" }), mine: flag({ zh: "由使用者处理", en: "It is up to the person" }),
+  private: maybe(flag({ zh: "仅自己可见，不发送通知", en: "Private; never included in a notification" })),
   revision: orNull(text<Revision>(1_600)),
 };
 const datedEntry = shape(has);
@@ -116,6 +117,17 @@ export const tells = {
 export interface Reminded { readonly day: Day; readonly counts: Counts; readonly only?: Key }
 export const reminded = signal<Reminded>({ id: "calendar.reminded", feature: "calendar.reminders", name: { zh: "今天的提醒", en: "The reminders of the day" }, replaces: ["team/orbit-identity/event/orbit-reminders:changed"] });
 
+export const announced = collection({
+  id: "calendar.announced", feature: "calendar.reminders", name: { zh: "本机已通知的日期", en: "Day announced on this device" }, place: "device",
+  key: { speaker: key("speaker") }, fields: { day: maybe(day()) },
+});
+export const announce = operation({
+  id: "calendar.announce", feature: "calendar.reminders", does: "write", agent: "never", silent: true,
+  name: { zh: "记录今天已通知", en: "Remember today's notification" },
+  what: { zh: "避免在同一台设备上重复发送当天的通知。", en: "Prevents a second notification on this device today." },
+  input: shape({}), output: shape({ first: flag() }), writes: [writes(announced, { create: true, fields: ["day"] })],
+});
+
 export const remind = setting({
   id: "calendar.reminders", feature: "calendar.reminders", type: flag(), normal: true, for: "person", level: "main", agent: "may", at: "notify/kinds", order: 10,
   name: { zh: "任务到期", en: "A task is due" }, what: { zh: "从截止前三天起每天提醒一次，直到处理完。", en: "Reminds once a day from three days before, until it is dealt with." },
@@ -123,22 +135,25 @@ export const remind = setting({
   words: [{ zh: "提醒 截止日期 到期 待办 闹钟", en: "reminders due date deadline overdue alerts" }, { zh: "任务快到期了没有提醒我", en: "no reminder for overdue tasks" }],
   replaces: [{ key: "team/orbit-identity/setting/remindersEnabled" }, { key: "personal/orbit-personal/setting/remindersEnabled" }],
 });
-export const remindersIn = setting({
-  id: "calendar.reminders-in", feature: "calendar.dialog", for: "person", level: "advanced", agent: "may", at: "notify/tuning", order: 30, normal: "inbox",
-  type: one({ inbox: { zh: "收件箱", en: "Inbox" }, dialog: { zh: "状态栏和弹窗", en: "Status bar and a dialog" } }),
-  name: { zh: "我的提醒", en: "My reminders" }, what: { zh: "在收件箱里处理，或在状态栏显示数量、点击后在弹窗里处理。", en: "Dealt with in the Inbox, or counted in the status bar and dealt with in a dialog." },
-  says: { inbox: { zh: "我的提醒放在{收件箱}里。", en: "My reminders stand in the {inbox}." }, dialog: { zh: "我的提醒放在{状态栏和弹窗}里。", en: "My reminders stand in the {status bar and a dialog}." } },
-  words: [{ zh: "提醒数量 状态栏 弹窗 我的提醒", en: "number of reminders status bar dialog my reminders" }],
+export const reminderCount = setting({
+  id: "calendar.reminder-count", feature: "calendar.dialog", for: "person", level: "advanced", agent: "may", at: "notify/tuning", order: 30, normal: true,
+  type: flag(), name: { zh: "状态栏中的提醒数量", en: "Reminder count in the status bar" }, what: { zh: "在电脑的状态栏显示今天未读的提醒数量，点击即可打开收件箱。", en: "Shows the number of unread reminders in the desktop status bar, where you can select it to open the Inbox." },
+  says: { on: { zh: "在状态栏{显示提醒数量}。", en: "{Show the reminder count} in the status bar." }, off: { zh: "在状态栏{隐藏提醒数量}。", en: "{Hide the reminder count} in the status bar." } },
+  words: [{ zh: "提醒数量 状态栏 我的提醒", en: "number of reminders status bar my reminders" }],
 });
 
 const shown = { here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } } as const;
 export const openReminders = operation({
   id: "calendar.open-reminders", feature: "calendar.dialog", does: "read", agent: "may",
   name: { zh: "打开我的提醒", en: "Open my reminders" },
-  what: { zh: "打开收件箱；使用者选了弹窗，或收件箱已关闭时，打开提醒弹窗。", en: "Opens the Inbox, or the dialog of reminders if the person chose it or the Inbox is switched off." },
+  what: { zh: "打开收件箱，有日期的条目排在前面。关闭收件箱时打开今天的日历。", en: "Opens the Inbox with dated items first, or today in the Calendar if the Inbox is off." },
   input: shape({}), output: shape({ shown: one(shown) }), example: { input: {}, output: { shown: "here" } },
 });
-export const remindersDialog = dialog({ id: "calendar.my-reminders", feature: "calendar.dialog", name: { zh: "我的提醒", en: "My reminders" }, icon: "bell", size: "medium" });
+const myReminders = command(openReminders, { icon: "bell", replaces: ["team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] });
+export const reminderStatus = give(statusItems, {
+  id: "calendar.reminders", feature: "calendar.dialog", when: { device: "computer" },
+  data: { id: "calendar.reminders", feature: "calendar.dialog", name: { zh: "我的提醒", en: "My reminders" }, icon: "bell", opens: myReminders },
+});
 
 // The page
 
@@ -165,14 +180,6 @@ export const holidays = setting({
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into calendarModule; the last one removes this.
 
 export const toBuild = {
-  reminders: { alarms: true, collections: [readReminders], operations: { listReminders, markRead }, signals: [reminded], settings: [remind] },
-  dialog: {
-    operations: { openReminders }, settings: [remindersIn],
-    gives: [
-      remindersDialog, command(openReminders, { icon: "bell" }),
-      give(statusItems, { id: "calendar.reminders", feature: "calendar.dialog", data: { id: "calendar.reminders", feature: "calendar.dialog", name: remindersDialog.name, icon: "bell", opens: remindersDialog }, when: { device: "computer" } }),
-    ],
-  },
   page: {
     operations: { openCalendar }, settings: [holidays],
     gives: [calendarMain, command(openCalendar, { icon: "calendar-days" }), way("link", openCalendar, { id: "calendar.link" })],
@@ -181,7 +188,8 @@ export const toBuild = {
 
 export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
-  operations: { listDated }, points: [dated],
+  operations: { announce, listDated, listReminders, markRead, openReminders }, collections: [announced, readReminders], points: [dated],
+  alarms: true, signals: [reminded], settings: [reminderCount, remind], gives: [myReminders, reminderStatus],
   skill: {
     zh: "使用者问某天、某周有什么安排时用 calendar.list；只问“我有什么要处理”时用 inbox.list。改日期用条目自己的操作，例如 task.update。",
     en: "Use calendar.list when the person asks what a day or a week holds, and inbox.list when he only asks what there is to do. Change a date with the operation of the item, such as task.update.",

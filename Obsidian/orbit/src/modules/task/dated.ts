@@ -22,7 +22,7 @@ export const datedTasks = (work: Work): DatedSource => ({
       found.push({
         item: row.key, sort: row.due || !row.start ? "due" : "start", day, time: null, title: row.title,
         under: (row.parent && named(look, row.parent)) ?? project?.name ?? null, project: project?.key ?? null, mark: row.status, over,
-        mine: solo || isUpTo(rights(context, look, look.by, row).held, context.me), revision: row.$.revision,
+        private: row.$.private, mine: solo || isUpTo(rights(context, look, look.by, row).held, look.by.person), revision: row.$.revision,
       });
     }
     return found;

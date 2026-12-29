@@ -446,10 +446,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "calendar.reminders-in"
+          "calendar.reminder-count"
         ],
-        "zh": "我的提醒放在哪里",
-        "en": "where my reminders stand"
+        "zh": "状态栏里的提醒数量",
+        "en": "the reminder count in the status bar"
       }
     ]
   },
