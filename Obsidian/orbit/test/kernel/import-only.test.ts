@@ -38,6 +38,7 @@ test("one press covers just this import run and its old records", { tags: ["tran
   const { orbit, world, device, later } = await setup();
   const input = { key: "first" }, press = orbit.press();
   await assert.rejects(world.finish(orbit.me.call(read, input)), { code: "person-only" });
+  for (const op of [read, take]) await assert.rejects(world.finish(orbit.me.call(op, input, { dry: true })), { code: "person-only" });
   await assert.rejects(world.finish(orbit.me.call(other, input, { press: orbit.press() })), { code: "person-only" });
   await assert.rejects(world.finish(orbit.me.call(read, { key: "human" }, { press: orbit.press() })), { code: "person-only" });
   await assert.rejects(world.finish(orbit.as({ person: "me", agent: { id: "a" } }, "agent").call(read, input, { press: orbit.press() })), { code: "person-only" });

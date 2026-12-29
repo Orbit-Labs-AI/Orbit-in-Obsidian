@@ -281,6 +281,16 @@ test("an old source may know the original date and only the last author, neither
   }
 });
 
+test("a second old snapshot is still not a verified judgement", { tags: ["transfer.import-records"] }, async () => {
+  const d = await open(821), source = { from: "older", place: "Articles" };
+  const first = await decide(d, tx => tx.takeOver(article, id, { ...source, values: { title: "Print", stage: "draft" } }));
+  await decide(d, tx => tx.takeOver(article, id, {
+    ...source, previous: first!.do[0]!.old!.sum, values: { title: "Print", stage: "ready", approved: true },
+  }));
+  assert.equal(d.store.lookUp.get(article, id)?.approved, null);
+  assert.ok(d.store.lookUp.get(article, id)?.$.open.some(one => one.is === "in-question" && one.field === "approved"));
+});
+
 test("a proven old predecessor can replace its own fields but not an unrelated branch, and an unproven deletion hides nothing", async () => {
   const a = await open(88), b = await open(89);
   const source = { from: "team/articles", place: "a.md" };

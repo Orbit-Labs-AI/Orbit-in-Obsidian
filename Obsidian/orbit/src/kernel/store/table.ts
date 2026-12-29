@@ -45,7 +45,7 @@ export class Table {
     this.of = of;
     this.#order = order;
     this.#fields = new Map(Object.entries(of.fields as Fields));
-    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights ? [of.oldRights] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
+    this.print = digest(JSON.stringify([of.key, of.countsFor, of.furthest, of.quiet, ...(of.oldRights ? [of.oldRights] : []), ...(of.countsFor ? ["old-judgements-unverified"] : []), [...this.#fields].map(([name, t]) => [name, t.json, t.maybe, t.merges])]));
   }
 
   #earlier = (a: Stamp, b: Stamp) => this.#order.compare(a, b) < 0 ? a : b;
@@ -124,7 +124,7 @@ export class Table {
       const heads = (row.heads.get(path) ?? []).filter(h => !removed.includes(this.name(h.stamp.act)) && this.name(h.stamp.act) !== this.name(stamp.act));
       const about = change.for && Object.hasOwn(change.for, path) ? change.for[path] : undefined;
       const keep = type?.apart && typeof value === "string", valid = this.accepts(path, value);
-      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && !change.seen.length && { unverified: true }), ...(!valid && { unreadable: true }) });
+      heads.push({ stamp: chosen, value: keep && this.of.place !== "device" ? digest(value) : value, ...(keep && { length: value.length }), ...(about && { about }), ...(about && old && path !== GONE && { unverified: true }), ...(!valid && { unreadable: true }) });
       row.heads.set(path, heads);
       if (state) state[path] = heads.at(-1)!;
     }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { old, pageOf, path as taskPath, uuid } from "../../task/old/old-build.ts";
-import { deleteTask, setPermission, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
+import { deleteTask, oldTaskWriter, setPermission, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
 import { World } from "../../../kit/world/world.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { listAvailableStores } from "./source.ts";
@@ -301,6 +301,22 @@ test("new line numbers and late file and person lookups do not rewrite an old ta
   assert.equal(after.askedBy, null);
   assert.deepEqual(after.assignees, []);
   assert.deepEqual(after.files, []);
+  await device.close();
+});
+
+test("an imported acceptance and another acceptor never take effect on the next import", { tags: ["task.legacy-records"] }, async () => {
+  const { files, run, orbit, world, device } = await setup("accident-cut-file");
+  files.clear();
+  const key = keyOf(uuid(9));
+  files.set(taskPath, Buffer.from(pageOf([{ data: old(9) }])));
+  await run();
+  const { key: _key, $: _about, ...before } = orbit.me.get(tasks, key)!;
+  const answer = await world.finish(orbit.me.call(oldTaskWriter.team, {
+    key, record: { from: "orbit-collab", place: taskPath, values: { ...before, description: "", status: "done", accepted: true, acceptor: "eve" } },
+  }, { press: orbit.press() }));
+  assert.equal(answer.out, "taken-review");
+  const row = orbit.me.get(tasks, key)!;
+  assert.deepEqual([row.status, row.acceptor, row.accepted], ["done", null, null]);
   await device.close();
 });
 
