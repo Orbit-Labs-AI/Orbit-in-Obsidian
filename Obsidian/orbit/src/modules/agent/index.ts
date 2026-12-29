@@ -1,10 +1,10 @@
-import { agentModule, BUILT_IN, cannot, createRequest, isActive, isResumable, permission, requests, requestsOn, resumeRequest, stopRequest, type Permit, type RequestsShown, type Terms } from "../../contracts/agent.ts";
+import { agentModule, cannot, createRequest, isActive, isResumable, permission, requests, requestsOn, resumeAsk, resumePlace, resumeRequest, stopRequest, targetOf, type Permit, type RequestsShown, type Terms, type VerifiedPlace } from "../../contracts/agent.ts";
 import { limits } from "../../contracts/alphaino.ts";
 import { answers as kept } from "../../contracts/answer.ts";
 import { crewRefusals, dailyRemote } from "../../contracts/crew.ts";
 import { fields } from "../../contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { digestOf, isWhole, type Ask, type Handle, type NewRequest } from "../../contracts/mention.ts";
+import { isWhole, type Ask, type NewRequest } from "../../contracts/mention.ts";
 import type { PartCode } from "../../contracts/detail.ts";
 import { implement, Refusal, type Eye, type Item, type Key, type Of, type Tx } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
@@ -15,6 +15,7 @@ import { drawPrograms } from "./programs-view.ts";
 import { drawSwarm } from "./swarm-view.ts";
 import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
+import { passageAt, wordsOf } from "./note.ts";
 import { once } from "./once.ts";
 import { drawProposals } from "./proposals.ts";
 import { ProgramDriver, Starts } from "./program-driver.ts";
@@ -42,7 +43,7 @@ export default implement(agentModule, async context => {
       const { ask, until } = request;
       admit(request, context.me, runs.session, Date.parse(tx.now), tx, permit, agent => runs.hasAgent(agent), context.setting(dailyRemote));
       tx.create(requests, {
-        agent: ask.to.agent, state: "waiting", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, permit),
+        agent: ask.to.agent, state: "waiting", on: itemsOf(request), to: targetOf(ask), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request, terms, permit),
         ...permit && { from: permit.from },
       }, { key: ask.request });
       return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
@@ -110,7 +111,6 @@ export default implement(agentModule, async context => {
       createRequest: accept(false),
       receiveRequest: accept(true),
       resumeRequest: (() => {
-        const handleOf = (k: Key): Handle => ({ on: k.startsWith("file:") ? { to: "file", file: k as Key<"file"> } : { to: "item", item: k }, seen: null, words: null, why: "here" });
         const check = (eye: Pick<Eye, "by" | "get" | "all">, id: Key<"request">, now: number, agent?: string) => {
           if (eye.by.agent || eye.by.person !== context.me) throw cannot("not-trusted");
           const row = eye.get(requests, id);
@@ -131,16 +131,17 @@ export default implement(agentModule, async context => {
               if (!isWhole(raw) || raw.request !== id || raw.digest !== row.digest) throw cannot("over");
               ask = raw;
             } else if (typeof question === "string" && question.trim()) {
-              const keys = row.on.length ? row.on : [id];
-              const base: Ask = {
-                request: id, digest: "", asker: context.me,
-                to: { to: "agent", person: context.me, agent: row.agent ?? BUILT_IN },
-                words: question.trim(), names: [],
-                about: [handleOf(keys[0]!), ...keys.slice(1).map(handleOf)],
-                wish: { model: row.terms?.model ?? null, thinking: row.terms?.thinking ?? null },
-                answer: "reply",
-              };
-              ask = { ...base, digest: digestOf(base) };
+              const place = resumePlace(row);
+              let verified: VerifiedPlace | undefined;
+              if (place) try {
+                const found = await context.work.run({ lane: "now", signal: eye.signal }, caller =>
+                  passageAt(caller, { how: row.to!.answer === "reply" ? "below" : row.to!.answer, place, since: row.to!.seen ?? null, was: null, version: null, parts: [] }),
+                );
+                if (typeof found !== "string" && found.over === null) verified = { version: found.version, words: wordsOf(found) };
+              } catch (error) {
+                if (!(error instanceof Refusal)) throw error;
+              }
+              ask = resumeAsk(row, context.me, question, eye, verified);
             } else {
               throw new Refusal("need-question", resumeRequest.refuses["need-question"]);
             }

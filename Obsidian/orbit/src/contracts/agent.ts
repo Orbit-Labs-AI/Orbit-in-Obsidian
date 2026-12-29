@@ -1,17 +1,17 @@
 import {
-  agentEntry, collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, settingsPart, shape, signal, text, writes,
-  whole, type AnyOperation, type By, type Draw, type Gesture, type Json, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  agentEntry, collection, contract, digest, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, settingsPart, shape, signal, text, writes,
+  whole, type AnyOperation, type By, type Draw, type Gesture, type Json, type Key, type Look, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { happened } from "./activity.ts";
 import { atOnce, dailyRemote, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
 import { counted, units, type Metric } from "./metrics.ts";
-import { below, comments, threads } from "./comment.ts";
+import { below, comments, threads, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
-import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./ask.ts";
+import { asked, digestOf, isWhole, stops, type Ask, type CannotAsk, type Handle, type NewRequest, type RequestKey, type Requests, type Stopped } from "./ask.ts";
 
 export const BUILT_IN = "alphaino";
 export const canDeliver = (agent: string, mine: boolean): boolean => agent === BUILT_IN || mine && Object.hasOwn(programKinds, agent);
@@ -112,6 +112,7 @@ export const requests = collection({
     state: one(states),
     why: maybe(one(reasons)),
     on: list(item, 1_000),
+    to: maybe(shape({ answer: one(["reply", "below", "instead"]), place: maybe(text(4_000)), seen: maybe(text(80)), was: maybe(text(80)) })),
     digest: text(80),
     until: text(40),
     terms: maybe(terms),
@@ -127,6 +128,47 @@ export const requests = collection({
 });
 export type RequestRow = Rec<typeof requests>;
 export type RunKey = Key<"run">;
+export interface VerifiedPlace { readonly version: string; readonly words: string }
+const handleOf = (k: Key): Handle => ({ on: k.startsWith("file:") ? { to: "file", file: k as Key<"file"> } : { to: "item", item: k }, seen: null, words: null, why: "here" });
+export function targetOf({ answer, about: [first] }: Ask): NonNullable<RequestRow["to"]> {
+  return {
+    answer,
+    ...first.on.to === "place" && {
+      place: first.on.place,
+      ...first.seen && { seen: first.seen },
+      ...first.words !== null && { was: digest(first.words.trim()) },
+    },
+  };
+}
+export function resumePlace(row: Pick<RequestRow, "request" | "on" | "to">): string | undefined {
+  const head = row.on[0] ?? row.request, dest = row.to;
+  return dest?.place ?? (dest && dest.answer !== "reply" && head.startsWith("file:") ? head : undefined);
+}
+export function resumeAsk(row: RequestRow, me: string, question: string, look: Pick<Look, "get" | "all">, verified?: VerifiedPlace): Ask {
+  const keys = row.on.length ? row.on : [row.request], head = keys[0]!, dest = row.to;
+  const drifted = () => new Refusal("changed", resumeRequest.refuses.changed);
+  if (!dest && head.startsWith("file:")) throw drifted();
+  const answer = dest?.answer ?? "reply";
+  if (dest?.place) {
+    if (!verified || dest.was && digest(verified.words.trim()) !== dest.was) throw drifted();
+  } else if (answer !== "reply" && head.startsWith("file:")) {
+    if (!verified) throw drifted();
+  } else if (head.startsWith("thread:") && !visibleThread(look, head as ThreadKey) || head.startsWith("comment:") && !visibleComment(look, head as CommentKey)?.thread) {
+    throw drifted();
+  }
+  const first: Handle = dest?.place
+    ? { on: { to: "place", place: dest.place }, seen: verified!.version, words: verified!.words, why: "here" }
+    : handleOf(head);
+  const base: Ask = {
+    request: row.request, digest: "", asker: me,
+    to: { to: "agent", person: me, agent: row.agent ?? BUILT_IN },
+    words: question.trim(), names: [],
+    about: [first, ...keys.slice(1).map(handleOf)],
+    wish: { model: row.terms?.model ?? null, thinking: row.terms?.thinking ?? null },
+    answer,
+  };
+  return { ...base, digest: digestOf(base) };
+}
 
 export const tryAgain = setting({
   id: "agent.try-again",
@@ -201,7 +243,7 @@ export const stopRequest = operation({
     request: key("request", { zh: "哪一个请求", en: "Which request" }),
     next: maybe(key("request", { zh: "接下来优先处理的请求", en: "Queued request to start next" })),
   }),
-  writes: [writes(requests, { create: true, fields: ["state", "on", "terms", "answer"] })],
+  writes: [writes(requests, { create: true, fields: ["state", "on", "to", "terms", "answer"] })],
   refuses: { "not-trusted": { zh: "只有这台设备的本人可以停止请求", en: "Only the person of this device can stop a request" }, late: { zh: "回答已经在写入，不能再停止", en: "The answer is already being written, so it can’t be stopped" } },
 });
 
@@ -222,6 +264,7 @@ export const resumeRequest = operation({
   refuses: {
     ...refusals,
     "need-question": { zh: "重启后未保存原问题，请重新输入问题以继续", en: "The original question isn’t kept across restarts; re-enter it to resume" },
+    changed: stops.changed,
   },
   says: (_, language) => language === "zh" ? "继续已中断的请求" : "Resume an interrupted request",
   example: { input: { request: "request:k7m2q9xd4p" } },
@@ -249,7 +292,7 @@ export const moveRequest = operation({
     terms: maybe(terms),
     attempt: maybe(whole(0, 1_000)),
   }),
-  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread", "cost", "hadStep", "session", "run", "attempt"] })],
+  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "to", "terms", "unread", "cost", "hadStep", "session", "run", "attempt"] })],
   refuses: { over: refusals.over },
 });
 

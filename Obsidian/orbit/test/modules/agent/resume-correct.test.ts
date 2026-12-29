@@ -12,6 +12,7 @@ import { drawRequests } from "../../../src/modules/agent/view.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Bench } from "./bench.ts";
 import { Desk } from "./desk.ts";
+import { DONE, LINE, NOTE, NOW, NoteDesk } from "./note-desk.ts";
 
 const code = (wanted: string) => (error: unknown): boolean => error instanceof Refusal && error.code === wanted;
 const never = (): Promise<never> => new Promise(() => undefined);
@@ -378,4 +379,79 @@ test("alphaino.correct Answer now on queued C runs C before older queued B", { t
   assert.equal(desk.row(reqB.ask.request)?.state, "answered");
   assert.deepEqual(order, [reqA.ask.request, reqC.ask.request, reqB.ask.request], "C must run immediately after A, before older queued B");
   await desk.device.close();
+});
+
+const noWordsOnDisk = (desk: NoteDesk, markers: readonly string[], when: string): void => {
+  for (const disk of [desk.device.local, desk.device.disk]) {
+    for (const name of disk.names()) {
+      const body = disk.peek(name) ?? "";
+      for (const marker of markers) assert.equal(body.includes(marker), false, `${when}: ${name} leaked ${marker}`);
+    }
+  }
+};
+
+test("agent.go-on post-restart Resume preserves NoteDesk askNote below destination without persisting question or passage words", { tags: ["agent.go-on"] }, async () => {
+  const desk = await new NoteDesk().open();
+  const work = desk.program.work;
+  desk.program.work = never;
+  const sent = await desk.askNote("below");
+  assert.equal(desk.row(sent.ask.request)?.state, "working");
+  noWordsOnDisk(desk, [sent.ask.words, LINE], "before cut");
+
+  desk.device.cut("killed");
+  await desk.open();
+  await desk.pass();
+  assert.deepEqual([desk.row(sent.ask.request)?.state, desk.row(sent.ask.request)?.why], ["failed", "interrupted"]);
+  noWordsOnDisk(desk, [sent.ask.words, LINE], "after reopen");
+
+  desk.program.work = work;
+  await assert.rejects(
+    desk.soon(desk.orbit.me.call(resumeRequest, { request: sent.ask.request }, { press: desk.orbit.press() })),
+    code("need-question"),
+  );
+  const resumed = await desk.soon(desk.orbit.me.call(resumeRequest, { request: sent.ask.request, question: sent.ask.words }, { press: desk.orbit.press() }));
+  assert.equal(resumed.out.attempt, 2);
+  await desk.go();
+
+  assert.deepEqual([desk.row(sent.ask.request)?.state, desk.row(sent.ask.request)?.why, desk.row(sent.ask.request)?.attempt], ["answered", null, 2]);
+  assert.equal(desk.count(), 1, "expected 1 note insertion below the original passage");
+  assert.equal(desk.text, DONE, "expected answer inserted directly below original passage");
+  assert.equal(desk.all().length, 0, "expected 0 file comments when resuming askNote below");
+  noWordsOnDisk(desk, [sent.ask.words, LINE], "after resumed answer");
+  await desk.device.close();
+});
+
+test("agent.go-on post-restart Resume refuses drifted note passage and preserves instead confirmation mode", { tags: ["agent.go-on"] }, async () => {
+  const drifted = await new NoteDesk().open();
+  const driftedWork = drifted.program.work;
+  drifted.program.work = never;
+  const sentDrifted = await drifted.askNote("below");
+  drifted.device.cut("killed");
+  drifted.notes.files.set(NOTE, NOW.replace(LINE, "The limit is 90 days."));
+  await drifted.open();
+  await drifted.pass();
+  drifted.program.work = driftedWork;
+  await assert.rejects(
+    drifted.soon(drifted.orbit.me.call(resumeRequest, { request: sentDrifted.ask.request, question: sentDrifted.ask.words }, { press: drifted.orbit.press() })),
+    code("changed"),
+  );
+  assert.equal(drifted.count(), 0);
+  assert.equal(drifted.all().length, 0);
+  assert.equal(drifted.row(sentDrifted.ask.request)?.attempt ?? 1, 1);
+  await drifted.device.close();
+
+  const replaceDesk = await new NoteDesk().open();
+  const replaceWork = replaceDesk.program.work;
+  replaceDesk.program.work = never;
+  const sentReplace = await replaceDesk.askNote("instead");
+  replaceDesk.device.cut("killed");
+  await replaceDesk.open();
+  await replaceDesk.pass();
+  replaceDesk.program.work = replaceWork;
+  await replaceDesk.soon(replaceDesk.orbit.me.call(resumeRequest, { request: sentReplace.ask.request, question: sentReplace.ask.words }, { press: replaceDesk.orbit.press() }));
+  await replaceDesk.go();
+  assert.equal(replaceDesk.all().length, 0, "expected 0 file comments when resuming askNote instead");
+  assert.equal(replaceDesk.kept(sentReplace)?.why, "asks", "instead mode must wait for owner confirmation");
+  assert.equal(replaceDesk.kept(sentReplace)?.to?.how, "instead");
+  await replaceDesk.device.close();
 });
