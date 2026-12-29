@@ -44,7 +44,7 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
 });
 
 for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, { tags: ["config.unified-settings"] }, async () => {
-  const { world, orbit } = await open(person), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
+  const { world, orbit } = await open(person), width = modules.flatMap(({ of }) => of.settings ?? []).find(({ id }) => id === "card.paste-as-card")!;
   const from = () => { const { value, from, team } = explained(orbit.me, width as never, true); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
   assert.deepEqual(from(), [true, "normal", undefined]);

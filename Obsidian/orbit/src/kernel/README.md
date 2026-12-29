@@ -55,6 +55,6 @@ The person layer of a solo workspace uses `module@me` on every device. The act s
 
 ## What happens later
 
-Use a signal for current listeners and a follower for work that must survive a restart. `asOf()` reads the record after the event; `now()` reads it today. A follower can run again. Use its caller for writes, and pass that caller to `emit`, `give`, `show`, jobs and services across asynchronous steps. The chain ends after eight automatic steps.
+Use a signal for current listeners and a follower for work that must survive a restart. `asOf()` reads the record after the event; `now()` reads it today. A follower can run again. Use its caller for writes, and pass that caller to `emit`, jobs and services across asynchronous steps. The chain ends after eight automatic steps. A page speaks for the person from the start, whoever opened it, and the count begins again there: open one from an operation, never from a follower or a drawing.
 
 Schedule work with `context.work`. Keys belong to one module. Yield with `breathe()`; work without a sign of life times out after 60 seconds. A module with `alarms: true` sets alarms from its records at startup and after wake. An alarm scheduled by an agent rings in its name. An unfinished `one-of-mine` alarm is cancelled when the run ends or reads private data. With `one-of-mine` another device can ring after ten minutes if the most recently used one has not reported ringing.

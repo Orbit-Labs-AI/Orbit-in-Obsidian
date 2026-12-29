@@ -68,7 +68,7 @@ export class Shell extends Component {
     super();
     this.#plugin = plugin;
     this.#language = language;
-    this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
+    this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
     this.host = obsidianHost(plugin.app, {

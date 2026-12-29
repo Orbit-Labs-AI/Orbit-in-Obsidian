@@ -322,7 +322,7 @@ export function projectContract(
   const contractFile = options?.contractFile ?? `src/contracts/${contract.id}.ts`;
   const implFile = options?.implFile ?? `src/modules/${contract.id}/index.ts`;
   const collected = collectContractItems(contract, contractFile, implFile, { checkOrder: true });
-  const title = contract.name ?? contract.words ?? { zh: "", en: "" };
+  const title = contract.name ?? { zh: "", en: "" };
   const needs = [...new Set((contract.needs ?? []).map(n => n.id))];
   return {
     module: {

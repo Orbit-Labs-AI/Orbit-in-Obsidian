@@ -110,7 +110,7 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     loading();
     const alive = await orbit.part(module).start();
     if (turn.ended) return;
-    const code = alive.handlers.gives?.[what.id] ?? alive.handlers.views?.[what.id];
+    const code = alive.handlers.gives?.[what.id];
     if (typeof code !== "function") throw new Refusal("failed", `${what.id} is declared, but nothing draws it`);
     const signal = AbortSignal.any([seat.signal, turn.signal, alive.signal]);
     turn.on(alive.signal as EventTarget, "abort", () => { again.value += 1; });
