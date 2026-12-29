@@ -23,6 +23,7 @@ export const words = {
   leaveOut: ["不请求它，只留下名字", "Don’t ask it, keep only the name"],
   ask: ["请求它", "Ask it"],
   askHere: ["提问", "Ask"],
+  askAgain: ["再问一次", "Ask again"],
   askAbout: ["就这一段请求 {agent}", "Ask {agent} about this paragraph"],
   asked: ["会请求谁", "Who is asked"],
   hide: ["收起", "Hide"],

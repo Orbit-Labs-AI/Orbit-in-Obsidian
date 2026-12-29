@@ -45,7 +45,7 @@ test("A1: an agent brings no task to done: not by create, split, update, import 
   await bob.me(updateTask, { tasks: [other], status: "in-progress" });
   await meet();
   const take = carol.get(other).status === "done" ? "shown" : carol.open(other).find((one: any) => one.field === "status" && one.value === "done").wrote.act;
-  await assert.rejects(carol.agent(resolveConflict, { of: tasks.id, key: other, field: "status", take }, { expect: carol.get(other).$.revision }), only("person-only"));
+  await assert.rejects(carol.agent(resolveConflict, { of: tasks.id, key: other, field: "status", take }, { expect: carol.get(other).$.revision }), only("not-allowed"));
 });
 
 test("a person takes back each step: submit, cancel, reopen, archive", async () => {

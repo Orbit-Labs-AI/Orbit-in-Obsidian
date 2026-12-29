@@ -1,11 +1,13 @@
-import { commentRefusals, comments, readThread, threads, visibleThread, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
-import { Refusal, type Act, type By, type Eye, type Key, type Look, type Tx } from "../../kernel/index.ts";
+import { commentRefusals, comments, threads, visibleThread, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import type { TaskKey } from "../../contracts/task.ts";
+import { Refusal, type Act, type Eye, type Key, type Look, type Tx } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
-import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, type AuthorCredit, type DeleteRefusal } from "./rules.ts";
+import type { DeleteRefusal } from "./rules.ts";
 
 export type DiscussionChange = "content" | "visibility";
 export type CurrentPrivacy = (target: Key, change?: DiscussionChange, eye?: Look) => TargetPrivacy;
 export type PrivacyCheck = (target: Key, eye: Eye, change?: DiscussionChange) => TargetPrivacy | Promise<TargetPrivacy>;
+export type TaskCheck = (key: TaskKey, look: Pick<Look, "get">) => void;
 export type Destination = { readonly on: Key; readonly private: boolean };
 
 export function matchesScope(scope: TargetPrivacy, row: Thread, change: DiscussionChange = "content"): boolean {
@@ -26,8 +28,13 @@ export function allowDelete(problem: DeleteRefusal | null) {
   if (problem) throw new Refusal(problem, commentRefusals[problem]);
 }
 
-export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: PrivacyCheck, current?: CurrentPrivacy, change: DiscussionChange = "content") {
+export function destinations(privacy?: PrivacyCheck, current?: CurrentPrivacy, change: DiscussionChange = "content", checkTask?: TaskCheck) {
+  const checkedTask = (on: Key, look: Pick<Look, "get">) => {
+    if (checkTask && on.startsWith("task:")) checkTask(on as TaskKey, look);
+  };
+
   const check = async (on: Key, eye: Eye, row?: Thread): Promise<Destination> => {
+    checkedTask(on, eye);
     const scope = await privacy?.(on, eye, change);
     if (!scope || scope === "unknown" || row && !matchesScope(scope, row, change)) refused();
     return { on, private: scope === "private" };
@@ -35,6 +42,7 @@ export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: Priva
 
   const verify = (plan: Destination | null, on: Key, eye: Look, row?: Thread): Destination => {
     if (!plan || plan.on !== on) refused();
+    checkedTask(on, eye);
     const scope = plan.private ? "private" : "shared";
     if (row && !matchesScope(scope, row, change)) refused();
     if (current && current(on, change, eye) !== scope) refused();
@@ -51,12 +59,6 @@ export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: Priva
     if (!row || id && (!comment || comment.thread !== row.thread || comment.$.private !== row.$.private)) refused();
     const on = destinationOf(row);
     verify(await check(on, eye, row), on, eye, row);
-    const credit = creditOf(eye.by);
-    if (live) allowDelete(checkDeleteRight(live, eye.by, credit));
-    else if (comment && !canRestoreComment(comment, eye.by, credit)) throw new Refusal("not-yours", commentRefusals["not-yours"]);
-    if (change && Object.entries(change.set).some(([field, value]) => field.startsWith("covered/") && value === null)) {
-      allowDelete(checkDeleteThreadRight(row, readThread(eye, row.thread).visible, eye.by, credit));
-    }
   };
 
   const onThread = <I extends { readonly thread: ThreadKey }, O = void>(

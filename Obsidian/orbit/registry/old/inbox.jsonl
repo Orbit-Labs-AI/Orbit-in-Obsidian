@@ -7,8 +7,8 @@
 {"old":"discuss/inbox.agent-organize","to":"inbox.agent-organize"}
 {"old":"discuss/inbox.auto-settle","to":"inbox.auto-settle"}
 {"old":"discuss/inbox.badge","to":"inbox.badge"}
-{"old":"discuss/inbox.board-counts","why":"The number comes from the same rule of the task as the group Waiting for you of the board, so there is nothing to reconcile."}
-{"old":"discuss/inbox.cached-view","why":"The list is read from the records of this device at once; no snapshot is needed."}
+{"old":"discuss/inbox.board-counts","to":"inbox.board-counts"}
+{"old":"discuss/inbox.cached-view","to":"inbox.cached-view"}
 {"old":"discuss/inbox.diagnostics","to":"inbox.diagnostics"}
 {"old":"discuss/inbox.excerpts","to":"inbox.excerpts"}
 {"old":"discuss/inbox.identity-change","why":"The kernel ends every view and refuses every act of the identity before."}
@@ -28,7 +28,7 @@
 {"old":"discuss/inbox.progress","to":"inbox.progress"}
 {"old":"discuss/inbox.providers","why":"The other plugins are modules now and give through the point; there is no outside caller left."}
 {"old":"discuss/inbox.quit-flush","why":"The kernel writes every mark at once and safely."}
-{"old":"discuss/inbox.read-versions","why":"A mark counts for one round of an entry."}
+{"old":"discuss/inbox.read-versions","to":"inbox.read-versions"}
 {"old":"discuss/inbox.reminder-ack","to":"inbox.account-marks","why":"Unifies Team account marks and Personal device-state sync across devices without conflating unrelated devices."}
 {"old":"discuss/inbox.reminder-dialog","why":"A second list of the same things; its command opens the inbox. The switch for hints belongs to notify."}
 {"old":"discuss/inbox.reminder-import","to":"inbox.reminder-import"}
@@ -39,7 +39,7 @@
 {"old":"discuss/inbox.sections","to":"inbox.open","why":"Unifies Team's type-sectioned inbox and Personal's three tabs into one adaptive Inbox."}
 {"old":"discuss/inbox.snooze","to":"inbox.snooze"}
 {"old":"discuss/inbox.task-card","to":"inbox.task-card"}
-{"old":"discuss/inbox.task-deadline","why":"The date is a word in the sentence of the task, one press from the entry."}
+{"old":"discuss/inbox.task-deadline","to":"inbox.task-deadline"}
 {"old":"discuss/inbox.thread-card","to":"inbox.comment-relevance","why":"Combines Team discussion inbox cards and Personal's agent-comments tab on one shared thread card."}
 {"old":"discuss/inbox.todo-archive","to":"inbox.todo-archive"}
 {"old":"discuss/inbox.todo-read","to":"inbox.todo-read","why":"Reading means the same for every kind of entry."}

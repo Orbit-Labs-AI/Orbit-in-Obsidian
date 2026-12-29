@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commentModule, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { commentModule, createComment, deleteThread, replyTo, resolveThread, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import { conclude, createDecision, decisionModule, getDecision } from "../../../src/contracts/decision.ts";
 import { counted, countKey, did, listDefinitions, metricsModule, noteKey, scores, updateDays, type Counted } from "../../../src/contracts/metrics.ts";
 import { archiveTask, createTask, deleteTask, reopenTask, type TaskKey } from "../../../src/contracts/task.ts";
@@ -64,6 +64,10 @@ test("an answer of one's agent counts as the agent's and as a request to oneself
   await me(replyTo, { thread, text: "Then turn it." });
   assert.deepEqual(short(await countedComments.read(eye(orbit))), [`comment.written ${who}`, `comment.written ${who}`, `comment.written ${who} alphaino ${who}`].sort());
   await me(resolveThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
+  assert.equal(short(await countedComments.read(eye(orbit))).filter(one => one.startsWith("comment.resolved")).length, 1);
+  await me(deleteThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
+  assert.deepEqual(short(await countedComments.read(eye(orbit))), [], "a deleted thread is hidden from counted metrics");
+  await me(restoreThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
   assert.equal(short(await countedComments.read(eye(orbit))).filter(one => one.startsWith("comment.resolved")).length, 1);
 });
 

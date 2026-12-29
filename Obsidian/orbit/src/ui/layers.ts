@@ -187,60 +187,41 @@ export function watchRoom(win: Win, life: Life, onChange: () => void): End {
     last = next;
     onChange();
   };
-  const ends: End[] = [];
+  const roomLife = life.child();
   for (const type of ["resize", "keyboardWillShow", "keyboardDidShow", "keyboardWillHide", "keyboardDidHide"]) {
-    ends.push(life.on(win as EventTarget, type, check));
+    roomLife.on(win as EventTarget, type, check);
   }
   if (win.visualViewport) {
-    for (const type of ["resize", "scroll"]) ends.push(life.on(win.visualViewport as EventTarget, type, check));
+    for (const type of ["resize", "scroll"]) roomLife.on(win.visualViewport as EventTarget, type, check);
   }
   const { documentElement, body } = win.document;
-  const MO = (win as unknown as { MutationObserver?: typeof MutationObserver }).MutationObserver;
-  const RO = (win as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
   let barEl: Element | null = null;
-  let barEnd: End | null = null;
+  let barLife: Life | null = null;
   const watchBar = () => {
     const nextBar = win.document.querySelector(".mobile-toolbar");
     if (nextBar === barEl) return;
-    barEnd?.();
-    barEnd = null;
+    barLife?.end();
+    barLife = null;
     barEl = nextBar;
     if (!barEl) return;
-    const stops: End[] = [];
-    if (typeof MO === "function") {
-      const mo = new MO(check);
-      mo.observe(barEl, { attributes: true, attributeFilter: ["style", "class"] });
-      stops.push(() => mo.disconnect());
-    }
-    if (typeof RO === "function") {
-      const ro = new RO(check);
-      ro.observe(barEl);
-      stops.push(() => ro.disconnect());
-    }
-    stops.push(life.on(barEl, "transitionend", check));
-    barEnd = () => { for (const stop of stops) stop(); };
+    barLife = roomLife.child();
+    barLife.observe(barEl, { attributes: true, attributeFilter: ["style", "class"] }, check);
+    barLife.size(barEl, check);
+    barLife.on(barEl, "transitionend", check);
   };
-  if (typeof MO === "function") {
-    const attrObserver = new MO(check);
-    if (documentElement) attrObserver.observe(documentElement, { attributes: true, attributeFilter: ["style", "class"] });
-    if (body) attrObserver.observe(body, { attributes: true, attributeFilter: ["style", "class"] });
-    ends.push(() => attrObserver.disconnect());
-    if (body) {
-      const hasToolbar = (list: NodeList) => [...list].some(node => node.nodeType === 1 && ((node as Element).matches?.(".mobile-toolbar") || Boolean((node as Element).querySelector?.(".mobile-toolbar"))));
-      const bodyObserver = new MO(records => {
-        if (records.some(r => hasToolbar(r.addedNodes) || hasToolbar(r.removedNodes))) {
-          watchBar();
-          check();
-        }
-      });
-      bodyObserver.observe(body, { childList: true });
-      ends.push(() => bodyObserver.disconnect());
-    }
+  if (documentElement) roomLife.observe(documentElement, { attributes: true, attributeFilter: ["style", "class"] }, check);
+  if (body) {
+    roomLife.observe(body, { attributes: true, attributeFilter: ["style", "class"] }, check);
+    const hasToolbar = (list: NodeList) => [...list].some(node => node.nodeType === 1 && ((node as Element).matches?.(".mobile-toolbar") || Boolean((node as Element).querySelector?.(".mobile-toolbar"))));
+    roomLife.observe(body, { childList: true }, records => {
+      if (records.some(r => hasToolbar(r.addedNodes) || hasToolbar(r.removedNodes))) {
+        watchBar();
+        check();
+      }
+    });
   }
   watchBar();
-  const stop = () => { barEnd?.(); barEnd = null; for (const end of ends.splice(0)) end(); };
-  life.own(stop);
-  return stop;
+  return () => roomLife.end();
 }
 
 function applyRoomVars(element: HTMLElement, win: Win, room: Box) {
