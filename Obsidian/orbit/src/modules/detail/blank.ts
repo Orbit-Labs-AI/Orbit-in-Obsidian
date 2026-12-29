@@ -139,6 +139,10 @@ export class Blank {
   }
 
   get writing(): boolean { return !this.busy.peek() && (!!this.fields?.writing || this.touched && (this.#pending > 0 || this.#full)); }
+  unsavedText(): string {
+    const values = [...Object.values(this.values.peek()), ...Array.from(this.fields?.entries.peek().values() ?? [], draft => draft.text)];
+    return [...new Set(values.filter((value): value is string => typeof value === "string" && !!value.trim()))].join("\n\n");
+  }
   async keeps(): Promise<boolean> {
     const fields = await this.fields?.settle();
     await this.#keep(false);
