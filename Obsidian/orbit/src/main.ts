@@ -5,6 +5,7 @@ import { uiLanguage, type LanguageChoice } from "./contracts/ui.ts";
 import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
+import { syncStatus } from "./contracts/sync.ts";
 import { listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { legacyVault, transferDevice } from "./platform/services/transfer.ts";
 import { registerCommand } from "./platform/command.ts";
@@ -282,18 +283,25 @@ export default class OrbitPlugin extends Plugin {
     this.registerDomEvent(window, "languagechange", refresh);
     const { Switch, openSwitch } = await loadTransfer();
     if (life.signal.aborted || this.#closing) return;
-    let prepared: Promise<void> | undefined;
-    const prepare = () => prepared ??= loadTransferReady().then(async ({ loadTransferSupport }) => {
-      const loaded = await loadTransferSupport({ details: device.details });
-      const target = this.transferSupport as Record<string, unknown>;
-      for (const [key, value] of Object.entries(loaded)) {
-        if (target[key] === undefined && value !== undefined) target[key] = value;
-      }
-    }).catch(error => {
-      prepared = undefined;
-      throw error;
-    });
-    const device = transferDevice(this.app, life.signal, this.transferSupport, prepare);
+    const carrierRunning = async () => {
+      const me = this.running?.orbit.me;
+      if (!me) return false;
+      const native = this.#services?.obsidianSync.inspect().phase;
+      if (native === "settled" || native === "working") return true;
+      if (!me.may(syncStatus, {}).yes) return false;
+      const { out } = await me.call(syncStatus, {});
+      return out.by.includes("git") && (out.phase === "settled" || out.phase === "working");
+    };
+    const prepare = async () => {
+      const { loadTransferSupport, readers, createOldGuardSupport } = await loadTransferReady();
+      const loaded = await loadTransferSupport({
+        readers, details: device.readiness,
+        guard: () => createOldGuardSupport({ workspace: "team", confirmedGitHubLogin: device.confirmedLogin(), files: device }),
+        ...this.running && { running: await carrierRunning() },
+      });
+      Object.assign(device.support, loaded, this.transferSupport);
+    };
+    const device = transferDevice(this.app, life.signal, {}, prepare);
     const gate = new Switch(device);
     let sleeping = false, owner: Registrations | undefined, line: HTMLElement | undefined;
     let dialog: ReturnType<typeof obsidianHost> | undefined;
@@ -470,7 +478,7 @@ export default class OrbitPlugin extends Plugin {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
       });
-      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
+      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: async () => ({ installed: gate.installed(), carrierRunning: await carrierRunning() }) }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {
@@ -593,7 +601,7 @@ export default class OrbitPlugin extends Plugin {
           if (running.orbit.me.workspace.kind === "solo") this.#watchSync(shell, services);
           this.#diagramStop?.();
           this.#diagramStop = diagrams.connect(running.orbit);
-          if (earlier && !this.transferSupport.carrierRunning?.()) {
+          if (earlier && !(this.transferSupport.carrierRunning?.() ?? await carrierRunning())) {
             status({ zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" });
             tell(
               { zh: "新版同步未运行。", en: "Orbit sync is not running." },

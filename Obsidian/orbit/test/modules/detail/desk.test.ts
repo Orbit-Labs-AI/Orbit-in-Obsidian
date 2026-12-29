@@ -228,7 +228,7 @@ test("a step is told with a way back, and undo takes back the last thing one did
   strictEqual(await world.finish(page.undo()), false);
 });
 
-test("subtasks are added at the end, moved by hand and taken out; five prerequisites are five steps, and one refusal stops no other", async () => {
+test("subtasks are added at the end, moved by hand and taken out; five prerequisites are five steps, and one refusal stops no other", { tags: ["detail.order"] }, async () => {
   const { world, me, make, open } = await alone(), [key] = await make({ title: "Book" }), page = await open(key!), titles = () => page.rows["subtasks"]!.peek()!.map(row => row.title);
   for (const words of ["one", "two", "three"]) strictEqual(await world.finish(page.add("subtasks", { words })), true);
   deepStrictEqual(titles(), ["one", "two", "three"]);
@@ -354,7 +354,7 @@ test("killed at any write while a new task is created, there is one task in the 
   throw new Error("it was never finished");
 });
 
-test("next follows the list, a link comes back, and the list hears what is shown and where one ended", async () => {
+test("next follows the list, a link comes back, and the list hears what is shown and where one ended", { tags: ["detail.next"] }, async () => {
   const { world, desk, said, shown, make, open } = await alone(), keys = [(await make({ title: "a" }))[0]!, (await make({ title: "b" }))[0]!, (await make({ title: "c" }))[0]!];
   await open(keys[0]!, keys);
   strictEqual(await world.finish(desk.go(1)), true);
@@ -368,7 +368,7 @@ test("next follows the list, a link comes back, and the list hears what is shown
   deepStrictEqual(said, [{ item: keys[0], open: true }, { item: keys[1], open: true }, { item: keys[2], open: true }, { item: keys[1], open: true }, { item: keys[2], open: true }, { item: keys[2], open: false }]);
 });
 
-test("closing the dialog while Next is loading never reopens it, and two rapid Next presses keep the latest one", async () => {
+test("closing the dialog while Next is loading never reopens it, and two rapid Next presses keep the latest one", { tags: ["detail.next"] }, async () => {
   const { world, desk, make, open } = await alone(), [a] = await make({ title: "A" }), [b] = await make({ title: "B" }), [c] = await make({ title: "C" });
   await open(a!, [a!, b!, c!]);
   const going = desk.go(1);
@@ -518,7 +518,7 @@ test("on a record that this device can't read in full nothing is changed, not ev
   deepStrictEqual([me.get(tasks, key!)?.prerequisites, [...me.all(tasks)].find(row => row.title === "Cover")?.parent], [[first], key]);
 });
 
-test("a task that stands in two lists is moved in the one in which it has the focus", async () => {
+test("a task that stands in two lists is moved in the one in which it has the focus", { tags: ["detail.order"] }, async () => {
   const { world, me, make, open } = await alone(), [a] = await make({ title: "A" }), [b] = await make({ title: "B" }), [key] = await make({ title: "Plan", prerequisites: [a, b], related: [a] }), page = await open(key!);
   strictEqual(await world.finish(page.shift("related", a!, 1)), false);
   deepStrictEqual(me.get(tasks, key!)?.prerequisites, [a, b]);
