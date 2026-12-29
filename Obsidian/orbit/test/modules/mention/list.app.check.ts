@@ -79,13 +79,13 @@ const list: readonly (readonly [string, () => Promise<void>])[] = [
     await openBox();
     await letters("How many? @");
     const [first, ...more] = await listed("open", all => all.length >= 4);
-    assert.match(first!, asks ? /^AlphainO Agent$/ : /^AlphainO can’t work now/);
+    assert.match(first!, /^AlphainO Agent$/);
     assert.ok(more.some(row => row.startsWith("Tide")));
     await letters("al");
     await listed("narrowed", all => all[0]?.startsWith("AlphainO") === true && all.length < more.length + 1);
     await key("Enter");
     await at("name", "How many? @AlphainO ", words);
-    await line("strip", asks ? "AlphainO · Small · on your Sample account" : "AlphainO can’t work now, so it won’t be asked.");
+    await line("strip", asks ? "AlphainO · Small · on your Sample account" : "AlphainO · its own setting · No model has been chosen yet.");
     await listed("closed", all => !all.length);
   }],
   ["Escape and a blank close the list and keep what was typed", async () => {

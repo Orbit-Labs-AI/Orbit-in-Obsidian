@@ -46,6 +46,7 @@ export interface Watch extends Look, Archive {
   readonly me: string;
   readonly signal: AbortSignal;
   readonly workspace: { readonly kind: "solo" | "team"; readonly name: string };
+  role(): When["role"];
   say(words: Words, values?: Readonly<Record<string, string | number>>): string;
   modules(show: (parts: readonly ModuleState[], caller: Speaker) => void): Stop;
   answer<I, O>(operation: Operation<I, O, any>, input: I, show: (answer: O, caller: Speaker) => void, failed?: (why: unknown) => void): Stop;
@@ -62,6 +63,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
+  look(from: Speaker): Look & { readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -646,6 +648,7 @@ export class Orbit {
     return {
       ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true)),
       me: by.person, workspace: this.#workspace, signal,
+      role: () => by.person === this.person ? this.#environment.role : undefined,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {
         if (error !== undefined) return failed ? failed(error) : this.report(operation.id, error);
@@ -653,7 +656,7 @@ export class Orbit {
       })),
       modules: show => watch(scope => {
         const tell = () => draw(scope, "modules", caller => show(freeze([...this.#parts.values()].map(part => ({
-          of: part.of, state: part.state, takes: part.dependants.map(one => one.id), ...(part.failure && { says: part.failure.says }),
+          of: part.of, get state() { return part.state; }, takes: part.dependants.map(one => one.id), ...(part.failure && { says: part.failure.says }),
         }))), caller));
         this.#states.add(tell);
         scope.addEventListener("abort", () => this.#states.delete(tell), { once: true });
@@ -716,11 +719,8 @@ export class Orbit {
     const watch = this.#watch(caller, part, reads.observe);
     const services = new Map<Service, unknown>();
     const own = this.#voice(signal, part);
-    const voice = Object.freeze<Context["own"]>({
-      ...this.#speaker(own),
-      get: (of, id) => { own.observe(of.id); return watch.get(of, id); },
-      all: (of, scope) => { own.observe(of.id); return watch.all(of, scope); },
-    });
+    const { get, all } = this.#gate.look(caller.by, signal, (name, id) => { own.observe(name); return reads.follow(name, id); });
+    const voice = Object.freeze<Context["own"]>({ ...this.#speaker(own), get, all });
     this.#callers.set(voice, own);
     const source = (from?: Speaker, use?: "job" | "emit"): Caller => {
       this.#gate.outside();
@@ -730,8 +730,31 @@ export class Orbit {
       if (turn.own !== part || !(use === "job" || use === "emit" && !from)) throw denied();
       return this.#inheritHops(signal, turn);
     };
+    const look: Context["look"] = from => {
+      living();
+      const turn = from && source(from);
+      if (!turn || turn.run?.signal.aborted) throw new Refusal("over", "the callback is over");
+      const reads = this.#gate.moduleReads(() => [turn]);
+      const observe: NonNullable<Caller["observe"]> = (name, id) => {
+        if (signal.aborted || turn.run?.signal.aborted) return false;
+        this.#gate.outside();
+        return reads.observe(name, id);
+      };
+      const { by, readPrivate, nameOf, get, all, deleted, deletedOf, fate, wrote } = this.#gate.look(turn.by, turn.signal, observe);
+      const known = (of: AnyCollection) => {
+        if (this.store.has(of)) return this.store.table(of).of === of;
+        observe(of.id);
+        return false;
+      };
+      return {
+        by, readPrivate, nameOf, deleted, deletedOf, fate, wrote,
+        sharedAnswer: turn.run ? turn.run.shared : turn.by.agent !== undefined, confine: readers => this.#gate.confine(turn, readers),
+        get: (of, id) => known(of) ? get(of, id) : undefined,
+        all: (of, scope) => known(of) ? all(of, scope) : [],
+      };
+    };
     const context: Context = {
-      ...watch, own: voice, device: this.store.device,
+      ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
       work: this.work.jobs(prefix, signal, named => {
@@ -758,14 +781,7 @@ export class Orbit {
           get: (speaker, of, key) => {
             const caller = this.#callers.get(speaker);
             if (signal.aborted || !caller?.run || caller.signal.aborted || caller.run.signal.aborted) return undefined;
-            this.#gate.outside();
-            const { observe } = this.#gate.moduleReads(() => [caller]);
-            if (!this.store.has(of)) {
-              observe(of.id);
-              return undefined;
-            }
-            if (this.store.table(of).of !== of) return undefined;
-            return this.#gate.look(caller.by, caller.signal, observe).get(of, key);
+            return look(speaker).get(of, key);
           },
           drew: speaker => {
             const caller = this.#callers.get(speaker);
