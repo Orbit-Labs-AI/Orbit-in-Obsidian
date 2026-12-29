@@ -28,6 +28,22 @@ The others wait in line and begin by themselves.
 | --- | --- |
 | `2` | This device works on 2 requests at once. |
 
+### Daily remote requests (`agent.daily-remote`)
+
+The limit on this device resets at local midnight and excludes your own devices; zero blocks all requests from other people.
+
+| Property | Value |
+| --- | --- |
+| Normal | `20` requests |
+| Type and limits | `integer (0..1000), step 1` requests |
+| Who may set it | This device only |
+| Level | Advanced |
+| When | Team space |
+
+| Value | Sentence |
+| --- | --- |
+| `20` | Accept at most 20 requests per day from other people on this device. |
+
 ### My agents change things directly (`agent.full-access`)
 
 Only for my own agents, and every change can be undone.
@@ -66,7 +82,7 @@ Needed only where Orbit doesn't find an installed program.
 | Property | Value |
 | --- | --- |
 | Normal | `[]` |
-| Type and limits | `array<text> (<= 20)` |
+| Type and limits | `array<string> (<= 20)` |
 | Who may set it | This device only |
 | Level | Advanced |
 | When | Computer only |
@@ -94,6 +110,33 @@ It may cost a second request to the model, so it is off at first.
 | `false` | When a request breaks off, Orbit waits until I start it again. |
 
 ## Operations
+
+### Hand a question to an agent program (`agent.ask-program`)
+
+Called only by the run that works on a request: hands the confirmed question and what is read for it to the program he has connected, once for each run.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; uses `processes` |
+| Feature | `agent.programs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | Yes | — |
+| `run` | `key(run)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `over` | The request was withdrawn or its time has passed |
 
 ### Confirm whether the answer is in the note (`agent.confirm-answer`)
 
@@ -131,6 +174,34 @@ No output.
 | `undo-uncertain` | The answer may still be in the note. Check the original place or copy the answer. |
 | `unplaced` | It was not written; the answer is still kept for you |
 
+### Connect an agent program (`agent.connect-program`)
+
+After reading the notice, the person agrees that his questions go to this program on this computer. A changed notice asks again.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.programs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | `enum: claude \| codex \| agy \| pi` | Yes | — |
+| `notice` | `string (<= 80)` | Yes | Number of the notice that was read |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-connected` | Check this program first, then connect it. |
+| `notice-changed` | The notice has just changed. Please read it again. |
+
 ### Ask the agent (`agent.create-request`)
 
 Hands one whole request to the built-in agent on this device: a dry run shows the terms, then the person’s own click sends it.
@@ -167,14 +238,134 @@ Hands one whole request to the built-in agent on this device: a dry run shows th
 
 | Code | Meaning |
 | --- | --- |
-| `limit` | Another request is being worked on, or the limit is reached |
+| `limit` | The queue is full or the limit is reached |
 | `no-home` | This agent isn’t on this device |
-| `not-trusted` | Only your own agent can be asked for now |
+| `not-trusted` | This device hasn’t authorized the request |
 | `over` | The request was withdrawn or its time has passed |
 | `reused` | The agent already has this request; it can’t be changed |
 | `rule` | Your settings don’t allow this request |
 | `too-long` | This is too long for the agent |
 | `unavailable` | The agent can’t work here now; nothing was sent to it |
+
+### Identify assisted changes (`agent.credit-activity`)
+
+Classifies a change as human, agent-assisted or outside Orbit from request records, Assisted-by trailers or agent page paths, naming the person and model.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `agent.activity-credit` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | No | — |
+| `text` | `string (<= 20000)` | No | — |
+| `path` | `string (<= 1000)` | No | — |
+| `person` | `string (<= 80)` | No | — |
+| `agent` | `string (<= 80)` | No | — |
+| `model` | `string (<= 200)` | No | — |
+| `fromOutside` | `boolean` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `source` | `enum: own \| agent \| outside` | Yes | — |
+| `assisted` | `boolean` | Yes | — |
+| `person` | `string (<= 80) \| null` | Yes | — |
+| `agent` | `string (<= 80) \| null` | Yes | — |
+| `model` | `string (<= 200) \| null` | Yes | — |
+| `reason` | `enum: request \| trailer \| agent-page \| stamp \| outside \| person` | Yes | — |
+| `says` | `object` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "text": "fix(agent): clarify summary\n\nAssisted-by: Pi:claude-sonnet-4",
+    "person": "me"
+  }
+}
+```
+
+### Recognize agent work in updates (`agent.describe-attribution`)
+
+Formats the person, agent and model markers for an edit, comment or message; solo workspaces never show names of others.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `agent.notification-attribution` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `person` | `string (<= 80)` | No | — |
+| `agent` | `string (<= 80)` | No | — |
+| `model` | `string (<= 200)` | No | — |
+| `trailer` | `string (<= 500)` | No | — |
+| `kind` | `enum: edit \| comment \| message` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `assisted` | `boolean` | Yes | — |
+| `person` | `string (<= 200) \| null` | Yes | — |
+| `agent` | `string (<= 200) \| null` | Yes | — |
+| `model` | `string (<= 200) \| null` | Yes | — |
+| `label` | `object` | Yes | — |
+| `summary` | `object` | Yes | — |
+| `tags` | `array<object> (<= 8)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "person": "me",
+    "agent": "alphaino",
+    "model": "claude-sonnet-4",
+    "kind": "comment"
+  }
+}
+```
+
+### Disconnect an agent program (`agent.disconnect-program`)
+
+From now on no question goes to this program, and an answer it is working on stops.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `agent.programs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | `enum: claude \| codex \| agy \| pi` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Example
+
+```json
+{
+  "input": {
+    "kind": "claude"
+  }
+}
+```
 
 ### Throw a kept answer away (`agent.drop-answer`)
 
@@ -217,7 +408,7 @@ Recorded only by Orbit itself: kept before it is written, with the reason if it 
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `agent.answer-in-note` |
 
 #### Input
@@ -238,6 +429,70 @@ No output.
 | `no-answer` | This answer is in its place already, or no longer on this device |
 | `not-allowed` | Only Orbit itself records this |
 
+### List swarm parts (`agent.list-parts`)
+
+Lists every part of a request with its state, current activity and de-duplicated cost summary.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `agent.swarm` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | `key(request)` | Yes | Root request |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `parts` | `array<object> (<= 12)` | Yes | — |
+| `active` | `integer (0..12)` | Yes | — |
+| `totalCost` | `object \| null` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "root": "request:k7m2q9xd4p"
+  }
+}
+```
+
+### List external agent programs (`agent.list-programs`)
+
+Says for Claude Code, Codex, Antigravity and Pi whether each is installed and connected on this computer, with the notice to read before connecting. On a phone or tablet it says that they run on a computer.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `agent.programs` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `canRunHere` | `boolean` | Yes | — |
+| `note` | `object \| null` | Yes | — |
+| `programs` | `array<object> (<= 20)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
 ### Record the progress of a request (`agent.move-request`)
 
 Recorded only by the run that works on the request.
@@ -245,7 +500,7 @@ Recorded only by the run that works on the request.
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `agent.progress` |
 
 #### Input
@@ -254,10 +509,39 @@ Recorded only by the run that works on the request.
 | --- | --- | --- | --- |
 | `request` | `key(request)` | Yes | — |
 | `run` | `key(run)` | Yes | — |
-| `to` | `enum: publishing \| answered \| failed` | Yes | — |
-| `why` | `enum (32) \| null` | Yes | — |
+| `to` | `enum: working \| publishing \| answered \| failed` | Yes | — |
+| `why` | `enum (36) \| null` | Yes | — |
 | `answer` | `string (<= 400) \| null` | Yes | — |
 | `unread` | `integer (0..1000000)` | Yes | — |
+| `cost` | `object` | No | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `over` | The request was withdrawn or its time has passed |
+
+### Note the models that a program offers (`agent.note-models`)
+
+Recorded only by the run that asks: the models and thinking levels that the program named before it answered, to choose from next time.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `agent.programs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `run` | `key(run)` | Yes | — |
+| `kind` | `enum: claude \| codex \| agy \| pi` | Yes | — |
+| `models` | `array<object> (<= 1000)` | Yes | — |
 
 #### Answer
 
@@ -306,6 +590,137 @@ Writes a kept answer into its place once, after the person has seen both; if the
 | `undo-uncertain` | The answer may still be in the note. Check the original place or copy the answer. |
 | `unplaced` | It was not written; the answer is still kept for you |
 
+### Remove kept answers referencing erased records (`agent.purge-answers`)
+
+Removes device-local kept answers referencing permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.answer-in-note` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `answers` | `array<key(request)> (<= 1000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..1000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | This device hasn’t authorized the request |
+
+### Remove device requests referencing erased records (`agent.purge-requests`)
+
+Removes device-local agent requests referencing permanently erased records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `agent.progress` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `requests` | `array<key(request)> (<= 1000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..1000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-trusted` | This device hasn’t authorized the request |
+
+### Accept a remote request (`agent.receive-request`)
+
+Accepts only a request verified and allowed on this device.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `agent.request` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ask` | `object` | Yes | — |
+| `until` | `date-time` | Yes | Nobody begins after this |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `device` | `string (<= 400)` | Yes | — |
+| `pays` | `string (<= 200)` | Yes | — |
+| `stays` | `enum: device` | Yes | — |
+| `starts` | `enum: at-once` | Yes | — |
+| `change` | `enum: suggest` | Yes | — |
+| `model` | `string (<= 400)` | Yes | — |
+| `thinking` | `string (<= 80) \| null` | Yes | — |
+| `account` | `string (<= 400)` | Yes | — |
+| `destination` | `string (<= 400)` | Yes | — |
+| `seal` | `string (<= 400)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `limit` | The queue is full or the limit is reached |
+| `no-home` | This agent isn’t on this device |
+| `not-trusted` | This device hasn’t authorized the request |
+| `over` | The request was withdrawn or its time has passed |
+| `reused` | The agent already has this request; it can’t be changed |
+| `rule` | Your settings don’t allow this request |
+| `too-long` | This is too long for the agent |
+| `unavailable` | The agent can’t work here now; nothing was sent to it |
+
+### Check external agent programs (`agent.scan-programs`)
+
+On the person’s press, finds these agent programs on this computer and asks them only for their version and list of models, which costs nothing.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only; uses `processes` |
+| Feature | `agent.programs` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kinds` | `array<enum: claude \| codex \| agy \| pi> (<= 4)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `programs` | `array<object> (<= 20)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
 ### Record an answer that is in its place (`agent.settle-request`)
 
 Recorded only by Orbit itself once the answer is proven to stand in its place; a request that was stopped stays stopped.
@@ -313,7 +728,7 @@ Recorded only by Orbit itself once the answer is proven to stand in its place; a
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person only |
 | Feature | `agent.progress` |
 
 #### Input
@@ -333,14 +748,108 @@ No output.
 | --- | --- |
 | `over` | The request was withdrawn or its time has passed |
 
+### Start a swarm part (`agent.start-part`)
+
+Hands one part of an active own-person request to another of your own agents, within 2 levels, 4 at once and 12 in all.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `agent.swarm` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `root` | `key(request)` | Yes | Root request |
+| `parent` | `key(request)` | Yes | Parent request |
+| `agent` | `string (<= 40)` | Yes | Which agent takes this part |
+| `title` | `string (<= 200)` | Yes | Short description of this part |
+| `prompt` | `string (<= 60000)` | Yes | Prompt for this part |
+| `model` | `string (<= 200) \| null` | No | — |
+| `thinking` | `string (<= 80) \| null` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `part` | `key(part)` | Yes | — |
+| `request` | `key(request)` | Yes | — |
+| `depth` | `integer (1..2)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `at-once-limit` | The limit on parts running at once is reached; wait for one to finish. |
+| `cross-person` | A request from another person cannot be split among several agents. |
+| `depth-limit` | Swarm parts can go at most two levels deep. |
+| `not-running` | Only an active run can start or stop a part. |
+| `not-trusted` | Only the person of this device can manage external agent programs or stop swarm parts. |
+| `parts-limit` | One request can split into at most 12 parts in all. |
+| `program-missing` | This agent program was not found on this computer. |
+| `unbounded` | This program’s own permissions cannot be limited to Orbit’s operations, so it only answers for its own person. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "root": "request:k7m2q9xd4p",
+    "parent": "request:k7m2q9xd4p",
+    "agent": "claude",
+    "title": "Check open questions",
+    "prompt": "List the unresolved questions in this note."
+  }
+}
+```
+
+### Stop a swarm part (`agent.stop-part`)
+
+Stops one active swarm part and its children while other parts continue.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `agent.stop` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `part` | `key(part)` | Yes | Which part to stop |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-running` | Only an active run can start or stop a part. |
+| `not-trusted` | Only the person of this device can manage external agent programs or stop swarm parts. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "part": "part:k7m2q9xd4p"
+  }
+}
+```
+
 ### Stop the request (`agent.stop-request`)
 
 Stops a request that is being worked on; one that hasn’t arrived yet can never begin. Once the answer is being written it is too late.
 
 | Property | Value |
 | --- | --- |
-| Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Kind | Write |
+| Rights | Person or agent |
 | Feature | `agent.stop` |
 
 #### Input
@@ -360,6 +869,52 @@ No output.
 | `late` | The answer is already being written, so it can’t be stopped |
 | `not-trusted` | Only the person of this device can stop a request |
 
+### Update swarm part progress (`agent.update-part`)
+
+Recorded only by the executing run for live activity, cost, result or final state.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `agent.progress` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `part` | `key(part)` | Yes | — |
+| `run` | `key(run)` | No | — |
+| `state` | `enum: waiting \| working \| publishing \| answered \| failed \| stopped` | No | — |
+| `activity` | `string (<= 240)` | No | — |
+| `model` | `string (<= 200) \| null` | No | — |
+| `thinking` | `string (<= 80) \| null` | No | — |
+| `why` | `enum (18) \| null` | No | — |
+| `cost` | `object` | No | — |
+| `result` | `string (<= 200000)` | No | — |
+| `endedAt` | `date-time` | No | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-running` | Only an active run can start or stop a part. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "part": "part:k7m2q9xd4p",
+    "activity": "Reading note"
+  }
+}
+```
+
 ### Look at a kept answer (`agent.view-answer`)
 
 Gives the kept answer, why it was kept, and what stands in its place now.
@@ -367,7 +922,7 @@ Gives the kept answer, why it was kept, and what stands in its place now.
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `agent.answer-in-note` |
 
 #### Input
@@ -384,7 +939,7 @@ Gives the kept answer, why it was kept, and what stands in its place now.
 | `whole` | `boolean` | Yes | — |
 | `why` | `enum (14) \| null` | Yes | — |
 | `says` | `object \| null` | Yes | — |
-| `how` | `enum: reply \| comment \| below \| instead \| null` | Yes | — |
+| `how` | `enum: reply \| comment \| below \| instead \| turn \| null` | Yes | — |
 | `was` | `string (<= 1000000) \| null` | Yes | — |
 | `now` | `string (<= 1000000) \| null` | Yes | — |
 | `over` | `string (<= 1000000) \| null` | Yes | — |
@@ -396,3 +951,9 @@ Gives the kept answer, why it was kept, and what stands in its place now.
 | --- | --- |
 | `being-written` | This answer is being written |
 | `no-answer` | This answer is in its place already, or no longer on this device |
+
+## Plain features
+
+| Feature | Name | Declarations | Description |
+| --- | --- | --- | --- |
+| `agent.notification-attribution` | Recognize agent work in updates | `agent.describe-attribution` | Formats the person, agent and model markers for an edit, comment or message; solo workspaces never show names of others. |

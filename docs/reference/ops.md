@@ -9,7 +9,7 @@ Declares every operation once and checks, runs and records each call, whoever ma
 | Module | `ops` |
 | Needs | [`runtime`](runtime.md) |
 | Availability | — |
-| Platforms | 9 all |
+| Platforms | 9 not stated |
 
 ## Commands
 
@@ -19,9 +19,9 @@ Declares every operation once and checks, runs and records each call, whoever ma
 
 ## Operations
 
-### Approve this plan (`ops.agree`)
+### Approve selected plans (`ops.agree`)
 
-Approve this plan
+Approve selected plans
 
 | Property | Value |
 | --- | --- |
@@ -31,13 +31,13 @@ Approve this plan
 
 #### Input
 
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `question` | `key(question)` | Yes | — |
+`object`
 
 #### Answer
 
-No output.
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `answers` | `array<object> (<= 50)` | Yes | — |
 
 ### Resolve a conflict (`ops.resolve-conflict`)
 

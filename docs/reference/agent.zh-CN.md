@@ -28,6 +28,22 @@
 | --- | --- |
 | `2` | 这台设备同时处理 2 个请求。 |
 
+### 每天可接收的异地请求数 (`agent.daily-remote`)
+
+这台设备每天接收的异地请求总数，零表示不接收，按本地午夜重置，不计自己的其他设备。
+
+| 属性 | 值 |
+| --- | --- |
+| 默认值 | `20` 个请求 |
+| 类型与范围 | `integer (0..1000), step 1` 个请求 |
+| 适用层级 | 仅这台设备 |
+| 层级 | 高级 |
+| 条件 | 团队空间 |
+
+| 取值 | 说明句 |
+| --- | --- |
+| `20` | 这台设备每天最多接收 20 个异地请求。 |
+
 ### 我的 Agent 直接修改 (`agent.full-access`)
 
 只对自己的 Agent 有效，每次修改都可以撤销。
@@ -66,7 +82,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 默认值 | `[]` |
-| 类型与范围 | `array<text> (<= 20)` |
+| 类型与范围 | `array<string> (<= 20)` |
 | 适用层级 | 仅这台设备 |
 | 层级 | 高级 |
 | 条件 | 仅电脑 |
@@ -95,9 +111,36 @@
 
 ## 操作
 
+### 把问题交给 Agent 程序 (`agent.ask-program`)
+
+只由处理请求的运行自己调用：把本人确认过的问题和要读的内容交给他连接的程序，每次运行只交一次。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 本人或 Agent；依赖服务 `processes` |
+| 所属功能 | `agent.programs` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | 是 | — |
+| `run` | `key(run)` | 是 | — |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `over` | 请求已撤回或已过期 |
+
 ### 确认回答是否在笔记里 (`agent.confirm-answer`)
 
-只有本人查看笔记后才能确认写入或撤销的结果。不会改动笔记。
+只有本人查看笔记后才能确认写入或撤销的结果。不会修改笔记。
 
 | 属性 | 值 |
 | --- | --- |
@@ -130,6 +173,34 @@
 | `uncertain` | 回答可能已在原处。请查看后再确认，也可以复制回答。 |
 | `undo-uncertain` | 回答可能仍在笔记中。请查看原处再确认，也可以复制回答。 |
 | `unplaced` | 没有写入，回答仍为你保留 |
+
+### 连接 Agent 程序 (`agent.connect-program`)
+
+本人读过说明后，同意在这台电脑上把自己的问题交给这个程序。说明有变化时会再问一次。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `agent.programs` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `kind` | `enum: claude \| codex \| agy \| pi` | 是 | — |
+| `notice` | `string (<= 80)` | 是 | 所读说明的编号 |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `not-connected` | 请先检查这个程序，再连接它。 |
+| `notice-changed` | 说明刚刚变了，请再看一遍。 |
 
 ### 请求 Agent (`agent.create-request`)
 
@@ -167,14 +238,134 @@
 
 | 错误码 | 说明 |
 | --- | --- |
-| `limit` | 已有一个请求在处理，或额度已用完 |
+| `limit` | 等候的请求已满，或额度已用完 |
 | `no-home` | 这台设备上没有这个 Agent |
-| `not-trusted` | 目前只能请求自己的 Agent |
+| `not-trusted` | 这台设备没有确认这个请求 |
 | `over` | 请求已撤回或已过期 |
 | `reused` | 这个请求已经交给 Agent，内容不能再改 |
 | `rule` | 你的设置不允许这样请求 |
 | `too-long` | 内容太长，Agent 无法处理 |
 | `unavailable` | Agent 现在无法在这里工作，没有向它发出任何内容 |
+
+### 识别 Agent 参与的修改 (`agent.credit-activity`)
+
+根据请求记录、Assisted-by 标记或 Agent 笔记路径，判断一次修改属于本人、Agent 还是外部程序，并标明代表的人与模型。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.activity-credit` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | 否 | — |
+| `text` | `string (<= 20000)` | 否 | — |
+| `path` | `string (<= 1000)` | 否 | — |
+| `person` | `string (<= 80)` | 否 | — |
+| `agent` | `string (<= 80)` | 否 | — |
+| `model` | `string (<= 200)` | 否 | — |
+| `fromOutside` | `boolean` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `source` | `enum: own \| agent \| outside` | 是 | — |
+| `assisted` | `boolean` | 是 | — |
+| `person` | `string (<= 80) \| null` | 是 | — |
+| `agent` | `string (<= 80) \| null` | 是 | — |
+| `model` | `string (<= 200) \| null` | 是 | — |
+| `reason` | `enum: request \| trailer \| agent-page \| stamp \| outside \| person` | 是 | — |
+| `says` | `object` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "text": "fix(agent): clarify summary\n\nAssisted-by: Pi:claude-sonnet-4",
+    "person": "me"
+  }
+}
+```
+
+### 标出更新中的 Agent 作者 (`agent.describe-attribution`)
+
+为一条编辑、评论或消息生成包含人、Agent 与模型标记的作者信息；个人空间中不显示他人的名字。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.notification-attribution` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `person` | `string (<= 80)` | 否 | — |
+| `agent` | `string (<= 80)` | 否 | — |
+| `model` | `string (<= 200)` | 否 | — |
+| `trailer` | `string (<= 500)` | 否 | — |
+| `kind` | `enum: edit \| comment \| message` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `assisted` | `boolean` | 是 | — |
+| `person` | `string (<= 200) \| null` | 是 | — |
+| `agent` | `string (<= 200) \| null` | 是 | — |
+| `model` | `string (<= 200) \| null` | 是 | — |
+| `label` | `object` | 是 | — |
+| `summary` | `object` | 是 | — |
+| `tags` | `array<object> (<= 8)` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "person": "me",
+    "agent": "alphaino",
+    "model": "claude-sonnet-4",
+    "kind": "comment"
+  }
+}
+```
+
+### 断开 Agent 程序 (`agent.disconnect-program`)
+
+从现在起不再把问题交给这个程序，正在进行的回答也会停止。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.programs` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `kind` | `enum: claude \| codex \| agy \| pi` | 是 | — |
+
+#### 返回
+
+无返回值。
+
+#### 示例
+
+```json
+{
+  "input": {
+    "kind": "claude"
+  }
+}
+```
 
 ### 丢弃保留的回答 (`agent.drop-answer`)
 
@@ -183,7 +374,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 本人，或经确认后的 Agent |
 | 所属功能 | `agent.answer-in-note` |
 
 #### 输入
@@ -217,7 +408,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 仅限本人 |
 | 所属功能 | `agent.answer-in-note` |
 
 #### 输入
@@ -238,6 +429,70 @@
 | `no-answer` | 这个回答已经写入，或已不在这台设备上 |
 | `not-allowed` | 只有 Orbit 自己可以这样记录 |
 
+### 查看分工进度 (`agent.list-parts`)
+
+列出一次请求的所有分工子任务、当前状态、正在做什么以及不重复计算的费用汇总。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.swarm` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `root` | `key(request)` | 是 | 顶层请求 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `parts` | `array<object> (<= 12)` | 是 | — |
+| `active` | `integer (0..12)` | 是 | — |
+| `totalCost` | `object \| null` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "root": "request:k7m2q9xd4p"
+  }
+}
+```
+
+### 列出其他 Agent 程序 (`agent.list-programs`)
+
+说明 Claude Code、Codex、Antigravity 和 Pi 在这台电脑上是否已安装、已连接，以及连接前要读的说明；在手机和平板上说明它们在电脑上运行。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.programs` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `canRunHere` | `boolean` | 是 | — |
+| `note` | `object \| null` | 是 | — |
+| `programs` | `array<object> (<= 20)` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {}
+}
+```
+
 ### 记录请求的进度 (`agent.move-request`)
 
 只由处理这个请求的运行自己记录。
@@ -245,7 +500,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 仅限本人 |
 | 所属功能 | `agent.progress` |
 
 #### 输入
@@ -254,10 +509,39 @@
 | --- | --- | --- | --- |
 | `request` | `key(request)` | 是 | — |
 | `run` | `key(run)` | 是 | — |
-| `to` | `enum: publishing \| answered \| failed` | 是 | — |
-| `why` | `enum (32) \| null` | 是 | — |
+| `to` | `enum: working \| publishing \| answered \| failed` | 是 | — |
+| `why` | `enum (36) \| null` | 是 | — |
 | `answer` | `string (<= 400) \| null` | 是 | — |
 | `unread` | `integer (0..1000000)` | 是 | — |
+| `cost` | `object` | 否 | — |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `over` | 请求已撤回或已过期 |
+
+### 记下程序提供的模型 (`agent.note-models`)
+
+只由提问的运行自己记录：程序在回答之前列出的模型和思考档位，供下次选择。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.programs` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `run` | `key(run)` | 是 | — |
+| `kind` | `enum: claude \| codex \| agy \| pi` | 是 | — |
+| `models` | `array<object> (<= 1000)` | 是 | — |
 
 #### 返回
 
@@ -306,6 +590,137 @@
 | `undo-uncertain` | 回答可能仍在笔记中。请查看原处再确认，也可以复制回答。 |
 | `unplaced` | 没有写入，回答仍为你保留 |
 
+### 清理已抹除记录的保留回答副本 (`agent.purge-answers`)
+
+由 Orbit 在彻底抹除记录时清理这台设备上的对应保留回答。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `agent.answer-in-note` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `answers` | `array<key(request)> (<= 1000)` | 是 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..1000)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `not-trusted` | 这台设备没有确认这个请求 |
+
+### 清理已抹除记录的请求副本 (`agent.purge-requests`)
+
+由 Orbit 在彻底抹除记录时清理这台设备上的对应请求。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `agent.progress` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `requests` | `array<key(request)> (<= 1000)` | 是 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `removed` | `integer (0..1000)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `not-trusted` | 这台设备没有确认这个请求 |
+
+### 接受异地请求 (`agent.receive-request`)
+
+只接受这台设备已核对并允许的请求。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.request` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `ask` | `object` | 是 | — |
+| `until` | `date-time` | 是 | 最晚开始时间 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `device` | `string (<= 400)` | 是 | — |
+| `pays` | `string (<= 200)` | 是 | — |
+| `stays` | `enum: device` | 是 | — |
+| `starts` | `enum: at-once` | 是 | — |
+| `change` | `enum: suggest` | 是 | — |
+| `model` | `string (<= 400)` | 是 | — |
+| `thinking` | `string (<= 80) \| null` | 是 | — |
+| `account` | `string (<= 400)` | 是 | — |
+| `destination` | `string (<= 400)` | 是 | — |
+| `seal` | `string (<= 400)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `limit` | 等候的请求已满，或额度已用完 |
+| `no-home` | 这台设备上没有这个 Agent |
+| `not-trusted` | 这台设备没有确认这个请求 |
+| `over` | 请求已撤回或已过期 |
+| `reused` | 这个请求已经交给 Agent，内容不能再改 |
+| `rule` | 你的设置不允许这样请求 |
+| `too-long` | 内容太长，Agent 无法处理 |
+| `unavailable` | Agent 现在无法在这里工作，没有向它发出任何内容 |
+
+### 检查本机 Agent 程序 (`agent.scan-programs`)
+
+本人点按后，在这台电脑上找到这些 Agent 程序，并只问它们的版本和模型列表，不产生费用。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人；依赖服务 `processes` |
+| 所属功能 | `agent.programs` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `kinds` | `array<enum: claude \| codex \| agy \| pi> (<= 4)` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `programs` | `array<object> (<= 20)` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {}
+}
+```
+
 ### 补记已写入的回答 (`agent.settle-request`)
 
 回答确实已在原处时，由 Orbit 自己补记；停止过的请求保持停止。
@@ -313,7 +728,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 仅限本人 |
 | 所属功能 | `agent.progress` |
 
 #### 输入
@@ -333,14 +748,108 @@
 | --- | --- |
 | `over` | 请求已撤回或已过期 |
 
+### 分出一个子任务 (`agent.start-part`)
+
+从本人正在运行的请求里分出一个子任务交给自己的另一个 Agent，最多 2 层、同时 4 个、总共 12 个。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.swarm` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `root` | `key(request)` | 是 | 顶层请求 |
+| `parent` | `key(request)` | 是 | 父级请求 |
+| `agent` | `string (<= 40)` | 是 | 交给哪个 Agent |
+| `title` | `string (<= 200)` | 是 | 这一步做什么 |
+| `prompt` | `string (<= 60000)` | 是 | 给子任务的指令 |
+| `model` | `string (<= 200) \| null` | 否 | — |
+| `thinking` | `string (<= 80) \| null` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `part` | `key(part)` | 是 | — |
+| `request` | `key(request)` | 是 | — |
+| `depth` | `integer (1..2)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `at-once-limit` | 同时运行的子任务已达上限，请等待其中一个结束。 |
+| `cross-person` | 来自他人的请求不能拆分成多个 Agent 分工执行。 |
+| `depth-limit` | 分工最多嵌套两层，不能继续向下拆分。 |
+| `not-running` | 只有正在运行中的请求才能拆分或停止子任务。 |
+| `not-trusted` | 只有这台设备的本人可以管理其他 Agent 程序或停止分工。 |
+| `parts-limit` | 同一次请求最多拆分为 12 个子任务。 |
+| `program-missing` | 这台电脑上没有找到对应的 Agent 程序。 |
+| `unbounded` | 这个程序的权限无法限制在 Orbit 操作内，因此只为本人只读回答，不能替他人执行。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "root": "request:k7m2q9xd4p",
+    "parent": "request:k7m2q9xd4p",
+    "agent": "claude",
+    "title": "Check open questions",
+    "prompt": "List the unresolved questions in this note."
+  }
+}
+```
+
+### 停止子任务 (`agent.stop-part`)
+
+停止一个正在运行的子任务及其下级子任务；其余子任务继续。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.stop` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `part` | `key(part)` | 是 | 要停止的子任务 |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `not-running` | 只有正在运行中的请求才能拆分或停止子任务。 |
+| `not-trusted` | 只有这台设备的本人可以管理其他 Agent 程序或停止分工。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "part": "part:k7m2q9xd4p"
+  }
+}
+```
+
 ### 停止请求 (`agent.stop-request`)
 
 停止正在处理的请求；还没有到达的请求从此不能开始。回答开始写入后不能再停止。
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 类型 | 写入 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `agent.stop` |
 
 #### 输入
@@ -360,6 +869,52 @@
 | `late` | 回答已经在写入，不能再停止 |
 | `not-trusted` | 只有这台设备的本人可以停止请求 |
 
+### 更新子任务进度 (`agent.update-part`)
+
+只由执行该子任务的运行记录当前活动、费用、结果或结束状态。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `agent.progress` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `part` | `key(part)` | 是 | — |
+| `run` | `key(run)` | 否 | — |
+| `state` | `enum: waiting \| working \| publishing \| answered \| failed \| stopped` | 否 | — |
+| `activity` | `string (<= 240)` | 否 | — |
+| `model` | `string (<= 200) \| null` | 否 | — |
+| `thinking` | `string (<= 80) \| null` | 否 | — |
+| `why` | `enum (18) \| null` | 否 | — |
+| `cost` | `object` | 否 | — |
+| `result` | `string (<= 200000)` | 否 | — |
+| `endedAt` | `date-time` | 否 | — |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `not-running` | 只有正在运行中的请求才能拆分或停止子任务。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "part": "part:k7m2q9xd4p",
+    "activity": "Reading note"
+  }
+}
+```
+
 ### 查看保留的回答 (`agent.view-answer`)
 
 给出保留的回答、原因，以及原处现在的文字。
@@ -367,7 +922,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `agent.answer-in-note` |
 
 #### 输入
@@ -384,7 +939,7 @@
 | `whole` | `boolean` | 是 | — |
 | `why` | `enum (14) \| null` | 是 | — |
 | `says` | `object \| null` | 是 | — |
-| `how` | `enum: reply \| comment \| below \| instead \| null` | 是 | — |
+| `how` | `enum: reply \| comment \| below \| instead \| turn \| null` | 是 | — |
 | `was` | `string (<= 1000000) \| null` | 是 | — |
 | `now` | `string (<= 1000000) \| null` | 是 | — |
 | `over` | `string (<= 1000000) \| null` | 是 | — |
@@ -396,3 +951,9 @@
 | --- | --- |
 | `being-written` | 这个回答正在写入 |
 | `no-answer` | 这个回答已经写入，或已不在这台设备上 |
+
+## 无需单独说明的功能
+
+| 功能 | 名称 | 声明项 | 说明 |
+| --- | --- | --- | --- |
+| `agent.notification-attribution` | 在消息和评论里标出 Agent 的工作 | `agent.describe-attribution` | 为一条编辑、评论或消息生成包含人、Agent 与模型标记的作者信息；个人空间中不显示他人的名字。 |

@@ -50,8 +50,8 @@ The adapter guards `save`, `writeData` and `loadFileInternal` of `MarkdownView`,
 
 ## Tests
 
-`test/kit/pages` replaces Obsidian in tests. It hands over facts as the adapter does: a read fails or finds nothing, and the engine decides what that means. In the isolated Obsidian, on desktop and in phone emulation, run `obsidian.mjs`, `judge.mjs` and `clashes.mjs` in `test/platform/pages`; the last two take `--phone` and `--only=`, followed by the names of cases.
+`test/kit/pages` replaces Obsidian in tests. It hands over facts as the adapter does: a read fails or finds nothing, and the engine decides what that means. In the isolated Obsidian, on desktop and in phone emulation, run `obsidian.mjs`, `judge.mjs` and `clashes.mjs` in `test/platform/pages`. Both `judge.mjs` and `clashes.mjs` accept `--phone` and `--only=` followed by case names.
 
-Run `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs` from the repository root to observe an uninterrupted batch and check recovery after killing the isolated app during ten batches and two streamed answers, one in a closed note and one in an open note.
+Run `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs` from the repository root to observe an uninterrupted batch and check recovery after forcibly stopping the isolated app mid-batch or while an answer streams into an open or closed note.
 
 Run `node Obsidian/orbit/test/platform/pages/recovery-notice.app.check.mjs` to check the file timestamps, the recovery links and the order of two restores in an isolated app.

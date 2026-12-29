@@ -5,7 +5,7 @@ import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
-import { transferDevice } from "./platform/services/transfer.ts";
+import { legacyVault, transferDevice } from "./platform/services/transfer.ts";
 import { registerCommand } from "./platform/command.ts";
 import { takeOutside } from "./ui/shell/external.ts";
 import { layoutHost } from "./contracts/layout.ts";
@@ -283,7 +283,7 @@ export default class OrbitPlugin extends Plugin {
     const open = () => openSwitch(uiHost(), gate, sleeping, device.details, declaredCommands, async () => {
       const orbit = this.running?.orbit;
       return orbit ? (await orbit.me.call(listDevices, {})).out : null;
-    });
+    }, this.running && this.shell ? { stay: this.running.orbit.me, pressed: this.shell.pressed } : undefined);
     let statusWords: Name | undefined;
     this.register(language.subscribe(now => { if (statusWords) line?.setText(statusWords[now]); }));
     const status = (words: Name) => {
@@ -325,13 +325,13 @@ export default class OrbitPlugin extends Plugin {
         );
         return;
       }
-      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" };
+      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Check the switch" };
       status(asleep);
       if (phone() || wasAwake) {
         showNotice(asleep, {
           key: "transfer:asleep",
           lasting: phone(),
-          action: { label: { zh: "查看", en: "Review" }, onPress: open },
+          action: { label: { zh: "查看", en: "Check" }, onPress: open },
         });
       }
     };
@@ -382,7 +382,7 @@ export default class OrbitPlugin extends Plugin {
         registerEditorExtension: extension => active.registerEditorExtension(extension),
       });
       this.#services = services;
-      this.#watchSync(shell, services);
+
       this.#pages = pages;
       const tab = createObsidianSettingsTab(this.app, active, { device: {
         form: services.desktop ? "computer" : "phone",
@@ -417,7 +417,11 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      const legacy = legacyVault(this.app, () => {
+        const person = this.#home?.orbit.me;
+        return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
+      });
+      return { start, modules: allModules, setup: { ...setup, services: [...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {
@@ -426,6 +430,8 @@ export default class OrbitPlugin extends Plugin {
       handoff?.resolve();
     };
     const restart = () => {
+      this.#clearWarning?.();
+      this.#clearWarning = undefined;
       const previous = this.#window;
       const handoff = this.#pendingRestart;
       this.#pendingRestart = undefined;
@@ -477,7 +483,7 @@ export default class OrbitPlugin extends Plugin {
         const { me } = running.orbit;
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
         follow();
-        me.settings([uiLanguage], follow);
+        active.register(me.settings([uiLanguage], follow));
         if (modules.some(({ of }) => of.id === guardModule.id)) {
           const guard = running.orbit.part(guardModule.id);
           if (guard.on) await guard.start().catch(error => running.orbit.report(guardModule.id, error));
@@ -532,6 +538,7 @@ export default class OrbitPlugin extends Plugin {
             if (await gate.sleep(true)) return pause("list");
           }
           this.running = running;
+          if (running.orbit.me.workspace.kind === "solo") this.#watchSync(shell, services);
           this.#diagramStop?.();
           const syncDiagrams = () => diagrams.host.applySettings({
             orbitTheme: running.orbit.me.setting(diagramOrbitTheme),

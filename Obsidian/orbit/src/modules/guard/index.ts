@@ -1,3 +1,4 @@
+import { logFolder, orbitFolder } from "../../shared/orbit-root.ts";
 import {
   ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
@@ -8,6 +9,7 @@ import { deviceSettings, digest, implement, personSettings, Refusal, settings, t
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
 import { createSignerPart } from "./signers.ts";
+import { teamUi } from "./team-ui.ts";
 import { privateSorting } from "./private-sort.ts";
 import { teamProtection } from "./team-wire.ts";
 import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
@@ -33,15 +35,15 @@ interface Review {
   decided: Decision | null; applied?: boolean;
 }
 
-const log = /^Orbit\/log\//i;
+const log = logFolder.toLowerCase();
 const legacy = /^(?:Agent\/)?Collaboration\//i;
 
 async function preserved(context: Context, { removed, kept }: LogPieces, signal: AbortSignal) {
   const covered = new Set<string>(), acts = new Set<string>();
   for (const files of [kept, removed]) for (const [path, raw] of files) {
     signal.throwIfAborted();
-    if (!path.startsWith("Orbit/log/") || files === kept && removed.has(path)) continue;
-    const content = await context.inspectLog(path.slice(6), raw);
+    if (!path.startsWith(logFolder) || files === kept && removed.has(path)) continue;
+    const content = await context.inspectLog(path.slice(orbitFolder.length), raw);
     if (content.warning || !content.acts.length) continue;
     const device = path.split("/")[2]!;
     const keys = content.acts.map(act => device + ":" + JSON.stringify(act));
@@ -130,7 +132,7 @@ class Moves {
     const pendingMoves: string[] = [], missing = new Map<string, Loss>();
     for (const file of this.#gone) {
       const { path, version } = file;
-      const name = path.replaceAll("\\", "/"), piece = log.test(name);
+      const name = path.replaceAll("\\", "/"), piece = name.toLowerCase().startsWith(log);
       const record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
       if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
       const prior = reverse?.applied && reverse.decided === "restore" && reverse.files.get(path);
@@ -299,7 +301,7 @@ export default implement(guardModule, (context, caller) => {
     signal.throwIfAborted();
     context.signal.throwIfAborted();
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
-      throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
+      throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已修改，请重新检查。" });
 
     if (scope === "history") return held;
     const losses = moves.matchMoves(covered, reverse, rules.limit, hold);
@@ -311,6 +313,7 @@ export default implement(guardModule, (context, caller) => {
 
   return {
     gives: {
+      ...teamUi,
       "guard.roster": maintainersPart.maintainers,
       "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.snapshot()),
       "guard.protected": checkTeamRule,
@@ -363,7 +366,7 @@ export default implement(guardModule, (context, caller) => {
           counts: [...counts].map(([why, count]) => ({ why, count })),
           limit: rules.limit, setup: rules.team && rules.folder === null ? setupFolder : null,
           held: eye.by.agent ? [] : [...lists.values()].flatMap(list => list.rows.slice(offset, offset + 100)),
-          git: { zh: "Git 同步和备份收发前都会检查私有文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
+          git: { zh: "Git 同步和备份收发前都会检查私密文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },
           none: { zh: "未启用同步时，不会传输文件。", en: "Without sync, no files are transferred." },
           waiting: eye.by.agent ? [] : [...reviews.values()].map(({ batch, direction, since, order, why, decided, earlier }) => ({

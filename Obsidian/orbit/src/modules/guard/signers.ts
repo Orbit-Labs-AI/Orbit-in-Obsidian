@@ -319,7 +319,7 @@ export function createSignerPart(context: Context, authority: () => Maintainers)
     operations: {
       rememberGit(tx: Tx, { receipt }: Of<typeof rememberGit.input>) {
         const write = receipts.get(receipt);
-        if (!write) throw new Refusal("not-allowed", { en: "This protection result is no longer current.", zh: "此保护结果已过期。" });
+        if (!write) throw new Refusal("not-allowed", { en: "This protection result is no longer current.", zh: "这份保护检查结果已过期。" });
         write(tx);
       },
       signerStatusOp: (_: unknown, eye: { signal: AbortSignal }) => context.use(guardGit).signerStatus(eye.signal),

@@ -111,7 +111,7 @@ export const listView = (context: Context): Draw => (screen, stay) => {
       const error = result.error.value ? why(result.error.value) : failure.value;
       const draftBanner = pendingDraft && h(AlertBar, {
         key: `draft:${pendingDraft.draft}`,
-        text: fill(["“{title}”写到一半，还没有保存。", "“{title}” has unsaved words."], { title: pendingDraft.question ? asWritten(pendingDraft.question) : ["未命名决策", "Untitled decision"] }),
+        text: fill(["“{title}”有尚未保存的内容。", "“{title}” has unsaved changes."], { title: pendingDraft.question ? asWritten(pendingDraft.question) : ["未命名决策", "Untitled decision"] }),
         exits: [
           { label: ["接着写", "Continue"], onPress: ({ event }: From) => { void resumeDraft(pendingDraft, event); } },
           { label: ["丢弃", "Discard"], onPress: ({ event }: From) => { void discardDraft(pendingDraft, event); } },
@@ -140,8 +140,8 @@ export const listView = (context: Context): Draw => (screen, stay) => {
           return day ? dayWords(day, localDay(Date.now())) : null;
         } }],
         empty: h(EmptyState, { reason: search.value ? ["没有匹配的决策", "No matching decisions"] : tab.value === "current" ? ["写下问题和选项，以后还能查到当初为什么这样决定。", "Keep a question and its options so you can look up why you chose one."] : ["这里还没有决策", "No decisions here"] }),
-        onOpen: async ({ key }) => {
-          try { await stay.call(openItem, { item: key, among: amongOf(rows.map(one => one.key), key) }); }
+        onOpen: async ({ key }, beside) => {
+          try { await stay.call(openItem, { item: key, beside, among: amongOf(rows.map(one => one.key), key) }); }
           catch (error) { failure.value = why(error); }
         },
       }));

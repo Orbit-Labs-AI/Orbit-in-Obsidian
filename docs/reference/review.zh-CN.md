@@ -8,7 +8,7 @@
 | --- | --- |
 | 模块 | `review` |
 | 依赖 | [`detail`](detail.zh-CN.md)、[`document`](document.zh-CN.md)、[`editor`](editor.zh-CN.md) |
-| 适用范围 | 可开关；个人空间 |
+| 适用范围 | 可开关 |
 | 平台 | 26 全平台，2 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 命令
@@ -16,6 +16,8 @@
 | 标识 | 名称 | 快捷键 | 对应操作 | 条件 |
 | --- | --- | --- | --- | --- |
 | `review.approve` | 通过 | — | `review.approve` | 打开笔记时 |
+| `review.open-list` | 在分栏中查看待审阅的笔记 | — | `review.open-list` | — |
+| `review.open-new` | 请人审阅 | — | `review.open-new` | 打开笔记时；团队空间 |
 | `review.reopen` | 重新打开审阅 | — | `review.reopen` | 打开笔记时 |
 | `review.submit` | 提交审阅 | — | `review.submit` | 打开笔记时 |
 
@@ -79,7 +81,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `files` |
+| 权限 | 本人或 Agent；依赖服务 `files` |
 | 所属功能 | `review.check` |
 
 #### 输入
@@ -140,6 +142,55 @@
 }
 ```
 
+### 交付并请人核对 (`review.hand-in`)
+
+Agent 完成工作后调用一次：用一句话总结，列出要看的笔记、任务和决策。笔记会逐篇提交审阅，没能提交的会说明原因；任务和决策只列出，不改变状态。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 本人或 Agent；依赖服务 `files` |
+| 所属功能 | `review.agent-notice` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `summary` | `string (<= 200)` | 是 | 一句话总结 |
+| `text` | `string (<= 10000)` | 否 | 详细说明，Markdown |
+| `notes` | `array<string (<= 1000)> (<= 20)` | 否 | — |
+| `tasks` | `array<string> (<= 20)` | 否 | — |
+| `decisions` | `array<string> (<= 20)` | 否 | — |
+| `people` | `array<string (<= 80)> (<= 50)` | 否 | 请哪些成员审阅；Agent 不写就是请它的使用者 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `submitted` | `array<key(review)> (<= 20)` | 是 | — |
+| `skipped` | `array<object> (<= 20)` | 是 | — |
+| `message` | `key(message) \| null` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `empty` | 请写一句总结，并列出要看的内容。 |
+| `unknown-person` | 找不到这位成员，或他已离开团队。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "summary": "The rollout plan is ready",
+    "notes": [
+      "Notes/Plan.md"
+    ]
+  }
+}
+```
+
 ### 查询审阅列表 (`review.list`)
 
 列出正在审阅或已审阅的笔记，默认将等待处理的排在前面。
@@ -147,7 +198,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `files` |
+| 权限 | 本人或 Agent；依赖服务 `files` |
 | 所属功能 | `review.list` |
 
 #### 输入
@@ -156,6 +207,8 @@
 | --- | --- | --- | --- |
 | `states` | `array<enum: waiting \| sent-back \| revised \| approved \| changed \| withdrawn> (<= 10)` | 否 | — |
 | `waitingOnly` | `boolean` | 否 | 只列出等待你处理的笔记 |
+| `askedByMe` | `boolean` | 否 | 只列出本轮由我发起的审阅（团队中） |
+| `person` | `string (<= 80)` | 否 | 只列出现在等这位成员处理的审阅（团队中） |
 | `search` | `string (<= 200)` | 否 | 按路径、标题、理由或说明筛选 |
 | `limit` | `integer (1..500)` | 否 | — |
 | `after` | `key(review)` | 否 | 审阅编号（review:…） |
@@ -177,6 +230,52 @@
 }
 ```
 
+### 查看审阅时间线 (`review.list-steps`)
+
+按时间列出一篇笔记的审阅经过：发起、答复、笔记的修改，以及其中的评论和回复。看不到的来源会单独说明。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent；依赖服务 `files` |
+| 所属功能 | `review.trajectory` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 否 | 审阅编号（review:…） |
+| `file` | `key(file)` | 否 | 持久文件编号（file:…） |
+| `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
+| `kinds` | `array<enum (12)> (<= 20)` | 否 | — |
+| `limit` | `integer (1..500)` | 否 | — |
+| `before` | `string (<= 400)` | 否 | 更早的：上一页最后一条的 id |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `steps` | `array<object> (<= 500)` | 是 | — |
+| `more` | `boolean` | 是 | — |
+| `missing` | `array<object> (<= 10)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `no-note` | 找不到这篇笔记。 |
+| `no-target` | 请指明哪篇笔记或哪条审阅。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md"
+  }
+}
+```
+
 ### 打开待审阅的笔记 (`review.open`)
 
 在新标签页中打开这篇待审阅的笔记；不打开私密或系统路径。
@@ -184,7 +283,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `files` |
+| 权限 | 本人或 Agent；依赖服务 `files` |
 | 所属功能 | `review.copy-link` |
 
 #### 输入
@@ -215,6 +314,83 @@
   },
   "output": {
     "shown": "here"
+  }
+}
+```
+
+### 在分栏中查看待审阅的笔记 (`review.open-list`)
+
+把分栏视图中的文件列表换成等你审阅的笔记；再按一次换回来。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `review.explorer-list` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {},
+  "output": {
+    "shown": "here"
+  }
+}
+```
+
+### 请人审阅 (`review.open-new`)
+
+打开一个小窗口，选择由谁审阅、哪天之前、几个人通过才算数；此时还没有写入任何内容。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent；团队空间 |
+| 所属功能 | `review.ask` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `review` | `key(review)` | 否 | 审阅编号（review:…） |
+| `file` | `key(file)` | 否 | 持久文件编号（file:…） |
+| `path` | `string (<= 1000)` | 否 | 仓库内的笔记路径 |
+| `people` | `array<string (<= 80)> (<= 50)` | 否 | 请哪些成员审阅；Agent 不写就是请它的使用者 |
+| `enough` | `enum: one \| every` | 否 | — |
+| `due` | `date \| null` | 否 | 希望哪天之前看完；null 去掉日期 |
+| `note` | `string (<= 2000)` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `no-note` | 找不到这篇笔记。 |
+| `no-target` | 请指明哪篇笔记或哪条审阅。 |
+| `private` | 私密笔记只留在你这里，不能请别人审阅。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md"
   }
 }
 ```
@@ -276,7 +452,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 写入 |
-| 权限 | 本人或智能体；依赖服务 `files` |
+| 权限 | 本人或 Agent；依赖服务 `files` |
 | 所属功能 | `review.revised` |
 
 #### 输入
@@ -381,7 +557,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 写入 |
-| 权限 | 本人或智能体；依赖服务 `files` |
+| 权限 | 本人或 Agent；依赖服务 `files` |
 | 所属功能 | `review.request` |
 
 #### 输入

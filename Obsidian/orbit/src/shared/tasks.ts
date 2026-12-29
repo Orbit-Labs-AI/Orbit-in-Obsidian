@@ -74,8 +74,10 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
   readonly #options: Options<P>;
   readonly #openBelow = new Set<Key>();
   readonly #conflicts = new Set<Key>();
+  readonly #mayWait = new Set<Key>();
   #read?: GraphRead;
   #ready?: Set<string>;
+  #waitingSet?: Set<string>;
   #next?: Set<string>;
 
   constructor(rows: Iterable<T>, options: Options<P>) {
@@ -102,6 +104,27 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
       if (parent && this.rows.has(parent)) add(this.children, parent, row.key);
       if (!row.archived && !closed(row)) for (let at = parent; at && !this.#openBelow.has(at); at = this.#parent.get(at)) this.#openBelow.add(at);
     }
+    const ownWait = (row: T) =>
+      row.prerequisites.length > 0
+      || (!!row.start && row.start > this.today)
+      || this.circles.has(row.key)
+      || this.missing.has(row.key)
+      || this.#conflicts.has(row.key)
+      || !(row.status in state)
+      || !!row.$?.open.some(one => one.is === "incomplete" || one.is === "unreadable");
+    const waitState = new Map<Key, boolean>();
+    const checkWait = (key: Key): boolean => {
+      const seen = waitState.get(key);
+      if (seen !== undefined) return seen;
+      waitState.set(key, false);
+      const row = this.rows.get(key);
+      if (!row) return false;
+      const up = this.#parent.get(key);
+      const yes = ownWait(row) || (up !== undefined && checkWait(up));
+      if (yes) { waitState.set(key, true); this.#mayWait.add(key); }
+      return yes;
+    };
+    for (const key of this.rows.keys()) checkWait(key);
   }
 
   #tie(a: Tie, b: Tie) {
@@ -168,6 +191,7 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
 
   /** Of a task, or of what a task waits for in another module. */
   title(key: string): string | undefined { return (this.rows.get(key as Key) ?? this.#options.other?.(key))?.title; }
+  parent(key: Key): Key | null { return this.#parent.get(key) ?? null; }
   project(key: Key) { return this.#project.get(key) ?? null; }
   openBelow(key: Key) { return this.#openBelow.has(key); }
 
@@ -225,8 +249,21 @@ export class TaskIndex<T extends Row, P extends Place = Place> {
   get ready(): ReadonlySet<string> { return this.#ready ??= new Set(this.graph.ready); }
   get next(): ReadonlySet<string> { return this.#next ??= new Set(this.graph.next().map(row => row.id)); }
 
+  waits(key: Key): boolean {
+    if (!this.#mayWait.has(key)) return false;
+    return (this.#waitingSet ??= new Set(this.graph.waiting)).has(key);
+  }
+
+  isReady(key: Key): boolean {
+    const row = this.rows.get(key);
+    if (!row || row.archived) return false;
+    if (!this.#mayWait.has(key)) return row.status === "todo";
+    return this.ready.has(key);
+  }
+
   waiting(key: Key): Waiting[] {
-    const read = this.graph.task(key), result: Waiting[] = [];
+    if (!this.#mayWait.has(key)) return [];
+    const read = this.graph.waits(key), result: Waiting[] = [];
     if (!read) return result;
     const seen = new Set<Key[]>();
     for (const { id, reason, inheritedFrom } of read.waitingFor) {

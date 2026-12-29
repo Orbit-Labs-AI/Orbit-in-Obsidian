@@ -16,6 +16,8 @@ export const limits = { roots: 500, files: 5_000, records: 5_000, page: 200 } as
 const path = text(1000, { en: "Path in the vault", zh: "在仓库中的路径" });
 const id = text(200, { en: "Key of the linked record, from lifecycle.impact", zh: "关联记录的编号，来自 lifecycle.impact" });
 const stamp = text(40, { en: "The stamp of the preview that the person saw", zh: "本人看过的那次预览的校验值" });
+const disposal = shape({ goes: one(["vault", "system", "gone", "unknown"]), withoutCopy: list(path, limits.files) });
+export type Disposal = Of<typeof disposal>;
 const ticket = key("move", { en: "Key of an archiving or deletion", zh: "一次归档或删除的编号" });
 const said = shape({ en: text(1000), zh: text(1000) });
 const away = one({ archive: { en: "Archive", zh: "归档" }, delete: { en: "Delete", zh: "删除" } }, { en: "Archive or delete", zh: "归档或删除" });
@@ -55,7 +57,7 @@ export const moves = collection({
   id: "lifecycle.moves", feature: "lifecycle.crash-safe", name: { en: "Archivings and deletions", zh: "归档与删除" },
   key: { ticket }, shownAs: "path",
   fields: {
-    file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100),
+    file: maybe(fileKey), path, folder: flag(), action: away, destination: path, evidence: text(100), disposal: maybe(disposal),
     along: list(shape({ path, to: path, evidence: maybe(text(100)) }), limits.files, { en: "Attachments that only these notes use", zh: "只有这些笔记使用的附件" }),
     taken: list(id, limits.records),
   },
@@ -77,9 +79,11 @@ export const outcomes = collection({
   fields: {
     state: states, destination: path,
     left: list(path, limits.files, { en: "Files of the folder that stayed", zh: "文件夹中留下的文件" }),
+    routes: maybe(list(shape({ path, to: path }), limits.files)),
+    returning: maybe(list(path, limits.files)),
     back: each(path, limits.files, { en: "What has come back since, by its former path", zh: "之后恢复的文件，按原路径" }),
   },
-  quiet: ["state", "destination", "left", "back"],
+  quiet: ["state", "destination", "left", "back", "routes", "returning"],
 });
 
 const linked = shape({
@@ -102,7 +106,7 @@ export const impact = operation({
       archive: { en: "To the archive", zh: "归档" }, vault: { en: "To the vault’s .trash folder", zh: "仓库的 .trash 文件夹" }, system: { en: "To the system trash", zh: "系统回收站" },
       gone: { en: "Deleted for good", zh: "永久删除" }, back: { en: "Back to where it was", zh: "回到原处" },
     })),
-    uncopied: maybe(whole(0, 10_000_000, { en: "Files too large for a copy, which only the trash can bring back", zh: "因太大而不留副本、只能从回收站找回的文件数" })),
+    uncopied: maybe(whole(0, 10_000_000, { en: "Files without a local copy after deletion", zh: "删除后这台设备无法保留副本的文件数" })),
   }),
   refuses: { outdated },
   example: { input: { path: "Plans/Launch.md", action: "archive" } },
@@ -114,7 +118,7 @@ const confirmed = {
   stay: maybe(list(path, limits.files, { en: "Attachments to leave where they are", zh: "留在原处的附件" })),
 };
 const tickets = shape({ tickets: list(ticket, limits.roots) });
-const lasting = [writes(moves, { create: true, fields: ["file", "path", "folder", "action", "destination", "evidence", "along", "taken"] })];
+const lasting = [writes(moves, { create: true, fields: ["file", "path", "folder", "action", "destination", "evidence", "disposal", "along", "taken"] })];
 const named = ({ path, paths }: { readonly path?: string | null | undefined; readonly paths?: readonly string[] | null | undefined }, language: "en" | "zh") => {
   const all = paths ?? (path ? [path] : []), first = `“${all[0] ?? ""}”`;
   return all.length < 2 ? first : language === "zh" ? `${first}等 ${all.length} 项` : `${first} and ${all.length - 1} more`;
@@ -140,7 +144,7 @@ export const receipt = operation({
   id: "lifecycle.receipt", feature: "lifecycle.crash-safe", does: "write", agent: "may",
   name: { en: "Record what became of the file", zh: "记录文件操作结果" },
   what: { en: "Only the device that handled the file can report the result.", zh: "只有处理文件的设备能记录结果。" },
-  input: shape({ ticket }), writes: [writes(outcomes, { create: true, fields: ["state", "destination", "left", "back"] })],
+  input: shape({ ticket }), writes: [writes(outcomes, { create: true, fields: ["state", "destination", "left", "back", "routes", "returning"] })],
   says: (_, language) => language === "zh" ? "记录文件操作结果" : "Record what became of the file",
 });
 export const result = operation({
@@ -169,9 +173,10 @@ export const deleteDialog = dialog({
 /** The host keeps the bytes before Orbit deletes a file, in the same store and under the same limits as the versions that guard keeps. */
 export interface Copies {
   /** Null: too large, or no room for thirty days. The file may then go only with the person's word. */
+  capacity?(): Promise<{ readonly bytes: number; readonly slots: number }>;
   keep(path: string): Promise<string | null>;
   /** Puts it back at its path; "taken" if something else is there. */
-  restore(id: string, signal: AbortSignal): Promise<"back" | "taken" | "missing">;
+  restore(id: string, signal: AbortSignal, path: string): Promise<"back" | "taken" | "missing">;
 }
 export const copies = service<Copies>("lifecycle.copies", { en: "This device can’t keep a copy before deleting.", zh: "这台设备无法在删除前保留副本。" }, ["lifecycle"]);
 /** Which copies belong to a deletion. The bytes never leave the device, so only the device that deleted can bring the file back. */
@@ -190,14 +195,14 @@ export const restoreNote = operation({
   id: "lifecycle.restore", feature: "lifecycle.restore", does: "write", agent: "asks", uses: [files], name: actions.options.restore,
   what: { en: "Brings archived or deleted files back to where they were, with the records that went with them. Preview with lifecycle.impact and action restore.", zh: "把归档或删除的文件放回原处，连同当时随行的关联内容。先用 lifecycle.impact 以 restore 预览。" },
   input: shape(confirmed), output: tickets, with: [ensureFile, restoreTask, restoreDecision, restoreProject, restoreThread],
-  writes: [writes(moves, { delete: true }), writes(outcomes, { create: true, fields: ["state", "destination", "back"] })], refuses: { outdated },
+  writes: [writes(moves, { delete: true }), writes(outcomes, { create: true, fields: ["state", "destination", "back", "returning"] })], refuses: { outdated },
   says: (input, language) => language === "zh" ? `恢复${named(input, language)}及随行的关联内容` : `Restore ${named(input, language)} and what went along`,
   replaces: ["team/orbit-identity/operation/document.restore", "personal/orbit-personal/operation/document.restore", "personal/orbit-personal/operation/lifecycle.restore"],
 });
 /** The door for other views: split view hands over what is dropped on the archive, and Obsidian’s own Delete leads here. */
 export const openPreview = operation({
   id: "lifecycle.open", feature: "lifecycle.preview-impact", does: "read", agent: "may", name: { en: "Open the preview", zh: "打开预览" },
-  what: { en: "Shows the person what would be archived, deleted or restored. Nothing changes before the person agrees.", zh: "让本人看到将归档、删除或恢复什么。本人同意之前不作任何更改。" },
+  what: { en: "Shows the person what would be archived, deleted or restored. Nothing changes before the person agrees.", zh: "让本人看到将归档、删除或恢复什么。本人同意之前不作任何修改。" },
   input: shape({ action: actions, ...target }), output: shape({ shown: one({ here: { en: "Shown", zh: "已显示" }, offered: { en: "Offered; the person opens it", zh: "已提示，等本人打开" } }) }),
   example: { input: { action: "archive", paths: ["Plans", "Notes/Old.md"] }, output: { shown: "here" } },
 });
@@ -246,7 +251,7 @@ const loose = shape({
 export type Loose = Of<typeof loose>;
 export const listFinds = operation({
   id: "lifecycle.list-finds", feature: "lifecycle.health-check", does: "read", uses: [files], agent: "may", name: { en: "List what is out of order", zh: "列出需要处理的问题" },
-  what: { en: "Items without their note, stopped moves, notes that exist twice, unused and expired files, as far as the caller may decide about them. It changes nothing.", zh: "列出失去笔记的条目、中断的操作、重复的笔记、无人使用和过期的文件，仅限调用者可以决定的部分。不作任何更改。" },
+  what: { en: "Items without their note, stopped moves, notes that exist twice, unused and expired files, as far as the caller may decide about them. It changes nothing.", zh: "列出失去笔记的条目、中断的操作、重复的笔记、无人使用和过期的文件，仅限调用者可以决定的部分。不作任何修改。" },
   input: shape({ of: maybe(one(finds)), limit: maybe(whole(1, limits.page)) }),
   output: shape({
     stamp, counts: list(shape({ of: one(finds), count: whole(0, 10_000_000) }), 6), loose: list(loose, limits.page),

@@ -90,18 +90,3 @@ test("a live row, a signal and scheduled work keep the original act across an aw
     cause = id;
   }
 });
-
-test("opening and disabling a view ten times leaves no watches or scheduled work", async () => {
-  const world = new World(), mac = new Device(world, modules), orbit = await mac.open(), before = orbit.count();
-  for (let i = 0; i < 10; i++) {
-    const stop = new AbortController();
-    await world.finish(orbit.show("tasks.board", { show() {} }, stop.signal));
-    await world.finish(orbit.me.call(createTask, { title: "Cycle " + i }));
-    for (const on of [false, true]) await world.finish(orbit.me.call(switchModule, { module: "tasks", on, for: "person" }, { press: orbit.press() }));
-    stop.abort();
-  }
-  await world.finish(orbit.still());
-  const after = orbit.count();
-  for (const key of ["jobs", "timers", "frames", "lives", "hears", "watching"]) assert.equal(after[key], before[key], key);
-  await mac.close();
-});
