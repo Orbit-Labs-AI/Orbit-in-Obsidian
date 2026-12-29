@@ -56,7 +56,7 @@ test("2b.3: a parent's deletion never writes a colleague's child; archived may r
   await assert.rejects(bob.me(restoreTask, one(parent), { expect: bob.orbit.store.table(tasks).revision(parent) }), only("not-allowed"));
 });
 
-test("2a.6 2b.3: remove the editable end of a dual tie; report exactly the remaining end", async () => {
+test("2a.6 2b.3: remove the editable end of a dual tie; report exactly the remaining end", { tags: ["task.related"] }, async () => {
   const { alice, bob, key, meet } = await two({ editing: "asker" });
   const { out: { tasks: [mine] } } = await bob.me(createTask, { title: "Mine", editing: "asker" });
   await meet();
@@ -66,7 +66,7 @@ test("2a.6 2b.3: remove the editable end of a dual tie; report exactly the remai
   assert.deepEqual([out.stillRelated, alice.get(key).related, alice.get(mine).related], [[key], [mine], []]);
 });
 
-test("an agent takes a link off the task it has read and names the end that still holds it; a person clears both ends", async () => {
+test("an agent takes a link off the task it has read and names the end that still holds it; a person clears both ends", { tags: ["task.related"] }, async () => {
   const { alice, key, meet } = await two();
   const { out: { tasks: [other] } } = await alice.me(createTask, { title: "Other", related: [key] });
   await alice.me(updateTask, { ...one(key), set: { related: { add: [other] } } });
@@ -117,7 +117,7 @@ test("every identity is stored as who it means, so all devices read the same; an
   assert.equal(alice!.get(key).acceptor, null);
 });
 
-test("an agent can't make a task as running that it couldn't start; a person can", async () => {
+test("an agent can't make a task as running that it couldn't start; a person can", { tags: ["task.prerequisites", "task.start"] }, async () => {
   const { alice, key } = await two();
   const { out: { tasks: [waits] } } = await alice.me(createTask, { title: "Waits", prerequisites: [key] });
   for (const more of [{ prerequisites: [key] }, { start: "2099-01-01" }]) {
