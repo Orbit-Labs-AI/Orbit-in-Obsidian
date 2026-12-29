@@ -235,6 +235,8 @@ export default implement(deliveryModule, context => {
         const route: Route = {
           request: ask.request, digest: ask.digest, until, comment: source(ask), picked: !!ask.wish.at, from: me(),
           to: { ...to, person: place.person, agent: place.agent },
+          ...(ask.wish.model !== null && { model: ask.wish.model }),
+          ...(ask.wish.thinking !== null && { thinking: ask.wish.thinking }),
         };
         if (history(tx, ask.request, context.device).length) throw cannot("reused");
         keep(tx, signAs(route, "sent", tx.now));

@@ -136,7 +136,7 @@ test("G10 what the sender's own operation refuses", { tags: ["delivery.proof"] }
   await refused(dry(again({ asker: "Carol" })), "not-trusted");
   await refused(dry({ ask: { ...input.ask, words: "other" } }), "not-trusted");
   await refused(dry(again({ wish: { model: null, thinking: null, at: bob.address } })), "not-trusted");
-  await refused(dry(again({ wish: { model: "large", thinking: null } })), "rule");
+  await refused(dry(again({ answer: "below" })), "rule");
   await refused(dry(again({ about: [{ on: { to: "item", item: "task:x" }, seen: null, words: null, why: "here" }] })), "rule");
   await refused(dry({ until: new Date(bob.clock.now() - 1).toISOString() }), "over");
   await bob.send(alice);

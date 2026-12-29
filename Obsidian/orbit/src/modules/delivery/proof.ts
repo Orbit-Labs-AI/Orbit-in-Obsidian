@@ -24,7 +24,7 @@ export function keep(tx: Tx, message: Letter) {
 export function source(ask: Ask): CommentKey {
   const { on } = ask.about[0];
   if (ask.answer !== "reply" || on.to !== "item" || !on.item.startsWith("comment:") ||
-      ask.about.some(handle => handle.words !== null || handle.seen !== null) || ask.wish.model !== null || ask.wish.thinking !== null) throw cannot("rule");
+      ask.about.some(handle => handle.words !== null || handle.seen !== null)) throw cannot("rule");
   return on.item as CommentKey;
 }
 
@@ -32,7 +32,7 @@ const handle = (item: Key): Handle => ({
   on: item.startsWith("file:") ? { to: "file", file: item as Key<"file"> } : { to: "item", item }, seen: null, words: null, why: "here",
 });
 
-export function restore(look: Reader, { comment, request, from, to, digest, picked }: Route): Ask | "changed" | null {
+export function restore(look: Reader, { comment, request, from, to, digest, picked, model, thinking }: Route): Ask | "changed" | null {
   const row = look.get(comments, comment);
   if (!row) return null;
   if (row.$.open.some(issue => issue.is === "incomplete")) return null;
@@ -46,7 +46,7 @@ export function restore(look: Reader, { comment, request, from, to, digest, pick
   here.push(handle(thread.on));
   const checked = asked.check({
     request, digest, asker: from.person, to: { to: "agent", person: to.person, agent: to.agent },
-    words: row.said.text, names: row.said.names, about: here, wish: { model: null, thinking: null, ...picked && { at: { device: to.device, key: to.key } } }, answer: "reply",
+    words: row.said.text, names: row.said.names, about: here, wish: { model: model ?? null, thinking: thinking ?? null, ...picked && { at: { device: to.device, key: to.key } } }, answer: "reply",
   });
   if (!checked.ok) return "changed";
   const ask = { ...checked.value, about: aboutOf(here, checked.value.names) };
