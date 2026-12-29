@@ -13,7 +13,7 @@
 - `patchNote`（`docmodel.patch`）：`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。
 - `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。
 - `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
-- `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。
+- `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。 读取操作把自己的 `Eye` 传给 `readAs({ file }, eye)`，按 `docmodel.get` 的权限规则读取当前正文和版本，包括尚未保存的修改。
 - `noteRegions`（`docmodel.region`）：模块在这里声明由自己写入的笔记区域，其他调用者会得知应改用哪个操作。
 - `intents`（`docmodel.intents`）：只保存在这台设备上，记录最近 300 次带 key 的写入。回答会被他人看到的运行始终看不到这些记录。同一智能体在私密回答和共享回答中使用相同的 key，仍算作两项工作，写入和草稿都是如此。
 

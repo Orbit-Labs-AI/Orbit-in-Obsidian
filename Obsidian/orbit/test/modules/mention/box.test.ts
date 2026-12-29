@@ -7,11 +7,12 @@ import type { PickedItem } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { asking, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type AskingField, type Recipient } from "../../../src/contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../../src/contracts/model.ts";
-import { workers } from "../../../src/contracts/services.ts";
+import { surroundings, workers } from "../../../src/contracts/services.ts";
 import { contract, implement, offer, switchModule, type Look } from "../../../src/kernel/index.ts";
 import { chatHandlers } from "../../../src/modules/alphaino/chats.ts";
 import { sendFrom, turnStanding } from "../../../src/modules/mention/box.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
+import { createFakeSurroundings } from "../../kit/services/surroundings.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Bench } from "../agent/bench.ts";
 
@@ -47,7 +48,7 @@ interface ChatBoxOptions {
 
 async function chatBox(t: TestContext, otherwise: Recipient = here, options: ChatBoxOptions = {}) {
   const { win, host, life, dispose } = domHost();
-  const fakeModels = options.models && contract({ id: modelModule.id, uses: [workers], operations: { listModels, listAccounts } });
+  const fakeModels = options.models && contract({ id: modelModule.id, uses: [workers, surroundings], operations: { listModels, listAccounts } });
   const more = [
     { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
     { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
@@ -80,7 +81,10 @@ async function chatBox(t: TestContext, otherwise: Recipient = here, options: Cha
     return {
       ...base,
       ...(fakeModels && { environment: { device: "computer" as const } }),
-      services: [...base.services ?? [], offer(screens, seat), ...(fakeModels ? [offer(workers, {} as never)] : [])],
+      services: [...base.services ?? [], offer(screens, seat), ...(fakeModels ? [
+        offer(workers, { start() { throw new Error("unused"); } }),
+        offer(surroundings, createFakeSurroundings({ signal: t.signal, emit() {} }).service),
+      ] : [])],
     };
   };
   t.after(async () => { dispose(); await bench.device.close(); });

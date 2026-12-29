@@ -10,7 +10,7 @@ import { answers } from "../../../src/contracts/answer.ts";
 import { drafts, fields } from "../../../src/contracts/editor.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { listModels, modelModule } from "../../../src/contracts/model.ts";
-import { privateFiles, workers, type PrivateFiles } from "../../../src/contracts/services.ts";
+import { privateFiles, surroundings, workers, type PrivateFiles } from "../../../src/contracts/services.ts";
 import { contract, implement, offer, Orbit, undo, writes, operation, shape, key, list, text, one, type Context, type Stay } from "../../../src/kernel/index.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
@@ -20,6 +20,7 @@ import { drawAlong, inspectAttachment, MAX_FILE_BYTES } from "../../../src/modul
 import { drawList, groupChats } from "../../../src/modules/alphaino/page/list.ts";
 import type { Around, FileCheck } from "../../../src/modules/alphaino/page/parts.ts";
 import { words } from "../../../src/modules/alphaino/page/words.ts";
+import { createFakeSurroundings } from "../../kit/services/surroundings.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
@@ -64,7 +65,7 @@ async function openShelfEnv(t: TestContext, options: {
     operations: { makeRequest, stopRequest },
   });
   const editorStub = contract({ id: "editor", collections: [drafts] });
-  const modelStub = contract({ id: "model", uses: [workers], operations: { listModels } });
+  const modelStub = contract({ id: "model", uses: [workers, surroundings], operations: { listModels } });
 
   const privateService: PrivateFiles = {
     reach: "my-devices",
@@ -115,6 +116,7 @@ async function openShelfEnv(t: TestContext, options: {
   const services = [
     offer(screens, ui),
     offer(workers, { start() { throw new Error("unused"); } }),
+    offer(surroundings, createFakeSurroundings({ signal: t.signal, emit() {} }).service),
     ...(options.withPrivateFiles === false ? [] : [offer(privateFiles, privateService)]),
   ];
 

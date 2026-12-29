@@ -16,6 +16,9 @@ The agent that lives in Orbit. It takes one request that a person has confirmed,
 | [`question.ts`](question.ts) | The words that the model gets, and the parts they rest on |
 | [`chats.ts`](chats.ts) | The private records of the chats and everything that writes or reads them |
 | [`page/`](page/index.ts) | The page beside the notes: the exchange, the field, what a question is about. It writes only through operations and asks only through the `box` of `mention.asking` |
+| [`page/list.ts`](page/list.ts) and [`page/attach.ts`](page/attach.ts) | Search chat titles, including by Pinyin, rename a chat, undo deletion or restore it. Attach files by button, drop or paste. The draft keeps pictures the chosen model cannot see, but the question leaves them out. |
+| [`kept-passage.ts`](kept-passage.ts) | Underline the passage while its chat is visible, including in another pane or window. Reading view uses the browser’s highlight API where available. The note itself never changes. |
+| [`page/sources.ts`](page/sources.ts) and [`page/use.ts`](page/use.ts) | Show what the answer used, then open a source, copy the answer, insert it below the cursor, attach a comment or create a note. |
 
 Keys, addresses, accounts and limits stay in `model`; the place of the answer and the author stay in `agent`. The messages between window and worker are declared once, in [`session.ts`](../../shared/model/session.ts).
 
