@@ -164,11 +164,20 @@ export class Order {
     return ready;
   }
 
-  repair(acts: Iterable<Act>): void {
+  /** Takes in an act whose place is known already and tells whether it repeats an earlier request. */
+  admit(act: Act): boolean {
+    this.seen.add(...splitId(act.act));
+    return this.#request(act);
+  }
+  forget(): void {
     this.keys.clear();
     this.reused.clear();
     this.names.clear();
     this.first.clear();
+  }
+
+  repair(acts: Iterable<Act>): void {
+    this.forget();
     for (const act of this.replay(acts)) this.#request(act);
   }
 

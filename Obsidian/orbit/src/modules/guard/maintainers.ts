@@ -7,7 +7,7 @@ import { privateFolder } from "../../contracts/guard.ts";
 import { parseLegacySyncJson } from "./old-turn.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
-  TEAM_ROSTER_KEY, applyHandover, appointsOnly, keepsErases, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
+  TEAM_ROSTER_KEY, applyHandover, appointsOnly, importsVerified, keepsErases, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
 } from "./authority.ts";
 import { judgeTermRole, samePeople, type MaintainerTermChange } from "./replay.ts";
@@ -57,7 +57,7 @@ function judgeStoreTerms(
   currentMaintainers: readonly string[],
   disputed: ReadonlySet<string>,
   person: string,
-  sum: string | null | undefined,
+  sums: readonly string[],
 ): boolean | null {
   const currentlyMaintains = currentMaintainers.includes(person);
   const roleChanged = terms.some(
@@ -69,8 +69,8 @@ function judgeStoreTerms(
   }
 
   const moves = terms.filter(t => t.before.includes(person) !== t.after.includes(person));
-  if (sum === null || !moves.length || moves.some(t => !t.pinned)) return null;
-  const covered = moves.map(t => sum !== undefined && t.pinned!.has(sum));
+  if (!moves.length || moves.some(t => !t.pinned)) return null;
+  const covered = moves.map(t => sums.some(sum => t.pinned!.has(sum)));
   const first = covered.indexOf(true);
   if (first < 0) return !disputed.has(person) && moves.at(-1)!.after.includes(person) === currentlyMaintains ? currentlyMaintains : null;
   return covered.slice(first).every(Boolean) ? moves[first]!.before.includes(person) : null;
@@ -265,9 +265,9 @@ export function createMaintainersPart(
     return state.maintainers.includes(canonical);
   };
 
-  const maintained = (wrote: Stamp, sum = review?.sum(wrote.act)): boolean | null => {
+  const maintained = (wrote: Stamp, signed?: TeamWrite): boolean | null => {
     if (identity && typeof identity.author !== "function") return null;
-    const resolvedAuthor = identity ? identity.author(wrote)
+    const resolvedAuthor = identity ? identity.author(wrote) ?? (signed ? wrote.by!.person : null)
       : wrote.device === context.device && wrote.by?.person === context.me ? context.me : null;
     if (solo) {
       if (!resolvedAuthor) return null;
@@ -296,20 +296,24 @@ export function createMaintainersPart(
       return state.disputed.has(person) ? null : state.maintainers.includes(person);
     }
 
-    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, sum);
+    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, signed ? [signed.sum] : review?.sumsOf(wrote) ?? []);
   };
 
   const gitUnsettled = () => context.has(guardGit) && !gitSnapshot
     || !!(gitSnapshot?.maintainers.length || gitSnapshot?.terms.length || gitSnapshot?.diverged || gitSnapshot?.reason);
 
-  const authorized = ({ role, wrote, operation, local, signedBy, previous, change, via, teamApproval, concurrentHere, sum }: TeamWrite): boolean => {
-    const by = wrote.by;
-    if (!by || !wrote.device) return false;
-    const vouched = !!signedBy && (identity?.vouches?.(signedBy, wrote.device, by.person) === true
-      || role === "roster" && (operation === handOverMaintainers.id || operation === keepErasesOp.id)
-        && (identity?.wasVouched?.(signedBy, wrote.device, by.person) === true || identity?.endorses?.(signedBy, wrote.device, by.person) === true));
-    if (!local && !vouched) return false;
-    if (personalRow({ role, change })) {
+  /** Whose act it is, asked the same way for every role: a device of its author signed it, and whoever removed that device had seen it. */
+  const signed = (write: TeamWrite): boolean => {
+    const { wrote, signedBy, local } = write, person = wrote.by?.person;
+    if (!person || !wrote.device) return false;
+    if (!signedBy || local && !identity?.isHere({ device: wrote.device, key: signedBy })) return local;
+    return identity?.vouches(signedBy, wrote.device, person, write) === true;
+  };
+
+  /** What its author might do, read from what lay before the act. */
+  const allowed = (write: TeamWrite): boolean => {
+    const { role, wrote, operation, local, signedBy, change, via, teamApproval } = write, by = wrote.by!;
+    if (personalRow(write)) {
       const owner = change.id.slice(change.id.indexOf("@") + 1);
       return owner === by.person || owner === "me" && by.person === context.me;
     }
@@ -317,23 +321,23 @@ export function createMaintainersPart(
     if (operation === beginTeam.id) {
       if (!signedBy || via !== "window" || gitUnsettled()) return false;
       if (role === "setting") return change.id === "guard" && Object.keys(change.set).every(key => key === "values/" + privateFolder.id)
-        && review?.accepted(maintainerRoster.id, TEAM_ROSTER_KEY, wrote.act) === true;
+        && review?.accepted(maintainerRoster.id, TEAM_ROSTER_KEY, write) === true;
       if (role !== "roster" || change.id !== TEAM_ROSTER_KEY) return false;
-      const record = previous as MaintainerRoster | undefined;
+      const record = write.previous as MaintainerRoster | undefined;
       if (!change.made) return yields(change.set, record, by.person);
       return !change.seen.length && !change.over && !change.for && (!record || !!record.founding)
-        && !concurrentHere?.some(write => write.operation === handOverMaintainers.id) && founds(change.set, by.person);
+        && founds(change.set, by.person) && !write.concurrentHere?.some(other => other.operation === handOverMaintainers.id);
     }
     if (role === "roster") {
-      if (local && operation === importMaintainers.team.id && change.old) return true;
-      const before = resolveRoster(previous as MaintainerRoster | undefined, gitSnapshot);
-      if (operation === keepErasesOp.id) return keepsErases(change, previous ? before : resolveRoster(currentRecord, gitSnapshot), by.person);
+      const previous = write.previous as MaintainerRoster | undefined, before = resolveRoster(previous, gitSnapshot);
+      if (operation === importMaintainers.team.id && change.old) return local || importsVerified(change, by.person, resolveRoster(undefined, gitSnapshot));
+      if (operation === keepErasesOp.id) return !(change.made && previous) && keepsErases(change, before, by.person);
       if (operation !== handOverMaintainers.id) return false;
       return before.verified === true && (before.administrator === by.person || appointsOnly(change, before, by.person));
     }
-    return maintained(wrote, sum) === true;
+    return maintained(wrote, write) === true;
   };
-  if (!solo) review = context.reviewTeamWrites(authorized);
+  if (!solo) review = context.reviewTeamWrites(write => signed(write) && allowed(write), signed);
 
   const people = (): readonly string[] => (state.verified === true ? state.maintainers : []);
 

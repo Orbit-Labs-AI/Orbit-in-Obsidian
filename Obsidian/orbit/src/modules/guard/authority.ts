@@ -316,22 +316,35 @@ function sameLogins(a: Readonly<Record<string, string>> | undefined, b: Readonly
   return left.length === right.length && left.every(([k, v]) => b[k] === v);
 }
 
+const entriesOf = (set: Readonly<Record<string, unknown>>, field: string): [string, unknown][] =>
+  Object.entries(set).flatMap(([path, value]) => path.startsWith(field + "/") && value !== null ? [[path.slice(field.length + 1), value] as [string, unknown]] : []);
+const isEmpty = (value: unknown) => value == null || typeof value === "object" && !Object.keys(value).length;
+
+/** An import of the old list counts on every device once it says the same as the verified Git history. */
+export function importsVerified({ made, set }: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, actor: string, git: ResolvedRoster): boolean {
+  if (!made || git.verified !== true || git.source !== "git" || (set.genesis ?? null) !== git.genesis) return false;
+  return importsLegacyRoster({
+    administrator: set.administrator as null, members: entriesOf(set, "members").map(([person]) => person), written: Array.isArray(set.written) ? set.written as string[] : [],
+    logins: Object.fromEntries(entriesOf(set, "logins")) as Record<string, string>, terms: Object.fromEntries(entriesOf(set, "terms")) as {}, genesis: set.genesis as string | null, source: set.source as "old",
+  }, actor, git);
+}
+
+/** Only adds signed lists of erases. Where there is no record yet, it writes down the whole roster as it stood and nothing else. */
 export function keepsErases(change: { readonly made?: true; readonly set: Readonly<Record<string, unknown>> }, before: ResolvedRoster, actor: string): boolean {
   const { set } = change, paths = Object.keys(set);
   if (before.verified !== true || !before.maintainers.includes(actor) || !paths.some(path => path.startsWith("terms/erased:") && set[path] !== null)) return false;
-  const same = (value: unknown): boolean => Array.isArray(value) && value.length === before.maintainers.length
-    && new Set(value).size === value.length && value.every(person => typeof person === "string" && before.maintainers.includes(person));
-  const members = paths.filter(path => path.startsWith("members/")).map(path => path.slice("members/".length));
-  const created = (path: string): boolean => !!change.made && (path === "administrator" ? (set[path] ?? null) === before.administrator
-    : path.startsWith("members/") ? set[path] === true
-    : path === "written" || path === "$order/members" ? same(set[path])
-    : path.startsWith("logins/") ? before.logins[path.slice("logins/".length)] === set[path]
-    : path === "genesis" ? (set[path] ?? null) === before.genesis
-    : path === "source" ? set[path] === (before.source ?? "store")
-    : (path === "terms" || path === "logins") && set[path] !== null && typeof set[path] === "object" && !Object.keys(set[path] as object).length);
-  return (!change.made || same(members)) && paths.every(path => path.startsWith("terms/erased:")
-    ? set[path] === null && change.made ? false : set[path] === null || validAttestTerm(set[path], before.maintainers)
-    : path.startsWith("terms/") ? set[path] === null && before.administrator === actor && !change.made : created(path));
+  const people = (value: unknown): boolean => Array.isArray(value) && new Set(value).size === value.length && samePeople(value as string[], before.maintainers);
+  if (change.made) {
+    const plain = ["administrator", "written", "genesis", "source", "$order/members"], empty = ["founding", "terms", "logins"], named = ["members/", "logins/", "terms/erased:"];
+    return paths.every(path => plain.includes(path) || empty.includes(path) && isEmpty(set[path]) || named.some(field => path.startsWith(field)) && set[path] !== null)
+      && (set.administrator ?? null) === before.administrator && (set.genesis ?? null) === before.genesis && set.source === (before.source ?? "store")
+      && people(set.written) && (set["$order/members"] == null || people(set["$order/members"]))
+      && entriesOf(set, "members").every(([, value]) => value === true) && people(entriesOf(set, "members").map(([person]) => person))
+      && sameLogins(Object.fromEntries(entriesOf(set, "logins")) as Record<string, string>, before.logins)
+      && entriesOf(set, "terms").every(([, value]) => validAttestTerm(value, before.maintainers));
+  }
+  return paths.every(path => path.startsWith("terms/erased:") ? set[path] === null || validAttestTerm(set[path], before.maintainers)
+    : path.startsWith("terms/") && set[path] === null && before.administrator === actor);
 }
 
 function attestsErases(change: MaintainerRecordChange, roster: ResolvedRoster | undefined): boolean {

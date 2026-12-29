@@ -1,5 +1,5 @@
 import { Answers } from "./answers.ts";
-import type { Review, TeamWrite } from "./store/team-rights.ts";
+import type { JudgeWrite, Review, TeamAct } from "./store/team-rights.ts";
 import { canonical, namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { service, signal, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
@@ -143,7 +143,12 @@ export interface Context extends Watch {
   /** Reads the records that lie on this device again, also those of which nobody told, and lets every module do the same with what it keeps of files. */
   reread(): Promise<void>;
   receiveLog(paths: readonly string[]): Promise<void>;
-  reviewTeamWrites(judge: (write: TeamWrite) => boolean): Review;
+  /** `known` says whether an act stands for its author at all, `judge` whether it also may. */
+  reviewTeamWrites(judge: JudgeWrite, known?: JudgeWrite): Review;
+  /** What of another device is here: the highest shared act of each of its runs. */
+  heldFrom(device: string): Readonly<Record<string, number>>;
+  teamActs(): Promise<readonly TeamAct[]>;
+  isPrivateAct(act: ActId): boolean;
   readyToFoundTeam(): Promise<boolean>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   preservesLog(original: Act, candidate: Act): boolean;
@@ -1014,9 +1019,12 @@ export class Orbit {
         const { unread, missing, unwritten } = await this.store.check();
         return !unread.length && !missing.length && !unwritten;
       },
-      reviewTeamWrites: judge => {
+      heldFrom: device => this.store.heldFrom(device),
+      teamActs: () => this.store.teamActs(),
+      isPrivateAct: act => this.store.privateAct(act),
+      reviewTeamWrites: (judge, known) => {
         if (!this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) throw new Refusal("forbidden", "Only the roster owner can check team records");
-        return this.store.teamRights.review(judge, alive.signal);
+        return this.store.teamRights.review(judge, alive.signal, known);
       },
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
       preservesLog: (original, candidate) => this.store.preservesLog(original, candidate),

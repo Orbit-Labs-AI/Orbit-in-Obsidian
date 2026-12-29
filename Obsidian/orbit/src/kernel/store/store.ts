@@ -8,7 +8,7 @@ import { collectRowPrivateFiles, FileUses } from "./file-uses.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
-import { TeamRights } from "./team-rights.ts";
+import { TeamRights, type TeamAct } from "./team-rights.ts";
 import { withoutCollections } from "./scrub-legacy.ts";
 import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
@@ -672,19 +672,17 @@ export class Store {
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
     if (team) {
       this.log.checkWriter = act => act.do.some(c => !!this.#schemas.get(c.in)?.teamRight);
-      this.teamRights = new TeamRights(() => this.#order, act => {
-        const signedBy = this.log.signers.get(act) ?? null;
-        const local = act.device === this.device && act.by.person === this.person &&
-          (this.log.justWritten.has(act) || signedBy !== null && signedBy === host.keys?.id && this.origin(act));
-        return { local, signedBy, here: act.device === this.device && (this.log.justWritten.has(act) || this.origin(act)) };
-      }, (of, id, acts) => {
-        const table = this.#tables.get(of);
-        if (!table) return;
-        table.erase(id);
-        for (const act of this.#order.replay(acts)) for (const c of act.do) {
-          if (c.in === of && c.id === id) table.fold(stampOf(act), c);
-        }
-        this.#lives.attach(of);
+      this.teamRights = new TeamRights({
+        order: () => this.#order,
+        proof: act => {
+          const signedBy = this.log.signers.get(act) ?? null, here = act.device === this.device && (this.log.justWritten.has(act) || this.origin(act));
+          return { signedBy, here, local: here && act.by.person === this.person && (this.log.justWritten.has(act) || signedBy !== null && signedBy === host.keys?.id) };
+        },
+        changed: (of, id, act) => {
+          if (!act) return this.#lives.attach(of);
+          this.#lives.touch(of, id, act);
+          this.#lives.settle(act);
+        },
       });
     }
     host.disk.leaving?.(signal => this.scrubShared(signal), stop);
@@ -918,8 +916,8 @@ export class Store {
         const img = this.#images.get(c.in);
         if (img) { if (img.file) this.#obsolete.add(img.file); this.#images.delete(c.in); }
       } else if (table.of.place !== "device") {
-        if (parents(c).some(order.absent) || table.rows.has(c.id)) this.#late = true;
-        else if (table.admits(line)) { table.fold(stamp, c, twin); this.#lives.touch(c.in, c.id, line); }
+        if (!table.review && (parents(c).some(order.absent) || table.rows.has(c.id))) this.#late = true;
+        else if (!table.review && table.admits(line)) { table.fold(stamp, c, twin); this.#lives.touch(c.in, c.id, line); }
       }
     }
     if (!missed.size) order.withheld.delete(line.act);
@@ -928,6 +926,7 @@ export class Store {
   }
   #receive(raw: Act, history: boolean, mine = this.privateAct(raw.act)): void {
     const order = this.#order;
+    if (!mine && this.teamRights?.receive(raw, false)) this.#n = Math.max(this.#n, raw.n);
     if (!mine && order.withheld.has(raw.act) && (order.seen.has(raw.act) || order.blocked.has(raw.act))) {
       const line = this.#readAct(raw, false);
       if (line) this.#fillWithheld(raw, line, history);
@@ -948,7 +947,7 @@ export class Store {
     this.#deferred.delete(line.act);
     this.#sharedMasks.delete(line.act);
     if (line.erase) this.#forget(line, mine);
-    if (mine) { order.notePrivate(line); this.#privateRevision++; }
+    if (mine) { order.notePrivate(line); this.#privateRevision++; this.teamRights?.receive(line, true); }
     let deletedPrivateFile = false;
     for (const { act, past, twin } of order.take(line, history, this.#mark)) {
       if (this.privateAct(act.act)) this.#personalN = Math.max(this.#personalN, act.n);
@@ -962,7 +961,7 @@ export class Store {
       for (const change of act.do) {
         if (this.ready && this.#files.droppedBy(change)) deletedPrivateFile = true;
         const table = this.#tables.get(change.in);
-        if (table && table.of.place !== "device" && table.admits(act) && table.review?.(act, change) !== false) { table.fold(stamp, change, twin); this.#lives.touch(change.in, change.id, act); }
+        if (table && table.of.place !== "device" && !table.review && table.admits(act)) { table.fold(stamp, change, twin); this.#lives.touch(change.in, change.id, act); }
         const tail = this.#images.get(change.in)?.since;
         if (!table && tail && tail.at(-1) !== act.act) tail.push(act.act);
       }
@@ -1134,17 +1133,32 @@ export class Store {
   knows(id: ActId): boolean { return this.#order.seen.has(id); }
   get known(): string { return this.#order.seen.toString(); }
 
-  #sharedTable(of: AnyCollection, recovery?: Recovery) {
-    const rule = of.teamRight, rights = this.teamRights;
-    const table: Table = new Table(of, this.#order, recovery, rule && rights ? (act, change) => rights.admit(act, change, rule, table) : undefined);
-    return table;
+  async #reviewedTable(of: AnyCollection, rights: TeamRights, recovery?: Recovery): Promise<Table> {
+    const acts: [Act, boolean][] = rights.arriving = [];
+    try {
+      for await (const batch of this.log.written(of.id, () => this.#retry.add(of.id))) { acts.push(...batch); await this.#work.breathe(); }
+      return rights.table(of, acts, recovery);
+    } finally { rights.arriving = undefined; }
+  }
+  async teamActs(): Promise<readonly TeamAct[]> {
+    if (!this.teamRights) return [];
+    const loaded: AnyCollection[] = [];
+    try {
+      for (const of of this.#schemas.values()) if (of.teamRight && !this.has(of)) { await this.load(of); loaded.push(of); }
+      return this.teamRights.signed();
+    } finally { for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id)); }
+  }
+  /** The highest shared act of each run that another device has written, as far as it is here. */
+  heldFrom(device: string): Record<string, number> {
+    const held = new Map<string, number>();
+    for (const [name, { holds }] of this.log.files) if (name.startsWith("log/" + device + "/")) for (const [writer, , to] of holds.runs()) held.set(writer, Math.max(held.get(writer) ?? 0, to));
+    return Object.fromEntries([...held].sort(([a], [b]) => a < b ? -1 : 1));
   }
 
   #publish(table: Table): void {
     const name = table.of.id;
-    table.missing = id => [...this.#partial.get(name + "/" + id) ?? []].map(key => {
-      const [act] = this.#order.blocked.get(key)!;
-      const since = act.do.flatMap(parents).filter(this.#order.absent).map(one => this.#since.get(one)!).sort()[0]!;
+    table.missing = id => (table.review ? this.teamRights!.waiting(name, id) : [...this.#partial.get(name + "/" + id) ?? []].map(key => this.#order.blocked.get(key)![0])).map(act => {
+      const since = act.do.flatMap(parents).filter(this.#order.absent).map(one => this.#since.get(one) ?? act.at).sort()[0] ?? act.at;
       return { device: act.device, since };
     });
     this.#tables.set(name, table);
@@ -1250,8 +1264,8 @@ export class Store {
       }
       const ready: Table[] = [];
       for (const [name, old] of this.#tables) if (old.of.place !== "device" && (request || this.#late || this.#retry.has(name))) {
-        const table = this.#sharedTable(old.of, old.recovery);
-        table.replay(acts);
+        const table = old.review ? await this.#reviewedTable(old.of, this.teamRights!, old.recovery) : new Table(old.of, this.#order, old.recovery);
+        if (!table.review) table.replay(acts);
         ready.push(table);
       }
       for (const table of ready) this.#publish(table);
@@ -1324,8 +1338,15 @@ export class Store {
         return;
       }
       const image = this.#images.get(name);
-      let table = this.#sharedTable(of, recovery), restored = false;
-      if (!table.review && image && image.print === table.print) try {
+      if (of.teamRight && this.teamRights) {
+        if (image?.file) this.#obsolete.add(image.file);
+        this.#images.delete(name);
+        this.#publish(await this.#reviewedTable(of, this.teamRights, recovery));
+        if (this.#retry.has(name)) this.#again();
+        return;
+      }
+      let table = new Table(of, this.#order, recovery), restored = false;
+      if (image && image.print === table.print) try {
         const text = image.file ? await local.read(image.file) : "";
         if (text !== undefined) {
           if (text) table.overlay(text);
@@ -1345,10 +1366,10 @@ export class Store {
       if (!restored) {
         if (image?.file) this.#obsolete.add(image.file);
         this.#images.delete(name);
-        table = this.#sharedTable(of, recovery);
+        table = new Table(of, this.#order, recovery);
         const acts: Act[] = this.#during = [];
         try {
-          for await (const batch of this.log.all(() => this.#retry.add(name), table.review ? name : undefined)) {
+          for await (const batch of this.log.all(() => this.#retry.add(name))) {
             for (const act of batch) if (act.do.some(c => c.in === name)) acts.push(act);
             await this.#work.breathe();
           }
@@ -1375,6 +1396,7 @@ export class Store {
         if (prior) this.#obsolete.add(prior.file);
       }
       this.#tables.delete(of.id);
+      if (table.review) this.teamRights?.close(of.id);
       this.#lives.attach(of.id);
     });
   }

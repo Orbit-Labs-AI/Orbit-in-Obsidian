@@ -425,7 +425,17 @@ export class Log {
     return directory;
   }
 
-  async *all(failed?: () => void, collection?: string): AsyncIterable<readonly Act[]> {
+  async *all(failed?: () => void): AsyncIterable<readonly Act[]> {
+    for await (const [acts, mine] of this.#contents(failed)) yield acts.flatMap(act => this.#view(act, mine) ?? []);
+  }
+  /** What was written into one collection of the team, also twice under one ID, with who may answer for it: a private act needs nobody. */
+  async *written(collection: string, failed: () => void): AsyncIterable<readonly [act: Act, mine: boolean][]> {
+    for await (const [acts, mine] of this.#contents(failed, collection)) yield acts.flatMap(act => {
+      const shown = !act.do.some(change => change.in === collection) ? undefined : mine ? this.#view(act, true) : act;
+      return shown ? [[shown, mine] as [Act, boolean]] : [];
+    });
+  }
+  async *#contents(failed?: () => void, collection?: string): AsyncIterable<readonly [acts: readonly Act[], mine: boolean]> {
     for (const name of [...this.files.keys()]) {
       const directory = this.files.get(name)?.directory;
       if (collection && directory) {
@@ -438,7 +448,7 @@ export class Log {
         failed?.();
       } else {
         if (!content.warning) this.unread.delete(name);
-        yield content.acts.flatMap(act => this.#view(act, this.#writer(name) === this.personal) ?? []);
+        yield [content.acts, this.#writer(name) === this.personal];
       }
     }
   }

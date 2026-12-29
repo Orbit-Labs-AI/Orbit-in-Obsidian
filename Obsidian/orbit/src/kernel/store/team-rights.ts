@@ -1,9 +1,10 @@
-import { parents, type Act, type ActId, type Change } from "./act.ts";
+import { canonical, parents, type Act, type ActId, type Change } from "./act.ts";
 import type { AnyCollection } from "./record.ts";
-import { stampOf, type Order } from "./seen.ts";
-import { Table } from "./table.ts";
+import { Order, stampOf } from "./seen.ts";
+import { Table, type Recovery } from "./table.ts";
 import type { Stamp } from "../declare.ts";
 import { sha256 } from "../sha256.ts";
+import { slot } from "../slot.ts";
 
 export interface TeamWrite {
   readonly role: NonNullable<AnyCollection["teamRight"]>;
@@ -14,141 +15,299 @@ export interface TeamWrite {
   readonly via: string;
   readonly teamApproval: boolean;
   readonly change: Change;
+  /** Digest of this change and of who wrote it when: a second act under a used ID has another one. */
+  readonly sum: string;
+  /** The record as the accepted acts before this one left it. */
   readonly previous?: unknown;
   readonly concurrentHere?: readonly TeamWrite[];
-  readonly sum?: string | null;
 }
+export type JudgeWrite = (write: TeamWrite) => boolean;
+export interface TeamAct { readonly key: string; readonly device: string; readonly person: string; readonly sum: string }
 
-interface Entry {
+interface Node {
   readonly act: Act;
-  readonly of: AnyCollection;
   readonly write: TeamWrite;
+  readonly own: boolean;
+  readonly twice: boolean;
+  known: boolean;
   accepted: boolean;
-  sum?: string;
+  waits: boolean;
+  past: ReadonlySet<Node>;
+}
+type History = Map<ActId, Node[]>;
+interface Shelf {
+  readonly of: AnyCollection;
+  readonly table: Table;
+  readonly records: Map<string, History>;
+  readonly folded: Map<string, readonly Node[]>;
+  readonly waiting: Map<string, readonly Act[]>;
+  open: boolean;
 }
 
 export interface Review {
   reconsider(): void;
   refused(): readonly TeamWrite[];
-  accepted(of: string, id: string, act: string): boolean;
-  sum(act: ActId): string | null | undefined;
+  /** Whether another change of the very same act counts; the act of somebody else under the same ID says nothing. */
+  accepted(of: string, id: string, write: TeamWrite): boolean;
+  sumsOf(wrote: Stamp): string[];
   sums(keep: (write: TeamWrite, accepted: boolean) => boolean): string[];
 }
 
 export const personalRow = ({ role, change }: Pick<TeamWrite, "role" | "change">) => role === "setting" && change.id.includes("@");
-
-const canonical = (value: unknown): string => Array.isArray(value) ? "[" + value.map(canonical).join(",") + "]"
-  : value !== null && typeof value === "object"
-    ? "{" + Object.entries(value).filter(([, one]) => one !== undefined).sort(([a], [b]) => a < b ? -1 : 1).map(([name, one]) => JSON.stringify(name) + ":" + canonical(one)).join(",") + "}"
-    : JSON.stringify(value) ?? "null";
-
-const sumOf = (entry: Entry) => entry.sum ??= sha256(canonical(entry.act)).slice(0, 32);
-
 const ownRow = (id: string, person: string) => [person, "me"].includes(id.slice(id.indexOf("@") + 1));
 
+const sumOf = ({ act, n, at, by, device, via, op, teamApproval }: Act, change: Change) =>
+  sha256(canonical({ act, n, at, by, device, via, op, teamApproval, change })).slice(0, 32);
+
+class Write implements TeamWrite {
+  readonly role: TeamWrite["role"];
+  readonly wrote: Stamp;
+  readonly signedBy: string | null;
+  readonly local: boolean;
+  readonly change: Change;
+  readonly #act: Act;
+  #sum: string | undefined;
+  constructor(role: TeamWrite["role"], act: Act, change: Change, { signedBy, local }: Proof) {
+    this.role = role;
+    this.wrote = stampOf(act);
+    this.signedBy = signedBy;
+    this.local = local;
+    this.change = change;
+    this.#act = act;
+  }
+  get operation() { return this.#act.op; }
+  get via() { return this.#act.via; }
+  get teamApproval() { return this.#act.teamApproval === true; }
+  get sum() { return this.#sum ??= sumOf(this.#act, this.change); }
+  at(previous: unknown, concurrentHere: () => readonly TeamWrite[]): TeamWrite {
+    const { role, wrote, signedBy, local, change, operation, via, teamApproval } = this, sum = () => this.sum;
+    return { role, wrote, signedBy, local, change, operation, via, teamApproval, get sum() { return sum(); }, previous, get concurrentHere() { return concurrentHere(); } };
+  }
+}
+
 type Proof = Pick<TeamWrite, "local" | "signedBy"> & { readonly here: boolean };
+export interface TeamStore {
+  order(): Order;
+  proof(act: Act): Proof;
+  changed(of: string, id: string, act: Act | undefined): void;
+}
 
+const byAge = (a: Node, b: Node) => a.act.n - b.act.n || (a.act.act < b.act.act ? -1 : a.act.act > b.act.act ? 1 : 0)
+  || Number(b.write.signedBy !== null) - Number(a.write.signedBy !== null) || (a.write.sum < b.write.sum ? -1 : 1);
+const nothing: ReadonlySet<Node> = new Set();
+
+/**
+ * Keeps every act that wants to change a record of the team, also two under one ID, and folds only those that count.
+ * What an act may is read from the accepted acts that it had seen. Neither the order of arrival, nor the record as it is
+ * now, nor a file that no known device signed has a part in that; such a file therefore never enters the order of the others.
+ */
 export class TeamRights {
-  readonly #rows = new Map<string, Map<string, Entry>>();
-  readonly #sums = new Map<ActId, Set<string>>();
-  #judge: ((write: TeamWrite) => boolean) | undefined;
-  readonly #restore: (of: string, id: string, acts: Act[]) => void;
-  readonly #order: () => Order;
-  readonly #proof: (act: Act) => Proof;
+  readonly #store: TeamStore;
+  readonly #shelves = new Map<string, Shelf>();
+  readonly #acts = new Map<ActId, Set<Node>>();
+  #order: Order;
+  #twins = new Map<ActId, boolean>();
+  #judge: JudgeWrite | undefined;
+  #known: JudgeWrite | undefined;
+  /** Collects what arrives while a table is read from the log. */
+  arriving: [Act, boolean][] | undefined;
 
-  constructor(order: () => Order, proof: (act: Act) => Proof, restore: (of: string, id: string, acts: Act[]) => void) {
-    this.#order = order;
-    this.#proof = proof;
-    this.#restore = restore;
+  constructor(store: TeamStore) {
+    this.#store = store;
+    this.#order = this.#newOrder();
   }
 
-  #allowed(write: TeamWrite) {
-    return this.#judge ? this.#judge(write) : write.local && (!write.wrote.by?.agent || personalRow(write));
+  #newOrder(): Order {
+    const shared = ["personal", "privateIds", "erasedPrivate", "erasedShared", "erasedDigests", "withheld"] as const;
+    return Object.defineProperties(new Order(), Object.fromEntries(shared.map(name => [name, { get: () => this.#store.order()[name] }])));
   }
 
-  #sum(entry: Entry): string | null {
-    return (this.#sums.get(entry.act.act)?.size ?? 0) > 1 ? null : sumOf(entry);
+  table(of: AnyCollection, acts: Iterable<readonly [Act, boolean]>, recovery?: Recovery): Table {
+    this.close(of.id);
+    const table = new Table(of, this.#order, recovery, (act, change) => this.#at(of.id, change.id, act).some(node => node.accepted && canonical(node.write.change) === canonical(change)));
+    const shelf: Shelf = { of, table, records: new Map(), folded: new Map(), waiting: new Map(), open: false };
+    this.#shelves.set(of.id, shelf);
+    for (const [act, mine] of acts) this.#add(shelf, act, mine);
+    for (const id of shelf.records.keys()) this.#settle(shelf, id);
+    shelf.open = true;
+    return table;
   }
 
-  #concurrent(entries: ReadonlyMap<ActId, Entry>, act: Act): TeamWrite[] {
-    const name = this.#order().name, past = new Map<ActId, Set<ActId>>();
-    const ancestors = (id: ActId): Set<ActId> => {
-      let found = past.get(id);
-      if (found) return found;
-      past.set(id, found = new Set());
-      const entry = entries.get(id);
-      for (const change of entry?.act.do ?? []) {
-        if (change.in !== entry!.write.change.in || change.id !== entry!.write.change.id) continue;
-        for (const parent of parents(change).map(name)) {
-          found.add(parent);
-          for (const older of ancestors(parent)) found.add(older);
-        }
+  close(name: string): void {
+    const shelf = this.#shelves.get(name);
+    if (!shelf) return;
+    this.#shelves.delete(name);
+    for (const history of shelf.records.values()) for (const [act, nodes] of history) {
+      const all = this.#acts.get(act)!;
+      for (const node of nodes) all.delete(node);
+      if (!all.size) this.#acts.delete(act);
+    }
+  }
+
+  receive(act: Act, mine: boolean): boolean {
+    this.arriving?.push([act, mine]);
+    let counts = false;
+    for (const name of new Set(act.do.map(change => change.in))) {
+      const shelf = this.#shelves.get(name);
+      if (shelf) for (const id of this.#add(shelf, act, mine)) {
+        this.#settle(shelf, id, act);
+        counts ||= this.#at(name, id, act).some(node => node.accepted);
       }
-      return found;
-    };
-    const mine = ancestors(act.act);
-    return [...entries.values()].filter(other => other.write.local && other.act.act !== act.act && !mine.has(other.act.act) && !ancestors(other.act.act).has(act.act)).map(other => other.write);
+    }
+    return counts;
   }
 
-  refusedSetting(of: string, id: string, name: string) {
-    const entries = this.#rows.get(of + "/" + id);
-    if (!entries) return false;
-    for (const { write, accepted } of entries.values()) {
-      if (!accepted && (Object.hasOwn(write.change.set, "values/" + name) || Object.hasOwn(write.change.set, "locks/" + name))) return true;
+  waiting(name: string, id: string): readonly Act[] { return this.#shelves.get(name)?.waiting.get(id) ?? []; }
+
+  /** Signed acts whose device is known here, whatever their writer might do with them. */
+  signed(): TeamAct[] {
+    return [...this.#nodes()].flatMap(({ known, write: { signedBy, wrote, sum } }) => known && signedBy && wrote.device && wrote.by
+      ? [{ key: signedBy, device: wrote.device, person: wrote.by.person, sum }] : []);
+  }
+
+  refusedSetting(of: string, id: string, name: string): boolean {
+    for (const nodes of this.#shelves.get(of)?.records.get(id)?.values() ?? []) for (const { accepted, write: { change: { set } } } of nodes) {
+      if (!accepted && (Object.hasOwn(set, "values/" + name) || Object.hasOwn(set, "locks/" + name))) return true;
     }
     return false;
   }
 
-  admit(act: Act, change: Change, role: TeamWrite["role"], table: Table): boolean {
-    const { here, ...proof } = this.#proof(act);
-    if (personalRow({ role, change }) && (this.#order().personal.has(act.act) || here && ownRow(change.id, act.by.person))) return true;
-    const key = change.in + "/" + change.id;
-    let entries = this.#rows.get(key);
-    if (!entries) this.#rows.set(key, entries = new Map());
-    const write: TeamWrite = { role, wrote: stampOf(act), ...proof, operation: act.op, via: act.via, teamApproval: act.teamApproval === true, change };
-    const entry: Entry = { act, of: table.of, write, accepted: false };
-    entries.set(act.act, entry);
-    const sums = this.#sums.get(act.act) ?? new Set<string>();
-    this.#sums.set(act.act, sums.add(sumOf(entry)));
-    const sum = this.#sum(entry);
-    entry.accepted = this.#allowed(role === "roster" ? { ...write, sum, previous: table.get(change.id), concurrentHere: this.#concurrent(entries, act) } : { ...write, sum });
-    return entry.accepted;
+  #at(name: string, id: string, act: Act): readonly Node[] { return this.#shelves.get(name)?.records.get(id)?.get(act.act) ?? []; }
+  *#nodes(): Iterable<Node> { for (const nodes of this.#acts.values()) yield* nodes; }
+
+  #add({ of, records }: Shelf, act: Act, mine: boolean): string[] {
+    const role = of.teamRight!, proof = this.#store.proof(act), changes = act.do.filter(change => change.in === of.id), added: string[] = [];
+    for (const id of new Set(changes.map(change => change.id))) {
+      const [change, second] = changes.filter(one => one.id === id), write = new Write(role, act, change!, proof);
+      const own = mine || personalRow(write) && proof.here && ownRow(id, act.by.person);
+      const same = slot(slot(records, id, (): History => new Map()), act.act, (): Node[] => []);
+      const copy = same.findIndex(one => one.own === own && (one.write.signedBy === write.signedBy || !one.write.signedBy || !write.signedBy) && one.write.sum === write.sum);
+      if (copy >= 0 && (same[copy]!.write.signedBy || !write.signedBy)) continue;
+      const node: Node = { act, write, own, twice: !!second, known: false, accepted: false, waits: false, past: nothing }, acts = slot(this.#acts, act.act, () => new Set<Node>());
+      if (copy >= 0) acts.delete(same.splice(copy, 1)[0]!);
+      same.push(node);
+      acts.add(node);
+      added.push(id);
+    }
+    return added;
   }
 
-  review(judge: (write: TeamWrite) => boolean, signal: AbortSignal): Review {
+  #settle(shelf: Shelf, id: string, act?: Act): void {
+    const { of, table, records, folded, waiting } = shelf, history = records.get(id)!, isRoster = of.teamRight === "roster";
+    const all = [...history.values()].flat();
+    for (const node of all) {
+      node.known = node.own || (this.#known ? this.#known(node.write) : node.write.local);
+      node.accepted = node.waits = false;
+      node.past = nothing;
+    }
+    const nodes = all.filter(node => node.known && !node.twice).sort(byAge), named = new Map<ActId, Node[]>();
+    for (const node of nodes) slot(named, node.act.act, (): Node[] => []).push(node);
+    const { seen, skipped } = this.#store.order(), next: Node[] = [], late: Node[] = [];
+    let running: Table | undefined;
+    const read = (acts: Iterable<Node>) => {
+      const before = new Table(of, this.#order);
+      for (const node of acts) before.fold(stampOf(node.act), node.write.change);
+      return before;
+    };
+    for (const node of this.#ordered(nodes, named)) {
+      const before = parents(node.write.change);
+      node.waits = before.some(parent => !history.has(parent) && !seen.has(parent) && !skipped.has(parent));
+      const past = new Set<Node>();
+      if (isRoster) for (const parent of before) {
+        const found = named.get(parent)?.find(one => one.accepted);
+        if (found) for (const one of [found, ...found.past]) past.add(one);
+      }
+      node.past = past;
+      const previous = !isRoster ? undefined : (node.waits || past.size === next.length ? running ??= read(next) : read(next.filter(one => past.has(one)))).get(id);
+      const allowed = !named.get(node.act.act)!.some(one => one.accepted) && this.#allowed(node, previous, () => this.#concurrentHere(node, named));
+      if (node.waits) { if (allowed) late.push(node); continue; }
+      node.accepted = allowed;
+      if (!allowed) continue;
+      running?.fold(stampOf(node.act), node.write.change);
+      next.push(node);
+    }
+    const before = folded.get(id) ?? [], kept = before.every((node, i) => node === next[i]), waited = waiting.get(id) ?? [];
+    if (kept && before.length === next.length && waited.length === late.length && late.every((node, i) => node.act === waited[i])) return;
+    if (late.length) waiting.set(id, late.map(node => node.act)); else waiting.delete(id);
+    folded.set(id, next);
+    if (!kept && before.some(node => node.act.req)) this.#refold();
+    else {
+      if (!kept) table.erase(id);
+      for (const node of kept ? next.slice(before.length) : next) this.#fold(table, node);
+    }
+    const row = table.rows.get(id);
+    if (row) row.shown = undefined;
+    if (shelf.open) this.#store.changed(of.id, id, kept ? act : undefined);
+  }
+
+  /** Parents first. Where forged parents run in a circle, the oldest goes on without them. */
+  *#ordered(nodes: readonly Node[], named: ReadonlyMap<ActId, readonly Node[]>): Iterable<Node> {
+    const left = new Map<Node, Set<Node>>(), after = new Map<Node, Node[]>();
+    for (const node of nodes) {
+      const need = new Set(parents(node.write.change).flatMap(id => named.get(id) ?? []).filter(one => one !== node));
+      left.set(node, need);
+      for (const one of need) slot(after, one, (): Node[] => []).push(node);
+    }
+    const ready = nodes.filter(node => !left.get(node)!.size);
+    for (let i = 0; left.size; i++) {
+      if (i === ready.length) ready.push(nodes.find(node => left.has(node))!);
+      const node = ready[i]!;
+      if (!left.delete(node)) continue;
+      yield node;
+      for (const child of after.get(node) ?? []) {
+        const need = left.get(child);
+        if (need?.delete(node) && !need.size) ready.push(child);
+      }
+    }
+  }
+
+  #concurrentHere(node: Node, named: ReadonlyMap<ActId, readonly Node[]>): TeamWrite[] {
+    const saw = (from: Node) => {
+      const seen = new Set<ActId>(), open = [from];
+      for (const one of open) for (const id of parents(one.write.change)) if (!seen.has(id)) {
+        seen.add(id);
+        open.push(...named.get(id) ?? []);
+      }
+      return seen;
+    };
+    const mine = saw(node);
+    return [...named.values()].flat().filter(other => other.write.local && other.act.act !== node.act.act && !mine.has(other.act.act) && !saw(other).has(node.act.act)).map(other => other.write);
+  }
+
+  #allowed({ own, write }: Node, previous: unknown, concurrentHere: () => readonly TeamWrite[]): boolean {
+    if (own) return true;
+    return this.#judge ? this.#judge((write as Write).at(previous, concurrentHere)) : write.local && (!write.wrote.by?.agent || personalRow(write));
+  }
+
+  #fold(table: Table, { act, write: { change } }: Node): void {
+    if (!this.#twins.has(act.act)) this.#twins.set(act.act, this.#order.admit(act));
+    table.fold(stampOf(act), change, this.#twins.get(act.act));
+  }
+
+  /** A request that no longer counts may have lent its name to a repetition that does. */
+  #refold(): void {
+    this.#order.forget();
+    this.#twins = new Map();
+    for (const { table, folded } of this.#shelves.values()) for (const [id, nodes] of folded) {
+      table.erase(id);
+      for (const node of nodes) this.#fold(table, node);
+    }
+  }
+
+  review(judge: JudgeWrite, signal: AbortSignal, known: JudgeWrite = write => write.local || write.signedBy !== null): Review {
     if (this.#judge) throw new Error("The team already has a rights checker");
     this.#judge = judge;
-    const reconsider = () => {
-      for (const entries of this.#rows.values()) {
-        const first = entries.values().next().value;
-        if (!first) continue;
-        const history = first.write.role === "roster" ? new Table(first.of, this.#order()) : undefined;
-        const ordered = history ? Array.from(this.#order().replay([...entries.values()].map(e => e.act)), act => entries.get(act.act)!) : entries.values();
-        let changed: Change | undefined;
-        for (const entry of ordered) {
-          const write = entry.write;
-          const sum = this.#sum(entry);
-          const allowed = this.#allowed(history ? { ...write, sum, previous: history.get(write.change.id), concurrentHere: this.#concurrent(entries, entry.act) } : { ...write, sum });
-          if (allowed) history?.fold(write.wrote, write.change);
-          if (entry.accepted === allowed) continue;
-          entry.accepted = allowed;
-          changed = entry.write.change;
-        }
-        if (changed) this.#restore(changed.in, changed.id, [...entries.values()].filter(item => item.accepted).map(item => item.act));
-      }
-    };
-    signal.addEventListener("abort", () => { this.#judge = undefined; reconsider(); }, { once: true });
+    this.#known = known;
+    const reconsider = () => { for (const shelf of this.#shelves.values()) for (const id of shelf.records.keys()) this.#settle(shelf, id); };
+    signal.addEventListener("abort", () => { this.#judge = this.#known = undefined; reconsider(); }, { once: true });
     reconsider();
     return {
       reconsider,
-      accepted: (of, id, act) => this.#rows.get(of + "/" + id)?.get(act)?.accepted === true,
-      sum: act => {
-        const sums = this.#sums.get(act);
-        return !sums ? undefined : sums.size > 1 ? null : [...sums][0];
-      },
-      sums: keep => [...new Set([...this.#rows.values()].flatMap(rows => [...rows.values()].filter(entry => keep(entry.write, entry.accepted)).map(entry => this.#sum(entry)))
-        .filter((sum): sum is string => sum !== null))],
-      refused: () => [...this.#rows.values()].flatMap(rows => [...rows.values()].filter(entry => !entry.accepted).map(entry => entry.write)),
+      accepted: (of, id, { wrote, signedBy }) => this.#shelves.get(of)?.records.get(id)?.get(wrote.act)
+        ?.some(node => node.accepted && node.write.signedBy === signedBy && node.write.wrote.by?.person === wrote.by?.person) === true,
+      sumsOf: ({ act, by, device }) => [...this.#acts.get(act) ?? []].flatMap(({ accepted, write: { wrote, sum } }) => accepted && wrote.device === device && wrote.by?.person === by?.person ? [sum] : []),
+      sums: keep => [...new Set([...this.#nodes()].filter(node => node.known && keep(node.write, node.accepted)).map(node => node.write.sum))],
+      refused: () => [...this.#nodes()].filter(node => !node.accepted).map(node => node.write),
     };
   }
 }
