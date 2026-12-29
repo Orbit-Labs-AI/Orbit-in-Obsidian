@@ -1,4 +1,4 @@
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { MODEL } from "./door.ts";
 import { Lab } from "./lab.ts";
@@ -19,6 +19,7 @@ test("a question in a comment gets one answer in its thread, written by the agen
   deepStrictEqual(grown, [null, "Twelve ", "Twelve labels.", "Twelve labels.", null]);
   const [sent] = lab.door.sent;
   match(sent!.event.body, /How many labels\?/);
+  doesNotMatch(sent!.event.body, /functionDeclarations|"invoke"/, "a tool that is never allowed isn't offered");
   deepStrictEqual(sent!.answer.input.seal, "seal-1");
   await lab.until("the worker goes", () => lab.workers.activeCount === 0);
   strictEqual(sent!.answer.closed, 1);
