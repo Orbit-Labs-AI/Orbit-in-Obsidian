@@ -76,6 +76,11 @@ function makeLinks(initialComplete = true): MutableLinks {
         }
         return null;
       },
+      follow(link, from, mayRead) {
+        const path = this.leads(link, from);
+        return path && mayRead(path) ? { path, found: true } : null;
+      },
+      write: path => path,
       watch(cb) {
         listeners.add(cb);
         return () => { listeners.delete(cb); };

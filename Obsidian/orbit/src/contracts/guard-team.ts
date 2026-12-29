@@ -297,7 +297,7 @@ const teamComputerGit = { workspace: "team", device: "computer", carrier: "git" 
 
 export const autoSortPrivate = setting({
   id: "guard.private-sort", feature: "guard.private-sort", for: "device", level: "advanced", agent: "may",
-  at: "sync/method", order: 40, when: teamComputerGit,
+  at: "sync/git", order: 60, when: teamComputerGit,
   type: flag(), normal: true,
   name: { zh: "整理 Git 忽略文件", en: "Sort Git-ignored files" },
   short: { zh: "整理私有文件", en: "Sort private files" },
@@ -307,8 +307,8 @@ export const autoSortPrivate = setting({
     en: "During sync, move stray Git-ignored files into the private folder under the same relative path, skipping open files, keys and environment folders.",
   },
   says: {
-    on: { zh: "同步时{自动整理}外部的 Git 忽略文件到私有文件夹。", en: "Sync {automatically moves} stray Git-ignored files into the private folder." },
-    off: { zh: "同步时{不自动移动}外部的 Git 忽略文件。", en: "Sync {leaves} stray Git-ignored files where they are." },
+    on: { zh: "这台设备同步时{自动整理}外部的 Git 忽略文件到私有文件夹。", en: "Sync on this device {automatically moves} stray Git-ignored files into the private folder." },
+    off: { zh: "这台设备同步时{不自动移动}外部的 Git 忽略文件。", en: "Sync on this device {leaves} stray Git-ignored files where they are." },
   },
 });
 

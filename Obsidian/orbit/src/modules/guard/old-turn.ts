@@ -155,7 +155,7 @@ export async function sshKeyFingerprint(base64Key: string): Promise<string | nul
     const bin = atob(base64Key);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const digest = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", bytes));
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
     let out = "";
     for (let i = 0; i < digest.length; i++) out += String.fromCharCode(digest[i]!);
     return "SHA256:" + btoa(out).replace(/=+$/, "");

@@ -152,7 +152,7 @@ export async function inspectTeam(ledger: SignerLedger, input: TrustInput): Prom
 function pinFromStatus(status: GitSignerStatus, choice: Of<typeof pinSignersOp.input>, published: readonly string[]): Pin {
   const { action, commit, fingerprint } = choice;
   if (action === "clear") return null;
-  const refuse = (code: keyof typeof pinSignersOp.refuses): never => { throw new Refusal(code, pinSignersOp.refuses[code]); };
+  const refuse = (code: "missing-target" | "invalid-fingerprint" | "unknown-candidate"): never => { throw new Refusal(code, pinSignersOp.refuses[code]!); };
   if (action === "pin") {
     if (!fingerprint) return refuse("missing-target");
     if (!/^SHA256:[A-Za-z0-9+/]{43}$/.test(fingerprint)) return refuse("invalid-fingerprint");

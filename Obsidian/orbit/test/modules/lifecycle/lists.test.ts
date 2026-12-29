@@ -32,6 +32,7 @@ function makeSimpleLinks(edges: Map<string, Set<string>>, complete = true): Note
     uses: p => [...(edges.get(p) ?? [])].sort(),
     usedBy: p => [...edges.entries()].filter(([, s]) => s.has(p)).map(([k]) => k).sort(),
     leads: () => null,
+    follow: () => null, write: path => path,
     watch: () => () => {},
   };
 }
@@ -187,6 +188,7 @@ test("deleting a note drops its deleted exclusive attachment row, while an attac
     uses: p => [...(edges.get(p) ?? [])].sort(),
     usedBy: p => [...edges.entries()].filter(([, s]) => s.has(p)).map(([k]) => k).sort(),
     leads: () => null,
+    follow: () => null, write: path => path,
     watch: cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   };
   const device = new ListsDevice(world, { workspace: { kind: "team", name: "Team" }, services: [offer(noteLinks, links)] });

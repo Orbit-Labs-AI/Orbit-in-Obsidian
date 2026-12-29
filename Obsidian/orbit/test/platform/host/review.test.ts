@@ -588,9 +588,9 @@ test("G1: production roster, live appointment, handoff, sync and a cold new devi
   const after = stamp("bob");
   const disk = phone(vault);
   for (const [path, text] of hub.files) await disk.write(path, text);
-  const sync = createObsidianSyncAdapter({ app, clock: createFakeClock() });
+  const time = createFakeClock(), sync = createObsidianSyncAdapter({ app, clock: time });
   t.after(() => sync.dispose());
-  const session = start(app, guard, { person: "bob" }, () => {}, { language: "en", sync, restart: () => assert.fail("unexpected restart") });
+  const session = start(app, guard, { person: "bob" }, () => {}, { language: "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => assert.fail("unexpected restart") });
   try {
     const { orbit: cold } = await session.ready;
     assert.equal(cold.me.workspace.kind, "team");
