@@ -11,7 +11,7 @@ function start() {
   const scheduler = new Work(new Device(world, []).clock, (_, error) => { throw error; });
   const work = scheduler.jobs("forge:", stop.signal, () => signal => ({ signal } as Speaker), () => async () => assert.fail());
   let refused = 0;
-  const client = new GitHub({ signal: stop.signal, work, now: () => world.now }, fake.controller.service, "synthetic-first-entry", () => { refused++; });
+  const client = new GitHub({ signal: stop.signal, work, now: () => world.now }, fake.controller.service, "synthetic-first-entry", () => { refused++; }, "alice");
   return { world, fake, client, stop, scheduler, refused: () => refused };
 }
 
@@ -61,6 +61,56 @@ test("a pending review without a submission date cannot hide submitted reviews",
   assert.deepEqual(answer.conversation.flatMap(c => c.review ?? []), ["APPROVED"]);
   assert.equal(answer.partial, false);
   assert.equal(answer.items[0]?.checks, "success");
+});
+
+test("500 pull requests carry people, branches, review decisions and reactions within five check batches", async () => {
+  const { fake, client } = start();
+  fake.items = Array.from({ length: 500 }, (_, i) => ({ ...issue(i + 1, true), user: { login: "bob" } }));
+  const list = await client.read(repo);
+  assert.equal(list.items.length, 500);
+  assert.equal(fake.requests.length, 14);
+  assert.equal(fake.requests.filter(req => req.path === "/graphql").length, 5);
+  assert.equal(list.partial, false);
+  for (const item of [list.items[0]!, list.items[499]!]) {
+    assert.equal(item.facts?.pull?.head, "abc");
+    assert.equal(item.facts?.pull?.base, "main");
+    assert.equal(item.facts?.pull?.branch, "story");
+    assert.equal(item.facts?.pull?.draft, false);
+    assert.equal(item.facts?.pull?.merges, "clean");
+    assert.equal(item.facts?.pull?.decision, "approved");
+    assert.equal(item.facts?.pull?.files, 2);
+    assert.equal(item.facts?.pull?.added, 4);
+    assert.equal(item.facts?.pull?.removed, 1);
+    assert.deepEqual(item.facts?.pull?.asked, ["sam"]);
+    assert.deepEqual(item.facts?.pull?.reviews, [{ login: "ALICE", verdict: "approved" }]);
+    assert.deepEqual(item.facts?.reactions, [{ reaction: "heart", count: 2, mine: true }]);
+    assert.equal(item.facts?.mine, true);
+  }
+  assert.equal((await client.read(repo, 1)).items[0]?.facts?.pull?.head, "abc");
+});
+
+test("issues keep label colours and identify author or assignee without inventing a viewer reaction", async () => {
+  const { fake, client } = start();
+  fake.items = [issue(), { ...issue(2), user: { login: "bob" } }, { ...issue(3), user: { login: "bob" } }];
+  Object.assign(fake.items[1]!, { assignees: [{ login: "ALICE" }], reactions: { total_count: 1, heart: 1 } });
+  const list = await client.read(repo);
+  assert.equal(fake.requests.length, 1);
+  assert.deepEqual(list.items.map(row => row.facts?.mine), [true, true, false]);
+  assert.deepEqual(list.items[0]?.facts?.labels, [{ name: "docs", color: "0e8a16" }]);
+  assert.deepEqual(list.items[1]?.facts?.assignees, ["ALICE"]);
+  assert.deepEqual(list.items[1]?.facts?.reactions, [{ reaction: "heart", count: 1 }]);
+});
+
+test("unknown pull fields are never reported as a clean merge or no reviews", async () => {
+  const { fake, client } = start();
+  fake.items = [issue(1, true)];
+  fake.intercept = url => url.pathname === "/graphql" ? response(200, { data: { nodes: [{
+    id: "N1", commits: { nodes: [{ commit: { statusCheckRollup: null } }] },
+  }] } }) : undefined;
+  const answer = await client.read(repo);
+  assert.equal(answer.partial, true);
+  assert.equal(answer.items[0]?.facts?.pull, undefined);
+  assert.equal(answer.items[0]?.checks, "none");
 });
 
 test("a whole pull request read, its checks, conversation and reviews are shared by simultaneous readers", async () => {

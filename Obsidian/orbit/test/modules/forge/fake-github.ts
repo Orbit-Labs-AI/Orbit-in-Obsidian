@@ -6,7 +6,8 @@ export const repo = "Orbit/Tools";
 export const issue = (number = 1, pull = false) => ({
   number, node_id: "N" + number, title: "Item " + number, body: "Some text",
   state: "open", user: { login: "alice" }, updated_at: "2026-11-27T12:00:00Z",
-  repository_url: "https://api.github.com/repos/" + repo, labels: [{ name: "docs" }],
+  repository_url: "https://api.github.com/repos/" + repo, labels: [{ name: "docs", color: "0e8a16" }],
+  created_at: "2026-11-27T11:00:00Z", locked: false, assignees: [] as { login: string }[], reactions: { total_count: 0 },
   ...(pull ? { pull_request: { merged_at: null as string | null } } : {}),
 });
 export const comment = (id: number) => ({
@@ -155,13 +156,13 @@ export class FakeGitHub {
       const names = new Set(method === "PUT" ? [] : item.labels.map(label => label.name));
       if (method === "DELETE") names.delete(decodeURIComponent(value ?? ""));
       else for (const name of words(data.labels)) names.add(name);
-      item.labels = [...names].map(name => ({ name }));
+      item.labels = [...names].map(name => ({ name, color: "0e8a16" }));
       return response(200, item.labels);
     }
     if (action === "assignees") {
-      const people = new Set((item as typeof item & { assignees?: { login: string }[] }).assignees?.map(user => user.login));
+      const people = new Set(item.assignees.map(user => user.login));
       for (const login of words(data.assignees)) if (method === "DELETE") people.delete(login); else people.add(login);
-      Object.assign(item, { assignees: [...people].map(login => ({ login })) });
+      item.assignees = [...people].map(login => ({ login }));
       return response(method === "DELETE" ? 200 : 201, item);
     }
     if (!action && method === "PATCH") {
@@ -190,7 +191,19 @@ export class FakeGitHub {
       let value: unknown;
       if (path === "/user") value = { login: user };
       else if (path === "/graphql" && method === "POST" && data.query?.includes("statusCheckRollup")) {
-        value = { data: { nodes: data.variables.ids.map((id: string) => ({ id, commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] } })) } };
+        value = { data: { nodes: data.variables.ids.map((id: string) => {
+          const pull = this.#pull(Number(id.slice(1)));
+          if (!pull) return null;
+          return {
+            id, commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+            isDraft: pull.draft, headRefOid: pull.head.sha, headRefName: pull.head.ref, baseRefName: pull.base.ref,
+            isCrossRepository: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED",
+            additions: 4, deletions: 1, changedFiles: 2,
+            reviewRequests: { totalCount: 1, nodes: [{ requestedReviewer: { login: "sam" } }] },
+            latestReviews: { totalCount: 1, nodes: [{ state: "APPROVED", author: { login: "ALICE" } }] },
+            reactionGroups: [{ content: "HEART", viewerHasReacted: true, reactors: { totalCount: 2 } }],
+          };
+        }) } };
       } else if (method !== "GET") {
         const next = this.next;
         this.next = "answer";

@@ -90,6 +90,32 @@ test("the stand-in supports pull state, feedback, people and git objects as GitH
   assert.match(await get("/git/ref/heads/story"), new RegExp(String(commit.sha)));
 });
 
+test("a queued action rechecks its account when a network place opens", async () => {
+  const { fake, session, stop, rotate } = start(), line = await session.lineOf(alice);
+  const ready = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  fake.intercept = async (_, __, answer) => { if (fake.requests.length === 6) ready.resolve(); await release.promise; return answer; };
+  const held = Array.from({ length: 6 }, () => line.get(path + "/issues", stop.signal));
+  await ready.promise;
+  const sent = line.send("POST", comments, { body: "private" }, stop.signal);
+  rotate();
+  release.resolve();
+  assert.deepEqual(await sent, { is: "refused", why: "account" });
+  await Promise.all(held);
+  assert.equal(fake.requests.filter(request => request.method === "POST").length, 0);
+});
+
+test("background work leaves the last 300 API requests and five searches to the person", async () => {
+  const { fake, session, stop, world } = start(), line = await session.lineOf(alice);
+  for (const [endpoint, reserve] of [[path + "/issues", "300"], ["/search/issues?q=repo", "5"]] as const) {
+    const until = world.now + 60_000;
+    fake.intercept = () => response(200, [], { "x-ratelimit-remaining": reserve, "x-ratelimit-reset": String(until / 1000) });
+    assert.equal((await line.get(endpoint, stop.signal, true)).is, "done");
+    assert.deepEqual(await line.get(endpoint, stop.signal, true), { is: "refused", why: "limited", until });
+    assert.equal((await line.get(endpoint, stop.signal)).is, "done");
+    world.now = until;
+  }
+});
+
 test("a request without an answer becomes unsure exactly once at twenty seconds", async () => {
   const { fake, session, stop, world, scheduler } = start(), line = await session.lineOf(alice);
   fake.next = "hang";

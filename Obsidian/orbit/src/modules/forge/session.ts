@@ -64,12 +64,12 @@ export class Session implements Entry {
       return revision === this.#sync();
     });
   }
-  #start(token: string, revision: number): GitHub {
+  #start(token: string, revision: number, viewer?: string): GitHub {
     const client = new GitHub(this.#ctx, this.#ctx.use(net), token, () => {
       if (client !== this.#client || revision !== this.#sync()) return;
       this.#stop("rejected");
       void this.#save(revision, null).catch(() => { if (this.#revision === revision) this.#problem = "storage"; });
-    });
+    }, viewer);
     this.#client = client;
     return client;
   }
@@ -101,7 +101,7 @@ export class Session implements Entry {
       if (!raw) return;
       const saved: unknown = JSON.parse(raw);
       if (!Array.isArray(saved) || saved[0] !== revision || typeof saved[1] !== "string" || typeof saved[2] !== "string") return;
-      const client = this.#start(saved[2], revision);
+      const client = this.#start(saved[2], revision, saved[1]);
       this.#login = saved[1];
       const copies = this.#ctx.get(connection, account)?.copies;
       if (copies?.length) {

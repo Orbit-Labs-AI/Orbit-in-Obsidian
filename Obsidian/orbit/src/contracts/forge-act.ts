@@ -165,7 +165,7 @@ const short = shape({ login, verdict: one(["approved", "changes", "commented"]) 
 export const facts = shape({
   created: at, locked: flag(), mine: flag({ zh: "与连接的账号有关", en: "Whether it concerns the connected account" }),
   assignees: list(login, 100), labels: list(shape({ name: text(100), color: text(6) }), 100),
-  reactions: list(shape({ reaction, count: many, mine: flag() }), 8),
+  reactions: list(shape({ reaction, count: many, mine: maybe(flag()) }), 8),
   pull: maybe(shape({
     draft: flag(), head: sha, branch: ref, fork: flag(), base: ref,
     merges: one(["clean", "behind", "conflicts", "blocked", "unknown"]), decision: one(["none", "waiting", "approved", "changes", "unknown"]),
