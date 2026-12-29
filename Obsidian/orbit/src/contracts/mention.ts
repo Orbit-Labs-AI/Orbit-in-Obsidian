@@ -819,9 +819,9 @@ export const mentionModule = contract({
   gives: [
     give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
     give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
+    give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
     mentionLink,
     give(mentionReads, { id: "mention.reader", feature: "mention.names", data: {} }),
-    give(noteMarks, { id: "mention.buttons", feature: "mention.name-button", data: { order: 30, modes: ["live", "source"] } }),
     give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
   ],
   labels: {

@@ -26,7 +26,7 @@ export function openCard(ui: Screens, names: Names, target: Address, event: Even
   popover({
     title: asWritten(label),
     draw: close => {
-      if (target.to === "agent" && mentionModule.gives.some(one => one.id === askBoxDialog.id) && ui.note.peek()) {
+      if (target.to === "agent" && mentionModule.gives.some(({ id }: { id: string }) => id === askBoxDialog.id) && ui.note.peek()) {
         const { person, agent } = target;
         return h(Button, { label: words.ask, tone: "main", onPress: () => {
           close();
@@ -82,7 +82,7 @@ export function buttons(roster: Live<Names>, open: MentionReads["open"], everyon
           button.setAttribute("role", "button");
           button.tabIndex = 0;
           button.addEventListener("keydown", event => {
-            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); button.click(); }
+            if ("key" in event && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); button.click(); }
           });
         } else button.setAttribute("type", "button");
         button.addEventListener("click", event => {
