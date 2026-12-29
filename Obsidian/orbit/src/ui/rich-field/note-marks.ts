@@ -265,18 +265,39 @@ function tableColumnAt(lineText: string, ch: number): number {
   return col;
 }
 
-function findTableCell(widgetEl: HTMLElement, doc: CMText, widgetFrom: number, markFrom: number): HTMLElement | null {
-  const firstLine = doc.lineAt(widgetFrom).number;
+function firstTableLine(doc: CMText, widgetFrom: number, widgetTo: number): number {
+  const start = doc.lineAt(widgetFrom).number;
+  const end = doc.lineAt(Math.max(widgetFrom, widgetTo - 1)).number;
+  for (let n = start; n <= end; n++) {
+    if (doc.line(n).text.includes("|")) return n;
+  }
+  return start;
+}
+
+function findTableTarget(
+  widgetEl: HTMLElement,
+  doc: CMText,
+  widgetFrom: number,
+  widgetTo: number,
+  markFrom: number,
+  markTo: number,
+): { readonly el: HTMLElement; readonly isCell: boolean } | null {
+  const firstLine = firstTableLine(doc, widgetFrom, widgetTo);
   const markLine = doc.lineAt(markFrom);
   const offset = markLine.number - firstLine;
-  if (offset === 1) return null;
+  if (offset < 0 || offset === 1) return null;
   const domRow = offset === 0 ? 0 : offset - 1;
-  const col = tableColumnAt(markLine.text, markFrom - markLine.from);
-  if (col < 0) return null;
-  const rows = widgetEl.querySelectorAll("tr");
+  const rows = widgetEl.querySelectorAll<HTMLElement>("tr");
   const row = rows[domRow];
   if (!row) return null;
-  return row.querySelectorAll<HTMLElement>("th, td")[col] ?? null;
+  const startCol = tableColumnAt(markLine.text, markFrom - markLine.from);
+  const endPos = Math.max(markFrom, markTo - 1);
+  const endCol = tableColumnAt(markLine.text, endPos - markLine.from);
+  if (startCol >= 0 && startCol === endCol) {
+    const cell = row.querySelectorAll<HTMLElement>("th, td")[startCol];
+    if (cell) return { el: cell, isCell: true };
+  }
+  return { el: row, isCell: false };
 }
 
 function findCalloutPart(widgetEl: HTMLElement, rawSlice: string, taken: ReadonlySet<HTMLElement>): HTMLElement | null {
@@ -357,22 +378,21 @@ function desiredForWidgetMarks(
     const overlapping = allMarks.filter(({ mark }) => mark.from < widget.to && mark.to > widget.from);
     if (!overlapping.length) continue;
     const isTable = widget.el.classList.contains("cm-table-widget") || Boolean(widget.el.querySelector("table"));
-    const isBlockLike = (mark: NoteMark) =>
-      mark.kind === "line"
-      || mark.kind === "block"
-      || (mark.from <= widget.from && mark.to >= widget.to);
-    const ordered = [...overlapping].sort((a, b) => Number(isBlockLike(b.mark)) - Number(isBlockLike(a.mark)));
+    const coversWidget = (mark: NoteMark) =>
+      (mark.from <= widget.from || doc.sliceString(widget.from, mark.from).trim().length === 0)
+      && (mark.to >= widget.to || doc.sliceString(mark.to, widget.to).trim().length === 0);
+    const ordered = [...overlapping].sort((a, b) => Number(coversWidget(b.mark)) - Number(coversWidget(a.mark)));
     for (const { ownerId, mark } of ordered) {
       const extra = mark.className && SAFE_CLASS.test(mark.className) ? mark.className.split(/\s+/).filter(Boolean) : [];
       const attrs = markAttrs(ownerId, mark);
       let target: HTMLElement | null = null;
       let baseClasses: string[] = ["orbit-note-mark-widget"];
-      if (!isBlockLike(mark) && mark.from >= widget.from && mark.to <= widget.to) {
+      if (!coversWidget(mark) && mark.from >= widget.from && mark.to <= widget.to) {
         if (isTable && doc.lineAt(mark.from).number === doc.lineAt(mark.to - 1).number) {
-          const cell = findTableCell(widget.el, doc, widget.from, mark.from);
-          if (cell && !desired.has(cell)) {
-            target = cell;
-            baseClasses = ["orbit-note-mark", "orbit-note-mark-widget-cell"];
+          const hit = findTableTarget(widget.el, doc, widget.from, widget.to, mark.from, mark.to);
+          if (hit && !desired.has(hit.el)) {
+            target = hit.el;
+            baseClasses = hit.isCell ? ["orbit-note-mark", "orbit-note-mark-widget-cell"] : ["orbit-note-mark-widget"];
           }
         } else {
           const part = findCalloutPart(widget.el, doc.sliceString(mark.from, mark.to), new Set(desired.keys()));

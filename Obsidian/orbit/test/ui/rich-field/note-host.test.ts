@@ -1730,7 +1730,7 @@ test(
     activeMarkHost.set(
       [
         { id: "m-table", from: tableFrom, to: tableTo, kind: "block", tone: "accent", title: "Whole table" },
-        { id: "m-cell", from: annaFrom, to: annaTo, kind: "inline", tone: "accent", title: "Anna cell" },
+        { id: "m-cell", from: annaFrom, to: annaTo, kind: "block", tone: "accent", title: "Anna cell" },
         { id: "m-formula", from: formulaFrom, to: formulaTo, kind: "block", tone: "resolved", title: "Formula" },
         { id: "m-callout", from: calloutFrom, to: calloutTo, kind: "block", tone: "muted", title: "Callout" },
         { id: "m-plain", from: plainFrom, to: plainTo, kind: "inline", tone: "accent" },
