@@ -1,5 +1,5 @@
 import {
-  BUILT_IN, cannot, desk, isActive, receiveRequest, requests, type Permit, type RequestRow,
+  BUILT_IN, cannot, desk, isActive, receiveRequest, requestEnded, requests, type Permit, type RequestRow,
 } from "../../contracts/agent.ts";
 import { commentOf, comments, threads } from "../../contracts/comment.ts";
 import {
@@ -124,7 +124,7 @@ export default implement(deliveryModule, context => {
     if (ask === "changed") return receipt("refused", "changed");
     const decision = decided(context, route);
     if (decision === false) return receipt("refused", "declined");
-    if (!ask || !decision || grants.size || busy) {
+    if (!ask || !decision || grants.size || busy()) {
       context.work.at(until, request, schedule);
       return;
     }
@@ -142,7 +142,7 @@ export default implement(deliveryModule, context => {
         if (!(error instanceof Refusal)) throw error;
         if (error.code === "busy") {
           context.work.at(until, request, schedule);
-          if (!busy) schedule();
+          if (!busy()) schedule();
           return;
         }
         const why = error.code === "over" ? "expired" : error.code === "rule" ? "rule" : error.code === "limit" ? "limit" : "unavailable";
@@ -151,7 +151,12 @@ export default implement(deliveryModule, context => {
     });
   };
 
-  let running = false, changed = false, busy = false;
+  let running = false, changed = false;
+  let working: readonly RequestRow[] = [];
+  const busy = () => working.some(({ request }) => {
+    const row = context.get(requests, request);
+    return row && isActive(row.state);
+  });
   const schedule = () => {
     changed = true;
     if (running || !identity || !host?.key) return;
@@ -202,7 +207,13 @@ export default implement(deliveryModule, context => {
   context.live(choices, {}, reconsider);
   context.live(comments, {}, reconsider);
   context.live(threads, {}, reconsider);
-  context.live(requests, { where: row => isActive(row.state) }, rows => { busy = rows.length > 0; reconsider(); });
+  context.live(requests, { where: row => isActive(row.state) }, (rows, _change, caller) => {
+    working = rows;
+    if (caller.via !== "module") reconsider();
+  });
+  context.hear(requestEnded, (_value, caller) => {
+    if (caller.via !== "module" && !caller.by.agent) reconsider();
+  });
   context.items(desk, ([item]) => {
     if (item && !item.code && [...context.all(requests)].some(row => row.from && isActive(row.state))) context.work.once("resume", "soon", async () => { await item.load(); });
   });

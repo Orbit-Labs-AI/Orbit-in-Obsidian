@@ -1,5 +1,5 @@
 import {
-  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, text, writes,
+  agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, settingsPart, shape, signal, text, writes,
   whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
@@ -214,6 +214,10 @@ export const drivers = point<DriverData, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
+export const requestEnded = signal<null>({
+  id: "agent.request-ended", feature: "agent.progress", name: { zh: "请求处理已结束", en: "Request finished" },
+});
+
 export const desk = point<Record<never, never>, { readonly session: string }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
@@ -239,6 +243,7 @@ export const agentModule = contract({
   reads: [comments, threads, tasks],
   uses: [agentEntry],
   operations: { confirmAnswer, createRequest, dropAnswer, keepAnswer, moveRequest, placeAnswer, receiveRequest, settleRequest, stopRequest, viewAnswer },
+  signals: [requestEnded],
   points: [answering, belowAnswer, desk, drivers, permission, requestsView],
   gives: [
     answerGift,

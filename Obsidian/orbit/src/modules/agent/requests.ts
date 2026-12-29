@@ -1,5 +1,5 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requestEnded, requests, type Driver, type DriverData, type Handoff, type Permit, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
@@ -138,11 +138,12 @@ export class Runs {
   #pause(ms: number, key: string): Promise<void> { return new Promise(done => this.#context.work.after(ms, key, () => done())); }
 
   async #end(run: Pick<Run, "request" | "run">, why: Why): Promise<void> {
-    for (let tries = 0; !this.#context.signal.aborted; tries++) try { return await this.#move(run, "failed", why); } catch (error) {
+    for (let tries = 0; !this.#context.signal.aborted; tries++) try { await this.#move(run, "failed", why); break; } catch (error) {
       if (this.#context.signal.aborted) return;
       if (!tries) this.#report(error);
       await this.#pause(AGAIN, `end:${run.run}`);
     }
+    if (!this.#context.signal.aborted) this.#context.emit(requestEnded, null);
   }
 
   async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {

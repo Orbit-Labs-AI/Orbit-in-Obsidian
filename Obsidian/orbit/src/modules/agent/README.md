@@ -11,7 +11,7 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 - The key of the request decides on repeats. A request that is here already starts nothing again, and a stop that comes first keeps its request from ever beginning.
 - A request's latest start is checked again right before the program runs, after everything has been saved.
 - Views show the newest 500 requests. An older one strips its details (items, terms and answer) and keeps its compact record for good, so a stopped or delivered key can never start again.
-- One request is worked on at a time. A second local request cannot start. A remote request waits for its turn until its latest start.
+- One request is worked on at a time. A second local request cannot start. A remote request waits for its turn until its latest start. When a run ends, the runner emits `agent.request-ended` without an identifier, question or answer.
 - After a restart nothing goes on by itself, and a seal of before is worth nothing. An open request ends as `interrupted`, or as `unclear` if the answer was being written.
 - The records stay on this device: state, terms and place. The words of a question never reach a disk. The program gets them from the call that was confirmed, as a private copy that nobody can change, and they are checked against their digest once more right before it starts. A preview or a refused call leaves no question in memory. The kernel hands over the approved words only after the request is saved, before the module sees the new record. Another preview cannot displace them while the save is in progress. What the program keeps while it works is described [there](../alphaino/README.md#what-holds).
 
