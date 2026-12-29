@@ -401,7 +401,7 @@ test("messageItemCode watches live and withdrawn messages, hides redundant text,
     text: "Please check the changelog next time you work.",
   });
 
-  const code = messageItemCode({ context: device.orbit.me as any, register: () => undefined, identity: () => undefined });
+  const code = messageItemCode({ context: Object.assign(Object.create(device.orbit.me), { now: () => world.now }) as any, register: () => undefined, identity: () => undefined });
   const snapshots: any[] = [];
   const stop = code.watch(key, device.orbit.me as any, now => { snapshots.push(now); });
   await world.run();
@@ -474,7 +474,24 @@ test("messageItemCode handles withdrawn state, put-away/put-back state, invalid 
   const stop = code.watch(key, device.orbit.me as any, now => { snaps.push(now); });
   await world.run();
   assert.equal(snaps.at(-1).state.words.en, "Put away");
-  assert.ok(snaps.at(-1).steps.some((s: any) => s.id === "put-back"));
+  const putBackStep = snaps.at(-1).steps.find((s: any) => s.id === "put-back");
+  assert.ok(putBackStep);
+  const putBackAct = putBackStep.act();
+  await me(putBackAct.by, putBackAct.input);
+  await world.run();
+  assert.equal(snaps.at(-1).state.words.en, "Unread");
+  assert.ok(snaps.at(-1).steps.some((s: any) => s.id === "put-away"));
+
+  world.now += 31 * 86_400_000;
+  const expiredUnreadSnaps: any[] = [];
+  const stopExpired = code.watch(key, device.orbit.me as any, now => { expiredUnreadSnaps.push(now); });
+  await world.run();
+  assert.ok(expiredUnreadSnaps.at(-1).steps.some((s: any) => s.id === "put-away"), "expired unread message waiting in Inbox keeps mark steps");
+  assert.ok(expiredUnreadSnaps.at(-1).steps.some((s: any) => s.id === "mark-read"));
+  await me(updateEntries, { entries: [markedAs(key)], set: { read: true } });
+  await world.run();
+  assert.equal(expiredUnreadSnaps.at(-1).steps.some((s: any) => s.id === "put-away" || s.id === "mark-unread"), false, "expired read message no longer waiting hides mark steps");
+  stopExpired();
 
   const rev = device.orbit.me.get(messages, key)!.$.revision;
   await me(withdrawMessage, { message: key }, { expect: rev });
