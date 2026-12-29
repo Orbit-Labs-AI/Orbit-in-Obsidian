@@ -33,6 +33,8 @@ Build a shared index from the module’s `context`, which reads as this device�
 
 In a read operation, `eye.may(operation)` says what the gate would answer its caller now, including the limits of an agent’s run. It takes no input, promises nothing and does not replace the check at the call. `eye.deletedOf(tasks)` lists the caller’s visible trash in creation order for a collection the module owns. A deleted record stays in the trash with an `incomplete` question while an edit waits for a missing act. Restore it with `tx.restore(tasks, key)` and no other field change on that record. If a parent must be reopened, do that first.
 
+Choosing a version or undoing a choice starts the affected record owners first. A disabled owner or failed start stops the write.
+
 Undo restores a previous value only where the change still stands alone. If a split cannot restore the original step, undo keeps the new subtask. In general, undo removes newly created records only if it can reverse every other change in their collection. Records created through `with` in another module’s collection stay if no operation can delete them. Read `kept` for paths left untouched. A missing predecessor is not an empty value. After a choice between rivals, review the earlier values and use `resolveConflict` again with the current revision. See the [store format](store/README.md) for replay and incomplete records.
 
 The person layer of a solo workspace uses `module@me` on every device. The act still names the local author. After joining a team, this device uses those values only for the person who worked alone here, and only where `module@<person>` has no value. Device choices still take precedence.
