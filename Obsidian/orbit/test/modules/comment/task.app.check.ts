@@ -55,6 +55,7 @@ const steps: [string, () => Promise<void>][] = [
   ["start a thread on the task and reply without a second dialog", async () => {
     [item] = (await call("task.create", { title: "Count the boats" })).tasks;
     await call("detail.open", { item });
+    await hand.press("open the discussion", "Comments");
     await focus();
     await hand.type("Which boats?");
     await hand.press("post", "Comment");

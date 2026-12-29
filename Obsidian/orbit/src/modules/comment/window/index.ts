@@ -9,7 +9,7 @@ import { localRights } from "../../../contracts/access.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import type { ItemTalk } from "../../../contracts/comment.ts";
-import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
+import { barrierOf, isItem, itemScope, mayResolveAll, watchItem } from "../items.ts";
 import { Refusal, undo, type ActId, type Draw, type Gesture, type Item, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, KeptAfterDelete, menu, mount, Native, state, Thread, toast, UnfoldingAction,
@@ -427,6 +427,13 @@ function windowOf(
       }
     }
     const resolved = visibleThreads.filter(({ row }) => standingOf(row).is === "resolved");
+    const open = visibleThreads.filter(entry => !resolved.includes(entry));
+    const ready = item.value?.is === "open" && mayResolveAll(stay, stay.by, item.value.resolveAll)
+      ? open.map(entry => entry.row).filter(row => canWrite(row)) : [];
+    const close = () => attempt(async () => {
+      const [first, ...others] = ready;
+      if (first) await stay.call(resolveThread, { thread: first.thread, also: others.map(row => row.thread) }, { expect: ready.map(row => row.$.revision) });
+    });
     const scope = privacy(aboutKey);
     return [
       trouble(),
@@ -435,7 +442,8 @@ function windowOf(
         ? h(AlertBar, { key: "selected", tone: "warn", text: scope === "private" ? words.privatePassage : words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
         : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
       unsentList(aboutKey),
-      list("open", words.open, visibleThreads.filter(row => !resolved.includes(row)), true),
+      list("open", words.open, open, true),
+      ready.length > 1 && h(Button, { key: "resolve-all", icon: "check-check", label: words.resolveAll, onPress: close }),
       list("resolved", words.resolved, resolved, false),
       trashSection(goneThreads, goneComments),
     ];

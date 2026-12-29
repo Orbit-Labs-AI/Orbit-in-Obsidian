@@ -276,9 +276,9 @@ export const projectModule = contract({
   },
   events: [created, deleted, restored, updated],
   gives: [
-    give(itemRules, { id: "project.talk", feature: "comment.in-item", data: { kind: "project" } }),
     command(createProject, { icon: "folder-plus" }),
     give(oldKinds, { id: "project.old", feature: oldProjectWriter.team.feature, data: { feature: oldProjectWriter.team.feature } }),
+    give(itemRules, { id: "project.talk", feature: "comment.in-item", data: { kind: "project" } }),
   ],
   labels: {
     ...projectFields, lead: { ...projectFields.lead, feature: "project.people" }, members: { ...projectFields.members, feature: "project.people" },

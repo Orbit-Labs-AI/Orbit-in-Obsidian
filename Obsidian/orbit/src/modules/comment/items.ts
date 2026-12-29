@@ -1,5 +1,6 @@
+import { localRights } from "../../contracts/access.ts";
 import { itemRefusals, itemRules, type ItemLook, type ItemRule, type ItemTalk } from "../../contracts/comment.ts";
-import { Refusal, type Context, type Item, type Key, type Look, type Stay } from "../../kernel/index.ts";
+import { Refusal, type By, type Context, type Item, type Key, type Look, type Stay } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 
 export interface PrivateGate {
@@ -58,6 +59,10 @@ export function itemTalk(rule: ItemRule | undefined, on: Key, eye: Look, gate: P
 
 export const itemScope = (talk: ItemTalk): TargetPrivacy => "private" in talk ? talk.private ? "private" : "shared" : "unknown";
 export const barrierOf = (talk: ItemTalk) => talk.is === "open" ? null : talk.is === "closed" ? talk.says : itemRefusals[talk.is];
+
+export function mayResolveAll(here: Pick<Stay, "workspace" | "me" | "role">, by: By, allowed?: boolean) {
+  return !by.agent && (allowed === true || localRights(here, by).maintains);
+}
 
 export function writable(talk: ItemTalk) {
   if (talk.is !== "open") throw new Refusal(talk.is, barrierOf(talk)!);

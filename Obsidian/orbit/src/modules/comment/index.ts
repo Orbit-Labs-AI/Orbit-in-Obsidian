@@ -20,7 +20,7 @@ import { formerPaths, type ReadEnv } from "./read/match.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, resolveIdentity, sameSending, unsettled, type IdentitySource } from "./rules.ts";
 import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck } from "./privacy.ts";
-import { discussions, isItem, itemScope } from "./items.ts";
+import { discussions, isItem, itemScope, mayResolveAll } from "./items.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -326,7 +326,17 @@ export function createCommentModule(options: CommentOptions = {}) {
       },
       getThread: (input, eye) => readOneThread(input, eye, readEnv),
       listThreads: (input, eye) => readThreadList(input, eye, readEnv),
-      resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
+      resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread, also }, row, place) => {
+        if (also?.length) {
+          if (!isItem(row.on) || !mayResolveAll(context, tx.by, place.resolveAll)) throw new Refusal("not-allowed", resolveThread.refuses["not-allowed"]);
+          for (const key of new Set(also)) {
+            if (key === thread) continue;
+            const other = visibleThread(tx.visible, key);
+            if (!other) throw new Refusal("missing", itemRefusals.missing);
+            if (other.on !== row.on || other.$.private !== row.$.private || unsettled(other, ["on"])) throw new Refusal("other-item", resolveThread.refuses["other-item"]);
+            tx.change(threads, key, { resolved: true });
+          }
+        }
         tx.change(threads, thread, { resolved: true });
       }),
       deleteComment: changeComment(false),

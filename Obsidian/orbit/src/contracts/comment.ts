@@ -197,6 +197,7 @@ export const commentRefusals = {
 } as const satisfies Record<string, Name>;
 
 const deleteRefuses = {
+  ...itemRefusals,
   private: commentRefusals.private,
   "not-yours": commentRefusals["not-yours"],
   "old-record": commentRefusals["old-record"],
@@ -211,6 +212,7 @@ const chosen = [
   shape({ selection: key("selection") }, { zh: "窗口中选好的原文", en: "What was chosen in the window" }),
 ] as const;
 const notChosen = {
+  ...itemRefusals,
   "no-passage": commentRefusals["no-passage"],
   stale: commentRefusals.stale,
   unproven: commentRefusals.unproven,
@@ -267,7 +269,7 @@ export const replyTo = operation({
   }),
   output: shape({ comment: commentKey }),
   writes: [writes(comments, { create: true }), writes(threads, { fields: ["last", "resolved"], only: { resolved: [null] } })],
-  refuses: { empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"], "other-passage": commentRefusals["other-passage"] },
+  refuses: { ...itemRefusals, empty: commentRefusals.empty, taken: commentRefusals.taken, private: commentRefusals.private, "other-thread": commentRefusals["other-thread"], "other-passage": commentRefusals["other-passage"] },
   says: ({ text: body }, language) => language === "zh" ? `回复：“${start(body)}”` : `Reply: "${start(body)}"`,
   replaces: ["team/orbit-identity/operation/comment.reply", "personal/orbit-personal/operation/comment.reply"],
   example: { input: { thread: "thread:k7m2q9xd4p", text: "Confirmed against the latest sheet." } },
@@ -322,10 +324,14 @@ export const resolveThread = operation({
   does: "write",
   agent: "may",
   name: { zh: "解决讨论", en: "Resolve a thread" },
-  what: { zh: "把读过的讨论关上；你没看到的回复会让它重新打开。", en: "Closes a thread as you read it; a reply that you hadn’t seen opens it again." },
-  input: shape({ thread: threadKey }),
+  what: { zh: "解决读过的讨论。可同时解决同一条目里有权限的其他讨论，请提供每段的版本。没看到的回复会让讨论保持未解决。", en: "Resolve what you read. To include other threads on the same item, give each revision. Unseen replies keep their threads open." },
+  input: shape({ thread: threadKey, also: maybe(list(threadKey, 999, { zh: "一起解决的同条目讨论", en: "Other threads of this item to resolve together" })) }),
   writes: [writes(threads, { fields: ["resolved"], only: { resolved: [true] } })],
-  refuses: { private: commentRefusals.private },
+  refuses: {
+    ...itemRefusals, private: commentRefusals.private,
+    "other-item": { zh: "只能一起解决同一条目的讨论。", en: "Only threads on the same item can be resolved together." },
+    "not-allowed": { zh: "你不能一起解决这些讨论。", en: "You cannot resolve these threads together." },
+  },
   says: (_, language) => language === "zh" ? "把讨论标为已解决" : "Resolve the thread",
   replaces: ["team/orbit-identity/operation/comment.resolve", "personal/orbit-personal/operation/comment.resolve"],
   example: { input: { thread: "thread:k7m2q9xd4p" } },
@@ -340,7 +346,7 @@ export const reopenThread = operation({
   what: { zh: "让已解决的讨论继续。", en: "Lets a resolved thread go on." },
   input: shape({ thread: threadKey }),
   writes: [writes(threads, { fields: ["resolved"], only: { resolved: [null] } })],
-  refuses: { private: commentRefusals.private },
+  refuses: { ...itemRefusals, private: commentRefusals.private },
   says: (_, language) => language === "zh" ? "重新打开讨论" : "Reopen the thread",
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });

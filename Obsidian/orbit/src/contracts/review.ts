@@ -543,7 +543,6 @@ export const reviewModule = contract({
   operations: { approveReview, checkReview, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview },
   events: [reviewChanged, reviewCreated],
   gives: [
-    give(itemRules, { id: "review.talk", feature: "comment.in-item", data: { kind: "review" } }),
     command(approveReview, { needs: "note", icon: "check-circle" }),
     give(counted, { id: "review.counted", feature: "metrics.personal-reviews", data: { metrics } }),
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
@@ -552,6 +551,7 @@ export const reviewModule = contract({
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),
     way("menu", submitReview, { at: "file", group: "change", icon: "file-check" }),
+    give(itemRules, { id: "review.talk", feature: "comment.in-item", data: { kind: "review" } }),
     give(waitingPoint, { id: "review.waiting", feature: "inbox.review-actions", data: {} }),
   ],
   labels: { ...reviewFields, ...reviewStates },

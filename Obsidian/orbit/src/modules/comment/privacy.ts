@@ -7,7 +7,7 @@ import type { DeleteRefusal } from "./rules.ts";
 export type DiscussionChange = "content" | "visibility";
 export type CurrentPrivacy = (target: Key, change?: DiscussionChange, eye?: Look) => TargetPrivacy;
 export type PrivacyCheck = (target: Key, eye: Eye, change?: DiscussionChange) => TargetPrivacy | Promise<TargetPrivacy>;
-export type Destination = { readonly on: Key; readonly private: boolean };
+export type Destination = { readonly on: Key; readonly private: boolean; readonly resolveAll?: boolean };
 
 export function matchesScope(scope: TargetPrivacy, row: Thread, change: DiscussionChange = "content"): boolean {
   if (scope === (row.$.private ? "private" : "shared")) return true;
@@ -39,7 +39,9 @@ export function destinations(items: Discussions, privacy?: PrivacyCheck, current
     const scope = plan.private ? "private" : "shared";
     if (row && !matchesScope(scope, row, change)) refused();
     if (isItem(on)) {
-      if (itemScope(writable(items.current(on, eye))) !== scope) refused();
+      const talk = writable(items.current(on, eye));
+      if (itemScope(talk) !== scope) refused();
+      return { ...plan, resolveAll: talk.resolveAll === true };
     } else if (current && current(on, change, eye) !== scope) refused();
     return plan;
   };
@@ -58,7 +60,7 @@ export function destinations(items: Discussions, privacy?: PrivacyCheck, current
   };
 
   const onThread = <I extends { readonly thread: ThreadKey }, O = void>(
-    work: (tx: Tx, input: I, row: Thread) => O,
+    work: (tx: Tx, input: I, row: Thread, place: Destination) => O,
     onMissing?: (tx: Tx, input: I) => void,
     includeHidden = false,
   ) => ({
@@ -73,8 +75,8 @@ export function destinations(items: Discussions, privacy?: PrivacyCheck, current
         onMissing?.(tx, input);
         throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
       }
-      verify(plan, destinationOf(live), tx.visible, live);
-      return work(tx, input, live);
+      const place = verify(plan, destinationOf(live), tx.visible, live);
+      return work(tx, input, live, place);
     },
   });
 
