@@ -10,5 +10,5 @@ export const features = [
   {"id":"model.search-models","zh":"选择搜索用的模型","en":"Choose the models for search","what":"A model on this computer for the vectors and, if wanted, one that ranks the results. A provider's model is shown as not tried yet.","level":"advanced","platforms":{"mobile":"no: local models for vectors and ranking need a computer"}},
   {"id":"model.thinking","zh":"选择思考档位","en":"Choose the thinking level","what":"Only levels that the chosen model offers; one that it lacks is never replaced in silence.","platforms":"all"},
   {"id":"model.usage","zh":"查看模型用量和费用","en":"See tokens and cost of models","what":"By day, model and account on this device, estimated, with requests whose end or count nobody knows at their most.","level":"advanced","platforms":"all"},
-  {"id":"model.why-not","zh":"知道模型为什么用不了","en":"See why a model can't be used","what":"A sentence for each reason, with the way out beside it, before anything is sent.","platforms":"all"},
+  {"id":"model.why-not","zh":"知道模型为什么用不了","en":"See why a model can't be used","what":"A reason and a next step before sending, when a provider refuses a question, or when an answer breaks off.","platforms":"all"},
 ] as const satisfies readonly Feature<"model">[];
