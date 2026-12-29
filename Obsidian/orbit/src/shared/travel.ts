@@ -61,21 +61,19 @@ const kindName = (kind: string, language: "zh" | "en"): string => {
 const isPunct = (ch: string | undefined): boolean => ch !== undefined && /[\p{P}\p{S}]/u.test(ch);
 const isSpace = (ch: string | undefined): boolean => ch === undefined || /\s/u.test(ch);
 
-function fixEmphasis(text: string, part: { readonly from: number; readonly to: number; readonly style: string }, add: (from: number, to: number, insert: string) => void): void {
-  const raw = text.slice(part.from, part.to);
-  const width = part.style === "italic" ? 1 : 2;
-  const marker = raw.slice(0, width);
-  if (marker.length !== width || !raw.endsWith(marker) || !/^(\*{1,2}|_{1,2}|~{2})$/.test(marker)) return;
-  const contentFrom = part.from + width, contentTo = part.to - width;
+function fixMarker(text: string, from: number, to: number, marker: string, add: (from: number, to: number, insert: string) => void): void {
+  if (!text.startsWith(marker, from) || !text.endsWith(marker, to)) return;
+  const width = marker.length;
+  const contentFrom = from + width, contentTo = to - width;
   if (contentTo <= contentFrom) return;
   const leftOk = (first: number, before: string | undefined): boolean => !isSpace(text[first]) && (!isPunct(text[first]) || isSpace(before) || isPunct(before));
   const rightOk = (last: number, after: string | undefined): boolean => !isSpace(text[last - 1]) && (!isPunct(text[last - 1]) || isSpace(after) || isPunct(after));
   let lead = contentFrom, trail = contentTo;
-  if (!leftOk(lead, text[part.from - 1])) while (lead < trail - 1 && isPunct(text[lead])) lead++;
-  if (!rightOk(trail, text[part.to])) while (trail > lead + 1 && isPunct(text[trail - 1])) trail--;
+  if (!leftOk(lead, text[from - 1])) while (lead < trail - 1 && isPunct(text[lead])) lead++;
+  if (!rightOk(trail, text[to])) while (trail > lead + 1 && isPunct(text[trail - 1])) trail--;
   if (lead >= trail) return;
-  const beforeOpen = lead > contentFrom ? text[lead - 1] : text[part.from - 1];
-  const afterClose = trail < contentTo ? text[trail] : text[part.to];
+  const beforeOpen = lead > contentFrom ? text[lead - 1] : text[from - 1];
+  const afterClose = trail < contentTo ? text[trail] : text[to];
   const left = !isSpace(text[lead]) && (!isPunct(text[lead]) || isSpace(beforeOpen) || isPunct(beforeOpen));
   const right = !isSpace(text[trail - 1]) && (!isPunct(text[trail - 1]) || isSpace(afterClose) || isPunct(afterClose));
   if (!left || !right) return;
@@ -85,8 +83,16 @@ function fixEmphasis(text: string, part: { readonly from: number; readonly to: n
     const closeLeft = !isSpace(afterClose) && (!isPunct(afterClose) || isSpace(text[trail - 1]) || isPunct(text[trail - 1]));
     if (closeLeft && !isPunct(afterClose)) return;
   }
-  if (lead > contentFrom) add(part.from, lead, text.slice(contentFrom, lead) + marker);
-  if (trail < contentTo) add(trail, part.to, marker + text.slice(trail, contentTo));
+  if (lead > contentFrom) add(from, lead, text.slice(contentFrom, lead) + marker);
+  if (trail < contentTo) add(trail, to, marker + text.slice(trail, contentTo));
+}
+
+function fixEmphasis(text: string, part: { readonly from: number; readonly to: number; readonly style: string }, add: (from: number, to: number, insert: string) => void): void {
+  const raw = text.slice(part.from, part.to);
+  const width = part.style === "italic" ? 1 : 2;
+  const marker = raw.slice(0, width);
+  if (marker.length !== width || !/^(\*{1,2}|_{1,2}|~{2})$/.test(marker)) return;
+  fixMarker(text, part.from, part.to, marker, add);
 }
 
 function inlineParts(tree: MarkdownTree): readonly { readonly block: Block; readonly part: Extract<ReturnType<MarkdownTree["inline"]>[number], { kind: "emphasis" | "highlight" | "footnote" }> }[] {
@@ -119,7 +125,9 @@ export const travel: Travel = (text, ways) => {
     if (!match) continue;
     const start = loc.own.from + match.index, end = loc.own.to;
     const prefix = own.slice(0, match.index), blank = prefix.replace(/[ \t]+$/, "");
-    const kind = match[1]!, title = (match[3] ?? "").trimEnd();
+    const kind = match[1]!, rawTitle = (match[3] ?? "").trimEnd();
+    const shownTitle = tree.shown(block).map((span) => text.slice(span.from, span.to)).join("");
+    const title = shownTitle || rawTitle;
     const mapped = alertKinds[kind.toLowerCase()];
     if (ways.reader === "github" && !nested && mapped) {
       let insert = "[!" + mapped + "]";
@@ -169,10 +177,33 @@ export const travel: Travel = (text, ways) => {
     definitions.push("[^" + label + "]: " + part.label);
   }
 
+  const emphasis = parts.filter(({ part }) => part.kind === "emphasis" && !guards(part.from, part.to));
+  const crosses = (p: { readonly from: number; readonly to: number }, q: { readonly from: number; readonly to: number }): boolean =>
+    (p.from < q.from && q.from < p.to && p.to < q.to) || (q.from < p.from && p.from < q.to && q.to < p.to);
+  const crossing = new Set<number>();
+  for (let i = 0; i < emphasis.length; i++) for (let j = i + 1; j < emphasis.length; j++) {
+    if (crosses(emphasis[i]!.part, emphasis[j]!.part)) { crossing.add(i); crossing.add(j); }
+  }
+  const grouped = new Set<number>();
+  for (let i = 0; i < emphasis.length; i++) {
+    if (!crossing.has(i) || grouped.has(i)) continue;
+    const group = [i];
+    grouped.add(i);
+    for (let j = i + 1; j < emphasis.length; j++) {
+      if (grouped.has(j)) continue;
+      if (group.some((k) => crosses(emphasis[k]!.part, emphasis[j]!.part))) { group.push(j); grouped.add(j); }
+    }
+    const from = Math.min(...group.map((k) => emphasis[k]!.part.from)), to = Math.max(...group.map((k) => emphasis[k]!.part.to));
+    const raw = text.slice(from, to);
+    const leadRun = /^[*_~]+/.exec(raw)?.[0], trailRun = /[*_~]+$/.exec(raw)?.[0];
+    if (leadRun && leadRun === trailRun && !guards(from, to)) fixMarker(text, from, to, leadRun, (f, t, insert) => { if (!guards(f, t)) add(f, t, insert); });
+  }
+  for (let i = 0; i < emphasis.length; i++) {
+    if (crossing.has(i)) continue;
+    fixEmphasis(text, emphasis[i]!.part, (from, to, insert) => { if (!guards(from, to)) add(from, to, insert); });
+  }
   for (const { part } of parts) {
-    if (part.kind === "emphasis") {
-      if (!guards(part.from, part.to)) fixEmphasis(text, part, (from, to, insert) => { if (!guards(from, to)) add(from, to, insert); });
-    } else if (part.kind === "highlight") {
+    if (part.kind === "highlight") {
       if (guards(part.from, part.to)) continue;
       const contentFrom = part.from + 2, contentTo = part.to - 2;
       if (contentTo <= contentFrom || !text.startsWith("==", part.from) || !text.endsWith("==", part.to)) continue;
@@ -214,15 +245,16 @@ export const travel: Travel = (text, ways) => {
     const loc = tree.locate(block);
     const lineStart = text.lastIndexOf("\n", loc.from - 1) + 1;
     const prefix = text.slice(lineStart, loc.from);
+    const blankLine = (line: string): boolean => /^[ \t>]*$/.test(line);
     if (lineStart > 0) {
       const before = text.slice(text.lastIndexOf("\n", lineStart - 2) + 1, lineStart - 1);
-      if (before.trim() !== "") add(loc.from, loc.from, "\n" + prefix);
+      if (!blankLine(before)) add(loc.from, loc.from, "\n" + prefix);
     }
     if (loc.to < text.length && text[loc.to] === "\n") {
       const nextStart = loc.to + 1;
       const nextEnd = text.indexOf("\n", nextStart);
       const after = text.slice(nextStart, nextEnd < 0 ? text.length : nextEnd);
-      if (after.trim() !== "") add(loc.to, loc.to, "\n" + prefix);
+      if (!blankLine(after)) add(loc.to, loc.to, "\n" + prefix);
     }
   }
 
