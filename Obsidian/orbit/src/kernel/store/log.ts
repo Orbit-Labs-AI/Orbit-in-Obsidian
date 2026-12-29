@@ -185,7 +185,10 @@ export class Log {
       if (writer === this.personal) raw = await this.#host.local.read(name);
       raw ??= await this.#host.disk.read(name);
     } catch (error) { return writer === this.personal ? "private file cannot be read" : `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
-    if (raw === undefined) return "missing file";
+    return raw === undefined ? "missing file" : this.decode(name, raw, true);
+  }
+  async decode(name: string, raw: string, learn = false): Promise<Content> {
+    const writer = this.#writer(name);
     const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
     const damaged = !sum || await this.#hash(text) !== sum;
     const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
@@ -202,7 +205,7 @@ export class Log {
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
         if (writer === this.personal && !this.#belongs(entry)) { foreign = !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : foreign || HIDDEN; continue; }
         acts.push(entry);
-        if (seal.sum && this.#markers.has(seal.sum)) {
+        if (learn && seal.sum && this.#markers.has(seal.sum)) {
           if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }
           this.origins.add(...splitId(entry.act));
           this.captured.add(seal.sum);

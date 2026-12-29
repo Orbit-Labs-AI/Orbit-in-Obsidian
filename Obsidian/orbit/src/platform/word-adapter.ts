@@ -1,16 +1,6 @@
 import { Component, MarkdownRenderer, Platform, TFile, type App, type Plugin } from "obsidian";
 
-export interface WordDesktopBackend {
-  pickWordSavePath(defaultName: string, lastDir?: string): Promise<string | null>;
-  pickWordFolder(lastDir?: string): Promise<string | null>;
-  openWordPath(targetPath: string): void;
-  writeWordFile(targetPath: string, bytes: Uint8Array): Promise<void>;
-  listDirNames(dirPath: string): Promise<string[]>;
-  isAbsolutePath(targetPath: string): boolean;
-  normalizePath(targetPath: string): string;
-  joinPath(...parts: string[]): string;
-  dirnamePath(targetPath: string): string;
-}
+import { exportFolder } from "./export-files.ts";
 
 export interface RenderedDiagramImage {
   readonly svg: string;
@@ -27,7 +17,6 @@ export interface DrawnPicture {
 
 export interface WordHostAdapter {
   readonly isMobile: boolean;
-  desktop(): Promise<WordDesktopBackend | null>;
   readBinaryAsset(assetPath: string): Promise<Uint8Array | null>;
   rasterizeSvg?(svg: string, width: number, height: number): Promise<Uint8Array | null>;
   pictureToPng?(bytes: Uint8Array, type: string): Promise<DrawnPicture | null>;
@@ -37,24 +26,6 @@ export interface WordHostAdapter {
 
 interface AppInternals {
   isMobile?: boolean;
-}
-
-function cleanFileName(name: string): string {
-  return String(name).replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
-}
-
-function parseSvgSize(svg: string): { width: number; height: number } {
-  const vb = /viewBox=["']\s*([\d.eE+-]+)[,\s]+([\d.eE+-]+)[,\s]+([\d.eE+-]+)[,\s]+([\d.eE+-]+)\s*["']/i.exec(svg);
-  const wAttr = /\bwidth=["']\s*([\d.]+)/i.exec(svg);
-  const hAttr = /\bheight=["']\s*([\d.]+)/i.exec(svg);
-  const vw = vb ? Number.parseFloat(vb[3]!) : 0;
-  const vh = vb ? Number.parseFloat(vb[4]!) : 0;
-  const w = wAttr ? Number.parseFloat(wAttr[1]!) : vw;
-  const h = hAttr ? Number.parseFloat(hAttr[1]!) : vh;
-  return {
-    width: Number.isFinite(w) && w > 0 ? Math.round(w) : 480,
-    height: Number.isFinite(h) && h > 0 ? Math.round(h) : 260,
-  };
 }
 
 async function drawAsPng(
@@ -134,10 +105,14 @@ async function renderMermaidInObsidian(app: App, source: string, sourcePath: str
     const clone = svgEl.cloneNode(true) as SVGSVGElement;
     if (!clone.getAttribute("xmlns")) clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     const rect = svgEl.getBoundingClientRect();
-    const rawSvg = new XMLSerializer().serializeToString(clone);
-    const parsed = parseSvgSize(rawSvg);
-    const width = rect.width > 10 ? Math.round(rect.width) : parsed.width;
-    const height = rect.height > 10 ? Math.round(rect.height) : parsed.height;
+    const dimension = (key: "width" | "height", fallback: number) => {
+      if (rect[key] > 10) return Math.round(rect[key]);
+      const declared = Number.parseFloat(clone.getAttribute(key) ?? "");
+      const value = declared > 0 ? declared : clone.viewBox.baseVal[key];
+      return value > 0 ? Math.round(value) : fallback;
+    };
+    const width = dimension("width", 480);
+    const height = dimension("height", 260);
     if (!clone.getAttribute("width")) clone.setAttribute("width", String(width));
     if (!clone.getAttribute("height")) clone.setAttribute("height", String(height));
     const finalSvg = new XMLSerializer().serializeToString(clone);
@@ -160,18 +135,9 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
   const app = plugin.app;
   const appInternals = app as unknown as AppInternals;
   const isMobile = Boolean(Platform.isMobile || appInternals.isMobile);
-  let desktopPromise: Promise<WordDesktopBackend> | null = null;
 
   return {
     isMobile,
-
-    async desktop(): Promise<WordDesktopBackend | null> {
-      if (isMobile) return null;
-      if (!desktopPromise) {
-        desktopPromise = import("./desktop/word-desktop.ts").then(mod => mod.createDesktopWordBackend());
-      }
-      return desktopPromise;
-    },
 
     async readBinaryAsset(assetPath: string): Promise<Uint8Array | null> {
       const target = app.vault.getAbstractFileByPath(assetPath);
@@ -189,15 +155,13 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
     },
 
     async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string> {
-      const base = cleanFileName(defaultName).replace(/\.docx$/i, "");
-      const prefix = folderPath && folderPath !== "/" ? folderPath.replace(/\/+$/, "") + "/" : "";
-      let candidate = prefix + base + ".docx";
-      for (let n = 2; await app.vault.adapter.exists(candidate); n++) {
-        candidate = prefix + base + " " + n + ".docx";
-      }
-      const copy = new Uint8Array(bytes.byteLength);
-      copy.set(bytes);
-      await app.vault.createBinary(candidate, copy.buffer);
+      const dir = folderPath?.replace(/\/+$/, "") || "/";
+      const { files, folders } = await app.vault.adapter.list(dir);
+      const names = [...files, ...folders].map(path => path.slice(path.lastIndexOf("/") + 1));
+      const folder = exportFolder(dir, names, (parent, name) => parent === "/" ? name : parent + "/" + name);
+      let candidate = folder.reserve(defaultName, "docx");
+      while (await app.vault.adapter.exists(candidate)) candidate = folder.reserve(defaultName, "docx");
+      await app.vault.createBinary(candidate, new Uint8Array(bytes).buffer);
       return candidate;
     },
   };
