@@ -673,6 +673,7 @@ export class Store {
     if (team) {
       this.log.checkWriter = act => act.do.some(c => !!this.#schemas.get(c.in)?.teamRight);
       this.teamRights = new TeamRights({
+        canCheck: !!host.keys,
         order: () => this.#order,
         proof: act => {
           const signedBy = this.log.signers.get(act) ?? null, here = act.device === this.device && (this.log.justWritten.has(act) || this.origin(act));
