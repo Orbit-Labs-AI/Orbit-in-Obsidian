@@ -1,5 +1,6 @@
-import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
+import { isActive, reasons, requests, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
 import { answers, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
+import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
@@ -50,7 +51,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const afterDrawing = (work: () => unknown): void => { void Promise.resolve().then(() => life.ended ? undefined : work()); };
   life.effect(() => { for (const { request } of kept.value) afterDrawing(() => look(request)); });
   life.effect(() => {
-    for (const { request, state: is } of found.value) if (is === "answered" && !undos.peek().has(request)) {
+    if (done) for (const { request, state: is } of found.value) if (is === "answered" && !undos.peek().has(request)) {
       afterDrawing(async () => {
         const undo = await answering.undoing(request, stay);
         if (undo && !life.ended) undos.value = new Map(undos.peek()).set(request, undo);
@@ -91,7 +92,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const one = ({ request, state: is, why }: RequestSeen): Child[] => {
     const waits = kept.value.find(row => row.request === request), undo = undos.value.get(request), said = trouble.value?.request === request && trouble.value.says;
     const asks = waits?.why === "asks", isDone = is === "answered" && !waits;
-    if (isDone && !done && !undo && !said) return [];
+    if (isDone && !done) return [];
     const label = fill(words.is, { state: asks ? words.asks : isDone && undo === "undone" ? words.undone : both(states[is]) });
     const reason = said || (waits?.says ? both(waits.says) : waits?.why && waits.why !== "broken" ? both(keptWhys[waits.why]) : why && both(reasons[why]));
     return [
@@ -109,6 +110,21 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   };
   return () => found.value.toSorted((a, b) => a.at < b.at ? -1 : 1).flatMap(one);
 }
+
+/** In a thread the answer has a name of its own, and Undo stands beside it. */
+export const undoBeside = (answering: Answering): NonNullable<BelowCode["acts"]> => (stay, show) => {
+  const acts = new Map<Key, readonly CommentAct[]>(), tell = (): void => { if (!over) show(new Map(acts)); };
+  let over = false;
+  const stop = stay.live(requests, { where: row => row.state === "answered" }, rows => {
+    for (const { request, answer } of rows) if (answer && !acts.has(answer)) void Promise.resolve().then(async () => {
+      const undo = await answering.undoing(request, stay);
+      if (!undo) return;
+      acts.set(answer, [{ id: "undo-answer", icon: "undo-2", name: { zh: words.undo[0], en: words.undo[1] }, async run(press) { await undo(press); acts.delete(answer); tell(); } }]);
+      tell();
+    });
+  });
+  return () => { over = true; stop(); };
+};
 
 export const drawRequests = (answering: Answering, around: () => Around): Draw => (screen, stay) => {
   const at = around();

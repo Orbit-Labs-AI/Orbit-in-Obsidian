@@ -1,7 +1,7 @@
 import {
   byPerson, collection, command, contract, dialog, digest, either, event, flag, give, json, key, list, maybe, one, operation, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Draw, Key, Name, Of, Rec } from "../kernel/index.ts";
+import type { Draw, Gesture, Key, Name, Of, Rec, Stay, Stop } from "../kernel/index.ts";
 import { parts } from "./detail.ts";
 import { tasks } from "./task.ts";
 
@@ -320,7 +320,13 @@ export const commentWindowDialog = dialog({
 });
 
 export interface BelowComment { readonly on: CommentKey }
-export const below = point<Record<never, never>, { readonly draw: Draw }>({
+/** What one can do with a comment, shown beside its name. */
+export interface CommentAct { readonly id: string; readonly icon: string; readonly name: Name; run(press: Gesture | undefined): Promise<void> }
+export interface BelowCode {
+  readonly draw: Draw;
+  acts?(stay: Stay, show: (acts: ReadonlyMap<Key, readonly CommentAct[]>) => void): Stop;
+}
+export const below = point<Record<never, never>, BelowCode>({
   id: "comment.below", feature: "comment.reply", name: { zh: "评论下方的内容", en: "What stands below a comment" }, eager: true,
 });
 

@@ -29,7 +29,7 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 - While the agent works: the state, Stop, and the words as they grow. They are no part of the thread or the note until the answer is written. Once writing has begun there is no Stop.
 - Without an answer: the reason in words. What was kept stands there with Replace the passage or Put it in its place, and Throw it away. If the passage has changed, a press writes nothing and the page shows what stands there now.
-- After the answer: Undo the answer, only while a dry run of `ops.undo` or `docmodel.patch` accepts it. It takes back this one answer and nothing that was typed since; a passage that somebody changed since stays, with the reason. The way back is held in memory, so after a restart it is no longer offered.
+- After the answer: Undo the answer, in a thread beside the name of the answer (`acts` of `comment.below`), elsewhere beside the state; only while a dry run of `ops.undo` or `docmodel.patch` accepts it. It takes back this one answer and nothing that was typed since; a passage that somebody changed since stays, with the reason. The way back is held in memory, so after a restart it is no longer offered.
 
 ## The answer
 

@@ -1,6 +1,6 @@
 import {
   below, commentRefusals, comments, deleteComment, deleteThread, openNew, reopenThread, resolveThread,
-  restoreComment, restoreThread, threads, type BelowComment, type CommentKey, type ThreadKey,
+  restoreComment, restoreThread, threads, type BelowCode, type BelowComment, type CommentAct, type CommentKey, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import type { Asker } from "../../../contracts/mention.ts";
@@ -203,7 +203,14 @@ function windowOf(
     pressed = false;
     return focus;
   };
-  const others = watch<readonly Item<unknown, { readonly draw: Draw }>[]>(show => stay.items(below, show), []);
+  const others = watch<readonly Item<unknown, BelowCode>[]>(show => stay.items(below, show), []), acts = state<ReadonlyMap<string, ReadonlyMap<Key, readonly CommentAct[]>>>(new Map());
+  life.effect(() => {
+    const stops = others.value.flatMap(({ id, code }) => code?.acts ? [code.acts(stay, found => { acts.value = new Map(acts.peek()).set(id, found); })] : []);
+    return () => { for (const stop of stops) stop(); };
+  });
+  const actsOn = (on: CommentKey): ThreadEntryAction[] => [...acts.value.values()].flatMap(found => found.get(on) ?? []).map(({ id, icon, name, run }) => ({
+    id, icon, label: both(name), onPress: async ({ event }) => { problem.value = null; try { await run(byPerson(event)); } catch (error) { fail(error); } },
+  }));
   const beneath = (on: CommentKey): Child => [
     unasked.under(on),
     ...others.value.flatMap(({ id, code }) => code ? h(Native, { key: id, mount: (element: HTMLElement, own: Life) => inlay(code.draw, element, own, stay, { host, input: { on } satisfies BelowComment, pressed: byPerson }) }) : []),
@@ -212,7 +219,7 @@ function windowOf(
     const { made } = row.$, { person, agent } = authorOf(made) ?? {}, me = samePerson(made, stay.me) && !made.old;
     const known = person === undefined ? say(words.somebody) : stay.nameOf(person), name = me && known === person ? say(words.me) : known;
     const agentLabel = agent ? (agentName?.(made) ?? say(words.agent)) : undefined;
-    const actions: ThreadEntryAction[] = [{
+    const actions: ThreadEntryAction[] = [...actsOn(row.comment), {
       id: "copy",
       icon: "copy",
       label: words.copy,
