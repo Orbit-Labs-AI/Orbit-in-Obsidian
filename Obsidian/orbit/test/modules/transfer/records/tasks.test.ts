@@ -304,18 +304,98 @@ test("a Personal edit after an imported deletion is shown with its new words but
   await device.close();
 });
 
-test("a task from a private page waits even if its log file is shared", { tags: ["task.legacy-records"] }, async () => {
+test("a task from a private page goes only into the private log even if its old log was shared", { tags: ["task.legacy-records"] }, async () => {
   const { run, host, reports, expected, device, orbit } = await setup("personal-0.0.12");
   const task = expected.collections.tasks.find(one => one.origin === "task-db" && one.relatedPages.length)!;
   const page = task.relatedPages[0];
   host.private = path => path === page;
   const result = await run();
-  assert.equal(result.status, "partial");
-  assert.ok(!result.keys.includes(keyOf(task.oldId)));
-  assert.ok(reports[0]!.counts.some(c => c.kind === tasks.id && c.waiting > 0));
-  assert.ok(!orbit.me.get(tasks, keyOf(task.oldId)));
-  host.private = () => false;
-  assert.ok((await run()).added.includes(keyOf(task.oldId)));
+  const key = keyOf(task.oldId);
+  assert.ok(!result.keys.includes(key));
+  assert.ok(reports[0]!.private?.added.includes(key));
+  assert.ok(orbit.me.get(tasks, key)?.$.private);
+  assert.ok(device.disk.names("private/log").length);
+  assert.ok(![...orbit.me.all(tasks, "shared")].some(row => row.key === key));
+  assert.deepEqual((await run()).added, []);
+  assert.deepEqual(reports.at(-1)!.private?.added, []);
+  await device.close();
+});
+
+test("a private Team page is in the person's log and report only, including its unread words", { tags: ["transfer.import-records", "task.legacy-records"] }, async () => {
+  const { files, host, run, reports, device, orbit, notices } = await setup("team-dev23");
+  files.clear();
+  const visible = keyOf(uuid(1)), secret = keyOf(uuid(2));
+  files.set("Docs/Plan.md", Buffer.from(`---\norbit_kind: document-task\norbit_document_id: ${uuid(1)}\n---\n`));
+  host.private = path => path.startsWith("Secret/");
+  const expected = await run();
+  files.set("Secret/NeverShare.md", Buffer.from(`---\norbit_kind: document-task\norbit_document_id: ${uuid(2)}\norbit_cycle: weekly\norbit_mystery: NeverShare\n---\n`));
+  assert.deepEqual(await run(), { ...expected, added: [] });
+  assert.equal(orbit.me.get(tasks, secret)?.$.private, true);
+  assert.deepEqual([...orbit.me.all(tasks, "shared")].map(row => row.key), [visible]);
+  const { private: own, ...shared } = reports.at(-1)!;
+  assert.deepEqual(own?.added, [secret]);
+  assert.ok(own?.remarks.some(row => row.words?.includes("NeverShare")));
+  assert.deepEqual(shared.counts.find(c => c.kind === tasks.id)?.seen, 1);
+  assert.ok(!JSON.stringify(shared).includes("NeverShare"));
+  assert.ok(!device.disk.names("log").some(path => device.disk.peek(path)?.includes("NeverShare")));
+  assert.equal(notices.length, 1);
+  await device.close();
+});
+
+test("a private copy cannot choose the words or maker of the shared copy with the same ID", { tags: ["task.legacy-records"] }, async () => {
+  const { files, host, run, reports, orbit, device } = await setup("team-dev23");
+  files.clear();
+  host.private = path => path.startsWith("Secret/");
+  files.set(taskPath, Buffer.from(pageOf([{ data: old(1, { title: "Public" }) }])));
+  files.set("Secret/" + taskPath, Buffer.from(pageOf([{ data: old(1, { title: "Secret words", owner: "maya", createdBy: "maya",
+    createdAt: "2026-06-10T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" }) }])));
+  const result = await run();
+  assert.deepEqual(result.keys, [keyOf(uuid(1))]);
+  assert.equal(orbit.me.get(tasks, keyOf(uuid(1)))?.title, "Public");
+  const other = reports.at(-1)!.private?.keys[0] as TaskKey;
+  assert.ok(other && other !== keyOf(uuid(1)));
+  assert.equal(orbit.me.get(tasks, other)?.title, "Secret words");
+  assert.deepEqual((await run()).added, []);
+  assert.ok(!device.disk.names("log").some(path => device.disk.peek(path)?.includes("Secret words")));
+  await device.close();
+});
+
+test("a private collision or a refused shared reference holds back only that record", { tags: ["task.legacy-records"] }, async () => {
+  const { files, run, device, orbit, world, reports } = await setup("team-dev23", undefined, "linwei");
+  files.clear();
+  await world.finish(orbit.part("task").start());
+  const key = keyOf(uuid(8)), change = orbit.store.table(tasks).change(key, { title: "Mine", rank: "a", status: "todo", priority: "none", archived: false }, true);
+  await world.finish(orbit.store.commit({ by: { person: "linwei" }, via: "window", op: "task.create", do: [change] }, undefined, undefined, true));
+  files.set(taskPath, Buffer.from(pageOf([
+    { data: old(8, { title: "Shared", owner: "maya", createdBy: "maya" }) },
+    { data: old(9, { title: "See Orbit/private/files/secret.md" }) },
+    { data: old(10) },
+  ])));
+  const result = await run();
+  assert.deepEqual(result.keys, [keyOf(uuid(10))]);
+  assert.equal(orbit.me.get(tasks, key)?.title, "Mine");
+  assert.ok(!JSON.stringify(result).includes(key));
+  assert.ok(reports[0]!.private?.remarks.some(row => row.id === key && row.is === "private-collision"));
+  assert.ok(reports[0]!.remarks.some(row => row.id === keyOf(uuid(9)) && row.is === "private"));
+  assert.deepEqual([...orbit.me.all(tasks, "shared")].map(row => row.key), [keyOf(uuid(10))]);
+  await device.close();
+});
+
+test("an old task sharing a local key gets its own stable key, never injects list members", { tags: ["transfer.keep-both-tasks"] }, async () => {
+  const { files, run, device, orbit, world } = await setup("accident-cut-file", undefined, "linwei");
+  files.clear();
+  await world.finish(orbit.part("task").start());
+  const key = keyOf(uuid(1));
+  const change = orbit.store.table(tasks).change(key, { title: "Here", rank: "a", status: "todo", priority: "none", archived: false }, true);
+  await world.finish(orbit.store.commit({ by: { person: "linwei" }, via: "window", op: "task.create", do: [change] }));
+  files.set(taskPath, Buffer.from(pageOf([{ data: old(1, { title: "There", labels: ["red"], blockedBy: [uuid(55)] }) }])));
+  const result = await run(), imported = result.added[0] as TaskKey;
+  assert.notEqual(imported, key);
+  assert.equal(orbit.me.get(tasks, imported)?.title, "There");
+  const local = orbit.me.get(tasks, key)!;
+  assert.deepEqual([local.title, local.tags, local.prerequisites, local.$.open], ["Here", [], [], []]);
+  assert.deepEqual((await run()).added, []);
+  assert.deepEqual((await run()).keys, [imported]);
   await device.close();
 });
 

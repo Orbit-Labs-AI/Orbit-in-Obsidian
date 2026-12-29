@@ -234,7 +234,7 @@ test("when both programs edited the same title the choice survives a second read
   await device.close();
 });
 
-test("only public words enter the log, seven unread rows count once each, paths resolve register first then moves", { tags: ["transfer.import-records"] }, async () => {
+test("only public words enter the shared log, seven unread rows count once each, paths resolve register first then moves", { tags: ["transfer.import-records"] }, async () => {
   const lookups: string[] = [];
   const { run, device, host, reports } = await setup("accident-cut-file", {
     ...roots, async *read(source) {
@@ -248,7 +248,9 @@ test("only public words enter the log, seven unread rows count once each, paths 
   const result = await run(), report = reports[0]!;
   assert.equal(result.keys.length, 0);
   assert.deepEqual(lookups, ["today.md", "former.md", "former.md:then", "today.md"]);
-  assert.deepEqual(report.counts.find(r => r.kind === rows.id), { kind: rows.id, seen: 8, here: 0, deleted: 0, added: 0, unread: 7, waiting: 1 });
+  assert.deepEqual(report.counts.find(r => r.kind === rows.id), { kind: rows.id, seen: 7, here: 0, deleted: 0, added: 0, unread: 7, waiting: 0 });
+  assert.equal(report.private?.counts.find(r => r.kind === rows.id)?.seen, 1);
+  assert.ok(!result.warnings.includes("private"));
   assert.deepEqual(report.remarks.filter(r => r.line).map(r => r.words), Array.from({ length: 7 }, (_, i) => "word " + (i + 1)));
   assert.ok(!JSON.stringify(result).includes("word "));
   assert.equal([...device.orbit.me.all(rows)].length, 0);

@@ -1,5 +1,6 @@
 export type { Act, ActId, By, Change } from "./store/act.ts";
 export { digest } from "./store/act.ts";
+export { same } from "./store/table.ts";
 export type { Clock, Disk, Host, Keys } from "./store/host.ts";
 export { profile, writeWhole } from "./store/host.ts";
 export { beforeSharing, privatePath } from "./store/private.ts";

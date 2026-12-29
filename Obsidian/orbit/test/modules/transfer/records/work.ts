@@ -12,7 +12,7 @@ const read = operation({ id: "transfer.run", feature: "transfer.import-task-list
 const of = contract({ id: "transfer", name, points: [oldKinds], operations: { read } });
 
 export async function setup(store: string, world = new World(), person = "keeper", reverse = false) {
-  const state = oldStore(store), { host, expected } = state;
+  const state = oldStore(store), { host, expected } = state, notices: string[] = [];
   const request = { edition: expected.edition as "team" | "personal" | "mixed", missingFields: [], dryRun: false };
   let result: Awaited<ReturnType<ReturnType<typeof recordMigrator>>>;
   const device = new Device(world, [...taskModules, { of, load: async () => ({ default: implement(of, context => {
@@ -23,12 +23,12 @@ export async function setup(store: string, world = new World(), person = "keeper
       assert.ok(kinds.some(kind => kind.writer.of === tasks), "the task owner must contribute its reader");
       result = await recordMigrator(host, turn, reverse ? kinds.toReversed() : kinds)(request);
     } } } };
-  }) }) }], person);
+  }) }) }], person, { privacy: { tell: words => { notices.push(words.en); } } });
   device.setup = (): Setup => ({ person, workspace: { kind: host.workspace, name: "" }, environment: { role: "maintainer" } });
   const orbit = await device.open();
   async function run() {
     await world.finish(orbit.me.call(read, {}, { press: orbit.press() }));
     return result;
   }
-  return { ...state, device, world, orbit, run, request };
+  return { ...state, device, world, orbit, run, request, notices };
 }

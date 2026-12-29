@@ -529,6 +529,7 @@ export class Gate {
     const pressed = options.press ? typeof binding !== "string" && this.#presses.delete(options.press) &&
       (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note)) :
       !!caller.importing && operation.does === "write" && "imports" in operation && !!operation.imports;
+    if ("imports" in operation && operation.imports && caller.by.person !== this.#store.person) throw privateRead();
     if (!pressed && (caller.via === "note" || (operation.agent === "never" && !("legacy" in operation) && (!options.dry || "imports" in operation && operation.imports)))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
     if (!this.#store.ready && (operation.does === "write" || options.key)) await this.#store.look();

@@ -39,7 +39,7 @@ const isSecond = (isMention: boolean, ...signs: readonly (readonly [unknown, unk
 const madeTwice = (a: OldTask, b: OldTask) => isSecond(a.sourceId !== "" && a.sourceId === b.sourceId, [time(a.createdAt), time(b.createdAt)], [a.createdBy, b.createdBy]);
 
 export const settle = uninterrupted(settleSteps);
-export function *settleSteps(pages: readonly OldPage[], logs: OldTasks = { tasks: [], remarks: [] }, earlier?: Earlier): Generator<void, OldTasks> {
+export function *settleSteps(pages: readonly OldPage[], logs: OldTasks = { tasks: [], remarks: [] }, earlier?: Earlier): Generator<void, { tasks: OldTask[]; remarks: Remark[] }> {
   const remarks: Remark[] = [...logs.remarks], tasks = new Map<string, OldTask>(), versions = new Map<string, Version[]>(), names: Names = new Map(), ordered = sortPages(pages);
   for (const page of ordered) {
     remarks.push(...page.remarks);

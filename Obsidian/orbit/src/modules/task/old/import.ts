@@ -132,43 +132,93 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
     logs.length = 0;
     const history = await inTurns(journalTasks(journal, remarks), source.pause);
     journal.length = 0;
-    const pending: Gone[] = [];
-    const all = await inTurns(settleSteps(notes.map(page => ({ ...page, tasks: page.tasks.map(join) })),
-      { ...events, tasks: [...events.tasks, ...history], remarks: [...remarks, ...events.remarks] },
-      { person: source.person, removed: deletion => pending.push(deletion), made: id => (look.get(tasks, taskKey(id)) ?? look.deleted(tasks, taskKey(id)))?.$.made }), source.pause);
+    const parts = () => ({ pages: [] as OldPage[], tasks: [] as OldTask[], gone: [] as Gone[], remarks: [] as Remark[] });
+    const shared = parts(), personal = parts(), privateIds = new Set<string>();
+    const hidden = (path: string, at: string) => {
+      source.file(path, at);
+      return source.private(path);
+    };
+    const side = (task: OldTask) => {
+      const at = task.updatedAt || task.createdAt;
+      if (![task.place.path, task.note, task.home?.path, ...task.links].some(path => path && hidden(path, at))) return shared;
+      privateIds.add(task.id);
+      return personal;
+    };
+    let checked = 0;
+    for (const page of notes) {
+      const home = hidden(page.path, "") ? personal : shared;
+      const visible: OldTask[] = [], hiddenTasks: OldTask[] = [];
+      for (const entry of page.tasks) {
+        if (++checked % 64 === 0) await source.pause();
+        const task = join(entry);
+        (side(task) === shared && home === shared ? visible : hiddenTasks).push(task);
+      }
+      for (const scope of [shared, personal]) {
+        const tasks = scope === shared ? visible : hiddenTasks;
+        if (tasks.length || home === scope && page.boxes.length) scope.pages.push({ ...page, tasks, boxes: home === scope ? page.boxes : [], remarks: [] });
+      }
+      for (const remark of page.remarks) (remark.id && privateIds.has(remark.id) ? personal : home).remarks.push(remark);
+    }
+    for (const list of [events.tasks, history]) for (const task of list) {
+      if (++checked % 64 === 0) await source.pause();
+      side(task).tasks.push(task);
+    }
+    for (const deletion of events.gone ?? []) (privateIds.has(deletion.id) || source.private(deletion.place.path) ? personal : shared).gone.push(deletion);
+    for (const list of [remarks, events.remarks]) for (const remark of list) {
+      const mine = remark.id && privateIds.has(remark.id) || remark.path && source.private(remark.path);
+      (mine ? personal : shared).remarks.push(remark);
+    }
     notes.length = history.length = remarks.length = 0;
-    const held = (old: OldTask) => [old.place.path, old.note, old.home?.path, ...old.links].some(path => path && source.private(path));
-    const counted = new Set<string>();
-    for (const task of all.tasks) {
-      if (counted.size % 128 === 127) await source.pause();
-      counted.add(task.id);
-      if (!mention || !task.project.trim()) continue;
-      for (const path of [task.note, task.home?.path, ...task.links]) if (path) source.file(path, task.updatedAt || task.createdAt);
-      if (!held(task)) mention(task.project);
+    const readers: OldKind<typeof tasks>["read"][] = [];
+    for (const part of [shared, personal]) {
+      if (!part.pages.length && !part.tasks.length && !part.gone.length && !part.remarks.length) continue;
+      const mine = part === personal, pending: Gone[] = [];
+      const all = await inTurns(settleSteps(part.pages, part, {
+        person: source.person, removed: deletion => pending.push(deletion),
+        made(id) {
+          const row = look.get(tasks, taskKey(id)) ?? look.deleted(tasks, taskKey(id));
+          return row?.$.private === mine && row.$.made.old ? row.$.made : undefined;
+        },
+      }), source.pause);
+      part.pages.length = part.tasks.length = part.remarks.length = part.gone.length = 0;
+      const counted = new Set<string>();
+      for (const task of all.tasks) {
+        if (++checked % 64 === 0) await source.pause();
+        counted.add(task.id);
+        if (mention && !mine && task.project.trim()) mention(task.project);
+      }
+      const revisions = events.revisions;
+      readers.push(async function *read(source) {
+        function *report(rows: readonly Remark[]) {
+          for (const remark of rows) {
+            const id = remark.id ?? JSON.stringify([remark.path, remark.line, remark.endLine]);
+            const unread = remark.is === "damaged" && !counted.has(id);
+            if (unread) counted.add(id);
+            yield { remark, unread, private: mine };
+          }
+        }
+        yield* report(all.remarks);
+        all.remarks.length = 0;
+        for (const { id, at, place, rev } of pending) {
+          yield { key: taskKey(id), record: { from: sourceOf[source.edition], place: place.path, at, ...(rev && { rev }), values: null }, private: mine };
+        }
+        const convert = await inTurns(prepareRecords(all.tasks, source, remarks), source.pause);
+        yield* report(remarks);
+        all.tasks.reverse();
+        while (all.tasks.length) {
+          const old = all.tasks.pop()!;
+          remarks.length = 0;
+          const { later: { repeat, ...other }, ...task } = convert(old);
+          yield* report(remarks);
+          const version = old.kind === "events" ? revisions?.get(old.id) : undefined;
+          const record = version ? { ...task.record, at: task.record.at || version.at, ...(version.rev && { rev: version.rev }) } : task.record;
+          yield { ...task, record, ...(version?.deletedRev && { deletedRev: version.deletedRev }), later: { ...other, repetition: repeat }, private: mine };
+        }
+        remarks.length = 0;
+      });
     }
     return async function *read(source: OldSource) {
-      function *report(rows: readonly Remark[]) {
-        for (const remark of rows) {
-          const id = remark.id ?? JSON.stringify([remark.path, remark.line, remark.endLine]);
-          const unread = remark.is === "damaged" && !counted.has(id);
-          if (unread) counted.add(id);
-          yield { remark, unread };
-        }
-      }
-      yield* report(all.remarks);
-      for (const { id, at, place, rev } of pending) {
-        yield { key: taskKey(id), record: { from: sourceOf[source.edition], place: place.path, at, ...(rev && { rev }), values: null } };
-      }
-      const convert = await inTurns(prepareRecords(all.tasks, source, remarks), source.pause);
-      yield* report(remarks);
-      for (const old of all.tasks) {
-        remarks.length = 0;
-        const { later: { repeat, ...other }, ...task } = convert(old);
-        yield* report(remarks);
-        const version = old.kind === "events" ? events.revisions?.get(old.id) : undefined;
-        const record = version ? { ...task.record, at: task.record.at || version.at, ...(version.rev && { rev: version.rev }) } : task.record;
-        yield { ...task, record, ...(version?.deletedRev && { deletedRev: version.deletedRev }), later: { ...other, repetition: repeat }, private: held(old) };
-      }
+      for (const reader of readers) yield* reader(source);
     };
   }
   return {

@@ -186,15 +186,16 @@ export class Tx {
     edit.shown = freeze(after) as Rec<any>;
   }
 
-  oldSums<C extends AnyCollection>(of: C, key: KeyOf<C>, from: string): readonly string[] {
+  oldSums<C extends AnyCollection>(of: C, key: KeyOf<C>, from: string, mine = false): readonly string[] {
     const view = this.visible;
-    if (!this.#owned(of) || (view.get(of, key) ?? view.deleted(of, key))?.$.private !== false) return [];
+    if (!this.#owned(of) || (view.get(of, key) ?? view.deleted(of, key))?.$.private !== mine) return [];
     return this.#store.table(of).history(key, from).map(s => s.origin.sum);
   }
 
-  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, importing?: ImportField): "taken" | "nothing-new" | "deleted-here" | "earlier" {
-    if (this.#store.privateRecord(key)) throw privateRead();
+  takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, importing?: ImportField, mine = false): "taken" | "nothing-new" | "deleted-here" | "earlier" {
     const all = this.#store.table(of), deleted = all.fate(key) === "deleted";
+    if (this.#store.privateRecord(key) !== mine && (all.rows.has(key) || !mine)) throw privateRead();
+    if (mine && (of.place === "device" || !this.#store.visible(this.by, key))) separate();
     if (deleted && !importing) return "deleted-here";
     if (this.#edits.size) throw new Refusal("invalid", "one old record belongs in one act");
     const { previous, values, ...source } = old, snapshots = all.history(key, source.from);
@@ -209,7 +210,7 @@ export class Tx {
     }
     const bases = importing || candidates.length === 1 ? candidates : [], prior = bases.at(-1);
     if (values === null && !prior) return "nothing-new";
-    const edit = this.#edit(of, key);
+    const edit = this.#edit(of, key, mine);
     edit.table = all.source(key, bases);
     edit.old = { ...source, values };
     edit.shown = undefined;

@@ -1,5 +1,5 @@
 import {
-  json, maybe, named, one, operation, point, shape, text, whole, writes,
+  digest, either, flag, json, maybe, named, one, operation, point, same, shape, text, whole, writes,
   type AnyCollection, type Feature, type Key, type KeyOf, type Of, type OldRecord, type Tx, type Words,
 } from "../kernel/index.ts";
 
@@ -30,6 +30,7 @@ export interface ImportCount {
   kind: string; seen: number; here: number; added: number; deleted: number; waiting: number; unread: number;
 }
 export interface ImportReport {
+  readonly private?: ImportReport & { readonly keys: readonly string[]; readonly added: readonly string[] };
   readonly counts: readonly ImportCount[];
   readonly remarks: readonly OldRemark[];
   readonly later: ReadonlyMap<string, unknown>;
@@ -40,7 +41,7 @@ export interface OldRemark {
 }
 export type Reading<C extends AnyCollection> =
   | { readonly key: KeyOf<C>; readonly record: OldRecord<C>; readonly deletedAt?: string; readonly deletedRev?: number; readonly private?: boolean; readonly later?: unknown }
-  | { readonly remark: OldRemark; readonly unread?: boolean };
+  | { readonly remark: OldRemark; readonly unread?: boolean; readonly private?: boolean };
 export interface OldKind<C extends AnyCollection = AnyCollection> {
   readonly feature: Feature;
   readonly writer: OldWriter<C>;
@@ -56,10 +57,11 @@ export const oldKinds = point<{ feature: Feature }, OldKind>({
 
 const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
 const signed = { by, at: maybe(text(100)) };
-const input = shape({ key: text(200), sum: maybe(text(20)), record: shape({
+const input = shape({ key: text(200), private: maybe(flag()), sum: maybe(text(20)), record: shape({
   from: text(200), rev: maybe(whole(1, Number.MAX_SAFE_INTEGER)), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), previous: maybe(text(20)), values: json(),
 }) });
-const output = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "earlier", "review", "taken-review"]);
+const outcome = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "earlier", "review", "taken-review", "private-collision"]);
+const output = either(outcome, shape({ key: text(200), outcome }));
 export type OldWriter<C extends AnyCollection> = ReturnType<typeof oldWriter<C>>;
 
 export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
@@ -75,11 +77,21 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
     team: operation({ ...spec, id, name: { en: "Import from an older store: " + name.en, zh: "从旧版存储接管：" + name.zh }, when: { workspace: "team", role: "maintainer" } }),
     solo: operation({ ...spec, id: id + "-solo", name: { en: "Import into this personal vault: " + name.en, zh: "接管到此个人仓库：" + name.zh }, when: { workspace: "solo" } }),
     take(tx: Tx, item: Of<typeof input>): Of<typeof output> {
-      const key: KeyOf<C> = Object.values(of.key)[0]!.check(item.key, "key");
-      const record = item.record as OldRecord<C>, deleted = tx.fate(of, key) === "deleted";
+      const type = Object.values(of.key)[0]!, record = item.record as OldRecord<C>, mine = !!item.private;
+      const view = tx.visible, find = (key: KeyOf<C>) => view.get(of, key) ?? view.deleted(of, key);
+      let key: KeyOf<C> = type.check(item.key, "key"), row = find(key);
+      if (!mine && row?.$.private) return "private-collision";
+      if (row && (row.$.private !== mine || !row.$.made.old)) {
+        const prefix = item.key.slice(0, item.key.indexOf(":") + 1);
+        key = type.check(prefix + digest(JSON.stringify([of.id, record.from, item.key, mine])), "key");
+        row = find(key);
+        if (row && (row.$.private !== mine || !row.$.made.old)) return "private-collision";
+      }
+      const resultOf = (state: Of<typeof outcome>): Of<typeof output> => key === item.key ? state : { key, outcome: state };
+      const deleted = !!row && view.fate(of, key) === "deleted";
       if (record.values === null) {
-        if (deleted) return "already-deleted";
-        if (!tx.oldSums(of, key, record.from).length) return "no-predecessor";
+        if (deleted) return resultOf("already-deleted");
+        if (!tx.oldSums(of, key, record.from, mine).length) return resultOf("no-predecessor");
       }
       let review = false;
       const marks = record.marks && { ...record.marks };
@@ -89,13 +101,13 @@ export function oldWriter<C extends AnyCollection>(of: C, feature: Feature) {
         if (!rule) return true;
         if (order) return false;
         const before = here?.value ?? null;
-        if (before !== next) review = true;
+        if (!same(before, next)) review = true;
         if (here?.stamp.old && (rule === "remove" ? next === null : rule.indexOf(next) > rule.indexOf(before))) return true;
         if (marks?.[field]) marks[field] = previous ?? "";
         return false;
-      });
-      if (review) return deleted ? "deleted-here" : result === "taken" ? "taken-review" : "review";
-      return deleted && result === "nothing-new" ? "already-deleted" : result;
+      }, mine);
+      if (review) return resultOf(deleted ? "deleted-here" : result === "taken" ? "taken-review" : "review");
+      return resultOf(deleted && result === "nothing-new" ? "already-deleted" : result);
     },
   };
 }
