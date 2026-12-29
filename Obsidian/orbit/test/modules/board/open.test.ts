@@ -36,10 +36,9 @@ function makeTasks(count: number, seed: number): readonly Task[] {
       project: "p1",
       due: pick(days)!,
       owner: n % 2 === 0 ? "ann" : "bob",
-      tags: ["tag" + (n % 6)],
     }
     const prereqs = n % 25 === 4 ? [`task:t${n - 1}` as TaskKey] : []
-    return recordOf(raw, people as never, { parent, prerequisites: prereqs } as Partial<Task>)
+    return recordOf(raw, people as never, { parent, prerequisites: prereqs, tags: ["tag" + (n % 6)] } as Partial<Task>)
   })
 }
 
