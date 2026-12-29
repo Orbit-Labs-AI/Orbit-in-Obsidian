@@ -1,8 +1,14 @@
 import { itemKind, items } from "./detail.ts";
+import { documentModule } from "./document.ts";
+import {
+  attempts, checkRequests, clearCopies, copiesCleared, createComment, createIssue, facts, getAccount, getHead, getPull, getRepository, hostAddress, keepAttempt,
+  mergePull, news, pulls, react, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews, updateItem, watchByItself,
+} from "./forge-act.ts";
+import { checkNote, listPublished, openPublish, publications, publishNote, recordPublication } from "./forge-publish.ts";
 import { clipboard, net, secrets } from "./services.ts";
 import { projects, projectModule } from "./project.ts";
 import { createTask, updateTask, tasks, taskModule, ties } from "./task.ts";
-import { collection, command, contract, give, key, view, way, operation, point, signal, writes, type Gesture, type Speaker, flag, list, maybe, one, shape, text, whole, type Of } from "../kernel/index.ts";
+import { collection, command, contract, either, give, key, moment, view, way, operation, point, signal, writes, type Gesture, type Speaker, flag, list, maybe, one, shape, text, whole, type Of } from "../kernel/index.ts";
 
 export const number = whole(1, Number.MAX_SAFE_INTEGER);
 const time = whole(0, Number.MAX_SAFE_INTEGER);
@@ -10,10 +16,10 @@ export const mode = one(["open", "copy", "refresh"]);
 export const item = shape({
   number, kind: one(["issue", "pull"]), state: one(["open", "closed", "merged"]),
   title: text(1024), author: text(100), updated: text(40), labels: list(text(100), 100),
-  checks: one(["none", "unknown", "pending", "success", "failure"]), body: maybe(text(65536)),
+  checks: one(["none", "unknown", "pending", "success", "failure"]), body: maybe(text(65536)), facts: maybe(facts),
 });
 export const message = shape({
-  author: text(100), body: text(65536), at: text(40), review: maybe(text(32)),
+  author: text(100), body: text(65536), at: text(40), review: maybe(text(32)), id: maybe(number), edited: maybe(text(40)),
 });
 export const problem = one(["offline", "denied", "missing", "gone", "moved", "signed-out", "rejected", "failed", "limited", "storage"]);
 export const reading = shape({
@@ -37,7 +43,8 @@ export const readGitHub = operation({
 });
 export const connection = collection({
   id: "forge.connection", feature: "forge.account-pinned", name: { zh: "这台设备上的 GitHub 连接", en: "GitHub connection on this device" },
-  place: "device", most: 1, key: { key: key("connection") }, fields: { revision: number },
+  place: "device", most: 1, key: { key: key("connection") },
+  fields: { revision: number, host: maybe(text(200)), login: maybe(text(100)), id: maybe(number), since: maybe(moment()) },
 });
 export const rotate = operation({
   id: "forge.change-account", feature: "forge.account-pinned", does: "write", silent: true, agent: "never", uses: [secrets],
@@ -50,7 +57,8 @@ export interface Entry { change(token: string | null, caller: Speaker, press: Ge
 export const gitHubEntry = point<Record<never, never>, Entry>({
   id: "forge.token", feature: "forge.account-pinned", name: { zh: "填写 GitHub 令牌", en: "Enter a GitHub token" },
 });
-export const changed = signal<{ reset: boolean; problem?: Problem }>({
+/** With `repository`, only what belongs to it has changed, with `number` only that item; `reset` without either ends everything. */
+export const changed = signal<{ reset: boolean; repository?: string; number?: number; problem?: Problem }>({
   id: "forge.changed", feature: "forge.api", name: { zh: "GitHub 副本已更新", en: "GitHub copy changed" },
 });
 export const linkItem = operation({
@@ -75,7 +83,7 @@ export const copyLink = operation({
   id: "forge.copy-link", feature: "forge.copy-open", does: "read", agent: "never", uses: [clipboard],
   name: { zh: "复制 GitHub 链接", en: "Copy GitHub link" },
   what: { zh: "复制议题或拉取请求的网址。", en: "Copy the address of this issue or pull request." },
-  input: shape({ repository: text(200), number }),
+  input: shape({ repository: text(200), number, of: maybe(either(shape({ comment: number }), shape({ review: number }), shape({ branch: text(255) }), shape({ whole: one(["repository"]) }))) }),
 });
 export const github = view({
   id: "forge.github", feature: "forge.view", name: { zh: "GitHub", en: "GitHub" }, icon: "github", place: "main",
@@ -91,11 +99,31 @@ const details = on.item({
     tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "beside", order: 1, as: "own" }),
   },
 });
+/**
+ * What is declared and not there yet, by piece (library/work/design/forge.md). Whoever builds one takes its line out of here and
+ * spreads it into the contract below, together with its code: nothing is offered before it works.
+ */
+export const toBuild = {
+  changes: { operations: { getPull } },
+  list: { operations: { getRepository } },
+  words: { operations: { createComment, createIssue, reviewPull } },
+  state: { operations: { mergePull, react, resolveThread, updateItem } },
+  others: { alarms: true, collections: [news, pulls, requests], operations: { checkRequests, getHead }, settings: [tellNews, watchByItself] },
+  connection: { operations: { clearCopies, getAccount }, settings: [hostAddress, signInWith], signals: [copiesCleared] },
+  publish: { needs: [documentModule], collections: [publications], operations: { checkNote, listPublished, publishNote, recordPublication } },
+  window: {
+    operations: { openPublish },
+    gives: [
+      command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
+      way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
+    ],
+  },
+} as const;
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来。", en: "Read project issues and pull requests and link them to tasks." },
-  needs: [projectModule, taskModule], reads: [projects, tasks], collections: [connection], signals: [changed],
-  operations: { rotate, copyLink, linkItem, openGitHub, readGitHub }, points: [gitHubEntry],
+  needs: [projectModule, taskModule], reads: [projects, tasks], collections: [attempts, connection], signals: [changed],
+  operations: { rotate, copyLink, keepAttempt, linkItem, openGitHub, readGitHub, settleAttempt }, points: [gitHubEntry],
   gives: [
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
     github,

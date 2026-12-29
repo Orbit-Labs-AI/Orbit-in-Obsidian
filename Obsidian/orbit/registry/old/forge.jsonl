@@ -1,8 +1,18 @@
+{"old":"content/export.publish-issue","to":"forge.publish-issue","why":"Combines issue publishing as a target alongside pull requests in the same publish dialog. Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"content/export.publish-page","to":"forge.publish-pr","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"content/export.publish-record","to":"forge.publish-record","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"content/export.published-list","to":"forge.published-list","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
 {"old":"discuss/forge.pull-request-alerts","to":"forge.alerts"}
 {"old":"identity/forge.account-relevance","to":"forge.scope"}
 {"old":"identity/forge.external-reviewers","to":"forge.actions"}
 {"old":"settings/config.projects-settings","to":"forge.settings","why":"Moves GitHub settings and bindings to the unified GitHub settings page (apiBase, openIn and Clear cache in Advanced) and exposes it in solo workspaces too."}
 {"old":"settings/forge.commands-and-menus","to":"forge.view","why":"Keeps Team's GitHub view, unifies mismatched Team/Personal command IDs, drops Clear cache from the command palette and removes hardcoded Split View menu deduplication."}
+{"old":"work/export.guard","to":"forge.publish-guard","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.publish","to":"forge.publish-pr","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.publish-issue","to":"forge.publish-issue","why":"Combines issue publishing as a target alongside pull requests in the same publish dialog. Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.published-list","to":"forge.published-list","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.record-follows","to":"forge.publish-record","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.resume","to":"forge.publish-resume","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
 {"old":"work/forge.account-pinned","to":"forge.account-pinned"}
 {"old":"work/forge.actions","to":"forge.actions"}
 {"old":"work/forge.api","to":"forge.api","why":"Replaces the legacy plugin router API with declared forge operations."}

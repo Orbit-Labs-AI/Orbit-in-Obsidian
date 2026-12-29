@@ -7,6 +7,7 @@ import { screens, toast } from "../../ui/index.ts";
 import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
 import { detail, view } from "./view.ts";
 import { empty } from "./client.ts";
+import { doings } from "./once.ts";
 import { account, Session } from "./session.ts";
 
 export default implement(forgeModule, ctx => {
@@ -14,6 +15,7 @@ export default implement(forgeModule, ctx => {
   ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
   return {
     operations: {
+      ...doings,
       async openGitHub(input, eye) {
         const ui = ctx.use(screens), open = () => ui.open(github, input);
         if (!eye.by.agent) { await open(); return { shown: "here" }; }
