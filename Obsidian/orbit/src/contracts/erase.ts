@@ -253,6 +253,7 @@ export const previewErase = operation({
 
 export const eraseNow = operation({
   id: "store.erase",
+  inNotes: false,
   feature: "store.erase-private",
   does: "reach",
   agent: "never",
@@ -290,6 +291,7 @@ export const eraseNow = operation({
 
 export const scheduleErase = operation({
   id: "store.schedule-erase",
+  inNotes: false,
   feature: "store.erase-private",
   does: "write",
   agent: "never",
