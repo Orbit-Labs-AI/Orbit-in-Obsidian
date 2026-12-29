@@ -44,8 +44,7 @@ export const cleanFilters = (kept: Filters | undefined): Filters => {
   return rest;
 };
 
-export const page = (context: Context, things: Things, onMount?: () => void): Draw => (screen, stay) => {
-  onMount?.();
+export const page = (context: Context, things: Things): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { life, ground } = surface, { language } = ground.host, { el } = screen, team = stay.workspace.kind === "team";
     surface.title(words.title);

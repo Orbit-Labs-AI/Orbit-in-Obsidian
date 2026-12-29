@@ -1,9 +1,9 @@
-import { collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
+import { collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
 import { draftPlaces, editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
 import type { Meant } from "./mention.ts";
 import type { Face } from "./ui.ts";
-import type { AnyOperation, Day, Done, Draw, Each, Gesture, Json, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
+import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
 
 export interface Seen<K extends Key = Key> { readonly key: K; readonly title: string; readonly revision: Revision; readonly was?: string; readonly names?: Meant }
 
@@ -339,22 +339,6 @@ export const openNote = operation({
   output: shape({ shown: one({ place: { zh: "已停在原处", en: "At the place" }, note: { zh: "笔记已打开，但那一处不在了", en: "The note is open, but the place is gone" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   refuses: { missing: { zh: "这篇笔记不在这台设备上", en: "This note isn't on this device" } },
 });
-export const openNotes = setting({
-  id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", agent: "may", at: "general/work", order: 20, normal: "known",
-  type: one({ known: { zh: "已打开它的标签页", en: "The tab that shows it" }, current: { zh: "当前标签页", en: "The current tab" }, new: { zh: "新标签页", en: "A new tab" } }),
-  replaces: ["team/orbit-notify", "personal/orbit-notify"].map(plugin => ({ key: `${plugin}/setting/openIn`, read: (old: Json) => old === "current" ? "current" as const : old === "tab" ? "new" as const : old === "reuse" ? "known" as const : undefined })),
-  name: { zh: "从条目打开笔记的方式", en: "How notes open from items" }, short: { zh: "笔记打开在", en: "Notes open in" },
-  what: { zh: "设置在这台设备上点击任务、评论或通知中的笔记链接时使用的标签页。按住 Ctrl 或 ⌘ 点击时始终在新标签页中打开。", en: "Sets which tab opens a note when clicked from a task, comment, or notification on this device. Holding Ctrl or ⌘ always opens the note in a new tab." },
-  words: [
-    { zh: "标签页 打开方式 新标签 当前", en: "tab open mode new current reuse" },
-    { zh: "点消息时把正在看的笔记换掉了", en: "a click on a message replaces the note I am reading" },
-  ],
-  says: {
-    known: { zh: "在这台设备上，从条目和消息打开的笔记，用{已打开它的标签页}。", en: "On this device, a note opened from an item or a message uses {the tab that shows it already}." },
-    current: { zh: "在这台设备上，从条目和消息打开的笔记，用{当前标签页}。", en: "On this device, a note opened from an item or a message uses {the current tab}." },
-    new: { zh: "在这台设备上，从条目和消息打开的笔记，用{新标签页}。", en: "On this device, a note opened from an item or a message uses {a new tab}." },
-  },
-});
 
 export const sideView = view({ id: "detail.side", feature: "detail.side", name: { zh: "详情", en: "Details" }, icon: "panel-right", place: "side", input: shape({ item: maybe(item), at: inPlace.at }) });
 
@@ -389,7 +373,6 @@ export const detailModule = contract({
   id: "detail", name: { zh: "详情", en: "Details" }, what: { zh: "不论从哪里点开，条目都在同一个弹窗里打开。", en: "Opens any item in one dialog, the same from everywhere." },
   collections: [blanks],
   operations: { copyLink, dropBlank, keepBlank, listChanges, openItem, openNew, openNote },
-  settings: [openNotes],
   signals: [showing],
   gives: [copyLinkMenu, give(draftPlaces, { id: "detail.draft-place", feature: "editor.find-drafts", data: { module: "detail" } }), history, sideView, itemLink],
   needs: [editorModule],
