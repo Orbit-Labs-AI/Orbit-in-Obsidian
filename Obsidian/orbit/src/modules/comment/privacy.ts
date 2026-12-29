@@ -1,6 +1,7 @@
-import { commentRefusals, comments, threads, visibleThread, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
-import { Refusal, type Act, type Eye, type Key, type Tx } from "../../kernel/index.ts";
+import { commentRefusals, comments, readThread, threads, visibleThread, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import { Refusal, type Act, type By, type Eye, type Key, type Tx } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
+import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, type AuthorCredit, type DeleteRefusal } from "./rules.ts";
 
 export type PrivacyCheck = (target: Key, eye: Eye) => TargetPrivacy | Promise<TargetPrivacy>;
 export type Destination = { readonly on: Key; readonly private: boolean };
@@ -18,7 +19,11 @@ function destinationOf(row: Thread): Key {
   return row.on;
 }
 
-export function destinations(privacy?: PrivacyCheck, current?: (on: Key) => TargetPrivacy) {
+export function allowDelete(problem: DeleteRefusal | null) {
+  if (problem) throw new Refusal(problem, commentRefusals[problem]);
+}
+
+export function destinations(creditOf: (by: By) => AuthorCredit, privacy?: PrivacyCheck, current?: (on: Key) => TargetPrivacy) {
   const check = async (on: Key, eye: Eye, row?: Thread): Promise<Destination> => {
     const scope = await privacy?.(on, eye);
     if (!scope || scope === "unknown" || row && !matchesScope(scope, row)) refused();
@@ -32,14 +37,21 @@ export function destinations(privacy?: PrivacyCheck, current?: (on: Key) => Targ
   };
 
   const checkUndo = async (act: Act, eye: Eye) => {
-    const target = act.do.find(c => c.in === threads.id)?.id as ThreadKey | undefined;
+    const change = act.do.find(c => c.in === threads.id);
     const id = act.do.find(c => c.in === comments.id)?.id as CommentKey | undefined;
-    const comment = id && (eye.get(comments, id) ?? eye.deleted(comments, id));
-    const thread = target ?? comment?.thread;
+    const live = id && eye.get(comments, id);
+    const comment = live ?? (id && eye.deleted(comments, id));
+    const thread = (change?.id as ThreadKey | undefined) ?? comment?.thread;
     const row = thread && (eye.get(threads, thread) ?? eye.deleted(threads, thread));
     if (!row || id && (!comment || comment.thread !== row.thread || comment.$.private !== row.$.private)) refused();
     const on = destinationOf(row);
     verify(await check(on, eye, row), on, row);
+    const credit = creditOf(eye.by);
+    if (live) allowDelete(checkDeleteRight(live, eye.by, credit));
+    else if (comment && !canRestoreComment(comment, eye.by, credit)) throw new Refusal("not-yours", commentRefusals["not-yours"]);
+    if (change && Object.entries(change.set).some(([field, value]) => field.startsWith("covered/") && value === null)) {
+      allowDelete(checkDeleteThreadRight(row, readThread(eye, row.thread).visible, eye.by, credit));
+    }
   };
 
   const onThread = <I extends { readonly thread: ThreadKey }, O = void>(

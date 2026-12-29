@@ -422,7 +422,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("its steps", () => document.querySelector(".orbit-layer")?.textContent?.includes("Done"))
   }))
 
-  test("table: one-height rows, sticky title, column sizing by pointer/key/double-click, reordering synced with Display, header sort, in-place edits with Undo, and focus hint on cut title", { timeout: 55_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
+  test("table: one-height rows, sticky title, column sizing by pointer/key/double-click, reordering synced with Display, header sort, in-place edits with Undo, and focus hint on cut title", { timeout: 55_000, tags: ["board.layout-table", "board.fields", "board.sort"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
     await page.until("table grid", () => document.querySelectorAll(".orbit-table-line[data-kind=row]").length > 5)
     const heights = await page.screen.run(() => [...new Set([...document.querySelectorAll<HTMLElement>(".orbit-table-line[data-kind=row]")].map(row => Math.round(row.getBoundingClientRect().height)))])
     strictEqual(heights.length, 1, `row heights: ${heights}`)
@@ -468,7 +468,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.is(editableId, "status", "todo")
   }))
 
-  test("Display chooses fields, grouping, order, levels and closed tasks across Table, List and Columns", { timeout: 55_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
+  test("Display chooses fields, grouping, order, levels and closed tasks across Table, List and Columns", { timeout: 55_000, tags: ["board.fields", "board.group-by"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table" }, size: [1280, 900] }, async page => {
     await page.until("table grid", () => document.querySelectorAll(".orbit-table-line[data-kind=row]").length > 5)
     const openCount = await page.screen.run(() => parseInt(document.querySelector(".orbit-foot-line")!.textContent!))
     await page.press("Display", ".orbit-page-tools")
@@ -498,7 +498,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("popover closed again", () => !document.querySelector(".orbit-layer"))
   }))
 
-  test("below 510 px the table becomes the list, with 44 px touch targets and no sideways page scroll", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "table" }, size: [360, 740, true] }, async page => {
+  test("below 510 px the table becomes the list, with 44 px touch targets and no sideways page scroll", { timeout: 40_000, tags: ["board.layout-table"] }, () => stand({ lang: "en", view: { layout: "table" }, size: [360, 740, true] }, async page => {
     await page.until("list takes over", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 3)
     strictEqual(await page.screen.run(() => document.querySelector(".orbit-table-view")), null)
     const sideways = await page.screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, body")].filter(one => one.scrollWidth > one.clientWidth + 1).length)
