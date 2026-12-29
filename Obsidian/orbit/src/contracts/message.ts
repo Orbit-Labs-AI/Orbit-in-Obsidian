@@ -3,7 +3,7 @@ import {
 } from "../kernel/index.ts";
 import { requests } from "./agent.ts";
 import type { By, Key, Name, Of, Rec, Stamp } from "../kernel/index.ts";
-import { longest, said, sourceOf } from "./comment.ts";
+import { itemRules, longest, said, sourceOf } from "./comment.ts";
 import { kinds } from "./component.ts";
 import { decisions } from "./decision.ts";
 import { act, detailModule, itemKind, items } from "./detail.ts";
@@ -365,19 +365,20 @@ export const messageModule = contract({
   id: "message", name: { zh: "消息板", en: "Message board" }, what: { zh: "你和你的 Agent 写给对方的话。", en: "What you and your agents write to each other." },
   needs: [detailModule, documentModule, editorModule, inboxModule], collections: [acknowledgements, coSenderConfirms, drafts, messages, replyWaits], reads: [decisions, marks, registeredFiles, requests, tasks],
   signals: [messageWithdrawn],
-  operations: { acknowledgeMessage, askPeople, confirmCoSender, createMessage, createFromOrbit, endWaiting, getMessage, listMessages, openMessages, setDraft, withdrawMessage },
+  operations: { askPeople, confirmCoSender, createMessage, createFromOrbit, endWaiting, getMessage, acknowledgeMessage, listMessages, openMessages, setDraft, withdrawMessage },
   gives: [
+    give(itemRules, { id: "message.answers", feature: "message.board", data: { kind: "message" } }),
+    messagesBlockKind,
     messageBoard,
     command(createMessage, { icon: "pen-line" }),
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
     newMessage,
     command(openMessages, { icon: "messages-square" }),
-    messagesBlockKind,
     give(waiting, { id: "message.waiting", feature: "message.in-inbox", data: {} }),
   ],
   labels: messageFields,
   skill: {
-    zh: "需要通知、提醒或告诉使用者一件事时，用 message.create 发给他：不写 to 就是写给他；用 notes 和 about 写明该看哪些笔记、任务和决策。它会停在收件箱直到被阅读，读完留在消息板；同样的内容发两次只保留一条。留话给另一个 Agent 时写明 to。消息不会让任何 Agent 开始工作。开始工作前用 message.list { unread: true } 看有没有写给你的，读过用 inbox.update 标记。定期的报告用固定的 sending，例如 weekly-2026-52，重试不会多出一条。",
+    zh: "需要通知、提醒或告诉使用者一件事时，用 message.create 发给他：不写 to 就是写给他；用 notes 和 about 写明该看哪些笔记、任务和决策。它会停在收件箱直到被阅读，读完留在消息板；同样的内容发两次只保留一条。留话给另一个 Agent 时写明 to。消息不会让任何 Agent 开始工作。开始工作前用 message.list { unread: true } 看有没有写给你的，读过用 inbox.update 标记。定期的报告用固定的 sending 键，重试不会多出一条。",
     en: "To notify, post a notice, or tell the person something, call message.create: without to it goes to him; name the notes, tasks and decisions to look at in notes and about. It stands in the Inbox until read and on the board afterwards; sending the same subject and words twice keeps one message. To leave words for another agent, name him in to. A message starts nobody. Before you begin work, look with message.list { unread: true } whether something was written to you, and mark it with inbox.update once you have read it. For a report that comes regularly use a fixed sending, such as weekly-2026-52, so that trying again makes no second one.",
   },
 });

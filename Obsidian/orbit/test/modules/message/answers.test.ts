@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { RequestRow } from "../../../src/contracts/agent.ts";
+import { commentModule, createComment, itemRules, type ItemRule } from "../../../src/contracts/comment.ts";
+import { decisionModule } from "../../../src/contracts/decision.ts";
+import { detailModule } from "../../../src/contracts/detail.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
+import { inboxModule } from "../../../src/contracts/inbox.ts";
+import { createMessage, messageModule, messages, withdrawMessage, type MessageKey } from "../../../src/contracts/message.ts";
+import { projectModule } from "../../../src/contracts/project.ts";
+import { taskModule } from "../../../src/contracts/task.ts";
+import type { Module, Operation, Options, Speaker } from "../../../src/kernel/index.ts";
+import { activeRequestsFor } from "../../../src/modules/message/asking.ts";
+import { World } from "../../kit/world/world.ts";
+import { VaultDevice as BaseVaultDevice } from "../document/harness.ts";
+
+const extraModules: readonly Module[] = [
+  { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+  { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+  { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") },
+  { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
+  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+  { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") },
+  { of: commentModule, load: () => import("../../../src/modules/comment/index.ts") },
+  { of: messageModule, load: () => import("../../../src/modules/message/index.ts") },
+];
+
+class VaultDevice extends BaseVaultDevice {
+  constructor(world: World, person = "ada") {
+    super(world, extraModules, person);
+  }
+}
+
+function callers(device: VaultDevice, world: World) {
+  const run = (who: Pick<Speaker, "call">) => async <I, O>(op: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
+    world.finish(who.call(op, input, op.agent === "never" ? { press: device.orbit.press(), ...options } : options));
+  return {
+    me: run(device.orbit.me),
+    agent: (id: string) => run(device.orbit.as({ person: device.person, agent: { id } }, "agent")),
+  };
+}
+
+test("message.answers: concernOf governs item discussions; unauthorized agents always get missing (never private)", { tags: ["message.board", "message.agent-reads", "message.withdraw"] }, async t => {
+  const world = new World(901);
+  const device = new VaultDevice(world, "ada");
+  const orbit = await device.open();
+  t.after(() => device.close());
+
+  let loadRule: (() => Promise<ItemRule>) | undefined;
+  let rule: ItemRule | undefined;
+  const stop = orbit.me.items(itemRules, items => {
+    const found = items.find(one => one.data.kind === "message");
+    if (found?.code) rule = found.code;
+    else if (found) loadRule = () => found.load();
+  });
+  t.after(stop);
+  await world.run();
+  if (!rule && loadRule) rule = await world.finish(loadRule());
+  assert.ok(rule, "message module registers message.answers on comment.items");
+
+  const { me, agent } = callers(device, world);
+  const pi = agent("pi"), scout = agent("scout");
+  const { out: { message: m1 } } = await me(createMessage, {
+    to: [{ to: "agent", person: "ada", agent: "pi" }],
+    title: "For Pi only",
+    text: "Check the dock.",
+  });
+
+  const meStay = orbit.stay(orbit.me, t.signal);
+  const piStay = orbit.stay(orbit.as({ person: "ada", agent: { id: "pi" } }, "agent"), t.signal);
+  const scoutStay = orbit.stay(orbit.as({ person: "ada", agent: { id: "scout" } }, "agent"), t.signal);
+
+  assert.deepEqual(rule.of(m1, meStay), { is: "open", private: false });
+  assert.deepEqual(rule.of(m1, piStay), { is: "open", private: false });
+  assert.deepEqual(rule.of(m1, scoutStay), { is: "missing" });
+  assert.deepEqual(rule.of("message:never-existed" as MessageKey, meStay), { is: "missing" });
+
+  await assert.rejects(() => scout(createComment, { on: { item: m1 }, text: "Sneaking in" }), (err: unknown) => {
+    assert.equal((err as { code?: string })?.code, "missing");
+    return true;
+  });
+
+  const { out: { thread } } = await pi(createComment, { on: { item: m1 }, text: "Dock looks good." });
+  assert.ok(thread.startsWith("thread:"));
+
+  const row = orbit.me.get(messages, m1)!;
+  await me(withdrawMessage, { message: m1 }, { expect: row.$.revision });
+
+  assert.deepEqual(rule.of(m1, meStay), { is: "deleted" });
+  assert.deepEqual(rule.of(m1, piStay), { is: "deleted" });
+  assert.deepEqual(rule.of(m1, scoutStay), { is: "missing" });
+});
+
+test("message.asking: activeRequestsFor selects only queued and working requests on the withdrawn message", { tags: ["message.waiting", "message.withdraw"] }, () => {
+  const mk = (id: string, state: RequestRow["state"], on: readonly string[]): RequestRow => ({
+    request: `request:${id}`,
+    state,
+    on,
+    digest: "d",
+    until: "2026-12-30T00:00:00.000Z",
+    session: "s",
+    $: { revision: "r", open: [], made: { act: "a", n: 1, device: "d", at: "2026-12-29T00:00:00.000Z" } },
+  } as unknown as RequestRow);
+  const target = "message:m1" as MessageKey;
+  const picked = activeRequestsFor([
+    mk("r1", "queued", [target]),
+    mk("r2", "working", [target]),
+    mk("r3", "publishing", [target]),
+    mk("r4", "answered", [target]),
+    mk("r5", "working", ["message:other"]),
+  ], target);
+  assert.deepEqual(picked.map(r => r.request), ["request:r1", "request:r2"]);
+});

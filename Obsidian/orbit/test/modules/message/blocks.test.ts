@@ -46,7 +46,7 @@ function hereOf(overrides: Partial<Here> = {}): Here {
   };
 }
 
-test("messages block hides recipients in solo mode, parses Chinese and English lines, and renders clickable scoped rows", { tags: [feature] }, async t => {
+test("messages block hides recipients in solo mode, parses Chinese and English lines, and renders clickable scoped rows", { tags: ["message.block"] }, async t => {
   assert.equal("to" in messagesKindCode.lines, true);
   assert.equal("to" in (messagesKindCode.linesAlone ?? {}), false);
 

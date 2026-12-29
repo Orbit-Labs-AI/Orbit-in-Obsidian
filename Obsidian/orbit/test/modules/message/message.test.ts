@@ -507,9 +507,18 @@ test("messageItem keeps the full text and its links together in the detail centr
     messageItem,
     messageItem.parts,
     { title: "Report", from: "message:1", to: "message:1", at: "2026-12-29T10:00:00.000Z", said: "Full body text", days: "2027-01-28" },
-    new Set(["about"]),
+    new Set(["said", "about"]),
     () => false,
     "solo",
   );
   assert.deepEqual(arranged.centre, ["said", "about"]);
+  const withoutBody = arrange(
+    messageItem,
+    messageItem.parts,
+    { title: "Report", from: "message:1", to: "message:1", at: "2026-12-29T10:00:00.000Z", said: "", days: "2027-01-28" },
+    new Set(["about"]),
+    () => false,
+    "solo",
+  );
+  assert.deepEqual(withoutBody.centre, ["about"]);
 });

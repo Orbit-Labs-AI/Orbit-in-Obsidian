@@ -7,6 +7,8 @@ The message board keeps what a person and their agents write to each other outsi
 | File | What it does |
 | --- | --- |
 | `index.ts` | Registers the operations (`message.create`, `message.create-from-orbit`, `message.get`, `message.list`, `message.withdraw`, `message.open`, `message.set-draft`, `message.confirm-co-sender`, `message.got-it`, `message.ask-people`, `message.end-waiting`), the board (`message.board`), the writing dialog (`message.new`), the note block (`message.block`), the detail item (`message.item`) and the inbox gift (`message.waiting`) |
+| `answers.ts` | Registers `message.answers` on `comment.items` so only authorized readers can discuss a message and unauthorized agents always receive `missing` |
+| `asking.ts` | Follows `message.withdrawn` and stops active agent requests on this device for the withdrawn message |
 | `blocks.ts` | Registers the `messages` note block (`message.block`) so each reader sees only their own matching messages and opens one in the detail dialog |
 | `read.ts` | Scoped reading and paging (`message.list`, `message.get`) enforced strictly by `concernOf`, with live reference resolution, waiting filters, co-senders, Got it, and refusal on stale cursors |
 | `waiting.ts` | Gives unread messages, reply requests and pending co-sender invitations to `inbox.waiting` so they stand in the Inbox until handled |
