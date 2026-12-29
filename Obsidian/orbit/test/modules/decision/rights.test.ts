@@ -164,7 +164,7 @@ test("nobody undoes a ballot, neither while people vote nor when the vote is ove
   await assert.rejects(back(b, ballot), only("ballot-stays"));
   await b.end(0);
   await assert.rejects(back(b, ballot), only("ballot-stays"));
-  assert.deepEqual((await b.get()).poll!.ballots.map(one => one.voter), ["ann", "bob"]);
+  assert.deepEqual((await b.get()).poll!.ballots.map(one => one.voter), ["bob", "ann"], "both stand, in the order in which they were cast");
 });
 
 test("whoever broke a tie takes his choice back until it is carried out; nobody else does", { tags: ["decision.rights", "decision.tie-breaker"], ...guarded }, async () => {

@@ -535,10 +535,10 @@ export class BlankView extends View {
       base as Child,
       h(UnfoldingAction, {
         key: `${name}:clear`, icon: "x", label: words.clearDue, words: "icon",
-        onPress: ({ at }: From) => {
+        onPress: ({ at, life }: From) => {
           const place = at.closest(".orbit-sentence-pattern-place"), doc = at.ownerDocument;
           this.blank.change(name, null);
-          queueMicrotask(() => {
+          life.frame(() => {
             const word = place?.querySelector<HTMLElement>(".orbit-editable-word");
             if (word && doc.activeElement === doc.body) word.focus({ preventScroll: true });
           });

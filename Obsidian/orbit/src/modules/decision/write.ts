@@ -86,20 +86,6 @@ export function mayChangeDecision(change: DecisionChange, by: Actor): May {
   return yes;
 }
 
-function authorize(tx: Tx, row: Decision, team: boolean, edit?: { before: Decision; patch: object }) {
-  const by: Actor = { ...tx.by, solo: !team, maintains: false, now: Date.parse(tx.now), restores: false }, wrote: Known["wrote"] = (field, member) => tx.wrote(decisions, row.key, field, member);
-  const other: Earlier = (of, key) => {
-    const before = tx.get(of, key);
-    return before ? { before } : null;
-  };
-  const check = (change: DecisionChange) => {
-    const may = mayChangeDecision(change, by);
-    if (!may.yes) throw new Refusal(may.code, may.says);
-  };
-  if (!edit) return check({ is: "create", set: row, other });
-  for (const field of Object.keys(edit.patch) as (keyof typeof decisions.fields)[]) check({ is: "change", before: edit.before, wrote, field, new: row[field], other });
-}
-
 function clean(tx: Tx, row: Decision) {
   const remove = row.points.filter(point => !row.options.some(one => one.id === point.option));
   if (remove.length) tx.change(decisions, row.key, { points: { remove } });
@@ -267,7 +253,6 @@ export function writes(device: string, team: boolean): Writes {
       const added = alternatives(device, options ? { options: { add: options } } : {});
       const key = tx.create(decisions, { several: false, own: false, majority: false, ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
       const row = tx.need(decisions, key);
-      authorize(tx, row, team);
       checkRules(row, team);
       check(row, added);
       if (waiting?.length) tx.do(updateTask, { tasks: waiting, set: { prerequisites: { add: [key] } } });
@@ -282,7 +267,6 @@ export function writes(device: string, team: boolean): Writes {
       const patch = { ...set, ...ruleChanges(row, rules), ...options && { options: change.options }, ...(options || points) && { points: change.points }, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
       tx.change(decisions, key, patch);
       const next = tx.need(decisions, key);
-      authorize(tx, next, team, { before: row, patch });
       checkRules(next, team);
       check(next, change);
       if (row.asked && closes && !ahead(next, tx.now)) refuse("past");
