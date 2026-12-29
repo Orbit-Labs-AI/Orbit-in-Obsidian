@@ -65,10 +65,12 @@ describe("exporting to Word, on a computer and on a phone", () => {
     try {
       let hidden = false;
       const adapter = { ...world.adapter, shared: (path: string) => !hidden || path !== "Other.md" };
+      const render = world.word.adapter.renderWord;
+      assert.ok(render);
       const wordAdapter: typeof world.word.adapter = {
         ...world.word.adapter,
         async renderWord(...args) {
-          const result = await world.word.adapter.renderWord(...args);
+          const result = await render(...args);
           hidden = true;
           return result;
         },
