@@ -139,14 +139,27 @@ export const isSide = ({ what }: Declared) => (what.data as ViewData).place !== 
 /** The views that are places, in their order, those beside the notes last; with `orbit` only those that are there now for this person, by the question that every way is asked. */
 export const placesOf = (views: Iterable<Declared>, orbit?: Orbit) => [...views].filter(one => rankOf(one) !== undefined && !(orbit && absence(orbit, one.module, one.what.when))).sort((a, b) => Number(isSide(a)) - Number(isSide(b)) || rankOf(a)! - rankOf(b)!);
 
-/** A menu of Obsidian gets the same lines, in one group of its own. */
-export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Host["language"], press: (line: Line, event: Event) => void) {
-  for (const line of lines.flat()) menu.addItem(item => {
-    item.setSection("orbit").onClick(event => press(line, event));
-    menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
-    if (line.icon) item.setIcon(line.icon);
-    if (line.section === "danger") item.setSection("danger").setWarning(true);
-  });
+const inMenu = new WeakMap<Menu, Map<string, Set<string>>>();
+
+export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Host["language"], press: (line: Line, event: Event) => void, paths: readonly string[] = []) {
+  let selections = inMenu.get(menu);
+  if (!selections) {
+    inMenu.set(menu, selections = new Map());
+    menu.onHide(() => { inMenu.delete(menu); });
+  }
+  const key = JSON.stringify(paths);
+  let seen = selections.get(key);
+  if (!seen) selections.set(key, seen = new Set());
+  for (const line of lines.flat()) {
+    if (seen.has(line.id)) continue;
+    seen.add(line.id);
+    menu.addItem(item => {
+      item.setSection("orbit").onClick(event => press(line, event));
+      menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
+      if (line.icon) item.setIcon(line.icon);
+      if (line.section === "danger") item.setSection("danger").setWarning(true);
+    });
+  }
 }
 
 type Known = { readonly item: AnyWay; end(): void };
