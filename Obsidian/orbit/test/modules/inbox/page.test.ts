@@ -300,6 +300,7 @@ test("inbox.reply opens inline composer by keyboard, prevents duplicate sends, a
 
   const row = mounted.el.querySelector<HTMLElement>("[data-id^='answer/']");
   assert.ok(row);
+  assert.deepEqual([...row.querySelectorAll(".orbit-list-actions button")].slice(0, 3).map(button => button.textContent?.trim()), ["Reply", "Snooze", "Put away"]);
   row.focus();
   row.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "r", bubbles: true }));
   await settle(world, dom);

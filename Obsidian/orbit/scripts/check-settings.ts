@@ -276,35 +276,35 @@ function collectSourceKeys(teamRoot: string, personalRoot?: string): { keys: { e
     return readGitFile(repoDir, "orbit-personal", `Obsidian/orbit-personal/${rel}`);
   };
 
-  let personalChecked = false;
   const persPlugin = readPers("plugins/orbit-personal/src/plugin.js");
+  const persScopeKeys = persPlugin
+    ? extractObjectKeys(readPers("plugins/orbit-personal/src/workspace.js")!, "workspace.js", /const DEFAULT_SCOPE = Object\.freeze\((\{[\s\S]*?\})\);/).filter(k => k !== "schema")
+    : ["watchedFolders", "excludedFolders"];
+  add("personal", "orbit-personal", [
+    "language", "remindersEnabled", "textWidthSlider", "textWidthDefault", "textWidthSliderLength", "guide",
+    "comments.margin", "comments.marginAutoFold", "comments.marginWidth", "comments.showResolved",
+    ...persScopeKeys.map(k => `scope.${k}`),
+  ]);
+  add("personal", "orbit-notify", ["schema", "enabled", "previews", "kinds.review", "kinds.agent", "openIn"]);
+  add("personal", "orbit-board", ["projectRoot", "view.todos", "view.choiceScope", "view.waiting"]);
   if (persPlugin) {
-    personalChecked = true;
     for (const k of ["language", "remindersEnabled", "textWidthSlider", "textWidthDefault", "textWidthSliderLength", "guide", "margin", "marginAutoFold", "marginWidth"]) {
       assertSrcHas(persPlugin, "orbit-personal/src/plugin.js", k);
     }
     assertSrcHas(readPers("plugins/orbit-personal/src/comment-interface.js")!, "comment-interface.js", "orbit-personal-comments-show-resolved");
-    const persScopeKeys = extractObjectKeys(readPers("plugins/orbit-personal/src/workspace.js")!, "workspace.js", /const DEFAULT_SCOPE = Object\.freeze\((\{[\s\S]*?\})\);/).filter(k => k !== "schema");
-    add("personal", "orbit-personal", [
-      "language", "remindersEnabled", "textWidthSlider", "textWidthDefault", "textWidthSliderLength", "guide",
-      "comments.margin", "comments.marginAutoFold", "comments.marginWidth", "comments.showResolved",
-      ...persScopeKeys.map(k => `scope.${k}`),
-    ]);
     add("personal", "orbit-pdf", extractObjectKeys(readPers("plugins/orbit-pdf/src/print-document.js")!, "print-document.js", /const DEFAULT_SETTINGS = (\{[\s\S]*?\});/));
     const persNotifTodos = readPers("plugins/orbit-notify/src/todos.js")!;
     for (const k of ["schema", "enabled", "previews", "review", "agent"]) assertSrcHas(persNotifTodos, "todos.js", k);
     assertSrcHas(readPers("plugins/orbit-notify/src/plugin.js")!, "orbit-notify/src/plugin.js", "v?.openIn");
-    add("personal", "orbit-notify", ["schema", "enabled", "previews", "kinds.review", "kinds.agent", "openIn"]);
     add("personal", "orbit-diagrams", extractObjectKeys(readPers("plugins/orbit-diagrams/src/plugin.js")!, "orbit-diagrams/src/plugin.js", /DEFAULTS = Object\.freeze\((\{[\s\S]*?\})\);/));
     assertSrcHas(readPers("plugins/orbit-tweet-card/src/store.js")!, "orbit-tweet-card/src/store.js", 'OFFLINE_KEY = "orbit-cards-offline"');
     add("personal", "orbit-tweet-card", ["offline"]);
     assertSrcHas(readPers("plugins/orbit-board/src/plugin.js")!, "orbit-board/src/plugin.js", "?.projectRoot");
     const persBoardOpts = readPers("plugins/orbit-board/src/view-options.js")!;
     for (const k of ["todos:", "choiceScope:", "waiting:"]) assertSrcHas(persBoardOpts, "orbit-board/src/view-options.js", k);
-    add("personal", "orbit-board", ["projectRoot", "view.todos", "view.choiceScope", "view.waiting"]);
   }
 
-  return { keys: found, personalChecked };
+  return { keys: found, personalChecked: Boolean(persPlugin) };
 }
 
 export function valuesOf(s: RegisterSetting): [string, unknown][] {
@@ -650,9 +650,15 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
       sourceSet.add(k);
       if (!coveredByRegister.has(k) && !coveredByDropped.has(k)) fail(`UNACCOUNTED source key: ${k}`);
     }
+    for (const edition of ["personal", "team"]) {
+      const registry = path.resolve(import.meta.dirname, "../registry", `released-${edition}.txt`);
+      for (const line of fs.readFileSync(registry, "utf8").split(/\r?\n/)) {
+        const match = /^(team|personal)\/([^/]+)\/setting\/(.+)$/.exec(line);
+        if (match) sourceSet.add(`${match[1]}|${match[2]}|${match[3]}`);
+      }
+    }
     for (const k of [...coveredByRegister.keys(), ...coveredByDropped.keys()]) {
-      if (k.startsWith("personal|") && !personalChecked) continue;
-      if (!sourceSet.has(k)) fail(`GHOST key not found in source repos: ${k}`);
+      if (!sourceSet.has(k)) fail(`GHOST key not found in source repos or release registries: ${k}`);
     }
   }
 

@@ -15,6 +15,7 @@ import {
   contract, files, implement, offer, Orbit, ways, type Context, type Json, type Module, type Screen,
 } from "../../../src/kernel/index.ts";
 import { dragHandlers } from "../../../src/modules/split/drag.ts";
+import { mountSidebar } from "../../../src/modules/split/sidebar.ts";
 import { SplitEngine } from "../../../src/modules/split/engine.ts";
 import { drawMoveToDialog, folderChoices } from "../../../src/modules/split/move-to.ts";
 import { foldersOf } from "../../../src/modules/split/strip.ts";
@@ -324,6 +325,37 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     assert.deepEqual(opened, [{ id: openPreview.id, input: { action: "archive", paths: ["Desk/plan.md"] } }]);
   });
 
+  it("the file list can mount before the window session without asking for the caller until an action", async t => {
+    const { world, orbit, dom, ui, engine } = await setupHand(t, {});
+    const doc = dom.dom.window.document;
+    let attached = false, calls = 0;
+    const sidebar = mountSidebar(engine, { ...ui, stay(signal) {
+      calls++;
+      if (!attached) throw new Error("window session not attached");
+      return ui.stay(signal);
+    } }, draw => draw({
+      root: { path: "", children: [] }, find: () => null,
+      attach: ids => ({
+        panes: ids.map(() => {
+          const head = doc.createElement("div"), body = doc.createElement("div");
+          doc.body.append(head, body);
+          return { head, body, order: "alphabetical", show() {}, async unfoldAll() { return 0; } };
+        }),
+        refresh() {}, close() {},
+      }),
+    }));
+    await world.finish(sidebar.flush());
+    dom.flushFrames();
+    assert.equal(doc.querySelector(".orbit-split-waiting")?.textContent, "");
+    assert.equal(calls, 0);
+    attached = true;
+    doc.querySelector<HTMLButtonElement>("#orbit-split-head-middle button")!.click();
+    dom.flushFrames();
+    await world.finish(orbit.still());
+    assert.ok(calls > 0);
+    assert.deepEqual(dom.errors, []);
+  });
+
   it("shows WaitingMoves AlertBar for a stopped move with Move the rest and Move back, and clears when settled or on new move", async t => {
     const { world, orbit, fs, vault, dom, ui, engine } = await setupHand(t, {
       notes: { "Desk/a.md": "a", "Desk/b.md": "b", "Desk/c.md": "c" },
@@ -353,7 +385,7 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     const stayCtl = new AbortController();
     t.after(() => stayCtl.abort());
     const stay = orbit.stay(orbit.me, stayCtl.signal);
-    const mounted = mount(dom.host, box, () => h(WaitingMoves, { stay, screens: ui }));
+    const mounted = mount(dom.host, box, () => h(WaitingMoves, { watch: stay, actor: () => stay, screens: ui }));
     t.after(() => mounted.end());
     await world.finish(orbit.still());
     await new Promise(resolve => setTimeout(resolve, 0));

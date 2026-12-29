@@ -100,7 +100,7 @@ export const Margin = component({
   const asMarks = derived(() => room.value === "none" || (content.value?.collapsed ?? true));
   const stands = derived(() => content.value !== null && lines.value !== null);
   const drawn = new Map<string, HTMLElement>(), heights = new Map<string, number>();
-  let tops: ReadonlyMap<string, number | null> = new Map(), placed: ReadonlyMap<string, number> = new Map(), bottom = 0, drewAt = 0, hadFocus = false, lastTypedAt = 0;
+  let tops: ReadonlyMap<string, number | null> = new Map(), placed: ReadonlyMap<string, number> = new Map(), headInset = 0, bottom = 0, drewAt = 0, hadFocus = false, lastTypedAt = 0;
 
   const pressed = (at: HTMLElement, event: Event): From => ({ at, event, ground, life });
   const heightOf = (id: string) => asMarks.peek() ? finger.peek() ? FINGER_PX : MARK_PX : heights.get(id) ?? GUESS_PX;
@@ -122,7 +122,7 @@ export const Margin = component({
   const arrange = () => {
     const now = content.peek();
     if (!now) return;
-    const marks = asMarks.peek(), head = marks || !now.head ? 0 : (heights.get("head:") ?? 0) + GAP;
+    const marks = asMarks.peek(), head = marks || !now.head ? 0 : headInset + (heights.get("head:") ?? 0) + GAP;
     const items = now.cards.flatMap(({ id, at }): readonly Standing[] => { const line = at === null ? null : tops.get(id); return line === undefined || line === null && at !== null ? [] : [{ id, line, height: heightOf(id) }]; });
     placed = standApart(items, { first: marks ? null : now.open, gap: marks ? 2 : GAP, top: head });
     const last = now.cards.reduce<MarginCard | null>((late, one) => one.at !== null && one.at >= (late?.at ?? 0) ? one : late, null);
@@ -144,8 +144,9 @@ export const Margin = component({
     const now = lines.peek();
     now?.soon(() => {
       const found = new Map(content.peek()?.cards.map(({ id }) => { const at = now.places.at(id); return [id, at === null ? null : now.topOf(at)] as const; }));
+      const inset = Math.max(0, (drawn.get("head:")?.offsetTop ?? 0) - now.scroller.scrollTop);
       const low = now.scroller.scrollTop + now.text.getBoundingClientRect().bottom - now.scroller.getBoundingClientRect().top;
-      return () => { if (lines.peek() === now) { tops = found; bottom = low; arrange(); } };
+      return () => { if (lines.peek() === now) { tops = found; headInset = inset; bottom = low; arrange(); } };
     });
   };
   const start = (now: MarginLines, own: Life) => {
