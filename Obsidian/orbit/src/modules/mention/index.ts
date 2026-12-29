@@ -3,11 +3,12 @@ import { comments, visibleComment } from "../../contracts/comment.ts";
 import { deliveryModule, evidence, send, type Route } from "../../contracts/delivery.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { getIdentity, identityChanged, identityReads, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
 import { putAway, putAwayRequest, requestKey, showRequest, type Known, type NewRequest, type Offered, type RequestKey, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
-import { derived, mount, screens, state, toast, type Screens } from "../../ui/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
+import { derived, mount, screens, state, toast, type Life, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
 import { leftOn } from "./left.ts";
@@ -45,16 +46,23 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const identity = state<IdentityReads | undefined>(undefined), told = state(0), register = state<FileRegister | undefined>(undefined), driven = state<readonly string[]>([]);
   only(context, identityReads, code => { identity.value = code; });
   only(context, fileRegister, code => { register.value = code; });
+  const team = context.workspace.kind === "team";
   const agents = derived((): readonly AgentRow[] => {
     void told.value;
     const reads = identity.value;
     if (!reads) return [];
-    const local = reads.localAgents().map(({ id, name }): AgentRow => ({ is: "agent", agent: { to: "agent", person: context.me, agent: id }, name, can: driven.value.filter(one => one === id).length === 1 }));
+    const here = reads.here(), person = context.me, ids = [person, here.device, here.key];
+    const owner = team ? [here.called, reads.byline({ by: { person }, device: null }).name].find(value => !isOpaqueId(value, ids))?.trim() : undefined;
+    const device = isOpaqueId(here.name, ids) ? "" : here.name.trim();
+    const local = here.agents.map(({ id, name }): AgentRow => ({
+      is: "agent", agent: { to: "agent", person, agent: id }, name, device, ...(owner ? { owner } : {}),
+      can: driven.value.filter(one => one === id).length === 1,
+    }));
     if (!context.isOn(deliveryModule)) return local;
-    return [...local, ...reads.places().filter(place => place.mine || context.workspace.kind === "team").map((place): AgentRow => {
+    return [...local, ...reads.places().filter(place => place.mine || team).map((place): AgentRow => {
       const { agent, person, device } = place;
-      const owner = place.mine ? reads.here().called : reads.byline({ by: { person }, device }).name || place.on;
-      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, name: place.mine ? place.name : owner + "/" + place.name, can: agent === BUILT_IN };
+      const owner = place.mine ? here.called : reads.byline({ by: { person }, device }).name || place.on;
+      return { is: "agent", agent: { to: "agent", person, agent }, place, owner, device: place.on, name: place.mine ? place.name : owner + "/" + place.name, can: agent === BUILT_IN };
     })];
   });
   const names = derived(() => {
@@ -62,7 +70,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     return new Names([
       ...[...owners].map(([person, owner]) => ({ address: { to: "person" as const, person }, names: [owner] })),
       ...agents.value.map(({ agent, place, name }) => ({ address: agent, names: [place?.name ?? name, agent.agent] })),
-    ], context.workspace.kind === "team");
+    ], team, { vault: context.workspace.name, person: context.me });
   });
 
   const ui: Screens | null = context.has(screens) ? context.use(screens) : null, stay = ui?.stay(context.signal) ?? null;
@@ -212,8 +220,15 @@ export function wireMention(context: Context): { readonly around: Around; readon
     nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
     draw(request, el, life, hide, again) {
-      const { draw } = seen.peek() ?? {};
-      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+      let own: Life | null = null;
+      const clear = (): void => { own?.end(); own = null; el.replaceChildren(); };
+      life.own(clear);
+      life.own(seen.subscribe(code => {
+        clear();
+        if (!code || life.ended) return;
+        own = life.child();
+        inlay(code.draw, el, own, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+      }));
     },
     async fileOf(path) {
       const known = register.peek()?.keyOf(path, stay);
@@ -230,6 +245,13 @@ export function wireMention(context: Context): { readonly around: Around; readon
   return { around, front: {
     list: { ...list, going, strip, ...waiting.code },
     panels: waiting.panels,
+    async openName(target) {
+      if (target.person !== context.me || target.to === "person" && !team) return false;
+      const { out: here } = await stay.call(getIdentity, {});
+      if (target.to === "agent" && !here.agents.some(agent => agent.id === target.agent)) return false;
+      await stay.call(openIdentity, {});
+      return true;
+    },
     by: asker => waiting.by(asker),
     line(asks, place) {
       offers.renew();
