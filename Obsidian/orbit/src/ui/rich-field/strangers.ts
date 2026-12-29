@@ -45,7 +45,7 @@ function inline(parent: HTMLElement, tree: MarkdownTree, block: Block) {
         const n = /^`+/.exec(raw)?.[0].length ?? 0;
         child(el, "code").textContent = raw.slice(n, raw.length - n);
       } else if (depth < 12 && (part.kind === "emphasis" || part.kind === "highlight")) {
-        const tag = part.kind === "highlight" ? "mark" : part.style === "bold" ? "strong" : part.style === "strike" ? "del" : "em";
+        const tag = part.kind === "emphasis" ? ({ bold: "strong", strike: "del", italic: "em" } as const)[part.style] : "mark";
         const trim = tag === "em" ? 1 : 2;
         run(child(el, tag), part.from + trim, part.to - trim, depth + 1);
       } else el.append(raw);
