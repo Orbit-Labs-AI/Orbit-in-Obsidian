@@ -8,6 +8,7 @@ import { deviceSettings, digest, implement, personSettings, Refusal, settings, t
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
 import { createSignerPart } from "./signers.ts";
+import { teamUi } from "./team-ui.ts";
 import { privateSorting } from "./private-sort.ts";
 import { teamProtection } from "./team-wire.ts";
 import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
@@ -311,6 +312,7 @@ export default implement(guardModule, (context, caller) => {
 
   return {
     gives: {
+      ...teamUi,
       "guard.roster": maintainersPart.maintainers,
       "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.maintainers.administrator()),
       "guard.protected": checkTeamRule,

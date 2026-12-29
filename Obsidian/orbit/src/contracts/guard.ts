@@ -8,6 +8,7 @@ import { oldKinds } from "./old-records.ts";
 import {
   approvedBuilds, approvePluginBuild, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
+  handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
@@ -234,6 +235,7 @@ export const guardModule = contract({
   signals: [deletionDecided, filesHeld, heldConfigChanged, maintainersChanged, policyChanged, signersChanged],
   points: [maintainers, transferGuard],
   gives: [
+    teamProtectionPart, handOverDialog, protectedPathsDialog, signersDialog,
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
     { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },

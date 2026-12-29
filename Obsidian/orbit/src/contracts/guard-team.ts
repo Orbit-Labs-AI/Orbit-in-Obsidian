@@ -743,6 +743,12 @@ export const handOverDialog = dialog({
   input: shape({}),
 });
 
+export const protectedPathsDialog = dialog({
+  id: "guard.paths-dialog", feature: "guard.protected-paths", when: teamMaintainer,
+  name: { zh: "受保护路径", en: "Protected paths" },
+  icon: "folder-lock", size: "medium", input: shape({}),
+});
+
 export const signersDialog = dialog({
   id: "guard.signers-dialog", feature: "guard.maintainer-signatures",
   when: teamComputerGit,
