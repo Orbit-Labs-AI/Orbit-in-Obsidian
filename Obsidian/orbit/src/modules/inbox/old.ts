@@ -1,7 +1,6 @@
 import { limits, markOf, marks, type Listed } from "../../contracts/inbox.ts";
 import { oldDevice, oldVersion } from "../../contracts/transfer.ts";
-import { digest, type Context, type Eye, type Tx, type Words } from "../../kernel/index.ts";
-import { sha256 } from "../../shared/old.ts";
+import { digest, sha256, type Context, type Eye, type Tx, type Words } from "../../kernel/index.ts";
 import type { Entries } from "./entries.ts";
 import { applyMarkUpdates, type MarkChange } from "./marks.ts";
 
