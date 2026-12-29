@@ -82,7 +82,10 @@ export interface NoteSource {
   authors?(lines: ReadonlyMap<string, readonly number[]>, signal: AbortSignal): Promise<ReadonlyMap<string, readonly LineAuthor[]>>;
 }
 /** The sources of this device for whoever asks: an agent isn’t given what the guard keeps for the person. */
-export interface NoteVersions { readonly sources: readonly NoteSource[] }
+export interface NoteVersions {
+  readonly sources: readonly NoteSource[];
+  onArrival?(tell: () => void): () => void;
+}
 export const noteVersions = service<NoteVersions>("host.note-versions", {
   zh: "当前无法读取笔记的历史版本。", en: "Earlier versions of notes can’t be read here.",
 }, ["history"]);
