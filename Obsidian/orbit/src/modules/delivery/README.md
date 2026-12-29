@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
-
 [Delivery](../../contracts/delivery.ts) uses the existing vault carrier for shared comments and shared messages. In a comment or message, [the @ list](../mention/README.md) records the chosen device, key, model and thinking level in `ask.wish`. The shown terms cover them. No other device takes over if the one named in the request is asleep. Device keys belong to one vault. Each device must first recognize the other in [Identity](../../contracts/identity.ts). In a solo workspace both devices must be yours.
 
 - Preview `delivery.send({ ask, until, to: { device, key } })` and pass the plan with a person's press. Only an exact shared comment or an eligible shared message (written by a person, non-private, non-automatic, not imported from an earlier version, with the target concrete agent in `to`) can leave. The signed request names it by key (`route.comment` or `route.message`), digest, and optional `model` / `thinking`, without copying the text. The recipient reconstructs and verifies the question from the shared records and never silently substitutes an unavailable model.

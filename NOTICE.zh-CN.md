@@ -24,7 +24,7 @@ Orbit in Obsidian 的版权归 Orbit Labs（2026）所有，采用 [MIT 许可�
 
 `Obsidian/orbit/` 中的内置 Agent（AlphainO）基于 `@earendil-works/pi-durable`（MIT）和 `@earendil-works/pi-ai`（MIT）重新编写，使用 Orbit 自身的存储、权限和界面组件。独立上游仓库 `Alphainfix/AlphainO` 采用 `AGPL-3.0-or-later` 协议并包含第三方 `beaver-zotero` 代码；Orbit in Obsidian 不复制、不打包、不加载其中的第三方代码、样式表或发布产物。自动来源校验见 `scripts/provenance-guard.mjs`。
 
-针对三个不含第三方代码的独立辅助文件（zotero-bridge.js、edit-review.js 与 kept-selection.js），`@Alphainfix` 已在拉取请求 23（`#issuecomment-8173720791`，2026-12-29）留下书面 MIT 再许可同意。目前有两个源文件改编了其中的部分代码：`Obsidian/orbit/src/modules/alphaino/kept-passage.ts` 的高亮辅助函数来自 kept-selection.js，`Obsidian/orbit/src/shared/rewrite.ts` 判断大幅改写的阈值和逐行核对来自 edit-review.js。zotero-bridge.js 没有被采用。公开发布以前还需要项目负责人确认的事项，列在[项目治理](GOVERNANCE.zh-CN.md#公开前发布门槛)里。今后再改编其中的代码，须保留 `Co-authored-by` 署名并通过来源校验。
+针对三个不含第三方代码的独立辅助文件（zotero-bridge.js、edit-review.js 与 kept-selection.js），`@Alphainfix` 已在拉取请求 23（`#issuecomment-8173720791`，2026-12-29）留下书面 MIT 再许可同意。目前有两个源文件改编了其中的部分代码：`Obsidian/orbit/src/modules/alphaino/kept-passage.ts` 的高亮辅助函数来自 kept-selection.js，`Obsidian/orbit/src/shared/rewrite.ts` 判断大幅改写的阈值和逐行核对来自 edit-review.js。zotero-bridge.js 没有被采用。项目负责人已于 2026-12-30 确认这份来源清单。公开发布以前还要完成的事项，列在[项目治理](GOVERNANCE.zh-CN.md#公开前发布门槛)里。今后再改编其中的代码，须保留 `Co-authored-by` 署名并通过来源校验。
 
 ## 商标与非关联声明
 

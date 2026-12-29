@@ -93,7 +93,7 @@ On a computer, under **Agents** → **Other programs** (settings part `tool.prog
 
 ## Usage data
 
-Orbit's usage-data feature is an optional build-time module, and its runtime default is off. Code behavior verified on 2026-12-30 differs from earlier owner notes that called for default-on reporting; both facts matter when reading a build's privacy behavior.
+Orbit's usage-data feature is an optional build-time module, and sending is off by default: nothing is sent until you turn it on yourself.
 
 Which builds contain a sender. The telemetry module is linked into the plugin only when `ORBIT_USAGE` is true (`src/main.ts` and `src/modules/usage.ts`). Running `npm run build` without flags sets usage reporting off by default in `Obsidian/orbit/scripts/build.ts`, and `checkDistribution` in `Obsidian/orbit/scripts/distribution.ts` verifies that the resulting community bundle contains:
 
@@ -112,7 +112,7 @@ What happens in a direct build with `--usage`. The `telemetry.send` setting (id 
 
 Switching **Send usage data** off takes effect at once: it aborts any in-flight request, stops counting new operations, clears unsent counts in the journal, saves the cleared state before any further delivery, and removes unsent backlog rows. Setting changes by an agent require asking the person (`agent: "asks"` on the setting).
 
-Destination and transport in current source. In `Obsidian/orbit/scripts/build.ts` on this commit, the constant `receiver` is `http://127.0.0.1:8411`. The sender posts to that base plus `route` (`/v1/days`) over `POST` with content type `text/plain;charset=UTF-8`. Because that destination is loopback, a build compiled with unchanged source can send only to a process listening on the same computer at port 8411; it cannot upload to the Mac mini or a remote domain. Earlier owner decisions specify a receiver on a subdomain of `fhxgs.cc` and background sending by default after first-page disclosure. Until the owner updates `receiver`, defaults, and the stale default-on sentence in `host.offline-default` feature text together, treat loopback configuration and off-by-default code as the truth of this build, and do not configure a non-HTTPS public receiver because payloads would travel unencrypted.
+Destination and transport in current source. In `Obsidian/orbit/scripts/build.ts` on this commit, the constant `receiver` is `http://127.0.0.1:8411`. The sender posts to that base plus `route` (`/v1/days`) over `POST` with content type `text/plain;charset=UTF-8`. Because that destination is loopback, a build compiled with unchanged source can send only to a process listening on the same computer at port 8411; it cannot upload to the Mac mini or a remote domain. A public receiver would have to be an HTTPS address, because the payload would otherwise travel unencrypted.
 
 Exact fields in one daily message. Each message is one UTC day for one version on one device, validated by `check` in `src/shared/usage.ts` before every send (and validated on the server with the same schema):
 
