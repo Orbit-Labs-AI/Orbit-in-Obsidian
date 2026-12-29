@@ -94,20 +94,44 @@ export class PastingRegistry {
   }
 
   collectOffers(pasted: Pasted): PasteOffer[] {
-    const collected: { readonly offer: PasteOffer; readonly index: number }[] = [];
-    let index = 0;
+    const offers: PasteOffer[] = [];
     for (const provider of [...this.#providers]) {
       try {
-        for (const offer of provider.offers(pasted)) {
-          collected.push({ offer, index: index++ });
-        }
+        for (const offer of provider.offers(pasted)) offers.push(offer);
       } catch (error) {
         this.#report(error);
       }
     }
-    collected.sort((a, b) => (a.offer.order ?? 0) - (b.offer.order ?? 0) || a.index - b.index);
-    return collected.map(item => item.offer);
+    return offers.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   }
+}
+
+function pasteChange(from: number, to: number, insert: string, kind: typeof byPasteInstead): TransactionSpec {
+  return {
+    changes: { from, to, insert },
+    selection: EditorSelection.cursor(from + insert.length),
+    userEvent: "input.paste",
+    scrollIntoView: true,
+    annotations: [isolateHistory.of("full"), kind.of(true)],
+  };
+}
+
+function followsPaste(range: { from: number; to: number }, update: ViewUpdate, pending: boolean): boolean {
+  if (update.docChanged) {
+    if (update.transactions.every(tr => tr.annotation(byPasteInstead))) {
+      if (!pending) return true;
+    } else {
+      if (update.transactions.some(tr => tr.annotation(byPasteReplace) || USER_DISMISS_EVENTS.some(event => tr.isUserEvent(event)))) return false;
+      const from = update.changes.mapPos(range.from, 1), to = update.changes.mapPos(range.to, -1);
+      if (to <= from) return false;
+      range.from = from;
+      range.to = to;
+    }
+  }
+  if (!update.selectionSet) return true;
+  const { selection, doc } = update.state;
+  return selection.ranges.length === 1 && selection.main.empty
+    && doc.lineAt(Math.min(range.from, doc.length)).number === doc.lineAt(selection.main.head).number;
 }
 
 export function isAloneOnLine(lineText: string, col: number): boolean {
@@ -236,13 +260,7 @@ export function runPasteIntoState(options: {
       dispatch(spec);
       if (!options.getState) currentState = currentState.update(spec).state;
     };
-    wrappedDispatch({
-      changes: { from: pos, to: pos, insert: instead },
-      selection: EditorSelection.cursor(to),
-      userEvent: "input.paste",
-      scrollIntoView: true,
-      annotations: [isolateHistory.of("full"), byPasteInstead.of(true)],
-    });
+    wrappedDispatch(pasteChange(pos, pos, instead, byPasteInstead));
     if (offers.length) {
       let closeFn: End = () => {};
       const session: PasteStripSession = {
@@ -260,13 +278,7 @@ export function runPasteIntoState(options: {
               const existing = cur.sliceDoc(from, to);
               if (existing === nextText) return;
               const nextTo = from + nextText.length;
-              wrappedDispatch({
-                changes: { from, to, insert: nextText },
-                selection: EditorSelection.cursor(nextTo),
-                userEvent: "input.paste",
-                scrollIntoView: true,
-                annotations: [isolateHistory.of("full"), byPasteReplace.of(true)],
-              });
+              wrappedDispatch(pasteChange(from, to, nextText, byPasteReplace));
               to = nextTo;
             },
           };
@@ -373,13 +385,7 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
                 const safeTo = Math.max(safeFrom, Math.min(entry.to, docLen));
                 if (this.#view.state.sliceDoc(safeFrom, safeTo) === nextText) return;
                 const nextTo = safeFrom + nextText.length;
-                this.#view.dispatch({
-                  changes: { from: safeFrom, to: safeTo, insert: nextText },
-                  selection: EditorSelection.cursor(nextTo),
-                  userEvent: "input.paste",
-                  scrollIntoView: true,
-                  annotations: [isolateHistory.of("full"), byPasteReplace.of(true)],
-                });
+                this.#view.dispatch(pasteChange(safeFrom, safeTo, nextText, byPasteReplace));
                 entry.from = safeFrom;
                 entry.to = nextTo;
               },
@@ -448,13 +454,7 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
           this.#closeActive();
           this.#openingInstead = true;
           try {
-            this.#view.dispatch({
-              changes: { from: pos, to: pos, insert: instead },
-              selection: EditorSelection.cursor(pos + instead.length),
-              userEvent: "input.paste",
-              scrollIntoView: true,
-              annotations: [isolateHistory.of("full"), byPasteInstead.of(true)],
-            });
+            this.#view.dispatch(pasteChange(pos, pos, instead, byPasteInstead));
           } finally {
             this.#openingInstead = false;
           }
@@ -504,76 +504,12 @@ export function createPastingExtension(env: PastingEditorHost): Extension {
           return;
         }
 
-        if (this.#pendingOpen && !this.#openingInstead) {
-          const pendingOpen = this.#pendingOpen;
-          if (update.docChanged) {
-            const isInstead = update.transactions.every(tr => tr.annotation(byPasteInstead));
-            if (!isInstead) {
-              const isReplace = update.transactions.some(tr => tr.annotation(byPasteReplace));
-              const isUser = update.transactions.some(tr => USER_DISMISS_EVENTS.some(ev => tr.isUserEvent(ev)));
-              if (isReplace || isUser) {
-                this.#pendingOpen = null;
-                return;
-              }
-              const nextFrom = update.changes.mapPos(pendingOpen.from, 1);
-              const nextTo = update.changes.mapPos(pendingOpen.to, -1);
-              if (nextTo <= nextFrom) {
-                this.#pendingOpen = null;
-                return;
-              }
-              pendingOpen.from = nextFrom;
-              pendingOpen.to = nextTo;
-            }
-          }
-          if (update.selectionSet) {
-            const { selection, doc } = update.state;
-            if (selection.ranges.length !== 1 || !selection.main.empty) {
-              this.#pendingOpen = null;
-              return;
-            }
-            const pastedLine = doc.lineAt(Math.min(pendingOpen.from, doc.length)).number;
-            const cursorLine = doc.lineAt(selection.main.head).number;
-            if (cursorLine !== pastedLine) {
-              this.#pendingOpen = null;
-              return;
-            }
-          }
+        if (this.#openingInstead) return;
+        if (this.#pendingOpen && !followsPaste(this.#pendingOpen, update, true)) {
+          this.#pendingOpen = null;
+          return;
         }
-
-        if (!this.#active || this.#openingInstead) return;
-        const active = this.#active;
-
-        if (update.docChanged) {
-          const isInstead = update.transactions.every(tr => tr.annotation(byPasteInstead));
-          if (isInstead) return;
-          const isReplace = update.transactions.some(tr => tr.annotation(byPasteReplace));
-          const isUser = update.transactions.some(tr => USER_DISMISS_EVENTS.some(ev => tr.isUserEvent(ev)));
-          if (isReplace || isUser) {
-            this.#closeActive();
-            return;
-          }
-          const nextFrom = update.changes.mapPos(active.from, 1);
-          const nextTo = update.changes.mapPos(active.to, -1);
-          if (nextTo <= nextFrom) {
-            this.#closeActive();
-            return;
-          }
-          active.from = nextFrom;
-          active.to = nextTo;
-        }
-
-        if (update.selectionSet) {
-          const { selection, doc } = update.state;
-          if (selection.ranges.length !== 1 || !selection.main.empty) {
-            this.#closeActive();
-            return;
-          }
-          const pastedLine = doc.lineAt(Math.min(active.from, doc.length)).number;
-          const cursorLine = doc.lineAt(selection.main.head).number;
-          if (cursorLine !== pastedLine) {
-            this.#closeActive();
-          }
-        }
+        if (this.#active && !followsPaste(this.#active, update, false)) this.#closeActive();
       }
 
       destroy() {

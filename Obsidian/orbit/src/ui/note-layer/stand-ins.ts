@@ -219,6 +219,12 @@ function scanWholeDoc(env: StandInEditorHost, state: EditorState, path: string):
   return { candidates, hasCandidateLines };
 }
 
+function identifyMark(element: HTMLElement, mark: StandInMark, tone: StandInMark["tone"]) {
+  element.setAttribute("data-orbit-mark-owner", mark.ownerId);
+  element.setAttribute("data-orbit-mark-id", mark.id);
+  if (tone) element.setAttribute("data-orbit-tone", tone);
+}
+
 class StandInWidget extends WidgetType {
   readonly #env: StandInEditorHost;
   readonly #field: StateField<StandInState>;
@@ -260,15 +266,16 @@ class StandInWidget extends WidgetType {
   override toDOM(view: EditorView): HTMLElement {
     const doc = view.dom.ownerDocument;
     const win = (doc.defaultView ?? this.#env.host.home.win.peek()) as Win;
-    const box: SlotElement = doc.createElement("div");
-    box.className = "orbit orbit-root orbit-stand-in";
+    const div = (name: string) => {
+      const el = doc.createElement("div");
+      el.className = name;
+      return el;
+    };
+    const box: SlotElement = div("orbit orbit-root orbit-stand-in");
     box.contentEditable = "false";
-    const groundEl = doc.createElement("div");
-    groundEl.className = "orbit-stand-in-ground";
-    const bodyEl = doc.createElement("div");
-    bodyEl.className = "orbit-stand-in-body";
-    const badgesEl = doc.createElement("div");
-    badgesEl.className = "orbit-stand-in-badges";
+    const groundEl = div("orbit-stand-in-ground");
+    const bodyEl = div("orbit-stand-in-body");
+    const badgesEl = div("orbit-stand-in-badges");
     groundEl.append(bodyEl, badgesEl);
     box.append(groundEl);
 
@@ -294,9 +301,7 @@ class StandInWidget extends WidgetType {
             if (SAFE_ATTR.test(k)) box.setAttribute(k, v);
           }
         }
-        box.setAttribute("data-orbit-mark-owner", primary.ownerId);
-        box.setAttribute("data-orbit-mark-id", primary.id);
-        box.setAttribute("data-orbit-tone", primary.tone ?? "accent");
+        identifyMark(box, primary, primary.tone ?? "accent");
         if (primary.title) box.setAttribute("title", primary.title);
       }
       badgesEl.replaceChildren();
@@ -310,9 +315,7 @@ class StandInWidget extends WidgetType {
         if (mark.className && SAFE_CLASS.test(mark.className)) button.className += " " + mark.className;
         button.contentEditable = "false";
         button.tabIndex = 0;
-        button.setAttribute("data-orbit-mark-owner", mark.ownerId);
-        button.setAttribute("data-orbit-mark-id", mark.id);
-        if (mark.badge.tone ?? mark.tone) button.setAttribute("data-orbit-tone", mark.badge.tone ?? mark.tone!);
+        identifyMark(button, mark, mark.badge.tone ?? mark.tone);
         if (mark.badge.label) button.title = mark.badge.label;
         if (mark.badge.icon) {
           const iconEl = host.icon(mark.badge.icon);

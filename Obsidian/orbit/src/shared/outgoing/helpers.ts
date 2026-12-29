@@ -1,6 +1,10 @@
 import { splitsCharacter } from "../markdown/text.ts";
 import type { Block, MarkdownTree, Span } from "../markdown/tree.ts";
-import type { FileRef, NoteRef, Ways } from "../outgoing.ts";
+import type { Cut, FileRef, NoteRef, Taken, Ways } from "../outgoing.ts";
+
+export function removed(from: number, to: number, kind: Taken, what: string, ref?: Cut["ref"]): Cut {
+  return { from, to, insert: "", kind, does: "out", what, ...(ref && { ref }) };
+}
 
 export const MAX_EMBED_DEPTH = 16;
 export const REVIEW_OPENING_LINES = 20;
@@ -117,12 +121,8 @@ export function decodePct(raw: string): string {
 export function decodeEntities(raw: string): string {
   if (!raw.includes("&")) return raw;
   return raw.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos|colon|tab|newline));/gi, (full, hex?: string, dec?: string, named?: string) => {
-    if (hex) {
-      const n = Number.parseInt(hex, 16);
-      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : full;
-    }
-    if (dec) {
-      const n = Number.parseInt(dec, 10);
+    if (hex || dec) {
+      const n = Number.parseInt(hex ?? dec!, hex ? 16 : 10);
       return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : full;
     }
     switch (named?.toLowerCase()) {

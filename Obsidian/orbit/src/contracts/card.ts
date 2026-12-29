@@ -1,5 +1,5 @@
 import {
-  collection, command, contract, dialog, flag, give, json, key, list, maybe, one, operation, orNull, point, setting, settingsPart, shape, text, way, whole, writes, type Json,
+  collection, command, contract, dialog, flag, give, json, key, list, maybe, one, operation, orNull, point, setting, settingsPart, shape, text, way, whole, writes, type Json, type Setting,
 } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
@@ -217,81 +217,82 @@ export const dateFormat = setting({
     date: { zh: "链接卡片{只显示日期}。", en: "Link cards show {only the date}." },
   },
 });
-export const xMedia = setting({
-  id: "card.x-media", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 10,
+type PostOption = Pick<Setting<boolean>, "id" | "feature" | "order" | "name" | "short" | "what" | "words" | "says">;
+
+function postOption<const S extends PostOption>(legacy: string, spec: S) {
+  return setting({
+    ...spec, agent: "may", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x",
+    replaces: [{ key: "team/orbit-tweet-card/setting/" + legacy, read: asFlag }],
+  });
+}
+
+export const xMedia = postOption("showMedia", {
+  id: "card.x-media", feature: "card.x-post", order: 10,
   name: { zh: "X 帖子的图片和视频", en: "Images and videos of X posts" }, short: { zh: "图片和视频", en: "Images and videos" }, what: { zh: "不显示时，卡片里只留文字。", en: "Without them the card holds only text." },
   words: [{ zh: "X Twitter 推文 图片 视频", en: "x twitter tweet photos videos media" }, { zh: "推文卡片里的图片不显示", en: "images in tweet cards do not appear" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/showMedia", read: asFlag }],
   says: {
     on: { zh: "X 帖子的链接卡片{显示}图片和视频。", en: "Link cards of X posts {show} images and videos." },
     off: { zh: "X 帖子的链接卡片{不显示}图片和视频。", en: "Link cards of X posts {leave out} images and videos." },
   },
 });
-export const xPlayHere = setting({
-  id: "card.x-play-here", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 20,
+export const xPlayHere = postOption("playInline", {
+  id: "card.x-play-here", feature: "card.x-post", order: 20,
   name: { zh: "在笔记里播放 X 视频", en: "Play X videos in the note" }, short: { zh: "视频就地播放", en: "Videos play in place" }, what: { zh: "否则点视频会打开 X。", en: "Otherwise a video opens on X." },
   words: [{ zh: "视频 播放 GIF 动图 就地", en: "video play gif inline" }, { zh: "点视频不想跳到网页", en: "play tweet video without leaving the note" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/playInline", read: asFlag }],
   says: {
     on: { zh: "X 帖子里的视频{就在笔记里播放}。", en: "Videos of X posts {play in the note}." },
     off: { zh: "X 帖子里的视频{到 X 上播放}。", en: "Videos of X posts {open on X}." },
   },
 });
-export const xCoverSensitive = setting({
-  id: "card.x-cover-sensitive", agent: "may", feature: "card.x-article", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 30,
+export const xCoverSensitive = postOption("blurSensitive", {
+  id: "card.x-cover-sensitive", feature: "card.x-article", order: 30,
   name: { zh: "先遮住敏感图片", en: "Cover sensitive images first" }, short: { zh: "先遮住敏感内容", en: "Cover what is sensitive" }, what: { zh: "点一下就能看到。", en: "One press shows them." },
   words: [{ zh: "敏感 遮挡 模糊 图片", en: "sensitive blur cover hide image" }, { zh: "推文图片被遮住了", en: "tweet picture is covered" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/blurSensitive", read: asFlag }],
   says: {
     on: { zh: "X 标为敏感的图片和视频{先遮住}。", en: "Images and videos that X marks as sensitive {are covered first}." },
     off: { zh: "X 标为敏感的图片和视频{直接显示}。", en: "Images and videos that X marks as sensitive {are shown at once}." },
   },
 });
-export const xQuotes = setting({
-  id: "card.x-quotes", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 40,
+export const xQuotes = postOption("showQuotes", {
+  id: "card.x-quotes", feature: "card.x-post", order: 40,
   name: { zh: "X 帖子引用的帖子", en: "Quoted posts in X posts" }, short: { zh: "引用的帖子", en: "Quoted posts" }, what: { zh: "引用的帖子显示在下方的小框里。", en: "A quoted post stands in a small frame below." },
   words: [{ zh: "引用 转推 推文", en: "quote retweet tweet" }, { zh: "不想看到引用的推文", en: "hide quoted tweets" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/showQuotes", read: asFlag }],
   says: {
     on: { zh: "X 帖子的链接卡片{显示}引用的帖子。", en: "Link cards of X posts {show} the post they quote." },
     off: { zh: "X 帖子的链接卡片{不显示}引用的帖子。", en: "Link cards of X posts {leave out} the post they quote." },
   },
 });
-export const xPreviews = setting({
-  id: "card.x-previews", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 50,
+export const xPreviews = postOption("showPreviews", {
+  id: "card.x-previews", feature: "card.x-post", order: 50,
   name: { zh: "X 帖子的链接预览和文章", en: "Previews and articles of X posts" }, short: { zh: "链接预览、投票和文章", en: "Link previews, polls and articles" }, what: { zh: "也包括帖子里的投票结果。", en: "This includes the results of a poll in a post." },
   words: [{ zh: "投票 文章 长文 链接预览", en: "poll article link preview" }, { zh: "推文里的投票不显示", en: "poll in tweet card missing" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/showPreviews", read: asFlag }],
   says: {
     on: { zh: "X 帖子的链接卡片{显示}链接预览、投票和文章。", en: "Link cards of X posts {show} link previews, polls and articles." },
     off: { zh: "X 帖子的链接卡片{不显示}链接预览、投票和文章。", en: "Link cards of X posts {leave out} link previews, polls and articles." },
   },
 });
-export const xCommunityNotes = setting({
-  id: "card.x-community-notes", agent: "may", feature: "card.x-article", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 60,
+export const xCommunityNotes = postOption("showNotes", {
+  id: "card.x-community-notes", feature: "card.x-article", order: 60,
   name: { zh: "X 帖子的社区附注", en: "Community notes on X posts" }, short: { zh: "社区附注", en: "Community notes" }, what: { zh: "读者为帖子补充的背景。", en: "What readers added about a post." },
   words: [{ zh: "社区附注 社区笔记 背景 事实核查", en: "community notes readers context fact check" }, { zh: "推文下面的补充说明", en: "notes under a tweet card" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/showNotes", read: asFlag }],
   says: {
     on: { zh: "X 帖子的链接卡片{显示}社区附注。", en: "Link cards of X posts {show} community notes." },
     off: { zh: "X 帖子的链接卡片{不显示}社区附注。", en: "Link cards of X posts {leave out} community notes." },
   },
 });
-export const xReplyTo = setting({
-  id: "card.x-reply-to", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 70,
+export const xReplyTo = postOption("showReplyTo", {
+  id: "card.x-reply-to", feature: "card.x-post", order: 70,
   name: { zh: "X 帖子回复的是谁", en: "Whom an X post answers" }, short: { zh: "回复的是谁", en: "Whom it answers" }, what: { zh: "显示在帖子正文上方。", en: "It stands above the text of the post." },
   words: [{ zh: "回复 对象 推文", en: "reply context replying to" }, { zh: "想知道推文回复的是谁", en: "who does this tweet reply to" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/showReplyTo", read: asFlag }],
   says: {
     on: { zh: "X 帖子的链接卡片{显示}回复的是谁。", en: "Link cards of X posts {show} whom they answer." },
     off: { zh: "X 帖子的链接卡片{不显示}回复的是谁。", en: "Link cards of X posts {leave out} whom they answer." },
   },
 });
-export const xCounts = setting({
-  id: "card.x-counts", agent: "may", feature: "card.x-post", type: flag(), normal: true, for: "person", level: "advanced", at: "writing/card-x", order: 80,
+export const xCounts = postOption("showMetrics", {
+  id: "card.x-counts", feature: "card.x-post", order: 80,
   name: { zh: "X 帖子的互动数", en: "Counts of X posts" }, short: { zh: "回复数和喜欢数", en: "Replies and likes" }, what: { zh: "是加载卡片时的数字。", en: "They are those from when the card was loaded." },
   words: [{ zh: "点赞 喜欢 回复 计数 互动", en: "likes replies counts metrics" }, { zh: "隐藏推文卡片上的点赞数", en: "hide like counts on tweet cards" }],
-  replaces: [{ key: "team/orbit-tweet-card/setting/showMetrics", read: asFlag }],
   says: {
     on: { zh: "X 帖子的链接卡片{显示}回复数和喜欢数。", en: "Link cards of X posts {show} how many replies and likes there are." },
     off: { zh: "X 帖子的链接卡片{不显示}回复数和喜欢数。", en: "Link cards of X posts {leave out} how many replies and likes there are." },

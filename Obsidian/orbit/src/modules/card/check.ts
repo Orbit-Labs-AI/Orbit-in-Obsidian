@@ -271,87 +271,46 @@ export function makeCheckCards(deps: CheckDeps) {
 
     for (const item of refusedFindings) push(item);
 
-    if (notAloneLines.length > 0) {
-      push({
-        id: "not-alone",
-        fine: false,
-        says: {
-          zh: `${formatLines(notAloneLines, "zh")}的链接没有单独成行，只有单独占一行的链接才会显示为卡片。`,
-          en: `The link on ${formatLines(notAloneLines, "en")} is not alone on its line; only a link standing alone on its line appears as a card.`,
-        },
-      });
-    }
-
-    if (namedXLines.length > 0) {
-      push({
-        id: "named-links-off",
-        fine: false,
-        says: {
-          zh: `${formatLines(namedXLines, "zh")}的带标题 X 链接未转为卡片，因为“带标题链接也转卡片”已关闭。`,
-          en: `The named X link on ${formatLines(namedXLines, "en")} stays a text link because “Turn named links into cards” is off.`,
-        },
-        fix: {
-          operation: updateSettings.id,
-          input: { set: { [namedLinks.id]: true }, for: "person" },
-          name: { zh: "带标题链接也转卡片", en: "Turn named links into cards" },
-        },
-      });
-    }
-
-    if (nocardLines.length > 0) {
-      push({
-        id: "marked-nocard",
-        fine: false,
-        says: {
-          zh: `${formatLines(nocardLines, "zh")}的链接带有 "nocard" 标记，因此只显示为普通链接。`,
-          en: `The link on ${formatLines(nocardLines, "en")} carries the nocard title, so it stays a plain link.`,
-        },
-      });
-    }
-
-    if (needsCardTitleLines.length > 0) {
-      push({
-        id: "needs-card-title",
-        fine: false,
-        says: {
-          zh: `${formatLines(needsCardTitleLines, "zh")}的网页或 GitHub 链接缺少 "card" 标题，因此保持为普通链接。`,
-          en: `The web or GitHub link on ${formatLines(needsCardTitleLines, "en")} has no card title, so it stays a plain link.`,
-        },
-      });
-    }
-
-    if (blockedUrlLines.length > 0) {
-      push({
-        id: "blocked-url",
-        fine: false,
-        says: {
-          zh: `${formatLines(blockedUrlLines, "zh")}的链接不是公开 HTTPS 地址，无法显示为卡片。`,
-          en: `The link on ${formatLines(blockedUrlLines, "en")} is not a public HTTPS address and cannot become a card.`,
-        },
-      });
-    }
-
-    if (protectedLinesFound.length > 0) {
-      push({
-        id: "inside-protected",
-        fine: false,
-        says: {
-          zh: `${formatLines(protectedLinesFound, "zh")}的链接位于代码块、公式、注释或笔记属性中，不会转为卡片。`,
-          en: `The link on ${formatLines(protectedLinesFound, "en")} is inside code, math, a comment or note properties, where links stay plain.`,
-        },
-      });
-    }
-
-    if (pressLines.length > 0) {
-      push({
-        id: "waits-for-press",
-        fine: false,
-        says: {
-          zh: `这台设备上需要点按链接卡片才会加载（${formatLines(pressLines, "zh")}）。`,
-          en: `On this device, press a link card to load it (${formatLines(pressLines, "en")}).`,
-        },
-      });
-    }
+    const explain = (lines: readonly number[], id: string, message: Words, fix?: CardFinding["fix"]) => {
+      if (!lines.length) return;
+      const says = {
+        zh: message.zh.replace("{lines}", formatLines(lines, "zh")),
+        en: message.en.replace("{lines}", formatLines(lines, "en")),
+      };
+      push({ id, fine: false, says, ...(fix && { fix }) });
+    };
+    explain(notAloneLines, "not-alone", {
+      zh: "{lines}的链接没有单独成行，只有单独占一行的链接才会显示为卡片。",
+      en: "The link on {lines} is not alone on its line; only a link standing alone on its line appears as a card.",
+    });
+    explain(namedXLines, "named-links-off", {
+      zh: "{lines}的带标题 X 链接未转为卡片，因为“带标题链接也转卡片”已关闭。",
+      en: "The named X link on {lines} stays a text link because “Turn named links into cards” is off.",
+    }, {
+      operation: updateSettings.id,
+      input: { set: { [namedLinks.id]: true }, for: "person" },
+      name: { zh: "带标题链接也转卡片", en: "Turn named links into cards" },
+    });
+    explain(nocardLines, "marked-nocard", {
+      zh: "{lines}的链接带有 \"nocard\" 标记，因此只显示为普通链接。",
+      en: "The link on {lines} carries the nocard title, so it stays a plain link.",
+    });
+    explain(needsCardTitleLines, "needs-card-title", {
+      zh: "{lines}的网页或 GitHub 链接缺少 \"card\" 标题，因此保持为普通链接。",
+      en: "The web or GitHub link on {lines} has no card title, so it stays a plain link.",
+    });
+    explain(blockedUrlLines, "blocked-url", {
+      zh: "{lines}的链接不是公开 HTTPS 地址，无法显示为卡片。",
+      en: "The link on {lines} is not a public HTTPS address and cannot become a card.",
+    });
+    explain(protectedLinesFound, "inside-protected", {
+      zh: "{lines}的链接位于代码块、公式、注释或笔记属性中，不会转为卡片。",
+      en: "The link on {lines} is inside code, math, a comment or note properties, where links stay plain.",
+    });
+    explain(pressLines, "waits-for-press", {
+      zh: "这台设备上需要点按链接卡片才会加载（{lines}）。",
+      en: "On this device, press a link card to load it ({lines}).",
+    });
 
     const hasProblem = findings.some(f => !f.fine);
     if (!hasProblem) {
