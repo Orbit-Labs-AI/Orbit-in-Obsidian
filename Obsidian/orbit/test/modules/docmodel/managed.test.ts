@@ -367,7 +367,7 @@ test("what a module changes outside its regions is asked for as the edits of doc
   for (const [make, edit] of [[swap("Mine.", ""), "remove"], [swap("Mine.", "Yours."), "replace Yours."], [swap("# Tasks", "# All"), "replace # All"]] as const) {
     asked.length = 0
     assert.equal(await refused(one, write(make)), "not-allowed")
-    assert.deepEqual(asked, [edit])
+    assert.deepEqual(asked, [edit, edit])
   }
   const region = now.slice(now.indexOf("<task>"), now.indexOf("</task>") + 7)
   for (const make of [swap("</task>", ""), swap(region, "Words that are nobody's."), swap("new", "</task>\n\nOut of it.\n\nnew"), ({ text }: NoteText) => [{ from: 0, to: text.length, insert: "" }]]) assert.notEqual(await refused(one, write(make)), "", "it leaves its region")

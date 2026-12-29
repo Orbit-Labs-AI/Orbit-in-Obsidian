@@ -9,6 +9,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## What it promises
 
+- If `work` supplies `check`, Pages calls it synchronously before showing the edit and again inside `Vault.process` before writing. A refusal withdraws the edit and clears its pending journal entry.
 - A closed note is read, given to `work` and replaced in one step (`Vault.process`). If the file changed in between, `work` runs again with the new text.
 - An open note:
   1. `turn` waits while somebody composes (Chinese input, for example).
