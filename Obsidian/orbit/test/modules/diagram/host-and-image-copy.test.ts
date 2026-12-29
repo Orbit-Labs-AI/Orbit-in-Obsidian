@@ -6,12 +6,9 @@ import type { Clipboard } from "../../../src/contracts/services.ts";
 import type { Language } from "../../../src/kernel/index.ts";
 import type { PeleEngine } from "../../../src/shared/diagram/pele.ts";
 import {
-  CONVERTIBLE_IMAGE_MIME,
-  copyImageFileAsPng,
   copySvgElementAsPng,
-  fitRasterScale,
-  isConvertibleImageFile,
   patchImageCopyMenu,
+  svgElementToPngBytes,
   type ImageFileLike,
   type MenuLike,
 } from "../../../src/platform/services/image-copy.ts";
@@ -204,12 +201,14 @@ const { createObsidianDiagramAdapter } = await import("../../../src/platform/dia
 
 describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
   test("image-copy patches convertible image formats, ignores PNG/JPG/MD, and rasterizes SVG & files to PNG clipboard", { tags: ["diagram.copy-any-image", "diagram.copy-image"] }, async () => {
-    for (const ext of Object.keys(CONVERTIBLE_IMAGE_MIME)) assert.equal(isConvertibleImageFile({ extension: ext }), true);
-    for (const ext of ["png", "jpg", "jpeg", "md", ""]) assert.equal(isConvertibleImageFile({ extension: ext }), false);
-    assert.ok(fitRasterScale(800, 600, 2) === 2);
-    assert.ok(fitRasterScale(10000, 10000, 3) < 1);
-
     const doc = new FakeDoc();
+    const createdCanvases: { width: number; height: number }[] = [];
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = (tag: string) => {
+      const el = origCreate(tag);
+      if (tag === "canvas") createdCanvases.push(el);
+      return el;
+    };
     const written: Uint8Array[] = [];
     const clipboard: Clipboard = {
       async write(data) { if (data.picture) written.push(data.picture); },
@@ -227,13 +226,22 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
     const menu: MenuLike = {
       items: [{ section: "image", icon: "lucide-copy", onClick(fn) { patchedHandler = fn; } }],
     };
+    for (const ext of ["png", "jpg", "jpeg", "md", ""]) {
+      assert.equal(patchImageCopyMenu(menu, { extension: ext }), false, `must ignore .${ext}`);
+    }
+    for (const ext of ["svg", "webp", "gif", "avif", "bmp", "tiff", "tif"]) {
+      assert.equal(patchImageCopyMenu(menu, { extension: ext }), true, `must patch .${ext}`);
+    }
+
     const svgBytes = new TextEncoder().encode('<svg viewBox="0 0 120 80"><rect width="120" height="80"/></svg>');
     const svgFile: ImageFileLike = { extension: "svg", vault: { readBinary: async () => svgBytes.buffer } };
-    assert.equal(patchImageCopyMenu(menu, { extension: "png" }), false);
-    assert.equal(patchImageCopyMenu(menu, svgFile, { doc: doc as any, win, clipboard }), true);
-    assert.ok(patchedHandler);
     let copied = 0;
-    assert.equal(await copyImageFileAsPng(svgFile, { doc: doc as any, win, clipboard, onCopied: () => { copied += 1; } }), true);
+    let doneResolve!: () => void;
+    const done = new Promise<void>(r => { doneResolve = r; });
+    assert.equal(patchImageCopyMenu(menu, svgFile, { doc: doc as any, win, clipboard, onCopied: () => { copied += 1; doneResolve(); } }), true);
+    assert.ok(patchedHandler);
+    (patchedHandler as () => void)();
+    await done;
     assert.equal(copied, 1);
     assert.equal(written.length, 1);
     assert.deepEqual([...written[0]!.slice(0, 4)], [137, 80, 78, 71]);
@@ -244,6 +252,15 @@ describe("host image-copy repair and Obsidian diagram adapter runtime", () => {
     svgEl.setAttribute("height", "100");
     assert.equal(await copySvgElementAsPng(svgEl as any, { doc: doc as any, win, clipboard }), true);
     assert.equal(written.length, 2);
+
+    const hugeSvg = doc.createElement("svg") as FakeEl;
+    hugeSvg.setAttribute("viewBox", "0 0 10000 10000");
+    hugeSvg.setAttribute("width", "10000");
+    hugeSvg.setAttribute("height", "10000");
+    const hugePng = await svgElementToPngBytes(hugeSvg as any, { doc: doc as any, win, scale: 3 });
+    assert.deepEqual([...hugePng.slice(0, 4)], [137, 80, 78, 71]);
+    const lastCanvas = createdCanvases.at(-1)!;
+    assert.ok(lastCanvas.width <= 4096 && lastCanvas.height <= 4096, "oversized SVG must clamp raster scale within 4096 px");
   });
 
   test("diagram adapter manages Pele lazy wrap/restore, deferred nearest-first mounts, buttons, FullViewModal, LiveHeatmap, LiveFolderMap, language, and diagnostics", { tags: ["diagram.pele", "diagram.lazy", "diagram.buttons", "diagram.full-view", "diagram.fit", "diagram.heatmap", "diagram.folders", "diagram.language", "diagram.diagnostics", "diagram.settings", "diagram.no-trace"] }, async () => {
