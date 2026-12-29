@@ -27,12 +27,13 @@ Notes are reached only through `Pages` of the host. Without it the operations an
 - A version names one moment of a note. A note that comes back to an old text gets a new version.
 - Everything is checked before the first byte moves: overlapping edits, open code blocks, formulas and comments, repeated `^id`s, blocks that were not named, the regions of other modules, characters cut in two.
 - What is given is written as it was given. Only line ends, the blank lines around a block, the spaces around a cell and the prefix of the quote or list may differ. No list is numbered anew, and an open code block, formula or comment isn't closed: what can't be written as given is refused.
-- Whoever writes is asked for at every turn, also after the changes have been worked out: a caller that has ended, or has lost a right, writes nothing more. The receipt of what is written is finished all the same.
-- A module writes for one of its own operations. Its caller has to be allowed to read the note and to call that operation. Within the module's own regions that is enough; what it changes outside them is asked for as the same edits of `docmodel.patch`, and refused if they can't say it. The regions of other modules can be neither changed nor made.
-- With a `key` the text before and after is kept on the device before the note is touched. After a crash the same key finds the one (nothing was written) or the other (it was). If the note reads otherwise by then, the answer is `conflict`, and nothing is written twice.
+- Whoever writes is asked for at every turn, also after the changes have been worked out: a caller that has ended, or has lost a right, writes nothing more. The end of the operation counts until the file is replaced; what already stands in an open note is taken out again then, as if it had never been. The receipt of what is written is finished all the same. A dialog that closes ends nothing that a person has sent.
+- A module writes for one of its own operations. Its caller has to be allowed to read the note and to call that operation. Within the module's own regions that is enough; what it changes outside them is asked for as the same edits of `docmodel.patch`, and refused if they can't say it, for example across the region of another module. The regions of other modules can be neither changed nor made.
+- With a `key` the text before and after is kept on the device before the note is touched, also if the note reads as wanted already. If it is certain that nothing was written, what was kept is taken away again. After a crash the same key finds the one (nothing was written) or the other (it was). If the note reads otherwise by then, the answer is `conflict`, and nothing is written twice.
 - One key is one call: the note, the version, the places, the texts. Calls with the same key wait for each other. The same call again never writes twice; any other one is refused with `reused`.
-- `saved` says whether the file got the words. `false` means that they stand in the open note and are saved with it. Until the file is known to have them, the same call again has them saved, if the note still reads exactly so, and is a `conflict` otherwise.
-- If the file on the disk reads exactly as the write with a `key` left it, that write is `saved`, also while the note is open and somebody has typed on. A dry run with the same request and `key` tells this and changes nothing: `kept` is what was noted, `meant`, `pending` or `saved`; it is missing if nothing was begun. `conflict` means here that it was `meant` and nobody can tell what became of it.
+- `saved` says whether the file got the words. `false` means that they stand in the open note and are saved with it. Until the file is known to have them, the same call again has them saved, if they still stand whole in the open note, and is a `conflict` otherwise.
+- Only the file proves that a write with a `key` is `saved`: it reads as the write left it, or as one of the later texts in which the write stood whole. For that `docmodel` follows a write that isn't saved yet, letter by letter, through every edit that the editor reports, also those of other devices, and looks at the file whenever it changes. A change that it hasn't seen, such as one while the note was closed, ends this, and equal words elsewhere prove nothing.
+- A dry run (`dryRun`) with the same request and `key` tells what became of the write and changes nothing. `kept` is what was noted, `meant`, `pending` or `saved`; it is missing if nothing was begun. `already` as false means that nothing was written. `conflict` means that it was `meant` and nobody can tell what became of it. Only the last 300 writes are kept, so a missing one says nothing about an older write.
 - `already` means that it was written once before, not that it still stands: a person may have undone it. `wrote` is the version right after that write. If it is another one than `version`, the note has changed since, and `back` is empty.
 - Line ends, a byte order mark and everything outside the change stay as they are, byte for byte.
 
@@ -42,10 +43,10 @@ The box hangs in the editor at the beginning of a line and is no part of the tex
 
 An answer has one owner. While it grows, `begin` refuses its key as `busy`, also for the same request. Once it is over, the key is answered from what was kept: the same request with the same text was written `already`, also after a restart and when its paragraph has given way to the answer; another one is `reused`.
 
-An answer ends with its caller until `finish` is called. From then on it is written, or refused, whatever becomes of the caller.
+An answer ends with its caller until `finish` is called. From then on it is written, or refused, whatever becomes of the caller. While its caller lives, an answer that was refused, also by the disk, is shown again as it was.
 
 ## Limits
 
 - The box is drawn in the editor, not in Reading view.
 - `docmodel.changed`, which tells other modules what has changed in a note, comes with the first module that listens.
-- Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`; phones have not been checked.
+- Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`, whose phone is the one that Obsidian emulates; a real phone has not been checked.
