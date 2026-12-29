@@ -17,8 +17,8 @@ import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 
 const path = "Brief.md", picture = "Map.png", caption = "# Route\n\n![[Map.png|320]]\n";
-const alice = "gh-alice", bob = "gh-bob";
-const members = [alice, bob].map(key => ({ key, ids: [key], name: key, also: [], left: false }));
+const alice = "gh-alice", bob = "gh-bob", carol = "gh-carol";
+const members = [alice, bob, carol].map(key => ({ key, ids: [key], name: key, also: [], left: false }));
 const team = modules.filter(m => m.of.id !== "document").map((m): Module => {
   if (m.of.id !== "review") return m;
   const { when: _solo, ...of } = m.of;
@@ -62,9 +62,11 @@ function desk(t: TestContext, body: string, assets: Record<string, string> = {})
     };
     await configure({ [privateFolder.id]: "" });
     const check = async (withText = true) => (await call(checkReview, { path, withText })).out;
-    const submit = async (people = [person]) => (await call(submitReview, { path, people, enough: "every" })).out;
-    const approve = async (version: string) => (await call(approveReview, { path, version })).out;
-    const sign = async () => { await submit(); return approve((await check()).currentVersion!); };
+    const other = person === alice ? bob : alice;
+    const submit = async (people = [other]) => (await call(submitReview, { path, people, enough: "every" })).out;
+    const approve = async (version: string, by = person) =>
+      (await world.finish(orbit.as({ person: by }, "window").call(approveReview, { path, version }, { press: orbit.press() }))).out;
+    const sign = async () => { await submit(); return approve((await check()).currentVersion!, other); };
     const list = async () => (await call(listReviews, {})).out.reviews.find(r => r.path === path)!;
     return {
       device, vault, call, configure, check, submit, approve, sign, list, get me() { return orbit.me; },
@@ -116,10 +118,10 @@ test("a synced picture with unchanged size and time is checked independently of 
 
 test("the same Markdown with two different maps is not a unanimous approval on either device", { tags: ["review.shown", "review.two-devices"] }, async t => {
   const { open, meet } = desk(t, caption, { [picture]: "north" }), a = await open(alice), b = await open(bob);
-  await a.submit([alice, bob]);
+  await a.submit([bob, carol]);
   await meet(a, b);
   b.vault.edit(picture, "south", { is: "carrier" });
-  await a.approve((await a.check()).currentVersion!);
+  await a.approve((await a.check()).currentVersion!, carol);
   await b.approve((await b.check()).currentVersion!);
   await meet(a, b);
   for (const device of [a, b]) {
@@ -133,9 +135,9 @@ test("a map replaced between opening a review and pressing Approve is not signed
   const { review } = await a.submit();
   const before = await a.check();
   a.vault.edit(picture, "south", { is: "carrier" });
-  await assert.rejects(a.approve(before.currentVersion!), { code: "changed" });
+  await assert.rejects(a.approve(before.currentVersion!, bob), { code: "changed" });
   assert.equal(a.me.get(reviews, review)!.decisions.length, 0);
-  await a.approve((await a.check()).currentVersion!);
+  await a.approve((await a.check()).currentVersion!, bob);
   assert.equal((await a.check()).approved, true);
 });
 
@@ -157,7 +159,7 @@ test("a note embed is not a code example: edits, restoration, a missing note and
   a.vault.create(name, old + "![[Brief]]\n");
   const loop = await a.check();
   assert.equal(loop.approved, false);
-  await a.approve(loop.currentVersion!);
+  await a.approve(loop.currentVersion!, bob);
   await a.restart();
   const circular = await a.check();
   assert.equal(circular.approved, false, "the back-reference must not silently pass the publishing check");
@@ -228,7 +230,7 @@ test("unverified parts beyond either budget are reported instead of passing an e
     else for (const file of names) a.vault.seed(file, "x", 1000);
     await a.submit();
     const version = (await a.check()).currentVersion!, before = a.vault.counts.bytes;
-    await a.approve(version);
+    await a.approve(version, bob);
     assert.ok(a.vault.counts.bytes - before <= (large ? 0 : 500));
     const answer = await a.check();
     assert.equal(answer.approved, false);

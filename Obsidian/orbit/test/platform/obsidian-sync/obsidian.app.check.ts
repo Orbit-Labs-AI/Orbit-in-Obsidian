@@ -127,7 +127,6 @@ async function verifySettingsLine(
     ? "打开 Obsidian Sync 设置"
     : "Open Obsidian Sync settings";
 
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await hand.run(async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("config.open"), { page: "sync" });

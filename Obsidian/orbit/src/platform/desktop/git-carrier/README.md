@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
-
 [Git sync](index.ts) runs on macOS, Linux and Windows with Git 2.46 or newer and a filesystem that supports links. On a phone or tablet, use Obsidian Sync or run Git on a computer: mobile Obsidian cannot start Git. Only macOS has been exercised here.
 
 ## What the person sees

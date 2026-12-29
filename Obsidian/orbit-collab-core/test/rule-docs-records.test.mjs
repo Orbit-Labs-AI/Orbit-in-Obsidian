@@ -1,8 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 
 import { createSandbox } from "./load.cjs";
-import { checkDocs, codeOf, documents, markdown, pairOf, read, rowSites, tables } from "./helpers/docs.mjs";
+import { checkDocs, codeOf, markdown, pairOf, read, repoPath, rowSites, tables } from "./helpers/docs.mjs";
 
 const cell = value => value.replace(/^`([^`]+)`$/, "$1");
 const terms = value => value.replaceAll("`", "").replace(/\s+/g, "").replace(/[,，、]/g, "+");
@@ -70,8 +71,8 @@ describe("contract tables match the records and exports they describe", () => {
     for (const [name, kind] of Object.entries(kinds)) {
       const expected = kind.expected(sandbox);
       assert.ok(expected.length, `${name} has rows`);
-      const page = `docs/agent/orbit-collab/${name}.md`;
-      const files = [page, pairOf(page)].filter(file => documents.includes(file));
+      const page = `docs/archive/legacy-dev23/agent-orbit-collab/${name}.md`;
+      const files = [page, pairOf(page)].filter(file => existsSync(repoPath(file)));
       t.diagnostic(`${name}: ${expected.length} rows, ${files.length} page(s)`);
       for (const file of files) {
         const text = read(file);

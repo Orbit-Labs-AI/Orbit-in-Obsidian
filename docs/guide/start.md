@@ -8,16 +8,18 @@ Orbit runs inside Obsidian and brings tasks, comments, decisions, export and set
 
 > Use this build only in a new, empty test vault, never in one with real notes. If you are rehearsing a move from an earlier Orbit test vault, follow [Come from an earlier Orbit](earlier.md) first so Orbit stays asleep beside the old plugins until you switch.
 
-You need Obsidian 1.15 or newer on a computer (macOS, Windows or Linux) and a verified plugin zip file (the one-click offline installer is not published yet). Unpacking the plugin zip gives you an `orbit` folder containing `main.js`, `manifest.json` and `styles.css`.
+Use Obsidian 1.15.0 or later on a computer (macOS, Windows or Linux). Install from a packaged release with the offline installer, from a plugin-only ZIP, or from a source build.
 
 ## Install Orbit
 
 Orbit is installed on a computer.
 
-1. In Obsidian, open the vault menu at the lower left and choose Manage vaults. Beside Create new vault, press Create, name the vault (for example `Orbit test`), choose a folder outside your other vaults, and press Create vault.
-2. Open Obsidian's settings (the gear at the lower left), open Community plugins, press the folder icon beside Installed plugins to locate `.obsidian/plugins/`, and then quit Obsidian completely.
-3. Copy the `orbit` folder into `.obsidian/plugins/` so `main.js`, `manifest.json` and `styles.css` sit directly inside `.obsidian/plugins/orbit/`. (On macOS, press Cmd+Shift+. in Finder to show hidden folders; on Windows, enable hidden items in File Explorer; on Linux, press Ctrl+H.)
-4. Reopen the test vault, open Community plugins, exit Restricted mode if prompted, press the reload icon beside Installed plugins, and turn Orbit in Obsidian on.
+1. In Obsidian, open the vault menu at the lower left and choose Manage vaults. Beside Create new vault, press Create, name the vault (for example `Orbit Test`), choose a folder outside your other vaults, and press Create vault. Open the vault once and quit Obsidian. For a packaged release, find `orbit-installer.zip` on the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases) and verify it against the `SHA256SUMS` entry in the same release.
+2. Extract the whole installer into a new folder outside the vault and keep its files together; leave the inner plugin ZIP unopened. On macOS, double-click `Install-Orbit.command`; on Windows, double-click `Install-Orbit.cmd`; on Linux, run `bash ./install.sh` in the extracted folder.
+3. Check the full path in the list of vaults known to Obsidian. For one vault, press Enter at `Install into this vault? [Y/n]`, or type `n` to stop. For several vaults, enter the number beside `Orbit Test`. If asked to quit Obsidian, quit and press Enter, or type `q` to stop. The installer checks the package against the bundled checksum and release metadata and enables only the plugin `orbit`.
+4. After `Installed Orbit in Obsidian` appears, reopen the test vault. In Settings → Community plugins, allow community plugins for this test vault if prompted, and check that Orbit in Obsidian is on.
+
+For a plugin-only ZIP, verify that file’s entry in the release’s `SHA256SUMS`, then follow [manual installation](../install.md#manual-installation) to copy its `orbit` folder into `.obsidian/plugins/`. A source build produces the same three files in `Obsidian/orbit/dist/`; the [package guide](../../Obsidian/orbit/README.md#build-from-source) gives the commands. Behind Gatekeeper or SmartScreen, leave system protections on and check the download source and checksum again.
 
 When you close the settings, Orbit starts right away without changing your theme.
 
@@ -27,13 +29,15 @@ On install or update, Orbit starts at once and leaves your Obsidian theme alone.
 
 Only when a setting has no good default and needs your choice does **Orbit is ready** (or **Orbit was updated** after an update) open to show only what is new. Press **Start** or close the window to finish; if Obsidian closes before you dismiss it, it appears once more on the next start.
 
-To begin with a few guided steps, press **Take the first steps**: the guide opens instead of the board.
+When that window opens, you can press **Take the first steps** to open the guide instead of the board; otherwise run **Open the guide** from the command palette at any time.
 
 ## First steps and the tour
 
 Above the first page of the guide stands a short list: write down a task, comment on a note, find a setting, look around. The next step says what it is good for and has a button that takes you there; **Read how** beside it opens the page that explains it. A step is marked as done once you have really done it. When you have written a task and a comment, the list folds into one line; press the line to open it again.
 
 **Look around** starts the tour. It points at the board, the inbox, comments and decisions, one after another. You can try each place while its card stays open. Close the card whenever you like: the guide goes on from there, even after a restart. The tour leaves out whatever is switched off.
+
+The first time a module opens on this device, a floating card also points at its main controls step by step. Close it whenever you like; the guide keeps each module’s guide for replay and can reset them so they appear again.
 
 ## Five things to try
 
@@ -50,7 +54,7 @@ Each guide page below walks through one task from start to finish:
 Updating keeps your tasks, comments, decisions, resolved threads, settings and switched-off features inside the test vault. Keep a copy of the test vault outside sync and keep the previous zip so you can restore it if a new build does not start.
 
 1. Quit Obsidian completely.
-2. Unpack the new zip file and replace only `main.js`, `manifest.json` and `styles.css` inside `.obsidian/plugins/orbit/` of the test vault (keeping `data.json`, not replacing the whole folder). On macOS, press Cmd+Shift+. in Finder to show folders that begin with a dot; on Windows, enable hidden items in File Explorer; on Linux, press Ctrl+H in your file manager.
+2. Run the new offline installer from `orbit-installer.zip`, or unpack the plugin-only ZIP (`orbit-<version>.zip`) and replace only `main.js`, `manifest.json` and `styles.css` inside `.obsidian/plugins/orbit/` of the test vault (keeping `data.json`, not replacing the whole folder). On macOS, press Cmd+Shift+. in Finder to show folders that begin with a dot; on Windows, enable hidden items in File Explorer; on Linux, press Ctrl+H in your file manager.
 3. Open Obsidian again.
 
 ## Pause or remove it

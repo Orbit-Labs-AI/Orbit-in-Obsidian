@@ -496,7 +496,7 @@ test("composeDialog end-to-end: pre-Send summary, Leave out keeps reader without
   };
 
   const d1 = await openCompose("Read this later without waking");
-  assert.match(d1.el.textContent ?? "", /Reads:/);
+  assert.match(d1.el.textContent ?? "", /Readers:/);
   assert.doesNotMatch(d1.el.textContent ?? "", /Starts no agent/);
   const askSlot1 = d1.el.querySelector<HTMLElement>('[data-slot="ask"]');
   assert.ok(askSlot1 && /AlphainO/i.test(askSlot1.textContent ?? ""), "ask slot lists picked agent before Send");

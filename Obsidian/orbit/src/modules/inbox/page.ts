@@ -29,7 +29,7 @@ const words = {
   missing: ["有些内容没能读取，列表不完整：{why}", "Some of it could not be read, so this list is not complete: {why}"], failed: ["没有完成：{why}", "That did not work: {why}"], again: ["重试", "Try again"],
   newRows: ["上方有 {n} 条新内容", "{n} new items above"], jumpNew: ["查看新内容", "Jump to new"],
   settledNote: ["近期已结清 {n} 条：{summary}", "{n} recently settled: {summary}"],
-  task: ["任务", "Task"], since: ["等待时间", "Waiting since"], where: ["在哪里", "Where"],
+  task: ["任务", "Task"], since: ["等待起始时间", "Waiting since"], where: ["在哪里", "Where"],
 } as const satisfies Record<string, Words>;
 
 /** What is asked, who asks it where that is somebody else, and the place where words are the question themselves. A task that is due says so by its date. */

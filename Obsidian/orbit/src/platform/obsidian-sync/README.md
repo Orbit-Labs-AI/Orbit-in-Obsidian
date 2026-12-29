@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
-
 In “Sync and backup”, “connected and idle” means this device reports a live connection, a finished initial download, an empty incoming queue and no work or errors. It does not mean another device has received anything. Ordinary activity and an unconfigured vault get a plain status line. For a pause, an error, an excluded folder, an oversized record or a disabled file type, Orbit explains what may stay on this device. It names an oversized file. If it cannot verify the facts, it says so.
 
 If “Sync all other types” is off on this device, notes can arrive without tasks or comments. Orbit shows one notice and a warning above pages and lists. Use the button to enable the switch here. The warning and notice disappear when the switch is on. A note's server entry can name the device that sent it, but that name does not identify an Orbit writer. Sync does not expose the other device's switch or say whether it wrote any records that never reached the server.

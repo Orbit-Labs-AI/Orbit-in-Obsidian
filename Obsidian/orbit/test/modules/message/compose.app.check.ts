@@ -109,7 +109,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
     const addTitleBtn = [...dlg.querySelectorAll<HTMLElement>("button")].find(b => b.innerText.trim() === "Add a title");
     const titleInputs = [...dlg.querySelectorAll<HTMLInputElement>("input")].filter(i => i.getClientRects().length > 0);
     return {
-      hasReadsLine: text.includes("Reads:"),
+      hasReadsLine: text.includes("Readers:"),
       accentCount: accentButtons.length,
       accentLabels: accentButtons.map(b => b.innerText.trim()),
       askBeforeFoot: Boolean(askSlot && foot && askSlot.nextElementSibling === foot),

@@ -72,7 +72,7 @@ test("a remembered grant waits at the daily limit instead of refusing the sender
   assert.equal((await alice.state(second.request)).state, "arrived");
   assert.equal((await bob.state(second.request)).events.at(-1)?.state, "arrived");
   assert.match((await progress(t, alice, "en", "second")).textContent!, /daily remote request limit \(1\) for today/i);
-  assert.match((await progress(t, alice, "zh", "second")).textContent!, /每日异地请求上限（1 个）/);
+  assert.match((await progress(t, alice, "zh", "second")).textContent!, /每日异地请求限额（1 个）/);
   assert.equal(alice.orbit.me.get(requests, second.request), undefined);
 });
 

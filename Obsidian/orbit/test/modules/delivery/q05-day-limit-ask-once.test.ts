@@ -66,7 +66,7 @@ test("at the daily limit a request waits for one ask even when the device rule a
   assert.ok(labels(english).some(label => label.includes("Allow once")));
   assert.ok(labels(english).some(label => label.includes("Decline")));
   const chinese = await progress(t, alice, "zh", "second");
-  assert.match(chinese.textContent!, /每日异地请求上限（1 个）/);
+  assert.match(chinese.textContent!, /每日异地请求限额（1 个）/);
   assert.ok(labels(chinese).some(label => label.includes("仅允许这一次")));
   assert.ok(labels(chinese).some(label => label.includes("拒绝")));
 });
