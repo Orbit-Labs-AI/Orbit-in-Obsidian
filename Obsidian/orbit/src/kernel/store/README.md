@@ -19,7 +19,7 @@ An act cannot change both logs. Make unrelated edits separately. To move across 
 
 ## Files and groups
 
-A writer is a random 12-character name for a run. Orbit publishes whole files under `log/<device>/<writer>-<first>-<last>.<sum>.jsonl` and concatenates complete files into `log/<device>/joined.<sum>.jsonl`. Positions in the writer’s output are inclusive. Cancellation stops before numbering; a failed write starts a new writer. If a write reports an error but the exact file can be read back, the write succeeded.
+A writer is a random 12-character name for a run. Orbit publishes whole files under `log/<device>/<writer>-<first>-<last>.<sum>.jsonl` and concatenates complete files into `log/<device>/joined.<sum>.jsonl`. Positions in the writer’s output are inclusive. Cancellation stops before numbering; a failed write starts a new writer. Reading back a renamed file does not confirm the save. Where folder flushes are supported, Orbit retries a failed flush once and reports failure if the disk still cannot confirm the write. This applies to log files, packs and local images.
 
 Read UTF-8 without a byte-order mark. Every line ends in LF. Normalize CRLF to LF, then hash the bytes without reserializing JSON. The file name holds the first 20 lowercase hex digits of SHA-256. Each group has an independent closing line:
 

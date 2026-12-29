@@ -6,6 +6,9 @@ import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
 
 const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]\d*)-([1-9]\d*)|joined)\.([0-9a-f]{20})\.jsonl$/;
+async function discard(disk: Host["disk"], name: string): Promise<void> {
+  if (await disk.read(name) !== undefined) await disk.remove(name);
+}
 const MANY = 16;
 const ORIGIN = "kernel/origin.";
 const FULL = 512 * 1024;
@@ -147,12 +150,9 @@ export class Log {
           }
           await writeWhole(disk, name, text);
         } catch (error) {
-          const found = await disk?.read(name);
-          if (found !== text) {
-            if (found !== undefined) await disk?.remove(name);
-            await local.remove(ORIGIN + sum);
-            throw error;
-          }
+          if (disk) await discard(disk, name);
+          await local.remove(ORIGIN + sum);
+          throw error;
         }
         const holds = new Seen();
         holds.add(writer.name, from, to);
@@ -373,7 +373,8 @@ export class Log {
       if (this.files.has(name) || this.unread.has(name)) continue;
       if (carrier.kind !== "none" && !carrier.carries(name, length).yes) continue;
       this.#joined.add(name);
-      await writeWhole(disk, name, text);
+      try { await writeWhole(disk, name, text); }
+      catch (error) { await discard(disk, name); throw error; }
       this.#keep(name, await this.#read(name));
       if (!this.unread.has(name)) void Promise.resolve().then(this.#nudge);
     }
