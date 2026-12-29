@@ -5,6 +5,7 @@ import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { toast } from "../../ui/index.ts";
 import { Desk } from "./desk.ts";
+import { copyItemLink } from "./link.ts";
 import { Page } from "./page.ts";
 import { Pair } from "./pair.ts";
 import { sameDraft } from "./rules.ts";
@@ -43,6 +44,7 @@ export default implement(detailModule, context => {
   return {
     gives: { "detail.side": (view, stay) => { const all = start(); seated(new Side(context.use(screens), context.use(fields), all, view), all).begin(stay); } },
     operations: {
+      copyLink: { async run(input, turn) { return await copyItemLink(context, input, turn.by); } },
       keepBlank(tx, { blank, by, values, sent }) {
         if (own(tx, blank)) tx.change(blanks, blank, { values, sent });
         else tx.create(blanks, { by, workspace, values, sent }, { key: blank });
