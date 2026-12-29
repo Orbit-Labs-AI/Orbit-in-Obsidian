@@ -45,7 +45,6 @@ export class ExportSession {
   readonly vaultLinks = state(0);
   /** Whether the look at Word shows the document to its end. */
   readonly whole = state(true);
-  readonly toldOpen = state(true);
   readonly chosen: Live<ReturnType<typeof parsePageRange>>;
   readonly #module: ExportModule;
   readonly #life: Life;
