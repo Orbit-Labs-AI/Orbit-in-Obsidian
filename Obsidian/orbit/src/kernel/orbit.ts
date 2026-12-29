@@ -336,12 +336,12 @@ export class Orbit {
       ? [{ id: op.id, name: op.name, what: op.what, agent: op.agent, does: op.does, input: op.input.json, output: op.output.json }] : []);
   }
 
-  #envUnmet(when?: When): Exclude<keyof When, "module"> | undefined {
+  #envUnmet(when?: When): Exclude<keyof When, "module" | "alone"> | undefined {
     return (["workspace", "device", "carrier", "role"] as const).find(key => when?.[key] && this.#environment[key] !== when[key]);
   }
   /** The first condition that does not hold here: words for the screen, never a reason to let something through. */
   unmet(when?: When): keyof When | undefined {
-    return this.#envUnmet(when) ?? (when?.module && !this.#parts.get(when.module.id)?.on ? "module" : undefined);
+    return this.#envUnmet(when) ?? (when?.module && !this.#parts.get(when.module.id)?.on ? "module" : when?.alone && this.#environment.workspace === "solo" && !this.#parts.get(when.alone.id)?.on ? "alone" : undefined);
   }
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
@@ -608,7 +608,7 @@ export class Orbit {
         }))), caller));
         this.#states.add(tell);
         scope.addEventListener("abort", () => this.#states.delete(tell), { once: true });
-        this.work.frame(tell, tell);
+        tell();
       }),
       setting: of => {
         const value = this.#value(of.id.split(".")[0]!, of.id);
@@ -631,12 +631,13 @@ export class Orbit {
           const list = [...this.#gifts.get(point)?.values() ?? []] as Item<any, any>[];
           return "legacy" in point ? list : list.sort((a, b) => (a.order ?? Infinity) !== (b.order ?? Infinity) ? (a.order ?? Infinity) - (b.order ?? Infinity) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
         };
-        const tell = (from?: Caller): void => this.work.frame(tell, () => draw(scope, point.id, caller => show(freeze(ordered()), caller), from));
+        const present = (from?: Caller) => draw(scope, point.id, caller => show(freeze(ordered()), caller), from);
+        const tell = (from?: Caller): void => this.work.frame(tell, () => present(from));
         const all = slot(this.#watching, point, () => new Set());
         all.add(tell);
         scope.addEventListener("abort", () => { all.delete(tell); if (!all.size) this.#watching.delete(point); }, { once: true });
         if (point.eager) for (const part of this.#parts.values()) if (part.on && !part.living && (part.of.gives ?? []).some(g => g.to === point && (!("kind" in g) || this.#when(g.when)))) void part.start().catch(() => undefined);
-        tell();
+        present();
       }),
       settings: (list, show) => watch(scope => {
         const ids = new Set(list.map(one => one.id.split(".")[0]));

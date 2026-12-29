@@ -91,7 +91,7 @@ test("a caller that ends while the folder of a new note is made gets no note", a
       create: async (path: string) => { made.push(path); return { path, stat: { size: 1, mtime: 1 } }; },
     },
   } as unknown as App;
-  const { provider } = createObsidianFiles({ app, signal: life.signal, clock: new Device(new World(28), []).clock, emit() {} });
+  const { provider } = createObsidianFiles({ protection: { check() {}, async keep() { assert.fail("no note is replaced") } }, app, signal: life.signal, clock: new Device(new World(28), []).clock, emit() {} });
   await assert.rejects(provider.for({ module: "docmodel", by: { person: "ada" }, signal: caller.signal }).write("Orbit/Tasks.md", null, "x"), { code: "stopped" });
   assert.deepEqual(made, ["Orbit"]);
   life.abort();
