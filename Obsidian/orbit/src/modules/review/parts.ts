@@ -38,7 +38,7 @@ export function talkOf(all: readonly Pick<Remark, "resolved">[]): Name {
 /** What the dialog of a review shows besides its sentence: what has changed, who has answered what, and the comments written meanwhile. */
 export function partsOf(context: Context, reads: Reviews, names: Names): Readonly<Record<"changes" | "people" | "comments", PartCode>> {
   const remarks = (item: ReviewKey, stay: Stay, show: (all: readonly Remark[]) => void): Stop => follow(stay, async () => {
-    const register = await reads.register(), named = stay.get(reviews, item)?.file, file = named && canonicalFileKey(register, named);
+    const register = await reads.register(), named = stay.get(reviews, item)?.file, file = named && canonicalFileKey(register, named, stay);
     const began = file && reviewsOf(stay, register, file).flatMap(one => [...one.requests, ...one.decisions].map(step => step.at)).toSorted()[0];
     if (!stay.signal.aborted) show(file && began ? remarksOn(stay, register, file, began) : []);
   }, [threads, comments]);

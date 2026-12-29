@@ -8,8 +8,8 @@ import { canonicalFileKey } from "./state.ts";
 export interface Remark { readonly thread: ThreadKey; readonly person: string; readonly agent: string | null; readonly at: string; readonly text: string; readonly replies: number; readonly resolved: boolean }
 
 /** The threads on a note that went on since this moment, the open ones first and the oldest of them first. They belong to the comments; a review only shows the way. */
-export function remarksOn(look: Pick<Look, "all" | "wrote">, register: FileRegister | undefined, file: FileKey, since: string): readonly Remark[] {
-  const here = [...look.all(threads)].filter(row => row.on.startsWith("file:") && canonicalFileKey(register, row.on as FileKey) === file);
+export function remarksOn(look: Look, register: FileRegister | undefined, file: FileKey, since: string): readonly Remark[] {
+  const here = [...look.all(threads)].filter(row => row.on.startsWith("file:") && canonicalFileKey(register, row.on as FileKey, look) === file);
   if (!here.length) return [];
   const byThread = Map.groupBy(look.all(comments), row => row.thread);
   return here.flatMap((row): Remark[] => {

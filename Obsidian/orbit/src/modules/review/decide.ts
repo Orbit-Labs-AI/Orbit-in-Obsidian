@@ -5,7 +5,7 @@ import type { FileKey, FileRegister } from "../../contracts/document.ts";
 import { Refusal, type Archive, type Context, type Implementation, type Look, type Tx } from "../../kernel/index.ts";
 import type { Reviews } from "./read.ts";
 import { standingOf, summaryOf } from "./read.ts";
-import { createReview, entryId, filed, momentOf, noteTitle, prepare, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
+import { createReview, entryId, filed, momentOf, noteTitle, prepare, readVaultFile, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
 
@@ -18,10 +18,11 @@ export async function reviewedText(eye: Look & Archive, register: FileRegister |
   }
   return null;
 }
-function keepText(tx: Tx, file: FileKey, { raw, version }: Seen["note"]): void {
+function keepText(tx: Tx, file: FileKey, { raw, version }: Seen["note"], isPrivate: boolean): void {
   const key = reviewTextKeyOf(file, version), taken = tx.fate(reviewTexts, key) === "deleted";
-  if (taken ? textsOf(tx, new Set([file]), version).length : tx.get(reviewTexts, key)) return;
-  tx.create(reviewTexts, { file, version, parts: [], ...raw.length <= reviewLimits.text && { text: raw } }, taken ? {} : { key });
+  if (taken ? textsOf(tx, new Set([file]), version).some(one => one.$.private === isPrivate) : tx.get(reviewTexts, key)?.$.private === isPrivate) return;
+  const fresh = taken || tx.get(reviewTexts, key) !== undefined;
+  tx.create(reviewTexts, { file, version, parts: [], ...raw.length <= reviewLimits.text && { text: raw } }, { ...!fresh && { key }, ...isPrivate && { private: true } });
 }
 
 export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveReview" | "sendBackReview" | "checkReview"> {
@@ -31,15 +32,16 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     return seen;
   };
   const decide = (tx: Tx, seen: Seen, kind: ReviewDecision["kind"], reason: string) => {
+    if (seen.private && !reads.solo) refuse("private");
     const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note, now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
     const round = now?.round ?? 1, known = (now?.held.decisions ?? []).filter(one => one.round === round);
     const entry: ReviewDecision = {
       id: entryId(context.device, tx, kind, `${file}:${round}:${version}:${known.length}`), round, kind, version, versionAt, reason, by: tx.by.person, at: momentOf(tx),
       supersedes: known.map(one => one.id).slice(-reviewLimits.supersedes),
     };
-    const key = rows[0]?.review ?? createReview(tx, file, { requests: [], decisions: [entry] });
+    const key = rows[0]?.review ?? createReview(tx, file, { requests: [], decisions: [entry] }, seen.private);
     if (rows.length) tx.change(reviews, key, { decisions: { add: [entry] } });
-    keepText(tx, file, seen.note);
+    keepText(tx, file, seen.note, seen.private);
     const { state } = evaluateReview({ requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry] }, version);
     return { review: key, file, round, state, version };
   };
@@ -51,9 +53,10 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
       do: (tx, { reason }, seen) => decide(tx, seen, "send-back", reason.trim()),
     },
     async checkReview(input, eye) {
-      const register = await reads.register(), { vault } = reads, target = resolveTarget(input, eye, register, vault), { path, fileState, rows } = target;
-      const info = fileState === "here" && path ? vault.get(path) : undefined, currentText = info && !info.folder ? await vault.read(info.path) : null;
-      const currentVersion = currentText === null ? null : versionOf(currentText);
+      const register = await reads.register(), { vault } = reads, target = resolveTarget(input, eye, register, vault), { path, rows } = target;
+      const read = target.fileState === "here" && path ? await readVaultFile(path, eye, register, vault) : null;
+      const fileState = target.fileState === "here" && read?.is === "missing" ? "unknown" : target.fileState;
+      const currentText = read?.is === "ok" ? read.note.raw : null, currentVersion = read?.is === "ok" ? read.note.version : null;
       const nothing = { askedBy: null, people: [], turn: [], enough: "one", due: null, can: [] } as const;
       if (!rows.length) return {
         exists: false, approved: false, review: null, file: target.file, path, title: noteTitle(path, target.file ?? ""), fileState, state: null, round: null,

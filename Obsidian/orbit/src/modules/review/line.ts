@@ -95,7 +95,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const out = now.value, at = out?.state === "sent-back" ? out.file : null, by = stay.workspace.kind === "solo" ? [stay.me] : out?.people.filter(one => one.is === "sent-back").map(one => one.person) ?? [];
       void reads.register().then(register => {
         if (life.ended || now.peek() !== out) return;
-        const file = at && canonicalFileKey(register, at), began = file && reviewsOf(stay, register, file).flatMap(one => one.requests.filter(({ kind }) => kind !== "give-back").map(step => step.at)).toSorted().at(-1);
+        const file = at && canonicalFileKey(register, at, stay), began = file && reviewsOf(stay, register, file).flatMap(one => one.requests.filter(({ kind }) => kind !== "give-back").map(step => step.at)).toSorted().at(-1);
         remarks.value = file ? remarksOn(stay, register, file, began || "").filter(one => !one.agent && by.includes(one.person)) : [];
       });
     });
