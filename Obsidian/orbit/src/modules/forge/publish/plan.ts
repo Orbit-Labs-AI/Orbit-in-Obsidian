@@ -1,17 +1,18 @@
 import { accessReads } from "../../../contracts/access.ts";
 import { checkReview, reviewModule } from "../../../contracts/review.ts";
-import { canRegisterPath, pagePrivacy, type FileKey, type FileRegister } from "../../../contracts/document.ts";
+import type { FileKey } from "../../../contracts/document.ts";
 import { attempts, type Account } from "../../../contracts/forge-act.ts";
 import { checkNote, type PublishPlan, type Stop, type Ticked } from "../../../contracts/forge-publish.ts";
 import { projects, repository, type Project } from "../../../contracts/project.ts";
 import { surroundings } from "../../../contracts/services.ts";
-import { digest, files, Refusal, type Context, type Eye, type Files, type Of } from "../../../kernel/index.ts";
+import { digest, Refusal, type Context, type Eye, type Of } from "../../../kernel/index.ts";
 import { isWhole, listTaken, outgo, type FileRef, type NoteRef, type Ways } from "../../../shared/outgoing.ts";
 import { allows } from "../display.ts";
 import { encodeRef, fields, isObj, object, repositoryAccess, sameLogin, textOf } from "../facts.ts";
 import type { Line } from "../once.ts";
 import type { Session } from "../session.ts";
-import { baseTitle, findPrior, getFileRegister, noteDigest } from "./records.ts";
+import { cleanPath, sharedSources } from "../sharing.ts";
+import { baseTitle, findPrior, noteDigest } from "./records.ts";
 
 type CheckInput = Of<typeof checkNote.input>;
 type RecordOf = Record<string, unknown>;
@@ -28,6 +29,7 @@ export interface PlannedFile {
 
 export interface BuiltPlan {
   readonly plan: PublishPlan;
+  readonly verify: () => void;
   readonly files: readonly PlannedFile[];
   readonly contentSum: string;
   readonly treeSum: string;
@@ -51,10 +53,6 @@ export function branchCandidates(name: string, date: Date): string[] {
   return [first, ...Array.from({ length: 19 }, (_, i) => `${first}-${i + 2}`)];
 }
 
-function cleanPath(path: string): string {
-  return path.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
-}
-
 function safeSegment(name: string): string {
   return name.replace(/[\\/:*?"<>|]/g, "-").trim() || "note.md";
 }
@@ -76,37 +74,6 @@ function inReviewByFrontmatter(raw: string): boolean {
 function hasLegacyPublished(raw: string): boolean {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(raw);
   return !!match && /^\s*orbit_published\s*:/m.test(match[1]!);
-}
-
-function isStaysHere(path: string, ctx: Context, eye: Eye, fileReg: FileRegister | undefined): boolean {
-  const clean = cleanPath(path);
-  if (!clean || !canRegisterPath(clean)) return true;
-  if (/^(?:Archive|Private|Orbit-Ob)\//i.test(clean)) return true;
-  const priv = fileReg ? fileReg.privacy(clean, eye) : pagePrivacy(ctx.workspace, clean);
-  if (priv === "private") return true;
-  if (priv === "unknown" && !ctx.has(files)) return true;
-  return priv === "unknown" && ctx.workspace.kind === "team" && /^\./.test(clean);
-}
-
-async function readChecked<T>(store: Files, path: string, ctx: Context, eye: Eye, fileReg: FileRegister | undefined, read: (path: string) => Promise<T>): Promise<T | null> {
-  if (isStaysHere(path, ctx, eye, fileReg)) return null;
-  const info = store.get(path);
-  if (!info || info.folder) return null;
-  const text = await read(info.path);
-  if (isStaysHere(info.path, ctx, eye, fileReg)) return null;
-  return text;
-}
-
-function resolveVaultFile(vault: Files, fromPath: string, target: string, note = false): string | null {
-  const clean = note ? cleanPath(target.replace(/\.md$/i, "")) + ".md" : cleanPath(target);
-  if (vault.get(clean)) return clean;
-  const dir = fromPath.includes("/") ? fromPath.slice(0, fromPath.lastIndexOf("/") + 1) : "";
-  if (dir && vault.get(dir + clean)) return dir + clean;
-  const lower = clean.toLowerCase();
-  for (const info of vault.all()) {
-    if (!info.folder && (info.path.toLowerCase() === lower || info.path.toLowerCase().endsWith("/" + lower))) return info.path;
-  }
-  return null;
 }
 
 function findProjectForNote(eye: Eye, path: string, file: FileKey | undefined): Project | undefined {
@@ -176,9 +143,18 @@ export async function makePlan(
   ctx: Context, session: Session, input: CheckInput, eye: Eye,
   options: { readonly forAgent?: boolean; readonly confirmedAccount?: Account } = {},
 ): Promise<BuiltPlan> {
-  const fileReg = getFileRegister(ctx);
+  const sources = sharedSources(ctx, eye);
+  const { store, register: fileReg, resolve } = sources;
   const path = cleanPath(input.path);
-  const store = ctx.has(files) ? ctx.use(files) : undefined;
+  const readChecked = async <T>(name: string, read: (p: string) => Promise<T>) => {
+    if (!sources.track(name)) return null;
+    try {
+      const value = await read(name);
+      return sources.track(name) ? value : null;
+    } catch {
+      return null;
+    }
+  };
   const stops: Stop[] = [];
   const pushStop = (s: Stop) => { if (!stops.includes(s)) stops.push(s); };
 
@@ -187,8 +163,8 @@ export async function makePlan(
 
   const info = store?.get(path);
   const validNote = !!info && !info.folder && /\.md$/i.test(path);
-  if (!validNote) pushStop("no-note");
-  if (validNote && isStaysHere(path, ctx, eye, fileReg)) pushStop("stays-here");
+  if (!sources.track(path)) pushStop("stays-here");
+  else if (!validNote) pushStop("no-note");
   const permitted = (path: string) => {
     let allowed = false;
     ctx.items(accessReads, items => {
@@ -224,11 +200,9 @@ export async function makePlan(
   const as = input.as ?? hostPrior?.as ?? "pull";
   let raw = "";
   if (validNote && !blockedEarly && store) {
-    try {
-      const checked = await readChecked(store, path, ctx, eye, fileReg, p => store.read(p));
-      if (checked === null) pushStop("stays-here");
-      raw = checked ?? "";
-    } catch { pushStop("no-note"); }
+    const checked = await readChecked(path, p => store.read(p));
+    if (checked === null) pushStop("stays-here");
+    raw = checked ?? "";
   }
   const legacyProperty = hasLegacyPublished(raw);
   if (validNote && !stops.includes("stays-here") && !stops.includes("not-yours") && await pending(path, raw)) pushStop("in-review");
@@ -245,18 +219,15 @@ export async function makePlan(
 
   const embedTexts = new Map<string, string>();
   const includedNotes: string[] = [];
-  if (validNote && store) {
+  if (!blockedEarly && store) {
     const seenEmbeds = new Set<string>();
     for (const wanted of embedSet) {
-      const resolved = resolveVaultFile(store, path, wanted, true);
-      if (!resolved || seenEmbeds.has(resolved)) continue;
+      const resolved = resolve(path, wanted, true);
+      if (!resolved || !sources.track(resolved)) { pushStop("stays-here"); continue; }
+      if (seenEmbeds.has(resolved)) continue;
       seenEmbeds.add(resolved);
-      if (isStaysHere(resolved, ctx, eye, fileReg)) {
-        pushStop("stays-here");
-        continue;
-      }
       if (!permitted(resolved)) { pushStop("not-yours"); continue; }
-      const text = await readChecked(store, resolved, ctx, eye, fileReg, p => store.read(p));
+      const text = await readChecked(resolved, p => store.read(p));
       if (text === null) { pushStop("stays-here"); continue; }
       if (await pending(resolved, text)) { pushStop("in-review"); continue; }
       embedTexts.set(resolved, text);
@@ -277,22 +248,15 @@ export async function makePlan(
   const destDir = defaultTo.includes("/") ? defaultTo.slice(0, defaultTo.lastIndexOf("/") + 1) : "";
 
   const mediaCap = ctx.has(surroundings) && ctx.use(surroundings).form !== "computer" ? MAX_MOBILE_MEDIA_BYTES : MAX_MEDIA_BYTES;
-  if (validNote && store && as === "pull") {
+  if (!blockedEarly && store && as === "pull") {
     for (const wanted of alongSet) {
-      const resolved = resolveVaultFile(store, path, wanted);
-      if (!resolved) continue;
-      if (isStaysHere(resolved, ctx, eye, fileReg)) {
-        pushStop("stays-here");
-        continue;
-      }
-      try {
-        const bytes = await readChecked(store, resolved, ctx, eye, fileReg, p => store.bytes(p));
-        if (bytes === null) { pushStop("stays-here"); continue; }
-        if (totalAssetBytes + bytes.byteLength > mediaCap) continue;
-        totalAssetBytes += bytes.byteLength;
-        const assetDest = destDir + "assets/" + safeSegment(resolved.split("/").pop() ?? "file");
-        assetBuffers.set(resolved, { path: resolved, bytes, dest: assetDest });
-      } catch {}
+      const resolved = resolve(path, wanted);
+      const bytes = resolved && await readChecked(resolved, p => store.bytes(p));
+      if (!resolved || !bytes) { pushStop("stays-here"); continue; }
+      if (totalAssetBytes + bytes.byteLength > mediaCap) continue;
+      totalAssetBytes += bytes.byteLength;
+      const assetDest = destDir + "assets/" + safeSegment(resolved.split("/").pop() ?? "file");
+      assetBuffers.set(resolved, { path: resolved, bytes, dest: assetDest });
     }
   }
 
@@ -300,13 +264,13 @@ export async function makePlan(
     ...(keepSet.size ? { keep: keepSet } : {}),
     along: (ref: FileRef) => {
       if (!store || as === "issue") return null;
-      const resolved = resolveVaultFile(store, path, ref.target);
+      const resolved = resolve(path, ref.target);
       const entry = resolved ? assetBuffers.get(resolved) : undefined;
       return entry ? "assets/" + safeSegment(resolved!.split("/").pop() ?? "file") : null;
     },
     embed: (ref: NoteRef) => {
       if (!store) return null;
-      const resolved = resolveVaultFile(store, path, ref.note, true);
+      const resolved = resolve(path, ref.note, true);
       return resolved ? embedTexts.get(resolved) ?? null : null;
     },
   };
@@ -324,6 +288,8 @@ export async function makePlan(
   const messageOut = outgo(blockedPrivately ? "" : (input.message ?? ""));
   if (!isWhole(messageOut)) throw new Error("outgoing proof failed");
   const message = messageOut.text.slice(0, 5_000);
+  for (const part of [outgoing, titleOut, messageOut]) sources.links(part, path);
+  if (!sources.valid()) pushStop("stays-here");
 
   const bodyText = blockedPrivately ? "" : (as === "issue" ? stripLeadingH1(outgoing.text, outgoing.heading) : outgoing.text);
   if (!blockedPrivately && as === "issue" && bodyText.length > MAX_ISSUE_CHARS) pushStop("too-long");
@@ -344,7 +310,7 @@ export async function makePlan(
     });
     if (as === "pull") {
       for (const f of outgoing.files) {
-        const resolved = store ? resolveVaultFile(store, path, f.ref.target) : null;
+        const resolved = store ? resolve(path, f.ref.target) : null;
         const buf = resolved ? assetBuffers.get(resolved) : undefined;
         if (!buf || plannedFiles.some(p => p.to === buf.dest)) continue;
         plannedFiles.push({
@@ -369,7 +335,7 @@ export async function makePlan(
 
   if (!stops.length && account && chosenRepo && repository(chosenRepo)) {
     try {
-      const line = await session.lineOf(account);
+      const line = await session.lineOf(account, sources.verify);
       const repoReply = await line.get(`/repos/${chosenRepo}`, eye.signal);
       if (repoReply.is === "done") {
         const { writes, branch: defaultBranch } = repositoryAccess(object(repoReply.data));
@@ -435,6 +401,7 @@ export async function makePlan(
         }
       }
     } catch (err) {
+      if (err instanceof Refusal && err.code === "stays-here") pushStop("stays-here");
       if (err instanceof Refusal && err.code === "account") pushStop("signed-out");
     }
   }
@@ -481,7 +448,7 @@ export async function makePlan(
     file, account, as, repository: chosenRepo, base, title, message, text: bodyText, ticked,
     files: plannedFiles.map(f => ({ to: f.to, bytes: f.bytes, sha: f.contentSha, there: f.there, blob: f.blob })),
     into: into ? { number: into.number, head: into.head, state: into.state, changedThere: into.changedThere } : null,
-    remoteIssue: remoteIssueFingerprint,
+    remoteIssue: remoteIssueFingerprint, sources: sources.versions(),
   }));
 
   const plan: PublishPlan = {
@@ -510,5 +477,15 @@ export async function makePlan(
     sum,
   };
 
-  return { plan, files: plannedFiles, contentSum, treeSum, legacyProperty };
+  if (stops.includes("stays-here") || !sources.valid()) {
+    return {
+      plan: {
+        ...plan, stops: ["stays-here"], title: "", message: "", text: null, ticked: { keep: [], along: [], notes: [] },
+        files: [], notes: [], taken: [], addresses: [], into: null, branch: null, pulls: [], sameAs: null, left: null,
+        sum: digest("stays-here"),
+      },
+      verify: sources.verify, files: [], contentSum: "", treeSum: "", legacyProperty: false,
+    };
+  }
+  return { plan, verify: sources.verify, files: plannedFiles, contentSum, treeSum, legacyProperty };
 }
