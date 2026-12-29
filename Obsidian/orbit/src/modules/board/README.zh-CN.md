@@ -8,7 +8,7 @@
 
 - 今天显示等你处理的、逾期的、接着做的、可以开始的和在等待的任务。这里不能筛选；搜索或点按某个人会转到列表。
 - 选择“重复”可筛出[重复任务](../../../README.zh-CN.md#重复任务)。标题后的标记会说明重复规则。
-- 列表按项目分组，显示层级、任务所属的路径，以及它在等什么。所属项目如果没有写在分组标题、列或上一级任务中，就写在任务这一行，不显示层级时也一样。
+- 列表按项目分组，默认每行最多显示两个字段（状态与截止日期），并显示层级、任务所属的路径，以及它在等什么。所属项目如果没有写在分组标题、列或上一级任务中，就写在任务这一行，不显示层级时也一样。
 - 表格以等高行显示，每个选中的字段为一列。每一列右侧的线就是它的拖柄，标题列也有：它随指针向两边移动，其他列宽度不变，表格横向滚动。按 Shift 加方向键效果相同，双击自适应内容，拖动表头或按 Alt 加方向键可调列序，点击表头排序。列宽按个人和视图分别记住；宽度低于 510 px 时自动切换为列表。
 - 正在修改的值如果被别人改过，不会被覆盖：草稿保留，新的值和修改者写在旁边，由本人决定。
 - “显示”面板选择字段及顺序、分组、排序、子任务缩进以及是否显示已完成、已取消和已归档任务，同时作用于列表、表格和分列。
@@ -25,7 +25,8 @@
 - 两台设备把同一个字段改得不同时，会在该行标出，在任务的弹窗里选择。
 - 视图可以按名称保存，从标题处切换、重命名、存入修改并支持撤销、恢复原样或删除。“存入这个视图”只写入本人改过的部分，别人同时改过的其他部分保持不变；双方改了同一项时由本人决定。重命名和删除针对的是询问时显示的版本。打开着的视图在别处被删除时，会显示不带其筛选条件的全部任务，并可把自己的修改存为新视图；看板关闭期间被删除时也一样。“今天”是单独的一页，不能存成视图。在团队中，个人视图只保存在这台设备上（`board.own-views`），团队共享视图通过 `board.views` 同步；独自使用时界面不出现共享相关文案。团队首选视图要等有维护者之后才能设定，目前 `board.update-view` 会拒绝。
 - 其他模块可以通过扩展点 `board.layouts` 用自己的方式画出这些条目。它给出名称、开始时的视图，以及用到视图里的哪些部分；它得到与列表相同的条目、对全部任务的同一份计算，以及带有看板的拒绝说明和撤销的修改方式。“显示”里只提供在那里起作用的选项。少数人才用的布局放在其中的“高级”里，其他模块为当前显示的任务提供的操作（`way("menu", …, { at: "board" })`）也在那里。模块关闭时显示列表，视图仍记得原来的布局；布局出错时，看板其余部分照常。
-- 通过操作临时打开看板，不会改变这台设备保存的任何内容。
+- 读取超过 150 ms 显示骨架屏，超过 15 秒仍无数据时显示失败状态与“重试”；空的“今天”或空看板不绘制底栏。数据异常（重复编号、循环嵌套、不可读字段、未知状态、冲突、缺失上级与只读原因）收成一行警示，展开后逐项提供处理入口，同时保留正常任务。
+- 分组折叠按设备和视图在列表、表格与分列之间共享保存；通过操作或链接临时打开时折叠不落盘，也不会改变这台设备保存的任何内容。项目分组标题在筛选隐藏任务时仍保留总完成数与总逾期数，底栏显示当前筛选下的完成进度。`board.menu()` 提供 `at: "board"` 菜单项列表，供标题栏绘制而无需点名其他模块。
 - `board.list` 返回任意可见视图的分组、条目和数量，并按调用者可见范围裁剪，起点与屏幕一致（`views.ts` 中的 `startOf`）。视图请求尚未提供的能力（如画布布局或泳道）时，看板会略去这些部分，并在底部说明。
 
 ## 文件位置
@@ -38,15 +39,15 @@
 | `views.ts`、`list.ts` | 已保存视图（个人与共享）、看板从哪里开始，以及 `board.list` |
 | `view/fields.ts` | 唯一的字段目录：每个字段显示什么、怎样修改、宽度多少，适用于所有布局 |
 | `view/opened.ts` | 打开的是哪个视图、改了什么，以及这台设备保存其中哪些内容 |
-| `view/` | 页面，其中 `views` 绘制已保存视图，`change` 是修改浮卡和任务菜单，`table` 和 `display` 是表格及其选项，`trash` 是回收站，`guest` 是其他模块的布局。所有绘制都来自 `src/ui`。 |
+| `view/` | 页面，其中 `faults` 将数据异常收成可展开的一行，`foot` 绘制底栏摘要与进度，`views` 绘制已保存视图，`change` 是修改浮卡和任务菜单，`table` 和 `display` 是表格及其选项，`trash` 是回收站，`guest` 是其他模块的布局。所有绘制都来自 `src/ui`。 |
 
 看板不判断权限：它询问 `stay.may` 并显示结果。
 
 ## 测试
 
 ```sh
-node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts
-node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
+node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/begun.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts
+node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/begun.page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
 node Obsidian/orbit/test/modules/board/board.app.check.ts
 node Obsidian/orbit/test/modules/board/views.app.check.ts
 node Obsidian/orbit/test/modules/board/trash.app.check.ts <folder for pictures> [zh]

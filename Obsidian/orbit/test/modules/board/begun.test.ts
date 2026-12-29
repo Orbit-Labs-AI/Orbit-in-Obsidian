@@ -153,3 +153,30 @@ test("board.faults: collects unreadable, unknown state, conflict, duplicate ID a
   strictEqual(taskKind.views.list.fields.length, 2, "list default has at most two facts")
   close()
 })
+
+test("board.filter: when field filters by overdue, today, week, later and none, including several buckets at once", { tags: ["board.filter", "task.due"] }, async () => {
+  const { makeTask, open, close } = await desk()
+  const board = await open({ view: { layout: "list" } })
+  const today = board.today.value
+  const shift = (days: number) => {
+    const d = new Date(`${today}T12:00:00Z`)
+    d.setUTCDate(d.getUTCDate() + days)
+    return d.toISOString().slice(0, 10)
+  }
+  const kOver = await makeTask({ title: "Past due", due: shift(-2) })
+  const kToday = await makeTask({ title: "Due today", due: today })
+  const kWeek = await makeTask({ title: "Due in 4 days", due: shift(4) })
+  const kLater = await makeTask({ title: "Due later", due: shift(20) })
+  const kNone = await makeTask({ title: "No due date" })
+  const visible = (when: readonly string[]) => {
+    board.set({ filters: { when: [...when] } })
+    return new Set(board.shown.value!.rows.flatMap(r => r.kind === "item" && !r.context ? [r.id] : []))
+  }
+  deepStrictEqual(visible(["overdue"]), new Set([kOver]))
+  deepStrictEqual(visible(["today"]), new Set([kToday]))
+  deepStrictEqual(visible(["week"]), new Set([kWeek]))
+  deepStrictEqual(visible(["later"]), new Set([kLater]))
+  deepStrictEqual(visible(["none"]), new Set([kNone]))
+  deepStrictEqual(visible(["overdue", "today", "none"]), new Set([kOver, kToday, kNone]))
+  close()
+})
