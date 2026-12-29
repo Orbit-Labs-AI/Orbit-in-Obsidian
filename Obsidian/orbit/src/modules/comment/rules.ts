@@ -161,15 +161,11 @@ export function canRestoreComment(row: Comment, by: By, credit: AuthorCredit): b
   return !checkDeleteRight(row, by, credit) || !checkDeleteRight({ $: { made: row.$.last } }, by, credit);
 }
 
-const compareStamp = (a: Stamp, b: Stamp, tieA = a.act, tieB = b.act): number => {
-  const atA = a.at ?? "", atB = b.at ?? "";
-  return atA !== atB ? (atA < atB ? -1 : 1) : (a.n - b.n) || (tieA < tieB ? -1 : tieA > tieB ? 1 : 0);
-};
+const compareStamp = (a: Stamp, b: Stamp): number =>
+  a.n - b.n || (a.act < b.act ? -1 : a.act > b.act ? 1 : 0);
 
-export const orderByMade = (
-  a: { readonly comment: CommentKey; readonly $: { readonly made: Stamp } },
-  b: { readonly comment: CommentKey; readonly $: { readonly made: Stamp } },
-): number => compareStamp(a.$.made, b.$.made, a.comment, b.comment);
+export const orderByMade = (a: Comment, b: Comment): number =>
+  compareStamp(a.$.made, b.$.made) || (a.comment < b.comment ? -1 : a.comment > b.comment ? 1 : 0);
 
 export type CommentRead = Pick<Look, "get" | "all" | "deletedOf" | "wrote">;
 
@@ -187,7 +183,7 @@ export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined
   const last = visible.at(-1)?.comment ?? null;
   const deletion = row && !hidden && covered.size
     ? Object.keys(row.covered).map(device => look.wrote(threads, row.thread, "covered", device))
-      .filter((one): one is Stamp => !!one).sort((a, b) => compareStamp(a, b)).at(-1)
+      .filter((one): one is Stamp => !!one).sort(compareStamp).at(-1)
     : null;
   return {
     thread: row && !hidden ? { ...row, last } : undefined,
@@ -199,7 +195,7 @@ export function projectThread(look: Pick<Look, "wrote">, row: Thread | undefined
 
 export function visibleThread(look: CommentRead, id: ThreadKey): Thread | undefined {
   const row = look.get(threads, id);
-  return row && Object.keys(row.covered).length ? readThread(look, id).thread : row;
+  return row && Object.keys(row.covered).length && readThread(look, id).deletedThread ? undefined : row;
 }
 
 export type Standing =
