@@ -220,7 +220,7 @@ test("task.create note act resolves project names and tags, and refuses team ass
     const btnPath = "Notes/MakeTask.md";
     team.pages.files.set(btnPath, `\`\`\`orbit\n${btnBody}\n\`\`\`\n`);
     const btnBlock = await team.mountOrbit(btnBody, btnPath);
-    const btn = btnBlock.el.querySelector<HTMLButtonElement>("button");
+    const btn = btnBlock.el.querySelector<HTMLButtonElement>("[data-orbit-button] button.orbit-button");
     assert.ok(btn, "expected button for task.create block");
     btn.click();
     await settle(team.world, team.ui.flushFrames);

@@ -1,13 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { documentModule } from "../../../src/contracts/document.ts";
 import { forgeModule, type Item } from "../../../src/contracts/forge.ts";
 import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
 import { newPullUrl, projectForFolder, select, foreign, urlOf } from "../../../src/modules/forge/display.ts";
 import { ageOf } from "../../../src/modules/forge/view.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { taskModules } from "../task/fixture.ts";
+import { forgeModules } from "./fixture.ts";
 import { FakeGitHub } from "./fake-github.ts";
 
 test("a clock set backwards does not make an old copy look recent", () => {
@@ -59,11 +58,7 @@ test("mine filter, folder-to-project switcher and ribbon/folder entry ways work 
 
 test("forge module stays idle with zero secret or network calls until first use", { tags: ["forge.lazy-start"] }, async () => {
   const world = new World();
-  const modules = [
-    ...taskModules,
-    { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
-    { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
-  ];
+  const modules = forgeModules;
   const device = new Device(world, modules, "ada");
   const fake = new FakeGitHub();
   let secretReads = 0;

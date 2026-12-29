@@ -50,6 +50,7 @@ export const formKind = give(kinds, {
   },
 });
 
+export const completeBlock = give(triggers, { id: "genui.complete", feature: "genui.complete", data: { opens: "", where: ["orbit-fence"] } });
 export const insertBlock = give(triggers, { id: "genui.insert", feature: "genui.insert", data: { opens: "/", where: ["note"], order: 200 } });
 export const editBlock = dialog({
   id: "genui.edit", feature: "genui.edit", name: { zh: "改交互块", en: "Change a block" }, icon: "sliders-horizontal", size: "small",
@@ -64,5 +65,5 @@ export const genuiModule = contract({
     en: `Use component.list-kinds to see the available lines and their examples. Under a table, try this block and check it with component.check:\n\`\`\`orbit\n${chartKind.data.examples[0].en}\n\`\`\``,
     zh: `用 component.list-kinds 查看可用的行和例子。可以在表格下方试用这个块，再用 component.check 检查：\n\`\`\`orbit\n${chartKind.data.examples[0].zh}\n\`\`\``,
   },
-  gives: [buttonKind, chartKind, contentsKind, editBlock, formKind, insertBlock, numbersKind],
+  gives: [buttonKind, chartKind, completeBlock, contentsKind, editBlock, formKind, insertBlock, numbersKind],
 });

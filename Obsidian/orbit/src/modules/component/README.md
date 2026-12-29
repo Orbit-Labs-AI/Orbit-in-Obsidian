@@ -38,7 +38,7 @@ Declared in `Obsidian/orbit/src/contracts/component.ts`:
 
 ## Writing a block as an agent
 
-Call `component.list-kinds` in the current workspace. Choose a returned example and put it inside an `orbit` code fence. For a chart under a table, start with `chart: Birds seen each month` and add `as: bars` on the next line. Run `component.check` against the note and correct any findings. Use the returned place and revision with `component.get` to read the snapshot. Two identical blocks may refer to different tables. Word export resolves each one by its place in the containing note, including embedded notes.
+Call `component.list-kinds` in the current workspace. Choose a returned example and put it inside an `orbit` code fence. For a chart under a table, start with `chart: Birds seen each month` and add `as: bars` on the next line. Run `component.check` against the note and correct any findings. Use the returned place and revision with `component.get` to read the snapshot. Two identical blocks may refer to different tables. The Word converter passes each block’s file and position to the snapshot callback when supplied, including blocks in embedded notes.
 
 ## Limits
 

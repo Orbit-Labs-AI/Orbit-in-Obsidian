@@ -69,6 +69,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [在笔记里叫 Agent](guide/ask-agent.zh-CN.md) | 怎样在写作的地方让 Agent 做事？ |
 | [和 AlphainO 对话](guide/chat.zh-CN.md) | 怎样带着自己的笔记，和 Agent 把一件事谈清楚？ |
 | [审阅 Agent 写的笔记](guide/agent-notes.zh-CN.md) | Agent 写完了一篇笔记，怎样通过或退回？ |
+| [和你的 Agent 互通消息](guide/messages.zh-CN.md) | 怎样给 Agent 留消息，在哪里看它们的报告？ |
 | [选择模型，控制费用](guide/models.zh-CN.md) | 用哪个模型，要花多少钱，会把什么发给它？ |
 | [决定 Agent 能做什么](guide/agents.zh-CN.md) | 这里有哪些 Agent，能用什么工具，哪些事不用问我就能做？ |
 

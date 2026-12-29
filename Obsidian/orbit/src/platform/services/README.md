@@ -25,6 +25,8 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 
 ## Signals and guarantees
 
+- `host.local-notes` is available only to `document`. It observes Obsidian’s own new Markdown note action, not general vault changes. Only an empty file created during and returned by that call qualifies. The check pins the live file object, size and modification time and rechecks the template folders. Without the native method, Orbit’s own New note action still works.
+
 - Declaring `uses` does not start a network request or a program. The device must hold the matching key or connection, an explicit choice to load pages, or the result of checking that program. Removing the key or turning the choice off stops work already under way. On builds with usage reporting, the first page must have shown the switch. Only the configured receiver can receive a report.
 - A click belongs to its operation, not to its input. In a reach handler use `context.use(saveAs, turn).save(name, bytes)` to save one file. The same click cannot load another page or save another file.
 - Use `context.use(web, turn).fetch({ url, kind, most }, signal)` for a link from a note. The service accepts only HTTPS on port 443 and no caller headers, cookies or credentials. The upper limits are 512 KiB for `head`, 2 MiB for `page` and 8 MiB for `picture`. A head stops at the end of the HTML head or the limit. A larger page or picture fails. Up to 6 requests can run at once, 2 per host. The 15 seconds include waiting and up to 5 redirects; each connection gets at most 8 seconds. Switching off the network cancels running requests and queued work.

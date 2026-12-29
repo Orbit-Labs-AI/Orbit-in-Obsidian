@@ -38,7 +38,7 @@
 
 ## 智能体如何编写交互块
 
-在当前工作区调用 `component.list-kinds`。选用返回的一个例子，放进 `orbit` 围栏代码块。要在表格下方画统计图，第一行写 `chart: Birds seen each month`，下一行加上 `as: bars`。对这篇笔记运行 `component.check` 并修正发现的问题。把返回的位置和版本交给 `component.get` 即可读取快照。两个写法相同的块可能引用不同的表格。导出 Word 时，每个块都按它在所属笔记中的位置解析，嵌入的笔记也一样。
+在当前工作区调用 `component.list-kinds`。选用返回的一个例子，放进 `orbit` 围栏代码块。要在表格下方画统计图，第一行写 `chart: Birds seen each month`，下一行加上 `as: bars`。对这篇笔记运行 `component.check` 并修正发现的问题。把返回的位置和版本交给 `component.get` 即可读取快照。两个写法相同的块可能引用不同的表格。如果提供了快照回调，Word 转换器会把每个块所属的文件和位置传给它，嵌入笔记中的块也一样。
 
 ## 限制
 
