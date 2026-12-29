@@ -315,7 +315,9 @@ export function who(
   written: { readonly device: DeviceId | null; readonly old?: unknown },
 ): PersonId | null {
   if (written.old) return null;
-  if (written.device !== me.device && writerOf(list, written.device)?.answer !== "yes") return null;
+  const writer = written.device === me.device ? null : writerOf(list, written.device);
+  if (written.device !== me.device && writer?.answer !== "yes") return null;
+  if (id === ME) return written.device === me.device ? me.person : writer!.whose;
   if (id === me.person) return id;
   return (
     [...list.values()].find(row => row.answer === "yes" && (row.card?.person === id || row.whose === id))?.whose ?? null
@@ -324,9 +326,9 @@ export function who(
 
 export function author(list: List, me: Me, wrote: Wrote): PersonId | null {
   if (wrote.old || !wrote.by) return null;
-  if (wrote.device === me.device) return wrote.by.person === me.person ? me.person : null;
+  if (wrote.device === me.device) return wrote.by.person === me.person || wrote.by.person === ME ? me.person : null;
   const row = writerOf(list, wrote.device);
-  return row?.answer === "yes" && row.card?.person === wrote.by.person ? row.whose : null;
+  return row?.answer === "yes" && (row.card?.person === wrote.by.person || wrote.by.person === ME) ? row.whose : null;
 }
 
 const oldFromOf = (old: unknown): string => {
@@ -405,7 +407,7 @@ export function byline(
     return { you: mine && !named, name, person, agent: named, sure: person ? "named" : "as-written" };
   }
   if (device === me.device) {
-    if (by.person !== me.person) {
+    if (by.person !== me.person && by.person !== ME) {
       const named = by.agent ? { name: agentDisplayName(by.agent.id), model: by.agent.model ?? null, mine: false } : null;
       return { you: false, name: "", person: null, agent: named, sure: "open" };
     }
@@ -419,7 +421,7 @@ export function byline(
     return { you: !named, name: selfCard.called, person: me.person, agent: named, sure: "known" };
   }
   const row = device !== null ? writerOf(list, device) : knownPersonRow(list, by.person);
-  if (row && (device === null || row.card?.person === by.person)) {
+  if (row && (device === null || row.card?.person === by.person || by.person === ME)) {
     const person = row.whose;
     const mine = person === me.person;
     const named = by.agent
