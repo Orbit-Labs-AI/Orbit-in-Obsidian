@@ -2,10 +2,10 @@ import { statuses, type Status } from "../../../contracts/task.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../../shared/markdown/tree.ts";
-import { canonical, compare, oneLine, sha256, shorten, UUID, uuidOf, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, oneLine, sha256, shorten, uninterrupted, UUID, uuidOf, type Remark } from "../../../shared/old.ts";
 import { readField, readFields, says as fieldSays, type Edition, type Given, type OldTask } from "./fields.ts";
 import { linesOf, versionsOf, wordsOf, type Line } from "./lines.ts";
-import { boxStatus, readTaskPage, type Damaged, type Region } from "./page.ts";
+import { boxStatus, pageSteps, type Damaged, type Region } from "./page.ts";
 import { assigned, editorsIn, loginOf, mentioned, nobody, type People, type Roster } from "./people.ts";
 
 export interface OldBox {
@@ -298,13 +298,14 @@ function rightsOf(found: Given, roster: Roster, declared: People | null) {
     unclear: [...owner.unclear, ...editors.unclear, ...people.unclear, ...declared?.unclear ?? []],
   };
 }
-export function readNote(path: string, text: string, edition: Edition, isHere: (path: string) => boolean = () => false, roster: Roster = nobody): OldPage {
+export const readNote = uninterrupted(noteSteps);
+export function *noteSteps(path: string, text: string, edition: Edition, isHere: (path: string) => boolean = () => false, roster: Roster = nobody): Generator<void, OldPage> {
   const lines = linesOf(text), versions = versionsOf(lines), place = { path, line: 0, endLine: lines.length - 1 };
   const note = { path, edition, copyOf: copyOf(path, isHere) }, rest = text.trim() ? [{ from: 0, to: text.length }] : [];
   const withhold = (why: "property" | "rights"): OldPage => ({
     ...note, tasks: [], boxes: [], project: "", rest, remarks: [{ is: "damaged", says: says[why], words: text, field: why === "rights" ? "permission" : "properties", ...place }],
   });
-  const page = text.includes("orbit-task") || text.includes("orbit-status-section") ? readTaskPage(path, text, edition, lines) : null, region = page?.region;
+  const page = text.includes("orbit-task") || text.includes("orbit-status-section") ? yield* pageSteps(path, text, edition, lines) : null, region = page?.region;
   const remarks: Damaged[] = [...page?.remarks ?? []], tasks: OldTask[] = [...page?.tasks ?? []], boxes: OldBox[] = [], told = new Set<string>();
   const add = (one: Damaged) => { const sign = canonical(one); if (!told.has(sign)) { told.add(sign); remarks.push(one); } };
   const rights = new Map<string, string>();

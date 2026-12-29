@@ -1,4 +1,4 @@
-import { canonical, compare, isZoneDeciding, timeOf, uuidOf, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, isZoneDeciding, timeOf, uninterrupted, uuidOf, type Remark } from "../../../shared/old.ts";
 import { zoneSays, type OldTasks } from "./events.ts";
 import { oldFields, type OldTask } from "./fields.ts";
 import { lineTask, sortPages, type OldBox, type OldPage } from "./note.ts";
@@ -37,11 +37,16 @@ const isSecond = (isMention: boolean, ...signs: readonly (readonly [unknown, unk
 };
 const madeTwice = (a: OldTask, b: OldTask) => isSecond(a.sourceId !== "" && a.sourceId === b.sourceId, [time(a.createdAt), time(b.createdAt)], [a.createdBy, b.createdBy]);
 
-export function settle(pages: readonly OldPage[], logs: OldTasks = { tasks: [], remarks: [] }, earlier?: Earlier): OldTasks {
+export const settle = uninterrupted(settleSteps);
+export function *settleSteps(pages: readonly OldPage[], logs: OldTasks = { tasks: [], remarks: [] }, earlier?: Earlier): Generator<void, OldTasks> {
   const remarks: Remark[] = [...logs.remarks], tasks = new Map<string, OldTask>(), versions = new Map<string, Version[]>(), names: Names = new Map(), ordered = sortPages(pages);
   for (const page of ordered) {
     remarks.push(...page.remarks);
-    for (const task of page.tasks) versions.set(task.id, [...versions.get(task.id) ?? [], { task, isCopy: page.copyOf !== null }]);
+    for (const task of page.tasks) {
+      yield;
+      if (!versions.has(task.id)) versions.set(task.id, []);
+      versions.get(task.id)!.push({ task, isCopy: page.copyOf !== null });
+    }
   }
   const journal = new Map(logs.tasks.filter(one => one.kind === "journal" && versions.has(one.id)).map(one => [one.id, one])), gone = new Map(logs.gone?.map(one => [one.id, one]));
   for (const task of logs.tasks) if (!journal.has(task.id)) tasks.set(task.id, task);
@@ -63,6 +68,7 @@ export function settle(pages: readonly OldPage[], logs: OldTasks = { tasks: [], 
   for (const [id, { at, place }] of gone) if (!versions.has(id)) remarks.push({ is: "link", says: says.nothing, words: at, ...place, id });
 
   for (const id of [...versions.keys()].sort()) {
+    yield;
     const all = versions.get(id)!.sort((a, b) => time(b.task.updatedAt) - time(a.task.updatedAt) || Number(a.isCopy) - Number(b.isCopy) || isDone(a.task) - isDone(b.task) || compare(inside(a.task), inside(b.task)) || compare(a.task.place.path, b.task.place.path) || a.task.place.line - b.task.place.line);
     const stored = tasks.get(id), first = all[0]!.task, home = all.find(one => one.task.home)?.task.home, found = all.map(one => one.task), deletedAt = stored ? stored.deletedAt : gone.get(id)?.at;
     if (deletedAt !== undefined) compared(first.updatedAt, deletedAt, first);
@@ -106,22 +112,26 @@ export function settle(pages: readonly OldPage[], logs: OldTasks = { tasks: [], 
     if (stored && now) offer(now, [stored]);
     if (all.every(one => one.isCopy)) remarks.push({ is: "guess", says: says.copy, words: first.title, ...about(first) });
   }
-  relate(tasks, ordered, names, remarks);
+  yield* relate(tasks, ordered, names, remarks);
   return { tasks: [...tasks.values()].sort((a, b) => compare(a.id, b.id)), remarks };
 }
 
 type Spot = readonly [OldPage, OldBox];
-function spotsOf(pages: readonly OldPage[]) {
+function *spotsOf(pages: readonly OldPage[]) {
   const spots = new Map<string, Spot[]>();
-  for (const page of pages) for (const box of page.boxes) for (const id of box.id ? [box.id] : [box.former, ...box.others]) spots.set(id, [...spots.get(id) ?? [], [page, box]]);
+  for (const page of pages) for (const box of page.boxes) for (const id of box.id ? [box.id] : [box.former, ...box.others]) {
+    yield;
+    if (!spots.has(id)) spots.set(id, []);
+    spots.get(id)!.push([page, box]);
+  }
   return (id: string): readonly Spot[] => {
     const all = spots.get(id) ?? [], isSame = (a: OldBox, b: OldBox) => a.title === b.title && a.status === b.status;
     return all.filter(([page, box], at) => page.copyOf === null || !all.some(([other, one], n) => n !== at && (other.copyOf === null || n < at) && isSame(one, box)));
   };
 }
 
-function relate(tasks: Map<string, OldTask>, pages: readonly OldPage[], names: Names, remarks: Remark[]) {
-  const spots = spotsOf(pages), owners = new Map<string, Set<string>>(), waiting = [...tasks.keys()];
+function *relate(tasks: Map<string, OldTask>, pages: readonly OldPage[], names: Names, remarks: Remark[]) {
+  const spots = yield* spotsOf(pages), owners = new Map<string, Set<string>>(), waiting = [...tasks.keys()];
   for (const here of names.values()) for (const [id, own] of here) owners.set(id, new Set([...owners.get(id) ?? [], ...own]));
   const promote = (id: string, field: string, about: Pick<Remark, "path" | "line" | "endLine" | "id">) => {
     if (tasks.has(id)) return true;
@@ -137,6 +147,7 @@ function relate(tasks: Map<string, OldTask>, pages: readonly OldPage[], names: N
     return false;
   };
   for (const at of waiting) {
+    yield;
     const task = tasks.get(at)!, about = { ...task.place, id: at };
     const now = (id: string, field: string): readonly string[] => {
       const all = [...names.get(task.place.path)?.get(id) ?? owners.get(id) ?? [id]];
@@ -148,15 +159,16 @@ function relate(tasks: Map<string, OldTask>, pages: readonly OldPage[], names: N
     tasks.set(at, next);
     if (next.deletedAt === undefined) for (const field of ["parentId", "blockedBy", "related"] as const) for (const id of [next[field]].flat()) if (id) promote(id, field, about);
   }
-  for (const circle of circlesOf(tasks)) {
+  for (const circle of yield* circlesOf(tasks)) {
     const first = tasks.get(circle[0]!)!;
     remarks.push({ is: "decided", says: says.circle, words: circle.map(id => tasks.get(id)!.title).join("\n"), field: "parentId", ...first.place, id: first.id });
   }
 }
 
-export function circlesOf(tasks: ReadonlyMap<string, Pick<OldTask, "parentId">>): string[][] {
+export function *circlesOf(tasks: ReadonlyMap<string, Pick<OldTask, "parentId">>): Generator<void, string[][]> {
   const settled = new Set<string>(), circles: string[][] = [];
   for (const id of [...tasks.keys()].sort()) {
+    yield;
     const path: string[] = [], on = new Set<string>();
     let at = id;
     while (at && tasks.has(at) && !settled.has(at) && !on.has(at)) { path.push(at); on.add(at); at = tasks.get(at)!.parentId; }

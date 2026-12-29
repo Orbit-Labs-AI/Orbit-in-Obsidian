@@ -187,6 +187,25 @@ test("a task from a private page waits even if its log file is shared", { tags: 
   await device.close();
 });
 
+test("the real task reader pauses inside a large page, reconciliation and writing", { tags: ["task.legacy-records"] }, async () => {
+  const { files, run, host, device } = await setup("accident-cut-file");
+  files.clear();
+  const size = 480;
+  const sample = pageOf([{ data: old(1, { rank: 1 }) }]);
+  const begin = sample.lastIndexOf("\n", sample.indexOf(uuid(1))) + 1;
+  const end = sample.indexOf("\n", sample.indexOf("<!-- orbit-task:end")) + 1;
+  const block = sample.slice(begin, end);
+  const many = Array.from({ length: size }, (_, n) => block.replaceAll(uuid(1), uuid(n + 1)));
+  files.set(taskPath, Buffer.from(sample.slice(0, begin) + many.join("\n") + sample.slice(end)));
+  let before = 0, writing = 0, done = 0;
+  host.progress = row => { done = row.seen; };
+  host.pause = async () => { if (!done) before++; else if (done < size) writing++; };
+  assert.equal((await run()).added.length, size);
+  assert.ok(before >= 3, "pauses before the first write: " + before);
+  assert.ok(writing > 0);
+  await device.close();
+});
+
 test("a mixed vault reads a shared note once by its marks, Team if unclear", { tags: ["transfer.import-task-list"] }, async () => {
   const { files, reads, request, run, device, orbit } = await setup("team-dev23");
   files.clear();

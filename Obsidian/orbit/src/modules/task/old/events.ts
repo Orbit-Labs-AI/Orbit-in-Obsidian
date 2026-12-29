@@ -1,4 +1,4 @@
-import { canonical, compare, isZoneDeciding, plain, timeOf, UUID, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, isZoneDeciding, plain, timeOf, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
 import { missing, oldFields, readField, readFields, titled, type Fields, type Given, type OldField, type OldPlace, type OldTask } from "./fields.ts";
 import { linesOf, sidesOf } from "./lines.ts";
 
@@ -23,10 +23,11 @@ export interface TaskLog { readonly path: string; readonly text: string }
 export interface Gone { readonly id: string; readonly at: string; readonly place: OldPlace }
 export interface OldTasks { readonly tasks: readonly OldTask[]; readonly remarks: readonly Remark[]; readonly gone?: readonly Gone[] }
 
-function eventsOf({ path, text }: TaskLog, remarks: Remark[]): Event[] {
-  const events: Event[] = [], lines = linesOf(text), sides = sidesOf(lines), file = path.slice(path.lastIndexOf("/") + 1);
+function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: Event[]) {
+  const lines = linesOf(text), sides = sidesOf(lines), file = path.slice(path.lastIndexOf("/") + 1);
   if (sides.includes("mark")) remarks.push({ is: "version", says: says.conflict, path, ...(sides.includes("base") && { words: text }) });
   for (const [n, { text: raw, line }] of lines.entries()) {
+    yield;
     if (!raw.trim() || sides[n] === "mark" || sides[n] === "base") continue;
     let read: unknown;
     try { read = JSON.parse(raw); } catch { read = null; }
@@ -46,7 +47,6 @@ function eventsOf({ path, text }: TaskLog, remarks: Remark[]): Event[] {
       changed: Array.isArray(changed) ? new Set(changed.filter(isSound) as string[]) : null, place, raw, sort: canonical(read), writer: file + (sides[n] === "both" ? "" : "\0" + sides[n]),
     });
   }
-  return events;
 }
 
 const lists = ["labels", "related", "blockedBy", "links"];
@@ -70,10 +70,13 @@ class Story {
   readonly unseen = new Set<string>();
 }
 
-export function readTaskLogs(files: Iterable<TaskLog>): OldTasks {
-  const remarks: Remark[] = [], events = [...files].sort((a, b) => compare(a.path, b.path)).flatMap(file => eventsOf(file, remarks)), stories = new Map<string, Story>(), seen = new Set<string>();
+export const readTaskLogs = uninterrupted(logSteps);
+export function *logSteps(files: Iterable<TaskLog>): Generator<void, OldTasks> {
+  const remarks: Remark[] = [], events: Event[] = [], stories = new Map<string, Story>(), seen = new Set<string>();
+  for (const file of [...files].sort((a, b) => compare(a.path, b.path))) yield* eventsOf(file, remarks, events);
   events.sort((a, b) => a.at - b.at || a.rev - b.rev);
   for (const event of events) {
+    yield;
     if (seen.has(event.sort)) continue;
     seen.add(event.sort);
     let story = stories.get(event.id);
@@ -97,6 +100,7 @@ export function readTaskLogs(files: Iterable<TaskLog>): OldTasks {
   }
   const tasks: OldTask[] = [], gone: Gone[] = [];
   for (const [id, { fields, place, gone: end }] of [...stories].sort(([a], [b]) => compare(a, b))) {
+    yield;
     if (fields) tasks.push({ ...titled(fields, { ...place!, id }, remarks), id, edition: "personal", kind: "events", place: place!, ...(end && { deletedAt: end.when }) });
     else gone.push({ id, at: end!.when, place: place! });
   }

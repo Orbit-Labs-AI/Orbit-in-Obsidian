@@ -2,28 +2,32 @@ import type { OldFile, OldKind, OldSource } from "../../../contracts/old-records
 import { oldTaskWriter, tasks } from "../../../contracts/task.ts";
 import type { Look } from "../../../kernel/index.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
-import { compare, plain, sha256, timeOf, UUID, type Remark } from "../../../shared/old.ts";
-import { readJournalTask, readNote, readTaskLogs, rosterOf, settle, toRecords, type OldPage, type OldTask } from "./index.ts";
+import { compare, inTurns, plain, sha256, timeOf, UUID, type Remark } from "../../../shared/old.ts";
+import { readJournalTask, rosterOf, type OldPage, type OldTask } from "./index.ts";
+import { logSteps } from "./events.ts";
+import { settleSteps } from "./settle.ts";
 import { readField } from "./fields.ts";
 import { linesOf } from "./lines.ts";
 import { loginOf } from "./people.ts";
-import { personalNote } from "./note.ts";
-import { taskKey } from "./record.ts";
+import { noteSteps, personalNote } from "./note.ts";
+import { prepareRecords, taskKey } from "./record.ts";
 
 const pages = /^(?:collaboration|agent\/collaboration)\/(?:(?:records\/)?tasks\/|(?:records\/)?tasks-db\/)/i;
 const db = /\/tasks-db\/.*\.jsonl$/;
 const more = { en: "Review these other words from the old task.", zh: "请核对旧任务中的另一份内容。" };
 const unread = { en: "This task record is incomplete or unreadable. Its original words remain here.", zh: "这条任务记录不完整或无法读取，已保留原文。" };
 
-function journalTasks(files: OldFile[], remarks: Remark[]): OldTask[] {
+function *journalTasks(files: OldFile[], remarks: Remark[]): Generator<void, OldTask[]> {
   const groups = new Map<string, OldEvent[]>();
   for (const { path, text } of files) {
+    yield;
     const event: OldEvent = { ...JSON.parse(text), path, text };
     if (!groups.has(event.entityId)) groups.set(event.entityId, []);
     groups.get(event.entityId)!.push(event);
   }
   const result: OldTask[] = [];
   for (const [id, events] of groups) {
+    yield;
     const state = oldVersions(events), first = state?.roots[0], last = state?.heads[0];
     if (!UUID.test(id) || !state || !first || !last || state.roots.length !== 1 || first.patch.owner !== first.actor ||
       events.some(e => !loginOf(e.actor) || !Number.isFinite(timeOf(e.at)) || e !== first && Object.hasOwn(e.patch, "owner"))) {
@@ -45,9 +49,10 @@ interface Entry {
   note: string; op: string; actor: string; patch: Record<string, unknown>;
 }
 
-function documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
+function *documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
   const entries = new Map<string, Entry>(), docs = new Map<string, Entry[]>();
   for (const { path, text } of files) for (const { text: words, line } of linesOf(text)) {
+    yield;
     if (!words.trim()) continue;
     const invalid = () => remarks.push({ is: "damaged", says: unread, path, line, words });
     let row: unknown;
@@ -66,6 +71,7 @@ function documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
   }
   const byNote = new Map<string, Entry[]>(), done = new Set<Entry>();
   for (const entry of entries.values()) {
+    yield;
     const chain: Entry[] = [];
     let link: Entry | undefined = entry;
     while (link && !done.has(link)) { done.add(link); chain.push(link); link = entries.get(link.after); }
@@ -73,6 +79,7 @@ function documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
     for (const next of chain.reverse()) floor = next.time = Math.max(next.time, floor + 1);
   }
   for (const all of docs.values()) {
+    yield;
     all.sort((a, b) => a.time - b.time || a.seq - b.seq || compare(a.sign, b.sign));
     const last = all.at(-1)!;
     if (last.op !== "delete") byNote.set(last.note, [...byNote.get(last.note) ?? [], ...all]);
@@ -117,26 +124,39 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
         else if (db.test(file.path)) metadata.push(file);
         else if (file.path.endsWith(".jsonl")) logs.push(file);
         else {
-          const page = readNote(file.path, file.text, source.edition, source.isHere, roster);
+          const page = await inTurns(noteSteps(file.path, file.text, source.edition, source.isHere, roster), source.pause);
           if (page.copyOf) remarks.push({ is: "version", says: more, path: file.path, words: file.text });
           if (page.tasks.length || page.boxes.length || page.remarks.length) notes.push(page);
         }
       }
-      const join = documents(metadata, source, remarks), events = readTaskLogs(logs), history = journalTasks(journal, remarks);
-      const all = settle(notes.map(page => ({ ...page, tasks: page.tasks.map(join) })),
+      const join = await inTurns(documents(metadata, source, remarks), source.pause);
+      metadata.length = 0;
+      const events = await inTurns(logSteps(logs), source.pause);
+      logs.length = 0;
+      const history = await inTurns(journalTasks(journal, remarks), source.pause);
+      journal.length = 0;
+      const all = await inTurns(settleSteps(notes.map(page => ({ ...page, tasks: page.tasks.map(join) })),
         { ...events, tasks: [...events.tasks, ...history], remarks: [...remarks, ...events.remarks] },
-        { person: source.person, made: id => (look.get(tasks, taskKey(id)) ?? look.deleted(tasks, taskKey(id)))?.$.made });
-      const records = toRecords(all, source);
+        { person: source.person, made: id => (look.get(tasks, taskKey(id)) ?? look.deleted(tasks, taskKey(id)))?.$.made }), source.pause);
+      notes.length = history.length = remarks.length = 0;
       const counted = new Set(all.tasks.map(task => task.id));
-      for (const remark of records.remarks) {
-        const id = remark.id ?? JSON.stringify([remark.path, remark.line, remark.endLine]);
-        const unread = remark.is === "damaged" && !counted.has(id);
-        if (unread) counted.add(id);
-        yield { remark, unread };
+      function *report(rows: readonly Remark[]) {
+        for (const remark of rows) {
+          const id = remark.id ?? JSON.stringify([remark.path, remark.line, remark.endLine]);
+          const unread = remark.is === "damaged" && !counted.has(id);
+          if (unread) counted.add(id);
+          yield { remark, unread };
+        }
       }
-      const held = new Set(all.tasks.filter(task => [task.note, task.home?.path, ...task.links].some(path => path && source.private(path))).map(task => taskKey(task.id)));
-      for (const { later: { repeat, ...other }, ...task } of records.tasks) {
-        yield { ...task, later: { ...other, repetition: repeat }, private: held.has(task.key) };
+      yield* report(all.remarks);
+      const convert = await inTurns(prepareRecords(all.tasks, source, remarks), source.pause);
+      yield* report(remarks);
+      for (const old of all.tasks) {
+        remarks.length = 0;
+        const { later: { repeat, ...other }, ...task } = convert(old);
+        yield* report(remarks);
+        const held = [old.note, old.home?.path, ...old.links].some(path => path && source.private(path));
+        yield { ...task, later: { ...other, repetition: repeat }, private: held };
       }
     },
   };

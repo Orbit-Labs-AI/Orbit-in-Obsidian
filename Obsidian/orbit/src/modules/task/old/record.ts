@@ -1,7 +1,7 @@
 import { tasks as collection, type FileKey, type TaskKey } from "../../../contracts/task.ts";
 import type { ProjectKey } from "../../../contracts/project.ts";
 import { digest, type By, type Day, type OldRecord, type Values } from "../../../kernel/index.ts";
-import { fit, timeOf, type Remark } from "../../../shared/old.ts";
+import { fit, timeOf, uninterrupted, type Remark } from "../../../shared/old.ts";
 import { rankKey } from "../../../shared/rank.ts";
 import type { OldTasks } from "./events.ts";
 import type { Edition, OldTask } from "./fields.ts";
@@ -49,22 +49,24 @@ export const sourceOf: Readonly<Record<Edition, string>> = { team: "orbit-collab
 const editing = { team: null, participants: "participants", owner: "asker" } as const;
 
 export function toRecords({ tasks: all, remarks: before }: OldTasks, known: Known): TakenTasks {
-  const remarks: Remark[] = [...before], own = projectsOf(all, known, remarks);
-  return { tasks: all.map(task => toRecord(task, own.get(task.id)!, known, remarks)), remarks };
+  const remarks: Remark[] = [...before], convert = uninterrupted(prepareRecords)(all, known, remarks);
+  return { tasks: all.map(convert), remarks };
 }
 
 const isNewestFirst = (createdAt: string) => { const at = timeOf(createdAt); return Number.isFinite(at) ? "0" + Math.max(0, 1e14 - at).toString(36).padStart(10, "0") : "1"; };
 const orderOf = ({ rank, createdAt, id }: OldTask) => rankKey(rank, isNewestFirst(createdAt) + id.slice(0, 8) + id.slice(-12));
 
-function projectsOf(all: readonly OldTask[], known: Known, remarks: Remark[]): Map<string, ProjectKey | null> {
-  const rows = new Map(all.map(task => [task.id, task])), circles = new Set(circlesOf(rows).flat()), said = new Map<string, ProjectKey | null>(), stands = new Map<string, ProjectKey | null>(), own = new Map<string, ProjectKey | null>();
+export function *prepareRecords(all: readonly OldTask[], known: Known, remarks: Remark[]) {
+  const rows = new Map(all.map(task => [task.id, task])), circles = new Set((yield* circlesOf(rows)).flat()), said = new Map<string, ProjectKey | null>(), stands = new Map<string, ProjectKey | null>(), own = new Map<string, ProjectKey | null>();
   for (const task of all) {
+    yield;
     const key = task.project.trim() ? known.project(task.project) : null;
     said.set(task.id, key);
     if (task.project.trim() && key === null) remarks.push({ is: "later", says: says.unlisted, words: task.project, field: "project", ...task.place, id: task.id });
   }
   const above = (id: string) => { const up = circles.has(id) ? undefined : rows.get(rows.get(id)!.parentId); return up && up.deletedAt === undefined ? up.id : null; };
   for (const { id } of all) {
+    yield;
     const path: string[] = [];
     let at: string | null = id;
     while (at !== null && !stands.has(at)) { path.push(at); at = above(at); }
@@ -76,7 +78,7 @@ function projectsOf(all: readonly OldTask[], known: Known, remarks: Remark[]): M
       if (!task.project.trim() && inherited !== null && task.deletedAt === undefined) remarks.push({ is: "decided", says: says.project, field: "project", ...task.place, id: one });
     }
   }
-  return own;
+  return (task: OldTask) => toRecord(task, own.get(task.id)!, known, remarks);
 }
 
 function toRecord(old: OldTask, project: ProjectKey | null, known: Known, remarks: Remark[]): TakenTask {

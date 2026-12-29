@@ -11,6 +11,24 @@ export interface Remark {
   readonly field?: string;
 }
 
+export function uninterrupted<A extends unknown[], T>(steps: (...args: A) => Generator<void, T>) {
+  return (...args: A): T => {
+    const work = steps(...args);
+    let step = work.next();
+    while (!step.done) step = work.next();
+    return step.value;
+  };
+}
+
+export async function inTurns<T>(work: Generator<void, T>, pause: () => Promise<void>): Promise<T> {
+  let step = work.next(), done = 0;
+  while (!step.done) {
+    if (++done % 128 === 0) await pause();
+    step = work.next();
+  }
+  return step.value;
+}
+
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 export const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
