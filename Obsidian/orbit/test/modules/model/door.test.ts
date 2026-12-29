@@ -25,7 +25,7 @@ const bodyOf = (asked: number, more: object = {}) => JSON.stringify({
 });
 const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;
 
-async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" } = {}) {
+async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet" } = {}) {
   const world = new World(7), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
   const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal });
   t.after(() => { end.abort(); });
@@ -37,7 +37,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     async set(name, value) { await world.pause(1); if (value === null) raw.delete(name); else raw.set(name, value); },
   };
   const begin = async (withKeys = true) => {
-    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, device)] }));
+    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device: device === "tablet" ? "phone" : device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, device)] }));
     await world.finish(here.orbit.caughtUp());
     delete got.door;
     const stops = [here.orbit.me.items(modelDoor, ([item]) => { if (item) void item.load().then(door => { got.door = door; }); }),
@@ -620,8 +620,8 @@ test("Google, Anthropic and OpenAI settle real amounts through the real worker a
   const sseEv = (name: string, payload: object) => encoder.encode(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
 
   for (const spec of cases) {
-    for (const mode of ["stale", "complete"] as const) {
-      const it = await open(t, { provider: spec.provider, model: spec.model, longest: spec.longest, month: 1 }), events: WorkerEvent[] = [];
+    for (const [device, mode] of [["computer", "stale"], ["computer", "complete"], ["phone", "complete"], ["tablet", "complete"]] as const) {
+      const it = await open(t, { device, provider: spec.provider, model: spec.model, longest: spec.longest, month: 1 }), events: WorkerEvent[] = [];
       let post!: (command: Command) => void;
       const answer = await it.world.finish(it.got.door!.open({
         request: `request:${spec.provider}-${mode}`,
@@ -646,6 +646,8 @@ test("Google, Anthropic and OpenAI settle real amounts through the real worker a
       await it.until(() => it.providers.answers.length === 1, `request for ${spec.provider} ${mode}`);
       const [asking] = it.providers.answers, before = it.rows();
       strictEqual(asking!.path, spec.path);
+      const webHeader = spec.provider === "anthropic" && device !== "computer" ? "true" : undefined;
+      deepStrictEqual(it.web.requests.map(one => one.headers?.["anthropic-dangerous-direct-browser-access"]), [webHeader, webHeader], `${device} ${spec.provider}: key check and message`);
       strictEqual(before.length, 1);
       strictEqual(before[0]!.written, spec.longest);
       ok(before[0]!.cost <= 1_000_000 && before[0]!.cost * 2 > 1_000_000, `${spec.provider} single reservation fits $1 but two exceed it`);

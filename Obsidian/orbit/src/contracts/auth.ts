@@ -2,7 +2,7 @@ import {
   collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Of, type Speaker,
 } from "../kernel/index.ts";
 import { supplies } from "./door.ts";
-import { net, secrets } from "./services.ts";
+import { net, secrets, surroundings } from "./services.ts";
 
 const account = key("account", { zh: "哪个账号", en: "Which account" });
 const provider = text(80, { zh: "哪家服务商，如 anthropic", en: "Which provider, such as anthropic" });
@@ -79,7 +79,7 @@ export const updateAccount = operation({
   refuses: { ...naming, gone },
 });
 export const checkAccount = operation({
-  id: "auth.check-account", feature: "auth.key-check", does: "write", silent: true, agent: "may", uses: [secrets, net],
+  id: "auth.check-account", feature: "auth.key-check", does: "write", silent: true, agent: "may", uses: [secrets, net, surroundings],
   name: { zh: "检查模型账号", en: "Check a model account" },
   what: { zh: "看密钥还在不在，再问服务商它能不能用，不产生费用。", en: "Looks whether the key is still there and asks the provider whether it works, which costs nothing." },
   input: shape({ account }), output: standing,

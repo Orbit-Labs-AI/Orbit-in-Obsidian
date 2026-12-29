@@ -58,12 +58,12 @@ const TEXTS: Readonly<Record<RefusalCode, BilingualText>> = Object.freeze({
     en: "Signing in through another program requires a computer. Use an API key on a phone or tablet."
   },
   "bedrock-unsupported-on-phone": {
-    zh: "Amazon Bedrock 在手机端不可用。",
-    en: "Amazon Bedrock is not supported on phone.",
+    zh: "使用 Amazon Bedrock 需要电脑，手机和平板不支持。",
+    en: "Amazon Bedrock requires a computer, not a phone or tablet."
   },
   "ambient-unavailable-on-phone": {
-    zh: "本机环境凭据仅支持桌面端，手机端不可用。",
-    en: "Local environment credentials are only available on desktop, not on phone.",
+    zh: "使用本机环境中的凭据需要电脑，手机和平板不支持。",
+    en: "Credentials from the local environment require a computer, not a phone or tablet."
   },
   "secret-storage-unavailable": {
     zh: "当前设备没有可用的密钥存储。",

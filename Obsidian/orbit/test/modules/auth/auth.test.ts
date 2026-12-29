@@ -8,6 +8,7 @@ import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Orbit, Refusal, type AnyOperation, type Module, type Speaker } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { sampleKeys, StandInProviders, type Mood } from "../../kit/accounts.ts";
+import { modelHost } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -54,7 +55,7 @@ async function open({ device = "computer", keychain = true, seed = 7 }: Setting 
   providers.accepted.add(other).add(third);
   const begin = async () => {
     here.orbit = await world.finish(Orbit.open(here.host(), modules, {
-      ...here.setup(), environment: { device }, services: [offer(net, web.service), ...keychain ? [offer(secrets, vault.service)] : []],
+      ...here.setup(), environment: { device }, services: [offer(net, web.service), modelHost(end.signal, device), ...keychain ? [offer(secrets, vault.service)] : []],
     }));
     await world.finish(here.orbit.caughtUp());
   };
@@ -452,7 +453,9 @@ for (const device of ["computer", "phone"] as const) test(`an account on a ${dev
   const it = await open({ device }), { account } = await it.connect(), before = await it.list();
   await it.restart();
   deepStrictEqual(await it.list(), before);
-  deepStrictEqual(await it.world.finish((await it.keys()).use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, async headers => headers, new AbortController().signal)), { "x-api-key": sampleKeys.anthropic });
+  deepStrictEqual(await it.world.finish((await it.keys()).use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, async headers => headers, new AbortController().signal)), {
+    "x-api-key": sampleKeys.anthropic, ...device === "phone" && { "anthropic-dangerous-direct-browser-access": "true" },
+  });
   strictEqual((await it.replace(account, other)).state, "ready");
   await it.remove(account);
   deepStrictEqual([await it.list(), it.kept()], [[], ""]);

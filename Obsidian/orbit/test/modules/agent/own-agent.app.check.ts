@@ -370,6 +370,7 @@ const restart: Steps = [
     asking.say("Nine of ");
     await hand.until("the first words", shows, "Nine of");
     const sent = providers.answers.length;
+    if (phone) assert.equal(await hand.run(shows, "What was written so far"), false);
     const before = phone && done(await call("model.list-usage", {}));
     if (phone) await phone.killAndReturn(performance.now(), 0);
     else await session.relaunch();

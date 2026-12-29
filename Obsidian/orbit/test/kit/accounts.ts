@@ -259,7 +259,7 @@ export class StandInProviders {
       response.on("close", () => gone.abort());
       response.setHeader("Access-Control-Allow-Origin", "app://obsidian.md");
       if (request.method === "OPTIONS") {
-        response.writeHead(204, { "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "content-type, x-stand-in-host, x-goog-api-key, x-api-key, anthropic-version, authorization" });
+        response.writeHead(204, { "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "content-type, x-stand-in-host, x-goog-api-key, x-api-key, anthropic-version, anthropic-dangerous-direct-browser-access, anthropic-beta, authorization" });
         return void response.end();
       }
       try {

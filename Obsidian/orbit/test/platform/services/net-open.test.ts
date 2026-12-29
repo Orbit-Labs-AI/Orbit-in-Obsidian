@@ -178,10 +178,10 @@ for (const desktop of [true, false]) {
   });
 }
 
-test("a growing answer that nobody begins to read is left after the time for silence", async t => {
+for (const desktop of [true, false]) test(`a growing answer that nobody begins to read is left after the time for silence ${desktop ? "on desktop" : "on a phone"}`, async t => {
   let closed = false;
   const url = await serve(t, (_, res) => { res.on("close", () => { closed = true; }); res.write("x"); });
-  const { made, open } = await service(true);
+  const { made, open } = await service(desktop);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { out } = await open(url);
   t.mock.timers.tick(5 * MINUTE - 1);
@@ -193,15 +193,16 @@ test("a growing answer that nobody begins to read is left after the time for sil
   await until(() => closed, "the connection outlived its time");
 });
 
-test("a reader who takes his time between two pieces is not taken for silence", async t => {
+for (const desktop of [true, false]) test(`a reader who takes his time between two pieces is not taken for silence ${desktop ? "on desktop" : "on a phone"}`, async t => {
   const url = await serve(t, (_, res) => { res.write("one"); setTimeout(() => res.end("two"), 20); });
-  const { open } = await service(true);
+  const { open } = await service(desktop);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const reader = (await open(url)).out[Symbol.asyncIterator]();
   assert.equal(words((await reader.next()).value!), "one");
   t.mock.timers.tick(20 * MINUTE);
   t.mock.timers.reset();
   assert.equal(words((await reader.next()).value!), "two");
+  assert.equal((await reader.next()).done, true);
 });
 
 test("a call that is stopped just as a redirect arrives still ends", async t => {
