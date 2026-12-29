@@ -170,6 +170,16 @@ test("the same key and its inverse restore two different ends between blocks but
   }
 })
 
+test("tidying a property cannot overwrite a note in conflict, including a pull while waiting for the turn", { tags: ["docmodel.managed-regions"] }, async t => {
+  const title = "---\ntitle: pending\n---\n\n", raw = title + "<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> branch\n"
+  const { one, doors } = await start({ [DELTA]: title + "Before\n" })
+  t.after(() => one.close())
+  one.pages.outside(DELTA, raw)
+  const request = asTask({ make: swap("title: pending", "title: clear") })
+  assert.equal(await refused(one, doors.property.write(request, forWork(one.orbit.me, "title", "property"))), "in-conflict")
+  assert.equal(one.pages.files.get(DELTA), raw)
+})
+
 test("a module changes one line of a note at the text of the moment: words that are not saved stay, every other byte too, in one step of undo", { tags: ["docmodel.managed-regions"] }, async () => {
   const raw = TEXT.replaceAll("\n", "\r\n"), { one, notes } = await start({ [DELTA]: raw }), pane = one.pages.open(DELTA), me = one.orbit.me
   pane.type({ from: 0, to: 0, insert: "Typed.\n\n" })
