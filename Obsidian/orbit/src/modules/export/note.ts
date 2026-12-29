@@ -99,7 +99,7 @@ export interface NoteExportWays {
   readonly maxEmbedDepth?: number;
   readonly strictLineBreaks?: boolean;
   readonly note?: (
-    ref: NoteEmbedTarget,
+    ref: NoteEmbedTarget, from: string,
   ) => ResolvedNoteEmbed | null | undefined | Promise<ResolvedNoteEmbed | null | undefined>;
   readonly picture?: (ref: {
     readonly target: string;
@@ -1293,11 +1293,11 @@ async function resolveNoteEmbed(
 ): Promise<Still[]> {
   let resolved: ResolvedNoteEmbed | null | undefined;
   if (!ref.target) {
-    const selfKey = (state.ways.path ?? "<self>") + "#" + (ref.heading ?? ref.block ?? "");
+    const selfKey = (ctx.file || "<self>") + "#" + (ref.heading ?? ref.block ?? "");
     resolved = { key: selfKey, tree: ctx.tree };
   } else if (state.ways.note) {
     try {
-      resolved = await state.ways.note(ref);
+      resolved = await state.ways.note(ref, ctx.file);
     } catch {
       resolved = null;
     }

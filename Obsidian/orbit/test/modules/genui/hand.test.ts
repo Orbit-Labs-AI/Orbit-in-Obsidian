@@ -5,6 +5,8 @@ import { chartKind, contentsKind, numbersKind } from "../../../src/contracts/gen
 import { chartCode } from "../../../src/modules/genui/chart.ts";
 import { contentsCode } from "../../../src/modules/genui/contents.ts";
 import { numbersCode } from "../../../src/modules/genui/numbers.ts";
+import { revise } from "../../../src/modules/genui/edit.ts";
+import { still } from "../../../src/shared/block/still.ts";
 import { examples } from "../../../src/modules/genui/insert.ts";
 import { read, type Knows } from "../../../src/shared/block/read.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
@@ -14,16 +16,19 @@ test("identical orbit blocks in Word use their own table and the path of the emb
   const found: string[] = [];
   await fromNote(parse(section(2) + "\n" + section(17) + "\n![[Nested]]\n"), {
     path: "Root.md",
-    note: () => ({ key: "Folder/Nested.md", tree: parse(section(3)) }),
+    note: (ref, from) => ref.target === "Nested"
+      ? { key: "Folder/Nested.md", tree: parse(section(3) + "\n![[Next]]\n") }
+      : { key: from.replace("Nested", "Next"), tree: parse(section(4)) },
     orbit: ({ file, at }) => {
       found.push(file + at);
       return [];
     },
   });
-  assert.equal(found.length, 3);
+  assert.equal(found.length, 4);
   assert.match(found[0]!, /^Root\.md\/.+~1$/);
   assert.match(found[1]!, /^Root\.md\/.+~2$/);
   assert.match(found[2]!, /^Folder\/Nested\.md\/.+/);
+  assert.match(found[3]!, /^Folder\/Next\.md\/.+/);
 });
 
 const knows: Knows = {
@@ -51,4 +56,17 @@ test("the reader accepts the examples and quoted line values the skill teaches",
       }
     }
   }
+});
+
+test("edit a chart as bars, keeping unrelated lines and freezing the actual rows as Markdown", { tags: ["genui.edit", "component.to-text"] }, () => {
+  const source = "chart: Birds\nshow: Count\nas: lines";
+  const result = revise(source, knows, "At the beach", { as: "bars" });
+  assert.equal(result.text, "chart: At the beach\nshow: Count\nas: bars");
+  const block = read(result.text!, knows);
+  const here = { language: "en", workspace: "alone", today: "2026-12-29", me: "ada", myAgents: [], note: "Note.md", archived: false, nameOf: String } as const;
+  const table = { columns: ["Bird", "Count"], rows: [["Knot", "17"]] };
+  const shown = chartCode.shows(block.values, { answer: null, table }, here, block.title);
+  assert.ok(shown.parts.some(part => part.part === "chart" && part.as === "bars"));
+  assert.match(still(shown, here), /\| Knot \| 17 \|/);
+  assert.ok(revise(source, knows, "Birds", { as: "bogus" }).error);
 });

@@ -5,7 +5,7 @@ export const features = [
   {"id":"genui.chart","zh":"表格画成统计图","en":"Chart from a table","what":"A chart draws up to 120 places from a table or statistics as bars, lines or a heatmap and reports omissions.","platforms":"all"},
   {"id":"genui.complete","zh":"写交互块时的补全","en":"Completion inside a block","what":"Names and values are offered in both languages while the lines of a block are typed.","platforms":"all"},
   {"id":"genui.contents","zh":"笔记开头的目录","en":"Contents of a note","what":"The outline follows the headings of the note to the chosen depth and jumps to the selected line.","platforms":"all"},
-  {"id":"genui.edit","zh":"不写代码改交互块","en":"Change a block without its lines","what":"A panel with one field for each line changes a block; for lists it is the filter panel of the board.","platforms":"all"},
+  {"id":"genui.edit","zh":"不写代码改交互块","en":"Change a block without its lines","what":"Edit the title and block lines, choose a chart style and undo the change.","platforms":"all"},
   {"id":"genui.form","zh":"笔记里的表单","en":"Form in a note","what":"A few fields add a row to a table in the note, create a task or run another operation that its module opens to notes; the fields come from the table or the operation.","platforms":"all"},
   {"id":"genui.insert","zh":"插入交互块","en":"Insert a block","what":"The slash menu inserts the first readable example of an enabled block kind.","platforms":"all"},
   {"id":"genui.numbers","zh":"并排显示几个数","en":"Numbers side by side","what":"Up to six numbers from a table or the statistics stand side by side, each with its definition and an optional goal for a single number.","platforms":"all"},

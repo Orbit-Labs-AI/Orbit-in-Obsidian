@@ -10,5 +10,5 @@ export const features = [
   {"id":"component.frozen","zh":"交互块的静态形式","en":"Frozen form of a block","what":"On paper, in Word, in Markdown for others and for agents a block shows its content with its day and without controls.","platforms":"all"},
   {"id":"component.kinds","zh":"由模块添加的块","en":"Blocks added by modules","what":"A module adds a kind of block by one declaration, from which its checks, words, pictures, paper form and skill page follow.","level":"advanced","platforms":"all"},
   {"id":"component.old-blocks","zh":"旧的代码块照常显示","en":"Older blocks keep working","what":"Blocks written by earlier versions of Team and Personal are read for ever and changed only on request.","platforms":"all"},
-  {"id":"component.to-text","zh":"把交互块转成文字","en":"Turn a block into text","what":"Puts the content of a block at this moment into the note as plain Markdown, in one step that can be undone.","platforms":"all"},
+  {"id":"component.to-text","zh":"把交互块转成文字","en":"Turn a block into text","what":"The block menu replaces the selected block with its current Markdown, with Undo.","platforms":"all"},
 ] as const satisfies readonly Feature<"component">[];

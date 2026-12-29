@@ -36,8 +36,6 @@ export function orbitBlocksOf(tree: MarkdownTree): readonly CodeBlock[] {
   return found;
 }
 
-
-
 export function headingsOf(tree: MarkdownTree): readonly NoteHeading[] {
   const found: NoteHeading[] = [];
   for (const block of tree.blocks()) {
