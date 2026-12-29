@@ -20,11 +20,11 @@ export const busy = {
 };
 export const blocked = {
   en: "Opening device storage is blocked. Close other windows using this vault.",
-  zh: "本机存储的打开请求受阻。请关闭使用此仓库的其他窗口。",
+  zh: "无法打开本机存储，请关闭正在使用这个仓库的其他窗口。",
 };
 export const changed = {
   en: "A saved record differs from this device’s copy. Orbit kept both. Check the file in Orbit/log before restoring it.",
-  zh: "一条已保存的记录与本机副本不同，Orbit 已保留两份。请检查 Orbit/log 中的文件再还原。",
+  zh: "一条已保存的记录与本机副本不同，Orbit 已保留两份。请检查 Orbit/log 中的文件再恢复。",
 };
 export const failed = {
   en: "Orbit could not open the records. Check access to Orbit/ and reload the plugin.",

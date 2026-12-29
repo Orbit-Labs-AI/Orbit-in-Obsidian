@@ -86,7 +86,7 @@ async function askSharing(language: Options["language"], signal: AbortSignal, te
   if (signal.aborted) return;
   const zh = language === "zh", fragment = document.createDocumentFragment();
   fragment.createDiv({ text: zh
-    ? "本机的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用此仓库。关闭提示可下次再选。"
+    ? "这台设备的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用这个仓库。关闭提示可下次再选。"
     : "Obsidian Sync has not finished on this device. Orbit cannot tell if others use this vault. Close to decide next time." });
   const actions = fragment.createDiv({ cls: "modal-button-container" });
   const notice = new Notice(fragment, 0);
@@ -114,7 +114,7 @@ async function askMove(offer: { from: string; samePath: boolean; device: string;
   const zh = options.language === "zh", fragment = document.createDocumentFragment();
   const question = offer.samePath
     ? { en: "Did you restore the vault that was here?", zh: "你恢复了原来位于这里的仓库吗？" }
-    : { en: `Did this vault move here from ${offer.from}?`, zh: `此仓库是从 ${offer.from} 移来的吗？` };
+    : { en: `Did this vault move here from ${offer.from}?`, zh: `这个仓库是从 ${offer.from} 移来的吗？` };
   fragment.createDiv({ text: zh ? question.zh + "如果是，请接续原来的草稿和密钥。" : question.en + " If so, bring your drafts and key with it." });
   const actions = fragment.createDiv({ cls: "setting-item-control" });
   const notice = new Notice(fragment, 30_000);
@@ -194,7 +194,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         if (why !== "team" && !signal.aborted) {
           options.restart(why === "person");
           tell(why === "copied"
-            ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
+            ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用这台设备的密钥。Orbit 已在这台设备上创建新的设备身份和密钥。" }
             : why === "person"
               ? { en: "Orbit is restarting with a new author and comparison code; earlier drafts stay with their author.", zh: "Orbit 正以新作者和新核对码重新启动，原有草稿仍由原作者保留。" }
               : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
