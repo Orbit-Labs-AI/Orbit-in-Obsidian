@@ -71,7 +71,7 @@ export const listView: Draw = (screen, stay) => {
         after: row => { const count = commentCounts.value.get(row.key) ?? 0; return count > 0 ? h(Chip, { icon: "message-square", label: ["评论", "Comments"], count, words: "hidden" }) : null; },
         group: row => row.due ? "due" : row.state,
         groups: stay.workspace.kind === "team" ? [...teamGroups, ...groups.slice(1), { id: "applied", name: pair(decisionStates.applied) }] : groups,
-        after: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,
+        more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : row.reminder ? pair(reminders[row.reminder]) : null,
         facts: [{ id: "when", name: ["日期", "Date"], width: 148, end: true, draw: row => {
           const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;
           return day ? dayWords(day, localDay(Date.now())) : null;
