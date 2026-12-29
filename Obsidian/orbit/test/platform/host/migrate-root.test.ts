@@ -77,12 +77,54 @@ test("a device holding the old local completion marker records the vault receipt
   const files = new Map([[source, log]]);
   const adapter = vault(files);
   const oldDevice = projection();
-  await oldDevice.write(new Map([["migration/orbit-ob/1", { collisions: [], warned: [] }]]));
+  await oldDevice.write(new Map([["migration/orbit-ob/1", { collisions: ["private/conflicts/secret-note-42.json"], warned: ["private/log/me/abcdefghijkl-1-1.9aff6d12a77c1a6eb869.jsonl"] }]]));
   await phone(adapter).migrateRoot(oldDevice, () => assert.fail("unexpected notice"), () => {}, () => true);
   assert.equal(files.has(target), false);
+  assert.equal(files.get("Orbit-Ob/migration/orbit-ob/1"), '{"schema":1}\n');
 
   const second: string[] = [];
   await phone(adapter).migrateRoot(projection(), words => second.push(words.en), () => {}, () => true);
   assert.equal(files.has(target), false);
   assert.deepEqual(second, []);
+});
+
+test("the shared receipt never skips a device's own local private migration", { tags: ["store.locate-folder"] }, async () => {
+  const { path, log } = await previousLog();
+  const source = "Orbit/private/" + path, target = "Orbit-Ob/private/" + path;
+  const files = new Map([["Orbit/README.md", renderStoreReadme("solo")], [source, log]]);
+  const adapter = vault(files);
+  await phone(adapter).migrateRoot(projection(), () => {}, () => {}, path => !path.includes("private/"));
+  assert.equal(files.get("Orbit-Ob/README.md"), renderStoreReadme("solo"));
+  assert.equal(files.get("Orbit-Ob/migration/orbit-ob/1"), '{"schema":1}\n');
+  assert.equal(files.get("Orbit-Ob/private/migration/orbit-ob/1"), undefined);
+  assert.equal(files.has(target), false);
+
+  adapter.put("Orbit-Ob/README.md", renderStoreReadme("team"));
+  const notices: string[] = [];
+  await phone(adapter).migrateRoot(projection(), words => notices.push(words.en), () => {}, () => true);
+  assert.equal(files.get(target), log);
+  assert.equal(files.get("Orbit-Ob/private/migration/orbit-ob/1"), '{"schema":1}\n');
+  assert.equal(files.get("Orbit-Ob/README.md"), renderStoreReadme("team"));
+  assert.deepEqual(notices, []);
+});
+
+test("migration receipts have a fixed content-free body", { tags: ["store.locate-folder"] }, async () => {
+  const { path, log } = await previousLog();
+  const secret = "secret-note-42.json";
+  const conflict = JSON.stringify({ schema: 1, id: "secret-note-42", path: "N.md", kind: "text", at: 1, from: 0, to: 1, base: "a", ours: "b", theirs: "c" });
+  const partial = log + '{"v":1';
+  const files = new Map([
+    ["Orbit/README.md", renderStoreReadme("solo")],
+    ["Orbit/private/" + path, partial],
+    ["Orbit/private/conflicts/" + secret, conflict],
+    ["Orbit-Ob/private/conflicts/" + secret, "different"],
+  ]);
+  const adapter = vault(files), notices: string[] = [];
+  await phone(adapter).migrateRoot(projection(), words => notices.push(words.en), () => {}, () => true);
+  assert.equal(files.get("Orbit-Ob/migration/orbit-ob/1"), '{"schema":1}\n');
+  assert.equal(files.get("Orbit-Ob/private/migration/orbit-ob/1"), '{"schema":1}\n');
+  assert.equal(files.get("Orbit-Ob/private/log/" + path.slice("log/".length)), partial);
+  assert.equal(files.get("Orbit-Ob/private/conflicts/" + secret), "different");
+  assert.ok(notices.some(line => line.includes(secret)));
+  assert.ok(notices.some(line => line.includes("private/log/")));
 });

@@ -704,7 +704,7 @@ test("a different target is never replaced and the conflict names both folders",
   await open();
   for (const [name, bytes] of Object.entries(notes)) assert.equal(files.get(name), bytes);
   assert.equal(files.size, Object.keys(notes).length + 1);
-  assert.match(files.get("Orbit-Ob/migration/orbit-ob/1") ?? "", /"collisions":\["README.md"\]/);
+  assert.equal(files.get("Orbit-Ob/migration/orbit-ob/1"), '{"schema":1}\n');
   assert.ok(notices.some(line => line.includes("Orbit/") && line.includes("Orbit-Ob/") && line.includes("README.md")));
 });
 
