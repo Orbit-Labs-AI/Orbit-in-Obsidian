@@ -163,7 +163,7 @@
     box-shadow: none !important;
   }
 
-  .orbit-dialog-title .orbit-field:focus-within {
+  .orbit-dialog-title .orbit-field:focus-within:not(:has(.cm-editor)) {
     background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat !important;
   }
 

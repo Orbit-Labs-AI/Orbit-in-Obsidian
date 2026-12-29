@@ -29,11 +29,11 @@ export const WindowSample = component({
   states: { rest: ["窗口现在的样子", "The window as it is now"], colors: ["另一个外观的样子", "As it is with another look"] },
 }, ui => ({ colors }) => createElement("span", { ...ui.at(undefined, { custom: Boolean(colors) }), "aria-hidden": true, style: colors as Record<string, string> | undefined },
   createElement("span", ui.at("inside"),
-    createElement("span", ui.at("side"), FOLDERS.map(folder => createElement("span", { ...ui.at("folder", { open: folder === "projects" }), key: folder }, ui.say(folder)))),
+    createElement("span", ui.at("side"), FOLDERS.map(folder => createElement("span", { ...ui.at("folder", { open: folder === "projects" }), key: folder, "data-word": ui.say(folder) }))),
     createElement("span", ui.at("page"),
-      createElement("span", ui.at("title"), ui.say("title")),
-      createElement("span", ui.at("text"), ui.say("text")),
+      createElement("span", { ...ui.at("title"), "data-word": ui.say("title") }),
+      createElement("span", { ...ui.at("text"), "data-word": ui.say("text") }),
       createElement("span", ui.at("card"),
         createElement("i", ui.at("ring")),
-        createElement("span", ui.at("task"), ui.say("task")),
-        createElement("span", ui.at("press"), ui.say("done")))))));
+        createElement("span", { ...ui.at("task"), "data-word": ui.say("task") }),
+        createElement("span", { ...ui.at("press"), "data-word": ui.say("done") }))))));

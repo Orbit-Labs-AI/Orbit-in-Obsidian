@@ -21,7 +21,25 @@ const gone = (words: string) => hand.until(`no ${words}`, (w: string) => !docume
 const desk = (what: "say" | "finish" | "fail", ...input: unknown[]) => hand.run((w: string, args: unknown[]) => (window as any).desk[w](...args), what, input);
 const letters = async (text: string) => { for (const one of text) await hand.type(one); };
 const enter = () => hand.key("Enter", "Enter", 13, 0);
+const view = ".workspace-leaf-content[data-type='orbit-alphaino.chat']";
 const command = (id: string) => hand.run((id: string) => { (window as any).app.commands.executeCommandById(`orbit:${id}`); }, id);
+const triggerRowAction = async (rowText: string, actionLabel: string) => {
+  const mode = await hand.run((view: string, rowText: string, actionLabel: string) => {
+    const rows = [...document.querySelectorAll<HTMLElement>(`${view} .orbit-list [role=row]`)];
+    const row = rows.find(r => r.getClientRects().length && r.textContent?.includes(rowText));
+    if (!row) return "no-row";
+    row.focus();
+    const buttons = [...row.querySelectorAll<HTMLButtonElement>(".orbit-list-actions button")];
+    const direct = buttons.find(b => b.textContent?.trim() === actionLabel || b.getAttribute("aria-label") === actionLabel);
+    if (direct) { direct.click(); return "direct"; }
+    const more = buttons.find(b => b.textContent?.trim() === "More" || b.getAttribute("aria-label") === "More") ?? buttons.at(-1);
+    if (more) { more.click(); return "menu"; }
+    return "no-button";
+  }, view, rowText, actionLabel);
+  assert.notEqual(mode, "no-row", `row exists for "${rowText}"`);
+  assert.notEqual(mode, "no-button", `action button exists for "${rowText}"`);
+  if (mode === "menu") await hand.press(`${actionLabel} in row menu`, actionLabel);
+};
 const chatOpen = () => hand.until("the field of the chat", () => [...document.querySelectorAll(".orbit-composer .cm-content")].some(one => one.getClientRects().length));
 const call = (id: string, input: unknown) => hand.run(async (id: string, input: any) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -54,78 +72,72 @@ await walk(session, hand, "chat shelf", async () => {
     await said("Harbour tide notes");
     await hand.picture("2-list");
 
-    const searchBtn = await hand.run(() => {
-      const findEl = document.querySelector<HTMLElement>(".orbit-page-find");
-      const input = findEl?.querySelector<HTMLInputElement>("input");
+    const searchOpen = await hand.run((view: string) => {
+      const root = document.querySelector<HTMLElement>(view);
+      const input = root?.querySelector<HTMLInputElement>(".orbit-page-find input");
       if (input && input.getClientRects().length) { input.focus(); return "input"; }
-      const btn = findEl?.querySelector<HTMLButtonElement>(".orbit-page-seek > button");
-      btn?.click();
-      return btn ? "btn" : "none";
-    });
-    assert.notEqual(searchBtn, "none", "Page find control exists");
-    await hand.until("search input visible", () => {
-      const input = document.querySelector<HTMLInputElement>(".orbit-page-find input");
+      const seek = root?.querySelector<HTMLButtonElement>(".orbit-page-seek > button");
+      if (seek && seek.getClientRects().length) { seek.click(); return "seek"; }
+      const more = root?.querySelector<HTMLButtonElement>(".orbit-page-more > button");
+      if (more && more.getClientRects().length) { more.click(); return "more"; }
+      return "none";
+    }, view);
+    assert.notEqual(searchOpen, "none", "Page find control exists");
+    if (searchOpen === "more") {
+      await hand.until("Find in More menu", () => !!document.querySelector<HTMLElement>('.orbit-menu-line[data-line="page.find"]'));
+      await hand.clickOn('.orbit-menu-line[data-line="page.find"]');
+    }
+    await hand.until("search input visible", (view: string) => {
+      const input = document.querySelector<HTMLInputElement>(`${view} .orbit-page-find input`);
       return !!(input && input.getClientRects().length);
-    });
-    await hand.run(() => { document.querySelector<HTMLInputElement>(".orbit-page-find input")!.focus(); });
+    }, view);
+    await hand.run((view: string) => { document.querySelector<HTMLInputElement>(`${view} .orbit-page-find input`)!.focus(); }, view);
     await letters("gkfy");
     await said("港口费用说明");
     await gone("Harbour tide notes");
     await hand.picture("3-pinyin");
-    await hand.run(() => {
-      const input = document.querySelector<HTMLInputElement>(".orbit-page-find input")!;
+    await hand.run((view: string) => {
+      const input = document.querySelector<HTMLInputElement>(`${view} .orbit-page-find input`)!;
       input.value = "";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+      document.querySelector<HTMLButtonElement>(`${view} [data-finding] .orbit-page-find > button`)?.click();
+    }, view);
     await said("Harbour tide notes");
   }],
   ["rename, instant delete with Undo, and Restore from Deleted group all work in the list", async () => {
-    const renameTarget = await hand.run(() => {
-      const rows = [...document.querySelectorAll<HTMLElement>(".orbit-list [role=row]")];
-      const row = rows.find(r => r.textContent?.includes("Harbour tide notes"));
-      const btn = row?.querySelector<HTMLButtonElement>(".orbit-list-actions button");
-      if (!btn) return false;
-      btn.click();
-      return true;
-    });
-    assert.equal(renameTarget, true);
-    await hand.press("Rename in row menu", "Rename");
+    await triggerRowAction("Harbour tide notes", "Rename");
     await hand.until("rename dialog", () => !!document.querySelector<HTMLInputElement>("[role=dialog] input"));
-    await hand.run(() => { document.querySelector<HTMLInputElement>("[role=dialog] input")!.select(); });
+    await hand.run(() => {
+      const input = document.querySelector<HTMLInputElement>("[role=dialog] input")!;
+      input.focus();
+      input.select();
+    });
     await letters("Tide table 2026");
-    await hand.press("Save rename", "Rename");
+    await hand.reach("Save rename", () => [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find(b => b.textContent?.trim() === "Rename"));
+    await hand.until("rename dialog closed", () => !document.querySelector("[role=dialog]"));
     await said("Tide table 2026");
 
-    await hand.run(() => {
-      const rows = [...document.querySelectorAll<HTMLElement>(".orbit-list [role=row]")];
-      const row = rows.find(r => r.textContent?.includes("Tide table 2026"));
-      row?.querySelector<HTMLButtonElement>(".orbit-list-actions button")?.click();
-    });
-    await hand.press("Delete chat", "Delete chat");
+    await triggerRowAction("Tide table 2026", "Delete chat");
     await said("Deleted “Tide table 2026”.");
     assert.equal(await hand.run(() => !!document.querySelector("[role=alertdialog]")), false, "no confirm dialog");
     await hand.press("Undo delete", "Undo");
-    await hand.until("restored row in list", () => [...document.querySelectorAll<HTMLElement>(".orbit-list [role=row]")].some(r => r.textContent?.includes("Tide table 2026") && r.querySelector(".orbit-list-actions button")));
+    await hand.until("restored row in list", (view: string) => [...document.querySelectorAll<HTMLElement>(`${view} .orbit-list [role=row]`)].some(r => r.textContent?.includes("Tide table 2026") && r.querySelector(".orbit-list-actions button")), view);
 
-    await hand.run(() => {
-      const rows = [...document.querySelectorAll<HTMLElement>(".orbit-list [role=row]")];
-      const row = rows.find(r => r.textContent?.includes("Tide table 2026"));
-      row?.querySelector<HTMLButtonElement>(".orbit-list-actions button")?.click();
-    });
-    await hand.press("Delete chat again", "Delete chat");
+    await triggerRowAction("Tide table 2026", "Delete chat");
     await said("Deleted “Tide table 2026”.");
-    await hand.run(() => {
-      const rows = [...document.querySelectorAll<HTMLElement>(".orbit-list [role=row]")];
+    await hand.run((view: string) => {
+      const rows = [...document.querySelectorAll<HTMLElement>(`${view} .orbit-list [role=row]`)];
       const group = rows.find(r => r.textContent?.includes("Deleted"));
       group?.querySelector<HTMLElement>(".orbit-stem-fold")?.click();
-    });
+    }, view);
     await said("Tide table 2026");
-    await hand.press("Restore deleted chat", "Restore");
+    await triggerRowAction("Tide table 2026", "Restore");
     await said("Restored “Tide table 2026”.");
     await hand.press("Back to chat", "Back to chat");
     await chatOpen();
   }],
   ["pictures come in by button, drop and paste, survive restart, and blind/scan/locked/too-large files warn before Send", async () => {
+    await hand.until("attachment picker ready", (view: string) => !!(document.querySelector(`${view} input.orbit-chat-file-input`) && document.querySelector(`${view} .orbit-chat-writing`)), view);
     await hand.run(() => {
       const mk = (name: string, type: string, bytes: number[]) => new File([new Uint8Array(bytes)], name, { type });
       const input = document.querySelector<HTMLInputElement>("input.orbit-chat-file-input")!;

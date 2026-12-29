@@ -23,6 +23,7 @@ See the [roadmap](ROADMAP.md) for work still planned.
 
 ### Fixed
 
+- In a solo vault, you can now set the interval for [grouping repeated notifications](docs/guide/notices.md) in the **Advanced** section of **Notifications**.
 - A maintainer can set a default tie-breaker for new team decisions. A decision’s own choice takes precedence. Existing votes and solo decisions are unchanged.
 - With automatic authorship off, **New note** lets you [credit yourself on one shared note](docs/guide/together.md) without changing the team setting.
 - Opening a team vault no longer writes an empty day of statistics on restart. Writing counts stay private until the team’s private folder policy is settled.

@@ -130,6 +130,7 @@ export const fileRegister = point<Record<string, never>, FileRegister>({
 export const registerChanged = signal<RegisterChange>({
   id: "document.changed",
   feature: "document.move-tracking",
+  replaces: ["team/orbit-identity/event/orbit-moves:changed", "personal/orbit-personal/event/orbit-moves:changed"],
   name: { en: "File register changed", zh: "文件登记已更新" },
 });
 

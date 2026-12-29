@@ -514,7 +514,7 @@ export const freeProperties = setting({
 const of = { of: reviews } as const;
 export const reviewChanged = event({
   id: "review.changed", feature: "review.flow", name: { zh: "审阅状态已更新", en: "Review updated" },
-  ...of, is: "changed", fields: ["requests", "decisions", "asked", "enough", "due"], replaces: ["team/orbit-identity/event/orbit-reviews:changed"],
+  ...of, is: "changed", fields: ["requests", "decisions", "asked", "enough", "due"], replaces: ["team/orbit-identity/event/orbit-reviews:changed", "personal/orbit-personal/event/orbit-reviews:changed"],
 });
 export const reviewCreated = event({ id: "review.created", feature: "review.request", name: { zh: "新建审阅", en: "Review started" }, ...of, is: "created" });
 

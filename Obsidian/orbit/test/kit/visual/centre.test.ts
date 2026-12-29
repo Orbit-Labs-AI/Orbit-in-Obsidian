@@ -139,7 +139,7 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
         { kind: "page" },
       );
       assert.deepEqual(cleanPage.excesses, []);
-      assert.equal(cleanPage.metrics.levels.count, 2);
+      assert.equal(cleanPage.metrics.levels.count, 1, "a filled button is no surface");
       assert.equal(cleanPage.metrics.bars.count, 1);
       assert.equal(cleanPage.metrics.actions.count, 2);
       assert.equal(cleanPage.metrics.columns.count, 1);
@@ -276,7 +276,7 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
         { kind: "dialog" },
         `document.getElementById("search-box").focus();`,
       );
-      assert.equal(exclusions.metrics.levels.count, 1);
+      assert.equal(exclusions.metrics.levels.count, 0, "a dialog whose only grounds are its buttons has no panel");
       assert.equal(exclusions.metrics.bars.count, 2);
       assert.equal(exclusions.metrics.bars.items[1]!.words, "Find items");
       assert.equal(exclusions.metrics.actions.count, 2);
@@ -503,6 +503,46 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
       );
       assert.equal(openedBesidePhone.metrics.columns.limit, 1);
       assert.ok(openedBesidePhone.excesses.some(e => e.metric === "columns"));
+    } finally {
+      await chrome.close();
+    }
+  });
+
+  test("counts neither what a clipping ancestor hides nor a level for a control or a mark, while overload and a nested panel still fail", async () => {
+    const chrome = await openChrome();
+    try {
+      const screen = await chrome.page("about:blank");
+      await screen.size(1100, 800, false);
+      const buttons = ["One", "Two", "Three", "Four", "Five", "Six"].map(name => `<button>${name}</button>`).join("");
+      const content = "<p>A paragraph of content that is long enough to stand as the first row of the page.</p>";
+      const css = `#root{padding:16px}
+        .bar{display:flex;align-items:center;gap:8px}
+        .track{width:120px;overflow-x:auto}
+        .group{display:flex;width:max-content;gap:8px}
+        button{font-size:14px;padding:6px 10px;width:64px;flex:none;background:transparent;border:1px solid #d0d7de;color:#1f2328}
+        .more{width:auto}`;
+
+      const clipped = await evalCentre(screen, `<main id="root"><div class="bar"><div class="track"><div class="group">${buttons}</div></div><button class="more">More</button></div>${content}</main>`, css, "#root", { kind: "page" });
+      assert.deepEqual(clipped.metrics.actions.items.map(i => i.words), ["One", "Two", "More"], "only what the track shows is an action");
+      assert.deepEqual(clipped.excesses, []);
+
+      const open = await evalCentre(screen, `<main id="root"><div class="bar"><div class="group">${buttons}</div></div>${content}</main>`, css, "#root", { kind: "page" });
+      assert.equal(open.metrics.actions.count, 6);
+      assert.ok(open.excesses.some(e => e.metric === "actions"), "six actions in view still fail");
+
+      const marks = await evalCentre(screen,
+        `<main id="root"><section class="card"><div class="head"><h2>Today</h2><button class="chip">29</button><i class="seal" aria-hidden="true">S</i></div><p>One row of content inside the card.</p></section></main>`,
+        `#root{padding:16px}.card{background:#f6f8fa;border:1px solid #d0d7de;padding:12px}.head{display:flex;align-items:center;gap:8px}.head h2{margin:0;font-size:20px}.chip{background:#7c3aed;color:#fff;border:none;border-radius:12px;width:26px;height:24px}.seal{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#d0d7de;font-style:normal}`,
+        "#root", { kind: "page" });
+      assert.equal(marks.metrics.levels.count, 2);
+      assert.deepEqual(marks.excesses, []);
+
+      const nested = await evalCentre(screen,
+        `<main id="root"><section class="card"><section class="inner"><p>A panel inside the card, with a ground of its own.</p></section></section></main>`,
+        `#root{padding:16px}.card{background:#f6f8fa;border:1px solid #d0d7de;padding:12px}.inner{background:#ffffff;border:1px solid #8c959f;padding:12px}`,
+        "#root", { kind: "page" });
+      assert.equal(nested.metrics.levels.count, 3);
+      assert.ok(nested.excesses.some(e => e.metric === "levels"), "a panel inside a panel still fails");
     } finally {
       await chrome.close();
     }

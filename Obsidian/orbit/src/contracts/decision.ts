@@ -85,7 +85,7 @@ export const decisions = collection({
     archived: flag({ zh: "已收起", en: "Put out of sight" }),
   },
   quiet: ["same"], countsFor: { ballots: [], objections: [] },
-  replaces: ["team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md", "personal/orbit-personal/record/Orbit/data/choices/<uuid>.json"],
+  replaces: ["team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md", "team/orbit-identity/record/Collaboration/log/flags/<uuid>.json", "personal/orbit-personal/record/Orbit/data/choices/<uuid>.json"],
 });
 export type Decision = Rec<typeof decisions>;
 export const oldDecisionWriter = oldWriter(decisions, "decision.record");
