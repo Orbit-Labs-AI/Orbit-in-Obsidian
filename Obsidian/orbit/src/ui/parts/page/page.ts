@@ -175,9 +175,22 @@ export const Page = component({
     if (find.value.peek()) find.value.value = "";
     else close();
   };
+  /** Without the search the page below moves up or down. While a press is on its way it stays, or the press would miss what it was meant for. */
+  let pressing = false, over = false;
+  const rest = () => { over = false; top.current?.removeAttribute("data-finding"); };
   const left = (event: FocusEvent) => {
-    if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
+    if (!event.relatedTarget || (event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) return;
+    if (pressing) over = true; else rest();
   };
+  ui.life.effect(() => {
+    const win = ui.ground.win.value, turn = ui.life.child();
+    turn.on(win, "pointerdown", () => { pressing = true; }, { capture: true });
+    for (const type of ["pointerup", "pointercancel"] as const) turn.on(win, type, () => {
+      pressing = false;
+      if (over) ui.life.frame(() => { if (over && !part("find")?.contains(top.current!.ownerDocument.activeElement)) rest(); });
+    }, { capture: true });
+    return () => { turn.end(); };
+  });
   ui.drawn(() => {
     fold();
     if (root.current && barSizes) barSizes.add(root.current);

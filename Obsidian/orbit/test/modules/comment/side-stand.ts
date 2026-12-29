@@ -1,14 +1,31 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { commentSideView, createComment, replyTo, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
+import { commentModule, commentSideView, createComment, replyTo, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { ensureFile, type FileKey } from "../../../src/contracts/document.ts";
 import type { ComposerOptions, FieldsService } from "../../../src/contracts/editor.ts";
-import { views, type Draw, type Json, type Screen, type Stay } from "../../../src/kernel/index.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
+import { identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { contract, give, implement, updateSettings, views, type Draw, type Json, type Module, type Screen, type Stay } from "../../../src/kernel/index.ts";
+import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { domHost } from "../../ui/dom-host.ts";
-import { createHarness, type HarnessOptions } from "./wired.ts";
+import { createHarness, WiredDevice, type HarnessOptions } from "./wired.ts";
 
 export const A = "Notes/Harbour.md", B = "Notes/Tide.md", C = "Notes/Quay.md";
 export const TEXTS = { [A]: "# Harbour\n\nThe fee is 40 crowns.\n", [B]: "# Tide\n\nHigh water at six.\n", [C]: "# Quay\n\nNobody has said anything here.\n" };
+
+const harbour = { kind: "team", name: "Harbour Team" } as const;
+const whoIsWho = contract({ id: "who-is-who", gives: [give(identityReads, { id: "who-is-who.reads", feature: "identity.me", data: {} })] });
+const reads: Pick<IdentityReads, "byline" | "mine" | "localAgents" | "places" | "author"> = {
+  byline: ({ by }) => ({ you: by?.person === "me", name: by?.person === "lin" ? "Lin Qiao" : "Me", person: by?.person ?? null, agent: null, sure: "known" }),
+  author: ({ by }) => by?.person ?? null,
+  mine: () => ["me"], localAgents: () => [], places: () => [],
+};
+/** A team of two, in which this person knows Lin. */
+export const TEAM: HarnessOptions = {
+  workspace: harbour, withGuard: true,
+  extra: [{ of: whoIsWho, load: async () => ({ default: implement(whoIsWho, () => ({ gives: { "who-is-who.reads": reads as IdentityReads } })) }) }],
+};
 
 interface Box { readonly area: HTMLTextAreaElement; readonly options: ComposerOptions; focused: number; ended: boolean }
 
@@ -87,5 +104,19 @@ export async function side(t: TestContext, options: HarnessOptions = {}) {
     await settle();
     return thread;
   };
-  return { ...h, me, dom, write, settle, keyOf, open, say, go: async (path: string | null) => { h.activeNote.value = path === null ? null : { path, selected: false }; await settle(); } };
+  /** The team says which folder is private; before that nothing of it is shared. */
+  const share = async (folder: string) => { await h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } })); await settle(); };
+  const fromLin = async (on: FileKey, text: string): Promise<ThreadKey> => {
+    const hers: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) };
+    const hub = new Hub(h.world), lin = new WiredDevice(h.world, [hers], "lin", () => ({ workspace: harbour }));
+    await lin.open();
+    await h.world.finish(lin.orbit.part(commentModule.id).start());
+    const { thread } = (await h.world.finish(lin.orbit.me.call(createComment, { on: { item: on }, text }))).out;
+    await h.world.finish(hub.meet(lin, "git"));
+    await h.world.finish(hub.meet(h.device, "git"));
+    await lin.close();
+    await settle();
+    return thread;
+  };
+  return { ...h, me, dom, write, settle, keyOf, open, say, share, fromLin, go: async (path: string | null) => { h.activeNote.value = path === null ? null : { path, selected: false }; await settle(); } };
 }
