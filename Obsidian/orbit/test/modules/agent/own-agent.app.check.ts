@@ -6,7 +6,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
 
 const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
-const NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
+const MODEL = "Gemini 4 Neon", NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
 const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
 
@@ -47,38 +47,46 @@ const small = async (name: string) => {
   assert.equal(over, 0, name + " sticks out sideways by " + over);
 };
 
-let account = "", model = "", asking: Awaited<ReturnType<typeof providers.next>>;
+let asking: Awaited<ReturnType<typeof providers.next>>;
 type Steps = readonly (readonly [string, () => Promise<void>])[];
+const pressBelow = async (label: string, words: string) => {
+  await hand.until(label, words => {
+    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1);
+    found?.scrollIntoView({ block: "nearest" });
+    return !!found;
+  }, words);
+  await hand.press(label, words);
+};
+const into = async (field: string, words: string) => {
+  await hand.until("the field " + field, field => { const [found] = [...document.querySelectorAll<HTMLElement>(field)].slice(-1); found?.focus(); return found && document.activeElement === found; }, field);
+  await hand.type(words);
+};
+const closed = () => hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
 const begin: Steps = [
-  ["without an account the status names what is missing", async () => {
-    const { blocked } = done(await call("model.status", {}));
-    assert.ok(blocked, "nothing is chosen, and yet nothing is in the way");
-    console.log("    " + JSON.stringify(blocked));
-  }],
-  ["a key of the person makes an account that is ready", async () => {
-    const made = await hand.run(async (key: string) => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
-      const item = await new Promise<any>(found => { const stop = orbit.me.items(orbit.part("auth").of.points.find((one: any) => one.id === "auth.key-entry"), (items: any[]) => { if (items[0]) { found(items[0]); setTimeout(() => stop()); } }); });
-      return await (await item.load()).connect({ provider: "google", label: "My key", key }, { caller: orbit.me, press: orbit.press() });
-    }, sampleKeys.google);
-    assert.equal(made.state, "ready", JSON.stringify(made));
-    account = made.account;
-  }],
-  ["the worker lists the models, and one of this provider is chosen", async () => {
-    const { models, blocked } = done(await call("model.list", { find: "gemini" })), mine = models.filter((one: any) => one.provider === "google");
-    console.log(`    ${models.length} models, ${mine.length} of Google; blocked: ${JSON.stringify(blocked)}`);
-    assert.ok(mine.length, "no model of Google");
-    const chosen = mine.find((one: any) => /flash/i.test(one.model)) ?? mine[0], [level] = chosen.levels;
-    model = chosen.model;
-    done(await call("model.choose", { model, ...level && { level } }, true));
-  }],
-  ["the account that pays is chosen, the terms are shown, and with the yes of the person nothing stands in the way", async () => {
-    done(await call("model.choose-account", { account }, true));
-    const before = done(await call("model.status", {}));
-    console.log("    " + JSON.stringify(before).slice(0, 900));
-    assert.equal(before.blocked?.why, "consent");
-    done(await call("model.create-consent", { account, model, notice: before.terms.notice }, true, true));
-    assert.equal(done(await call("model.status", {})).blocked, null);
+  ["on the page Agents the person connects an account with a key, chooses a model, and agrees to what it costs and sends", async () => {
+    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "agents" }); });
+    await pressBelow("connect", "Connect an account");
+    await pressBelow("the provider", "Google");
+    await into('.orbit-dialog input[type="text"]', "My key");
+    await into('.orbit-dialog input[type="password"]', sampleKeys.google);
+    await pressBelow("save", "Connect");
+    await closed();
+    await hand.until("the account", shows, "Google, ready");
+    await pressBelow("choose", "Choose a model");
+    await into('.orbit-dialog input[role="combobox"]', MODEL);
+    await hand.until("the model", model => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(model), MODEL);
+    await hand.key("Enter", "Enter", 13);
+    await pressBelow("use it", "Use " + MODEL);
+    await closed();
+    await pressBelow("pay", "Pay with “My key”");
+    await pressBelow("read", "Read and decide");
+    await hand.until("where the words go", shows, "go to Google");
+    await hand.picture("0-terms");
+    await pressBelow("agree", "Agree");
+    await closed();
+    await hand.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Google, in use"));
+    await hand.picture("0-ready");
+    await hand.run(() => { (window as any).app.setting.close(); });
   }],
 ];
 const comment: Steps = [
