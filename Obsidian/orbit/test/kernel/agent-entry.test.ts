@@ -32,6 +32,75 @@ async function setup(more: kernel.Module[] = [], bounds: Bounds = allow) {
   return { ...desk, context, entry, run, stop, host };
 }
 
+function receipts() {
+  const rows = kernel.collection({ id: "mail.receipts", feature: "mail.receipts", place: "device", key: { id }, fields: { note: id } });
+  const shared = kernel.collection({ id: "mail.letters", feature: "mail.letters", key: { id }, fields: { note: id } });
+  const save = operation({ ...base("save"), id: "mail.save", does: "write", silent: true, agent: "may", input: given, writes: [kernel.writes(rows, { create: true })] });
+  const publish = operation({ ...base("publish"), id: "mail.publish", does: "write", agent: "may", input: given, says: () => "publish", writes: [kernel.writes(shared, { create: true })] });
+  const deliver = operation({ ...base("deliver"), id: "mail.deliver", does: "reach", agent: "may", input: given, says: () => "deliver" });
+  const of = contract({ id: "mail", collections: [rows, shared], reads: [notes], operations: { save, publish, deliver } });
+  let context: kernel.Context;
+  const module: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
+    context = ctx;
+    return { operations: {
+      save(tx, { id }) {
+        const note = id === "copy" ? [...tx.all(notes)][0]!.title : id;
+        tx.create(rows, { note }, { key: id });
+      },
+      publish(tx, { id }) { tx.create(shared, { note: id }); },
+      deliver: { async run({ id }) {
+        await ctx.work.run({ lane: "now", from: ctx.own }, async turn => {
+          await turn.call(id === "publish" ? publish : save, { id });
+        });
+      } },
+    } };
+  }) }) };
+  return { module, rows, shared, save, publish, deliver, get context() { return context; } };
+}
+
+test("an agent can cause a device receipt, not a shared write, a reach or another module's operation in the module's name", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), { world, me, orbit, run, entry, context: agentModule } = await setup([mail.module]);
+  await world.finish(run.call(mail.deliver, { id: "first" }));
+  const context = mail.context, own = context.own, denied = { code: "not-allowed" };
+  assert.equal(own.get(mail.rows, "first")?.note, "first");
+  await assert.rejects(world.finish(run.call(mail.deliver, { id: "publish" })), denied);
+  assert.equal(own.may(mail.publish).yes, false);
+  assert.equal(own.may(kernel.updateSettings).yes, false);
+  assert.throws(() => agentModule.use(agentEntry, own), denied);
+  await assert.rejects(world.finish(agentModule.own.call(mail.save, { id: "other" })), denied);
+  await assert.rejects(world.finish(own.call(mail.save, { id: "key" }, { key: "personal" })), denied);
+  await assert.rejects(world.finish(own.call(mail.deliver, { id: "nested" })), denied);
+  await assert.rejects(world.finish(own.call(add, { title: "wrong" })), denied);
+  await assert.rejects(world.finish(own.became(add, "key")), denied);
+  assert.throws(() => entry.open({ from: own, agent, signal: own.signal, bounds: allow }), denied);
+  context.work.after(1, "later", async turn => {
+    await turn.call(mail.save, { id: "later" });
+    await turn.call(mail.publish, { id: "later" });
+  }, own);
+  await world.run();
+  assert.deepEqual([...own.all(mail.rows)].map(row => row.note).sort(), ["first", "later"]);
+  assert.equal((orbit.problems.at(-1)?.error as kernel.Refusal).code, "not-allowed");
+  assert.equal([...me.all(mail.shared)].length, 0);
+  await world.finish(me.call(switchModule, { module: "mail", on: false, for: "person" }, { press: orbit.press() }));
+  assert.ok(own.signal.aborted);
+  await assert.rejects(world.finish(own.call(mail.save, { id: "late" })), over);
+  assert.equal(own.get(mail.rows, "first"), undefined);
+});
+
+test("the module's voice cannot pass a private record on through a silent transaction or a job", { tags: ["ops.check-access"] }, async () => {
+  const mail = receipts(), { world, orbit, run, me } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  const { own, work } = mail.context;
+  const key = (await world.finish(me.call(add, { title: "private" }))).out.id;
+  const row = me.get(notes, key)!;
+  orbit.store.table(notes).rows.get(key)!.shown = { ...row, $: { ...row.$, private: true } };
+  const denied = { code: "not-allowed" };
+  assert.throws(() => own.get(notes, key), denied);
+  await assert.rejects(world.finish(work.run({ from: own }, () => mail.context.get(notes, key))), denied);
+  await assert.rejects(world.finish(run.call(mail.deliver, { id: "copy" })), denied);
+  assert.equal([...me.all(mail.rows)].length, 0);
+});
+
 test("only agent and tool can obtain the declared entry, and only a live caller of this Orbit can launch it", { tags: ["ops.operator-attribution"] }, async () => {
   assert.equal(agentEntry?.id, "agentEntry");
   for (const [id, declared, allowed] of [["tool", true, true], ["agent", false, false], ["other", true, false]] as const) {

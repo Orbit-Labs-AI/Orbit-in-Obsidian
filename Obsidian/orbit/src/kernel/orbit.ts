@@ -56,6 +56,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
+  readonly own: Speaker & Pick<Look, "get" | "all">;
   readonly device: string;
   readonly work: Jobs;
   has(service: Service): boolean;
@@ -142,6 +143,7 @@ export class Orbit {
   readonly #gate: Gate;
   readonly #stop = new AbortController();
   readonly #parts = new Map<string, Part>();
+  readonly #ordered: Part[] = [];
   readonly #follows: Follows;
   readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
   readonly #callers = new WeakMap<Speaker, Caller>();
@@ -232,6 +234,7 @@ export class Orbit {
         here = Math.max(here, visit(parent) + 1);
       }
       checking.delete(part);
+      this.#ordered.push(part);
       seen.set(part, here);
       return here;
     };
@@ -368,11 +371,11 @@ export class Orbit {
 
   readonly #handling = new WeakMap<AbortSignal, Caller>();
   #source(owner: Caller): Caller {
-    const active = this.#handling.get(owner.signal);
+    const active = owner.own ? owner : this.#handling.get(owner.signal);
     if (active) return active;
     let from: Caller | undefined;
     for (const turn of this.#turns.get(owner.signal) ?? []) {
-      if (owner.via !== "window" && from && from.run !== turn.run) throw new Refusal("not-allowed", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
+      if (owner.via !== "window" && from && (from.run !== turn.run || from.own !== turn.own)) throw new Refusal("not-allowed", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
       if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
     }
     if (from && owner.via === "window") return { ...owner, hops: from.hops ?? 0 };
@@ -436,23 +439,10 @@ export class Orbit {
   }
 
   #apply(): void {
-    const desired = new Map<Part, boolean>(), visiting = new Set<Part>();
-    const wanted = (part: Part): boolean => {
-      if (desired.has(part)) return desired.get(part)!;
-      if (visiting.has(part)) throw cycle(visiting, part);
-      visiting.add(part);
-      const required = part.of.when?.module ? this.#parts.get(part.of.when.module.id) : undefined;
-      const on = !this.#envUnmet(part.of.when)
-        && (!part.of.when?.module || (required !== undefined && wanted(required)))
-        && (part.of.fixed === true || this.#value("orbit", `on.${part.id}`) !== false)
-        && (part.of.needs ?? []).every(need => wanted(this.part(need.id)));
-      visiting.delete(part);
-      desired.set(part, on);
-      return on;
-    };
-    for (const part of this.#parts.values()) wanted(part);
     const turnedOn: Part[] = [], turnedOff: Part[] = [];
-    for (const [part, on] of desired) {
+    for (const part of this.#ordered) {
+      const on = this.#when(part.of.when) && (part.of.fixed === true || this.#value("orbit", `on.${part.id}`) !== false)
+        && (part.of.needs ?? []).every(need => this.part(need.id).on);
       if (on === part.on) continue;
       part.on = on;
       (on ? turnedOn : turnedOff).push(part);
@@ -660,16 +650,22 @@ export class Orbit {
     freeze(caller.by);
     const watch = this.#watch(caller, part);
     const services = new Map<Service, unknown>();
-    const source = (from?: Speaker) => {
+    const denied = () => new Refusal("not-allowed", "a module can act only on its own device records");
+    const own: Caller = { ...caller, own: part, observe: name => { if (!part.ownsDevice(name)) throw denied(); } };
+    const { get, all } = this.#gate.look(own.by, signal, own.observe);
+    const voice = Object.freeze({ ...this.#speaker(own), get, all });
+    this.#callers.set(voice, own);
+    const source = (from?: Speaker, job = false) => {
       this.#gate.outside();
       const turn = from ? this.#callers.get(from) : this.#source(caller);
       if (!turn || turn.signal.aborted) throw new Refusal("over", "the callback is over");
+      if (turn.own && (!job || turn.own !== part)) throw denied();
       return turn;
     };
     const context: Context = {
-      ...watch, device: this.store.device,
+      ...watch, own: voice, device: this.store.device,
       work: this.work.jobs(prefix, signal, named => {
-        const from = source(named);
+        const from = source(named, true);
         return turn => this.#speaker(this.#bind(signal, { ...from, via: "automatic", signal: turn }));
       }, named => {
         const { by, run: scope } = source(named);
@@ -686,6 +682,7 @@ export class Orbit {
       now: () => this.host.clock.now(),
       use: <T>(service: Service<T>, from?: Speaker): T => {
         living();
+        if (from ? this.#callers.get(from)?.own : [...this.#turns.get(signal) ?? []].some(turn => turn.own)) throw denied();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
           drew: speaker => {
