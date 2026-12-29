@@ -48,6 +48,7 @@ Development pre-release line. No `orbit-v0.1.0-dev.24` tag has been published ye
 
 ### Fixed
 
+- The GitHub sign-in dialog closes when a retry reconnects the same account. When you switch accounts, Orbit stops showing the previous account as connected and removes its cached review requests, pull request status and news, even if cleanup was interrupted.
 - **Private content in shared prompts**: A colleague's request now omits private quotes from shared notes, and Orbit rejects stale context when a file moves, disappears, or changes sharing scope.
 - **Keyless local model servers**: A local model server that needs no key now works without a cloud account; only you can check its model list, and sending content still requires separate consent.
 - **Shared memory ownership and boundaries**: Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review, and shared answers can use relevant lent sentences without exposing private sources, details, or state errors.
