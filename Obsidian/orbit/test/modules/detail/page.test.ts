@@ -123,7 +123,7 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     strictEqual(await screen.run((key: TaskKey) => detail.get(key)!.title, key!), "Order the labels");
     await open(key!);
     ok(await screen.run(() => document.querySelector<HTMLElement>(".orbit-dialog-text .orbit-sentence-pattern")!.innerText.includes("in Guide.")));
-    const project = await screen.run((key: TaskKey) => detail.get(key)!.project, key!), high = () => document.querySelector(".orbit-dialog")!.getBoundingClientRect().height, before = await screen.run(high);
+    const project = await screen.run((key: TaskKey) => detail.me.get(detail.tasks, key)!.project, key!), high = () => document.querySelector(".orbit-dialog")!.getBoundingClientRect().height, before = await screen.run(high);
     for (let n = 1; n < 9; n += 1) await make({ title: `Plate ${n}`, project });
     await screen.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-text .orbit-sentence-pattern [role=link]")!.focus(); });
     await screen.key("Enter");
