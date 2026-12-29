@@ -9,6 +9,9 @@ type Block = ReturnType<typeof parse>["roots"][number];
 
 const URL_REF_RE = /url\(\s*['"]?#([^'")\s]+)['"]?\s*\)/g;
 const XML_ESC: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+/** The title that stands in the picture itself. */
+export const titleIn = (svg: { querySelector(find: string): { readonly textContent: string | null } | null }): string => svg.querySelector(":scope > title, .pele-title, .orbit-diagrams-heat-title")?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+
 export const escapeXml = (text: string): string => String(text ?? "").replace(/[&<>"']/g, ch => XML_ESC[ch] ?? ch);
 
 export function hashDiagramKey(input: string): string {
