@@ -142,6 +142,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     css,
     mod: Platform.isMacOS || Platform.isIosApp ? "⌘" : "Ctrl",
     pageWarning: signal(null),
+    writing: signal(null),
     *notes() {
       const pending = [app.vault.getRoot().children.values()];
       while (pending.length) {

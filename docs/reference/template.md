@@ -23,7 +23,7 @@ Makes notes or parts of notes from templates, asks for the blanks first, makes t
 
 ### Template folder (`template.folder`)
 
-Every note in this folder can be used as a template. Without one, the folder that Obsidian or Templater uses counts.
+Every note in this folder can be used as a template, falling back to the folder set in Obsidian or Templater when left blank.
 
 | Property | Value |
 | --- | --- |
@@ -286,6 +286,7 @@ Notes on this device how far a use of a template got, to finish it after an inte
 | `isNew` | `boolean` | Yes | — |
 | `was` | `string (<= 40)` | No | The version of the note that was read |
 | `version` | `string (<= 40)` | Yes | The version of the note that was read |
+| `beforeMarks` | `string (<= 80)` | No | — |
 | `back` | `array<object> (<= 100)` | Yes | — |
 | `acts` | `array<string (<= 200)> (<= 100)` | Yes | — |
 | `tasks` | `array<key(task)> (<= 100)` | Yes | — |

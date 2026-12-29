@@ -53,6 +53,7 @@ const names: Readonly<Record<string, string>> = {
   "user.email": "Git's author email setting",
   "git fetch --unshallow": "The literal Git command that retrieves the remaining history",
   Agent: "The term in the Orbit glossary for a named assistant",
+  Swarm: "Multi-agent collaboration called Swarm in Chinese and English (owner decision Q26)",
   AlphainO: "The built-in assistant",
   Token: "The unit in the Orbit glossary for model usage",
   Git: "The version control system",

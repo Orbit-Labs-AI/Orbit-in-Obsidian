@@ -2,7 +2,7 @@
 
 English | [简体中文](platforms.zh-CN.md) | [Reference index](README.md)
 
-Generated from the `platforms` field in `src/modules/*/features.ts` and bilingual platform sentences in contracts. Features whose row omits `platforms` are counted as not stated and are never claimed to work.
+Generated from the `platforms` and `platformsZh` fields in `src/modules/*/features.ts` and bilingual platform sentences in contracts. Features whose row omits `platforms` are counted as not stated and are never claimed to work.
 
 ## Summary by module
 
@@ -123,10 +123,10 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `board.belongs` | Find tasks by project and note | Tablet, Phone | Another way | — |
+| `board.belongs` | Find tasks by project and note | Tablet, Phone | Another way | below 860 px the projects and notes open over the list from a button |
 | `board.keyboard` | Keyboard and screen reader | Tablet, Phone | Another way | every key action has its line in the row menu; with a keyboard the same keys work |
-| `board.layout-table` | Table | Phone | Another way | — |
-| `board.swimlanes` | Swimlanes | Phone | Another way | — |
+| `board.layout-table` | Table | Phone | Another way | below 510 px the list takes the place of the table |
+| `board.swimlanes` | Swimlanes | Phone | Another way | below 510 px the bands stand as headings inside the one open column |
 
 ### Calendar and reminders (`calendar`)
 
@@ -187,7 +187,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `detail.beside` | Two items side by side | Phone | Another way | it opens in place, with the way back |
-| `detail.beside` | Two items side by side | Tablet | Another way | — |
+| `detail.beside` | Two items side by side | Tablet | Another way | below 1,040 px it opens in place, with the way back |
 | `detail.side` | Hold details at the side | Phone | Another way | the sidebar is the drawer of Obsidian |
 
 ### Diagrams (`diagram`)
@@ -210,7 +210,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `editor.paste-in-field` | Paste pictures and web text into a field | Tablet, Phone | Another way | paste from the system menu or insert a picture from the mobile toolbar; file drag-and-drop works only where the system supports it |
-| `editor.submit-keys` | Keys to send and to leave | Tablet, Phone | Another way | — |
+| `editor.submit-keys` | Keys to send and to leave | Tablet, Phone | Another way | tap Send, Ask and panel buttons directly; with a hardware keyboard Mod+Enter, Escape, Tab and the Focus note panel command work, while F6 is desktop-only |
 
 ### Embedded items (`embed`)
 
@@ -225,13 +225,13 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `export.markdown` | Export to Markdown | Tablet, Phone | Another way | one archive in the vault instead of a folder on the computer |
 | `export.pdf-batch` | Batch export notes to PDF | Tablet, Phone | Not available | Obsidian's mobile PDF call exports one note at a time; use Word for several notes |
-| `export.pdf-dialog` | PDF export dialog with live preview | Tablet, Phone | Another way | — |
-| `export.pdf-engine` | Print PDFs with live Obsidian styling | Tablet, Phone | Another way | — |
+| `export.pdf-dialog` | PDF export dialog with live preview | Tablet, Phone | Another way | previews the laid-out HTML page for Obsidian 1.16+ native PDF export without page ranges; older Obsidian keeps Word |
+| `export.pdf-engine` | Print PDFs with live Obsidian styling | Tablet, Phone | Another way | hands Orbit's laid-out HTML page to Obsidian 1.16+ native printToPdf without a desktop print window |
 | `export.pdf-header` | PDF headers and footers | Tablet, Phone | Not available | Obsidian's mobile native PDF export does not support CSS page headers or footers |
-| `export.pdf-links` | PDF bookmarks and internal links | Tablet, Phone | Another way | — |
-| `export.pdf-paper` | PDF paper size, layout and page breaks | Tablet, Phone | Another way | — |
+| `export.pdf-links` | PDF bookmarks and internal links | Tablet, Phone | Another way | keeps internal links and vault-name warnings on Obsidian 1.16+, without PDF outline bookmarks |
+| `export.pdf-paper` | PDF paper size, layout and page breaks | Tablet, Phone | Another way | uses Obsidian 1.16+ native paper presets (A3, A4, A5, Letter, Legal, Tabloid), orientation, margins, scale, theme and page breaks without custom or single-page sizes |
 | `export.pdf-quick` | Quick PDF export and script API | Tablet, Phone | Another way | open the export dialog on mobile to send the note to Obsidian's PDF sheet |
-| `export.pdf-replace` | Replace built-in PDF export and remember options | Tablet, Phone | Another way | — |
+| `export.pdf-replace` | Replace built-in PDF export and remember options | Tablet, Phone | Another way | replaces Obsidian's built-in mobile PDF export on Obsidian 1.16 or newer and remembers options on device |
 | `export.word` | Export to Word | Tablet, Phone | Another way | save Word files in the vault instead of a desktop folder |
 
 ### GitHub (`forge`)
@@ -239,7 +239,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `forge.keyboard` | Keyboard shortcuts for the GitHub view | Tablet, Phone | Another way | use the matching on-screen controls or connect a keyboard. |
-| `forge.publish-pr` | Publish a note as a pull request | Tablet, Phone | Another way | — |
+| `forge.publish-pr` | Publish a note as a pull request | Tablet, Phone | Another way | include up to 10 MB of pictures on mobile instead of 50 MB. |
 | `forge.remote-head` | Probe remote GitHub branch head before fetch | Tablet, Phone | Not available | Git fetch runs on computers only. |
 | `forge.settings` | GitHub connection, Enterprise host and folder binding settings | Tablet, Phone | Another way | connect with an access token instead of the GitHub CLI or Git. |
 
@@ -336,7 +336,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `lifecycle.restore` | Restore a note with what went with it | Tablet, Phone | Another way | — |
+| `lifecycle.restore` | Restore a note with what went with it | Tablet, Phone | Another way | For files over 20 MB, recovery depends on the selected Obsidian trash setting. |
 
 ### Logs and state (`logs`)
 
@@ -400,7 +400,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `search.files` | Search the words in attachments | Tablet, Phone | Another way | — |
+| `search.files` | Search the words in attachments | Tablet, Phone | Another way | found by name, and one file of up to 20 MB is read when it is asked for; a computer searches inside all |
 | `search.keep-up` | Search keeps up with changes | Tablet, Phone | Another way | it reads when somebody searches, not at the start, and lets go two minutes later |
 | `search.magnifier` | The magnifier opens Orbit's search | Phone | Another way | the search stands in the left drawer, without a hotkey |
 | `search.meaning` | Find by meaning | Tablet, Phone | Not available | vectors take more memory than a phone gives; words, names and pinyin are searched there |
@@ -414,7 +414,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `split.drag-drop` | Cross-pane drag-and-drop with link updates and crash recovery | Tablet, Phone | Another way | hold an item, then choose Move to a folder…; with a mouse on a tablet it is dragged |
 | `split.hidden-items` | Show hidden dot-items in split view | Tablet, Phone | Not available | hidden dot-items are listed only in Obsidian on a computer |
 | `split.keyboard-resize` | Keyboard pane resizing and overlay focus handling | Tablet, Phone | Another way | drag a pane divider with a finger; on a device with a keyboard the arrow keys resize it |
-| `split.paste-and-import` | Check clipboard paste and external file import | Phone | Another way | on a phone, files cannot be dragged into the list; put them into the vault folder with the Files app |
+| `split.paste-and-import` | Check clipboard paste, file copy, and external file import | Phone | Another way | on a phone, files cannot be dragged into the list; put them into the vault folder with the Files app |
 
 ### Sync and backup (`sync`)
 
