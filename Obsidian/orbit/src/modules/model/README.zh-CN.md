@@ -40,9 +40,11 @@ await answer.close();
 
 ## “Agent”设置页
 
-设置页上方的部件 `model.accounts`（[page.ts](page.ts)）由五个回答写成：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。它每次只说一件要做的事，并给出办法；然后说明由谁回答、谁付费、谁收到内容、本月花了多少，再列出账号。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
+设置页上方的部件 `model.accounts`（[page.ts](page.ts)）由五个回答写成：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。它每次只说一件要做的事，并给出办法；然后说明由谁回答、谁付费、谁收到内容、本月花了多少。由谁回答用大字显示，账号收在一行里，其中有账号需要处理时会自己打开。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
 
 弹窗有 `model.pick`、`model.terms` 和 `model.month`（[dialogs.ts](dialogs.ts)）。`model.terms` 先取得 `model.create-consent` 的方案（试运行），再随本人的点击交回它的 `seal`。同意时会留下所读的内容。其中有变化时，`model.status` 说明是哪一部分变了，弹窗在新的说明下面给出上次的原文。
+
+连接、选择和同意连成一条路（[next.ts](next.ts)）：收到 `auth.connected` 后打开模型列表，并预先选中本人所用服务商的常用模型；选好后接着显示说明。别处发现还不能回答时，发出信号 `model.setting-up`，就在原处问还缺的那一件事。只有一个账号可以付费时，选模型也就选了它；但只在它的说明还没有同意过时才这样，因为说明会在发送之前写明由它付费。
 
 `model.list-usage` 按模型和账号统计。没有完整用量的请求按最高估算计入（`atMost`）。如果服务商用 402 或 429 拒绝了某个账号最近的一次提问，`model.list-accounts` 会给出 `usedUp`，直到再发出一次。页面和密钥检查都看不到还剩多少余额。
 
