@@ -7,7 +7,7 @@ Draws a link as a card with title, picture and facts of what it leads to.
 | Property | Value |
 | --- | --- |
 | Module | `card` |
-| Needs | `component`, `host` |
+| Needs | [`component`](component.md), `host` |
 | Availability | — |
 | Platforms | — |
 

@@ -2,7 +2,7 @@
 
 English | [简体中文](context.zh-CN.md) | [Reference index](README.md)
 
-Builds a citable, revision-checked context packet for a local request from a note, passage, comment or task.
+Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests.
 
 | Property | Value |
 | --- | --- |
