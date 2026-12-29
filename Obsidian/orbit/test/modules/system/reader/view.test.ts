@@ -62,14 +62,15 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
         const runCase = async (kind: "dialog" | "view", features: string[]) => {
           const box = document.createElement("div");
           document.body.append(box);
-          const openSig = h.state(true);
           const mounted = h.mount(host, box, () =>
             h.withSurfacePlace(
               { kind, features },
-              h.createElement(h.Advanced, { holds: ["更多", "More"], open: openSig },
+              h.createElement(h.Advanced, { holds: ["更多", "More"], place: `test.guide.${kind}.${features.join(".")}` },
                 h.createElement("p", null, "Inside advanced")),
             ),
           );
+          box.querySelector<HTMLButtonElement>('[data-fold="advanced"][aria-expanded="false"]')?.click();
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
           const btn = box.querySelector<HTMLButtonElement>(".orbit-advanced-help button");
           const label = btn?.textContent?.trim() ?? null;
           if (btn) btn.click();
