@@ -54,7 +54,7 @@ export const save = operation({
   name: { zh: "保存使用数据", en: "Keep usage data" },
   what: { zh: "由 Orbit 自己调用：把统计保存在本机，不会发送任何内容。", en: "Called by Orbit itself: keeps the counts on this device; it sends nothing." },
   input: shape({}),
-  writes: [writes(days, { create: true, delete: true, fields: ["days", "counted"] })],
+  writes: [writes(days, { create: true, fields: ["days", "counted"] })],
 });
 
 export const messages = dialog({

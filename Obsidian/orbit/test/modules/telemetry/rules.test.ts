@@ -4,7 +4,6 @@ import { days, save } from "../../../src/contracts/telemetry.ts";
 import { check, mondayOf, placeKey, type Build, type Fault, type Message, type Use } from "../../../src/shared/usage.ts";
 import { actorOf, answered, cleared, counts, flagged, isOn, nothing, taken, type Day } from "../../../src/modules/telemetry/rules.ts";
 
-const tags = ["telemetry.send"];
 const build = (version: string): Build => ({ version, operations: ["task.create", "task.update"], modules: ["task"], reasons: [] });
 const use = (op: string, who: Use["who"] = "person"): Use => ({ op, who, ms: [1, 0, 0, 0], bad: {}, fresh: false });
 const fault = (at: readonly string[]): Fault => ({ in: "task", kind: "TypeError", at, times: 1, fresh: false });
@@ -13,7 +12,7 @@ const message = (day: string, version: string, more: Partial<Message> = {}): Mes
   first: { day: false, week: false, month: false }, uses: [], errors: [], ...more,
 });
 
-test("an ended version takes only its own waiting days, and the version after it goes on", { tags }, () => {
+test("an ended version takes only its own waiting days, and the version after it goes on", { tags: ["telemetry.send"] }, () => {
   const old = { version: "0.1.0-dev.23", state: "waiting", body: "x" } as const, list: readonly Day[] = [
     { ...old, state: "sent" }, old, { ...old, body: "" }, { version: "0.1.0-dev.24", state: "waiting", body: "" }, { version: "0.1.0-dev.24", state: "counting", body: "" }];
   deepStrictEqual(answered(list, list[1]!, "ended"), [list[0], list[3], list[4]]);
@@ -23,17 +22,17 @@ test("an ended version takes only its own waiting days, and the version after it
   strictEqual(counts("0.1.0-dev.23", after), false);
 });
 
-test("a lock can only mean off", { tags }, () => {
+test("a lock can only mean off", { tags: ["telemetry.send"] }, () => {
   deepStrictEqual([[true, false], [true, true], [false, false], [false, true]].map(([value, locked]) => isOn({ value: value!, locked: locked! })), [true, false, false, false]);
 });
 
-test("switching off keeps what may have arrived and what was settled, and nothing else", { tags }, () => {
+test("switching off keeps what may have arrived and what was settled, and nothing else", { tags: ["telemetry.send"] }, () => {
   const day = (state: Day["state"], body: string): Day => ({ version: "0.1.0-dev.24", state, body });
   deepStrictEqual(cleared([day("sent", "a"), day("refused", "b"), day("waiting", "c"), day("waiting", ""), day("counting", "")]),
     [day("sent", "a"), day("refused", "b"), day("unsure", "c")]);
 });
 
-test("an operation is new once a month, whoever calls it, and an error once in a version", { tags }, () => {
+test("an operation is new once a month, whoever calls it, and an error once in a version", { tags: ["telemetry.send"] }, () => {
   const both = message("2027-01-05", "0.1.0-dev.24", { uses: [use("task.create", "itself"), use("task.create")], errors: [fault(["2:1", "2:2", "2:3", "2:4"]), fault(["2:1", "2:2", "2:3", "2:5"])] });
   const first = flagged(both, nothing);
   deepStrictEqual([...first.uses, ...first.errors].map(one => one.fresh), [true, true, true, true]);
@@ -44,7 +43,7 @@ test("an operation is new once a month, whoever calls it, and an error once in a
   deepStrictEqual(flagged({ ...both, day: "2027-02-01", version: "0.1.0-dev.25" }, then).errors.map(one => one.fresh), [true, true]);
 });
 
-test("a clock that goes back and forth counts nothing twice", { tags }, () => {
+test("a clock that goes back and forth counts nothing twice", { tags: ["telemetry.send"] }, () => {
   let counted = nothing;
   const sum = { day: 0, week: 0, month: 0, use: 0 };
   for (const day of ["2027-01-01", "2026-12-31", "2027-01-02", "2026-11-30", "2027-01-03"]) {
@@ -59,7 +58,7 @@ test("a clock that goes back and forth counts nothing twice", { tags }, () => {
   deepStrictEqual(sum, { day: 3, week: 1, month: 1, use: 1 });
 });
 
-test("three devices over ninety days with updates: the flags add up to the truth", { tags }, () => {
+test("three devices over ninety days with updates: the flags add up to the truth", { tags: ["telemetry.send"] }, () => {
   const truth = { day: new Set<string>(), week: new Set<string>(), month: new Set<string>(), use: new Set<string>(), error: new Set<string>() };
   const sum = { day: 0, week: 0, month: 0, use: 0, error: 0 };
   for (const device of [1, 2, 3]) {
@@ -85,11 +84,11 @@ test("three devices over ninety days with updates: the flags add up to the truth
   deepStrictEqual(sum, Object.fromEntries(Object.entries(truth).map(([name, all]) => [name, all.size])));
 });
 
-test("nobody can hand anything to the module's own save, and its list has room for updates", { tags }, () => {
+test("nobody can hand anything to the module's own save, and its list has room for updates", { tags: ["telemetry.send"] }, () => {
   deepStrictEqual(save.input.fields, {});
   ok(Number(days.fields.days.json.maxItems) >= 2 * 45);
   deepStrictEqual(save.writes.map(rule => rule.in), [days.id]);
 });
 
-test("every way of calling has an actor", { tags }, () =>
+test("every way of calling has an actor", { tags: ["telemetry.send"] }, () =>
   deepStrictEqual(actorOf, { person: "person", agent: "agent", module: "itself", automatic: "itself" }));
