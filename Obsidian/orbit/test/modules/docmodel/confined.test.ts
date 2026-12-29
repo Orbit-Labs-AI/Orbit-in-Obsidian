@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
-import { docmodelModule, getBlocks, intents, managedNotes, patchNote } from "../../../src/contracts/docmodel.ts"
+import { docmodelModule, getBlocks, getOutline, intents, managedNotes, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { ManagedNotes } from "../../../src/contracts/docmodel.ts"
 import { contract, flag, give, implement, operation, Refusal, shape } from "../../../src/kernel/index.ts"
 import type { Key, Module, Speaker } from "../../../src/kernel/index.ts"
@@ -99,4 +99,22 @@ test("what a run has written into a private note is one step of undo, and what t
   await one.move("Shared/Diary.md", DIARY)
   await back(DIARY)
   assert.equal(one.pages.files.get(DIARY), SECRET)
+})
+
+test("the person's own chat reads what isn't known to be shared, and is marked by it; an answer for others hears nothing of it", { tags: ["docmodel.read-by-places"] }, async t => {
+  const unknown = "Orbit/Unknown.md", { one, open, read, entry } = await start(t, { [DELTA]: TEXT })
+  one.pages.files.set(unknown, SECRET)
+  one.pages.files.set("Private/Unregistered.md", SECRET)
+  for (const file of [unknown, "Private/Unregistered.md", "Unregistered"]) {
+    const { speaker } = open()
+    if (file === "Unregistered") await assert.rejects(read(speaker, file), (why: Refusal) => why.code === "no-note" && JSON.stringify(why.detail).includes("Private/Unregistered.md"))
+    else {
+      assert.ok((await read(speaker, file)).blocks.some(({ text }) => text.startsWith("Medical details.")))
+      assert.equal((await one.finish(speaker.call(getOutline, { file }))).headings[0]!.title, "Diary")
+    }
+    assert.equal(entry.drew(speaker), true, file)
+    const others = open("comment:shared").speaker
+    await assert.rejects(read(others, file), (why: Refusal) => why.code === "no-note" && !JSON.stringify([why.says, why.detail]).includes("Unregistered"))
+    assert.equal(entry.drew(others), false)
+  }
 })

@@ -16,7 +16,8 @@ export type ResolvedNote = ReturnType<typeof resolveNote>
 export function resolveNote(asked: string, vault: Files | undefined, register: FileRegister | undefined, eye: Look, isNew = false) {
   const isAgent = eye.by.agent !== undefined
   const readersOf = (path: string) => register?.privacy(path, eye) ?? "unknown"
-  const sees = (path: string) => !isAgent || readersOf(path) !== "unknown"
+  /** What isn't known to be shared is there only for whoever may read what is private. */
+  const sees = (path: string) => readersOf(path) === "shared" || eye.readPrivate()
   /** The same for a note that isn't there and for one that he may not know: an agent isn't even given back the name that it asked for. */
   const missing = (file: string) => {
     const near: string[] = []
