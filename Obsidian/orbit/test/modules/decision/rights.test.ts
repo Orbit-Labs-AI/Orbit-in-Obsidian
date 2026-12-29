@@ -1,11 +1,12 @@
 import { test } from "node:test";
-import { breakerOf, ownerOf, poll, type Who } from "../../../src/modules/decision/poll.ts";
+import { alarms, breakerOf, ownerOf, poll, type Who } from "../../../src/modules/decision/poll.ts";
 import { taskRead } from "../../../src/modules/decision/proposal.ts";
+import { progressDecisions, waitingDecisions } from "../../../src/modules/decision/waiting.ts";
 import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
 import assert from "node:assert/strict";
 import {
   applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, deleteDecision, objectToDecision, reopenDecision, restoreDecision, reword,
-  startVote, updateDecision, vote, withdraw, type DecisionKey,
+  startVote, turned, updateDecision, vote, withdraw, type DecisionKey,
 } from "../../../src/contracts/decision.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { Refusal, undo, type Of, type Operation, type Options, type Revision } from "../../../src/kernel/index.ts";
@@ -475,6 +476,53 @@ test("after a colleague joins, a decision made alone as me stays owned by its cr
   assert.equal(mayChangeDecision(changeReopen, bob, trusted).yes, false);
   assert.equal(mayChangeDecision(changeOpen, ann, untrusted).yes, false);
   assert.equal(mayChangeDecision(changeReopen, ann, untrusted).yes, false);
+
+  const teamCtx = { workspace: { kind: "team" as const, name: "Press" }, now: () => world.now, say: (w: { en: string; zh: string }) => w.en } as never;
+  const fakeEye = (person: string) => ({
+    by: { person },
+    all: () => [openRow, decidedRow],
+    wrote: (of: typeof decisions, key: DecisionKey, field: keyof typeof decisions.fields, member?: string) => alone.me.wrote(of, key, field, member),
+  }) as never;
+  const trustedWait = await waitingDecisions(teamCtx, trusted).read(fakeEye("ann"));
+  assert.equal(trustedWait.entries.find(e => e.item === openKey)?.from?.person, "ann");
+  const untrustedWait = await waitingDecisions(teamCtx, untrusted).read(fakeEye("bob"));
+  assert.equal(untrustedWait.entries.some(e => e.from?.person === "me"), false);
+  const trustedProgress = await progressDecisions(teamCtx, trusted).read(fakeEye("bob"));
+  assert.equal(trustedProgress.entries.find(e => e.item === decidedKey)?.from?.person, "ann");
+  const untrustedProgress = await progressDecisions(teamCtx, untrusted).read(fakeEye("bob"));
+  assert.equal(untrustedProgress.entries.some(e => e.from?.person === "me"), false);
+
+  let trustedNow = false;
+  let onIdentityChanged: (() => void) | undefined;
+  const emitted: { decision: DecisionKey; state: string }[] = [];
+  const rowsByKey = new Map<DecisionKey, typeof openRow>([[openKey!, openRow], [decidedKey!, decidedRow]]);
+  const alarmCtx = {
+    workspace: { kind: "team" as const, name: "Press" },
+    now: () => world.now,
+    get: (_of: typeof decisions, key: DecisionKey) => rowsByKey.get(key),
+    all: () => [...rowsByKey.values()],
+    wrote: (of: typeof decisions, key: DecisionKey, field: keyof typeof decisions.fields, member?: string) => alone.me.wrote(of, key, field, member),
+    work: { at() {}, forget() {} },
+    defer() {},
+    live: (_of: typeof decisions, _q: unknown, cb: (rows: (typeof openRow)[], change: { all: boolean; came: DecisionKey[]; changed: DecisionKey[]; went: DecisionKey[] }) => void) => {
+      cb([...rowsByKey.values()], { all: true, came: [], changed: [], went: [] });
+      return () => {};
+    },
+    hear: (_ev: unknown, cb: () => void) => { onIdentityChanged = cb; },
+    emit: (ev: unknown, payload: { decision: DecisionKey; state: string }) => { if (ev === turned) emitted.push(payload); },
+  } as never;
+  alarms(alarmCtx, (id, written) => trustedNow ? trusted(id, written) : untrusted(id, written))();
+  onIdentityChanged?.();
+  assert.equal(emitted.length, 0, "no turned emitted when trust state did not change");
+  trustedNow = true;
+  onIdentityChanged?.();
+  assert.deepEqual(
+    emitted.sort((a, b) => a.decision.localeCompare(b.decision)),
+    [
+      { decision: openKey!, state: "draft" },
+      { decision: decidedKey!, state: "decided" },
+    ].sort((a, b) => a.decision.localeCompare(b.decision)),
+  );
 
   await soloDevice.close();
 });

@@ -104,13 +104,26 @@ export function showPoll(row: Decision, current: Poll, me: string, active: boole
 
 export function alarms(context: Context, who?: Who) {
   let watching = false;
-  const update = (key: DecisionKey, ring = false) => {
+  const states = new Map<DecisionKey, DecisionState>();
+  const update = (key: DecisionKey, ring = false, fromIdentity = false) => {
     const row = context.get(decisions, key);
-    const current = row?.asked && !row.archived ? poll(row, context, context.now(), who) : null;
-    const at = current?.count.nextChangeAt;
+    if (!row || row.archived) {
+      states.delete(key);
+      context.work.forget(key);
+      return;
+    }
+    const soloAuthored = authorOf(row.$.made)?.person === "me"
+      || Boolean(row.outcome && authorOf(context.wrote(decisions, key, "outcome"))?.person === "me");
+    const current = row.asked || soloAuthored ? poll(row, context, context.now(), who) : null;
+    const at = row.asked ? current?.count.nextChangeAt : undefined;
     if (at) context.work.at(new Date(at).toISOString(), key, () => update(key, true));
     else context.work.forget(key);
-    if (ring && current) context.emit(turned, { decision: key, state: current.state });
+    const prev = states.get(key);
+    if (current) states.set(key, current.state);
+    else states.delete(key);
+    if (current && (ring || (fromIdentity && prev !== undefined && prev !== current.state))) {
+      context.emit(turned, { decision: key, state: current.state });
+    }
   };
   return () => {
     if (watching || context.workspace.kind !== "team") return;
@@ -118,7 +131,7 @@ export function alarms(context: Context, who?: Who) {
       if (change.all) for (const row of rows) update(row.key);
       else for (const key of [...change.came, ...change.changed, ...change.went]) update(key);
     }));
-    context.hear(identityChanged, () => { for (const row of context.all(decisions)) update(row.key); });
+    context.hear(identityChanged, () => { for (const row of context.all(decisions)) update(row.key, false, true); });
     watching = true;
   };
 }

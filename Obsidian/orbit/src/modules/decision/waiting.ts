@@ -27,7 +27,7 @@ export const waitingDecisions = (context: Context, who?: Who): WaitingSource => 
     for (const row of rows) {
       if (row.archived || row.$.private || after.has(row.key)) continue;
       const author = authorOf(row.$.made);
-      const person = solo ? author?.person : (personOf(row.$.made, who) || author?.person);
+      const person = solo ? author?.person : (personOf(row.$.made, who) || null);
       const from = author && person && (!solo || author.agent)
         ? { person, agent: author.agent?.id ?? null, ...(author.agent?.model ? { model: author.agent.model } : {}) }
         : null;
@@ -110,7 +110,7 @@ export const progressDecisions = (context: Context, who?: Who): WaitingSource =>
       const summary = [...chosenLabels, ...(outcome.words ? [outcome.words] : [])].filter(Boolean).join(" / ");
       const stamp = eye.wrote(decisions, row.key, "outcome") ?? row.$.last;
       const author = authorOf(stamp);
-      const person = solo ? author?.person : (personOf(stamp, who) || author?.person);
+      const person = solo ? author?.person : (personOf(stamp, who) || null);
       entries.push({
         entry: `progress/decide/${row.key}`,
         round: digest(JSON.stringify([outcome.wording, outcome.options, outcome.words ?? ""])),

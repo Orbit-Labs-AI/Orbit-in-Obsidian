@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commentModule, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import {
-  archiveDecision, createDecision, DECISION_DRAFT_UNDO_MS, decisionHistory,
+  archiveDecision, createDecision, DECISION_DRAFT_UNDO_MS, decisionDrafts, decisionHistory,
   decisions, discardDecisionDraft, importLegacyDecisionDrafts, keepDecisionDraft,
   listDecisionDrafts, objectToDecision, restoreDecisionDraft, updateDecision, withdraw,
   type DecisionKey,
@@ -241,9 +241,23 @@ test("decision.unsaved keeps typed drafts across restart and account switches, i
   assert.ok(legacyDraft);
   await call(discardDecisionDraft, { draft: legacyDraft.draft });
   await world.run(world.now + DECISION_DRAFT_UNDO_MS + 1_000);
+  const purgedRow = orbit.me.get(decisionDrafts, legacyDraft.draft);
+  assert.ok(purgedRow, "cleared legacy marker stays on device to prevent re-import");
+  assert.equal(purgedRow.question, "");
+  assert.deepEqual(purgedRow.options, []);
+  assert.equal(purgedRow.background.length, 0);
+  assert.equal(purgedRow.reason.length, 0);
+  assert.equal(purgedRow.ownWords, "");
   const reimported = (await call(importLegacyDecisionDrafts, { entries: legacyEntries })).out;
   assert.equal(reimported.imported.length, 0);
-  assert.equal((await call(listDecisionDrafts, {})).out.drafts.some(d => d.draft === legacyDraft.draft), false);
+  assert.equal((await call(listDecisionDrafts, { includeDiscarded: true })).out.drafts.some(d => d.draft === legacyDraft.draft), false);
+  await assert.rejects(
+    () => call(discardDecisionDraft, { draft: legacyDraft.draft }),
+    (error: unknown) => error instanceof Refusal && error.code === "missing",
+  );
+  const keptAfterPurge = (await call(keepDecisionDraft, { draft: legacyDraft.draft, question: "Fresh draft" })).out;
+  assert.notEqual(keptAfterPurge.draft, legacyDraft.draft);
+  assert.equal((await call(importLegacyDecisionDrafts, { entries: legacyEntries })).out.imported.length, 0);
 
   await device.close();
 });

@@ -132,7 +132,10 @@ export const purgeDecisionDraft = operation({
     en: "By the module itself: permanently removes a discarded decision draft once its 10-second Undo window has expired.",
   },
   input: shape({ draft: draftKey }),
-  writes: [writes(decisionDrafts, { delete: true })],
+  writes: [writes(decisionDrafts, {
+    delete: true,
+    fields: ["target", "question", "options", "background", "reason", "ownWords", "closes", "priority"],
+  })],
 });
 
 export const restoreDecisionDraft = operation({

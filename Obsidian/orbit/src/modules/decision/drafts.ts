@@ -193,7 +193,7 @@ export function decisionDraftOps(context: Context): Pick<
       const ws = workspace();
       const nowIso = new Date(context.now()).toISOString();
       const existing = input.draft ? tx.get(decisionDrafts, input.draft) : undefined;
-      if (existing && existing.account === account && existing.workspace === ws) {
+      if (existing && !isClearedLegacy(existing) && existing.account === account && existing.workspace === ws) {
         tx.change(decisionDrafts, existing.key, {
           ...(input.target !== undefined && { target: input.target }),
           ...(input.question !== undefined && { question: input.question }),
@@ -272,7 +272,7 @@ export function decisionDraftOps(context: Context): Pick<
     discardDecisionDraft(tx, { draft }) {
       const row = tx.get(decisionDrafts, draft);
       const now = context.now();
-      if (!row || row.workspace !== workspace() || row.account !== tx.by.person) {
+      if (!row || row.workspace !== workspace() || row.account !== tx.by.person || isClearedLegacy(row)) {
         throw new Refusal("missing", discardDecisionDraft.refuses!.missing!);
       }
       const nowIso = new Date(now).toISOString();
@@ -307,7 +307,7 @@ export function decisionDraftOps(context: Context): Pick<
       if (row.account !== tx.by.person) throw new Refusal("wrong-account", restoreDecisionDraft.refuses!["wrong-account"]!);
       if (!row.discardedAt) return { draft, question: row.question };
       const now = context.now();
-      if (isExpired(row, now)) throw new Refusal("expired", restoreDecisionDraft.refuses!.expired!);
+      if (isClearedLegacy(row) || isExpired(row, now)) throw new Refusal("expired", restoreDecisionDraft.refuses!.expired!);
       tx.change(decisionDrafts, draft, { discardedAt: null, updatedAt: new Date(now).toISOString() });
       return { draft, question: row.question };
     },
