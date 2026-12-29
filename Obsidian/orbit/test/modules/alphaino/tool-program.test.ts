@@ -5,7 +5,7 @@ import { undoRun } from "../../../src/contracts/alphaino.ts";
 import { docmodelModule, getBlocks, keepIntent, patchNote } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import { plans, toolModule } from "../../../src/contracts/tool.ts";
-import { collection, contract, implement, key, operation, Refusal, shape, text, undo, writes, type Key, type Module, type Tx } from "../../../src/kernel/index.ts";
+import { collection, contract, implement, key, operation, Refusal, shape, text, undo, updateSettings, writes, type Key, type Module, type Tx } from "../../../src/kernel/index.ts";
 import { drawProposals } from "../../../src/modules/agent/proposals.ts";
 import { truncateToolOutput } from "../../../src/modules/alphaino/talk.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -270,13 +270,14 @@ test("agent.proposals returns agent-blocked changes as proposals applied once wi
 });
 
 for (const model of [MODEL, "anthropic/claude-opus-5-6", "openai/gpt-5.4"]) {
-  test(`${model}: tool-enabled request carries tools and never leaks keys`, { tags: ["alphaino.program"] }, async t => {
+  test(`${model}: shared request carries tools but no private instructions or keys`, { tags: ["alphaino.program", "alphaino.instructions"] }, async t => {
     const lab = new Lab({ more: [toolPart] });
     await lab.open();
     t.after(() => lab.device.close());
     const terms = lab.door.terms;
     lab.door.terms = async (...args) => ({ ...await terms(...args), model });
     lab.door.play = sent => sent.no("changed");
+    await lab.soon(lab.orbit.me.call(updateSettings, { for: "person", set: { "alphaino.instructions": "PRIVATE_TOOL_INSTRUCTIONS" } }));
     const req = await lab.ask();
     await lab.ends(req);
     strictEqual(lab.door.sent.length, 1);
@@ -284,7 +285,7 @@ for (const model of [MODEL, "anthropic/claude-opus-5-6", "openai/gpt-5.4"]) {
     match(body, /"help"/);
     match(body, /"read"/);
     match(body, /"change"/);
-    doesNotMatch(body, /sk-orbit-host-injected|orbit-host-injected|sk-ant-api03/);
+    doesNotMatch(body, /PRIVATE_TOOL_INSTRUCTIONS|sk-orbit-host-injected|orbit-host-injected|sk-ant-api03/);
   });
 }
 
