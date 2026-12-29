@@ -23,7 +23,9 @@ import {
   collection,
   contract,
   give,
+  agentEntry,
   implement,
+  type Context,
   leaving,
   long,
   offer,
@@ -785,5 +787,23 @@ test("drafts keep a real multi-field kernel revision, long vault-path draft key 
   assert.equal(storedRow.picks[0]?.text, pickText, "stored draft preserves full pick inserted text");
 
   life.end();
+  await device.close();
+});
+
+test("a draft is saved in the name of the editor while runs of agents are at work in it", { tags: ["editor.find-drafts"] }, async () => {
+  const world = new World(36), agents = contract({ id: "agent", name: { zh: "智能体", en: "Agent" }, uses: [agentEntry] });
+  let context: Context | undefined;
+  const { device, orbit, fake } = await openDevice(world, [editor, { of: agents, load: async () => ({ default: implement(agents, given => { context = given; return {}; }) }) }]);
+  await world.finish(orbit.part("agent").start());
+  await world.finish(orbit.part("editor").start());
+  const run = (id: string) => context!.use(agentEntry).open({ from: orbit.me, agent: { id }, signal: new AbortController().signal,
+    bounds: ({ operation }) => operation === listDrafts ? { yes: true } : { yes: false, code: "not-allowed", says: { zh: "不可", en: "No" } } });
+  const [ao, bo] = [run("ao"), run("bo")];
+  for (let wait = 0; wait < 40; wait++) {
+    const key: DraftKey = ["comment", "ada", "n" + wait], reads = [ao.call(listDrafts, {}), bo.call(listDrafts, {})];
+    const saved = (async () => { for (let i = 0; i < wait; i++) await null; await fake.store().put({ key, text: "Draft " + wait, at: new Date(world.now).toISOString() }); })();
+    await world.finish(Promise.all([...reads, saved]));
+    assert.ok(orbit.me.get(drafts, JSON.stringify(key)), "after " + wait + " steps");
+  }
   await device.close();
 });
