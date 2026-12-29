@@ -445,7 +445,7 @@ function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
   };
 }
 
-test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", async () => {
+test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
   const key = ["atk", "slow-send"] as const;
@@ -899,6 +899,29 @@ test("withdrawal via discard() during asking wins over a late before() resolutio
   composer.unload();
 });
 
+test("editor.composer: failed send after close does not promise recovery of a refused merge", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), gate = deferred<Sent>();
+  const notices: string[] = [];
+  const draft = ["closed", "refused"] as const;
+  const box = new HeadlessComposer(makeHost(), new FakeDomElement("div", "en") as unknown as HTMLElement, {
+    label: "Comment", draft, base: { text: "First\n\nThird", revision: "1" }, send: () => gate.promise,
+  }, { clock, writings: new Writings(store, clock), triggers: [], merge: standInMergeThree, notify: message => notices.push(message) });
+  box.load();
+  await box.ready;
+  box.headlessField.typeAt(0, 5, "My first");
+  const sending = box.send();
+  await clock.flushMicrotasks();
+  box.changed({ text: "First\n\nTheir third", revision: "2" });
+  box.unload();
+  store.failPuts("device full");
+  gate.resolve({ failed: "Network down" });
+  await sending;
+  await clock.flushMicrotasks();
+  assert.equal((await store.get(draft))?.text, "My first\n\nThird");
+  assert.ok(notices[0]?.includes(say(FIELD_WORDS.keptOnlyHere, "en")));
+  assert.ok(!notices[0]?.includes(say(FIELD_WORDS.keptAndReturns, "en")));
+});
+
 test("box closed while send is in flight preserves merged draft and notifies on failure, and deletes cleanly on success", async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
@@ -943,6 +966,7 @@ test("box closed while send is in flight preserves merged draft and notifies on 
   assert.equal(kept?.base?.revision, "2");
   assert.equal(notices.length, 1);
   assert.ok(notices[0]!.includes("Network down"));
+  assert.ok(notices[0]!.includes(say(FIELD_WORDS.keptAndReturns, "en")));
 
   const okKey = ["closed", "succeed"] as const;
   const okGate = deferred<Sent>();

@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-文件共享范围已知时，登记模块会为其分配持久编号（`file:<10 位 base36>`）。编号保存在对应的 [Orbit 日志](../../kernel/store/README.zh-CN.md)中，不写入笔记。Markdown 笔记、白板、PDF、图片及其他附件均适用。
+文件共享范围已知时，登记模块会为其分配持久编号（`file:<10 base36>`）。编号保存在对应的 [Orbit 日志](../../kernel/store/README.zh-CN.md)中，不写入笔记。Markdown 笔记、白板、PDF、图片及其他附件均适用。
 
 ## 契约
 

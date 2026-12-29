@@ -97,6 +97,28 @@ test("giving up holds from the press down: nothing is sent before the release, a
   }
 });
 
+test("letters that an input method composes go out only as words, whatever ends meanwhile; what was finished before them is stored even if the field goes", async () => {
+  for (const after of [0, 135]) for (const goes of [false, true]) for (const finished of [false, true]) {
+    const { value, clock, log, open, answer, type } = world({ after }), writer = open(), where = JSON.stringify({ after, goes, finished });
+    type(writer, "one");
+    writer.ask();
+    if (finished) { type(writer, "one two"); writer.ask(); }
+    for (const letter of ["z", "zh", "zho"]) { writer.compose(); type(writer, `one two ${letter}`); clock.pass(200); }
+    writer.press();
+    writer.release();
+    writer.ask();
+    await answer();
+    clock.pass(5_000);
+    assert.deepEqual(log, ["one"], where);
+    if (goes) writer.close(); else { type(writer, "one two 中"); writer.whole(); if (after) assert.deepEqual(log, ["one"], `${where}: its time begins anew`); clock.pass(135); writer.ask(); }
+    await calm();
+    assert.deepEqual(log.slice(1), goes ? finished ? ["one two"] : [] : ["one two 中"], where);
+    if (log.length > 1) await answer();
+    if (!goes) writer.close();
+    assert.deepEqual([value.peek(), open().words.edit.peek()], [log.at(-1), null], where);
+  }
+});
+
 test("a field that is gone stores what waits, or says once why it could not, and its words are there again", async () => {
   for (const keep of [true, false]) for (const [why, text, begins] of [["refused", "two", "ok"], ["overtaken", "two", "ok"], ["unfit", "bad", "ok"], ["refused", "two", "no"]] as const) {
     const { value, told, open, answer, type, log } = world({ keep }), writer = open(), where = JSON.stringify({ keep, why, begins });
@@ -190,13 +212,15 @@ test("without a save every letter is stored at once, and giving up brings back w
   assert.deepEqual([writer.words.peek(), writer.words.overtaken.peek()], ["c", true]);
   writer.insist();
   assert.equal(value.peek(), "c");
+  writer.compose();
+  writer.type("czhong");
   writer.close();
   assert.deepEqual([value.peek(), told.at(-1)], ["c", null]);
 });
 
 /** Numbers that look random and are the same in every run. */
 const dice = (seed: number) => () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 2 ** 32; };
-const DOES = ["type", "type", "type", "type back", "type the same", "type nonsense", "Enter", "leave", "Escape", "clear", "default", "press", "release", "decide", "keep mine", "answer", "answer", "answer", "answer unheard", "land", "refuse", "refuse", "foreign", "foreign", "a moment", "long silence", "close", "close", "open", "open"] as const;
+const DOES = ["type", "type", "type", "type back", "type the same", "type nonsense", "compose", "compose", "confirm", "Enter", "leave", "Escape", "clear", "default", "press", "release", "decide", "keep mine", "answer", "answer", "answer", "answer unheard", "land", "refuse", "refuse", "foreign", "foreign", "a moment", "long silence", "close", "close", "open", "open"] as const;
 type Does = typeof DOES[number];
 
 /**
@@ -212,10 +236,14 @@ async function live(seed: number, steps: number) {
   let words: string | null = null, unseen = false, chosen = false, refused = false, accepted: string | null = null, lost: string | null = null;
   /** A save that breaks a rule must not pass for one that is refused. */
   let broken: unknown = null;
+  /** Whether an input method composes, and his words before that. */
+  let half = false, finished: string | null = null;
+  const whole = () => { half = false; writer.whole(); };
   const none = () => { words = null; unseen = chosen = refused = false; };
   const say = (rule: string) => `${rule}\nseed ${seed}: ${done.join(", ")}\nsent ${log.join(" ")}; stored ${value.peek()}; his words ${words}`;
   const allowed = (text: string) => {
     assert.equal(pending.length, 0, say("1: two saves on their way"));
+    assert.ok(!half, say("letters of a composition were sent"));
     assert.ok(!pressed, say("3: sent between press and release"));
     assert.equal(text, words ?? (entering ? value.peek() : null), say("1 and 3: not his newest words, or given up"));
     assert.ok(!unseen, say("2: sent over what somebody else has written since"));
@@ -230,18 +258,20 @@ async function live(seed: number, steps: number) {
   onSend(text => { try { allowed(text); } catch (error) { broken ??= error; } });
   const land = () => { const { value: text } = pending[0]!; landed = true; value.value = accepted = text; unseen = chosen = false; };
   const does: Record<Does, () => unknown> = {
-    type: () => { words ??= ""; type(writer, words = `w${++serial}`); refused = false; },
-    "type back": () => { if (unseen || loose || pending[0] && (news || pending[0].value === value.peek())) return; words = value.peek(); type(writer, words); refused = false; },
-    "type the same": () => { if (pending[0] && pending[0].value !== value.peek()) { words = pending[0].value; type(writer, words); refused = false; } },
-    "type nonsense": () => { type(writer, words = `bad${++serial}`); refused = false; },
-    Enter: () => { entering = true; writer.ask(true); entering = false; },
-    leave: () => { writer.ask(); },
-    Escape: () => { none(); writer.giveUp(); },
-    clear: () => { words = ""; refused = false; type(writer, ""); writer.ask(); },
-    default: () => { none(); writer.giveUp(); accepted = null; news = true; value.value = `d${++serial}`; },
+    type: () => { words ??= ""; type(writer, words = `w${++serial}`); refused = false; whole(); },
+    compose: () => { if (!half) finished = words; half = true; refused = false; writer.compose(); type(writer, words = `half${++serial}`); },
+    confirm: () => { if (half) does.type(); },
+    "type back": () => { if (unseen || loose || pending[0] && (news || pending[0].value === value.peek())) return; words = value.peek(); type(writer, words); refused = false; whole(); },
+    "type the same": () => { if (pending[0] && pending[0].value !== value.peek()) { words = pending[0].value; type(writer, words); refused = false; whole(); } },
+    "type nonsense": () => { type(writer, words = `bad${++serial}`); refused = false; whole(); },
+    Enter: () => { whole(); entering = true; writer.ask(true); entering = false; },
+    leave: () => { whole(); writer.ask(); },
+    Escape: () => { none(); half = false; writer.giveUp(); },
+    clear: () => { words = ""; refused = false; type(writer, ""); whole(); writer.ask(); },
+    default: () => { none(); half = false; writer.giveUp(); accepted = null; news = true; value.value = `d${++serial}`; },
     press: () => { pressed = true; writer.press(); },
     release: () => { if (pressed) { pressed = false; writer.release(); } },
-    decide: () => { if (pressed) { none(); writer.giveUp(); pressed = false; } },
+    decide: () => { if (pressed) { none(); half = false; writer.giveUp(); pressed = false; } },
     "keep mine": () => { if (unseen) { unseen = false; chosen = true; writer.insist(); } },
     answer: async () => { if (!pending[0]) return; if (!landed) land(); await taken(); },
     "answer unheard": async () => { if (pending[0]) await taken(); },
@@ -250,7 +280,7 @@ async function live(seed: number, steps: number) {
     foreign: () => { value.value = `f${++serial}`; accepted = null; news = true; if (words !== null) { unseen = true; chosen = false; } },
     "a moment": () => { clock.pass(450); },
     "long silence": () => { clock.pass(10_000); },
-    close: () => { shown = pressed = false; closing = true; writer.close(); closing = false; },
+    close: () => { shown = pressed = false; if (half) { half = false; if (finished === null) none(); else words = finished; } closing = true; writer.close(); closing = false; },
     open: () => { writer = open(); shown = true; },
   };
   const taken = async () => {

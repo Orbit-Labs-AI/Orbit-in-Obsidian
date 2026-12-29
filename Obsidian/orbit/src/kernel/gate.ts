@@ -139,6 +139,7 @@ export class Gate {
   #sightDepth = 0;
   outside(): void { if (this.#deciding) throw new Refusal("forbidden", "a decision may use only its transaction"); }
   readonly #agreements = new Map<string, ActId>();
+  readonly #creations = new Map<string, number>();
   readonly #asking = new Set<string>();
   #waits(seal: string): boolean {
     const [at, , owner] = seal.split(".");
@@ -429,10 +430,8 @@ export class Gate {
 
   async openForSight(of: AnyCollection) {
     await this.#store.load(of);
-    if (this.#store.table(of).rows.size) {
-      const opened = this.#openRules([{ in: of.id }], true);
-      if (opened) { await opened; this.#store.refresh(); }
-    }
+    const opened = this.#store.table(of).rows.size && this.#openRules([{ in: of.id }], true);
+    if (opened) { await opened; this.#store.refresh(); }
   }
 
   #openRules(changes: readonly Pick<Change, "in">[], warming = false) {
@@ -581,8 +580,7 @@ export class Gate {
       const other = this.#homes.get(used.id)?.home;
       if (other?.on && !other.living) await other.start();
     }
-    if (!home.living) await home.start();
-    const living = home.living!, doing = living.doing.get(operation.id)!;
+    const living = home.living ?? await home.start(), doing = living.doing.get(operation.id)!;
     stopped();
     if (caller.run && !doing.look) allow(this.may(caller, operation, input));
     const step = <T>(work: () => T): T => {
@@ -705,12 +703,7 @@ export class Gate {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of), undefined, shared);
       }, this.look(by, call.signal, observe, () => true, "internal", shared), shared);
-    this.#expect(options.expect, tx, by);
-    const revisions: readonly Revision[] = typeof options.expect === "string" ? [options.expect] : Array.isArray(options.expect) ? options.expect : [];
-    const hasSeen = (name: string, key?: string) => revisions.some(rev => {
-      const [of, id] = JSON.parse(rev);
-      return of === name && (key === undefined || key === id);
-    });
+    const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
       const collection = this.#find(of);
@@ -770,6 +763,11 @@ export class Gate {
       const owner = caller.run?.id ?? this.#session;
       const seal = [now, salt, owner, await this.#store.hash([this.#store.device, owner, now, salt, by, via, key ?? null, operation.id, input, options.expect ?? null, says, changes, out ?? null, ...shown.map(([op, value]) => [op.id, value])])].join(".");
       if (options.plan !== undefined && (options.plan !== seal || expired(now, this.#host.clock.now()))) throw changedPlan();
+      const creates = changes.some(c => c.made);
+      if (creates && !options.plan) {
+        for (const [old, at] of this.#creations) { if (!expired(at, now)) break; this.#creations.delete(old); }
+        this.#creations.set(seal, now);
+      }
       const plan = freeze({ ...(tx.private && { private: true as const }), says, changes: list, records: structuredClone(changes), seal, destroys: changes.some(c => c.set[GONE] === true), reaches: reaching, exact: !reaching });
       if (options.dry) {
         if (via === "note" && options.press) this.#presses.set(options.press, { note: seal });
@@ -786,6 +784,7 @@ export class Gate {
       }
       if (!changes.length && undoing && tx.words) return { out, plan };
       this.#effects(caller, invoked, changes, undoing, pressed, hasSeen);
+      if (creates && !this.#creations.delete(seal)) throw changedPlan();
     }
     if (reaching) {
       const record = async (answer: string) => {
@@ -871,16 +870,16 @@ export class Gate {
     }
   }
 
-  #expect(expect: Options["expect"], tx: Tx, by: By): void {
-    if (typeof expect === "string") return tx.expect(expect);
-    if (Array.isArray(expect)) { for (const revision of expect) tx.expect(revision); return; }
-    for (const [ref, saw] of Object.entries(expect ?? {})) {
+  #expect(expect: Options["expect"], tx: Tx, by: By): (name: string, key?: string) => boolean {
+    const revisions = typeof expect === "string" ? [tx.expect(expect)] : Array.isArray(expect) ? expect.map(rev => tx.expect(rev)) : [];
+    if (expect && typeof expect === "object" && !Array.isArray(expect)) for (const [ref, saw] of Object.entries(expect)) {
       const cut = ref.indexOf("/"), table = this.#store.table({ id: ref.slice(0, cut) } as Collection), id = ref.slice(cut + 1);
       if (!this.sees(by, table.of, id)) throw privateRead();
-      const now = tx.get(table.of, id) as Record<string, unknown> | undefined;
-      const changed = Object.keys(saw).filter(field => table.heads(id, field).length > 1 || !same(now?.[field] ?? null, saw[field] ?? null))
-        .map(field => ({ field, saw: saw[field], now: now?.[field], by: table.heads(id, field)[0]?.stamp.by, at: table.heads(id, field)[0]?.stamp.at }));
+      const now = tx.need(table.of, id) as Record<string, unknown>;
+      const changed = Object.keys(saw).filter(field => table.heads(id, field).length > 1 || !same(now[field] ?? null, saw[field] ?? null))
+        .map(field => ({ field, saw: saw[field], now: now[field], by: table.heads(id, field)[0]?.stamp.by, at: table.heads(id, field)[0]?.stamp.at }));
       if (changed.length) throw new Refusal("stale", `${changed.map(one => one.field).join(", ")} of ${ref} changed meanwhile`, changed);
     }
+    return (name, key) => revisions.some(([of, id]) => of === name && (key === undefined || key === id));
   }
 }
