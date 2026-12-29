@@ -5,7 +5,7 @@ const look = { zh: "只是旧界面的样子；新界面会记住自己的。", 
 const settled = { zh: "旧版同步在切换前已处理完；没处理完时不会提供切换。", en: "The old Sync is done with it before the switch. Until then the switch is not offered." };
 const file = { zh: "就是普通文件，照常打开。", en: "They are ordinary files and open as before." };
 const decisionsLeft = { zh: "旧版决策留在原文件中，仍可在原处阅读。", en: "The old decisions stay in their files and can be read there." };
-const syncAside = { zh: "旧版同步搁置的文件仍留在 .git/orbit-sync 原处，不带入新版。", en: "These files stay in .git/orbit-sync where the old Sync set them aside." };
+const syncAside = { zh: "旧版同步搁置的文件仍留在原处，不带入新版。", en: "These files stay in .git/orbit-sync where the old Sync set them aside." };
 
 const read = (id: string, zh: string, en: string, where: OldPlace["in"], at: RegExp, by: string): OldPlace => ({ id, name: { zh, en }, in: where, at, by });
 const left = (id: string, zh: string, en: string, where: OldPlace["in"], at: RegExp, stays: OldPlace["name"]): OldPlace => ({ id, name: { zh, en }, in: where, at, stays });
@@ -22,7 +22,7 @@ export const oldPlaces: readonly OldPlace[] = [
   read("own-comments", "个人版评论", "Comments of Personal", "vault", /^Orbit\/data\/comments\//, "comment.old-comments"),
   read("deleted-comments", "已删除的评论", "Deleted comments", "vault", /^Collaboration\/log\/purged\//, "comment.old-comments"),
   read("passages", "评论所在的段落", "The passages of comments", "vault", /^Collaboration\/state\/anchors\//, "anchor.old-passages"),
-  left("decisions", "决策和投票", "Decisions and votes", "event", /^(?:decision|ballot)$/, decisionsLeft),
+  left("decisions", "决策和投票", "Decisions and votes", "event", /^(?:decision|ballot|admin:decision)$/, decisionsLeft),
   left("decision-marks", "决策的归档、延期、平票与代改记录", "Archive, extension, tie and proxy marks of decisions", "vault", /^Collaboration\/log\/(?:flags|admin)\//, decisionsLeft),
   left("choices", "个人版决策", "Decisions of Personal", "vault", /^Orbit\/data\/choices\//, decisionsLeft),
   left("decision-notes", "显示决策的笔记", "Notes that show a decision", "vault", /^Collaboration\/records\/decisions\//, file),

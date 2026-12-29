@@ -73,7 +73,7 @@ export function migration(context: Context) {
   }
 
   const gitSyncSays = {
-    zh: "接管后请在 Orbit 设置的“同步”（Sync）页为本台电脑打开“Git 同步”（Git sync，sync.git）；旧版的 Git 同步开关没有带过来。",
+    zh: "接管后请在设置的“同步”页为本台电脑打开“Git 同步”；旧版的开关没有带过来。",
     en: "Turn on Git sync (Git sync, sync.git) for this computer in Orbit Settings → Sync after the takeover; the old Git sync switch was not carried over.",
   };
   function gitSyncReportNote(): OldRemark {

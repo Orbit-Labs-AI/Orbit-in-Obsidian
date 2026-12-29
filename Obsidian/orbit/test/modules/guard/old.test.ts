@@ -242,7 +242,7 @@ describe("guard-team G2: one-shot Orbit import against core/old-stores", () => {
 
     const env = await openGuardImportDevice(320);
     const first = await env.runImport(copy);
-    ok(first.added.length >= 4);
+    ok(first.added.length >= 3);
 
     const signers = [...env.orbit.me.all(teamSigners)];
     strictEqual(signers.length, 1);

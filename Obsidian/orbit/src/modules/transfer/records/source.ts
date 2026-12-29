@@ -72,8 +72,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   const add = async (entry: Entry, inStore: boolean) => {
     files.push(entry);
     const placePath = entry.path.replace(/^(?:agent\/)?collaboration\//i, "Collaboration/");
-    const leftHere = placesOf("vault", placePath).some(place => !("by" in place))
-      || !!entry.event && placesOf("event", entry.event).some(place => !("by" in place));
+    const leftHere = !!entry.event && placesOf("event", entry.event).some(place => !("by" in place));
     if (!inStore || kinds.some(kind => kind.accepts(entry.path, entry.event))
       || leftHere || !entry.event && handledOutsideKinds(placePath)) return;
     const words = entry.text ?? await load(entry.path);
