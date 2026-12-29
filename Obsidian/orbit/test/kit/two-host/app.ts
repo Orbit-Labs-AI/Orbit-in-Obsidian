@@ -940,9 +940,12 @@ export class OrbitAdapter implements PeerAdapter {
       await this.orbitRequest("sync.now", {});
       const snap = await this.syncSnapshot(options.note);
       if (snap.state.startsWith("stopped") || snap.state.startsWith("failed")) return true;
-      if (snap.state.includes("held:later") || snap.state.includes("held:open") || snap.state.includes("held:type-off") || snap.state.includes("held:clash")) {
+      if (snap.state.includes("held:later") || snap.state.includes("held:type-off") || snap.state.includes("held:clash")) {
         stuckHeld += 1;
         if (stuckHeld >= 2) return true;
+      } else if (snap.state.includes("held:open")) {
+        stuckHeld += 1;
+        if (stuckHeld >= 4) return true;
       }
       if (snap.onlyLocal || !snap.saysSynced) return null;
       if (options.goal.comments !== undefined && !this.gaps.some(g => g.capability === "comments")) {
@@ -1131,11 +1134,11 @@ export class OrbitAdapter implements PeerAdapter {
     }>("sync.held", {});
     const heldFiles = heldRes.ok && Array.isArray(heldRes.value?.files) ? heldRes.value.files : [];
     const noteHeld = note ? heldFiles.find(entry => entry.path === note) : undefined;
-    if (noteHeld && (noteHeld.why === "later" || noteHeld.why === "open")) {
+    if (noteHeld && noteHeld.why === "later") {
       this.recordGap({
         capability: "incoming-notes",
         step: "look",
-        reason: `incoming note changes wait for carrier-notes-2 (held why=${noteHeld.why}: ${noteHeld.says?.en ?? ""})`,
+        reason: `incoming note changes wait for carrier-notes-2 (held why=later: ${noteHeld.says?.en ?? ""})`,
       });
     }
     if (noteHeld && noteHeld.why === "clash") {
@@ -1154,7 +1157,9 @@ export class OrbitAdapter implements PeerAdapter {
     const cause = typeof status.cause === "string" && status.cause ? status.cause : "";
     const fileAt = status.file?.at ?? "";
     const bar = await this.activeHost().eval(() => {
-      const node = document.querySelector<HTMLElement>(".status-bar .orbit-status-item");
+      const node =
+        document.querySelector<HTMLElement>('.status-bar .orbit-status-item[data-status-id="sync.status-item"]')
+        ?? document.querySelector<HTMLElement>(".status-bar .orbit-status-item:not(.orbit-text-width):not(.orbit-status-more)");
       if (!node || getComputedStyle(node).display === "none" || !node.getClientRects().length) {
         return { text: "", label: "", tone: "" };
       }
@@ -1165,7 +1170,7 @@ export class OrbitAdapter implements PeerAdapter {
     const barSaysSynced = isOrbitStatusSynced(bar.text);
     const saysSynced = bar.text
       ? barSaysSynced
-      : (phase === "settled" && waiting === 0 && asks === 0 && (!fileAt || fileAt === "elsewhere"));
+      : (phase === "settled" && waiting === 0 && heldCount === 0 && asks === 0 && (!fileAt || fileAt === "elsewhere"));
     const dirtyFiles = await this.localUnsentFiles(note);
     const dirty = dirtyFiles.length > 0;
     const onlyLocal = dirty || waiting > 0 || fileAt === "here" || fileAt === "on-its-way";
