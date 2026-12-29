@@ -756,8 +756,8 @@ export const PAGES: readonly Page[] = [
           "system.",
           "store."
         ],
-        "zh": "记录、存储与本机诊断",
-        "en": "records, storage and device diagnostics"
+        "zh": "Orbit 版本、记录、存储与本机诊断",
+        "en": "Orbit's version, records, storage and device diagnostics"
       },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "of": ["telemetry."],

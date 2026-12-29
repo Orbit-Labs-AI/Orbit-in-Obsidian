@@ -153,9 +153,16 @@ test("a verified delivery is rechecked after saving the tabs, even through the k
   const result = await world.finish(orbit.me.call(checkBuild, {}));
   equal(result.out.phase, "ready");
   await world.finish(orbit.me.call(releaseNotes, {}));
-  const pending = orbit.me.call(restartBuild, {}, { press: orbit.press() });
-  await world.run(world.now + 200);
-  await pending;
+  const ask = async () => {
+    const pending = orbit.me.call(restartBuild, {}, { press: orbit.press() });
+    await world.run(world.now + 200);
+    await pending;
+  };
+  await ask();
+  equal(typeof wake, "function");
+  await world.finish(orbit.me.call(restartBuild, { action: "cancel" }, { press: orbit.press() }));
+  equal(Boolean(wake), false);
+  await ask();
   deepStrictEqual(calls, ["verify", "notes"]);
   busy = false;
   wake!();

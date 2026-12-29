@@ -68,13 +68,15 @@ export class ExportModule {
     return inspectNotesForWord(files, this.adapter, this.wordAdapter, title, { renderDiagrams: false });
   }
 
-  run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
+  async run(input: ExportRunInput, options: { readonly onProgress?: (progress: ExportRunProgress) => void; readonly signal?: AbortSignal } = {}): Promise<ExportRunOutput> {
     const done = this.#hold?.();
-    return runExportOperation(input, {
-      adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
-      rememberDir: dir => this.pdf.rememberSettings(null, dir),
-      fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
-    }).finally(done);
+    try {
+      return await runExportOperation(input, {
+        adapter: this.adapter, wordAdapter: this.wordAdapter, pdf: this.pdf, lastDir: this.settings.lastDir,
+        rememberDir: dir => this.pdf.rememberSettings(null, dir),
+        fonts: new Set(fontChoices(true, this.ui.here.win.peek().document).map(([quoted]) => quoted.slice(1, -1))), ...options,
+      });
+    } finally { done?.(); }
   }
 
   inLanguage([zh, en]: Words): string { return this.ui.host.language.peek() === "zh" ? zh : en; }

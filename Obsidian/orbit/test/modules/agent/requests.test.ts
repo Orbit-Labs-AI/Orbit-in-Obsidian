@@ -242,7 +242,9 @@ test("a disk that fails for a while delays the last word and doesn't leave the r
   bench.program.work = async () => { bench.device.local.fails = 2; return "model"; };
   await bench.open();
   const { ask } = await bench.send();
+  assert.equal(bench.orbit.work.activity("system:restart"), "agent:answer", "a restart waits for the unrecorded outcome");
   await bench.pass(30_000);
+  assert.equal(bench.orbit.work.activity("system:restart"), undefined);
   assert.deepEqual([bench.row(ask.request)!.state, bench.row(ask.request)!.why], ["failed", "model"]);
   bench.program.work = never;
   const next = await bench.send(bench.request({ key: "comment-2" }));
