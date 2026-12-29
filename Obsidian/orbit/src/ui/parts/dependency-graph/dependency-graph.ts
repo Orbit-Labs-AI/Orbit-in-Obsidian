@@ -55,7 +55,7 @@ export const DependencyGraph = component({
     loop: ["互相等待的任务说在标题下面", "Tasks that wait for each other are told below the title"], narrow: ["窄处改成一行行的步骤", "Rows in a narrow place"], empty: ["还没有终点", "No goal yet"],
   },
 }, ui => {
-  const { life, ground, props, at } = ui, root = createRef<HTMLElement>(), scroller = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), bodyWidth = state(0), wide = state(0);
+  const { life, ground, props, at, say } = ui, root = createRef<HTMLElement>(), scroller = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), bodyWidth = state(0), wide = state(0);
   const map = derived(() => props.value.map ?? NONE), chosen = derived(() => props.value.chosen.value), byId = derived(() => { const { rows, id } = props.value; return new Map(rows.map(row => [id(row), row])); });
   /** What was asked for besides a task. */
   const asks = state<Telling | null>(null), markNow = state(false);
@@ -64,17 +64,30 @@ export const DependencyGraph = component({
   const asked = state<readonly number[]>([0]), last = derived(() => columnsOf(map.value.items) - 1);
   let stood: ReadonlySet<number> = new Set();
   const open = derived(() => {
-    const [first = 0, ...others] = asked.value, near = Array.from({ length: last.value + 1 }, (_, column) => column).sort((a, b) => Math.abs(a - first) - Math.abs(b - first) || b - a), next = openColumns(wide.value, last.value + 1, [Math.min(first, last.value), 0, last.value, ...others, ...near]);
+    const [first = 0, ...others] = asked.value, end = last.value;
+    const near = Array.from({ length: end + 1 }, (_, column) => column)
+      .sort((a, b) => Math.abs(a - first) - Math.abs(b - first) || b - a);
+    const next = openColumns(wide.value, end + 1, [Math.min(first, end), 0, end, ...others, ...near]);
     return next.size === stood.size && [...next].every(column => stood.has(column)) ? stood : stood = next;
   });
-  const sheet = derived(() => sheetOf(map.value, open.value)), found = derived(() => waysOf(sheet.value, map.value.lines)), tracks = derived(() => layTracks(wide.value, sheet.value.tracks, found.value.beside, Math.max(0, ...sheet.value.pieces.map(piece => piece.is === "word" ? wideOf(ui.say(wordsOf(piece))) + (piece.late ? 2.25 : 1) : 0))));
+  const sheet = derived(() => sheetOf(map.value, open.value)), found = derived(() => waysOf(sheet.value, map.value.lines)), tracks = derived(() => layTracks(wide.value, sheet.value.tracks, found.value.beside, Math.max(0, ...sheet.value.pieces.map(piece => piece.is === "word" ? wideOf(say(wordsOf(piece))) + (piece.late ? 2.25 : 1) : 0))));
   const below = (row: number) => SPACE + Math.max(0, (found.value.below.get(row) ?? 1) - 1) * LANE;
   const rows = long(ui, derived(() => sheet.value.rows), { guess: derived(() => em.value * ROW_EM), more: 2 }), geometry = derived((): Geometry => ({ em: em.value, tracks: tracks.value, top: rows.top, below }));
 
   const stops = derived(() => map.value.items.map((item): Stop => ({ id: idOf(item), parent: null, open: null, item })).sort(({ item: a }, { item: b }) => a.row - b.row || a.column - b.column));
   /** A task that stands on the card of several is found there. */
-  const places = derived(() => new Map(stops.value.flatMap(({ id, item }, index): (readonly [string, number])[] => [[id, index], ...item.is === "more" ? item.tasks.map(task => [task, index] as const) : []]))), stopOf = (id: string | null) => id === null ? undefined : stops.peek()[places.peek().get(id) ?? -1];
-  const element = (id: string) => root.current?.querySelector<HTMLElement>(`[data-map] [data-id="${ground.win.peek().CSS.escape(id)}"]`) ?? undefined, firstNow = () => stops.peek().find(stop => stop.item.column === 0);
+  const places = derived(() => {
+    const indexes = new Map<string, number>();
+    stops.value.forEach(({ id, item }, index) => {
+      indexes.set(id, index);
+      if (item.is === "more") for (const task of item.tasks) indexes.set(task, index);
+    });
+    return indexes;
+  });
+  const indexOf = (id: string) => places.peek().get(id);
+  const stopOf = (id: string | null) => id === null ? undefined : stops.peek()[indexOf(id) ?? -1];
+  const element = (id: string) => root.current?.querySelector<HTMLElement>(`[data-map] [data-id="${ground.win.peek().CSS.escape(id)}"]`) ?? undefined;
+  const firstIn = (column: number) => stops.peek().find(stop => stop.item.column === column);
   const rowOf = ({ item }: Stop) => { const piece = sheet.value.places.get(item.key); return piece?.is === "card" ? piece.row : -1; };
 
   const look = (stop: Stop | undefined) => { const row = stop ? rowOf(stop) : -1; if (row >= 0) rows.go(row); };
@@ -90,7 +103,7 @@ export const DependencyGraph = component({
   const reveal = (column: number) => {
     asked.value = [column];
     const focused = stopOf(steps.current.peek());
-    if (!focused || !open.peek().has(focused.item.column)) steps.current.value = stops.peek().find(stop => stop.item.column === column)?.id ?? null;
+    if (!focused || !open.peek().has(focused.item.column)) steps.current.value = firstIn(column)?.id ?? null;
   };
   const turn = (way: 1 | -1) => {
     const words = sheet.peek().tracks.filter(track => !track.open), at = asked.peek()[0] ?? 0, next = way > 0 ? words.find(track => track.from > at) : words.findLast(track => track.to < at);
@@ -112,7 +125,7 @@ export const DependencyGraph = component({
   const goal = derived(() => map.value.goal.task);
   let was = goal.peek();
   /** Whoever goes on to another goal begins at what can be done now, also with the focus. */
-  life.effect(() => { const now = goal.value; if (now !== was) untracked(() => { was = now; asked.value = [0]; asks.value = null; markNow.value = false; const first = firstNow(); if (first && steps.inside()) steps.to(places.peek().get(first.id)!); else steps.current.value = null; }); });
+  life.effect(() => { const now = goal.value; if (now !== was) untracked(() => { was = now; asked.value = [0]; asks.value = null; markNow.value = false; const first = firstIn(0); if (first && steps.inside()) steps.to(indexOf(first.id)!); else steps.current.value = null; }); });
 
   /** What is told beside the way, as long as there is something to tell. */
   const telling = derived((): Telling | null => {
@@ -123,7 +136,15 @@ export const DependencyGraph = component({
   const current = derived(() => { const what = telling.value; return what && "id" in what ? what.id : null; });
   const tell = (what: Telling | null) => { props.peek().chosen.value = null; asks.value = what; };
   /** The focus goes back to what was told about. */
-  const close = () => { const what = telling.peek(); tell(null); if (what && "id" in what) { if (stopOf(what.id)) steps.to(places.peek().get(what.id)!); } else if (what) root.current?.querySelector<HTMLElement>(`[data-leads="${what.is}"]`)?.focus(); };
+  const close = () => {
+    const what = telling.peek();
+    tell(null);
+    if (!what) return;
+    if ("id" in what) {
+      const index = indexOf(what.id);
+      if (index !== undefined) steps.to(index);
+    } else root.current?.querySelector<HTMLElement>(`[data-leads="${what.is}"]`)?.focus();
+  };
   const several = (id: string) => { const stop = stopOf(id); return stop?.id === id && stop.item.is === "more"; };
   const choose = (id: string) => { if (current.peek() === id) go(id); else if (several(id)) tell({ is: "more", id }); else props.peek().chosen.value = id; };
   const openIt = (id: string, beside: boolean) => { const { onOpen, other } = props.peek(), row = byId.peek().get(id); if (row !== undefined) onOpen?.(row, beside); else other(id).onOpen?.(beside); };
@@ -137,7 +158,7 @@ export const DependencyGraph = component({
   };
   const openMenu = (id: string, at: Element, event: Event) => menuOf(id)?.({ at, ground, life, event, ...event instanceof ground.win.peek().MouseEvent && event.type === "contextmenu" && event.button === 2 && { spot: { x: event.clientX, y: event.clientY } } });
 
-  const to = (id: string) => { steps.to(places.peek().get(id) ?? 0); if (current.peek() !== null) choose(id); };
+  const to = (id: string) => { steps.to(indexOf(id) ?? 0); if (current.peek() !== null) choose(id); };
   /** Along the line that decides the end, else to the nearest one. */
   const across = ({ item }: Stop, way: 1 | -1) => {
     const all = stops.peek(), next = map.peek().lines.flatMap(({ source, target, deciding }) => { const [near, far] = way > 0 ? [source, target] : [target, source], stop = near === item.key ? all.find(one => one.item.key === far) : undefined; return stop ? [{ stop, deciding }] : []; })
@@ -146,7 +167,7 @@ export const DependencyGraph = component({
   };
   const upright = ({ item }: Stop, way: 1 | -1) => { const column = stops.peek().filter(one => one.item.column === item.column), next = column[column.findIndex(one => one.item === item) + way]; if (next) to(next.id); };
   const steps = walk(ui, {
-    index: id => places.peek().get(id) ?? -1, element, settle: rows.settle, go: index => go(stops.peek()[index]?.id ?? ""),
+    index: id => indexOf(id) ?? -1, element, settle: rows.settle, go: index => go(stops.peek()[index]?.id ?? ""),
     page(index, way) { const all = stops.peek(), stop = all[index], row = stop ? rows.page(rowOf(stop), way) : -1, near = all.findIndex(one => rowOf(one) >= row && one.item.column === stop?.item.column); return near < 0 ? index : near; },
   }, stops, {
     fold() {}, enter: (id, event) => enter(id, event.metaKey || event.ctrlKey),
@@ -160,7 +181,7 @@ export const DependencyGraph = component({
         case "ArrowLeft": across(stop, -1); return true;
         case "ArrowDown": upright(stop, 1); return true;
         case "ArrowUp": upright(stop, -1); return true;
-        case "Home": { const first = firstNow(); if (first) to(first.id); return true; }
+        case "Home": { const first = firstIn(0); if (first) to(first.id); return true; }
         case "End": to(goal.peek()); return true;
         case " ": if (current.peek() === id) tell(null); else choose(id); return true;
         case "Escape": if (current.peek() === null) return false; tell(null); return true;
@@ -197,19 +218,24 @@ export const DependencyGraph = component({
     wide.value = next;
     untracked(() => look(stopOf(chosen.peek())));
   });
-  let begun = false, handled: HTMLElement | null = null, letter: HTMLElement | null = null, letters: ReturnType<typeof life.child> | null = null, body: HTMLElement | null = null, sizes: ReturnType<typeof life.child> | null = null;
+  const followSize = (run: Parameters<typeof life.size>[1]) => {
+    let previous: HTMLElement | null = null, end: (() => void) | undefined;
+    return (element: HTMLElement | null) => {
+      if (element === previous) return;
+      previous = element;
+      end?.();
+      end = element ? life.size(element, run) : undefined;
+    };
+  };
+  const followGuard = followSize(measure), followBody = followSize(({ width }) => { bodyWidth.value = width; });
+  let begun = false, handled: HTMLElement | null = null;
   ui.drawn(() => {
     if (root.current && !begun) { begun = true; watch(); }
-    if (steps.before.current !== letter) { letter = steps.before.current; letters?.end(); letters = letter && life.child(); letters?.size(letter!, measure); }
-    if (rows.body.current !== body) {
-      body = rows.body.current;
-      sizes?.end();
-      sizes = body && life.child();
-      sizes?.size(body!, ({ width }) => { bodyWidth.value = width; });
-    }
+    followGuard(steps.before.current);
+    followBody(rows.body.current);
     if (scroller.current && scroller.current !== handled) { handled = scroller.current; handle(handled); }
-    if (!body) return;
-    if (steps.current.peek() === null) steps.current.value = (stopOf(chosen.peek()) ?? firstNow())?.id ?? null;
+    if (!rows.body.current) return;
+    if (steps.current.peek() === null) steps.current.value = (stopOf(chosen.peek()) ?? firstIn(0))?.id ?? null;
     steps.settle();
   });
 
@@ -251,15 +277,15 @@ export const DependencyGraph = component({
     markNow.value = next;
   };
   const openAsk = () => { const item = firstAsk.peek(); if (item) openIt(item.id, false); };
-  const heading: Heading = { at, goals: goalsSlip({ host: ui.host, life, at, say: words => ui.say(words) }, props, id => nameOf(id)), back: () => { props.peek().onBack(); }, now: toggleNow, ask: openAsk, wrong: nextWrong, faults: () => tell({ is: "faults" }) }, faulty = derived(() => faultWords(map.value.faults));
+  const heading: Heading = { at, goals: goalsSlip({ host: ui.host, life, at, say }, props, nameOf), back: () => { props.peek().onBack(); }, now: toggleNow, ask: openAsk, wrong: nextWrong, faults: () => tell({ is: "faults" }) }, faulty = derived(() => faultWords(map.value.faults));
   const tells: Tells = { at, rowOf: id => byId.value.get(id), nameOf, openIt, menuOf, close };
-  const ended = () => { const count = map.value.closed.length; return count > 0 && createElement("div", { ...at("ended"), key: "ended" }, leads({ at, say: words => ui.say(words) }, "ended", endedWords(count), () => tell({ is: "ended" }), { expanded: telling.value?.is === "ended" })); };
+  const ended = () => { const count = map.value.closed.length; return count > 0 && createElement("div", { ...at("ended"), key: "ended" }, leads({ at, say }, "ended", endedWords(count), () => tell({ is: "ended" }), { expanded: telling.value?.is === "ended" })); };
 
   /** Each piece in its place on the grid of the rows that are drawn. */
   const draw = (piece: Piece, style: Record<string, string>) => {
     if (piece.is === "word") {
-      const { late } = piece, words = ui.say(wordsOf(piece)), last = lastWord(words);
-      return createElement("div", { ...at("word", { late, first: late && piece.items.some(item => item.key === first.value) }), key: piece.key, "data-word": behind(sheet.value.tracks[piece.track]!, asked.value[0] ?? 0), role: "button", tabIndex: -1, style }, createElement("span", at("word-name"), late && createElement(Icon, { name: "circle-alert" }), words.slice(0, -last.length), createElement("span", at("together"), last, createElement(Icon, { name: "chevron-right" })), late && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", ui.say("hidden"))));
+      const { late } = piece, words = say(wordsOf(piece)), last = lastWord(words);
+      return createElement("div", { ...at("word", { late, first: late && piece.items.some(item => item.key === first.value) }), key: piece.key, "data-word": behind(sheet.value.tracks[piece.track]!, asked.value[0] ?? 0), role: "button", tabIndex: -1, style }, createElement("span", at("word-name"), late && createElement(Icon, { name: "circle-alert" }), words.slice(0, -last.length), createElement("span", at("together"), last, createElement(Icon, { name: "chevron-right" })), late && createElement("span", { class: "orbit", "data-unseen": "" }, ", ", say("hidden"))));
     }
     const { item } = piece, id = idOf(item), { other, parent, ties } = props.value, row = byId.value.get(id);
     return createElement("div", { ...at("place"), key: item.key, style }, createElement(Item, {
@@ -275,27 +301,31 @@ export const DependencyGraph = component({
     return target.item.is === "goal" && row !== undefined && parent?.(row) === line.to ? { kind: "parent", from: line.to, to: line.from } : { kind: "blocks", from: line.from, to: line.to };
   };
   const plane = () => {
-    const { pieces } = sheet.value, { from, to, above, below: under } = rows.span.value, focused = sheet.value.places.get(stopOf(here.value)?.item.key ?? ""), away = focused && (focused.row < from || focused.row >= to) ? focused : null;
+    const { pieces, places, rows: keys } = sheet.value, { from, to, above, below: under } = rows.span.value, focused = places.get(stopOf(here.value)?.item.key ?? ""), away = focused && (focused.row < from || focused.row >= to) ? focused : null;
     const place = (piece: Piece): Record<string, string> => ({ gridColumn: `${2 * piece.track + 1}`, marginBlockEnd: `${below(piece.row)}em`, ...piece === away ? { position: "absolute", insetBlockStart: `${rows.top(piece.row)}px` } : { gridRow: `${piece.row - from + 2}` } });
     /** Nothing is drawn for a width that nobody knows yet: it would be drawn a second time at once. */
+    const spacer = (side: "above" | "below", gridRow: number, size: number) =>
+      createElement("i", { ...at("fill"), key: `\n${side}`, ref: rows[side], "aria-hidden": "true", style: { gridRow: String(gridRow), blockSize: `${size}px` } });
     if (!wide.value) return createElement("div", { ...at("plane"), ref: rows.body });
     return createElement("div", { ...at("plane"), ref: rows.body, style: { gridTemplateColumns: tracks.value.css } },
-      createElement("i", { ...at("fill"), key: "\nabove", ref: rows.above, "aria-hidden": "true", style: { gridRow: "1", blockSize: `${above}px` } }),
-      sheet.value.rows.slice(from, to).map((key, index) => createElement("i", { ...at("row"), key: `row ${key}`, "data-card": key, "aria-hidden": "true", style: { gridRow: `${index + 2}` } })),
+      spacer("above", 1, above),
+      keys.slice(from, to).map((key, index) => createElement("i", { ...at("row"), key: `row ${key}`, "data-card": key, "aria-hidden": "true", style: { gridRow: `${index + 2}` } })),
       createElement(Lines, { key: "\nlines", ways: found.value.ways, geometry, span: rows.span, on: isOn, first: first.value, tie: tieOf, at }),
       pieces.filter(piece => piece.row >= from && piece.row < to || piece === away).map(piece => draw(piece, place(piece))),
-      createElement("i", { ...at("fill"), key: "\nbelow", ref: rows.below, "aria-hidden": "true", style: { gridRow: `${to - from + 2}`, blockSize: `${under}px` } }));
+      spacer("below", to - from + 2, under));
   };
 
+  const label = ui.id("label");
+  const targetItem = (event: MouseEvent) => (event.target as Element).closest<HTMLElement>("[data-id]");
   return ({ map: given, empty, narrow }) => {
     const small = room.value > 0 && room.value < NARROW, what = given ? telling.value : null, { back, goals, loose } = props.value, guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard });
-    return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small }), ref: root, role: "group", "aria-labelledby": given ? ui.id("label") : undefined, style: { blockSize: small || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
-      !given ? createElement("div", at("empty"), drawCell(ui.say, empty)) : [
-        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: ui.id("label"), ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0, marked: markNow.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", doing: heading }),
+    return createElement("div", { ...at(undefined, { beside: what !== null && room.value >= BESIDE, narrow: small }), ref: root, role: "group", "aria-labelledby": given ? label : undefined, style: { blockSize: small || !given ? null : `${high.value}px`, "--orbit-port": `${PORT}em` } },
+      !given ? createElement("div", at("empty"), drawCell(say, empty)) : [
+        createElement(Head, { key: "head", goal: given.goal, name: nameOf(given.goal.task), label: label, ...back !== undefined && { back: nameOf(back) }, ...firstAsk.value && { ask: firstAsk.value.name }, others: goals.length > 1 || loose !== undefined && loose.count > 0, marked: markNow.value, wrong: wrongs.value.length, faults: faulty.value, told: what?.is === "faults", doing: heading }),
         small ? createElement("div", { ...at("rows"), key: "rows" }, ended(), narrow()) : createElement("div", {
-          ...at("map"), key: "map", "data-map": "", role: "grid", "aria-labelledby": ui.id("label"), "aria-colcount": last.value + 1, onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut, onClick,
-          onContextMenu: (event: MouseEvent) => { const at = (event.target as Element).closest<HTMLElement>("[data-id]"); if (at && byId.peek().has(at.dataset.id!) && props.peek().actions) { event.preventDefault(); openMenu(at.dataset.id!, at, event); } },
-          onAuxClick: (event: MouseEvent) => { const id = (event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id; if (event.button === 1 && id !== undefined && !several(id)) openIt(id, true); },
+          ...at("map"), key: "map", "data-map": "", role: "grid", "aria-labelledby": label, "aria-colcount": last.value + 1, onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut, onClick,
+          onContextMenu: (event: MouseEvent) => { const at = targetItem(event); if (at && byId.peek().has(at.dataset.id!) && props.peek().actions) { event.preventDefault(); openMenu(at.dataset.id!, at, event); } },
+          onAuxClick: (event: MouseEvent) => { const id = targetItem(event)?.dataset.id; if (event.button === 1 && id !== undefined && !several(id)) openIt(id, true); },
         }, createElement("div", { ...at("scroller"), ref: scroller }, ended(), guard(steps.before), plane(), guard(steps.after))),
         what && createElement(Told, { key: "told", what, of: props, doing: tells }),
       ]);
