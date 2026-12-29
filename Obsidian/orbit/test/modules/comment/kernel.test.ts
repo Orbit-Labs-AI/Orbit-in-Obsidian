@@ -1167,7 +1167,7 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
   );
   const question = [...one.device.orbit.me.all(questions)].find(q => q.plan.seal === dry.plan!.seal)!;
   assert.ok(question);
-  await one.call(agree, { question: question.key }, { press: one.device.orbit.press() });
+  await one.call(agree, { questions: [question.key] }, { press: one.device.orbit.press() });
   await one.as(AGENT)(deleteComment, agentDeleteInput, { key: "agent-del-1", plan: dry.plan!.seal, expect: agentExpect });
   assert.equal(one.comment(agentReply.out.comment), undefined);
 
@@ -1315,7 +1315,7 @@ test("seen-or-refused holds for an agent allowed once and for missing or stale t
     refused("ask-first"),
   );
   const q = [...one.device.orbit.me.all(questions)].find(item => item.plan.seal === dry.plan!.seal)!;
-  await one.call(agree, { question: q.key }, { press: one.device.orbit.press() });
+  await one.call(agree, { questions: [q.key] }, { press: one.device.orbit.press() });
   await one.call(replyTo, { thread, text: "New reply after approval" });
   const actsAfterReply = committedActs(one.device).length;
   await assert.rejects(
