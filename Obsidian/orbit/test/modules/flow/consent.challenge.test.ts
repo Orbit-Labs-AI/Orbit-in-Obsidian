@@ -16,7 +16,6 @@ import { detail, editor, module as task, project } from "../task/fixture.ts";
 const day = 86_400_000;
 const ask = "Check the printing notes for the new task.";
 const flow = { of: flowModule, load: () => import("../../../src/modules/flow/index.ts") };
-const tags = ["flow.automation", "flow.run"];
 
 async function enabled() {
   const tool = hands(), desk = new Desk({ more: [editor, detail, project, task, flow, tool.module] });
@@ -52,7 +51,7 @@ async function enabled() {
   return { desk, program, device, world, make, press, history, last, open, restart, automation, agreed, off, termsPending, tool };
 }
 
-test("one act with ten subtasks asks once, replies on the parent, survives restart and lets me undo the answer", { tags }, async () => {
+test("one act with ten subtasks asks once, replies on the parent, survives restart and lets me undo the answer", { tags: ["flow.automation", "flow.run"] }, async () => {
   const { desk, make, program, restart, history, press } = await enabled();
   const parent = (await make("Print the book", 10)).out.tasks[0]!;
   await desk.pass();
@@ -69,7 +68,7 @@ test("one act with ten subtasks asks once, replies on the parent, survives resta
   assert.equal(program.runs.length, 1);
 });
 
-test("each different model, thinking level, paying account or destination stops a start and explains it", { tags }, async () => {
+test("each different model, thinking level, paying account or destination stops a start and explains it", { tags: ["flow.automation", "flow.run"] }, async () => {
   for (const changed of [{ model: "larger" }, { thinking: "high" }, { account: "second" }, { destination: "elsewhere.example" }]) {
     const { program, make, last, desk } = await enabled();
     program.current = { ...program.current, ...changed };
@@ -80,7 +79,7 @@ test("each different model, thinking level, paying account or destination stops 
   }
 });
 
-test("revocation, an archived or deleted task, and a disabled module stop a start already getting terms", { tags }, async () => {
+test("revocation, an archived or deleted task, and a disabled module stop a start already getting terms", { tags: ["flow.automation", "flow.run"] }, async () => {
   const started: string[] = [];
   for (const what of ["off", "archive", "delete", "module", "new words"]) {
     const { desk, program, make, press, termsPending, off, automation, agreed } = await enabled();
@@ -106,7 +105,7 @@ test("revocation, an archived or deleted task, and a disabled module stop a star
   assert.deepEqual(started, []);
 });
 
-test("a due run is not permission for another question, another module or an agent to start one", { tags }, async () => {
+test("a due run is not permission for another question, another module or an agent to start one", { tags: ["flow.automation", "flow.run"] }, async () => {
   const { desk, program, agreed, make, off, history, tool } = await enabled();
   const normal = program.terms;
   program.terms = async () => { throw cannot("limit"); };
@@ -132,7 +131,7 @@ test("a due run is not permission for another question, another module or an age
   assert.equal(program.runs.length, 0, "turning it back on is not consent to a previously revoked run");
 });
 
-test("the twentieth handoff survives restart and clock rollback; a monthly refusal expires instead of sending tomorrow", { tags }, async () => {
+test("the twentieth handoff survives restart and clock rollback; a monthly refusal expires instead of sending tomorrow", { tags: ["flow.automation", "flow.run"] }, async () => {
   const { device, desk, make, history, last, program, restart, open } = await enabled();
   for (let n = 0; n < 20; n++) await make("Sheet " + n);
   assert.equal(program.runs.length, 20);
@@ -155,7 +154,7 @@ test("the twentieth handoff survives restart and clock rollback; a monthly refus
   assert.deepEqual([program.runs.length, (await last())?.why], [20, "late"]);
 });
 
-test("a private task, another device's act and the automation's device records stay on their own side of sync", { tags }, async () => {
+test("a private task, another device's act and the automation's device records stay on their own side of sync", { tags: ["flow.automation", "flow.run"] }, async () => {
   const { device, desk, make, history, program, world } = await enabled();
   const { me, store } = desk.orbit, hub = new Hub(world);
   const secret = "Confidential quote";
@@ -180,7 +179,7 @@ test("a private task, another device's act and the automation's device records s
   for (const text of [secret, ask, "flow.automations", "flow.runs"]) assert.ok(!shared.includes(text), text);
 });
 
-test("an agent, an automatic step, a legacy takeover and Undo of Undo never start the automation", { tags }, async () => {
+test("an agent, an automatic step, a legacy takeover and Undo of Undo never start the automation", { tags: ["flow.automation", "flow.run"] }, async () => {
   const { desk, program, history, make, press, tool } = await enabled();
   const { me, store } = desk.orbit;
   await desk.soon(tool.open(me).call(createTask, { title: "Agent step" }));
@@ -202,7 +201,7 @@ test("an agent, an automatic step, a legacy takeover and Undo of Undo never star
   assert.deepEqual({ inherited, handedOff, afterRedo: program.runs.length }, { inherited: [], handedOff: 0, afterRedo: 1 });
 });
 
-test("a cut after recording or handing off cannot cause a second question for that act", { tags }, async () => {
+test("a cut after recording or handing off cannot cause a second question for that act", { tags: ["flow.automation", "flow.run"] }, async () => {
   for (const phase of ["getting terms", "agent working", "answer written"]) {
     const { device, desk, program, history, make, open, restart, termsPending } = await enabled();
     const normal = program.terms;
