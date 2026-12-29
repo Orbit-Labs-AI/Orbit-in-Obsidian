@@ -856,6 +856,7 @@ export const commentModule = contract({
     deleteThread,
     forgetSelection,
     getThread,
+    listThreads,
     openThread,
     openNew,
     reopenThread,
@@ -951,8 +952,8 @@ export const commentModule = contract({
     "whole-thread": { zh: "整段讨论", en: "The whole thread" },
   },
   skill: {
-    zh: "先用 comment.get 读完整段讨论及其所指原文。回答写进原来的讨论：comment.reply，并把读到的 revision 作为 expect；被拒绝为 changed 时先读新回复。回答请求时用 <请求>/reply 作为键，重试也用同一个键；提示 reused 或 taken 说明已经答过，不要换键再写。comment.resolve 必须带 expect，只在事情确实说清楚时用。",
-    en: "Read the whole thread and its passages with comment.get first. Answer in the same thread with comment.reply and give the revision that you read as expect; when it is refused with changed, read the new replies first. For the answer to a request use <request>/reply as the key, also when you try again; reused or taken means that it was answered already, so never write it under another key. comment.resolve needs expect; use it only when the matter is settled.",
+    zh: "用 comment.list 按笔记、条目、状态、参与者或关键词列出讨论（翻页位置失效时去掉 after 从头重查），再用 comment.get 读完整段讨论及其所指原文。回答写进原来的讨论：comment.reply，并把读到的 revision 作为 expect；被拒绝为 changed 时先读新回复。回答请求时用 <请求>/reply 作为键，重试也用同一个键；提示 reused 或 taken 说明已经答过，不要换键再写。comment.resolve 必须带 expect，只在事情确实说清楚时用。",
+    en: "Find threads by note, item, state, participant or words with comment.list (if after is stale, request again from the start without it), then read the whole thread and its passages with comment.get first. Answer in the same thread with comment.reply and give the revision that you read as expect; when it is refused with changed, read the new replies first. For the answer to a request use <request>/reply as the key, also when you try again; reused or taken means that it was answered already, so never write it under another key. comment.resolve needs expect; use it only when the matter is settled.",
   },
 });
 

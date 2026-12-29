@@ -11,6 +11,7 @@ import { implement, Refusal, type By, type Draw, type Eye, type Item, type Key, 
 import { countedComments } from "./counted.ts";
 import { chosenIn, draftSelections } from "./passages.ts";
 import { readOneThread } from "./read/get.ts";
+import { readThreadList } from "./read/list.ts";
 import type { ReadEnv } from "./read/match.ts";
 import { waitingThreads, type NameOfTarget } from "./waiting.ts";
 import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, isDurableKey, sameSending, unsettled, type CommentIdentity } from "./rules.ts";
@@ -321,6 +322,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (row?.$.made.by?.person === tx.by.person && !draftSelections(tx, tx.by.person).has(selection)) tx.delete(selections, selection);
       },
       getThread: (input, eye) => readOneThread(input, eye, readEnv),
+      listThreads: (input, eye) => readThreadList(input, eye, readEnv),
       resolveThread: onThread<Of<typeof resolveThread.input>>((tx, { thread }) => {
         tx.change(threads, thread, { resolved: true });
       }),

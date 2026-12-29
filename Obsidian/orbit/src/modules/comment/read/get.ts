@@ -2,7 +2,7 @@ import { passages, type PassageReport } from "../../../contracts/anchor.ts";
 import { comments, getThread, readThread, threads } from "../../../contracts/comment.ts";
 import { Refusal, type Eye, type Of } from "../../../kernel/index.ts";
 import {
-  authorToolsFor, commentStateOf, fallbackPassageReports, mayReadPrivate, orderedCommentEntries,
+  authorToolsFor, commentStateOf, createPrivateGate, fallbackPassageReports, orderedCommentEntries,
   participantIdsFor, reactionsOf, resolveTarget, rivalWordingsOf, scopedLook, stateOfThread, threadReadable, writerOf,
   type ReadEnv,
 } from "./match.ts";
@@ -11,22 +11,36 @@ export type GetThreadInput = Of<typeof getThread.input>;
 export type GetThreadOutput = Of<typeof getThread.output>;
 
 export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEnv): Promise<GetThreadOutput> {
-  const canReadPrivate = mayReadPrivate(eye, env.context.me);
+  const gate = createPrivateGate(eye, env.context.me);
   const rawRow = eye.get(threads, input.thread);
-  if (!rawRow || (!canReadPrivate && rawRow.$.private) || !threadReadable(rawRow)) {
+  if (!rawRow || (rawRow.$.private && !gate.check()) || !threadReadable(rawRow)) {
     throw new Refusal("missing", getThread.refuses.missing);
   }
 
-  const look = scopedLook(eye, canReadPrivate, true);
+  const threadGate = rawRow.$.private ? gate : createPrivateGate(eye, env.context.me, true);
+  const look = scopedLook(eye, threadGate, true);
   const view = readThread(look, input.thread);
   if (!view.thread) {
     throw new Refusal("missing", getThread.refuses.missing);
   }
 
   const [register, identityReads] = await Promise.all([env.register(), env.identity()]);
-  const target = await resolveTarget(view.thread.on, view.thread.$.private, eye, env, register);
+  const target = await resolveTarget(view.thread.on, view.thread.$.private, eye, env, register, gate);
   if (!target) {
     throw new Refusal("missing", getThread.refuses.missing);
+  }
+
+  const ordered = orderedCommentEntries(rawRow, view.visible, view.deleted, eye, gate);
+  if (ordered.length === 0) {
+    throw new Refusal("missing", getThread.refuses.missing);
+  }
+
+  const most = input.most ?? 100;
+  let start = 0;
+  if (input.after !== undefined) {
+    const idx = ordered.findIndex(item => (item.kind === "stub" ? item.comment : item.row.comment) === input.after);
+    if (idx < 0) throw new Refusal("stale", getThread.refuses.stale);
+    start = idx + 1;
   }
 
   const tools = authorToolsFor(eye, env, identityReads);
@@ -51,7 +65,7 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
     if (engine) {
       const allowedAnchors = view.thread.anchors.filter(anchor => {
         const row = eye.get(passages, anchor);
-        return Boolean(row && (canReadPrivate || !row.$.private));
+        return Boolean(row && (!row.$.private || gate.check()));
       });
       if (allowedAnchors.length === view.thread.anchors.length) {
         reportList = await engine.report(view.thread.anchors, eye);
@@ -60,21 +74,12 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
         if (allowedAnchors.length > 0) {
           for (const item of await engine.report(allowedAnchors, eye)) byKey.set(item.anchor, item);
         }
-        const fallback = new Map(fallbackPassageReports(view.thread.anchors, target.is, eye, canReadPrivate).map(item => [item.anchor, item]));
+        const fallback = new Map(fallbackPassageReports(view.thread.anchors, target.is, eye, gate).map(item => [item.anchor, item]));
         reportList = view.thread.anchors.map(anchor => byKey.get(anchor) ?? fallback.get(anchor)!);
       }
     } else {
-      reportList = fallbackPassageReports(view.thread.anchors, target.is, eye, canReadPrivate);
+      reportList = fallbackPassageReports(view.thread.anchors, target.is, eye, gate);
     }
-  }
-
-  const ordered = orderedCommentEntries(rawRow, view.visible, view.deleted, eye, canReadPrivate);
-  const most = input.most ?? 100;
-  let start = 0;
-  if (input.after !== undefined) {
-    const idx = ordered.findIndex(item => (item.kind === "stub" ? item.comment : item.row.comment) === input.after);
-    if (idx < 0) throw new Refusal("stale", getThread.refuses.stale);
-    start = idx + 1;
   }
 
   const slice = ordered.slice(start, start + most);
