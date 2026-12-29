@@ -40,7 +40,7 @@ Orbit in Obsidian 按 [MIT 许可证](../LICENSE)免费提供。模型服务商�
 
 ## 在哪里找旧版插件的指南？
 
-旧插件代码仍在仓库期间，旧版成员指南保留在 `docs/human/`，已失效的早期设计文档放在 `docs/archive/`。统一插件的现行个人指南索引见 [docs/README.zh-CN.md](README.zh-CN.md)。
+早期多插件版本已取代的文档（包括成员指南与设计文档）归档在 `docs/archive/legacy-dev23/` 与 `docs/archive/`。统一插件的现行指南见 `docs/guide/` 与 [docs/README.zh-CN.md](README.zh-CN.md)。
 
 ## 如何彻底卸载 Orbit？
 

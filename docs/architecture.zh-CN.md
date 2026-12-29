@@ -40,4 +40,4 @@
 - [模块编写指南](../Obsidian/orbit/src/kernel/README.zh-CN.md)：如何在内核上声明记录、操作、守卫和后续执行器。
 - [参与贡献](../CONTRIBUTING.zh-CN.md)：环境配置与提交流程。
 - [检查、钩子与持续集成](contributing-checks.zh-CN.md)：命令、文档规范与标签规则。
-- [旧版多插件架构](agent/orbit-collab/architecture.zh-CN.md)：旧插件目录仍在仓库期间保留供对照。
+- 旧版多插件架构记录已归档到 `docs/archive/legacy-dev23/agent-orbit-collab/`；`docs/archive/README.md` 列出了这些页面。

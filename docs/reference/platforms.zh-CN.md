@@ -414,7 +414,7 @@
 | `split.drag-drop` | 跨栏拖放移动与链接修复 | 平板、手机 | 换一种方式 | — |
 | `split.hidden-items` | 在分栏视图显示隐藏项 | 平板、手机 | 不可用 | — |
 | `split.keyboard-resize` | 键盘调整栏高与焦点隔离 | 平板、手机 | 换一种方式 | — |
-| `split.paste-and-import` | 文件列表粘贴与拖入导入检查 | 手机 | 换一种方式 | — |
+| `split.paste-and-import` | 文件列表粘贴、复制与拖入导入检查 | 手机 | 换一种方式 | — |
 
 ### 同步与备份 (`sync`)
 

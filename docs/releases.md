@@ -107,4 +107,4 @@ Legacy anchor kept for historical links in `Obsidian/orbit-collab-core/` and `do
 
 ### The day of the update
 
-Legacy anchor kept for historical links in `docs/human/en-US/orbit-collab/maintainers.md`. In the legacy `orbit-collab` suite, teams coordinated updates via the release record and plugin build trust list. For the unified `orbit` plugin, see [docs/guide/earlier.md](guide/earlier.md) for switching safely from earlier installations.
+Legacy anchor kept for historical links in `docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/maintainers.md`. In the legacy `orbit-collab` suite, teams coordinated updates via the release record and plugin build trust list. For the unified `orbit` plugin, see [docs/guide/earlier.md](guide/earlier.md) for switching safely from earlier installations.

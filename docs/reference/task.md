@@ -20,9 +20,9 @@ Tasks with state, day, subtasks and what they wait for.
 
 ## Settings
 
-### Due date of a new task (`task.default-due`)
+### Default due date of new tasks (`task.default-due`)
 
-Days ahead used as the default due date when creating a task without one, editable or clearable before creating; 0 sets none, and subtasks get none by themselves.
+Sets how many days ahead a new task is due when no date is given, from 0 to 365. With 0 no date is set, and subtasks never take this default.
 
 | Property | Value |
 | --- | --- |
@@ -1130,7 +1130,7 @@ Only write a unique task line whose previous text still matches.
 
 ### Update the readable task page (`task.write-page`)
 
-Update shared tasks and comments between the marks in Orbit/Tasks.md.
+Update shared tasks and comments between the marks in Orbit-Ob/Tasks.md.
 
 | Property | Value |
 | --- | --- |

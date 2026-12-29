@@ -11,9 +11,9 @@ import { checkGuide } from "../../scripts/docs/guide.ts";
 import { checkEntries, MARK_END, MARK_START, renderEntrySection, syncEntries } from "../../scripts/docs/entries.ts";
 import { generatePreviewHandout } from "../../scripts/docs/handout.ts";
 import { collectInterfaceLabels, extractLabelsFromSource } from "../../scripts/docs/labels.ts";
-import { boldSites, pairSites, parseOneLanguageExemptions, proseDriftSites } from "../../scripts/docs/pairs.ts";
+import { boldSites, isChinese, pairOf, pairSites, parseOneLanguageExemptions, proseDriftSites } from "../../scripts/docs/pairs.ts";
 import { checkGuideValues, syncGuideValues } from "../../scripts/docs/values.ts";
-import { runDocsCheck } from "../../scripts/docs.ts";
+import { loadRepoDocsContext, runDocsCheck } from "../../scripts/docs.ts";
 import type { LabelPair, PageEntry, PagesBook, SectionEntry } from "../../scripts/docs/types.ts";
 
 const repoRoot = resolve(import.meta.dirname, "../../../..");
@@ -702,5 +702,16 @@ describe("three entry pages, preview handout, and value markers", () => {
     assert.deepEqual(res.faults, []);
     assert.ok(res.summary.written >= 6);
     assert.ok(res.summary.owned > 0);
+  });
+
+  it("reads legacy page names from the archived dev.23 guides and pairs docs/wiki pages", async () => {
+    const ctx = await loadRepoDocsContext(repoRoot);
+    assert.ok(ctx.old.includes("tasks") && ctx.old.length >= 13);
+    assert.equal(pairOf("docs/wiki/overview.md"), "docs/wiki/overview.zh-CN.md");
+    assert.equal(isChinese("docs/wiki/overview.zh-CN.md"), true);
+    assert.deepEqual(
+      pairSites(["docs/wiki/overview.md", "docs/wiki/overview.zh-CN.md"], file => file.endsWith(".zh-CN.md") ? "# 概览\n" : "# Overview\n"),
+      [],
+    );
   });
 });

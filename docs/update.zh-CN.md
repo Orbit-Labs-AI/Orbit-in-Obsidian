@@ -68,4 +68,4 @@ bash ./install.sh --vault "/path/to/Orbit Test" --uninstall --dry-run
 
 - [安装 Orbit in Obsidian](install.zh-CN.md) — 新建测试仓库安装步骤与校验值。
 - [故障排查](troubleshooting.zh-CN.md) — Orbit 在旧插件旁保持休眠时的处理方法。
-- [旧版多插件指南（归档参考）](human/zh-CN/orbit-collab/index.md) — 旧插件代码仍在仓库期间保留的历史参考。
+- 旧版多插件指南保存在 `docs/archive/legacy-dev23/human-orbit-collab/`；`docs/archive/README.md` 列出了这些页面。

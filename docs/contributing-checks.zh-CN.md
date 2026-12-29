@@ -68,7 +68,7 @@
 | 内容 | 英文 | 简体中文 |
 | --- | --- | --- |
 | 根目录文档、指南与 README | `<name>.md` | 同级 `<name>.zh-CN.md` |
-| 旧版成员指南 | `docs/human/en-US/` | `docs/human/zh-CN/` 下对应路径 |
+| 旧版成员指南（已归档） | `docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/` | `docs/archive/legacy-dev23/human-orbit-collab/zh-CN/orbit-collab/` 下对应路径 |
 | 更新日志 | `CHANGELOG.md` | `CHANGELOG.zh-CN.md` |
 | 拉取请求、发布说明与 `.github/` 双语文件 | 位于前半部分 | 位于 `---` 分隔线下方 |
 

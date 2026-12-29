@@ -54,7 +54,7 @@
 | [`inbox`](inbox.zh-CN.md) | 收件箱 | 列出等你处理的事，记住你看过、收起和设为稍后提醒的条目。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 33 全平台 |
 | `index` | 索引 | 随每次修改更新仓库的文字、属性、链接、结构和时间。 | [`docmodel`](docmodel.zh-CN.md)、`jobs`、[`store`](store.zh-CN.md) | — | — |
 | `jobs` | 调度 | 由事件、期限或请求启动后台工作，并限制 Git、网络、磁盘和模型的占用。 | [`runtime`](runtime.zh-CN.md) | — | 3 全平台，1 有差异 |
-| [`layout`](layout.zh-CN.md) | 窗口布局 | 设置正文宽度、默认标签页、团队推荐布置，并统一托管右键菜单、功能区与状态栏。 | [`ui`](ui.zh-CN.md) | 可开关 | 4 全平台，4 有差异 |
+| [`layout`](layout.zh-CN.md) | 窗口布局 | 设置正文宽度、默认标签页和团队布局，调整功能区和状态栏。 | [`ui`](ui.zh-CN.md) | 可开关 | 4 全平台，4 有差异 |
 | [`lifecycle`](lifecycle.zh-CN.md) | 归档与删除 | 归档、删除和恢复文件，连同属于它们的内容。 | [`document`](document.zh-CN.md) | 可开关 | 10 全平台，1 有差异 |
 | [`lint`](lint.zh-CN.md) | 笔记检查 | 列出笔记中的问题，并按你的要求修复。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 10 全平台 |
 | [`logs`](logs.zh-CN.md) | 日志与状态 | 由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。 | `events`、[`store`](store.zh-CN.md) | 可开关 | 5 全平台，1 有差异 |
@@ -72,7 +72,7 @@
 | [`runtime`](runtime.zh-CN.md) | 运行时 | 读取每个模块的声明，按依赖顺序、工作空间类型、平台和用户选择启动或停用模块。 | — | — | 9 全平台 |
 | [`search`](search.zh-CN.md) | 搜索 | 在笔记、附件、任务和评论里查找，你和 Agent 用的是同一个搜索。 | `index` | 可开关 | 15 全平台，6 有差异 |
 | `semantic` | 语义索引 | 把笔记、PDF、图片和表格切成片段，并随每次修改更新向量。 | `index`、`jobs`、[`model`](model.zh-CN.md) | — | — |
-| [`split`](split.zh-CN.md) | 分栏视图 | 把文件分栏列出，人和 Agent 的分开。 | [`ui`](ui.zh-CN.md) | — | 22 全平台，4 有差异 |
+| [`split`](split.zh-CN.md) | 分栏视图 | 把文件分栏列出，人和 Agent 的分开。 | [`ui`](ui.zh-CN.md) | 可开关 | 22 全平台，4 有差异 |
 | [`store`](store.zh-CN.md) | 存储与记录 | 查看存储健康、容量、布局与记录集目录，维护存储说明笔记，并支持彻底抹除私密记录。 | `host`、`jobs`、[`runtime`](runtime.zh-CN.md) | 可开关 | 35 全平台 |
 | [`sync`](sync.zh-CN.md) | 同步与备份 | 让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 21 全平台，11 有差异 |
 | [`system`](system.zh-CN.md) | 诊断与维护 | 有事需要你处理时，告诉你原因和下一步。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 11 全平台，19 有差异 |

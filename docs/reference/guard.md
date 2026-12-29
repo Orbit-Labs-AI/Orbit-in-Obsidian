@@ -13,9 +13,9 @@ Keep files private and check unexpected deletions.
 
 ## Settings
 
-### Deletion limit (`guard.deletion-limit`)
+### Mass-deletion limit (`guard.deletion-limit`)
 
-Ask before deleting more files than this in ten minutes. The lowest limit applies.
+Pauses sync and asks for confirmation when more than this many files are deleted or reverted within 10 minutes, from 0 to 100. Where several rules apply, the lowest limit counts.
 
 | Property | Value |
 | --- | --- |
@@ -30,7 +30,7 @@ Ask before deleting more files than this in ten minutes. The lowest limit applie
 
 ### Additional private folder (`guard.private-folder`)
 
-Enter one folder name. Matching folders at any depth stay private. By default no extra folder is set. The built-in English and Chinese private folder names and Git-ignored files stay private; sending pauses only if an existing legacy protection file cannot be read.
+Enter one folder name. Matching folders at any depth stay private, along with the built-in English and Chinese private folder names and Git-ignored files. Sending pauses until a maintainer confirms the additional private folder or selects none, or while team choices conflict or a legacy protection file cannot be read.
 
 | Property | Value |
 | --- | --- |
@@ -42,7 +42,7 @@ Enter one folder name. Matching folders at any depth stay private. By default no
 
 | Value | Sentence |
 | --- | --- |
-| `null` | The legacy protection file could not be read, so the additional private folder is not confirmed. |
+| `null` | The additional private folder is not confirmed, so sending is paused until it is confirmed. |
 | `""` | No additional private folders. |
 | Text | Folders named … also stay private. |
 

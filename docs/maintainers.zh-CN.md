@@ -54,43 +54,14 @@
 
 ## 旧版多插件参考
 
-以下文档对应旧版多插件线（`orbit-collab`），在相关目录移出仓库前继续保留。
+旧版多插件线（`orbit-collab`）的文档（含契约页、桥接参考、UI 组件库与平台笔记）已归档到 `docs/archive/legacy-dev23/`；`docs/archive/README.md` 列出了这些页面。
 
-| 页面 | 它告诉你什么 |
+| 资料 | 它告诉你什么 |
 | --- | --- |
-| [维护者指南](human/zh-CN/orbit-collab/maintainers.md) | 搭建旧版共享仓库、共享设置、保护文件、发布与签名 |
-| [团队文件](agent/orbit-collab/contract/team-files.zh-CN.md) | 团队文件以谁的版本为准，以及冲突版本如何处理 |
-| [桥接参考](agent/orbit-collab/agent-bridge-reference.zh-CN.md) | `agent.mjs` 接受的请求及其参数、回答与拒绝情形 |
-| [旧版架构](agent/orbit-collab/architecture.zh-CN.md) | 多插件包布局、启动与打包方式 |
 | [开发规范](../Obsidian/orbit-collab-core/docs/development.zh-CN.md) | 旧版插件的兼容性规则、预算与构建流程 |
 | [测试指南](../Obsidian/orbit-collab-core/docs/testing.zh-CN.md) | 旧版插件的离线与隔离 Obsidian 测试方法 |
 | [测试工具包](../Obsidian/orbit-testkit/README.zh-CN.md) | Obsidian、磁盘、时钟、Git 与 GitHub 的替身实现 |
-| [UI 组件库](agent/orbit-collab/ui-kit.zh-CN.md) | 旧版界面组件与使用要求 |
-| [平台笔记](agent/orbit-collab/platform-notes.zh-CN.md) | 已验证的 Obsidian、Electron、Git 与 GitHub 行为 |
 | [旧版更新日志](../Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md) | 旧版多插件套件的版本历史 |
-
-### 旧版契约页面
-
-以下页面记录旧版多插件线的记录格式与规则。
-
-| 页面 | 它规定什么 |
-| --- | --- |
-| [存储](agent/orbit-collab/contract/store.zh-CN.md) | 各存储位置、写入方与保留规则 |
-| [记录日志](agent/orbit-collab/contract/journal.zh-CN.md) | 记录格式、冲突优先级与压缩规则 |
-| [人员与笔记](agent/orbit-collab/contract/people-and-pages.zh-CN.md) | 成员身份、笔记属性与记录元数据 |
-| [权限](agent/orbit-collab/contract/rights.zh-CN.md) | 权限与撤销边界 |
-| [文档生命周期](agent/orbit-collab/contract/lifecycle.zh-CN.md) | 重命名、归档、删除与恢复语义 |
-| [任务与提及](agent/orbit-collab/contract/tasks.zh-CN.md) | 任务与提及的格式与解析 |
-| [决策与投票](agent/orbit-collab/contract/decisions.zh-CN.md) | 计票规则、结束条件与平票拍板 |
-| [笔记审阅](agent/orbit-collab/contract/reviews.zh-CN.md) | 审阅状态、步骤与笔记绑定 |
-| [评论](agent/orbit-collab/contract/comments.zh-CN.md) | 锚点定位、未发草稿与编辑历史 |
-| [通知](agent/orbit-collab/contract/notifications.zh-CN.md) | 收件箱条目、提示条、提醒、通知与版本发布 |
-| [团队动态与统计](agent/orbit-collab/contract/activity.zh-CN.md) | Git 历史读取与动态计数 |
-| [同步](agent/orbit-collab/contract/sync.zh-CN.md) | 提交、拉取、推送、合并与轮次规则 |
-| [团队文件](agent/orbit-collab/contract/team-files.zh-CN.md) | 维护者信任、共享设置、受保护文件与暂存改动 |
-| [分栏视图](agent/orbit-collab/contract/split-view.zh-CN.md) | 文件分区、移动与撤销 |
-| [项目](agent/orbit-collab/contract/projects.zh-CN.md) | 绑定、账号、GitHub 请求与发布 |
-| [卡片与示意图](agent/orbit-collab/contract/cards-and-diagrams.zh-CN.md) | 网络请求、本地存储、热力图与目录图 |
 
 ### 旧版插件包
 

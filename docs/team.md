@@ -118,19 +118,4 @@ Guides for members who share a vault with a team. Orbit in Obsidian uses one plu
 
 ## For members
 
-Guides for the former ten-plugin setup (`orbit-collab`), kept as historical reference while those plugins remain in the repository.
-
-| Page | What it tells you |
-| --- | --- |
-| [Start with Orbit in Obsidian](human/en-US/orbit-collab/index.md) | How to install Orbit, what you see on the first day, what each plugin is for |
-| [Your name and your pages](human/en-US/orbit-collab/pages.md) | How Orbit knows you, who wrote a page, who is in charge, who may edit it |
-| [Files and folders](human/en-US/orbit-collab/files.md) | How to find, move, archive, delete and bring back files |
-| [Sync](human/en-US/orbit-collab/sync.md) | How your changes reach the others, and what to do about conflicts and files that do not sync |
-| [When a new version arrives](human/en-US/orbit-collab/updates.md) | What you do when Orbit is updated, what you see meanwhile, and how you know that it worked |
-| [Tasks and the Board](human/en-US/orbit-collab/tasks.md) | How to make, find and change tasks |
-| [Comments and edit history](human/en-US/orbit-collab/comments.md) | How to discuss a page beside its text, and who changed it |
-| [Decisions and page reviews](human/en-US/orbit-collab/decisions.md) | How to vote, and how a page is approved |
-| [Notifications](human/en-US/orbit-collab/notifications.md) | What waits for you, what is new, and when a banner appears |
-| [Team activity and statistics](human/en-US/orbit-collab/activity.md) | What the team did, and what the numbers mean |
-| [Projects and GitHub](human/en-US/orbit-collab/projects.md) | How to read, answer and review on GitHub, and how to publish a page |
-| [Cards and diagrams](human/en-US/orbit-collab/cards-and-diagrams.md) | How to show links as cards, and how to draw diagrams, heatmaps and folder maps |
+Guides for the former ten-plugin setup (`orbit-collab`) are archived under `docs/archive/legacy-dev23/human-orbit-collab/`; `docs/archive/README.md` lists them and the current replacements.

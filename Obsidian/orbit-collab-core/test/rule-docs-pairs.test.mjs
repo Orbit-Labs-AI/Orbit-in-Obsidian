@@ -1,11 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { boldSites, checkDocs, pages, pairOf, pairSites, read } from "./helpers/docs.mjs";
+import { boldSites, checkDocs, isChinese, pages, pairOf, pairSites, read } from "./helpers/docs.mjs";
 
 describe("active documents in English and Simplified Chinese", () => {
   it("finds a missing English or Chinese page, a changed heading, number, code span, shell command and dropped item", () => {
-    const guide = "docs/human/en-US/orbit-collab/sample.md";
+    const guide = "docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/sample.md";
     const sample = {
       "lost.md": "", "other.zh-CN.md": "",
       [guide]: "# Page\n\nWait 10 s.\n\n- `doIt()`\n\n```sh\nrun a\n```\n\n- next",
@@ -14,8 +14,12 @@ describe("active documents in English and Simplified Chinese", () => {
     assert.deepEqual(pairSites(Object.keys(sample), file => sample[file]).map(site => site.key.split(":")[0]), [
       "missing lost.zh-CN.md", "missing other.md", "block", "numbers", "code", "code", "block",
     ]);
-    assert.equal(pairOf(guide), "docs/human/zh-CN/orbit-collab/sample.md");
-    for (const file of [guide, "docs/agent/guide.md", "Obsidian/orbit-board/CHANGELOG-0.0.md"]) assert.equal(pairOf(pairOf(file)), file);
+    assert.equal(pairOf(guide), "docs/archive/legacy-dev23/human-orbit-collab/zh-CN/orbit-collab/sample.md");
+    assert.equal(pairOf("docs/wiki/overview.md"), "docs/wiki/overview.zh-CN.md");
+    assert.equal(isChinese("docs/wiki/overview.zh-CN.md"), true);
+    for (const file of [guide, "docs/archive/legacy-dev23/agent-orbit-collab/guide.md", "docs/wiki/overview.md", "Obsidian/orbit-board/CHANGELOG-0.0.md"]) {
+      assert.equal(pairOf(pairOf(file)), file);
+    }
   });
 
   it("finds bold text that ends or begins with punctuation right beside a letter, which GitHub shows as bare asterisks", () => {

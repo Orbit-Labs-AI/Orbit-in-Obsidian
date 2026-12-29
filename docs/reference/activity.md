@@ -37,6 +37,52 @@ Opens Activity on this device after startup sync when there is something new sin
 
 ## Operations
 
+### Import from an older store: Earlier task activity (`activity.import-task-changes`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `activity.partial-history` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Earlier task activity (`activity.import-task-changes-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `activity.partial-history` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
 ### List what has happened (`activity.list`)
 
 Lists what has happened to notes, tasks, comments and decisions, newest first: who, when and what. To see how a text was changed, read the versions of that note with history.
@@ -178,3 +224,24 @@ Opens Activity, for a time, a person, a kind or a place if you like, for this vi
   }
 }
 ```
+
+### Import this device’s note activity (`activity.take-over`)
+
+Read this device’s Personal change log, keeping original dates, current activity and the source file.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only; uses `transfer.old-device` |
+| Feature | `activity.personal-log` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `taken` | `integer (0..1000000)` | Yes | — |
+| `left` | `array<object> (<= 500)` | Yes | — |

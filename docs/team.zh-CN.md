@@ -118,19 +118,4 @@
 
 ## 给成员
 
-原有十插件组合（`orbit-collab`）的成员指南，在旧插件仍保留在仓库期间作为历史参考。
-
-| 页面 | 它告诉你什么 |
-| --- | --- |
-| [开始使用 Orbit in Obsidian](human/zh-CN/orbit-collab/index.md) | 怎样安装 Orbit，第一天会看到什么，每个插件做什么 |
-| [你的名字和你的页面](human/zh-CN/orbit-collab/pages.md) | Orbit 怎样认出你，谁写了页面，由谁负责，谁可以编辑 |
-| [文件与文件夹](human/zh-CN/orbit-collab/files.md) | 怎样查找、移动、归档、删除和找回文件 |
-| [同步](human/zh-CN/orbit-collab/sync.md) | 你的修改怎样传给其他人，遇到冲突或不同步的文件怎么办 |
-| [新版本到来时](human/zh-CN/orbit-collab/updates.md) | Orbit 更新时你要做什么，期间会看到什么，怎样知道更新好了 |
-| [任务与看板](human/zh-CN/orbit-collab/tasks.md) | 怎样新建、查找和修改任务 |
-| [评论与修改记录](human/zh-CN/orbit-collab/comments.md) | 怎样在正文旁边讨论页面，谁改过页面 |
-| [决策与页面审阅](human/zh-CN/orbit-collab/decisions.md) | 怎样投票，页面怎样通过审阅 |
-| [通知收件箱](human/zh-CN/orbit-collab/notifications.md) | 什么事在等你，有什么新消息，什么时候弹出横幅 |
-| [团队动态与统计](human/zh-CN/orbit-collab/activity.md) | 团队做了什么，数字是什么意思 |
-| [项目与 GitHub](human/zh-CN/orbit-collab/projects.md) | 怎样阅读、回复和审阅 GitHub 上的内容，怎样发布页面 |
-| [卡片和图表](human/zh-CN/orbit-collab/cards-and-diagrams.md) | 怎样把链接显示为卡片，怎样画图表、热力图和文件夹地图 |
+原有十插件组合（`orbit-collab`）的成员指南已归档到 `docs/archive/legacy-dev23/human-orbit-collab/`；`docs/archive/README.md` 列出了这些页面和现行替代文档。

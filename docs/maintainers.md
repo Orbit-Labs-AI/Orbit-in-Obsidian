@@ -54,43 +54,14 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 
 ## Legacy multi-plugin reference
 
-Reference pages for the legacy multi-plugin line (`orbit-collab`), retained while those folders remain in the repository.
+Documentation for the legacy multi-plugin line (`orbit-collab`), including its contract pages, bridge reference, UI kit and platform notes, is archived under `docs/archive/legacy-dev23/`; `docs/archive/README.md` lists it.
 
-| Page | What it tells you |
+| Resource | What it tells you |
 | --- | --- |
-| [For maintainers](human/en-US/orbit-collab/maintainers.md) | Setting up a legacy shared vault, shared settings, protected files, releases, and signatures |
-| [Team files](agent/orbit-collab/contract/team-files.md) | Whose version of a team file counts and how conflicting versions are handled |
-| [Bridge reference](agent/orbit-collab/agent-bridge-reference.md) | Requests accepted by `agent.mjs`, with parameters, responses, and refusals |
-| [Legacy architecture](agent/orbit-collab/architecture.md) | Multi-plugin package layout, startup, and bundling |
 | [Development](../Obsidian/orbit-collab-core/docs/development.md) | Compatibility rules, budgets, and build workflow of the legacy plugins |
 | [Testing](../Obsidian/orbit-collab-core/docs/testing.md) | Offline and isolated Obsidian tests for the legacy plugins |
 | [Test kit](../Obsidian/orbit-testkit/README.md) | Stand-ins for Obsidian, disks, clocks, Git, and GitHub |
-| [UI kit](agent/orbit-collab/ui-kit.md) | Legacy UI components and usage requirements |
-| [Platform notes](agent/orbit-collab/platform-notes.md) | Observed Obsidian, Electron, Git, and GitHub behaviors |
 | [Legacy changelog](../Obsidian/orbit-collab-core/CHANGELOG.md) | Version history of the legacy multi-plugin suite |
-
-### Legacy contract pages
-
-These pages describe the record formats and rules of the legacy multi-plugin line.
-
-| Page | What it settles |
-| --- | --- |
-| [Store](agent/orbit-collab/contract/store.md) | Every storage location, writer, and retention rule |
-| [Journal](agent/orbit-collab/contract/journal.md) | Record format, conflict precedence, and compaction |
-| [People and pages](agent/orbit-collab/contract/people-and-pages.md) | Member identity, note properties, and recorded metadata |
-| [Rights](agent/orbit-collab/contract/rights.md) | Permissions and undo boundaries |
-| [Document lifecycle](agent/orbit-collab/contract/lifecycle.md) | Rename, archive, delete, and restore semantics |
-| [Tasks and mentions](agent/orbit-collab/contract/tasks.md) | Task and mention formats and parsing |
-| [Decisions and votes](agent/orbit-collab/contract/decisions.md) | Vote counting, closing rules, and tie-breaking |
-| [Page reviews](agent/orbit-collab/contract/reviews.md) | Review states, steps, and note binding |
-| [Comments](agent/orbit-collab/contract/comments.md) | Anchoring, unsent drafts, and edit history |
-| [Notifications](agent/orbit-collab/contract/notifications.md) | Inbox entries, banners, reminders, notices, and releases |
-| [Team activity and statistics](agent/orbit-collab/contract/activity.md) | Git history reading and activity counts |
-| [Sync](agent/orbit-collab/contract/sync.md) | Commit, pull, push, merge, and turn rules |
-| [Team files](agent/orbit-collab/contract/team-files.md) | Maintainer trust, shared settings, protected files, and held changes |
-| [Split View](agent/orbit-collab/contract/split-view.md) | File sections, moves, and undo |
-| [Projects](agent/orbit-collab/contract/projects.md) | Bindings, accounts, GitHub requests, and publishing |
-| [Cards and diagrams](agent/orbit-collab/contract/cards-and-diagrams.md) | Network calls, local storage, heatmaps, and folder maps |
 
 ### Legacy plugin packages
 

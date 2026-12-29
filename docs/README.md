@@ -120,10 +120,8 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | Page | What it tells you |
 | --- | --- |
 | [AGENTS.md](../AGENTS.md) | Repository rules for coding agents |
-| [Agent bridge reference](agent/orbit-collab/agent-bridge-reference.md) | Historical multi-plugin bridge reference |
-| [Architecture](agent/orbit-collab/architecture.md) | Earlier architecture notes |
-| [Platform notes](agent/orbit-collab/platform-notes.md) | Observed Obsidian, Electron, Chromium, Git, and GitHub behaviors |
-| [UI kit](agent/orbit-collab/ui-kit.md) | Earlier interface kit notes |
+
+Legacy multi-plugin reference pages are archived under `docs/archive/legacy-dev23/`; `docs/archive/README.md` lists them.
 
 ## Pages that no longer hold
 

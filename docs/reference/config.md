@@ -19,9 +19,9 @@ One entry, one page for each kind, found in one's own words.
 
 ## Settings
 
-### Keep my own appearance (`config.keep-own-appearance`)
+### Keep this device's appearance (`config.keep-own-appearance`)
 
-Theme, colors, fonts and snippets no longer follow the team.
+Keeps this device's theme, colors, fonts, and CSS snippets independent from team appearance updates. Disable to follow the team's appearance again.
 
 | Property | Value |
 | --- | --- |

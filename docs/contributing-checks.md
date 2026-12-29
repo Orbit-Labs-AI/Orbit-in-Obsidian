@@ -68,7 +68,7 @@ Everything people read in the repository exists in both languages and matches in
 | Content | English | Simplified Chinese |
 | --- | --- | --- |
 | Root docs, guides, and READMEs | `<name>.md` | `<name>.zh-CN.md` beside it |
-| Legacy member guides | `docs/human/en-US/` | Matching path under `docs/human/zh-CN/` |
+| Legacy member guides (archived) | `docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/` | Matching path under `docs/archive/legacy-dev23/human-orbit-collab/zh-CN/orbit-collab/` |
 | Changelogs | `CHANGELOG.md` | `CHANGELOG.zh-CN.md` |
 | Pull requests, release notes, and `.github/` bilingual files | First | Below the `---` divider |
 

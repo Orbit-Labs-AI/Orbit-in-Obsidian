@@ -1955,6 +1955,7 @@ export async function checkDeclaredNames(root: string = rootDir): Promise<readon
   };
 
   checkMarkdownDir("docs/guide", "guide");
+  checkMarkdownDir("docs/wiki", "wiki");
   checkMarkdownDir("Obsidian/orbit/skills", "skill");
 
   return faults;

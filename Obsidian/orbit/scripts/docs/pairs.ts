@@ -39,11 +39,11 @@ export const inlineCode = /(?<!`)(?:(`+)(?!`)(.+?)(?<!`)\1(?!`))/g;
 export const codeOf = (text: string): string[] => [...text.matchAll(inlineCode)].map(match => match[2]!);
 
 export const isChinese = (file: string): boolean =>
-  file.startsWith("docs/human/zh-CN/") || file.endsWith(".zh-CN.md");
+  /(?:^|\/)zh-CN\//.test(file) || file.endsWith(".zh-CN.md");
 
 export function pairOf(file: string): string {
-  if (file.startsWith("docs/human/en-US/")) return file.replace("/en-US/", "/zh-CN/");
-  if (file.startsWith("docs/human/zh-CN/")) return file.replace("/zh-CN/", "/en-US/");
+  if (/(?:^|\/)en-US\//.test(file)) return file.replace("/en-US/", "/zh-CN/");
+  if (/(?:^|\/)zh-CN\//.test(file)) return file.replace("/zh-CN/", "/en-US/");
   return isChinese(file) ? file.replace(/\.zh-CN\.md$/, ".md") : file.replace(/\.md$/, ".zh-CN.md");
 }
 

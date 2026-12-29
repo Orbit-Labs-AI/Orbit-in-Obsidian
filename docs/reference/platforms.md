@@ -414,7 +414,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `split.drag-drop` | Cross-pane drag-and-drop with link updates and crash recovery | Tablet, Phone | Another way | hold an item, then choose Move to a folder…; with a mouse on a tablet it is dragged |
 | `split.hidden-items` | Show hidden dot-items in split view | Tablet, Phone | Not available | hidden dot-items are listed only in Obsidian on a computer |
 | `split.keyboard-resize` | Keyboard pane resizing and overlay focus handling | Tablet, Phone | Another way | drag a pane divider with a finger; on a device with a keyboard the arrow keys resize it |
-| `split.paste-and-import` | Check clipboard paste and external file import | Phone | Another way | on a phone, files cannot be dragged into the list; put them into the vault folder with the Files app |
+| `split.paste-and-import` | Check clipboard paste, file copy, and external file import | Phone | Another way | on a phone, files cannot be dragged into the list; put them into the vault folder with the Files app |
 
 ### Sync and backup (`sync`)
 

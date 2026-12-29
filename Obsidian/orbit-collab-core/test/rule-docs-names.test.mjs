@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { checkDocs, codeOf, documents, markdown, read, repoFiles } from "./helpers/docs.mjs";
+import { archiveFiles, checkDocs, codeOf, documents, isRetiredPluginDoc, markdown, read, repoFiles } from "./helpers/docs.mjs";
 
 const sourceFile = file => /\.(?:[cm]?[jt]s|css|json|sh|ps1|command|cmd|ya?ml)$/.test(file)
   && !/(?:^|\/)(?:main\.js|docs-allowlist\.json)$|\/(?:allowlists|locales\/personal)\//.test(file);
@@ -48,7 +48,8 @@ function nameIndex(files, readFile) {
   };
 }
 
-const allowsVersionStrings = file => /^(?:THIRD_PARTY_NOTICES|ROADMAP)(?:\.zh-CN)?\.md$|^docs\/release-notes\//.test(file);
+const allowsVersionStrings = file => /^(?:THIRD_PARTY_NOTICES|ROADMAP)(?:\.zh-CN)?\.md$|^docs\/release-notes\//.test(file)
+  || (isRetiredPluginDoc(file) && /(?:^|\/)README(?:\.zh-CN)?\.md$/.test(file));
 
 function nameSites(file, text, missing) {
   const sites = [];
@@ -92,7 +93,7 @@ describe("names in active pages outside the changelogs", () => {
   });
 
   it("backticked names occur in the source or a test and builds appear only under Older builds", t => {
-    const missing = nameIndex(repoFiles, read);
+    const missing = nameIndex([...repoFiles, ...archiveFiles], read);
     checkDocs(t, "names", documents.filter(file => !file.startsWith("docs/reference/")).flatMap(file => nameSites(file, read(file), missing)));
   });
 });

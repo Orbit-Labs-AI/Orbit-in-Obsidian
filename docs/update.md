@@ -68,4 +68,4 @@ Check the removal list. Remove only `--dry-run` or `-DryRun` and repeat to delet
 
 - [Install Orbit in Obsidian](install.md) — fresh test-vault setup and checksums.
 - [Troubleshooting](troubleshooting.md) — if Orbit stays asleep beside old plugins.
-- [Archived guides for former plugins](human/en-US/orbit-collab/index.md) — historical reference kept while old plugin code remains in the repository.
+- Archived guides for former plugins are kept under `docs/archive/legacy-dev23/human-orbit-collab/`; `docs/archive/README.md` lists them.

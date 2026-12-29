@@ -21,7 +21,7 @@ Gives a file a lasting key when its sharing scope is known. A private path never
 
 ### Excluded folders (`document.excluded-folders`)
 
-Orbit skips task and mention scans and automatic edits in these folders. You can still edit notes yourself or ask your agent to do so in a private chat.
+Folders skipped by Orbit during scanning (such as templates or attachments). Notes in these folders are excluded from tasks, mentions, reviews, and automatic author properties, but you can still edit them yourself or ask your agent in a private chat.
 
 | Property | Value |
 | --- | --- |
@@ -38,7 +38,7 @@ Orbit skips task and mention scans and automatic edits in these folders. You can
 
 ### Scanned folders (`document.watched-folders`)
 
-Orbit looks for tasks, mentions and reviews only in these folders.
+Limits where Orbit scans for tasks, mentions, and reviews; leave empty to scan the entire vault. Notes outside these folders are not included in boards or reminders.
 
 | Property | Value |
 | --- | --- |
@@ -55,7 +55,7 @@ Orbit looks for tasks, mentions and reviews only in these folders.
 
 ### Write file key in properties (`document.write-page-id`)
 
-Renamed notes are recognized without it; switch it on only if another program needs the key.
+Writes a stable file key into every note's properties. Orbit tracks renamed notes even with this disabled; enable it only if external tools require the key.
 
 | Property | Value |
 | --- | --- |

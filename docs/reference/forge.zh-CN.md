@@ -23,7 +23,7 @@
 
 ### GitHub API 地址 (`forge.api-address`)
 
-设置这台设备连接 GitHub API 的基础地址（默认为 https://api.github.com）。仅在使用自建实例或 GitHub Enterprise 时需要修改。
+这台设备默认连接 https://api.github.com，仅在使用 GitHub Enterprise 或自建服务时才需修改地址。
 
 | 属性 | 值 |
 | --- | --- |
@@ -38,7 +38,7 @@
 
 ### GitHub 连接方式 (`forge.auth-source`)
 
-选择这台设备连接 GitHub 时使用的登录来源：自动识别、保存在系统钥匙串中的访问令牌、GitHub 命令行工具（gh）或 Git 钥匙串。仅支持电脑端配置。
+在这台电脑上选择登录 GitHub 的方式：自动识别、系统钥匙串中的访问令牌、GitHub 命令行工具（gh）或 Git 钥匙串。
 
 | 属性 | 值 |
 | --- | --- |
@@ -71,9 +71,9 @@
 | `true` | 我的拉取请求有结果时，通知我。 |
 | `false` | 我的拉取请求有结果时，不通知我。 |
 
-### 自动检查 GitHub 待处理项 (`forge.watch-by-itself`)
+### 自动检查 GitHub (`forge.watch-by-itself`)
 
-使用 Orbit 期间，这台设备最多每 5 分钟检查一次 GitHub 上的审阅请求与拉取请求动态。停用后仅在手动打开 GitHub 页面或收件箱时查询。
+使用 Orbit 期间，这台设备最多每 5 分钟检查一次 GitHub 审阅请求和拉取请求动态；关闭后只在打开 GitHub 页面或收件箱时检查。
 
 | 属性 | 值 |
 | --- | --- |
@@ -84,8 +84,8 @@
 
 | 取值 | 说明句 |
 | --- | --- |
-| `true` | 使用 Orbit 时，自动查看 GitHub 上待处理的事。 |
-| `false` | GitHub 上待处理的事，打开时才查看。 |
+| `true` | 这台设备自动检查 GitHub 动态。 |
+| `false` | 这台设备仅在打开 GitHub 页面或收件箱时检查动态。 |
 
 ## 操作
 

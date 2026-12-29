@@ -40,4 +40,4 @@ To see which modules run, check `src/modules/index.ts`. A feature declaration in
 - [Module authoring guide](../Obsidian/orbit/src/kernel/README.md) — declaring records, operations, guards, and followers on the kernel.
 - [Contributing](../CONTRIBUTING.md) — setup and change workflow.
 - [Checks, hooks, and CI](contributing-checks.md) — commands, documentation policy, and label rules.
-- [Legacy multi-plugin architecture](agent/orbit-collab/architecture.md) — retained while those plugin folders remain in the repository.
+- Legacy multi-plugin architecture notes are archived under `docs/archive/legacy-dev23/agent-orbit-collab/`; `docs/archive/README.md` lists them.

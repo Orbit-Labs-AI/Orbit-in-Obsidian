@@ -23,9 +23,9 @@ Tracks review rounds on a note by its lasting file key, approves one version, re
 
 ## Settings
 
-### How many have to approve (`review.enough`)
+### Required approvals (`review.enough`)
 
-If everybody must approve, the person requesting a review cannot loosen that rule.
+Sets how many reviewers must approve when several members are asked: any one reviewer, or everybody. When set to everybody, the requester cannot lower the requirement.
 
 | Property | Value |
 | --- | --- |
@@ -40,9 +40,9 @@ If everybody must approve, the person requesting a review cannot loosen that rul
 | `one` (One approval is enough) | When several people review a note, one approval is enough. |
 | `every` (Everybody has to approve) | When several people review a note, everybody has to approve. |
 
-### Properties exempt from review (`review.free-properties`)
+### Review-exempt properties (`review.free-properties`)
 
-An approval still counts if only these properties change.
+Changes limited to these properties keep an existing approval valid; any other edit is marked as changed since approval. Leave empty to require re-review after any property edit.
 
 | Property | Value |
 | --- | --- |
@@ -288,6 +288,52 @@ Called once by an agent that has finished: one sentence of summary with the note
   }
 }
 ```
+
+### Import from an older store: Reviews (`review.import-reviews`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `review.legacy` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Reviews (`review.import-reviews-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `review.legacy` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
 
 ### Remember the version that was shown (`review.keep-seen`)
 

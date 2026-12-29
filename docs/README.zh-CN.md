@@ -120,10 +120,8 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | 页面 | 它告诉你什么 |
 | --- | --- |
 | [AGENTS.zh-CN.md](../AGENTS.zh-CN.md) | 编码 Agent 在本仓库中必须遵守的规则 |
-| [Agent 桥接参考](agent/orbit-collab/agent-bridge-reference.zh-CN.md) | 旧版多插件桥接参考 |
-| [架构说明](agent/orbit-collab/architecture.zh-CN.md) | 早期架构记录 |
-| [平台说明](agent/orbit-collab/platform-notes.zh-CN.md) | Obsidian、Electron、Chromium、Git 与 GitHub 的实测行为 |
-| [界面组件说明](agent/orbit-collab/ui-kit.zh-CN.md) | 早期界面组件说明 |
+
+旧版多插件参考页面已归档到 `docs/archive/legacy-dev23/`；`docs/archive/README.md` 列出了这些页面。
 
 ## 已经不成立的页面
 

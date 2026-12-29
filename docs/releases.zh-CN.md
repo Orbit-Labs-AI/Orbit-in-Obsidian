@@ -107,4 +107,4 @@ GitHub 构建证明（attestation）要求仓库公开，或私有仓库处于 E
 
 ### 更新当天
 
-保留给 `docs/human/en-US/orbit-collab/maintainers.md` 中历史链接的锚点。早期 `orbit-collab` 套件通过发布记录与插件构建信任清单协调团队升级。统一 `orbit` 插件的切换步骤见 [docs/guide/earlier.zh-CN.md](guide/earlier.zh-CN.md)。
+保留给 `docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/maintainers.md` 中历史链接的锚点。早期 `orbit-collab` 套件通过发布记录与插件构建信任清单协调团队升级。统一 `orbit` 插件的切换步骤见 [docs/guide/earlier.zh-CN.md](guide/earlier.zh-CN.md)。

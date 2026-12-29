@@ -40,7 +40,7 @@ The community build has no sender. A direct build made with `--usage` includes o
 
 ## Where are the guides for the former plugins?
 
-Older multi-plugin member guides stay under `docs/human/` while legacy code remains in the repository, and superseded design documents sit in `docs/archive/`. Active guides for using Orbit alone live under [docs/README.md](README.md).
+Superseded documentation from the earlier multi-plugin releases, including member guides and design documents, is archived under `docs/archive/legacy-dev23/` and `docs/archive/`. Active guides for using Orbit live under `docs/guide/` and [docs/README.md](README.md).
 
 ## How do I uninstall Orbit completely?
 
