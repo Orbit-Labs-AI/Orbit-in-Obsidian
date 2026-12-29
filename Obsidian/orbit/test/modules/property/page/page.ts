@@ -9,15 +9,9 @@ import { screens, state } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
 import { headOf, Note, Obsidian } from "./obsidian.ts";
+import { listOf, read } from "./read.ts";
 
 type Lists = Readonly<Record<string, readonly string[] | string>>;
-const listOf = (value: unknown): string[] | null => value === undefined ? null : Array.isArray(value) ? value.map(String) : value === null ? [] : [String(value)];
-/** What the rules of this module make of values, as far as people are concerned. */
-const read = (path: string, scheme: Scheme, values: PropertyValues): About => ({
-  path, added: null, updated: null, types: null, agents: listOf(values["Agent"]),
-  people: scheme === "seven" ? { authors: listOf(values["Author"] ?? values["orbit_author"]), owner: listOf(values["Owner"])?.[0] ?? null, reviewers: listOf(values["Reviewer"]) } : null,
-  unclear: Object.entries(values).filter(([, value]) => value === "?").map(([name]) => name),
-});
 const textOf = (lists: Lists, body = "# Delta") => `---\n${Object.entries(lists).map(([name, value]) => `${name}: ${typeof value === "string" ? value : `[${value.join(", ")}]`}`).join("\n")}\n---\n${body}\n`;
 
 function wear(name: string) {
