@@ -107,6 +107,7 @@ test("rewinding or rewording local history cannot restore a colleague's older no
   const mine = await commit(a, "write a page");
   await a.now();
   const b = await add("Ben");
+  await b.now();
   await b.write("Plan.md", "a newer plan\n");
   await b.now();
   await a.now();
