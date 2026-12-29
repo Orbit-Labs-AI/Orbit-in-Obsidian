@@ -23,7 +23,7 @@ Puts what has a date on its day, and reminds you in time.
 
 ### Chinese holidays (`calendar.holidays`)
 
-Marks days off and the weekends that are worked instead.
+Marks Chinese public holidays and adjusted workdays in the calendar view. Affects display only and does not alter any tasks or schedules.
 
 | Property | Value |
 | --- | --- |
@@ -53,9 +53,9 @@ Shows the number of unread reminders in the desktop status bar, where you can se
 | `true` | Show the reminder count in the status bar. |
 | `false` | Hide the reminder count in the status bar. |
 
-### A task is due (`calendar.reminders`)
+### Task due reminders (`calendar.reminders`)
 
-Reminds once a day from three days before, until it is dealt with.
+Sends daily reminders starting three days before a task's due date until the task is completed, canceled, or rescheduled.
 
 | Property | Value |
 | --- | --- |

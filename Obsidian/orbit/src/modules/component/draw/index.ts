@@ -1,5 +1,4 @@
 import type { BlockFrame, BlockPart, Finding, Repair, Shown } from "../../../contracts/component.ts";
-import type { FieldsService } from "../../../contracts/editor.ts";
 import { now, sentence as joinSentences } from "../../../shared/block/say.ts";
 import { h, Native, type Child } from "../../../ui/index.ts";
 import { drawEmpty, drawSkipped } from "../wrong.ts";
@@ -15,7 +14,6 @@ export interface DrawOptions {
   readonly voteSlots?: Map<string, VoteSlot>;
   readonly placeKey: string;
   readonly onOutcome?: OutcomeHandler;
-  readonly fieldsService?: FieldsService | null;
   readonly formSession?: FormSession;
 }
 
@@ -29,7 +27,6 @@ export function drawPart(part: BlockPart, shown: Shown, frame: BlockFrame, optio
     case "button": return drawButton(part, frame, options.placeKey, options.onOutcome);
     case "form": return drawForm(part, frame, options.placeKey, {
       ...(options.onOutcome ? { onOutcome: options.onOutcome } : {}),
-      ...(options.fieldsService !== undefined ? { fieldsService: options.fieldsService } : {}),
       ...(options.formSession ? { formSession: options.formSession } : {}),
     });
   }
@@ -43,11 +40,10 @@ export interface BlockViewProps {
   readonly placeKey: string;
   readonly onRepair?: (repair: Repair, event: Event) => Promise<void>;
   readonly onOutcome?: OutcomeHandler;
-  readonly fieldsService?: FieldsService | null;
   readonly formSession?: FormSession;
 }
 
-export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcome, fieldsService, formSession, voteSlots }: BlockViewProps): Child {
+export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcome, formSession, voteSlots }: BlockViewProps): Child {
   const titleNode = shown.title && shown.parts[0]?.part !== "chart"
     ? h(Native, {
       key: `title:${shown.title}`,
@@ -65,7 +61,6 @@ export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcom
     : shown.parts.map((part, index) => drawPart(part, shown, frame, {
       placeKey: `${placeKey}:${index}`,
       ...(onOutcome ? { onOutcome } : {}),
-      ...(fieldsService !== undefined ? { fieldsService } : {}),
       ...(formSession ? { formSession } : {}),
       ...(voteSlots ? { voteSlots } : {}),
     }));

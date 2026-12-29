@@ -27,7 +27,8 @@ const now = async () => {
     const buttons = [...document.querySelectorAll<HTMLElement>('.orbit-menu-line[data-line^="places."]')];
     const current = buttons.filter(one => one.getAttribute("aria-current") === "page").map(one => one.dataset.line!.slice(7));
     const content = (window as any).app.workspace.activeLeaf.view.contentEl as HTMLElement;
-    return { line: buttons.map(one => one.dataset.line!.split(".")[1]!), here: current[0] ?? null, current, stops: content.querySelectorAll(".orbit-page-title button:not([tabindex='-1'])").length };
+    const { view } = (window as any).app.workspace.activeLeaf, tools = [...content.querySelectorAll<HTMLElement>('.orbit-page-tool[data-tool^="places."]')];
+    return { line: [...buttons.map(one => one.dataset.line!), ...tools.map(one => one.dataset.tool!)].map(one => one.split(".")[1]!), here: current[0] ?? (buttons.length ? view.getViewType().replace("orbit-", "") : null), current, stops: content.querySelectorAll(".orbit-page-title button:not([tabindex='-1'])").length };
   });
   await hand.key("Escape", "Escape", 27);
   await hand.until("the menu closes", () => !document.querySelector(".orbit-menu"));
@@ -69,8 +70,23 @@ if (scenario === "real") {
     await hand.press("the place", "Board");
     await comes("board.main");
     const { line, here, stops } = await now();
-    assert.deepEqual([line.includes("board"), line.includes("decision"), line.includes("inbox"), here, stops], [true, true, true, "board.main", 1]);
+    assert.deepEqual([line.includes("board"), line.includes("decision"), line.filter(one => one === "inbox").length, here, stops], [false, true, 1, "board.main", 1], "the page that is open has no line, and the inbox stands once");
     await hand.picture("board");
+  });
+  step("with the ribbon in sight the inbox stands there with its number and no longer on the page", async () => {
+    await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      app.vault.setConfig("showRibbon", true);
+      app.workspace.trigger("layout-change");
+      await orbit.me.call(orbit.named("review.submit"), { path: "Lookup.md", note: "Check" }, { press: orbit.press() });
+    });
+    const sign = '.side-dock-ribbon-action[data-orbit-way="inbox.ribbon"]';
+    await hand.until("the number in the ribbon", (sign: string) => Number(document.querySelector<HTMLElement>(sign)?.dataset.orbitCount) > 0, sign);
+    await hand.until("no inbox on the page", () => !document.querySelector('.orbit-page-tool[data-tool="places.inbox.main"]'));
+    assert.equal(await hand.run(() => document.querySelectorAll(".side-dock-ribbon-action[data-orbit-way]").length), 3);
+    await hand.picture("ribbon");
+    await hand.run(() => { const { app } = window as any; app.vault.setConfig("showRibbon", false); app.workspace.trigger("layout-change"); });
+    await hand.until("the inbox on the page again", () => document.querySelector('.orbit-page-tool[data-tool="places.inbox.main"] .orbit-page-count'));
   });
   step("Board and Decisions give way to each other in one tab, and Back brings each as it was", async () => {
     await go("decision.list");

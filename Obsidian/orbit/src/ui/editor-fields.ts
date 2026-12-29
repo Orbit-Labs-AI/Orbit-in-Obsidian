@@ -42,6 +42,8 @@ import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
 export interface EditorServiceOptions {
   readonly language?: import("./host.ts").Host["language"];
+  /** Holds the fields while the editor runs, for the parts of the interface. */
+  readonly writing?: import("./host.ts").Host["writing"];
   readonly report?: (where: string, error: unknown) => void;
   readonly registerEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
@@ -254,6 +256,7 @@ export function createEditorServices(
         disposed = true;
         detach();
         activeService = undefined;
+        if (options.writing) options.writing.value = null;
         activeDispose = undefined;
         for (const owner of [...activeOwners]) {
           activeOwners.delete(owner);
@@ -273,6 +276,7 @@ export function createEditorServices(
       };
 
       activeService = fieldsService;
+      if (options.writing) options.writing.value = fieldsService;
       activeDispose = dispose;
 
       return {
