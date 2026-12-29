@@ -4,8 +4,13 @@ import { APPROVED_LICENSES } from "../Obsidian/orbit/scripts/licenses.ts";
 
 export { APPROVED_LICENSES };
 export { PACKAGE_TEST_PATTERN } from "../Obsidian/orbit/scripts/test-files.ts";
-export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui", "rest"];
-const namedPackageTestGroups = new Set(["kernel", "modules", "ui"]);
+export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui-1", "ui-2", "ui-3", "rest"];
+const uiPageGroups = new Map([
+  ["test/ui/page-actions.test.ts", "ui-1"],
+  ["test/ui/page-parts.test.ts", "ui-2"]
+]);
+const uiGroups = new Set(["ui-1", "ui-2", "ui-3"]);
+const uiPageTest = /^test\/ui\/page-[^/]+\.test\.[cm]?[jt]s$/;
 const testFile = /\.test\.[cm]?[jt]s$/;
 const codeFile = /\.[cm]?[jt]s$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
@@ -24,7 +29,9 @@ export function packageTestGroupOf(file) {
   const parts = file.split("/");
   if (parts[0] !== "test") throw new Error(`Expected path under test/: ${file}`);
   const folder = parts.length > 2 ? parts[1] : null;
-  return folder && namedPackageTestGroups.has(folder) ? folder : "rest";
+  if (folder === "kernel" || folder === "modules") return folder;
+  if (folder === "ui") return uiPageGroups.get(file) ?? "ui-3";
+  return "rest";
 }
 
 export function partitionPackageTests(files) {
@@ -33,6 +40,27 @@ export function partitionPackageTests(files) {
     groups[packageTestGroupOf(file)].push(file);
   }
   return groups;
+}
+
+export function partitionLegacyTests(tests, maxPerShard = 40) {
+  if (!Number.isSafeInteger(maxPerShard) || maxPerShard < 1) throw new RangeError("maxPerShard must be a positive integer");
+  const files = [...new Set(tests)].sort();
+  const shards = Array.from({ length: Math.ceil(files.length / maxPerShard) }, () => []);
+  // Adjacent files share a suite; stripe each suite across runners, not into one batch.
+  files.forEach((file, index) => shards[index % shards.length].push(file));
+  return shards;
+}
+
+export function hostedTestGroups(files, fullTests = false) {
+  if (fullTests) return [...PACKAGE_TEST_GROUPS];
+  const unique = [...new Set(files)].sort();
+  if (!unique.length) return [];
+  const groups = partitionPackageTests(unique);
+  const active = PACKAGE_TEST_GROUPS.filter(name => groups[name].length > 0);
+  const uiPageCount = unique.filter(file => uiPageTest.test(file)).length;
+  const hasUiGroup = active.some(name => uiGroups.has(name));
+  if (uiPageCount > 1 || (hasUiGroup && active.length > 1)) return active;
+  return [];
 }
 
 export function checkLicenses(manifests, lock) {
@@ -109,12 +137,14 @@ function createImportFinder(files, changed, tests, reads) {
   };
 }
 
-export function plan(files, changed, reads = () => "") {
+export function plan(files, changed, reads = () => "", { baseline = false } = {}) {
   const fileSet = new Set(files);
   const root = fileSet.has("package.json");
   const runner = files.find(file => legacySuite.test(file));
   const oldRoot = runner?.slice(0, runner.indexOf("/") + 1);
   const runnerTestDir = runner?.slice(0, runner.lastIndexOf("/") + 1);
+  const isInstaller = (file, dir = oldRoot ?? "Obsidian/") => file.startsWith(dir) &&
+    /^(?:install\.sh$|installer\/|orbit(?:-collab-core|-personal)?\/install\.mjs$|orbit-core\/build\/install-lib\.mjs$)/.test(file.slice(dir.length));
   const oldBuild = runner ? runner.replace(/test\/run-suites\.mjs$/, "build.mjs") : null;
   const separateEditions = oldRoot
     ? files.filter(file => file.startsWith(oldRoot) && file.endsWith("/build.mjs") && file !== oldBuild)
@@ -123,7 +153,7 @@ export function plan(files, changed, reads = () => "") {
   const tsRoots = files.filter(file => file.endsWith("/tsconfig.json")).map(file => file.slice(0, file.lastIndexOf("/") + 1));
   const unified = file => root && tsRoots.some(dir => file.startsWith(dir));
   const tests = files.filter(file => testFile.test(file) && !unified(file));
-  const selected = new Set(changed.filter(file => tests.includes(file)));
+  const selected = new Set(baseline ? tests : changed.filter(file => tests.includes(file)));
   const reasons = [];
   const select = (reason, match) => {
     const found = tests.filter(file => match(file));
@@ -134,10 +164,10 @@ export function plan(files, changed, reads = () => "") {
   const importers = createImportFinder(files, changed, tests, reads);
   const policy = changed.some(file => infra.test(file));
   const documents = changed.some(file => docs.test(file));
-  const self = changed.some(file => /^scripts\/ci(?:-plan)?\.mjs$|^\.github\/workflows\/verify\.yml$/.test(file));
+  const self = baseline || changed.some(file => /^scripts\/ci(?:-plan)?\.mjs$|^\.github\/workflows\/verify\.yml$/.test(file));
   const unifiedControl = file =>
     fullTestTrigger.test(file) || tsRoots.some(dir => file.startsWith(dir + "scripts/") || file === dir + "package.json");
-  const fullTests = root && changed.some(unifiedControl);
+  const fullTests = root && (baseline || changed.some(unifiedControl));
   const product = changed.filter(file => !docs.test(file) && !infra.test(file) && file !== "LICENSE");
   if (policy) select("repository automation", file => file.startsWith("scripts/"));
   const checkDocs = documents || self || product.length > 0;
@@ -154,7 +184,8 @@ export function plan(files, changed, reads = () => "") {
       }
     }
   }
-  if (runner && (self || legacy.length)) {
+  const installerEdit = product.some(file => isInstaller(file) && fileSet.has(file));
+  if (runner && (self || legacy.length || installerEdit)) {
     select("existing boundaries, names and byte budgets", file => budget.test(file));
     if (legacy.some(file => selection.test(file))) {
       select("discovery and impact recording", file => /\/run-(?:suites|impact)\.test\.mjs$/.test(file));
@@ -169,10 +200,14 @@ export function plan(files, changed, reads = () => "") {
         for (const file of imported) selected.add(file);
       }
     }
-    const isInstaller = file => file === oldRoot + "install.sh" || file.startsWith(oldRoot + "installer/");
     const existingSource = source.filter(file => fileSet.has(file));
-    if (existingSource.some(isInstaller)) {
-      select("installer", file => file.startsWith(runnerTestDir + "installer"));
+    if (installerEdit) {
+      select("installer and release", file =>
+        file.startsWith(runnerTestDir + "installer") ||
+        file === runnerTestDir + "rule-installers.test.mjs" ||
+        file.startsWith(oldRoot + "orbit-core/test/install-lib") ||
+        /^scripts\/release-(?:draft|policy)\.test\.mjs$/.test(file)
+      );
     }
     const areas = new Set(existingSource.filter(file => !isInstaller(file)).map(areaOf));
     for (const area of areas) select(area, file => file.startsWith(area + "/test/"));
@@ -184,12 +219,24 @@ export function plan(files, changed, reads = () => "") {
     file.startsWith(dir + "test/registry/") ||
     (file.startsWith(dir + "src/modules/") && file.endsWith("/features.ts"))
   );
+  const isWindowsFile = file => !docs.test(file) && (
+    file === ".gitattributes" ||
+    file === ".github/workflows/verify.yml" ||
+    file === ".github/workflows/next-daily.yml" ||
+    file.startsWith("scripts/") ||
+    isInstaller(file) || isInstaller(file, "Obsidian/") ||
+    tsRoots.some(dir =>
+      file.startsWith(dir + "src/platform/") ||
+      file.startsWith(dir + "test/platform/")
+    )
+  );
   const scripts = root && (self || fullTests || product.length > 0);
   const docsEnabled = root && checkDocs;
   const registry = root && (scripts || checkDocs);
   const registryTests = root && !fullTests && changed.some(isRegistryFile);
+  const windowsChecks = root && changed.some(isWindowsFile);
   return {
-    scripts, docs: docsEnabled, registry, registryTests, fullTests,
+    scripts, docs: docsEnabled, registry, registryTests, fullTests, windowsChecks,
     oldBuild: runner && (self || legacy.length > 0) ? oldBuild : null,
     tests: [...selected].sort(), reasons
   };

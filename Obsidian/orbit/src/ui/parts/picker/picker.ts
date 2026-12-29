@@ -130,10 +130,10 @@ export const PickerList = component({
     more: ["显示前 {shown} 项（共 {total} 项），继续输入以缩小范围", "Showing {shown} of {total}; keep typing to narrow"],
     done: ["完成", "Done"],
     cancel: ["取消", "Cancel"],
-    thinking: ["思考深度", "Thinking level"],
+    thinking: ["思考档位", "Thinking level"],
     ready: ["就绪", "ready"],
     off: ["离线", "off"],
-    unresolved: ["尚未配置，不能唤醒", "Not resolved; cannot be woken"],
+    unresolved: ["尚未配置，暂无法请求", "Not configured; cannot be asked"],
   },
   role: "listbox",
   keys: [],
@@ -144,7 +144,7 @@ export const PickerList = component({
   const activeId = state<string | null>(null);
   const scrollTop = state(0);
   const viewHeight = state(280);
-  const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
+  const touch = ui.host.hands.peek().keyboard === "screen";
 
   const { draft, onClose: close } = ui.props.peek().spec;
   const finish = async (event: Event) => {
@@ -738,7 +738,7 @@ export const Picker = component({
     return createElement("div", ui.at(undefined, { multiple, open: open.value }),
       createElement(Field, {
         label, place, note, problem, locked, scope, onReset, changed,
-        framed: !multiple,
+        framed: false,
         invalid: Boolean(problem),
         controlId: ids.control,
         labelId: ids.label,

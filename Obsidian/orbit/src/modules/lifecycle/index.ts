@@ -1,31 +1,32 @@
-import { digest, files, implement, Refusal, type Eye, type Files, type Item, type Tx } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, Refusal, type Eye, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
-import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, moves, outcomes, receipt, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
-import { reference, type References } from "../../contracts/reference.ts";
+import {
+  archiveDialog, archiveNote, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
+  outcomes, restoreDialog, retryMove, type Away, type Confirmation,
+} from "../../contracts/lifecycle.ts";
+import { pathRules, reference, type PathRule, type References } from "../../contracts/reference.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { createAttachmentListsController } from "./lists.ts";
 import { createLinkMarks } from "./marks.ts";
+import { historyPage, report, type Check } from "./finds.ts";
+import { retry, settleItems } from "./settle.ts";
+import { waitingForItems, wakeInbox } from "./waiting.ts";
+import { changed, planAction, type PlanDeps } from "./plan.ts";
+import { performMove, type OutcomeEntry } from "./move.ts";
+import { pathKey } from "./attachments.ts";
+import { bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
+import type { ActionPlan } from "./plan.ts";
+import { watchOwnWays } from "./ask.ts";
+import { drawCare } from "./care.ts";
 
-const expected = ["task", "comment", "decision", "review", "message", "card", "citation", "attachments"];
-const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
-
-async function proof(vault: Files, path: string) {
+async function proof(vault: Files, path: string, kind: "auto" | "note" | "attachment" = "auto"): Promise<string> {
   const before = vault.get(path);
   if (!before || before.folder || before.path !== path) throw changed();
-  const hash = digest(await vault.read(path));
+  const isNote = kind === "note" || (kind === "auto" && /\.md$/i.test(path));
+  const hash = digest(isNote ? await vault.read(path) : await vault.bytes(path));
   const after = vault.get(path);
   if (before.changed !== after?.changed || before.bytes !== after.bytes) throw changed();
   return `${hash}:${before.bytes}:${before.changed}`;
-}
-
-function target(vault: Files, path: string, action: Away, archive: string) {
-  if (!/\.md$/i.test(path) || /[\\\0]/.test(path) || path.split("/").some(part => !part || part.startsWith(".") || /^(?:private|私人|私有|Collaboration|Orbit)$/i.test(part)) || inArchive(path, archive))
-    throw new Refusal("invalid", { en: "Select a note outside the archive and protected folders.", zh: "请选择归档和受保护文件夹之外的笔记。" });
-  if (action === "delete") return "";
-  const base = archive + "/" + path;
-  for (let i = 0; i < 1000; i++) {
-    const to = i ? base.slice(0, -3) + " " + i + base.slice(-3) : base;
-    if (!vault.get(to)) return to;
-  }
-  throw new Refusal("conflict", { en: "No free archive name was found.", zh: "找不到可用的归档文件名。" });
 }
 
 export default implement(lifecycleModule, async context => {
@@ -41,65 +42,166 @@ export default implement(lifecycleModule, async context => {
     });
     if (done) stop();
   });
+
   let sources: readonly Item<Record<never, never>, References>[] = [];
   await new Promise<void>(ready => context.items(reference, items => { sources = items; ready(); }));
 
-  /** Folders, several files and another destination come with the piece that moves folders. */
-  const single = ({ path, paths, to }: Pick<Confirmation, "path" | "paths" | "to">) => {
-    const [one, ...more] = paths ?? (path ? [path] : []);
-    if (!one || more.length || to) throw new Refusal("invalid", { en: "Choose one note.", zh: "请选择一篇笔记。" });
-    return one;
-  };
+  let ruleSources: readonly Item<Record<never, never>, PathRule>[] = [];
+  await new Promise<void>(ready => context.items(pathRules, items => { ruleSources = items; ready(); }));
 
-  async function preview(path: string, action: Away, eye: Eye) {
-    const vault = context.use(files);
-    const destination = target(vault, path, action, archiveOf(context.setting(archiveFolder)));
-    const available = sources;
-    const [evidence, providers] = await Promise.all([proof(vault, path), Promise.all(available.map(item => item.load()))]);
-    const keys = register.keysOf(path, eye);
-    const unknown = expected.filter(name => !available.some(item => item.module === name));
-    const entries = providers.flatMap((get, i) => get(keys, eye, action).map(entry => ({ ...entry, module: available[i]!.module })));
-    const records = entries.map(({ id, module, title, stays, along = [] }) => ({ id, module, title, stays, along }));
-    const expect = entries.flatMap(entry => entry.revisions);
-    const stamp = digest(JSON.stringify([path, action, destination, evidence, keys, unknown, records, expect]));
-    return { entries, evidence, answer: { roots: [{ path, destination, folder: false, files: 1 }], unknown, records, expect, stamp } };
-  }
+  const lists = createAttachmentListsController(context, register);
+
+  const results = new Map<string, OutcomeEntry>();
+  const pendingRestores = new Map<string, ActionPlan>();
+  const returnOrigins = new Map<string, Origin>();
+  context.hear(filesChanged, change => {
+    for (const file of change.files) {
+      if (file.is === "created") returnOrigins.set(pathKey(file.path), file.origin);
+    }
+    for (const move of change.moved) {
+      returnOrigins.set(pathKey(move.to), move.origin);
+    }
+  });
+  let ready = false;
+  const check: Check = { context, register, sources: () => sources, ready: () => ready, listIssues: lists.listIssues };
+  const planDeps: PlanDeps = {
+    context,
+    register,
+    proof,
+    referenceSources: () => sources,
+    pathRuleSources: () => ruleSources,
+  };
+  const backDeps: BackDeps = { ...planDeps, results, pendingRestores, returnOrigins };
+  context.defer(watchOwnWays(context));
 
   const confirm = (action: Away) => ({
-    look: (input: Confirmation, eye: Eye) => preview(single(input), action, eye),
-    do(tx: Tx, input: Confirmation, { entries, evidence, answer }: Awaited<ReturnType<typeof preview>>) {
-      const { stamp } = input, keep = input.keep ?? [], [{ path, destination }] = answer.roots as [typeof answer.roots[0]];
+    look: (input: Confirmation, eye: Eye) => planAction(planDeps, { ...input, action }, eye),
+    do(tx: Tx, input: Confirmation, plan: Awaited<ReturnType<typeof planAction>>) {
+      const { stamp } = input;
+      const keep = input.keep ?? [];
+      const stay = input.stay ?? [];
       const left = new Set(keep);
-      if (stamp !== answer.stamp || left.size !== keep.length || keep.some(id => !entries.some(entry => entry.id === id))) throw changed();
-      const { file } = tx.do(ensureFile, { path });
-      const chosen = entries.filter(entry => !entry.stays && !left.has(entry.id));
+      const stayed = new Set(stay);
+      const knownAtts = plan.answer.attachments ?? [];
+      if (
+        stamp !== plan.answer.stamp
+        || left.size !== keep.length
+        || keep.some(id => !plan.entries.some(entry => entry.id === id))
+        || stayed.size !== stay.length
+        || stay.some(p => !knownAtts.some(att => att.path === p))
+      ) throw changed();
+
+      const chosen = plan.entries.filter(entry => !entry.stays && !left.has(entry.id));
       for (const entry of chosen) entry.take(tx, action);
-      const ticket = tx.create(moves, {
-        file, path, folder: false, action, destination, evidence, along: [], taken: chosen.map(entry => entry.id),
-      });
-      return { tickets: [ticket] };
+
+      const chosenAtts = plan.along.filter(att => !stayed.has(att.path));
+      const takenIds = chosen.map(entry => entry.id);
+      const tickets: string[] = [];
+
+      for (let i = 0; i < plan.roots.length; i++) {
+        const root = plan.roots[i]!;
+        const file = !root.folder ? tx.do(ensureFile, { path: root.path }).file : undefined;
+        const along = root.folder
+          ? [
+              ...root.files.map(f => ({ path: f.path, to: f.destination, evidence: f.evidence })),
+              ...(i === 0 ? chosenAtts : []),
+            ]
+          : (i === 0 ? chosenAtts : []);
+        const ticket = tx.create(moves, {
+          ...(file ? { file } : {}),
+          path: root.path,
+          folder: root.folder,
+          action,
+          destination: root.destination,
+          evidence: root.evidence,
+          along,
+          taken: i === 0 ? takenIds : [],
+        }, plan.private ? { private: true } : undefined);
+        tickets.push(ticket);
+      }
+      return { tickets: tickets as (typeof moves.key.ticket extends import("../../kernel/index.ts").Type<infer K> ? K : never)[] };
     },
   });
 
-  const results = new Map<string, { state: MoveState; destination: string }>();
   return {
+    alarms() {
+      if (ready) return;
+      context.work.once("start", "idle", async caller => {
+        ready = true;
+        if (!context.has(files)) return;
+        const { out } = await caller.call(listFinds, { of: "loose", limit: 1 });
+        if (out.counts.some(row => row.count)) wakeInbox(check);
+      });
+    },
     gives: {
+      "lifecycle.waiting": waitingForItems(check),
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
       "lifecycle.delete-dialog": async (screen, stay) => (await import("./dialog.ts")).show("delete", screen, stay),
+      "lifecycle.restore-dialog": async (screen, stay) => (await import("./dialog.ts")).show("restore", screen, stay),
+      "lifecycle.finds": async (screen, stay) => (await import("./finds-dialog.ts")).showFinds(screen, stay),
+      "lifecycle.history": async (screen, stay) => (await import("./history-dialog.ts")).showMoves(screen, stay),
+      "lifecycle.care": drawCare,
       "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {
-      impact: async (input, eye) => (await preview(single(input), input.action, eye)).answer,
+      listFinds: (input, eye) => report(check, input, eye),
+      listMoves: historyPage,
+      retryMove: retry,
+      settle: settleItems(check),
+      impact: async (input, eye) => (await planAction(planDeps, input, eye)).answer,
       archiveNote: confirm("archive"),
       deleteNote: confirm("delete"),
+      restoreNote: confirmRestore(backDeps),
+      noteCopies(tx, { ticket, files: keptFiles }) {
+        if (tx.get(copied, ticket)) tx.change(copied, ticket, { files: keptFiles });
+        else tx.create(copied, { files: keptFiles }, { key: ticket });
+      },
+      async openPreview(input, eye) {
+        if (!context.has(screens)) return { shown: "offered" as const };
+        const ui = context.use(screens);
+        const which = input.action === "delete"
+          ? deleteDialog
+          : input.action === "restore"
+            ? restoreDialog
+            : archiveDialog;
+        const payload = { ...(input.path ? { path: input.path } : {}), ...(input.paths ? { paths: input.paths } : {}) };
+        const open = () => ui.open(which, payload);
+        if (!eye.by.agent) {
+          await open();
+          return { shown: "here" as const };
+        }
+        toast(ui.here, {
+          key: `lifecycle.open.${input.action}`,
+          text: ["Agent 想打开文件处理预览", "Your agent wants to open the file preview"],
+          action: { label: ["打开预览", "Open preview"], onPress: open },
+          lasting: true,
+        });
+        return { shown: "offered" as const };
+      },
       receipt(tx, { ticket }) {
         const outcome = results.get(ticket);
-        if (!outcome || tx.need(moves, ticket).$.made.device !== context.device) throw changed();
-        if (tx.get(outcomes, ticket)) tx.change(outcomes, ticket, outcome);
-        else tx.create(outcomes, { ...outcome, left: [] }, { key: ticket });
+        const liveMove = tx.get(moves, ticket) ?? tx.deleted(moves, ticket);
+        if (!outcome || !liveMove || liveMove.$.made.device !== context.device) throw changed();
+        const existing = tx.get(outcomes, ticket);
+        if (existing) {
+          const added = outcome.back ? outcome.back.filter(p => !existing.back.includes(p)) : [];
+          tx.change(outcomes, ticket, {
+            state: outcome.state,
+            destination: outcome.destination,
+            left: outcome.left,
+            ...(added.length ? { back: { add: added, remove: [] } } : {}),
+          });
+        } else {
+          tx.create(outcomes, {
+            state: outcome.state,
+            destination: outcome.destination,
+            left: outcome.left,
+            back: outcome.back ? [...outcome.back] : [],
+          }, { key: ticket, ...(liveMove.$.private ? { private: true } : {}) });
+        }
       },
       result({ ticket }, eye) {
-        const row = eye.get(moves, ticket);
+        const row = eye.get(moves, ticket) ?? eye.deleted(moves, ticket);
         if (!row) throw new Refusal("missing", { en: "This note change is not here.", zh: "找不到这次笔记操作。" });
         const outcome = eye.get(outcomes, ticket);
         return { state: outcome?.state ?? "pending", destination: outcome?.destination ?? row.destination, act: row.$.made.act };
@@ -109,52 +211,25 @@ export default implement(lifecycleModule, async context => {
       async move(event, caller) {
         if (event.by.person !== context.me || (event.operation !== archiveNote.id && event.operation !== deleteNote.id)) return;
         const row = event.now();
-        const before = context.get(outcomes, event.record), state = before?.state ?? "pending", planned = before?.destination ?? row?.destination ?? "";
-        const where = () => context.get(outcomes, event.record)?.destination ?? planned;
-        if (!row || row.$.made.act !== event.act.act || !["pending", "retrying"].includes(state)) return;
-        const { path, ticket, evidence, action } = row;
-        if (row.$.open.length || path !== event.set.path || evidence !== event.set.evidence || action !== event.set.action) throw changed();
-        const vault = context.use(files, caller);
-        const save = async (state: MoveState, destination: string) => {
-          results.set(ticket, { state, destination });
-          try { await caller.call(receipt, { ticket }, { key: JSON.stringify([state, destination]) }); }
-          finally { results.delete(ticket); }
-        };
-        const attempt = async (): Promise<MoveState> => {
-          if (!vault.get(path)) {
-            if (action === "delete") return "applied";
-            return vault.get(planned) && await proof(vault, planned) === evidence ? "applied" : "changed";
-          }
-          if (await proof(vault, path) !== evidence) return "changed";
-          if (action === "delete") {
-            await vault.trash(path);
-            if (!vault.get(path)) return "applied";
-          } else {
-            const destination = target(vault, path, action, archiveOf(context.setting(archiveFolder)));
-            if (destination !== planned) {
-              await save(state, destination);
-              if (await proof(vault, path) !== evidence) return "changed";
-            }
-            if (await vault.move(path, destination)) return "applied";
-          }
-          return "blocked";
-        };
-        let outcome: MoveState;
-        try { outcome = await attempt(); }
-        catch (error) {
-          if (caller.signal.aborted) throw error;
-          if (error instanceof Refusal && error.code === "outdated") outcome = "changed";
-          else if (state === "retrying") outcome = "blocked";
-          else {
-            await save("retrying", where());
-            throw error;
-          }
+        if (!row || row.$.made.act !== event.act.act) return;
+        if (row.path !== event.set.path || row.evidence !== event.set.evidence || row.action !== event.set.action) throw changed();
+        await performMove({ context, register, proof, results }, row, caller);
+      },
+      async again(event, caller) {
+        if (event.now()?.state !== "retrying") return;
+        if (await runPendingRestore(backDeps, event.record, caller)) return;
+        if (event.operation !== retryMove.id) return;
+        const row = context.get(moves, event.record);
+        if (row?.$.made.device === context.device && row.$.made.by?.person === event.by.person) {
+          await performMove({ context, register, proof, results }, row, caller);
         }
-        if (outcome === "blocked" && state === "pending") {
-          await save("retrying", where());
-          throw new Refusal("busy", { en: "The note could not be moved. Retrying.", zh: "无法移动笔记，正在重试。" });
-        }
-        await save(outcome, where());
+      },
+      async bringBack(event, caller) {
+        await bringBackOnUndo(backDeps, event.record, caller);
+      },
+      async noticed(event, caller) {
+        wakeInbox(check);
+        await restoreOnFileReturn(backDeps, event.record, caller);
       },
     },
   };

@@ -32,12 +32,12 @@ import {
 import { privacy } from "./context-privacy.ts";
 import { managedNotes } from "./docmodel.ts";
 import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
-import { pathPrivacy, type Guard } from "./guard.ts";
+import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
 export function canRegisterPath(path: string): boolean {
-  const parts = path.replaceAll("\\", "/").split("/");
+  const parts = vaultParts(path);
   return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
 }
 
@@ -45,6 +45,9 @@ export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | unde
   if (!canRegisterPath(path)) return "unknown";
   return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
+
+/** A note in such a folder is kept to be read: nobody votes, answers or fills in a form there. */
+export const archivedPath = (path: string) => path.replaceAll("\\", "/").split("/").slice(0, -1).some(part => /^(?:archive|archives|archived|归档)$/i.test(part));
 
 export const fileKey = key("file", {
   en: "Lasting file key (file:…)",
@@ -261,17 +264,17 @@ export const excludedFolders = setting({
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
   name: { zh: "排除的文件夹", en: "Excluded folders" },
-  what: { zh: "Orbit 不在这些文件夹里寻找任务和提及，也不创建或修改笔记。仍可阅读和评论。", en: "Orbit looks for no tasks or mentions here and does not create or change notes. You can still read and comment." },
+  what: { zh: "Orbit 不会在这些文件夹中查找任务和提及，也不会自动改动笔记。你仍可自行编辑或请自己的智能体在私密对话中修改。", en: "Orbit skips task and mention scans and automatic edits in these folders. You can still edit notes yourself or ask your agent to do so in a private chat." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
-    one: { zh: "Orbit 不写入{<first>}里的笔记。", en: "Orbit leaves notes in {<first>} unchanged." },
-    some: { zh: "Orbit 不写入{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit leaves notes in {<first> and <more|other folder|other folders>} unchanged." },
+    one: { zh: "Orbit 不会自动修改{<first>}里的笔记。", en: "Orbit skips automatic edits in {<first>}." },
+    some: { zh: "Orbit 不会自动修改{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit skips automatic edits in {<first> and <more|other folder|other folders>}." },
   },
   replaces: [{ key: "personal/orbit-personal/setting/excludedFolders" }, { key: "team/orbit-board/setting/excludedFolders" }, { key: "team/orbit-identity/setting/excludedFolders" }],
 });
 
 export const watchedFolders = setting({
-  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 10,
+  id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 10,
   type: folderList, normal: [],
   name: { zh: "扫描的文件夹", en: "Scanned folders" },
   what: { zh: "Orbit 只在这些文件夹里寻找任务、提及和审阅。", en: "Orbit looks for tasks, mentions and reviews only in these folders." },

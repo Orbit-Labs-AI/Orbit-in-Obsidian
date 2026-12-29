@@ -1,3 +1,4 @@
+import { physicalKeyboard } from "../contracts/ui.ts";
 import { Refusal, type Words } from "../kernel/index.ts";
 
 export interface CustomCssApi {
@@ -33,6 +34,7 @@ export interface BorrowedMap {
   readonly syncPlugin: SyncPluginApi;
   readonly secretStorageDelete: SecretDeleteApi;
   readonly appMobileFlag: boolean;
+  readonly physicalKeyboard: () => boolean | undefined;
   readonly electronDialog: unknown;
   readonly electronPrint: unknown;
 }
@@ -45,7 +47,7 @@ export interface BorrowedEntry<K extends BorrowedId = BorrowedId> {
   readonly feature: string;
   readonly desktopOnly: boolean;
   readonly missing: Words;
-  readonly read: (app: unknown, desktop: DesktopProbes) => BorrowedMap[K] | undefined;
+  readonly read: (app: unknown, desktop: DesktopProbes, platform?: object) => BorrowedMap[K] | undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -106,7 +108,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     desktopOnly: false,
     missing: {
       en: "This version of Obsidian has no direct secret deletion; cleared keys are overwritten with an empty value.",
-      zh: "此版本的 Obsidian 不支持直接删除密钥，清除的密钥将以空值覆盖。",
+      zh: "当前版本的 Obsidian 不支持直接删除密钥，清除的密钥将以空值覆盖。",
     },
     read(app) {
       const storage = asRecord(asRecord(app)?.["secretStorage"]);
@@ -115,13 +117,27 @@ export const BORROWED: readonly BorrowedEntry[] = [
     },
   },
   {
+    id: "physicalKeyboard",
+    path: "Platform.hasPhysicalKeyboard",
+    feature: "ui.owner-overlays",
+    desktopOnly: false,
+    missing: {
+      en: "Without a keyboard report, Orbit watches for keys pressed while the screen keyboard is closed.",
+      zh: "设备未报告键盘状态时，Orbit 会在屏幕键盘收起时识别实体按键。",
+    },
+    read(_app, _desktop, platform) {
+      if (platform && physicalKeyboard(platform) !== undefined) return () => physicalKeyboard(platform);
+      return undefined;
+    },
+  },
+  {
     id: "appMobileFlag",
     path: "app.isMobile",
     feature: "host.surroundings",
     desktopOnly: false,
     missing: {
-      en: "This version of Obsidian does not expose app.isMobile; Orbit relies on Platform.isMobile.",
-      zh: "此版本的 Obsidian 未提供 app.isMobile，Orbit 将仅依据 Platform.isMobile 判断设备类型。",
+      en: "This version of Obsidian does not report the device type directly; Orbit will detect it using a fallback check.",
+      zh: "当前版本的 Obsidian 无法直接提供设备类型信息，Orbit 将改用备用方式识别这台设备。",
     },
     read(app) {
       const flag = asRecord(app)?.["isMobile"];
@@ -135,7 +151,7 @@ export const BORROWED: readonly BorrowedEntry[] = [
     desktopOnly: true,
     missing: {
       en: "Saving a file with the system dialog is unavailable in this version of Obsidian.",
-      zh: "当前版本的 Obsidian 无法打开系统保存对话框。",
+      zh: "当前版本的 Obsidian 无法打开系统保存弹窗。",
     },
     read(_app, desktop) {
       return desktop.dialog ?? undefined;
@@ -168,7 +184,7 @@ export interface BorrowedReport {
   explain(id: BorrowedId): Words;
 }
 
-export function probeBorrowed(app: unknown, options: { readonly desktop: boolean; readonly probes?: DesktopProbes }): BorrowedReport {
+export function probeBorrowed(app: unknown, options: { readonly desktop: boolean; readonly probes?: DesktopProbes; readonly platform?: object }): BorrowedReport {
   const found = new Map<BorrowedId, unknown>();
   const checked: BorrowedId[] = [];
   const check = (desktop: boolean, probes: DesktopProbes) => {
@@ -176,7 +192,7 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
       if (entry.desktopOnly !== desktop || checked.includes(entry.id)) continue;
       checked.push(entry.id);
       try {
-        const value = entry.read(app, probes);
+        const value = entry.read(app, probes, options.platform);
         if (value !== undefined) found.set(entry.id, value);
       } catch {
         found.delete(entry.id);

@@ -67,6 +67,17 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
 }
 
 async function playPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+  const lease = join(tmpdir(), "orbit-two-host-pair");
+  await mkdir(lease);
+  try {
+    await writeFile(join(lease, "pid"), String(process.pid));
+    return await runPair(plans, repository, adapter);
+  } finally {
+    await rm(lease, { recursive: true, force: true });
+  }
+}
+
+async function runPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
   const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
   const pairs = resolve(gate, "../../../state/pairs");
   const orders = makeOrders(plans, repository, "peer-host:", adapter);
@@ -75,7 +86,7 @@ async function playPair(plans: readonly Plan[], repository: string, adapter: Ada
   const hasDay = plans.some(plan => plan.journey === "day-of-work");
   const timeoutSeconds = Math.min(900, Math.max(hasDay ? 600 : 300, plans.length * 180 + (hasDay ? 240 : 0)));
   const args = [
-    "pair", "-w", "2", "-m", "3072", "-t", String(timeoutSeconds), "-q", "900", "-l", "two-host",
+    "pair", "-w", "2", "-m", "3072", "-t", String(timeoutSeconds), "-q", process.env.ORBIT_PACKAGE_ROUND ? "3600" : "900", "-l", process.env.ORBIT_PACKAGE_ROUND ? "package" : "two-host",
     "--here", here, "--mini", mini,
   ];
   const child = spawn(gate, args, { cwd: checkout, stdio: ["ignore", "inherit", "pipe"] });
@@ -83,13 +94,15 @@ async function playPair(plans: readonly Plan[], repository: string, adapter: Ada
   process.once("SIGINT", stop).once("SIGTERM", stop);
   const reports: unknown[] = [];
   let id = "";
+  let admitted: number | undefined;
   for await (const line of createInterface({ input: child.stderr })) {
+    if (/^gate: .* on pair, weight /.test(line)) admitted ??= Date.now();
     if (line.startsWith(marker)) reports.push(readReport(line.slice(marker.length)));
     else console.error(line);
     id ||= /^gate: pair ([0-9a-f]+)$/.exec(line)?.[1] ?? "";
   }
   const file = join(pairs, `${id}.json`);
-  return { reports, pair: id && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null };
+  return { reports, activeMs: admitted ? Date.now() - admitted : 0, pair: id && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null };
 }
 
 async function playLocalRehearsal(plans: readonly Plan[], repository: string, adapter: AdapterName) {
@@ -171,7 +184,7 @@ async function playLocalRehearsal(plans: readonly Plan[], repository: string, ad
     first: ok ? null : { machine: exits.here ? "here" : "mini", code: 1, reason: "peer exited" },
     seconds: (Date.now() - startedAt) / 1000,
   };
-  return { reports, pair };
+  return { reports, pair, activeMs: Date.now() - startedAt };
 }
 
 const { values, positionals } = parseArgs({
@@ -223,7 +236,7 @@ try {
     ...(id === "day-of-work" ? { orderSeed, dayActions: makeDayActions(orderSeed, number) } : {}),
   }));
 
-  const { reports, pair } = values.rehearse
+  const { reports, pair, activeMs } = values.rehearse
     ? await playLocalRehearsal(plans, repository, adapter)
     : await playPair(plans, repository, adapter);
 
@@ -231,7 +244,7 @@ try {
     const plan = plans[0]!;
     const verdict = judge(plan, reports, pair);
     const rehearsal = values.rehearse ? judge(plan, reports, pair, { ignoreDistinctMachines: true }) : undefined;
-    const output = rehearsal ? { verdict, rehearsal, plan, reports, pair } : { verdict, plan, reports, pair };
+    const output = rehearsal ? { verdict, rehearsal, plan, reports, pair, activeMs } : { verdict, plan, reports, pair, activeMs };
     if (values["out-dir"]) {
       await mkdir(values["out-dir"], { recursive: true });
       await writeFile(join(values["out-dir"], `${plan.journey}.json`), JSON.stringify(output, null, 2) + "\n");
@@ -246,11 +259,11 @@ try {
   } else {
     const evaluated = judgeAll(plans, reports, pair);
     const rehearsal = values.rehearse ? judgeAll(plans, reports, pair, { ignoreDistinctMachines: true }) : undefined;
-    const output = rehearsal ? { ...evaluated, rehearsal, pair } : { ...evaluated, pair };
+    const output = rehearsal ? { ...evaluated, rehearsal, pair, activeMs } : { ...evaluated, pair, activeMs };
     if (values["out-dir"]) {
       await mkdir(values["out-dir"], { recursive: true });
       for (const item of evaluated.results) {
-        const record = { verdict: item.verdict, plan: item.plan, reports: item.reports, pair: item.pair };
+        const record = { verdict: item.verdict, plan: item.plan, reports: item.reports, pair: item.pair, activeMs };
         await writeFile(join(values["out-dir"], `${item.journey}.json`), JSON.stringify(record, null, 2) + "\n");
       }
     }

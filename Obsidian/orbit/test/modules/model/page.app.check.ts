@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { asks } from "../../../src/contracts/mention.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
@@ -18,7 +19,7 @@ const t = (chinese: string, english: string) => zh ? chinese : english, wait = (
 /** What stands below the edge of its page or dialog comes into sight first, as a wheel would bring it. */
 const press = async (label: string, words: string) => {
   const find = (words: string, look: boolean) => {
-    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
+    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
     if (found && !look) found.scrollIntoView({ block: "nearest" });
     return !!found;
   };
@@ -26,7 +27,7 @@ const press = async (label: string, words: string) => {
   await pane.run(find, words, false);
   if (scenario !== "phone") return pane.press(label, words);
   await wait(300);
-  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
+  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
   for (const [type, touchPoints] of [["touchStart", [{ x: at.x, y: at.y }]], ["touchEnd", []]] as const) await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
 };
 const flat = () => document.body.innerText.replace(/\s+/g, " ");
@@ -60,37 +61,52 @@ const into = async (selector: string, words: string) => {
 };
 const secret = '.orbit-dialog input[type="password"]', text = '.orbit-dialog input[type="text"]';
 const closed = () => pane.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
-const connect = async (label: string | null, typed: string) => {
+/** The first Escape gives back what was typed, the next one closes. */
+const leave = async () => { for (let turn = 0; turn < 3 && await pane.run(() => !!document.querySelector(".orbit-dialog")); turn += 1) { await pane.key("Escape", "Escape", 27); await wait(250); } await closed(); };
+/** A dialog that follows another stands in its place, so its title says which one it is. */
+const titled = (words: string) => pane.until("the dialog " + words, words => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes(words), words);
+const connect = async (typed: string) => {
   await press("connect", t("连接账号", "Connect an account"));
+  await pane.until("the provider choice", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [role="radio"]')].some(one => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    return one.innerText.trim() === "Google" && one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  }));
   await press("the provider", "Google");
-  if (label) await into(text, label);
+  await pane.until("Google chosen", () => document.querySelector<HTMLElement>('.orbit-dialog [role="radio"][aria-checked="true"]')?.innerText.trim() === "Google");
   await into(secret, typed);
 };
+/** On a computer the actions stand side by side, on a phone behind More. */
 const act = async (row: string, name: string) => {
-  await pane.run((row, name) => {
-    const line = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.innerText.includes(row))!;
+  const isBehind = await pane.run((row, name, more) => {
+    const line = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(one => one.querySelector<HTMLElement>(".orbit-setting-item-name")!.innerText.trim() === row);
+    if (!line) throw new Error("There is no " + row + ": " + [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].map(one => one.innerText).join("\n"));
     line.scrollIntoView({ block: "center" });
-    const found = [...line.querySelectorAll<HTMLElement>("button")].find(one => one.innerText.trim() === name || one.getAttribute("aria-label") === name || one.textContent?.trim() === name);
-    if (!found) throw new Error(row + " has no " + name + ": " + [...line.querySelectorAll("button")].map(one => one.outerHTML.slice(0, 160)).join("\n"));
+    const named = (words: string) => [...line.querySelectorAll<HTMLElement>("button")].find(one => one.getAttribute("aria-label") === words || one.textContent?.trim() === words), found = named(name) ?? named(more);
+    if (!found) throw new Error(row + " offers neither " + name + " nor " + more);
     found.dataset.hand = "";
-  }, row, name);
+    return !named(name);
+  }, row, name, t("更多", "More"));
   const where = () => pane.run(() => document.querySelector("[data-hand]")!.getBoundingClientRect().toJSON()) as Promise<DOMRect>;
   let box = await where();
   for (let still = 0; still < 2;) { await wait(60); const next = await where(); still = next.left === box.left && next.top === box.top && next.width === box.width ? still + 1 : 0; box = next; }
   const { left, top, width, height } = box;
   await pane.run(() => { delete document.querySelector<HTMLElement>("[data-hand]")!.dataset.hand; });
   await pane.click(left + width / 2, top + height / 2);
+  if (isBehind) await press(name, name);
 };
 const chooseModel = async (find: string, byKey = false) => {
-  await press("choose", t("选择模型", "Choose a model"));
+  await titled(t("选择模型", "Choose a model"));
+  await pane.until("a model of the account is marked", () => !!document.querySelector(".orbit-dialog [role=option][aria-selected=true]"));
   await into('.orbit-dialog input[role="combobox"]', find);
   await pane.until("the model is found", find => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(find), find);
   if (byKey) await pane.key("Enter", "Enter", 13); else await pane.clickOn(".orbit-dialog [role=option]");
+  const before = providers.asked.length;
   await press("use", t("用 ", "Use ") + find);
-  await closed();
+  await titled(t("内容发给谁", "Who receives what you ask"));
+  assert.equal(providers.asked.length, before, "nothing leaves the device before he agrees");
 };
 const agree = async () => {
-  await press("read", t("查看并决定", "Read and decide"));
+  await titled(t("内容发给谁", "Who receives what you ask"));
   await says(t("会发给 Google", "go to Google"));
   await pane.picture("terms");
   await press("agree", t("同意发送", "Agree"));
@@ -105,9 +121,10 @@ const kept = async (words: readonly string[]) => {
   }
   return found;
 };
+const readAndAgree = async () => { await press("read", t("查看并决定", "Read and decide")); await agree(); };
 const everyKey = [key, second, wrong];
-const nowhere = async () => {
-  assert.ok((await kept(["Work"])).length, "the search finds nothing at all, so it proves nothing");
+const nowhere = async (label: string) => {
+  assert.ok((await kept([label])).length, "the search finds nothing at all, so it proves nothing");
   assert.deepEqual(await kept(everyKey), []);
   const seen = await pane.run(() => document.documentElement.outerHTML + [...document.querySelectorAll("input")].map(one => one.value).join()) + await hand.run(() => JSON.stringify(localStorage) + JSON.stringify((window as any).app.plugins.plugins.orbit.running.orbit.problems.map(({ error }: any) => String(error?.stack))));
   assert.ok(!everyKey.some(one => seen.includes(one)), "a key stands in the page");
@@ -119,18 +136,37 @@ const flow: [string, () => Promise<void>][] = [
     await open();
     await says(t("还没有连接模型账号", "No model account is connected yet"));
     await pane.picture("empty");
-    await connect("Work", key);
+    await connect(key);
     await pane.picture("connect");
     if (scenario === "phone") await press("save the key", "Connect");
     else await pane.key("Enter", "Enter", 13);
-    await closed();
-    await says(t("Google，可用", "Google, ready"));
     await chooseModel("Gemini 4 Neon", scenario !== "phone");
-    await press("pay", t("用“Work”付费", "Pay with “Work”"));
     await agree();
-    await says(t("Google，使用中", "Google, in use"));
     await pane.until("nothing is left to do", () => !document.querySelector(".orbit-setting-todo"));
     await pane.picture("done");
+    if (scenario === "phone") {
+      const room = await pane.run(() => {
+        const item = [...document.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(row => row.innerText.includes("Google"))!;
+        const status = item.querySelector<HTMLElement>(".orbit-setting-item-beside")!, box = status.getBoundingClientRect();
+        const bounds = item.getBoundingClientRect();
+        const controls = [...item.querySelectorAll("button")].map(button => {
+          const rect = button.getBoundingClientRect(), words = button.querySelector(".orbit-unfolding-action-words:not([data-unseen])");
+          if (!words || getComputedStyle(words).visibility !== "visible" || !words.getClientRects().length) return rect;
+          const range = document.createRange();
+          range.selectNodeContents(words);
+          const text = range.getBoundingClientRect();
+          return { left: Math.min(rect.left, text.left), right: Math.max(rect.right, text.right), top: rect.top, bottom: rect.bottom };
+        }).filter(rect => rect.right > rect.left && rect.bottom > rect.top);
+        const overlap = controls.some((a, index) => [box, ...controls.slice(index + 1)].some(b => Math.min(a.bottom, b.bottom) > Math.max(a.top, b.top) && Math.min(a.right, b.right) > Math.max(a.left, b.left)));
+        return { lines: Math.round(box.height / parseFloat(getComputedStyle(status).lineHeight)), overlap, outside: controls.some(rect => rect.right > bounds.right + 1 || rect.left < bounds.left - 1) };
+      });
+      assert.deepEqual(room, { lines: 1, overlap: false, outside: false });
+      await act("Google", "More");
+      await pane.until("all account actions in one menu", () => document.querySelectorAll(".orbit-menu-line").length === 4);
+      const labels = await pane.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].map(line => line.innerText.trim()));
+      assert.deepEqual(labels, ["Check again", "Enter another key", "Rename", "Remove"]);
+      await pane.key("Escape", "Escape", 27);
+    }
   }],
   ["another model and another level, by the words of the sentence", async () => {
     await press("the level", t("中", "Medium"));
@@ -138,28 +174,32 @@ const flow: [string, () => Promise<void>][] = [
     await says(t("思考档位为 高", "thinking level High").replace(" 高", "高"));
   }],
   ["the one in use of two is removed: the other is offered by name and pays only after a press", async () => {
-    await connect("Home", second);
+    await connect(second);
     await press("save", t("连接", "Connect"));
     await closed();
-    await act("Work", t("移除", "Remove"));
+    await act("Google 2", t("改名", "Rename"));
+    await into(text, "Home");
+    await press("save", t("保存", "Save"));
+    await closed();
+    await act("Google", t("移除", "Remove"));
     await says(t("不能撤销", "can't be undone"));
     await pane.picture("remove");
-    await press("remove", t("移除“Work”", "Remove “Work”"));
+    await press("remove", t("移除“Google”", "Remove “Google”"));
     await closed();
-    await says(t("“Work”已经移除", "“Work” was removed"));
+    await says(t("“Google”已经移除", "“Google” was removed"));
     await pane.picture("other");
     await press("the other", t("用“Home”付费", "Pay with “Home”"));
-    await agree();
+    await readAndAgree();
   }],
   ["after a restart all of it is there, and no key stands anywhere that can be read", async () => {
-    await nowhere();
+    await nowhere("Home");
     pane = hand;
     await session.relaunch();
     await ready();
     await pastFirstPage(hand);
     await open();
-    await says(t("Google，使用中", "Google, in use"));
-    await nowhere();
+      await says(t("Google，使用中", "Google, in use"));
+    await nowhere("Home");
   }],
   ["the last one goes, its key too, and the page asks for an account", async () => {
     await act("Home", t("移除", "Remove"));
@@ -173,19 +213,25 @@ const flow: [string, () => Promise<void>][] = [
 const trouble: [string, () => Promise<void>][] = [
   ["a wrong key is refused in a sentence, the field is empty, and the right one works in the same dialog", async () => {
     await open();
-    await connect("Work", wrong);
+    await connect(wrong);
     await press("connect", "Connect");
-    await says("Google refuses the key of “Work”");
+    await says("Google refuses the key of “Google”");
     assert.equal(await pane.run(selector => document.querySelector<HTMLInputElement>(selector)!.value, secret), "");
     await pane.picture("wrong-key");
     await into(secret, key);
     await press("save", "Save and check");
-    await closed();
-    await says("Google, ready");
+    await chooseModel("Gemini 4 Neon");
+    await agree();
+  }],
+  ["a pasted key shows whose it is, so that nobody has to say it", async () => {
+      await press("connect", "Connect an account");
+    await into(secret, second);
+    await pane.until("the provider is chosen", () => document.querySelector<HTMLElement>(".orbit-dialog [role=radio][aria-checked=true]")?.innerText.trim() === "Google");
+    await leave();
   }],
   ["a key of another provider never leaves", async () => {
     const before = providers.asked.length;
-    await connect("Other", sampleKeys.anthropic);
+    await connect(sampleKeys.anthropic);
     await press("connect", "Connect");
     await says("looks like a key of Anthropic");
     assert.equal(providers.asked.length, before);
@@ -193,41 +239,41 @@ const trouble: [string, () => Promise<void>][] = [
     await closed();
   }],
   ["a provider that is busy or gives no usable answer is said, and Check again goes on", async () => {
-    for (const [mood, words] of [["busy", "takes no more requests just now"], ["portal", "gave no usable answer"]] as const) {
+    for (const [mood, words, name] of [["busy", "takes no more requests just now", "Google 2"], ["portal", "gave no usable answer", "Google 3"]] as const) {
       providers.mood = mood;
-      await connect(mood, second);
+      await connect(second);
       await press("connect", "Connect");
       await says(words);
       await pane.picture(mood);
       providers.mood = "answers";
       await press("again", "Check again");
       await closed();
-      await says(mood);
+      await says(name + " Google, ready");
     }
   }],
   ["a provider that never answers ends by itself, also when the dialog was closed, and the account says so", async () => {
     providers.mood = "silent";
-    await connect("Slow", second);
+    await connect(second);
     await press("connect", "Connect");
-    await says("Slow");
+    await wait(500);
     await pane.key("Escape", "Escape", 27);
     await closed();
-    for (const end = Date.now() + 26_000; Date.now() < end && !(await pane.run(flat)).includes("nobody knows yet whether “Slow” works"); await wait(300));
-    await says("nobody knows yet whether “Slow” works");
+    for (const end = Date.now() + 26_000; Date.now() < end && !(await pane.run(flat)).includes("nobody knows yet whether “Google 4” works"); await wait(300));
+    await says("nobody knows yet whether “Google 4” works");
     providers.mood = "answers";
-    await act("Slow", "Check again");
-    await says("Slow Google, ready");
+    await act("Google 4", "Check again");
+    await says("Google 4 Google, ready");
   }],
   ["without a network the way out is to check again", async () => {
     await hand.run(() => { Object.defineProperty(navigator, "onLine", { value: false, configurable: true }); const { request } = (window as any).require("https"); (window as any).route = request; (window as any).require("https").request = () => { throw new Error("offline"); }; });
-    await connect("Away", second);
+    await connect(second);
     await press("connect", "Connect");
-    await says("“Away”");
+    await says("“Google 5”");
     await pane.picture("offline");
     await hand.run(() => { Object.defineProperty(navigator, "onLine", { value: true, configurable: true }); (window as any).require("https").request = (window as any).route; });
     await press("again", "Check again");
     await closed();
-    await nowhere();
+    await nowhere("Google 5");
   }],
 ];
 
@@ -244,7 +290,7 @@ const everywhere = async (name: string, frame: string) => {
         const place = document.querySelector<HTMLElement>(selector);
         if (!place) return ["it is not there"];
         const { left, right } = place.getBoundingClientRect();
-        return [...place.querySelectorAll<HTMLElement>(".orbit")].filter(one => { const box = one.getBoundingClientRect(); return box.width > 1 && getComputedStyle(one).visibility !== "hidden" && !one.closest("[data-unseen], [role=listbox], .orbit-dialog-edge") && (box.left < left - 1 || box.right > right + 1 || one.matches("p") && one.scrollWidth > one.clientWidth + 1); }).map(one => one.className).slice(0, 5);
+        return [...place.querySelectorAll<HTMLElement>(".orbit")].filter(one => { const box = one.getBoundingClientRect(), style = getComputedStyle(one); return box.width > 1 && style.visibility !== "hidden" && !one.closest("[data-unseen], [role=listbox], .orbit-dialog-edge") && !(one.matches(".orbit-unfolding-action:not([data-named]) > .orbit-unfolding-action-words") && style.position === "absolute") && (box.left < left - 1 || box.right > right + 1 || one.matches("p") && one.scrollWidth > one.clientWidth + 1); }).map(one => one.className).slice(0, 5);
       }, frame);
       await hand.picture(`${name}-${dark ? "dark" : "light"}-${width}`);
       assert.deepEqual(leaves, [], `${name} at ${width}`);
@@ -257,20 +303,18 @@ const looks: [string, () => Promise<void>][] = [
     await open();
     await says(t("还没有连接模型账号", "No model account is connected yet"));
     await everywhere("empty", page);
-    await connect("Work", key);
+    await connect(key);
     await everywhere("connect", dialog);
     await press("connect", t("连接", "Connect"));
-    await closed();
+    await titled(t("选择模型", "Choose a model"));
   }],
   ["the models with their reasons, and the terms", async () => {
-    await press("choose", t("选择模型", "Choose a model"));
+    await everywhere("models", dialog);
     await into('.orbit-dialog input[role="combobox"]', "Gemini 4 Neon");
     await pane.clickOn(".orbit-dialog [role=option]");
     await everywhere("model", dialog);
     await press("use", t("用 ", "Use ") + "Gemini 4 Neon");
-    await closed();
-    await press("pay", t("用“Work”付费", "Pay with “Work”"));
-    await press("read", t("查看并决定", "Read and decide"));
+    await titled(t("内容发给谁", "Who receives what you ask"));
     await says(t("会发给 Google", "go to Google"));
     await everywhere("terms", dialog);
     await press("agree", t("同意发送", "Agree"));
@@ -278,21 +322,42 @@ const looks: [string, () => Promise<void>][] = [
     await everywhere("done", page);
   }],
   ["what the month has cost, by model and account, and a question that was turned away for want of credit", async () => {
-    const ask = (name: string, used: object | null, refused?: string) => hand.run(async (name, used, refused) => {
-      const { orbit } = (window as any).app.plugins.plugins.orbit.running, call = async (id: string, input: object) => (await orbit.me.call(orbit.named(id), input)).out;
-      const { terms: { model, level, seal } } = await call("model.status", {}), request = "request:" + name;
-      await call("model.reserve-request", { request, exchange: name, model, level, seal, bytes: 9_000, asked: 4_000 });
-      await call("model.settle-request", { request, exchange: name, used, ...refused && { refused } });
-    }, name, used, refused);
-    await ask("one", { read: 48_200, reread: 0, cacheWrite: 0, written: 2_310, cost: 179_250 });
-    await ask("two", { read: 1_200, reread: 0, cacheWrite: 0, written: 900, cost: 17_100 });
+    const ask = async (key: string, used: { read: number; written: number } | null) => {
+      const words = "@{AlphainO} How much is left?";
+      const { asker, item } = await hand.run(async words => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const { out: { tasks } } = await orbit.me.call(orbit.named("task.create"), { title: "Check the bill" });
+        const { out: { comment } } = await orbit.me.call(orbit.named("comment.create"), { on: { item: tasks[0] }, text: words });
+        return { asker: orbit.me.me, item: comment };
+      }, words);
+      const [question] = asks({ key, asker, words, names: [], to: [{ agent: { person: asker, agent: "alphaino" }, wish: null }],
+        about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }], answer: "reply" });
+      if (!used) providers.refuse(402);
+      await hand.run(async request => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running, send = orbit.named("agent.create-request");
+        const { plan } = await orbit.me.call(send, request, { dry: true });
+        await orbit.me.call(send, request, { plan: plan.seal, press: orbit.press() });
+      }, { ask: question!, until: new Date(Date.now() + 60_000).toISOString() });
+      if (used) {
+        const sent = await Promise.race([providers.next(), wait(9_000).then(() => assert.fail("the request never arrived"))]);
+        sent.say("Two items.");
+        sent.end(used);
+      }
+      await hand.until("the request ended", id => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const rows = orbit.part("agent").of.collections.find((one: { id: string }) => one.id === "agent.requests");
+        return ["answered", "failed"].includes(orbit.me.get(rows, id)?.state);
+      }, question!.request);
+    };
+    await ask("one", { read: 48_200, written: 2_310 });
+    await ask("two", { read: 1_200, written: 900 });
     await says(t("本月到现在约 0.20 美元", "has spent about $0.20 so far this month"));
     await press("the month", t("约 0.20 美元", "about $0.20"));
     await says(t("2 次请求", "requests: 2"));
     await everywhere("month", dialog);
     await pane.key("Escape", "Escape", 27);
     await closed();
-    await ask("three", null, "used-up");
+    await ask("three", null);
     await says(t("额度或余额用完了", "its allowance or credit is used up"));
     await everywhere("used-up", page);
   }],
@@ -306,6 +371,10 @@ const phone: [string, () => Promise<void>][] = [
     await wait(2_500);
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
+    if (await hand.run(() => [...document.querySelectorAll<HTMLElement>(".notice button")].some(one => one.innerText.trim() === "Keep as copy"))) {
+      await hand.press("the isolated vault is a copy", "Keep as copy");
+      await hand.until("the provider can be reached", () => !document.querySelector(".notice button"));
+    }
     await pastFirstPage(hand);
     assert.deepEqual(await hand.run(() => {
       const { services } = (window as any).app.plugins.plugins.orbit;
@@ -313,6 +382,15 @@ const phone: [string, () => Promise<void>][] = [
     }), ["phone", true, false]);
   }],
   flow[0]!,
+  ["the actions of an account stand behind one sign, and another name for the one that pays is read once more", async () => {
+    await act("Google", t("改名", "Rename"));
+    await into(text, "Work");
+    await press("save", t("保存", "Save"));
+    await closed();
+    await readAndAgree();
+    await says(t("Google，使用中", "Google, in use"));
+    await pane.picture("accounts");
+  }],
   ["the device budget and the length of an answer both apply on the phone", async () => {
     assert.deepEqual(await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -323,7 +401,7 @@ const phone: [string, () => Promise<void>][] = [
       return [blocked, terms?.month.limit, terms?.answer, terms?.accountLabel];
     }), [null, 7, 8000, "Work"]);
     await says("7 US dollars");
-    await nowhere();
+    await nowhere("Work");
     await press("the length", "as long as the question needs");
     await press("briefly", "Short");
     await says("AlphainO answers briefly");

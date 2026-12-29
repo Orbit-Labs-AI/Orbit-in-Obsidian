@@ -1,27 +1,27 @@
+import { watchPoint } from "../../shared/points.ts";
 import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
-import { implement, type Item } from "../../kernel/index.ts";
+import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
 import { asking } from "./ask.ts";
 import { deciding } from "./decide.ts";
 import { listing } from "./list.ts";
+import { handingIn } from "./hand-in.ts";
+import { reviewTies } from "./ties.ts";
+import { listingSteps } from "./timeline.ts";
 import { Names } from "./names.ts";
 import { page } from "./page.ts";
+import { reviewReferences } from "./reference.ts";
 import { Reviews } from "./read.ts";
 import { waitingReviews } from "./waiting.ts";
 
 export default implement(reviewModule, context => {
-  let registers: readonly Item<Record<string, never>, FileRegister>[] = [];
-  const { promise, resolve } = Promise.withResolvers<void>();
-  context.defer(context.items(fileRegister, items => { registers = items; resolve(); }));
-
+  const register = watchPoint(context, fileRegister);
   const getRegister = async (): Promise<FileRegister | undefined> => {
-    await promise;
-    const first = registers[0];
-    if (!first) return undefined;
-    return first.code ?? await first.load();
+    await register.ready;
+    return register.now;
   };
   const reads = new Reviews(context, getRegister), names = new Names(context);
 
@@ -32,11 +32,13 @@ export default implement(reviewModule, context => {
   }
 
   return {
-    operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads) },
+    operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads), ...handingIn(context, reads), ...listingSteps(context, reads) },
     gives: {
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),
-      "review.waiting": waitingReviews(context, reads),
+      "review.reference": reviewReferences(reads),
+      "review.ties": reviewTies(context, reads),
+      "review.waiting": waitingReviews(context, reads, names),
     },
   };
 });

@@ -1,10 +1,10 @@
 import type { ExportNoteRef } from "../../platform/export-adapter.ts";
-import { Advanced, AlertBar, asWritten, counted, Disclosure, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, Switch, type Child, type Life, type Words } from "../../ui/index.ts";
+import { asWritten, counted, Disclosure, EditableWord, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, type Change, type Child, type Fold, type Life, type Place, type Words } from "../../ui/index.ts";
 import type { ExportModule } from "./module.ts";
-import { more, paper } from "./options.ts";
+import { more, PAPER_CHOICES, saving } from "./options.ts";
+import { MAX_PAGE_MM } from "./pdf/settings.ts";
 import { ExportSession, type Format } from "./session.ts";
 import { drawSheet } from "./sheet.ts";
-import { isCjkLanguage } from "./word/themes.ts";
 
 const words = {
   title: ["导出“{title}”", "Export {title}"],
@@ -13,82 +13,112 @@ const words = {
   several: ["多篇笔记", "Several notes"],
   merge: ["合并为一个文件", "One file"],
   separate: ["每篇笔记一个文件", "One file for each note"],
+  paper: ["纸张", "Paper"],
+  size: ["纸张大小", "Paper size"],
+  width: ["宽度", "Width"],
+  height: ["高度", "Height"],
+  mm: ["毫米", "mm"],
+  dims: ["{width} × {height} 毫米", "{width} × {height} mm"],
+  wide: ["宽 {width} 毫米", "{width} mm wide"],
+  orientation: ["方向", "Orientation"],
+  portrait: ["纵向", "Portrait"],
+  landscape: ["横向", "Landscape"],
   pages: ["页面", "Pages"],
   all: ["全部页面", "All pages"],
+  allOf: ["全部 {pages}", "All {pages}"],
   some: ["部分页面", "Some pages"],
+  someOf: ["第 {range} 页", "Pages {range}"],
   range: ["哪些页面", "Which pages"],
-  how: ["例如 2-5, 8。也可以单击预览中的一页作为开头，按住 Shift 单击另一页作为结尾。", "Such as 2-5, 8. Or click a page of the preview to start there, and Shift-click another to end there."],
-  open: ["保存后打开", "Open when saved"],
-  holds: ["边距、内容、分页、页眉页脚、字体和链接", "margins, content, page breaks, header and footer, fonts and links"], groups: ["不常用的选择", "Choices that are rarely needed"],
-  links: ["这份 PDF 会包含仓库的名称和所链接笔记的路径。", "The PDF will hold the name of the vault and the paths of the linked notes."],
-  plain: ["仅保留文字", "Text only"],
+  how: ["例如 2-5, 8。也可以在预览中按一页下面的页码，去掉或加回这一页。", "Such as 2-5, 8. Or press the number below a page of the preview to leave it out or take it back."],
+  sheets: ["写入文件的页面，按回车放大", "Pages that go into the file; Enter shows one larger"],
+  changed: ["改过 {count} 项，可以{reset}。", "{count} of these have been changed; {reset}."],
+  reset: ["恢复默认", "Reset them"],
+  resets: ["改过的选项", "Changed choices"],
+  links: ["链接会带上仓库名称和笔记路径，可以改为{plain}。", "Links carry the name of the vault and the paths of notes; you can keep the {plain}."],
+  linksName: ["指向其他笔记的链接", "Links to other notes"],
+  plain: ["仅保留文字", "text only"],
+  rare: ["不常用的选择", "Choices that are rarely needed"],
+  changes: ["Word 中有 {count} 处不同", "{things} in Word"],
+  goesOn: ["后面的内容这里不再显示，导出的文件是完整的。", "The rest is not shown here; the file will hold all of it."],
+  vault: ["Word 文件会保存在这个仓库里。PDF 要在电脑上的 Obsidian 中导出。", "The Word file will be saved in this vault. For a PDF, use Obsidian on a computer."],
   drawing: ["正在排版…", "Laying out the pages…"],
   reading: ["正在读取笔记…", "Reading the notes…"],
-  noLook: ["预览没有生成：{why}", "The preview could not be made: {why}"],
+  noLook: ["无法生成预览：{why}", "Could not generate preview: {why}"],
   again: ["重试", "Try again"],
-  facts: ["{pages}，每页 {width} × {height} 毫米，{size}。", "{pages} of {width} × {height} mm, {size}."],
-  chosen: ["导出第 {range} 页，共 {count} 页。", "Exports {range}: {pages}."],
-  word: ["{file}，{language}。", "{file}, in {language}."],
-  holding: ["{file}，{language}，含{things}。", "{file}, in {language}, with {things}."],
-  chinese: ["中文", "Chinese"],
-  english: ["英文", "English"],
-  changes: ["Word 中有 {count} 项不同", "{things} in Word"],
-  same: ["内容都会写进 Word，没有省略。", "Everything goes into Word; nothing is left out."],
-  goesOn: ["后面的内容这里不再显示，导出的文件是完整的。", "The rest is not shown here; the file will hold all of it."],
-  vault: ["这台设备可以导出 Word，文件会保存在这个仓库里；PDF 要在电脑上的 Obsidian 中导出。", "This device can export to Word, and the file will be saved in this vault. For a PDF, use Obsidian on a computer."],
 } satisfies Record<string, Words>;
 
 const LOOK = "orbit-export-look";
-const NAMES = [["headings", "个标题", "heading", "headings"], ["tables", "个表格", "table", "tables"], ["formulas", "个公式", "formula", "formulas"], ["pictures", "张图片", "picture", "pictures"], ["footnotes", "条脚注", "footnote", "footnotes"]] as const;
+/** While pages of before are in sight, a new layout says so only when it takes long. */
+const PATIENT_MS = 400;
+const PAPERS = Object.entries(PAPER_CHOICES).map(([id, label]) => ({ id, label }));
 const sizeOf = (bytes: number) => bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 const pagesOf = (count: number) => counted(count, "页", "page", "pages");
 const place = (key: string, fill: (element: HTMLElement, life: Life) => void) => h(Native, { key, mount: (element, life) => { element.classList.add(LOOK); fill(element, life); } });
+const word = (key: string, name: Words, change: Change, value?: Words, wrong?: Words | null) => h(EditableWord, { key, name, change, ...value && { value }, ...wrong && { wrong } });
 
-function facts(session: ExportSession): Words | null {
-  if (session.isWord) {
-    const { found: { doc, stats } } = session.look.value!, things = NAMES.flatMap(([key, zh, one, many]) => stats[key] ? [counted(stats[key], zh, one, many)] : []);
-    const said = { file: `${doc.meta.title ?? session.title}.docx`, language: isCjkLanguage(doc.meta.language) ? words.chinese : words.english };
-    return things.length ? fill(words.holding, { ...said, things: [things.map(([zh]) => zh).join("、"), things.map(([, en]) => en).join(", ")] }) : fill(words.word, said);
-  }
-  const { info: { pages, widthMm, heightMm }, bytes } = session.printed.value!, { ok, ranges, text, count } = session.chosen.value;
-  const all = fill(words.facts, { pages: pagesOf(pages), width: Math.round(widthMm), height: Math.round(heightMm), size: sizeOf(bytes.length) }), some = fill(words.chosen, { range: text, count, pages: pagesOf(count) });
-  return ok && ranges.length ? [all[0] + some[0], `${all[1]} ${some[1]}`] : all;
+/** One line of facts, however many there are. */
+const listed = (facts: readonly Place[]) => {
+  const names = facts.map((_, index) => `{fact${index}}`);
+  return sentence([names.join("，"), names.join(", ")] as Words, Object.fromEntries(facts.map((fact, index) => [`fact${index}`, fact])), "side");
+};
+
+function pagesWord(session: ExportSession): Child {
+  const { pages, range, chosen: { value: { ok, text } } } = session, printed = session.printed.value;
+  const value = pages.value === "some" && ok && text ? fill(words.someOf, { range: text }) : pages.value === "some" && !printed ? words.some : printed ? fill(words.allOf, { pages: pagesOf(printed.info.pages) }) : words.all;
+  return word("pages", words.pages, { slip: close => [
+    h(Segmented, { key: "mode", label: words.pages, along: "column", value: pages, options: [{ id: "all", label: words.all }, { id: "some", label: words.some }], onPick: id => { if (id === "all") close(); } }),
+    pages.value === "some" && h(PlainField, { key: "range", label: words.range, value: range, note: words.how, placeholder: asWritten("2-5, 8"), problem: session.refuse() ?? undefined, first: true, onCommit: close }),
+  ] }, value, session.refuse());
+}
+
+function sizeWord({ options }: ExportSession): Child {
+  const { customWidth, customHeight, pageSize } = options.now.value, long = pageSize === "Single", width = Math.round(customWidth), height = Math.round(customHeight);
+  return word("size", words.size, { slip: close => [
+    h(PlainField, { key: "width", label: words.width, value: options.text("customWidth"), kind: "number", min: 30, max: 3000, unit: words.mm, first: true, onCommit: close }),
+    !long && h(PlainField, { key: "height", label: words.height, value: options.text("customHeight"), kind: "number", min: 30, max: MAX_PAGE_MM, unit: words.mm, onCommit: close }),
+  ] }, long ? fill(words.wide, { width }) : fill(words.dims, { width, height }));
+}
+
+function facts(session: ExportSession, module: ExportModule): Child {
+  const { options, isWord, separate } = session, { pageSize, landscape } = options.now.value, printed = session.printed.value, flag = options.flag("landscape");
+  const several = session.files.length > 1 ? [word("several", words.several, { options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }], value: options.text("multiMode") })] : [];
+  if (isWord) return several.length ? listed(several) : module.wordAdapter.isMobile && sentence(words.vault, {}, "side");
+  return listed([
+    ...several,
+    word("paper", words.paper, { options: PAPERS, value: options.text("pageSize") }),
+    pageSize === "Custom" || pageSize === "Single" ? sizeWord(session) : word("orientation", words.orientation, { turn: () => { flag.value = !flag.peek(); } }, landscape ? words.landscape : words.portrait),
+    ...separate ? [] : [pagesWord(session), ...printed && !session.chosen.value.text ? [asWritten(sizeOf(printed.bytes.length))] : []],
+  ]);
 }
 
 function preview(session: ExportSession): Child {
-  const { isWord } = session, why = session.failed.value, doing = session.doing.value, ready = isWord ? session.look.value : session.printed.value;
-  const waits = doing ?? (session.drawing.value || !ready ? isWord ? words.reading : words.drawing : null);
-  const now = session.options.now.value, look = session.look.value;
+  const { isWord } = session, why = session.failed.value, look = session.look.value, doing = session.doing.value, stands = isWord ? look : session.printed.value;
   return [
-    !isWord && now.internalLinks === "obsidian" && session.vaultLinks.value > 0 && h(AlertBar, { key: "links", text: words.links, exits: [{ label: words.plain, onPress: () => { session.options.text("internalLinks").value = "plain"; } }] }),
+    !isWord ? place("pdf", (element, life) => { element.dataset.sheets = ""; session.show(element, life); })
+      : look ? place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula, look.found.later); })
+      : place("blank", () => {}),
     why ? h(FailedState, { key: "failed", cause: fill(words.noLook, { why }), retry: { label: words.again, onPress: () => { session.draw(); } } })
-      : waits ? h(LoadingState, { key: "waits", kind: "inline", label: waits, delay: 0, deadline: 0 }) : sentence(facts(session)!, {}, "side"),
-    !isWord ? place("pdf", (element, life) => { session.show(element, life); })
-      : !look ? place("blank", () => {})
-      : place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula); }),
+      : (doing || session.drawing.value || !stands) && h(LoadingState, { key: "waits", kind: "inline", label: doing ?? (isWord ? words.reading : words.drawing), delay: stands && !doing ? PATIENT_MS : 0, deadline: 0 }),
     isWord && look && !session.whole.value && sentence(words.goesOn, {}, "side"),
   ];
 }
 
-function leftOut(session: ExportSession): Child {
-  const look = session.look.value;
-  if (!look) return null;
-  const { omissions } = look.found, { length: count } = omissions;
-  if (!count) return sentence(words.same, {}, "side");
-  const says = fill(words.changes, { count, things: counted(count, "处不同", "difference", "differences") });
-  return h(Disclosure, { key: "changes", label: says, place: "export.changes", folds: [{ id: "changes", says, waits: true, draw: () => omissions.map(({ message: { zh, en } }) => sentence(asWritten("{what}"), { what: [zh, en] as Words }, "side")) }] });
+function folds(session: ExportSession, module: ExportModule): readonly Fold[] {
+  const { options, isWord } = session, omissions = session.look.value?.found.omissions ?? [], { length: count } = omissions;
+  if (!isWord) return more.map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) }));
+  return [
+    ...count ? [{ id: "changes", says: fill(words.changes, { count, things: counted(count, "处不同", "difference", "differences") }), draw: () => omissions.map(({ message: { zh, en } }) => sentence(asWritten("{what}"), { what: [zh, en] as Words }, "side")) }] : [],
+    ...module.wordAdapter.isMobile ? [] : [{ id: saving.id, says: saving.title, draw: () => options.draw(saving) }],
+  ];
 }
 
-function choices(session: ExportSession, module: ExportModule): Child {
-  const { options, isWord, separate } = session;
+/** What a person should know before the file leaves, each with the word that changes it. */
+function told({ options, isWord, vaultLinks }: ExportSession): Child {
+  const count = options.changed.value, plain = options.text("internalLinks");
+  if (isWord) return null;
   return [
-    module.canPrint && h(Segmented, { key: "format", label: words.format, value: session.format, options: [{ id: "pdf", label: asWritten("PDF") }, { id: "docx", label: asWritten("Word") }] }),
-    session.files.length > 1 && h(Segmented, { key: "several", label: words.several, along: "column", value: options.text("multiMode"), options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }] }),
-    !isWord && options.draw(paper, separate ? [] : [{ id: "pages", name: words.pages, change: { options: [{ id: "all", label: words.all }, { id: "some", label: words.some }], value: session.pages } }]),
-    !isWord && !separate && session.pages.value === "some" && h(PlainField, { key: "range", label: words.range, value: session.range, note: words.how, placeholder: asWritten("2-5, 8"), problem: session.refuse() ?? undefined }),
-    module.wordAdapter.isMobile ? sentence(words.vault, {}, "side") : h(Switch, { key: "open", label: words.open, on: options.flag("openAfterExport") }),
-    isWord ? leftOut(session) : h(Advanced, { key: "more", holds: words.holds, changed: options.changed.value, onReset: () => { options.reset(); }, place: "export" },
-      h(Disclosure, { label: words.groups, place: "export.groups", folds: more.map(group => ({ id: group.id, says: group.title, draw: () => options.draw(group) })) })),
+    count > 0 && sentence(words.changed, { count: asWritten(String(count)), reset: word("reset", words.resets, { turn: () => { options.reset(); } }, words.reset) }, "side"),
+    plain.value === "obsidian" && vaultLinks.value > 0 && sentence(words.links, { plain: word("plain", words.linksName, { turn: () => { plain.value = "plain"; } }, words.plain) }, "side"),
   ];
 }
 
@@ -97,7 +127,13 @@ export function openSession(module: ExportModule, files: readonly ExportNoteRef[
   const { here, host } = module.ui, life = host.life.child(), session = new ExportSession(module, life, files, title, format);
   const layer = openDialog(here, host.life, {
     key: `export:${files.map(({ path }) => path).join("\n")}`, title: fill(words.title, { title }), start: {}, width: "large",
-    draw: () => [preview(session), choices(session, module)],
+    draw: () => [
+      module.canPrint && h(Segmented, { key: "format", label: words.format, value: session.format, options: [{ id: "pdf", label: asWritten("PDF") }, { id: "docx", label: asWritten("Word") }] }),
+      facts(session, module),
+      preview(session),
+      h(Disclosure, { key: "rare", label: words.rare, place: session.isWord ? "export.word" : "export.pdf", folds: folds(session, module) }),
+      told(session),
+    ],
     save: { label: words.save, run: () => session.save(), refuse: () => session.refuse(), stops: true },
     onClose: () => { life.end(); if (layer) module.dialogs.delete(layer); },
   });

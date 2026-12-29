@@ -7,11 +7,57 @@
     gap: 4px 12px;
   }
 
+  /* The row hangs, not its first button: so each line of it begins with a sign at the edge. */
+  .orbit-action-row:has(> .orbit-button:first-child) {
+    margin-inline-start: -10px;
+  }
+
+  .orbit-action-row > .orbit-button[data-tone="quiet"]:first-child {
+    margin-inline-start: 0;
+  }
+
+  .orbit-action-row > .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
+    margin-inline-start: 10px;
+  }
+
   .orbit-action-row-end {
     display: flex;
     align-items: center;
     gap: 4px 12px;
     margin-inline-start: auto;
+  }
+
+  /* A sentence with signs at the end: they keep to its first line and to one right edge, however many lines it takes. */
+  .orbit-action-row:has(> .orbit-sentence-pattern:first-child + .orbit-action-row-end > .orbit-unfolding-action) {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+
+  .orbit-action-row > .orbit-sentence-pattern:first-child:has(+ .orbit-action-row-end > .orbit-unfolding-action) {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    margin-block: max(0px, calc((var(--orbit-target) - 1lh) / 2));
+  }
+
+  .orbit-action-row > .orbit-sentence-pattern:first-child + .orbit-action-row-end:has(> .orbit-unfolding-action) {
+    flex: none;
+    gap: 0;
+  }
+
+  .orbit-action-row-end > .orbit-unfolding-action + .orbit-button {
+    margin-inline-start: 8px;
+  }
+
+  /* A state with its acts and one sign that puts it away. */
+  .orbit-action-row:has(> .orbit-state-mark:first-child ~ .orbit-action-row-end > .orbit-unfolding-action:only-child) {
+    position: relative;
+    padding-inline-end: var(--orbit-target);
+  }
+
+  .orbit-action-row > .orbit-state-mark:first-child ~ .orbit-action-row-end:has(> .orbit-unfolding-action:only-child) {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
   }
 
   .orbit-action-row-end > .orbit-button[data-tone="quiet"]:first-child {
@@ -20,5 +66,9 @@
 
   .orbit-action-row-end > .orbit-button[data-tone="quiet"]:last-child {
     margin-inline-end: -10px;
+  }
+
+  .orbit-action-row-end > .orbit-unfolding-action[data-words="icon"]:last-child {
+    margin-inline-end: var(--orbit-hang);
   }
 }

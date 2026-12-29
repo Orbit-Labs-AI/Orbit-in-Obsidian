@@ -1,7 +1,9 @@
-import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramFolderSections, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
+import { vaultPathInput } from "../../shared/path.ts";
+import { watchPoint } from "../../shared/points.ts";
+import { diagramFitWidth, diagramFolderSections, diagramFullSizeButton, diagramHost, diagramModule, diagramOrbitTheme, type DiagramHost, type DiagramNoteRead, type DiagramSettings } from "../../contracts/diagram.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { saveAs, surroundingsChanged } from "../../contracts/services.ts";
-import { files, filesChanged, implement, Refusal, type Context, type Item, type Look, type Point } from "../../kernel/index.ts";
+import { files, filesChanged, implement, Refusal, type Context, type Look } from "../../kernel/index.ts";
 import { createDiagramChecker } from "../../shared/diagram/check.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { createDiagramFullView, DIAGRAM_WORDS } from "./full-view.ts";
@@ -19,7 +21,7 @@ function cleanTarget(raw: string): { readonly path: string; readonly invalid: bo
   if (singleLine && trimmed.startsWith("file:")) {
     return { path: trimmed, invalid: false, looksLikeFile: true, isKey: true };
   }
-  const path = trimmed.replaceAll("\\", "/").replace(/^\.?\/+/, "").replace(/\/+$/, "").normalize("NFC");
+  const path = vaultPathInput(trimmed.replace(/^\.[\\/]+/, "")).normalize("NFC");
   const parts = path.split("/");
   const invalid = !path || parts.some(part => !part || part === "." || part === ".." || part.includes("\0"));
   const looksLikeFile = singleLine && /\.(md|canvas)$/i.test(path);
@@ -56,29 +58,13 @@ export default implement(diagramModule, context => {
     }
   });
   let stopSectionsWatch: (() => void) | null = null;
-  let sectionGen = 0;
-  context.defer(() => { stopSectionsWatch?.(); stopSectionsWatch = null; optionalHost(context)?.setFolderSections?.(null); });
-  context.defer(context.items(diagramFolderSections, items => {
-    const gen = ++sectionGen;
+  context.defer(() => { stopSectionsWatch?.(); optionalHost(context)?.setFolderSections?.(null); });
+  watchPoint(context, diagramFolderSections, provider => {
     stopSectionsWatch?.();
-    stopSectionsWatch = null;
-    const first = items[0];
-    if (!first) { optionalHost(context)?.setFolderSections?.(null); return; }
-    const apply = (provider: DiagramFolderSections) => {
-      if (gen !== sectionGen || context.signal.aborted) return;
-      optionalHost(context)?.setFolderSections?.(provider);
-      stopSectionsWatch = provider.watch?.(() => { optionalHost(context)?.refreshFolderMaps?.(); }) ?? null;
-    };
-    if (first.code) apply(first.code);
-    else void first.load().then(apply, () => {});
-  }));
-  const listed = <Data, Code>(point: Point<Data, Code>) => {
-    let items: readonly Item<Data, Code>[] = [];
-    const { promise, resolve } = Promise.withResolvers<void>();
-    context.defer(context.items(point, now => { items = now; resolve(); }));
-    return async () => { await promise; return Promise.all(items.map(async item => ({ item, code: item.code ?? await item.load() }))); };
-  };
-  const registers = listed(fileRegister);
+    optionalHost(context)?.setFolderSections?.(provider ?? null);
+    stopSectionsWatch = provider?.watch?.(() => { optionalHost(context)?.refreshFolderMaps?.(); }) ?? null;
+  });
+  const registers = watchPoint(context, fileRegister);
   const fallback = createDiagramChecker({});
 
   function readerFor(eye: Look, register: FileRegister | undefined) {
@@ -137,7 +123,8 @@ export default implement(diagramModule, context => {
   return {
     operations: {
       async checkDiagrams({ target }, eye) {
-        const register = (await registers())[0]?.code;
+        await registers.ready;
+        const register = registers.now;
         const { readNote, canSeeFolder } = readerFor(eye, register);
         const host = optionalHost(context);
         return host ? host.check(target, readNote, canSeeFolder) : fallback.check(target, { readNote });

@@ -289,7 +289,8 @@ export interface PartData {
   readonly at: Place | PageId;
   readonly order: number;
   readonly first?: number;
-  readonly tells?: () => Name;
+  /** Its state in a few words, for the list of pages. */
+  readonly tells?: (here: Workspace) => Name;
   readonly warns?: () => boolean;
   readonly when?: When;
 }
@@ -426,8 +427,6 @@ export interface TabPage {
 export interface TabGroup {
   readonly id?: string;
   readonly heading?: string;
-  /** Words that belong to the page and not to a setting: no card, no stop for the keyboard. */
-  readonly plain?: true;
   readonly rows: readonly (TabRow | TabPage)[];
 }
 
@@ -552,7 +551,7 @@ export const config = declare({
     switchOff,
   ],
   skill: {
-    zh: "用户说设置不对或某个功能不工作时，先用 config.list 或 config.explain，再用 config.update。",
-    en: "When somebody says that a setting is wrong or something doesn't work, ask config.list or config.explain first, then use config.update.",
+    zh: "用户说设置不对或某个功能不工作时，先用 config.open 查看设置，再用 config.update 修改。",
+    en: "When somebody says that a setting is wrong or something doesn't work, use config.open to inspect settings and config.update to change them.",
   },
 });

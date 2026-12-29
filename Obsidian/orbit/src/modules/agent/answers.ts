@@ -7,7 +7,7 @@ import { privacy, type ContextPacket, type PrivacyClassifier } from "../../contr
 import { getBlocks } from "../../contracts/docmodel.ts";
 import type { Ask, RequestKey } from "../../contracts/mention.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
-import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
+import { agentEntry, digest, filesChanged, leaving, Refusal, type Context, type Eye, type Gesture, type Item, type Key, type Of, type Revision, type Speaker, type Tx, type Words } from "../../kernel/index.ts";
 import { onNoteEditor } from "../../ui/note-layer/index.ts";
 import { checkNote, fileOf, hasMoved, isNote, isStill, isWhole, noteTarget, passageAt, previewNote, wordsOf } from "./note.ts";
 import { over, type Runs } from "./requests.ts";
@@ -17,7 +17,7 @@ type Kept = Of<typeof keepAnswer.input>["as"];
 type Seen = Of<typeof viewAnswer.output>;
 type Show = Parameters<Answering["follow"]>[1];
 type Confirmation = Of<typeof confirmAnswer.input> & { readonly from: Speaker; readonly row: KeptAnswer };
-interface Turn { readonly signal: AbortSignal; readonly isLive: () => boolean; readonly from: Speaker; readonly press?: Gesture | undefined; readonly expect?: Revision }
+interface Turn { readonly signal: AbortSignal; readonly isLive: () => boolean; readonly stillShared?: (() => boolean) | undefined; readonly from: Speaker; readonly press?: Gesture | undefined; readonly expect?: Revision }
 
 const TRIES = 3;
 const PREVIEW_INTERVAL = 250;
@@ -130,7 +130,7 @@ export class Answers implements Answering {
         draft.text = whole;
         this.#queuePreview(draft);
       },
-      finish: () => draft.finishing ??= signal.aborted ? Promise.resolve("not-placed") : this.#finish(draft),
+      finish: stillShared => draft.finishing ??= signal.aborted ? Promise.resolve("not-placed") : this.#finish(draft, stillShared),
     };
   }
 
@@ -219,7 +219,7 @@ export class Answers implements Answering {
     if (draft.text !== text) this.#queuePreview(draft);
   }
 
-  async #finish(draft: Growing): Promise<Why | null> {
+  async #finish(draft: Growing, stillShared?: () => boolean): Promise<Why | null> {
     if (!draft.text.trim()) return "no-answer";
     const { handoff } = draft, { request } = handoff;
     this.#context.work.forget(`preview:${request}`);
@@ -240,7 +240,7 @@ export class Answers implements Answering {
       await handoff.publish(async signal => {
         if (row.why === "asks") return null;
         if (row.why) throw refusal("unplaced");
-        return this.#settle(request, row, { signal, isLive: () => this.#isLive(handoff, true), from: draft.outer });
+        return this.#settle(request, row, { signal, isLive: () => this.#isLive(handoff, true), stillShared, from: draft.outer });
       });
       return null;
     } catch (error) {
@@ -276,7 +276,7 @@ export class Answers implements Answering {
     this.#recording.set(request, value);
     try {
       for (let tries = 1; ; tries++) try {
-        return await this.#context.work.run({ lane: "now" }, async caller => {
+        return await this.#context.work.run({ lane: "now", from: this.#context.own }, async caller => {
           if (value && typeof value === "object") await caller.call(keepAnswer, { request, as: value }, expect ? { expect } : {});
           else await caller.call(settleRequest, { request, answer: value });
         });
@@ -284,10 +284,10 @@ export class Answers implements Answering {
     } finally { this.#recording.delete(request); }
   }
   #keep(request: RequestKey, as: Kept, expect?: Revision): Promise<void> { return this.#record(request, { ...as, says: as.state === "kept" ? worded(as) : null }, expect); }
-  #as({ id, model, session }: Kept["agent"], way: Way, { signal, isLive, from }: Turn): Speaker {
+  #as({ id, model, session }: Kept["agent"], way: Way, { signal, isLive, stillShared, from }: Turn): Speaker {
     return this.#context.use(agentEntry).open({
       agent: { id, ...(model !== null && { model }), ...(session !== null && { session }) }, from, signal,
-      bounds: ({ operation }) => isLive() && way.allows.includes(operation) ? { yes: true } : { yes: false, code: "over", says: answerRefusals.unplaced },
+      bounds: ({ operation }) => isLive() && way.allows.includes(operation) && stillShared?.() !== false ? { yes: true } : { yes: false, code: "over", says: answerRefusals.unplaced },
     });
   }
   async #private(run: Speaker, to: Kept["to"]): Promise<boolean> {
@@ -313,7 +313,7 @@ export class Answers implements Answering {
           const run = byPerson ? turn.from : this.#as(row.agent, way, turn);
           if (!undo && !row.press && row.drew && !await this.#private(run, row.to)) throw new Refusal("private", keptWhys.private);
           if (!undo && this.#gone(row.to)) fate = { is: "gone" };
-          else if (!undo && !row.press && this.#removed(row.sources)) {
+          else if (!undo && !row.press && (this.#removed(row.sources) || turn.stillShared?.() === false)) {
             failure = new Refusal("removed", keptWhys.removed);
             fate = { is: "never" };
           } else fate = await way.put(run, turn.press);
@@ -422,12 +422,15 @@ export class Answers implements Answering {
       },
     },
     dropAnswer: (tx: Tx, { request }: Of<typeof dropAnswer.input>): void => {
+      if (!tx.readPrivate()) throw refusal("not-allowed");
       this.#kept(request, tx.get(answers, request));
       tx.change(answers, request, { text: "", sources: [], to: null, why: null, says: null, press: null, state: "dropped" });
     },
-    viewAnswer: async ({ request }: Of<typeof viewAnswer.input>): Promise<Seen> => {
-      const row = this.#context.get(answers, request);
-      if (!row || !pending(row)) return (await this.#seen(this.#kept(request, row))).seen;
+    viewAnswer: async ({ request }: Of<typeof viewAnswer.input>, eye: Eye): Promise<Seen> => {
+      if (!eye.readPrivate()) throw refusal("not-allowed");
+      const row = eye.get(answers, request);
+      if (!row) throw refusal("no-answer");
+      if (!pending(row)) return (await this.#seen(this.#kept(request, row))).seen;
       return { text: row.text, whole: row.whole, why: row.why ?? null, says: row.why === "unclear" ? answerRefusals[row.state === "undoing" ? "undo-uncertain" : "uncertain"] : null,
         how: row.to?.how ?? null, was: null, now: null, over: null, seen: null };
     },

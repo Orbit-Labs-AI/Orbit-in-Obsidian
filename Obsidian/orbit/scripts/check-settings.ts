@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -130,7 +131,7 @@ function parseJsonl<T = any>(filePath: string, fail: (msg: string) => void): { d
   return result;
 }
 
-function parseCsv(text: string): Record<string, string>[] {
+export function parseCsv(text: string): Record<string, string>[] {
   const rows: string[][] = [];
   let row: string[] = [], cell = "", inQuotes = false;
   for (let i = 0; i < text.length; i++) {
@@ -738,7 +739,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   };
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const result = checkSettings();
   if (result.errors.length) {
     console.error(`FAIL: ${result.errors.length} error(s):`);

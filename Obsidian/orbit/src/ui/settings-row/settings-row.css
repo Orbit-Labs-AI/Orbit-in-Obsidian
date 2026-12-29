@@ -40,6 +40,17 @@
     font-size: var(--orbit-text);
   }
 
+  .orbit-setting-intro[data-lead] {
+    color: var(--orbit-ink);
+    font-weight: 600;
+  }
+
+  @supports (text-wrap: pretty) {
+    .orbit-setting-intro[data-lead] {
+      text-wrap: pretty;
+    }
+  }
+
   .orbit-settings-row .orbit-root {
     block-size: auto;
   }
@@ -57,10 +68,15 @@
     justify-items: start;
   }
 
+  /* The act stays in sight below a long list, at the edge of the dialog itself. */
   .orbit-setting-sheet-act {
+    position: sticky;
+    inset-block-end: calc(-1 * var(--orbit-foot, 0px));
+    z-index: 1;
     display: grid;
     justify-content: end;
-    margin-block-start: 10px;
+    padding-block: 10px 6px;
+    background: var(--orbit-ground);
   }
 
   .orbit-setting-find,
@@ -194,7 +210,7 @@
   }
 
   .orbit-setting-item {
-    --orbit-setting-item-line: 36px;
+    --orbit-setting-item-line: max(36px, var(--orbit-target));
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0 12px;
@@ -232,6 +248,13 @@
     padding-block: calc((var(--orbit-setting-item-line) - 1.6em) / 2);
   }
 
+  .orbit-setting-item-name,
+  .orbit-setting-item-beside {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-wrap: anywhere;
+  }
+
   .orbit-setting-item-note {
     flex: 0 0 100%;
     /* Its lines end like those of an alert bar. A limit of its width would let it stand beside the words. */
@@ -249,6 +272,9 @@
 
   .orbit-setting-item-acts {
     display: flex;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+    max-inline-size: 100%;
     align-items: center;
     gap: 4px;
     min-block-size: var(--orbit-setting-item-line);
@@ -268,7 +294,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-block-size: 32px;
+    min-block-size: var(--orbit-target);
     overflow-wrap: anywhere;
     font-size: var(--orbit-side);
   }
@@ -287,6 +313,15 @@
 
     .orbit-setting-item {
       --orbit-setting-item-line: 44px;
+    }
+
+    .orbit-setting-item-main {
+      flex-basis: 12em;
+    }
+
+    .orbit-setting-item-acts:has(> :nth-child(2)) {
+      flex-basis: 100%;
+      row-gap: 2px;
     }
 
     .orbit-setting-item-note {

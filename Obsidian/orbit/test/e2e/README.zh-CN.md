@@ -19,6 +19,17 @@ node Obsidian/orbit/test/modules/editor/kill.app.check.ts tablet
 
 这些检查模拟触摸操作和 Obsidian 上报的屏幕边距。它们不能证明真机软键盘遮住了哪些内容、iOS 结束应用后还保留了什么，也不能反映真机的响应速度。
 
+## Android 模拟器
+
+请使用独立的 Android SDK 和仅供测试的 AOSP API 35 ARM64 userdebug 设备。在下方指定的目录中，将带 Emulator 和 Platform Tools 的 SDK 放在 `sdk/`，将名为 `orbit-api35` 的模拟设备放在 `avd/`，将官方安装包放在 `apk/Obsidian-1.16.2.apk`。这三项都不要放进 Git。使用手势导航、英文系统键盘和分辨率为 1080 × 2340、密度为 440 dpi 的手机屏幕。请留出端口 5039、5564 和 5565。
+
+```sh
+export ORBIT_ANDROID_ROOT="$HOME/orbit-android"
+npm run test:apps -- --on android --json "$ORBIT_ANDROID_ROOT/run.json"
+```
+
+每轮只启动一次模拟器，只运行手机步骤，不运行桌面、分屏或平板检查。测试使用模拟库，检查系统键盘、旋转、Android 返回操作、分享面板（不发送），并两次终止应用进程。仅在专用模拟器上清除应用数据和 WebView 存储。对照查看 `run.json`、`logs/` 和 `pictures/`。每轮预留 5632 MiB 内存和 300 秒，失败时另留一轮重试时间。
+
 ## 添加模块
 
 1. 在 `test/modules/<module>/touch.ts` 中导出一个 `TouchStep`。可参考[设置示例](../modules/config/touch.ts)（英文）。通过公开命令进入页面，再用轻触执行操作。

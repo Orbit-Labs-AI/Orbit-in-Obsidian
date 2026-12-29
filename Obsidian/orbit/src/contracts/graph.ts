@@ -19,7 +19,7 @@ export type TieKind = keyof typeof tieKinds;
 
 /** Why two tasks can't be tied that way. {path} is the way back to the beginning, in titles: “A” waits for “B”, “B” is part of “C”. */
 export const tieRefusals = {
-  self: { zh: "任务不能和自己建立关系", en: "A task can't be tied to itself" },
+  self: { zh: "任务不能和自己建立关联", en: "A task can't be tied to itself" },
   cycle: { zh: "这样会互相等待，谁都无法开始：{path}", en: "They would wait for each other, so none could begin: {path}" },
   family: { zh: "父任务和它的子任务不能互相等待：{path}", en: "A task can't wait for its own parent or subtask: {path}" },
   conflicted: { zh: "其中一项的记录有问题，请先打开处理", en: "The record of one of them is damaged; open it and settle that first" },
@@ -66,7 +66,7 @@ const named = shape({ key: item, title: text(limits.title) });
 const tie = shape({ kind: one(["blocks", "parent", "related"]), from: item, to: item });
 const fault = shape({
   is: one(faults), items: list(named, graphLimits.named, { zh: "先是出问题的任务，然后是另一项；循环则按等待的顺序", en: "First the task, then the other one; for a loop all of them in the order in which they wait" }),
-  days: orNull(whole(1, 100_000)), cut: orNull(tie, { zh: "去掉这条关系就能解决", en: "Taking away this relation settles it" }),
+  days: orNull(whole(1, 100_000)), cut: orNull(tie, { zh: "去掉这条关联就能解决", en: "Taking away this relation settles it" }),
 });
 export type Fault = Of<typeof fault>;
 const about = maybe(key("project", { zh: "只看这个项目", en: "Only this project" }));
@@ -119,7 +119,7 @@ export const listSteps = operation({
 export const checkRelations = operation({
   id: "graph.check", feature: "graph.contradictions", does: "read", agent: "may",
   name: { zh: "检查任务之间的矛盾", en: "Check for contradictions between tasks" },
-  what: { zh: "找出互相等待、日期前后颠倒、前置已删除或不在这里、记录重复的任务，并说明去掉哪条关系能解决。", en: "Finds tasks that wait for each other, days in the wrong order, prerequisites that are gone and records that are there twice, and names the relation that settles it." },
+  what: { zh: "找出互相等待、日期前后颠倒、前置已删除或不在这里、记录重复的任务，并说明去掉哪条关联能解决。", en: "Finds tasks that wait for each other, days in the wrong order, prerequisites that are gone and records that are there twice, and names the relation that settles it." },
   input: shape({ project: about }),
   output: shape({ faults: list(fault, graphLimits.faults), all: whole(0, 1e6) }),
   example: { input: {} },
@@ -133,7 +133,7 @@ export const taskOf = (card: Key<"card">) => `task:${card.slice("card:".length)}
 export const places = collection({
   id: "graph.places", feature: "graph.positions", name: { zh: "卡片的位置", en: "Places of cards" },
   key: { card: key("card") }, fields: { at }, quiet: ["at"],
-  replaces: ["team/orbit-board/record/Collaboration/state/boards/default/<login>--<device>.jsonl", "personal/orbit-personal/record/Orbit/state/whiteboard--<device>.jsonl"],
+  replaces: ["team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json", "personal/orbit-personal/record/Orbit/data/state/<name>--<device>.json"],
 });
 export type CardPlace = Rec<typeof places>;
 
@@ -146,8 +146,8 @@ export const listPlaces = operation({
 });
 export const moveCards = operation({
   id: "graph.move-card", feature: "graph.positions", does: "write", agent: "may",
-  name: { zh: "移动卡片", en: "Move cards" },
-  what: { zh: "把卡片放到“自由摆放”里的新位置，团队都看得到。写明看到的位置，期间被别人移动过的卡片就留在对方放的地方。", en: "Puts cards of Free arrangement into a new place, for everybody in the team. Say where you saw them: a card that somebody else has moved meanwhile stays where he put it." },
+  name: { zh: "移动自由摆放卡片", en: "Move plane cards" },
+  what: { zh: "把卡片放到“自由摆放”里的新位置，团队都看得到。写明看到的位置，期间被别人移动过的卡片就留在对方放的地方。", en: "Puts cards of Free arrangement into a new place, for everybody in the team. Say where you saw them: a card that somebody else has moved meanwhile stays where they put it." },
   input: shape({ cards: list(shape({ task: key("task", { zh: "哪一张", en: "Which one" }), to: at, seen: orNull(at, { zh: "移动前看到的位置；还没有人摆过就写空", en: "Where it was seen before; null if nobody had put it anywhere" }) }), graphLimits.cards) }),
   output: shape({ moved: whole(0, graphLimits.cards), kept: list(task, graphLimits.cards, { zh: "期间被别人移动过，没有动的", en: "Those that somebody else had moved meanwhile" }) }),
   writes: [writes(places, { create: true, fields: ["at"] })],
@@ -195,10 +195,12 @@ export const canvasWay = way("menu", createCanvas, { id: "graph.export", at: "bo
 export const graphModule = contract({
   id: "graph", name: { zh: "关联", en: "Relations" }, what: { zh: "知道谁属于谁、谁要等谁，并从头到尾画出来。", en: "Knows what belongs to what and what waits for what, and draws it from beginning to end." },
   needs: [boardModule, detailModule, taskModule], reads: [projects, tasks],
-  operations: { checkRelations, explainTask, listNext, listSteps },
-  gives: [mapLayout, openGraph],
+  collections: [places],
+  operations: { checkRelations, createCanvas, explainTask, listNext, listPlaces, listSteps, moveCards },
+  events: [cardMoved],
+  gives: [canvasDialog, canvasWay, mapLayout, openGraph, planeLayout],
   skill: {
-    zh: "问“接下来做什么”用 graph.list-next（验收只能由人来做）；问“为什么还不能做”或“它影响什么”用 graph.explain；问“还要多久、卡在哪里”用 graph.list-steps，没有给出 days 时只说步数，lacks 含 holidays 时不把任何日期说成确定。建立或去掉前置、相关用 task.update，换父任务用 task.move；会形成循环时它们会拒绝并说明路径。graph.check 只报告矛盾，去掉哪条关系由人决定。",
+    zh: "问“接下来做什么”用 graph.list-next（验收只能由人来做）；问“为什么还不能做”或“它影响什么”用 graph.explain；问“还要多久、卡在哪里”用 graph.list-steps，没有给出 days 时只说步数，lacks 含 holidays 时不把任何日期说成确定。建立或去掉前置、相关用 task.update，换父任务用 task.move；会形成循环时它们会拒绝并说明路径。graph.check 只报告矛盾，去掉哪条关联由人决定。",
     en: "For “what next” use graph.list-next (only a person accepts), for “why not yet” or “what does it hold up” graph.explain, for “how far is it and where is it stuck” graph.list-steps; without days speak of steps only, and when lacks includes holidays call no calendar day certain. Prerequisites and related tasks are written with task.update, another parent with task.move; both refuse a loop and name the way. graph.check only reports; which relation goes is for the person to decide.",
   },
 });

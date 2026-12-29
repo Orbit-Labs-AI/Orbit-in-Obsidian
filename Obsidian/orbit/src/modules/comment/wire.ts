@@ -1,11 +1,15 @@
+import { noteTitle as noteNameOf } from "../../shared/path.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
-import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
+import { ensureFile, fileRegister, pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { transferGuard, type Guard } from "../../contracts/guard.ts";
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { DRAFTS_KEPT, fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
+import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
-import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Point, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
 import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
@@ -18,60 +22,81 @@ import { commentWindow, drawWindow, type Meant, type WindowInput } from "./windo
 import { unsentOn } from "./window/sending.ts";
 import { words } from "./window/words.ts";
 
-const noteNameOf = (path: string): string => {
-  const file = path.split("/").at(-1) ?? path;
-  return file.endsWith(".md") ? file.slice(0, -3) : file;
-};
-
 const dialogInput = (input: WindowInput): Record<string, Json> =>
   Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null)) as Record<string, Json>;
 
 const nameOf = ([zh, en]: Words) => ({ zh, en });
 const alike = (one: Evidence, other: Evidence) => one.version === other.version && one.span?.from === other.span?.from && one.span?.to === other.span?.to && one.sum === other.sum;
 
-/** The one code that a point has now. `ready` settles once it is known whether there is any. */
-function latest<Data, Code>(context: Context, point: Point<Data, Code>, changed: (code: Code | undefined) => void, matches: (data: Data) => boolean = () => true) {
-  let now: Code | undefined, turn = 0, known = false, tell = () => {};
-  const ready = new Promise<void>(resolve => { tell = resolve; });
-  const set = (code: Code | undefined) => {
-    known = true;
-    if (now !== code) { now = code; changed(code); }
-    tell();
-  };
-  const stop = context.items(point, items => {
-    const mine = ++turn, item = items.find(item => matches(item.data));
-    if (!item || item.code) return set(item?.code);
-    if (now) { now = undefined; changed(undefined); }
-    void item.load().then(code => { if (mine === turn && !context.signal.aborted) set(code); else tell(); }, () => { if (mine === turn) set(undefined); });
-  });
-  if (context.signal.aborted) tell();
-  context.defer(() => { turn += 1; stop(); tell(); });
-  return { ready, get now() { return now; }, get known() { return known || context.signal.aborted; } };
-}
-
 export const wireCommentModule = (context: Context, caller: Speaker) => {
   let stopWatch: (() => void) | undefined, moduleStay: Stay | undefined, meant: Meant | null = null, asking: ReturnType<typeof toast> | null = null;
-  const readers = new Set<() => void>();
+  const readers = new Set<() => void>(), waiters = new Set<() => void>();
   const registerTick = state(0);
   const identityTick = state(0);
   const asker = state<Asker | null>(null);
-  latest(context, askingPoint, code => { asker.value = code ?? null; });
-  const identityPoint = latest(context, identityReads, () => { identityTick.value += 1; });
+  watchPoint(context, askingPoint, code => { asker.value = code ?? null; });
+  const identityPoint = watchPoint(context, identityReads, () => { identityTick.value += 1; });
   context.hear(identityChanged, () => { identityTick.value += 1; });
-  const register = latest(context, fileRegister, code => {
+  const register = watchPoint(context, fileRegister, code => {
     stopWatch?.();
     stopWatch = code?.watch(() => { registerTick.value += 1; });
     registerTick.value += 1;
-  }), anchors = latest(context, anchorsPoint, () => {
+  }), guard = watchPoint(context, transferGuard, () => {
+    registerTick.value += 1;
+  }), anchors = watchPoint(context, anchorsPoint, () => {
     registerTick.value += 1;
     for (const restart of readers) restart();
   });
+  const nextTick = () => new Promise<void>(resolve => {
+    if (context.signal.aborted) { resolve(); return; }
+    let settled = false, initial = true;
+    let stop: (() => void) | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      stop?.();
+      waiters.delete(finish);
+      resolve();
+    };
+    waiters.add(finish);
+    stop = registerTick.subscribe(() => {
+      if (initial) { initial = false; return; }
+      finish();
+    });
+  });
+  const registerReady = (reg: FileRegister | undefined, currentGuard: Guard | undefined, owner: boolean): boolean => {
+    if (!reg || !currentGuard) return true;
+    if (pagePrivacy(context.workspace, "_.md", currentGuard) !== "unknown") {
+      return reg.privacy("_.md", context) !== "unknown";
+    }
+    if (!owner || pagePrivacy(context.workspace, "Private/_.md", currentGuard) === "unknown") return true;
+    return reg.privacy("Private/_.md", context) !== "unknown";
+  };
+  const isRegisterReady = (eye?: Look): boolean =>
+    register.known && guard.known && registerReady(register.now, guard.now, !eye?.by.agent);
+  const waitRegister = async (eye?: Look): Promise<FileRegister | undefined> => {
+    const owner = !eye?.by.agent;
+    while (!context.signal.aborted) {
+      if (!register.known || !guard.known) {
+        await Promise.all([register.ready, guard.ready]);
+        continue;
+      }
+      if (!registerReady(register.now, guard.now, owner)) {
+        await nextTick();
+        continue;
+      }
+      return register.now;
+    }
+    return undefined;
+  };
   const anchorsNow = async (): Promise<Anchors | undefined> => { await anchors.ready; return anchors.now; };
 
   const stopMeaning = () => { meant = null; asking?.close(); asking = null; };
   context.defer(() => {
     stopWatch?.();
     stopWatch = undefined;
+    for (const wake of [...waiters]) wake();
+    waiters.clear();
     readers.clear();
     moduleStay = undefined;
     stopMeaning();
@@ -87,6 +112,10 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
   const currentPrivacy: CurrentPrivacy = (target, change, eye = context) => {
     if (target.startsWith("task:")) return barrierOf(target as TaskKey, eye) ? "unknown" : "shared";
+    if (target.startsWith("decision:")) {
+      const row = eye.get(decisions, target as DecisionKey);
+      return !row ? "unknown" : row.$.private ? "private" : "shared";
+    }
     void registerTick.value;
     const scope = classifyTarget(context.workspace, register.now, target, undefined, eye);
     if (!target.startsWith("file:")) return scope;
@@ -102,12 +131,12 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     const id = identityPoint.now;
     return id ? { author: wrote => id.author(wrote), byline: wrote => id.byline(wrote), mine: () => id.mine() } : undefined;
   };
-  const privacy: PrivacyCheck = (target, eye, change) => register.known ? currentPrivacy(target, change, eye) : register.ready.then(() => currentPrivacy(target, change, eye));
+  const privacy: PrivacyCheck = (target, eye, change) => isRegisterReady(eye) ? currentPrivacy(target, change, eye) : waitRegister(eye).then(() => currentPrivacy(target, change, eye));
 
   const keyFor = async (path: string, ui: Screens, eye: Look): Promise<FileKey> => {
-    await register.ready;
-    if (!register.now || register.now.privacy(path, eye) === "unknown") throw new Refusal("private", commentRefusals.private);
-    const existing = register.now.keyOf(path, eye);
+    const reg = await waitRegister(eye);
+    if (!reg || reg.privacy(path, eye) === "unknown") throw new Refusal("private", commentRefusals.private);
+    const existing = reg.keyOf(path, eye);
     if (existing) return existing;
     if (eye.by.agent) throw new Refusal("needs-key", openNew.refuses["needs-key"]);
     return (await getStay(ui).call(ensureFile, { path })).out.file;
@@ -199,16 +228,25 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const pane = commentWindow({
     about,
-    async here(eye) {
+    signal: context.signal,
+    async ready(eye) {
+      getScreens();
+      await waitRegister(eye);
+    },
+    async here(eye, still) {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
       const picked = ui.notes.picked(), on = await keyFor(current.path, ui, eye), wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null;
+      if (still && !still()) return null;
       if (!picked || eye.by.agent || currentPrivacy(on, "content", eye) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
       const engine = await anchorsNow();
+      if (still && !still()) return null;
       if (!engine || !picked.spans.length) return { on, selected: true };
       const { version } = engine.see(on, picked.text);
       const reads = await Promise.all(picked.spans.slice(0, mostPassages).map(async span => (await engine.read(on, version, span)).read));
+      if (still && !still()) return null;
       const input = await placed(on, reads, getStay(ui), wanted);
+      if (still && !still()) return null;
       stopMeaning();
       return input;
     },
@@ -276,7 +314,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (target.startsWith("task:")) checkTask(target as TaskKey, eye);
     return privacy(target, eye, change);
   };
-  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, async register() { await register.ready; return register.now; }, async nameOf(on, eye) { await register.ready; return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), async nameOf(on, eye) { await waitRegister(eye); return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

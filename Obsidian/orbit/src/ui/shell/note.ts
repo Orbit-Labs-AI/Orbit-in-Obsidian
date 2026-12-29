@@ -125,87 +125,47 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
   return { now: () => { come(active()); return now; }, notes };
 }
 
-export type NoteTopSetup = (path: Live<string>, ground: Ground, life: Life) => () => Child;
-
-/** Mounts a hairline top slot inside every open MarkdownView (Live Preview and Reading mode). */
-export function noteTops(app: App, host: Host, life: Life): (setup: NoteTopSetup) => End {
-  const drawers = new Set<NoteTopSetup>();
-  const slots = new Map<WorkspaceLeaf, { readonly view: MarkdownView; readonly el: HTMLElement; readonly path: State<string>; readonly mounted: Map<NoteTopSetup, { readonly box: HTMLElement; readonly end: Mounted }> }>();
-
-  const dropSlot = (leaf: WorkspaceLeaf) => {
-    const slot = slots.get(leaf);
-    if (!slot) return;
-    for (const one of slot.mounted.values()) { one.end.end(); one.box.remove(); }
-    slot.mounted.clear();
-    slot.el.remove();
-    slots.delete(leaf);
-  };
-
-  const attachDrawer = (leaf: WorkspaceLeaf, setup: NoteTopSetup) => {
-    const slot = slots.get(leaf);
-    if (!slot || slot.mounted.has(setup)) return;
-    const doc = slot.el.ownerDocument;
-    const box = doc.createElement("div");
-    box.className = "orbit orbit-note-top-slot";
-    slot.el.appendChild(box);
-    const win = state((doc.defaultView ?? host.home.win.peek()) as Win);
-    const viewLife = life.child();
-    const ground: Ground = { ...host.home, win, view: viewLife };
-    const render = setup(slot.path, ground, viewLife);
-    const end = mount(host, box, render);
-    slot.mounted.set(setup, { box, end: { element: end.element, life: end.life, end: () => { end.end(); viewLife.end(); } } });
-  };
-
+/** Everything that stands in open notes: one `open` for each view of a note, also in a window of its own, ended with the view. */
+export function inNotes(app: App, life: Life, open: (view: MarkdownView, path: Live<string>, own: Life, win: Live<Win>) => { look?(): void } | void): void {
+  const all = new Map<MarkdownView, { readonly own: Life; readonly path: State<string>; readonly win: State<Win>; readonly look: (() => void) | undefined }>();
   const sync = () => {
     if (life.ended) return;
-    const active = new Set<WorkspaceLeaf>();
-    app.workspace.iterateAllLeaves(leaf => {
-      if (!(leaf.view instanceof MarkdownView) || !leaf.view.file) return;
-      active.add(leaf);
-      const existing = slots.get(leaf);
-      const hostParent = leaf.view.contentEl.parentElement ?? leaf.view.containerEl;
-      if (existing && existing.view === leaf.view && existing.el.parentElement === hostParent) {
-        if (existing.path.peek() !== leaf.view.file.path) existing.path.value = leaf.view.file.path;
-        for (const setup of drawers) attachDrawer(leaf, setup);
+    const seen = new Set<MarkdownView>();
+    app.workspace.iterateAllLeaves(({ view }) => {
+      if (!(view instanceof MarkdownView) || !view.file) return;
+      seen.add(view);
+      const win = view.contentEl.ownerDocument.defaultView as Win | null, known = all.get(view);
+      if (known) {
+        known.path.value = view.file.path;
+        if (win) known.win.value = win;
+        known.look?.();
         return;
       }
-      if (existing) dropSlot(leaf);
-      if (!drawers.size) return;
-      const el = leaf.view.contentEl.ownerDocument.createElement("div");
-      el.className = "orbit orbit-note-top";
-      leaf.view.contentEl.before(el);
-      const path = state(leaf.view.file.path);
-      slots.set(leaf, { view: leaf.view, el, path, mounted: new Map() });
-      for (const setup of drawers) attachDrawer(leaf, setup);
+      const own = life.child(), path = state(view.file.path), here = state((win ?? app.workspace.containerEl.ownerDocument.defaultView) as Win), one = open(view, path, own, here);
+      all.set(view, { own, path, win: here, look: one?.look?.bind(one) });
     });
-    for (const leaf of [...slots.keys()]) if (!active.has(leaf)) dropSlot(leaf);
+    for (const [view, { own }] of all) if (!seen.has(view)) { all.delete(view); own.end(); }
   };
-
-  const refs = [
-    app.workspace.on("active-leaf-change", sync),
-    app.workspace.on("file-open", sync),
-    app.workspace.on("layout-change", sync),
-  ];
-  const renamed = app.vault.on("rename", sync);
+  const heard = [app.workspace.on("active-leaf-change", sync), app.workspace.on("file-open", sync), app.workspace.on("layout-change", sync)], renamed = app.vault.on("rename", sync);
+  life.own(() => { for (const one of heard) app.workspace.offref(one); app.vault.offref(renamed); all.clear(); });
   app.workspace.onLayoutReady(sync);
-  life.own(() => {
-    for (const ref of refs) app.workspace.offref(ref);
-    app.vault.offref(renamed);
-    for (const leaf of [...slots.keys()]) dropSlot(leaf);
-    drawers.clear();
-  });
+  sync();
+}
 
-  return setup => {
-    drawers.add(setup);
-    sync();
-    return () => {
-      drawers.delete(setup);
-      for (const leaf of [...slots.keys()]) {
-        const slot = slots.get(leaf)!;
-        const one = slot.mounted.get(setup);
-        if (one) { one.end.end(); one.box.remove(); slot.mounted.delete(setup); }
-        if (!slot.mounted.size) dropSlot(leaf);
-      }
-    };
-  };
+export type NoteTopSetup = (path: Live<string>, ground: Ground, life: Life) => () => Child;
+
+/** A line above the text of every open note, for as long as the returned end is not called. */
+export function noteTop(app: App, host: Host, life: Life, setup: NoteTopSetup): End {
+  const all = life.child();
+  inNotes(app, all, (view, path, own, win) => {
+    const box = view.contentEl.ownerDocument.createElement("div");
+    box.className = "orbit orbit-note-top";
+    const stand = () => { if (view.contentEl.previousElementSibling !== box) view.contentEl.before(box); };
+    stand();
+    own.own(() => box.remove());
+    const ground: Ground = { ...host.home, win, view: own }, mounted = mount(host, box, setup(path, ground, own));
+    own.own(() => mounted.end());
+    return { look: stand };
+  });
+  return () => all.end();
 }

@@ -153,7 +153,12 @@ export function give<Data, Code, K extends string = string, const M extends Meta
 
 declare const personal: unique symbol;
 export interface Gesture { readonly [personal]: true }
+/** One press that a person really made in a note. `by` speaks as a note: it can start nothing without this press, and only what is opened to notes. */
+export interface NotePress { readonly by: Speaker; readonly press: Gesture }
+/** Where a block stands in its note. `path` follows the note when it is moved. `around`: the whole text of the note and the lines of the block, counted from 0; null where the text drawn is no note. `pressed` gives nothing without a person's own event, so a block that is only drawn, scrolled to or updated has no voice. */
+export interface NotePlace { readonly path: string; around(): { readonly text: string; readonly from: number; readonly to: number } | null; archived(): boolean; pressed(event: unknown): NotePress | undefined }
 export interface Screen {
+  readonly stands?: NotePlace;
   readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
   title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined; readonly look?: unknown; keep?(look: Json): void;
 }
@@ -242,14 +247,16 @@ export interface Pane {
   dispatch(spec: { readonly changes?: unknown; readonly effects?: unknown; readonly annotations?: unknown; readonly userEvent?: string }): void;
 }
 export interface PageNow { readonly raw: string; readonly panes: readonly Pane[] }
+export type RequestVia = "window" | "note" | "agent";
 export type Origin =
   | { readonly is: "typed" }
-  | { readonly is: "orbit"; readonly by: By; readonly module: string }
+  | { readonly is: "orbit"; readonly by: By; readonly module: string; readonly via?: RequestVia }
   | { readonly is: "carrier" }
   | { readonly is: "other" };
 
+export interface PageWork<T> { readonly write: string | null; check?(): void; then(saved: boolean): T }
 export interface Pages {
-  turn<T>(path: string, origin: Origin, work: (now: PageNow) => { readonly write: string | null; then(saved: boolean): T }, signal: AbortSignal): Promise<T | null>;
+  turn<T>(path: string, origin: Origin, work: (now: PageNow) => PageWork<T>, signal: AbortSignal): Promise<T | null>;
   panes(path: string): readonly Pane[];
 }
 export interface NetMove {
@@ -277,7 +284,7 @@ export interface Files {
   read(path: string): Promise<string>;
   bytes(path: string): Promise<Uint8Array>;
   write(path: string, seen: string | null, text: string): Promise<boolean>;
-  move(from: string, to: string): Promise<boolean>;
+  move(from: string, to: string, options?: { readonly links: "stay" }): Promise<boolean>;
   trash(path: string): Promise<void>;
 }
 

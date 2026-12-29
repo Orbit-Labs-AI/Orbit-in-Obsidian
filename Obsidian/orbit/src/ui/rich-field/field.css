@@ -2,13 +2,16 @@
   .orbit-field {
     --orbit-field-max: min(45vh, 360px);
     min-width: 0;
-    border: 1px solid var(--background-modifier-border);
+    /* A soft ground and one line below it, which takes the accent while one writes. */
+    border: 1px solid transparent;
     border-radius: min(var(--input-radius), var(--radius-m));
-    background: var(--background-modifier-form-field);
+    background: linear-gradient(var(--orbit-line-below), var(--orbit-line-below)) 0 100% / 100% var(--orbit-line-high) no-repeat padding-box, var(--orbit-near, var(--background-modifier-form-field)) padding-box;
+    --orbit-line-below: var(--orbit-edge, var(--background-modifier-border-hover));
+    --orbit-line-high: 1px;
   }
   .orbit-field:focus-within {
-    border-color: var(--background-modifier-border-focus);
-    box-shadow: inset 0 0 0 1px var(--background-modifier-border-focus);
+    --orbit-line-below: var(--orbit-here, var(--background-modifier-border-focus));
+    --orbit-line-high: 2px;
   }
   .orbit-field :is(.cm-editor, .cm-editor.cm-focused, .cm-content, .cm-content:focus, textarea, textarea:focus, textarea:focus-visible) {
     border: 0 !important;
@@ -125,6 +128,10 @@
   .orbit-suggest-button + .orbit-suggest-button {
     margin-inline-start: 0;
   }
+  /* Beside the edge of a phone a list would shrink and break its names; with a width of its own Obsidian moves it into the window. */
+  .is-mobile .suggestion-container:has(.orbit-suggest-button) {
+    min-width: min(340px, calc(100vw - 24px));
+  }
   .is-mobile .orbit-suggest-button {
     min-width: 44px;
     min-height: 44px;
@@ -149,15 +156,51 @@
   .orbit-shown.markdown-rendered > * + :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
     margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line)) !important;
   }
+  .orbit-shown.markdown-rendered {
+    --orbit-field-table: 16px;
+  }
   .orbit-shown.markdown-rendered > table:is(table) {
-    margin-block: 16px !important;
+    margin-block: var(--orbit-field-table) !important;
   }
   .orbit-shown.markdown-rendered > * + table:is(table),
   .orbit-shown.markdown-rendered > table + *:is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
-    margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line) + 16px) !important;
+    margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line) + var(--orbit-field-table)) !important;
   }
+  .orbit-shown.markdown-rendered :is(li, blockquote):not(.callout *) > :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
+    margin-block: 0 !important;
+  }
+  /* The words of a list begin where they do in the editor: its sign is as wide as it is there, and each level is a step further. */
   .orbit-shown.markdown-rendered ul {
-    --list-indent: 1.83em !important;
+    --orbit-list-sign: 2.25ch;
+  }
+  .orbit-shown.markdown-rendered ol {
+    --orbit-list-sign: 3ch;
+  }
+  .orbit-shown.markdown-rendered ul.contains-task-list {
+    --orbit-list-sign: calc(var(--checkbox-size) + 14px);
+  }
+  .orbit-shown.markdown-rendered li {
+    --orbit-list-around: var(--orbit-list-sign);
+  }
+  .orbit-shown.markdown-rendered li > :is(ul, ol) {
+    --orbit-list-step: calc(var(--list-indent) + var(--orbit-list-sign) - var(--orbit-list-around));
+  }
+  .orbit-shown.markdown-rendered :is(ul, ol):not(.callout *) > li {
+    margin-inline-start: var(--orbit-list-step, var(--orbit-list-sign)) !important;
+  }
+  .orbit-shown.markdown-rendered .task-list-item-checkbox:not(.callout *) {
+    top: -0.1em;
+    margin-inline-start: calc(-6px - var(--checkbox-size)) !important;
+    vertical-align: middle;
+  }
+  .orbit-shown.markdown-rendered blockquote:not(.callout *) {
+    padding-inline-start: calc(1.3ch - var(--blockquote-border-thickness)) !important;
+  }
+  .is-mobile .orbit-shown.markdown-rendered {
+    --orbit-field-table: 24px;
+  }
+  .is-mobile .orbit-shown.markdown-rendered > table:is(table) {
+    margin-inline-start: 8px !important;
   }
   .orbit-shown.markdown-rendered > hr {
     height: var(--orbit-field-line) !important;
@@ -258,7 +301,7 @@
     opacity: 1 !important;
     background: var(--orbit-near, var(--background-modifier-hover)) !important;
     color: var(--orbit-soft, var(--text-muted)) !important;
-    box-shadow: inset 0 0 0 1px var(--orbit-line, var(--background-modifier-border)) !important;
+    box-shadow: none !important;
     cursor: default !important;
   }
   .orbit-writing-bar {
@@ -308,9 +351,9 @@
     margin-inline-start: 4px;
     padding: 1px 8px;
     min-height: 22px;
-    border: 1px solid var(--background-modifier-border);
+    border: 0;
     border-radius: var(--button-radius);
-    background: var(--background-secondary);
+    background: none;
     color: var(--text-accent) !important;
     font-family: var(--font-interface);
     font-size: var(--font-ui-smaller);
@@ -319,9 +362,7 @@
     cursor: pointer;
   }
   .orbit-note-pick-action:hover {
-    border-color: var(--background-modifier-border-hover);
     background: var(--background-modifier-hover);
-    color: var(--text-normal);
   }
   .orbit-note-pick-action:focus-visible {
     outline: 2px solid var(--background-modifier-border-focus);
@@ -376,6 +417,10 @@
   .orbit-note-mark-line[data-orbit-tone="muted"] {
     background: var(--background-modifier-hover);
   }
+  .orbit-note-mark-line[data-orbit-tone="muted"] {
+    outline: 1px dotted var(--text-faint);
+    outline-offset: -1px;
+  }
   .orbit-note-mark-line[data-orbit-tone="active"] {
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
   }
@@ -407,21 +452,31 @@
   }
   .orbit-note-mark-badge {
     position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
+    display: inline-block !important;
+    height: auto !important;
     margin-inline-start: 4px;
-    padding: 0 6px;
-    min-height: 20px;
+    padding: 0 6px !important;
     border: 1px solid var(--background-modifier-border);
     border-radius: var(--button-radius);
     background: var(--background-primary);
     color: var(--text-muted);
     font-family: var(--font-interface);
-    font-size: var(--font-ui-smaller);
+    font-size: min(var(--font-ui-smaller), 0.75em) !important;
     line-height: var(--line-height-normal);
     vertical-align: baseline;
     cursor: pointer;
+  }
+  .orbit-note-mark-badge-icon svg {
+    width: 1em !important;
+    height: 1em !important;
+    vertical-align: -0.125em;
+    margin-inline-end: 0.25em;
+  }
+  .orbit-note-mark-badge::after {
+    content: attr(data-orbit-text);
+  }
+  .orbit-note-mark-badge[data-orbit-label]::after {
+    content: attr(data-orbit-text) / attr(data-orbit-label);
   }
   .orbit-note-mark-badge:hover {
     border-color: var(--background-modifier-border-hover);
@@ -432,15 +487,18 @@
     outline: 2px solid var(--background-modifier-border-focus);
     outline-offset: 1px;
   }
+  /* No frame and no ground: what stands here belongs to the text above it, and an answer that grows here will be text itself. */
   .orbit-note-panel {
-    margin-block: 6px;
-    padding: 8px 10px;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--radius-m);
-    background: var(--background-secondary);
+    margin-block-end: 6px;
     font-family: var(--font-interface);
     font-size: var(--font-ui-small);
     line-height: var(--line-height-normal);
     user-select: text;
+  }
+
+  .orbit-note-panel[data-beside] {
+    display: inline-flex;
+    margin: 0 0 0 4px;
+    vertical-align: middle;
   }
 }

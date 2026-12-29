@@ -1,4 +1,5 @@
-import { reviewKeyOf, reviewRefusals, reviews, versionOf, type Review, type ReviewFileState, type ReviewKey } from "../../contracts/review.ts";
+import { normalizeVaultPath, noteTitle as titleOf } from "../../shared/path.ts";
+import { reviewKeyOf, reviewRefusals, reviewSeen, reviews, versionOf, type Review, type ReviewFileState, type ReviewKey } from "../../contracts/review.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { digest, Refusal, type By, type Eye, type Files, type Look, type May, type Tx } from "../../kernel/index.ts";
 
@@ -13,10 +14,19 @@ export type VaultRead =
   | { readonly is: "missing" | "folder" };
 
 export function refuse(code: keyof typeof reviewRefusals): never { throw new Refusal(code, reviewRefusals[code]); }
-export const cleanPath = (raw: string): string => raw.trim().replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
-export const noteTitle = (path: string | null, fallback: string): string => path ? (path.split("/").at(-1) ?? path).replace(/\.md$/i, "") || path : fallback;
+export const cleanPath = (raw: string) => normalizeVaultPath(raw.trim());
+export const noteTitle = (path: string | null, fallback: string): string => path ? titleOf(path) || path : fallback;
 export const canonicalFileKey = (register: FileRegister | undefined, key: FileKey, eye: Look): FileKey => register ? register.canonical(key, eye) : key;
 export const notePrivacy = (path: string, look: Look, register: FileRegister | undefined): NotePrivacy => register ? register.privacy(path, look) : "unknown";
+
+/** Whether this device showed this very version of the file to this person (review.seen), never just listed or checked. */
+export function shownHere(look: Pick<Look, "get" | "by">, file: FileKey, version: string | null): boolean {
+  if (!version) return false;
+  const row = look.get(reviewSeen, file);
+  if (!row || row.version !== version) return false;
+  const person = (row as { readonly person?: string }).person;
+  return person === undefined || person === look.by.person;
+}
 
 /** The single place in review that checks privacy and reads a note from the vault. */
 export async function readVaultFile(

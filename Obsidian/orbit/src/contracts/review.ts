@@ -4,6 +4,8 @@ import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
+import { ties } from "./task.ts";
+import { reference } from "./reference.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import {
   collection, command, contract, day, dialog, digest, each, event, files, flag, give, key, list, long, maybe, moment, one, operation, orNull, setting, shape, text, way, whole, writes,
@@ -261,7 +263,7 @@ const askFields = {
   people: maybe(list(person, limits.people, { zh: "请哪些成员审阅；Agent 不写就是请它的使用者", en: "Which members should review it; an agent that names nobody asks its own person" })),
   enough: maybe(one(enoughs)), due: maybe(orNull(day({ zh: "希望哪天之前看完；null 去掉日期", en: "The day by which it should be looked at; null takes the day away" }))),
 };
-const askRefusals = ["nobody-asked", "unknown-person", "too-loose", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
+const askRefusals = ["nobody-asked", "unknown-person", "too-loose", "private"] as const;
 const saysNote = (verb: Name) => (input: { readonly review?: ReviewKey; readonly file?: FileKey; readonly path?: string }, language: Language, nameOf: (key: string) => string): string => {
   const label = input.path ?? (input.file ? nameOf(input.file) : input.review ? nameOf(input.review) : "");
   return label ? `${verb[language]}${language === "zh" ? "：" : ": "}${label}` : verb[language];
@@ -325,6 +327,8 @@ export const listReviews = operation({
   what: { zh: "列出正在审阅或已审阅的笔记，默认将等待处理的排在前面。", en: "Lists reviewed notes with their current state, round, reason and whether they wait for you, waiting ones first." },
   input: shape({
     states: maybe(list(one(reviewStates), 10)), waitingOnly: maybe(flag({ zh: "只列出等待你处理的笔记", en: "Only notes waiting for your action" })),
+    askedByMe: maybe(flag({ zh: "只列出本轮由我发起的审阅（团队中）", en: "Only reviews I asked for in this round (in a team)" })),
+    person: maybe(text<string>(80, { zh: "只列出现在等这位成员处理的审阅（团队中）", en: "Only reviews whose turn it is now for this member (in a team)" })),
     search: maybe(text(200, { zh: "按路径、标题、理由或说明筛选", en: "Filter by path, title, reason or note" })),
     limit: maybe(whole(1, limits.atOnce)), after: maybe(review),
   }),
@@ -447,7 +451,7 @@ export const listSteps = operation({
 });
 
 export const handIn = operation({
-  id: "review.hand-in", feature: "review.agent-notice", does: "write", agent: "may", uses: [files],
+  id: "review.hand-in", feature: "review.agent-notice", does: "reach", agent: "may", uses: [files],
   name: { zh: "交付并请人核对", en: "Hand in finished work" },
   what: { zh: "Agent 完成工作后调用一次：用一句话总结，列出要看的笔记、任务和决策。笔记会逐篇提交审阅，没能提交的会说明原因；任务和决策只列出，不改变状态。", en: "Called once by an agent that has finished: one sentence of summary with the notes, tasks and decisions to look at. Each note is submitted for review, and one that couldn’t be says why. Tasks and decisions are only named." },
   input: shape({
@@ -455,7 +459,6 @@ export const handIn = operation({
     notes: maybe(list(notePath, limits.handedIn)), tasks: maybe(list(key("task"), limits.handedIn)), decisions: maybe(list(key("decision"), limits.handedIn)), people: askFields.people,
   }),
   output: shape({ submitted: list(review, limits.handedIn), skipped: list(shape({ note: notePath, why: text(2_000) }), limits.handedIn), message: orNull(key("message")) }),
-  writes: [writes(reviews, { create: true, fields: ["file", ...asks] })], with: [ensureFile, submitReview],
   refuses: { empty: { zh: "请写一句总结，并列出要看的内容。", en: "Write one sentence of summary and name what there is to look at." }, ...refuses("unknown-person") },
   says: ({ summary }, language) => language === "zh" ? `交付：“${summary}”` : `Hand in: "${summary}"`, replaces: ["team/orbit-notify/operation/notify.review"],
   example: { input: { summary: "The rollout plan is ready", notes: ["Notes/Plan.md"] } },
@@ -524,9 +527,7 @@ export const toBuild = {
   "review-ask": { operations: { giveBackReview, updateReview, withdrawReview }, settings: [enoughApprovals] },
   "review-dialog": { operations: { openAsk }, gives: [askDialog, command(openAsk, { needs: "note", icon: "user-round-check" }), way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check" })] },
   "review-panes": { operations: { openWaiting }, gives: [command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] })] },
-  "review-timeline": { operations: { listSteps } },
   "review-shown": { settings: [freeProperties] },
-  "review-waiting": { operations: { handIn } },
 } as const;
 
 const metrics: readonly Metric[] = [
@@ -539,8 +540,8 @@ const metrics: readonly Metric[] = [
 export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git." },
-  when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files], collections: [reviews, reviewTexts], reads: [registeredFiles, threads, comments],
-  operations: { approveReview, checkReview, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview },
+  when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files], collections: [reviews, reviewTexts], reads: [registeredFiles, reviewSeen, threads, comments],
+  operations: { approveReview, checkReview, handIn, listReviews, listSteps, openReview, reopenReview, reviseReview, sendBackReview, submitReview },
   events: [reviewChanged, reviewCreated],
   gives: [
     command(approveReview, { needs: "note", icon: "check-circle" }),
@@ -548,14 +549,16 @@ export const reviewModule = contract({
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
     give(startsWithOrbit, { id: "review.line", feature: "review.line", data: null }),
     reviewLink,
+    give(reference, { id: "review.reference", feature: "lifecycle.reference-registry", data: {} }),
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),
     way("menu", submitReview, { at: "file", group: "change", icon: "file-check" }),
+    give(ties, { id: "review.ties", feature: "task.prerequisites", data: { kind: "review" } }),
     give(waitingPoint, { id: "review.waiting", feature: "inbox.review-actions", data: {} }),
   ],
   labels: { ...reviewFields, ...reviewStates },
   skill: {
-    zh: "修改完笔记请用户审阅时调用 review.submit；若用户要求修改，用 review.check 读取理由，修改后再调用 review.revise。用 review.list 查看所有审阅状态。绝不替用户调用 review.approve、review.send-back 或 review.reopen。",
-    en: "After editing a note for the user to check, call review.submit. If he requests changes, read the reason with review.check, edit the note, and call review.revise. Use review.list to inspect open reviews. Never attempt review.approve, review.send-back or review.reopen.",
+    zh: "修改完笔记请用户审阅时调用 review.submit；一次交付多篇笔记、任务和决策时用 review.hand-in。若用户要求修改，用 review.check 读取理由，修改后再调用 review.revise。用 review.list 查看所有审阅状态。绝不替用户调用 review.approve、review.send-back 或 review.reopen。",
+    en: "After editing a note for the user to check, call review.submit; to hand in several notes, tasks and decisions at once, call review.hand-in once. If he requests changes, read the reason with review.check, edit the note, and call review.revise. Use review.list to inspect open reviews. Never attempt review.approve, review.send-back or review.reopen.",
   },
 });

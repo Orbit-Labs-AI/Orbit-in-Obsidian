@@ -1,0 +1,48 @@
+{"old":"content/export.publish-issue","to":"forge.publish-issue","why":"Combines issue publishing as a target alongside pull requests in the same publish dialog. Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"content/export.publish-page","to":"forge.publish-pr","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"content/export.publish-record","to":"forge.publish-record","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"content/export.published-list","to":"forge.published-list","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"discuss/forge.pull-request-alerts","to":"forge.alerts"}
+{"old":"identity/forge.account-relevance","to":"forge.scope"}
+{"old":"identity/forge.external-reviewers","to":"forge.actions"}
+{"old":"settings/config.projects-settings","to":"forge.settings","why":"Moves GitHub settings and bindings to the unified GitHub settings page (apiBase, openIn and Clear cache in Advanced) and exposes it in solo workspaces too."}
+{"old":"settings/forge.commands-and-menus","to":"forge.view","why":"Keeps Team's GitHub view, unifies mismatched Team/Personal command IDs, drops Clear cache from the command palette and removes hardcoded Split View menu deduplication."}
+{"old":"work/export.guard","to":"forge.publish-guard","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.publish","to":"forge.publish-pr","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.publish-issue","to":"forge.publish-issue","why":"Combines issue publishing as a target alongside pull requests in the same publish dialog. Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.published-list","to":"forge.published-list","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.record-follows","to":"forge.publish-record","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/export.resume","to":"forge.publish-resume","why":"Publishing sends a note to GitHub, so it belongs to GitHub."}
+{"old":"work/forge.account-pinned","to":"forge.account-pinned"}
+{"old":"work/forge.actions","to":"forge.actions"}
+{"old":"work/forge.api","to":"forge.api","why":"Replaces the legacy plugin router API with declared forge operations."}
+{"old":"work/forge.back-links","to":"forge.back-links"}
+{"old":"work/forge.cards","to":"forge.cards","why":"Becomes a data source provided by forge to module card."}
+{"old":"work/forge.clear-cache","to":"forge.clear-cache"}
+{"old":"work/forge.comment","to":"forge.comment"}
+{"old":"work/forge.commit-pinned","to":"forge.commit-pinned"}
+{"old":"work/forge.copy-open","to":"forge.copy-open"}
+{"old":"work/forge.create-task","to":"forge.create-task","why":"Matches linked tasks by repository and item number instead of by title."}
+{"old":"work/forge.enterprise","to":"forge.settings","why":"Moves GitHub settings and bindings to the unified GitHub settings page (apiBase, openIn and Clear cache in Advanced) and exposes it in solo workspaces too."}
+{"old":"work/forge.health","to":"forge.health"}
+{"old":"work/forge.item","to":"forge.item","why":"Opens GitHub items in Orbit's shared detail dialog or tab."}
+{"old":"work/forge.keyboard","to":"forge.keyboard"}
+{"old":"work/forge.lazy-start","to":"forge.lazy-start"}
+{"old":"work/forge.lists","to":"forge.lists"}
+{"old":"work/forge.merge","to":"forge.merge"}
+{"old":"work/forge.new-item","to":"forge.new-item"}
+{"old":"work/forge.news","to":"forge.alerts"}
+{"old":"work/forge.no-agent-posts","to":"forge.no-agent-posts"}
+{"old":"work/forge.offline","to":"forge.offline"}
+{"old":"work/forge.outbox","to":"forge.outbox"}
+{"old":"work/forge.partial-lists","to":"forge.partial-lists"}
+{"old":"work/forge.reactions","to":"forge.reactions"}
+{"old":"work/forge.remote-head","to":"forge.remote-head","why":"Exposed as a transport hint from forge to sync/git."}
+{"old":"work/forge.review","to":"forge.review"}
+{"old":"work/forge.review-todos","to":"forge.alerts"}
+{"old":"work/forge.safe-text","to":"forge.safe-text"}
+{"old":"work/forge.scope","to":"forge.scope"}
+{"old":"work/forge.snapshots","to":"forge.snapshots"}
+{"old":"work/forge.switch-project","to":"forge.switch-project"}
+{"old":"work/forge.threads","to":"forge.threads"}
+{"old":"work/forge.view","to":"forge.view","why":"Keeps Team's GitHub view, unifies mismatched Team/Personal command IDs, drops Clear cache from the command palette and removes hardcoded Split View menu deduplication."}

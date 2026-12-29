@@ -96,7 +96,7 @@ export const viewAnswer = operation({
   id: "agent.view-answer",
   feature: "agent.answer-in-note",
   does: "read",
-  agent: "asks",
+  agent: "may",
   name: { zh: "查看保留的回答", en: "Look at a kept answer" },
   what: { zh: "给出保留的回答、原因，以及原处现在的文字。", en: "Gives the kept answer, why it was kept, and what stands in its place now." },
   input: shape({ request }),
@@ -157,7 +157,7 @@ export const keepAnswer = operation({
   feature: "agent.answer-in-note",
   does: "write",
   silent: true,
-  agent: "asks",
+  agent: "never",
   name: { zh: "保留回答", en: "Keep an answer" },
   what: { zh: "只由 Orbit 自己记录：写入之前先保留，没有写入就说明原因，写入之后只留下结果。", en: "Recorded only by Orbit itself: kept before it is written, with the reason if it was not; once it stands in its place, only that stays." },
   input: shape({ request, as: shape({ ...content, to: orNull(placement), why: orNull(one(keptWhys)), says: orNull(says), press: orNull(text(80)), answer: orNull(item) }) }),
@@ -169,7 +169,7 @@ export interface Draft {
   readonly text: string;
   read(packet: ContextPacket): void;
   say(whole: string): void;
-  finish(): Promise<Why | null>;
+  finish(stillShared?: () => boolean): Promise<Why | null>;
 }
 const temporary = new Set(["busy", "no-note", "off", "not-saved", "not-allowed", "stale", "failed", "cancelled", "being-undone"]);
 export const canRetryUndo = (code: string): boolean => temporary.has(code);
