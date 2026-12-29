@@ -5,7 +5,7 @@ import type { Context, Of, Stay } from "../../../kernel/index.ts";
 import { taken, type Taken } from "../../../shared/outgoing.ts";
 import {
   AlertBar, Button, Checkbox, Disclosure, LoadingState, Native, Picker, PlainField, Segmented, TextField,
-  asWritten, fill, h, openDialog, screens, sentence, state, toast, type Child, type Exit, type From, type Words,
+  asWritten, counted, fill, h, openDialog, screens, sentence, state, toast, type Child, type Exit, type From, type Words,
 } from "../../../ui/index.ts";
 import { keyOf } from "../once.ts";
 import type { Session } from "../session.ts";
@@ -36,14 +36,14 @@ const words = {
   sameAsPrompt: ["这是之前发布为 {repo}#{n} 的那篇笔记吗？", "Is this the note that was published as {repo}#{n}?"],
   sameAsUpdate: ["更新原条目", "Update"],
   sameAsNew: ["作为新条目发布", "Publish as a new one"],
-  changedNotice: ["笔记或目标刚才有变化，请核对新方案后再发布。", "The note or destination changed. Check the updated plan before publishing."],
+  changedNotice: ["笔记或目标刚才已有修改，请核对新方案后再发布。", "The note or destination changed. Check the updated plan before publishing."],
   changedThere: ["上次发布后有人在 GitHub 上修改了该议题，继续将覆盖其正文。", "Somebody changed this issue on GitHub since it was published; continuing will overwrite it."],
   keepProp: ["公开属性 {name}", "Include property {name}"],
   keepFile: ["附带文件 {name}", "Include file {name}"],
   keepNote: ["嵌入笔记 {name}", "Include note {name}"],
   none: ["没有打开的笔记。", "No open note."],
   refresh: ["更新方案", "Update plan"],
-  vaultLinksWarn: ["包含 {n} 处指向其他笔记的内部链接，发布到 GitHub 时将改为纯文字。", "{n} internal note link(s) will be published as plain text on GitHub."],
+  vaultLinksWarn: ["包含 {links}，发布到 GitHub 时将改为纯文字。", "{links} will be published as plain text on GitHub."],
 } as const satisfies Record<string, Words>;
 
 const pairOf = (n: { readonly zh: string; readonly en: string }): Words => [n.zh, n.en];
@@ -297,7 +297,7 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
           needsReplace && h(Checkbox, { label: words.replace, checked: replaceOk }),
           (() => {
             const links = plan.taken.find(group => group.kind === "vault-link");
-            return links ? h(AlertBar, { text: fill(words.vaultLinksWarn, { n: links.what.length }), tone: "warn" }) : null;
+            return links ? h(AlertBar, { text: fill(words.vaultLinksWarn, { links: counted(links.what.length, "处指向其他笔记的内部链接", "internal note link", "internal note links") }), tone: "warn" }) : null;
           })(),
           takenFolds.length > 0 && h(Disclosure, { label: words.staysHere, folds: takenFolds, place: "forge.publish.taken" }),
           plan.stops.length === 0 && !!plan.account && !!plan.repository && h(Button, {

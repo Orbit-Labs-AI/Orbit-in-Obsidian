@@ -79,7 +79,7 @@ No input.
 
 ### Create store folder guide (`store.ensure-readme`)
 
-Create an explanatory guide note in Orbit/ without overwriting an existing README.
+Create an explanatory guide note in Orbit-Ob/ without overwriting an existing README.
 
 | Property | Value |
 | --- | --- |

@@ -31,7 +31,7 @@
 | [`component`](component.zh-CN.md) | 组件框架 | 把笔记里的几行文字变成能看、能点、能填的内容。 | [`docmodel`](docmodel.zh-CN.md) | 始终启用 | 10 全平台 |
 | [`compose`](compose.zh-CN.md) | 块复用 | 在笔记之间移动、拆分、合并和复用内容，脚注、链接、讨论和任务跟着走。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 10 全平台，3 有差异 |
 | [`config`](config.zh-CN.md) | 设置 | 一个入口，一页一类，用自己的话就能找到。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 始终启用 | 14 全平台，2 有差异 |
-| [`context`](context.zh-CN.md) | 上下文 | 为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。再次核对文件位置和共享范围，不把私密原文放进同事的请求。 | [`docmodel`](docmodel.zh-CN.md)、`index`、[`ops`](ops.zh-CN.md) | 可开关 | 4 未声明 |
+| [`context`](context.zh-CN.md) | 上下文 | 为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。再次核对文件位置和共享范围，不把私密原文放进同事的请求。 | [`docmodel`](docmodel.zh-CN.md)、`index`、[`ops`](ops.zh-CN.md) | 可开关 | 4 全平台 |
 | [`decision`](decision.zh-CN.md) | 决策 | 记下要决定的问题、选项、结果和理由，以后还能查到。 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 37 未声明 |
 | [`delivery`](delivery.zh-CN.md) | 异地请求 | 请指定设备上的 Agent 回答一条共享评论，并查看回执。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md)、[`sync`](sync.zh-CN.md) | 可开关 | 7 全平台 |
 | [`detail`](detail.zh-CN.md) | 详情 | 不论从哪里点开，条目都在同一个弹窗里打开。 | [`editor`](editor.zh-CN.md) | 可开关 | 11 全平台，2 有差异 |
@@ -58,7 +58,7 @@
 | [`lifecycle`](lifecycle.zh-CN.md) | 归档与删除 | 归档、删除和恢复文件，连同属于它们的内容。 | [`document`](document.zh-CN.md) | 可开关 | 10 全平台，1 有差异 |
 | [`lint`](lint.zh-CN.md) | 笔记检查 | 列出笔记中的问题，并按你的要求修复。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 10 全平台 |
 | [`logs`](logs.zh-CN.md) | 日志与状态 | 由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。 | `events`、[`store`](store.zh-CN.md) | 可开关 | 5 全平台，1 有差异 |
-| `memory` | 记忆 | 保存关于人、项目、时间等值得记住的事，每条注明来源。 | [`docmodel`](docmodel.zh-CN.md)、`index` | — | — |
+| [`memory`](memory.zh-CN.md) | 记忆 | 记住关于人、项目、时间和其他方面值得知道的事，每条都有来源，提问时交给你的 Agent。 | [`detail`](detail.zh-CN.md) | 可开关 | 15 全平台 |
 | [`mention`](mention.zh-CN.md) | 提及 | 把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。 | [`docmodel`](docmodel.zh-CN.md)、[`identity`](identity.zh-CN.md) | 可开关 | 16 全平台，1 有差异 |
 | [`message`](message.zh-CN.md) | 消息板 | 保存人与 Agent 之间的话题和消息，各人看到与自己有关的部分。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) | — | 20 未声明 |
 | [`metrics`](metrics.zh-CN.md) | 统计 | 统计写作、任务、评论、决策和审阅，每个数字都说明算法。 | `events`、[`store`](store.zh-CN.md)、[`ui`](ui.zh-CN.md) | 可开关 | 37 全平台，3 有差异 |
@@ -70,7 +70,7 @@
 | [`property`](property.zh-CN.md) | 属性 | 按工作空间自己的方案读写和整理笔记开头的属性。 | [`document`](document.zh-CN.md)、[`identity`](identity.zh-CN.md) | 可开关 | 12 未声明 |
 | [`review`](review.zh-CN.md) | 审阅 | 跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。 | [`detail`](detail.zh-CN.md)、[`document`](document.zh-CN.md)、[`editor`](editor.zh-CN.md) | 可开关 | 26 全平台，2 有差异 |
 | [`runtime`](runtime.zh-CN.md) | 运行时 | 读取每个模块的声明，按依赖顺序、工作空间类型、平台和用户选择启动或停用模块。 | — | — | 9 全平台 |
-| `search` | 搜索 | 按文字、意思、链接和时间查找笔记、块和条目；人用一个页面，Agent 用一个操作。 | `index` | — | — |
+| [`search`](search.zh-CN.md) | 搜索 | 在笔记、附件、任务和评论里查找，你和 Agent 用的是同一个搜索。 | `index` | 可开关 | 15 全平台，6 有差异 |
 | `semantic` | 语义索引 | 把笔记、PDF、图片和表格切成片段，并随每次修改更新向量。 | `index`、`jobs`、[`model`](model.zh-CN.md) | — | — |
 | [`split`](split.zh-CN.md) | 分栏视图 | 把文件分栏列出，人和 Agent 的分开。 | [`ui`](ui.zh-CN.md) | — | 26 未声明 |
 | [`store`](store.zh-CN.md) | 存储与记录 | 查看存储健康、容量、布局与记录集目录，维护存储说明笔记，并支持彻底抹除私密记录。 | `host`、`jobs`、[`runtime`](runtime.zh-CN.md) | 可开关 | 35 全平台 |
@@ -79,6 +79,6 @@
 | [`task`](task.zh-CN.md) | 任务 | 任务，以及它们的状态、日期、子任务和要等的事。 | [`detail`](detail.zh-CN.md) | 可开关 | 52 未声明 |
 | [`telemetry`](telemetry.zh-CN.md) | 使用数据 | 在本机汇总错误和使用次数，在后台发送汇总，不含任何内容，可以停用。 | [`config`](config.zh-CN.md)、`events`、`host` | — | 3 未声明 |
 | [`template`](template.zh-CN.md) | 模板 | 用模板新建笔记或插入内容，要填的先问你，任务一起创建，一步就能撤回。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 13 全平台 |
-| [`tool`](tool.zh-CN.md) | 工具 | Agent 直接执行可撤销的修改，只在需要你决定时才问一次。 | [`ops`](ops.zh-CN.md) | 可开关 | 5 全平台，1 有差异 |
+| [`tool`](tool.zh-CN.md) | 工具 | Agent 直接执行可撤销的修改，只在需要你决定时才问一次。 | [`agent`](agent.zh-CN.md) | 可开关 | 5 全平台，1 有差异 |
 | [`transfer`](transfer.zh-CN.md) | 迁移 | 检查旧版插件并在重新加载后切换到新版。 | [`config`](config.zh-CN.md)、`host`、[`store`](store.zh-CN.md) | 始终启用 | 4 全平台，9 有差异 |
 | [`ui`](ui.zh-CN.md) | 界面基础 | Orbit 的界面和窗口的外观。 | [`runtime`](runtime.zh-CN.md) | 始终启用 | 16 全平台，1 有差异 |

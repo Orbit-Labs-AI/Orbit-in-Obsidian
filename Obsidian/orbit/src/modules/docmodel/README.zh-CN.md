@@ -17,7 +17,7 @@
 - `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
 - 重启后要精确撤销，请保存模块写入结果中的 `rawBack`，在撤销时原样传给 `write`。仍须用 `make` 指定经授权的文字修改。`from` 和 `to` 按原写入结果的规范化正文计算，`insert` 保留删除前的换行符。内容不符、范围无效或输入超限时以 `changed` 拒绝。没有实际修改或 JSON 超过 `rawBackLimit`（1,000,000 个 UTF-16 代码单元）时，结果不含 `rawBack`。崩溃后只要笔记仍和写入结果一致，用相同的工作键重试就能取回它。即使笔记变空，文件服务也会保留字节顺序标记。
 - `blocksChanged`（`docmodel.blocks-changed`）：一轮输入停下后发出一次信号。`changes` 列出新增、删除、修改或移动的块在改动前后的范围和序号。`moved` 也会标明同时发生的移动。信号不含笔记正文，不授予读写权限。仅偏移量改变不算移动。
-- `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。
+- `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。 读取操作把自己的 `Eye` 传给 `readAs({ file }, eye)`，按 `docmodel.get` 的权限规则读取当前正文和版本，包括尚未保存的修改。
 - `noteRegions`（`docmodel.region`）：模块在这里声明由自己写入的笔记区域，其他调用者会得知应改用哪个操作。
 - `intents`（`docmodel.intents`）：只保存在这台设备上，记录最近 300 次带 key 的写入。回答会被他人看到的运行始终看不到这些记录。同一 Agent 在私密回答和共享回答中使用相同的 key，仍算作两项工作，写入和草稿都是如此。
 

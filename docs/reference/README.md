@@ -31,7 +31,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`component`](component.md) | Component framework | Turns a few lines in a note into something to look at, press and fill in. | [`docmodel`](docmodel.md) | Always on | 10 all |
 | [`compose`](compose.md) | Block reuse | Moves, splits, joins and reuses text across notes; footnotes, links, threads and tasks go along. | [`docmodel`](docmodel.md) | Optional | 10 all, 3 different |
 | [`config`](config.md) | Settings | One entry, one page for each kind, found in one's own words. | [`runtime`](runtime.md), [`store`](store.md) | Always on | 14 all, 2 different |
-| [`context`](context.md) | Context | Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests. | [`docmodel`](docmodel.md), `index`, [`ops`](ops.md) | Optional | 4 not stated |
+| [`context`](context.md) | Context | Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests. | [`docmodel`](docmodel.md), `index`, [`ops`](ops.md) | Optional | 4 all |
 | [`decision`](decision.md) | Decisions | Keeps questions to decide with their options, outcome and reason, so that they can be looked up later. | [`detail`](detail.md), [`task`](task.md) | Optional | 37 not stated |
 | [`delivery`](delivery.md) | Remote requests | Ask an agent on one device to answer a shared comment and see its receipts. | [`identity`](identity.md), [`store`](store.md), [`sync`](sync.md) | Optional | 7 all |
 | [`detail`](detail.md) | Details | Opens any item in one dialog, the same from everywhere. | [`editor`](editor.md) | Optional | 11 all, 2 different |
@@ -58,7 +58,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`lifecycle`](lifecycle.md) | Archive and delete | Archives, deletes and restores files together with what belongs to them. | [`document`](document.md) | Optional | 10 all, 1 different |
 | [`lint`](lint.md) | Note checks | Lists what is broken in a note and repairs it when you ask. | [`docmodel`](docmodel.md) | Optional | 10 all |
 | [`logs`](logs.md) | Logs and state | Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents. | `events`, [`store`](store.md) | Optional | 5 all, 1 different |
-| `memory` | Memory | Keeps what is worth knowing about people, projects, times and further themes, each with its source. | [`docmodel`](docmodel.md), `index` | — | — |
+| [`memory`](memory.md) | Memory | Keeps what is worth knowing about people, projects, times and more, each with its source, and hands it to your agent when you ask. | [`detail`](detail.md) | Optional | 15 all |
 | [`mention`](mention.md) | Mention | Turns an @ into a person, an agent, a note, an item or a tool, and hands requests to agents. | [`docmodel`](docmodel.md), [`identity`](identity.md) | Optional | 16 all, 1 different |
 | [`message`](message.md) | Message board | Holds topics and messages between people and agents, each seen by whom it concerns. | [`identity`](identity.md), [`store`](store.md) | — | 20 not stated |
 | [`metrics`](metrics.md) | Statistics | Counts writing, tasks, comments, decisions and reviews, each number with its definition. | `events`, [`store`](store.md), [`ui`](ui.md) | Optional | 37 all, 3 different |
@@ -70,7 +70,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`property`](property.md) | Properties | Reads, writes and tidies the properties at the head of a note after the workspace's own scheme. | [`document`](document.md), [`identity`](identity.md) | Optional | 12 not stated |
 | [`review`](review.md) | Reviews | Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git. | [`detail`](detail.md), [`document`](document.md), [`editor`](editor.md) | Optional | 26 all, 2 different |
 | [`runtime`](runtime.md) | Runtime | Reads what each module declares and starts or stops modules in the order of their needs, by kind of workspace, platform and choice. | — | — | 9 all |
-| `search` | Search | Finds notes, blocks and items by words, meaning, links and time, for people on one page and for agents by one operation. | `index` | — | — |
+| [`search`](search.md) | Search | Finds things in notes, attachments, tasks and comments. You and your agents use the same search. | `index` | Optional | 15 all, 6 different |
 | `semantic` | Semantic index | Cuts notes, PDF, pictures and tables into excerpts and keeps their vectors in step with every change. | `index`, `jobs`, [`model`](model.md) | — | — |
 | [`split`](split.md) | Split view | Lists the files in panes for people and agents. | [`ui`](ui.md) | — | 26 not stated |
 | [`store`](store.md) | Store and records | Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records. | `host`, `jobs`, [`runtime`](runtime.md) | Optional | 35 all |
@@ -79,6 +79,6 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`task`](task.md) | Tasks | Tasks with state, day, subtasks and what they wait for. | [`detail`](detail.md) | Optional | 52 not stated |
 | [`telemetry`](telemetry.md) | Usage data | Sums up errors and use on this device and sends the sums in the background, never any content, unless it is switched off. | [`config`](config.md), `events`, `host` | — | 3 not stated |
 | [`template`](template.md) | Templates | Makes notes or parts of notes from templates, asks for the blanks first, makes the tasks along with them, and takes everything back in one step. | [`docmodel`](docmodel.md) | Optional | 13 all |
-| [`tool`](tool.md) | Tools | Agents make reversible changes straight away and ask once only when a decision is yours. | [`ops`](ops.md) | Optional | 5 all, 1 different |
+| [`tool`](tool.md) | Tools | Agents make reversible changes straight away and ask once only when a decision is yours. | [`agent`](agent.md) | Optional | 5 all, 1 different |
 | [`transfer`](transfer.md) | Migration | Check legacy plugins and switch to the new Orbit on reload. | [`config`](config.md), `host`, [`store`](store.md) | Always on | 4 all, 9 different |
 | [`ui`](ui.md) | UI kit | Orbit's interface and the look of the window. | [`runtime`](runtime.md) | Always on | 16 all, 1 different |

@@ -1,6 +1,6 @@
 import type { Act, ActId, By } from "./store/act.ts";
 import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
-import type { AnyCollection, Collection, FieldOf, KeyOf, Look, Patch, Rec, Values } from "./store/record.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Look, Patch, Rec, Revision, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
@@ -168,13 +168,16 @@ export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;
 interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
 export interface ViewData extends Surface {
-  readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
+  readonly place: "main" | "side" | "left";
+  readonly localInput?: true;
+  readonly instead?: { readonly type: string; readonly when: Setting<boolean> };
+  readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
   /** While Orbit starts, its last picture may stand here. Only for a view that shows nothing but what lies in this vault on this device. */
   readonly picture?: true;
 }
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
-export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
-export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });
+export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number; readonly words?: readonly Words[] }
+export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation; readonly expect?: Revision | readonly Revision[] } | { readonly opens: Given });
 /** What a window with this choice looks like: colors by their names in Obsidian. `now` is the window as it stands. */
 export type Sample = "now" | Readonly<Record<`--${string}`, string>>;
 export type LineWord =
@@ -279,6 +282,7 @@ export interface FileInfo {
   readonly path: string;
   readonly bytes: number;
   readonly changed: number;
+  readonly created?: number;
   readonly folder: boolean;
 }
 
@@ -318,7 +322,7 @@ export interface Setting<T = any> extends Meta {
   readonly at?: `${string}/${string}`; readonly order?: number; readonly says?: Says<T>; readonly short?: Words; readonly first?: number;
   readonly kind: "setting"; readonly name: Words; readonly what: Words; readonly type: Type<T>; readonly normal: T;
   readonly locks?: readonly T[];
-  readonly for: "team" | "person" | "device"; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
+  readonly for: "team" | "person" | "device"; readonly private?: true; readonly level: "main" | "advanced"; readonly words?: readonly Words[];
   readonly when?: When; readonly restarts?: true; readonly replaces?: readonly { readonly key: string; readonly read?: (old: Json) => T | undefined }[];
   readonly agent?: "may" | "asks";
 }

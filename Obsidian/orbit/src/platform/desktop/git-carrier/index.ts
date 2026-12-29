@@ -1,3 +1,4 @@
+import { logFolder } from "../../../shared/orbit-root.ts";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { GitChoice } from "../../../contracts/git-backup.ts";
@@ -108,6 +109,12 @@ export class GitCarrier implements Carrier, Transport {
     this.#state = this.#says(new Trouble("off"));
   }
 
+  async privateFolderProof(signal: AbortSignal) {
+    const repo = await openGit(this.#is.root, signal, { gitPath: await preferredGit(this.#is, this.#choice?.program) });
+    try { return await repo.privateFolderProof(signal); }
+    finally { await repo.dispose(); }
+  }
+
   get kind(): "git" | "folder" { return this.#run ? "git" : "folder"; }
   /** Git programs started since this repository was opened. */
   get processes(): number { return this.#opened?.repo.stats.starts ?? 0; }
@@ -211,7 +218,7 @@ export class GitCarrier implements Carrier, Transport {
     signal.throwIfAborted();
   }
 
-  nudge(): void { this.#touch("Orbit/log/"); }
+  nudge(): void { this.#touch(logFolder); }
 
   #touch(path: string) {
     if (!this.#run && !this.#backup) return;

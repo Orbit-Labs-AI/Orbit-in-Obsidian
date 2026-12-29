@@ -21,7 +21,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`component`](component.md) | 10 | 10 | 0 | 0 |
 | [`compose`](compose.md) | 13 | 10 | 3 | 0 |
 | [`config`](config.md) | 16 | 14 | 2 | 0 |
-| [`context`](context.md) | 4 | 0 | 0 | 4 |
+| [`context`](context.md) | 4 | 4 | 0 | 0 |
 | [`decision`](decision.md) | 37 | 0 | 0 | 37 |
 | [`delivery`](delivery.md) | 7 | 7 | 0 | 0 |
 | [`detail`](detail.md) | 13 | 11 | 2 | 0 |
@@ -46,6 +46,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`lifecycle`](lifecycle.md) | 11 | 10 | 1 | 0 |
 | [`lint`](lint.md) | 10 | 10 | 0 | 0 |
 | [`logs`](logs.md) | 6 | 5 | 1 | 0 |
+| [`memory`](memory.md) | 15 | 15 | 0 | 0 |
 | [`mention`](mention.md) | 17 | 16 | 1 | 0 |
 | [`message`](message.md) | 20 | 0 | 0 | 20 |
 | [`metrics`](metrics.md) | 40 | 37 | 3 | 0 |
@@ -57,6 +58,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`property`](property.md) | 12 | 0 | 0 | 12 |
 | [`review`](review.md) | 28 | 26 | 2 | 0 |
 | [`runtime`](runtime.md) | 9 | 9 | 0 | 0 |
+| [`search`](search.md) | 21 | 15 | 6 | 0 |
 | [`split`](split.md) | 26 | 0 | 0 | 26 |
 | [`store`](store.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 21 | 11 | 0 |
@@ -67,7 +69,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 999 | 531 | 128 | 340 |
+| Total | 1035 | 565 | 134 | 336 |
 
 ## Differences by module
 
@@ -330,6 +332,17 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `review.explorer-list` | In-pane review list with badge count | Phone | Another way | the Inbox lists the same notes |
 | `review.trajectory` | Inspect versions, comments and verdicts on one timeline | Tablet, Phone | Another way | versions from Obsidian Sync and kept copies, because phones and tablets have no Git |
+
+### Search (`search`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `search.files` | Search the words in attachments | Tablet, Phone | Another way | — |
+| `search.keep-up` | Search keeps up with changes | Tablet, Phone | Another way | it reads when somebody searches, not at the start, and lets go two minutes later |
+| `search.magnifier` | The magnifier opens Orbit's search | Phone | Another way | the search stands in the left drawer, without a hotkey |
+| `search.meaning` | Find by meaning | Tablet, Phone | Not available | vectors take more memory than a phone gives; words, names and pinyin are searched there |
+| `search.open-place` | Open at the place | Tablet, Phone | Another way | there is no second window, so a new tab opens |
+| `search.rerank` | Let a model put the finds in order | Tablet, Phone | Not available | ordering finds with a model server of your own needs a computer |
 
 ### Sync and backup (`sync`)
 

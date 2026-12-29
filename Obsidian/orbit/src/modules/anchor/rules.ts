@@ -11,7 +11,7 @@ import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import { createPassageEngine, fileOfPlace, limits, sliceSafe } from "../../shared/passage/index.ts";
 import type * as engine from "../../shared/passage/index.ts";
-import { sha256Hex } from "./sha256.ts";
+import { sha256 } from "../../kernel/index.ts";
 
 export { fileOfPlace, limits, sliceSafe };
 export type EngineEvidence = engine.Evidence<Place, Version>;
@@ -19,7 +19,7 @@ export type EngineStep = engine.Step<Place, Version>;
 export type EngineKept = engine.Kept<Place, Version>;
 export type EngineStanding = engine.Standing<Block>;
 
-export const digestOld = (text: string): string => sha256Hex(text);
+export const digestOld = sha256;
 export const digest = (text: string): string => digestOld(text).slice(0, 16);
 
 const versionCache = new WeakMap<MarkdownTree, Version>();
