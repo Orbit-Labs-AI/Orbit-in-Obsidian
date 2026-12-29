@@ -315,7 +315,7 @@ const personRow = shape({
 
 export const histories = {
   none: { zh: "没有 Git 历史", en: "No history in Git" }, unread: { zh: "还没有从 Git 统计", en: "Git’s history hasn’t been counted" }, reading: { zh: "正在从 Git 统计", en: "Git’s history is being counted" },
-  read: { zh: "已从 Git 统计", en: "Git’s history has been counted" }, elsewhere: { zh: "由电脑统计", en: "Counted by a computer" }, failed: { zh: "暂时读不了 Git 历史", en: "Git’s history can’t be read right now" },
+  read: { zh: "已从 Git 统计", en: "Git’s history has been counted" }, elsewhere: { zh: "由电脑统计", en: "Counted by a computer" }, failed: { zh: "暂时读不了 Git 历史，已有的数字保持不变。", en: "Git’s history can’t be read right now. The numbers stay as they are." },
 } as const satisfies Record<string, Name>;
 export type History = keyof typeof histories;
 const coverage = shape({

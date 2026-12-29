@@ -166,11 +166,12 @@ export class BlankView extends View {
       sign: h(StateMark, { state: at as Mark, words: "none" }),
       change: { turn: menu(() => Object.entries(states.options).map(([id, name]) => ({ id: `detail.state.${id}`, label: pair(name), checked: id === at, onPress: () => { blank.change(states.field, id); } }))) as never },
     } : null;
-    const addBtn = this.adds([...path.filter(name => !hasValue(values[name])), ...add], [], () => undefined, [], this.isPhone());
+    const { row, rest } = this.settled([...path.filter(name => hasValue(values[name]) || hasFieldDraft(name)), ...facts]);
+    const adding = this.adds([...path.filter(name => !hasValue(values[name])), ...add], [], () => undefined);
     return [
       waits && h(AlertBar, { key: "waits", text: fill(words.unfinished, { title: waits.title ? asWritten(waits.title) : words.untitled }), exits: [{ label: words.goOn, onPress: () => screen.desk.resume(waits.key) }, { label: words.discard, onPress: () => screen.desk.forget(waits.key) }] }),
-      this.factRow(said, stateProp, null).child,
-      this.facts([...path.filter(name => hasValue(values[name]) || hasFieldDraft(name)), ...facts]),
+      this.factRow(said, stateProp, null, [], undefined, [], row, adding).child,
+      this.facts(rest),
       ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
       workspace === "team" && creates?.private && h(Switch, {
         key: "private", label: pair(privateWords.onlyForMe), on: this.#privateOn,
@@ -178,7 +179,7 @@ export class BlankView extends View {
         ...(!blank.code.hasPrivate?.(blank.stay) && { note: pair(privateWords.firstNote) }),
       }),
       trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble), ...(blank.overrules.value && { exits: [{ label: pair(blank.overrules.value), onPress: ({ event }: From) => screen.desk.create(blank, event, true) }] as const }) }),
-      h(ActionRow, { key: `${kind}:foot`, label: words.doable, ...(addBtn && { end: addBtn }) },
+      h(ActionRow, { key: `${kind}:foot`, label: words.doable },
         h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) })),
     ];
   }

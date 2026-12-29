@@ -14,7 +14,14 @@ import { read, type Knows } from "../../../src/shared/block/read.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { componentModule } from "../../../src/contracts/component.ts";
 import { genuiModule } from "../../../src/contracts/genui.ts";
-import { dialogs, offer } from "../../../src/kernel/index.ts";
+import { dialogs, offer, pages } from "../../../src/kernel/index.ts";
+import { Transaction } from "@codemirror/state";
+import { PagesEngine, type ManagedPane, type PagesHostAdapter } from "../../../src/platform/pages/engine.ts";
+import { minimalChanges } from "../../../src/platform/pages/text.ts";
+import { deviceClashes } from "../../../src/platform/pages/clash.ts";
+import { MemoryPane } from "../../kit/pages/index.ts";
+import { placeFor } from "../../../src/shared/markdown/place.ts";
+import { hash } from "../../../src/shared/markdown/units.ts";
 import { screens } from "../../../src/ui/host.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { desk, Desk } from "../docmodel/desk.ts";
@@ -190,6 +197,120 @@ test("the change-a-block dialog saves Bars, closes, and its Undo restores the li
     stopItems();
     stop.abort();
   } finally {
+    env.dispose();
+    await one.close();
+  }
+});
+
+test("block editor Save on PagesEngine applies its patch once in preview and Undo restores it", { tags: ["genui.edit"] }, async () => {
+  const table = "| Month | Count |\n| --- | ---: |\n| Jan | 2 |\n| Feb | 17 |\n| Mar | 6 |\n| Apr | 4 |\n\n";
+  const fence = "```orbit\nchart: Birds seen each month\n```\n";
+  const note = table + fence, expected = table + "```orbit\nchart: Birds seen each month\nas: bars\n```\n";
+  const env = domHost(), doc = env.win.document;
+  const view = { data: table, mode: "source", getMode: () => view.mode, getViewData: () => view.data, setViewData: (next: string) => { view.data = next; } };
+  const pane = new MemoryPane({
+    path: "Birds.md", windowId: "main", text: table,
+    onEdit: current => { if (view.mode === "source") view.data = current.text; },
+    onComposeEnd: () => {},
+  });
+  const text = () => view.mode !== "preview" ? pane.text : view.getViewData();
+  const wrapPane = (): ManagedPane => ({
+    pane, view, text, base: () => pane.lastSavedData || note, holds: () => true, isComposing: () => false,
+    markSaved: raw => { pane.lastSavedData = raw; },
+    apply: (next, opts) => {
+      try {
+        const changes = opts.changes ?? minimalChanges(pane.text, next);
+        if (changes.length) pane.dispatch({ changes: changes.length === 1 ? changes[0]! : changes, userEvent: opts.userEvent, annotations: Transaction.addToHistory.of(false) });
+        if (view.mode === "preview") view.setViewData(next);
+        view.data = next;
+        return pane.text === next && text() === next;
+      } catch { return false; }
+    },
+    withdraw: () => true,
+  });
+  let engine!: PagesEngine;
+  let one!: Desk;
+  class OnEngine extends Desk {
+    override setup() {
+      const base = super.setup();
+      return { ...base, services: [...base.services!, offer(pages, {
+        turn: (path, origin, work, signal) => engine.service.turn(path, origin, work, signal),
+        panes: path => engine.service.panes(path),
+      }), offer(screens, {
+        host: env.host, note: { value: null, peek: () => null },
+        notes: { text: async () => view.getViewData() },
+        stay: (until: AbortSignal) => this.orbit.stay(this.orbit.me, until),
+        pressed: () => undefined, open: async () => {},
+      } as never)] };
+    }
+  }
+  one = new OnEngine(new World(), undefined, false, [
+    { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
+    { of: genuiModule, load: () => import("../../../src/modules/genui/index.ts") },
+  ]);
+  const disk = one.pages.files;
+  disk.set("Birds.md", table);
+  const lifetime = new AbortController();
+  const adapter: PagesHostAdapter = {
+    clock: one.clock, restMs: 10, signal: lifetime.signal, clashes: deviceClashes(() => undefined),
+    emit: () => {}, exists: async path => disk.has(path), read: async path => disk.get(path)!,
+    readBytes: async path => new TextEncoder().encode(disk.get(path)!),
+    writeBytes: async (path, bytes) => { if (bytes) disk.set(path, new TextDecoder().decode(bytes)); },
+    process: async (path, _origin, work) => { const wanted = work(disk.get(path)!); if (wanted !== null) disk.set(path, wanted); },
+    panesOf: path => path === "Birds.md" ? [wrapPane()] : [], looseOf: () => [], departing: () => [],
+    carries: () => false, keptAside: () => {}, outlived: () => {},
+  };
+  engine = new PagesEngine(adapter);
+  try {
+    await one.open();
+    for (const id of ["component", "genui"]) await one.world.finish(one.orbit.part(id).start());
+    await one.world.run();
+    engine.onPaneOpened("Birds.md", wrapPane(), table);
+    const st1 = pane.state, tr1 = st1.update({ changes: { from: table.length, to: table.length, insert: "/chart" }, userEvent: "input.type" });
+    pane.take(tr1); view.data = pane.text;
+    engine.onPaneChanged("Birds.md", pane, tr1);
+    engine.onPaneEdited("Birds.md", pane, pane.text, true, false, () => st1.doc.toString());
+    const st2 = pane.state, tr2 = st2.update({ changes: { from: table.length, to: table.length + 6, insert: fence }, userEvent: "input.type" });
+    pane.take(tr2); view.data = pane.text;
+    engine.onPaneChanged("Birds.md", pane, tr2);
+    engine.onPaneEdited("Birds.md", pane, pane.text, true, false, () => st2.doc.toString());
+    pane.lastSavedData = note; view.data = note; view.mode = "preview";
+    let draw!: (screen: unknown, stay: unknown) => Promise<void> | void;
+    const stopItems = one.orbit.me.items(dialogs, items => { draw = items.find(item => item.id === "genui.edit")?.code as typeof draw; });
+    const tree = parse(note);
+    let codeBlock: Parameters<typeof placeFor>[1] | undefined;
+    for (const item of tree.blocks()) if (item.kind === "code") codeBlock = item;
+    assert.ok(codeBlock);
+    const holder = doc.createElement("div");
+    holder.innerHTML = '<section class="orbit orbit-dialog"><div class="orbit-dialog-text"></div></section>';
+    doc.body.append(holder);
+    const targetEl = holder.querySelector<HTMLElement>(".orbit-dialog-text")!;
+    const stop = new AbortController();
+    let closed = 0;
+    const screen = { el: targetEl, signal: stop.signal, input: { file: "Birds.md", since: hash(tree.text, 10), at: placeFor(tree, codeBlock), text: "chart: Birds seen each month" }, host: env.host, title() {}, close() { closed += 1; holder.remove(); stop.abort(); }, pressed: () => undefined };
+    await draw(screen, one.orbit.stay(one.orbit.me, stop.signal));
+    env.flushFrames();
+    const settle = async () => { for (let turn = 0; turn < 10; turn += 1) { await one.world.run(one.world.now + 50); await new Promise(done => setTimeout(done, 0)); env.flushFrames(); } };
+    const bars = [...doc.querySelectorAll<HTMLElement>(".orbit-segmented [role=radio]")].find(option => option.textContent?.trim() === "Bars")!;
+    assert.ok(bars);
+    bars.click(); env.flushFrames();
+    const save = doc.querySelector<HTMLButtonElement>('.orbit-dialog .orbit-button[data-tone="main"]')!;
+    assert.equal(save?.textContent?.trim(), "Save");
+    save.click();
+    await settle();
+    assert.equal(closed, 1, "Save closes the block editor dialog on the real page engine");
+    assert.equal(doc.querySelector(".orbit-dialog"), null);
+    assert.equal(disk.get("Birds.md"), expected);
+    assert.equal(pane.text, expected);
+    const undo = [...doc.querySelectorAll<HTMLButtonElement>(".orbit-toast-card .orbit-button")].find(button => button.textContent?.trim() === "Undo")!;
+    assert.ok(undo, "the saved change offers Undo");
+    undo.click();
+    await settle();
+    assert.equal(disk.get("Birds.md"), note);
+    assert.deepEqual(env.errors, []);
+    stopItems();
+  } finally {
+    lifetime.abort();
     env.dispose();
     await one.close();
   }

@@ -112,7 +112,7 @@ export type FromIndex =
   | { readonly is: "found"; readonly ask: number; readonly answer: Answer; readonly last: boolean }
   | { readonly is: "refused"; readonly ask: number; readonly code: "bad-words"; readonly wrong: Wrong }
   /** Words that are needed, the most urgent first. Whoever reads sends `text` for each. */
-  | { readonly is: "wants"; readonly paths: readonly string[] }
+  | { readonly is: "wants"; readonly paths: readonly string[]; readonly ahead?: true }
   | { readonly is: "passages"; readonly passages: readonly Wanted[] }
   /** The vectors can't be kept on this device, so none are made any more: each start would pay for them again. */
   | { readonly is: "unkept"; readonly why: "disk" | "unlike" }

@@ -122,7 +122,7 @@
     grid-column: 1 / -1;
     align-items: start;
     padding-top: var(--orbit-stem);
-    padding-inline-start: calc(var(--orbit-gutter) + var(--orbit-from));
+    padding-inline-start: calc(var(--orbit-gutter) + var(--orbit-from) - var(--orbit-pick));
   }
 
   .orbit-table-title > .orbit-stems-tools {
@@ -173,7 +173,12 @@
     border-inline-end: 1px solid var(--orbit-edge);
   }
 
+  /* The words of an empty table stay in the part of it that is seen, however wide its columns are. */
   .orbit-table-empty {
+    position: sticky;
+    inset-inline-start: 0;
+    inline-size: fit-content;
+    max-inline-size: 100%;
     padding: 16px 0 16px var(--orbit-gutter);
   }
 
