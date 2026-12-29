@@ -27,7 +27,7 @@ export function inOrder(a: Listed, b: Listed): number {
 
 export function searched(entries: readonly Listed[], search: string): readonly Listed[] {
   const asked = foldText(search).trim();
-  return asked ? entries.filter(one => [one.title, one.line, one.where, one.from?.agent, one.from?.person].some(words => words && foldText(words).includes(asked))) : entries;
+  return asked ? entries.filter(one => [one.title, one.line, one.passage, one.where, one.from?.agent, one.from?.person].some(words => words && foldText(words).includes(asked))) : entries;
 }
 
 export function readCachedSnapshot(stay: Pick<Stay, "get" | "me" | "workspace">, of: InboxTab): Answer | null {

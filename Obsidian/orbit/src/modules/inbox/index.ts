@@ -9,10 +9,12 @@ export default implement(inboxModule, context => {
   const entries = new Entries(context);
   return {
     operations: {
-      async listWaiting({ of = "waiting", search, limit = limits.page }, eye) {
-        const { here, away, missing } = await entries.read(eye), rows = searched(of === "away" ? away : here, search ?? "");
+      async listWaiting({ of = "waiting", search, mentions, includeAll = true, limit = limits.page }, eye) {
+        const { here, away, missing } = await entries.read(eye), shown = of === "away" ? away : here;
+      const rows = searched(mentions ? shown.filter(one => one.kind === "decide" || one.kind === "mention" && (includeAll || !one.broadcast)) : shown, search ?? "");
+      const order = mentions ? (a: typeof rows[number], b: typeof rows[number]) => (a.where ?? "").localeCompare(b.where ?? "") || inOrder(a, b) : inOrder;
         return {
-          entries: [...rows].sort(inOrder).slice(0, limit), all: rows.length, missing,
+          entries: [...rows].sort(order).slice(0, limit), all: rows.length, missing,
           counts: { waiting: here.length, unread: here.reduce((sum, one) => sum + Number(!one.read), 0), away: away.length },
         };
       },
