@@ -462,14 +462,15 @@ export class Host {
     };
   }
   async targets() { return (await fetch(`http://127.0.0.1:${this.device.port}/json`)).json(); }
-  async attach(target) {
+  async attach(target, { native = false } = {}) {
     this.cdp?.close();
     this.cdp = await Cdp.connect(target.webSocketDebuggerUrl);
-    await this.cdp.send('Runtime.enable'); await this.cdp.send('Page.enable');
-    await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: this.documentScript });
     this.cdp.on('Runtime.exceptionThrown', params => this.consoleErrors.push(params.exceptionDetails?.exception?.description || params.exceptionDetails?.text || 'exception'));
     this.cdp.on('Runtime.consoleAPICalled', params => { if (params.type === 'error') this.consoleErrors.push(params.args.map(arg => arg.value ?? arg.description ?? '').join(' ').slice(0, 500)); });
+    await this.cdp.send('Runtime.enable'); await this.cdp.send('Page.enable');
+    if (native) return;
+    await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: this.documentScript });
     await this.raw(this.documentScript);
   }
   async vaultTarget() {

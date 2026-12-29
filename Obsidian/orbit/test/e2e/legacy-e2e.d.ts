@@ -55,6 +55,7 @@ declare module "*orbit-collab-core/e2e/host.mjs" {
     consoleErrors: string[];
     constructor(device: E2EDevice, options?: { shots?: string; log?: (message: string) => void; probe?: string });
     launch(options?: { earlyAttach?: boolean }): Promise<void>;
+    attach(target: { webSocketDebuggerUrl: string }, options?: { native: boolean }): Promise<void>;
     openVault(): Promise<void>;
     targets(): Promise<{ readonly id: string; readonly type: string; readonly webSocketDebuggerUrl: string }[]>;
     eval<T, A extends unknown[]>(fn: (...args: A) => T | Promise<T>, ...args: A): Promise<T>;

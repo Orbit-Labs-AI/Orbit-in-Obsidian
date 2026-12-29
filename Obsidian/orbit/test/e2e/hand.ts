@@ -134,8 +134,14 @@ export async function pastFirstPage(at: Hand | OrbitAppSession) {
   await hand.until("the first page has gone", () => !document.querySelector(".orbit-setting-sheet, .orbit-dialog"));
 }
 
+export interface WalkSession {
+  readonly host: OrbitAppSession["host"];
+  launch(options: { enableOrbit: boolean }): Promise<unknown>;
+  close(): Promise<{ dirGone: boolean; allPidsGone: boolean }>;
+}
+
 /** Runs the steps in one Obsidian, which ends with them. A step that fails leaves a picture; after three the rest is not tried. */
-export async function walk(session: OrbitAppSession, hand: Hand, name: string, ready: () => Promise<void>, steps: readonly (readonly [string, () => Promise<void>])[], expected?: RegExp): Promise<never> {
+export async function walk(session: WalkSession, hand: Hand, name: string, ready: () => Promise<void>, steps: readonly (readonly [string, () => Promise<void>])[], expected?: RegExp): Promise<never> {
   let failed = 0;
   const start = Date.now();
   try {

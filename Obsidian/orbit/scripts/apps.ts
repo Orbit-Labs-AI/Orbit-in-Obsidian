@@ -13,7 +13,7 @@ type Attempt = {
 type Check = {
   file: string; part: string | null; state: "passed" | "moody" | "failed" | "missing"; why: string | null; tries: Attempt[];
 };
-type Options = { atOnce: number; json?: string | undefined };
+type Options = { atOnce: number; on?: string | undefined; json?: string | undefined };
 
 const walk = "test/e2e/person.app.check.ts";
 const elapsed = (start: number) => Math.round(performance.now() - start) / 1000;
@@ -119,14 +119,14 @@ function diagnosis(tail: string, attempt: Attempt) {
   return (lines.find(line => failureLine.test(line)) ?? lines.at(-1) ?? `Exited with ${attempt.exit}.`).slice(0, 400);
 }
 
-export async function runApps(dir: string, { atOnce, json }: Options) {
+export async function runApps(dir: string, { atOnce, json, on = "desktop" }: Options) {
   const start = performance.now();
   const startedAt = new Date().toISOString();
   const commit = process.env.ORBIT_COMMIT ?? execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", timeout: 3000 }).trim();
   if (!/^[a-f\d]{40}$/i.test(commit)) throw new Error("Expected ORBIT_COMMIT or a Git checkout with a full commit ID");
   const machine = process.env.ORBIT_GATE_MACHINE;
   const checks: Check[] = [];
-  const run = { schema: 1, commit, machine: machine === "mini" || machine === "here" ? machine : "other", startedAt, seconds: 0, state: "broken", checks };
+  const run = { schema: 1, commit, platform: on === "android" ? on : process.platform, machine: machine === "mini" || machine === "here" ? machine : "other", startedAt, seconds: 0, state: "broken", checks };
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "orbit-apps-")));
   const build = join(scratch, "build");
   const output = json ? dirname(resolve(json)) : scratch;
@@ -150,26 +150,28 @@ export async function runApps(dir: string, { atOnce, json }: Options) {
     const stem = `${basename(file, ".app.check.ts")}-${check.part ?? "all"}-${check.tries.length + 1}-${basename(profile)}`;
     const log = "logs/" + stem + ".txt";
     try {
-      const env = { ...process.env, ORBIT_E2E_TMP: profile, TMPDIR: profile, ORBIT_APP_BUILD: build, ORBIT_BUILD_REF: commit, ORBIT_APP_PICTURES: shots };
+      const env = { ...process.env, ORBIT_APP_HOST: on, ORBIT_E2E_TMP: profile, TMPDIR: profile, ORBIT_APP_BUILD: build, ORBIT_BUILD_REF: commit, ORBIT_APP_PICTURES: shots };
       const args = check.part ? [file, check.part] : [file];
-      const { tail, ...result } = await launch(dir, args, env, file === walk ? 320_000 : 210_000, stop, join(profile, "output"));
+      const { tail, ...result } = await launch(dir, args, env, on === "android" ? 300_000 : file === walk ? 320_000 : 210_000, stop, join(profile, "output"));
       const record: Attempt = { ...result, log, pictures: [] };
       check.tries.push(record);
       writeFileSync(join(output, log), tail + "\n");
+      const red = !stop.aborted && !record.timedOut && record.exit !== null && record.exit !== 0;
       if (!stop.aborted && !record.timedOut && record.exit === 0 && tail) {
         check.state = check.tries.length === 1 ? "passed" : "moody";
       } else {
         check.why = stop.aborted ? stop.reason.message : diagnosis(tail, record);
-        const red = !stop.aborted && !record.timedOut && record.exit !== null && record.exit !== 0;
         if (red && check.tries.length === 2) check.state = "failed";
+        if (!json && tail) console.error(tail);
+      }
+      if (on === "android" || check.state !== "passed") {
         for (const picture of paths(shots, "**/*.{png,jpg,jpeg,webp}")) {
           const dest = `pictures/${stem}-${record.pictures.length}-${basename(picture)}`;
           copyFileSync(join(shots, picture), join(output, dest));
           record.pictures.push(dest);
         }
-        if (!json && tail) console.error(tail);
-        if (red && check.tries.length === 1) return true;
       }
+      if (red && check.tries.length === 1) return true;
       if (check.state === "passed") check.why = null;
       line(check);
       return false;
@@ -188,7 +190,10 @@ export async function runApps(dir: string, { atOnce, json }: Options) {
     mkdirSync(join(output, "pictures"), { recursive: true });
     save();
     if (!Number.isSafeInteger(atOnce) || atOnce < 1) throw new Error("--at-once must be a positive integer");
-    checks.push(...discover(dir));
+    if (on !== "desktop" && on !== "android") throw new Error("--on must be desktop or android");
+    const all = discover(dir);
+    checks.push(...(on === "android" ? all.filter(check => check.file === "Obsidian/orbit/test/e2e/touch.app.check.ts" && check.part === "phone") : all));
+    if (!checks.length) throw new Error("Android needs the phone touch check");
     save();
     const built = await launch(dir, ["scripts/build.ts", "--out", build], process.env, 60_000, stop, join(scratch, "build.log"));
     if (built.timedOut || built.exit !== 0) throw new Error("Build failed: " + built.tail.slice(-1500));
