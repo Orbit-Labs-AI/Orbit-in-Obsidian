@@ -72,7 +72,7 @@ export interface Post {
   state: NonNullable<ReturnType<typeof oldVersions>>;
 }
 export interface Discussion {
-  root: Post; posts: Post[]; place: string; on: Thread["on"]; hidden: boolean;
+  root: Post; posts: Post[]; place: string; on: Thread["on"] | null; hidden: boolean;
 }
 type Extra = (file: OldFile, value: Record<string, unknown>) => boolean;
 
@@ -135,11 +135,11 @@ export async function discussions(source: OldSource, remarks: OldRemark[], extra
     const a = post.state.values.anchor;
     const place = plain(a) && typeof a.path === "string" ? a.path : post.first.path;
     const on = post.target.startsWith("file:") ? source.file(place, post.first.at) : post.target as Thread["on"];
-    if (!on) { reject(events); continue; }
     const hidden = source.private(place) || events.some(e => plain(e.patch.anchor) && typeof e.patch.anchor.path === "string" && source.private(e.patch.anchor.path));
+    if (!on && !hidden) { reject(events); continue; }
     roots.set(id, { root: post, posts: [post], on, place, hidden });
   }
-  const known = new Map(roots);
+  const known = new Map<string, Discussion | undefined>(roots);
   for (const post of posts.values()) {
     if (++work % 64 === 0) await source.pause();
     if (!post.parent) continue;
@@ -150,8 +150,8 @@ export async function discussions(source: OldSource, remarks: OldRemark[], extra
       parent = posts.get(parent.parent);
     }
     const discussion = parent && parent.target === post.target && known.get(parent.id);
-    if (!discussion) { reject(post.events); continue; }
     for (const id of chain) known.set(id, discussion);
+    if (!discussion) { reject(post.events); continue; }
     discussion.posts.push(post);
   }
   return roots.values();

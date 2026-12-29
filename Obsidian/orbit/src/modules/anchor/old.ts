@@ -34,7 +34,7 @@ export const oldPassages: OldKind<typeof passages> = {
     for (const { root, place, on, hidden } of roots) {
       const current = root.state.values.anchor;
       if (!plain(current) || current.kind !== "range") continue;
-      const key = oldAnchor(root.id), file = on as Key<"file">, made = signed(root.first);
+      const key = oldAnchor(root.id), file = on as Key<"file"> | null, made = signed(root.first);
       const base = { from: source.edition + ":anchors", place, made, marks: { file: digest(place) } };
       const events = root.events.filter(e => plain(e.patch.anchor));
       let first: OldPassage | undefined;

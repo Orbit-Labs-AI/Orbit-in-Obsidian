@@ -116,12 +116,15 @@ for (const store of ["team-dev23", "personal-0.0.12"]) {
 test("private words and replies stay outside the log and report until the page is shared", { tags: ["comment.legacy-records", "anchor.legacy-records"] }, async () => {
   const { run, device, host, expected, reports, orbit: { me } } = await setup("personal-0.0.12");
   const [root] = expected.collections.comments;
+  const file = host.file;
   host.private = path => path === root!.page;
+  host.file = () => null;
   assert.deepEqual((await run()).added, []);
   assert.equal(reports[0]!.counts.find(c => c.kind === comments.id)?.waiting, 5);
   assert.ok(!JSON.stringify(reports[0]).includes(root!.text));
   assert.equal([...me.all(passages)].length, 0);
   host.private = () => false;
+  host.file = file;
   await run();
   assert.equal([...me.all(comments)].length, 5);
   await device.close();

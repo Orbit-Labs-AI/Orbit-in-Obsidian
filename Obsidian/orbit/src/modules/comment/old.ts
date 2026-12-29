@@ -128,6 +128,7 @@ export const oldThreads: OldKind<typeof threads> = {
       const first = oldKey(root.id), key = threadOf(first), made = signed(root.first);
       const last = oldKey(posts.reduce((a, b) => earlier(a.first, b.first) > 0 ? a : b).id);
       const base = { from: source.edition + ":threads", place, made, marks: { on: digest(place) } };
+      if (!on) { yield { key, private: true, record: { ...base, values: null } }; continue; }
       const values = { on, anchors: attached(root) ? [oldAnchor(root.id)] : [], last };
       yield { key, record: { ...base, ...made, values: { ...values, resolved: null } }, private: hidden };
       const closing = closed.get(root.target);
