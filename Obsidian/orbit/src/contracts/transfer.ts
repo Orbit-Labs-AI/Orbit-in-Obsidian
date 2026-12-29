@@ -126,7 +126,7 @@ export interface OldVersion {
   keep(yes: Yes | null): Promise<void>;
 }
 const noOld = { zh: "这台设备上没有旧版 Orbit 的内容。", en: "No old Orbit has left anything on this device." };
-export const oldVersion = service<OldVersion>("transfer.old-version", noOld, ["transfer"]);
+export const oldVersion = service<OldVersion>("transfer.old-version", noOld, ["transfer", "inbox"]);
 /** For the modules whose own things lie on this device; each names it in `uses` of its `take-over`. */
 export const oldDevice = service<OldDevice>("transfer.old-device", noOld, "named");
 /** A key that the old version keeps in the key store of the system, by its old name. Read once, after a press, for `forge` alone. */
