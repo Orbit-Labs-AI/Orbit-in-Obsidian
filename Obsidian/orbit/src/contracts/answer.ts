@@ -32,7 +32,7 @@ export const keptWhys = {
   unsafe: { zh: "无法安全地补全这段文字。请复制回答后手动编辑。", en: "Orbit can’t safely complete this text. Copy the answer and edit it by hand." },
   asks: { zh: "由你决定是否用它替换原文", en: "You decide whether it replaces the passage" },
   changed: { zh: "提问之后这段原文已有修改，回答没有写入", en: "The passage has changed since the question, so the answer was not written" },
-  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is not certain any more which passage the question was about, so the answer was not written" },
+  unsure: { zh: "无法确定现在哪一段是提问时的原文，回答没有写入", en: "It is no longer certain which passage the question was about, so the answer was not written" },
   gone: { zh: "找不到提问时的那段原文，回答没有写入", en: "The passage of the question can’t be found, so the answer was not written" },
   private: { zh: "回答用到了私密内容，这里别人可能看到，所以没有自动写入；是否写入由你决定", en: "It draws on something private, and others may be able to read this place, so it was not written by itself; you decide" },
   refused: { zh: "这里没有接受回答，回答没有写入", en: "The answer was not accepted there and was not written" },
