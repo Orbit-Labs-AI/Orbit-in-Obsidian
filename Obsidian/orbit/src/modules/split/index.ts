@@ -177,7 +177,11 @@ export default implement(splitModule, (context, owner) => {
   return {
     async alarms(caller) {
       const pending = context.get(deviceState, context.device)?.pending;
-      if (pending && canManage(caller)) await caller.call(restoreSnapshot, { snapshot: pending.snapshot });
+      if (pending) {
+        const { snapshot } = pending;
+        if (!context.get(snapshots, snapshot)) await caller.call(restoreStep, { snapshot, stage: "finish" });
+        else if (canManage(caller)) await caller.call(restoreSnapshot, { snapshot });
+      }
       ready = true;
       await context.work.run({ keys: ["legacy"], from: caller }, importLegacy);
     },
@@ -236,10 +240,17 @@ export default implement(splitModule, (context, owner) => {
     operations: {
       restoreStep(tx, { snapshot, stage }) {
         if (stage === "begin" || stage === "vault") checkTeam(tx);
-        const rec = tx.need(snapshots, snapshot);
+        const rec = tx.get(snapshots, snapshot);
         const id = context.device;
         const state = tx.get(deviceState, id);
         const pending = state?.pending;
+        if (!rec) {
+          if (stage !== "finish" || pending?.snapshot !== snapshot) {
+            throw new Refusal("missing", { zh: "找不到该分区快照。", en: "Split snapshot not found." });
+          }
+          tx.change(deviceState, id, { pending: null });
+          return { token: pending.token };
+        }
         if (stage === "begin" && !pending) {
           const token = tx.fresh(key("restore"));
           engine.ensureDeviceState(tx);
@@ -458,20 +469,27 @@ export default implement(splitModule, (context, owner) => {
       },
 
       undoLastChange(tx) {
-        const latest = context.newest(places);
+        const choices = [...tx.all(places)].flatMap(row => {
+          const prior = row.prior;
+          if (!prior || tx.wrote(places, row.path, "prior")?.act !== row.$.last.act) return [];
+          if (prior.origin && tx.get(places, prior.origin)?.prior?.choice !== prior.choice) return [];
+          const stamp = tx.wrote(places, prior.origin ?? row.path, "prior");
+          return stamp?.by?.person === tx.by.person && stamp.device === context.device ? [{ row, prior, stamp }] : [];
+        });
+        let latest = choices[0];
+        for (const choice of choices) if (!latest || choice.stamp.n > latest.stamp.n) latest = choice;
         const local = engine.readDeviceRules(tx).history.at(-1);
-        if (local && (!latest?.at || local.at >= Date.parse(latest.at))) return undoLocal(tx);
-        if (latest?.by?.person === tx.by.person && latest.device === context.device) {
-          let undone = false;
-          for (const row of [...tx.all(places)]) {
-            if (!row.prior || row.$.last.act !== latest.act || tx.wrote(places, row.path, "prior")?.act !== latest.act) continue;
+        if (local && (!latest?.stamp.at || local.at >= Date.parse(latest.stamp.at))) return undoLocal(tx);
+        if (latest) {
+          for (const { row, prior } of choices) {
+            if (prior.choice !== latest.prior.choice) continue;
             if (row.$.open.length) throw new Refusal("conflict", {
               zh: `${row.path} 也在别处改过，本次未撤销。`, en: `${row.path} was also changed elsewhere. Nothing was undone.`,
             });
-            tx.change(places, row.path, { section: null, kind: null, ...row.prior.before, prior: null });
-            undone = true;
+            tx.change(places, row.path, { section: null, kind: null, ...prior.before, prior: null });
           }
-          if (undone) { engine.markDirty(); return { undone }; }
+          engine.markDirty();
+          return { undone: true };
         }
         throw new Refusal("missing", { zh: "本机没有可撤销的分区修改。", en: "There is no local section change to undo." });
       },
