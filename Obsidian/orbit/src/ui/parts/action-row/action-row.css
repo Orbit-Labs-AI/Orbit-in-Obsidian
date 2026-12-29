@@ -12,10 +12,6 @@
     margin-inline-start: -10px;
   }
 
-  .orbit-action-row > .orbit-button[data-tone="quiet"]:first-child {
-    margin-inline-start: 0;
-  }
-
   .orbit-action-row > .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
     margin-inline-start: 10px;
   }
@@ -58,10 +54,6 @@
     position: absolute;
     inset-block-start: 0;
     inset-inline-end: 0;
-  }
-
-  .orbit-action-row-end > .orbit-button[data-tone="quiet"]:first-child {
-    margin-inline-start: 0;
   }
 
   .orbit-action-row-end > .orbit-button[data-tone="quiet"]:last-child {

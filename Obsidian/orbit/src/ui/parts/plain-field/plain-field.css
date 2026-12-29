@@ -1,8 +1,4 @@
 @layer orbit.parts {
-  .orbit-plain-field {
-    min-inline-size: 0;
-  }
-
   .orbit-plain-field-row {
     display: flex;
     align-items: center;
@@ -13,12 +9,6 @@
   .orbit-plain-field-row[data-kind="slider"] {
     flex-wrap: wrap;
     gap: 4px 10px;
-  }
-
-  .orbit-plain-field-lead {
-    flex: none;
-    display: inline-flex;
-    color: var(--orbit-soft);
   }
 
   .orbit-plain-field-input {
@@ -35,19 +25,9 @@
     outline: none;
   }
 
-  .orbit-plain-field-input::placeholder,
-  .orbit-plain-field-area::placeholder {
-    color: var(--orbit-soft);
-    opacity: 1;
-  }
-
   .orbit-plain-field-row[data-mono] > .orbit-plain-field-input {
     font-family: var(--font-monospace);
     font-size: max(16px, calc(var(--orbit-text) * 0.9375));
-  }
-
-  .orbit-plain-field-row[data-numeric] > .orbit-plain-field-input {
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-plain-field-row[data-kind="slider"] > .orbit-plain-field-input {
@@ -118,10 +98,6 @@
 
   .orbit-plain-field-step:last-child {
     margin-inline-end: max(-10px, calc((1em - var(--orbit-target)) / 2));
-  }
-
-  .orbit-plain-field-step:hover:not(:disabled) {
-    background: var(--orbit-touched);
   }
 
   .orbit-plain-field-step:disabled {
@@ -200,10 +176,6 @@
     font-size: max(16px, calc(var(--orbit-text) * 0.9));
     line-height: 1.5;
     resize: vertical;
-  }
-
-  .orbit-plain-field-area:focus-visible {
-    outline: none;
   }
 
   .orbit-plain-field-code-wrap:not([data-wrap]) > .orbit-plain-field-area {

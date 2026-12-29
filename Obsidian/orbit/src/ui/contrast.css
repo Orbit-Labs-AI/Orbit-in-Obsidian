@@ -221,7 +221,6 @@
     .orbit-loading-state-bar {
       border: 1px solid GrayText;
     }
-
     .orbit-columns-strip,
     .orbit-failed-state-raw,
     .orbit-plain-field-code-wrap,
@@ -234,6 +233,27 @@
     .orbit-answers-share,
     .orbit-bar-chart-track {
       border: 1px solid CanvasText;
+    }
+
+    .orbit-columns-strip:hover {
+      border-color: Highlight;
+    }
+
+    .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
+      forced-color-adjust: none;
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit-metric-share,
+    .orbit-loading-state-track {
+      block-size: 6px;
+      border: 1px solid CanvasText;
+    }
+
+    .orbit-loading-state-bar {
+      border: 1px solid GrayText;
     }
 
     .orbit-answers-share::before,
@@ -249,6 +269,7 @@
     .orbit-diff-hunk {
       border-block: 1px solid CanvasText;
     }
+
 
     .orbit-step-rows-item[data-cause] {
       border: 1px dashed Highlight;

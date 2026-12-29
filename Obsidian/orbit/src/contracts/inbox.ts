@@ -81,9 +81,9 @@ const soloHoldLines: Record<Hold, Name> = {
 
 const teamHoldLines: Record<Hold, Name> = {
   newer: { zh: "当前版本无法读取此记录，请更新 Orbit 后查看；条目保持占位不结清。", en: "This build cannot read this record; update Orbit to view it. Kept held without closing." },
-  pending: { zh: "此记录的前序变更尚未同步到本机，完整到达前保持占位。", en: "Earlier changes for this record have not arrived yet; kept held until sync completes." },
-  damaged: { zh: "此记录暂时损坏或无法解析，已保留占位不会静默消失。", en: "This record is damaged or unreadable and stays held instead of silently vanishing." },
-  conflict: { zh: "此记录有并存版本或冲突变更，需要选择保留哪一版。", en: "This record has competing versions that wait for a choice." },
+  pending: { zh: "这条记录的前序修改尚未同步到这台设备，完整到达前保持占位。", en: "Earlier changes for this record have not arrived yet; kept held until sync completes." },
+  damaged: { zh: "这条记录暂时损坏或无法解析，已保留占位不会静默消失。", en: "This record is damaged or unreadable and stays held instead of silently vanishing." },
+  conflict: { zh: "这条记录有并存版本或冲突修改，需要选择保留哪一版。", en: "This record has competing versions that wait for a choice." },
 };
 
 export function classifyHold(open: readonly Open[]): Hold | null {
@@ -329,7 +329,7 @@ export const updateEntries = operation({
 export const takeOver = operation({
   id: "inbox.take-over", feature: "inbox.reminder-import", does: "write", agent: "never", uses: [oldVersion, oldDevice],
   name: { zh: "接管旧版的收件箱标记", en: "Take over the marks of the old inbox" },
-  what: { zh: "这台设备切换时读一次旧版的已读、收起和推迟标记，只写给现在还在的条目。旧文件保持原样，读不出的会说出在哪里。", en: "At the switch of this device, reads the read, put away and put off marks of the old version once and writes them only for the entries that exist now. The old files stay as they are, and what could not be read is named." },
+  what: { zh: "这台设备切换时读一次旧版的已读、收起和稍后提醒标记，只写给现在还在的条目。旧文件保持原样，读不出的会说出在哪里。", en: "At the switch of this device, reads the read, put away, and snoozed marks of the old version once and writes them only for the entries that exist now. The old files stay as they are, and what could not be read is named." },
   input: shape({}), output: taken,
   writes: [writes(marks, { create: true, fields: ["readMark", "awayMark"] })],
   says: (_, language) => language === "zh" ? "接管旧版的收件箱标记" : "Take over the marks of the old inbox",
@@ -364,7 +364,7 @@ export const inboxModule = contract({
     give(deviceTakers, { id: "inbox.take-over", feature: "inbox.reminder-import", data: { name: takeOver.name, take: takeOver } }),
   ],
   skill: {
-    zh: "使用者问“有什么要处理”时用 inbox.list。读过不等于做完：收起或标为已读不会完成任务、也不会回复评论。只有使用者要求时才收起或推迟，entry 和 round 原样取自 inbox.list。",
-    en: "Use inbox.list when the person asks what there is to do. Reading is not doing: putting an entry away or marking it as read neither finishes a task nor answers a comment. Put entries away or off only when the person asks for it, with entry and round as inbox.list gave them.",
+    zh: "使用者问“有什么要处理”时用 inbox.list。读过不等于做完：收起或标为已读不会完成任务、也不会回复评论。只有使用者要求时才收起或设为稍后提醒，entry 和 round 原样取自 inbox.list。",
+    en: "Use inbox.list when the person asks what there is to do. Reading is not doing: putting an entry away or marking it as read neither finishes a task nor answers a comment. Put entries away or snooze them only when the person asks for it, with entry and round as inbox.list gave them.",
   },
 });

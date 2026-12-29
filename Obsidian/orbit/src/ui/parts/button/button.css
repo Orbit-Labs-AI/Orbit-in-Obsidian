@@ -20,10 +20,6 @@
     margin-inline-start: -10px;
   }
 
-  .orbit-button:not([data-blocked]):not([aria-busy]):hover {
-    background: var(--orbit-touched);
-  }
-
   .orbit-button:is([data-tone="main"], [data-tone="danger"]) {
     padding-inline: 16px;
     background: var(--orbit-here);
@@ -45,10 +41,6 @@
 
   .orbit-button:is([data-blocked], [aria-busy]) {
     cursor: default;
-  }
-
-  .orbit-button[data-blocked]:is(*, :hover) {
-    color: var(--orbit-soft);
   }
 
   .orbit-button:is([data-tone="main"], [data-tone="danger"])[data-blocked] {

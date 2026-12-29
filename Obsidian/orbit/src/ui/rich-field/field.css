@@ -87,9 +87,7 @@
     padding: 7px 10px;
     border-top: 1px dashed var(--background-modifier-border);
   }
-  .orbit-field-drawn:empty,
-  .orbit-writing-bar.is-empty,
-  .orbit-composer-strip:empty {
+  .orbit-field-drawn:empty {
     display: none;
   }
   .orbit-field.is-locked {
@@ -106,11 +104,6 @@
     font-size: var(--font-ui-small);
     cursor: pointer;
   }
-  .orbit-suggest-way-step {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .orbit-suggest-way::before {
     content: "\2039";
   }
@@ -126,9 +119,6 @@
   .orbit-suggest-button {
     flex: none;
     margin-inline-start: auto;
-  }
-  .orbit-suggest-button + .orbit-suggest-button {
-    margin-inline-start: 0;
   }
   /* Beside the edge of a phone a list would shrink and break its names; with a width of its own Obsidian moves it into the window. */
   .is-mobile .suggestion-container:has(.orbit-suggest-button) {
@@ -152,7 +142,8 @@
   :is(.orbit-text, .orbit-writing-bar) > .orbit-shown.markdown-rendered {
     padding: 7px 10px !important;
   }
-  .orbit-shown.markdown-rendered > :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
+  .orbit-shown.markdown-rendered > :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6),
+  .orbit-shown.markdown-rendered :is(li, blockquote):not(.callout *) > :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
     margin-block: 0 !important;
   }
   .orbit-shown.markdown-rendered > * + :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
@@ -167,9 +158,6 @@
   .orbit-shown.markdown-rendered > * + table:is(table),
   .orbit-shown.markdown-rendered > table + *:is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
     margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line) + var(--orbit-field-table)) !important;
-  }
-  .orbit-shown.markdown-rendered :is(li, blockquote):not(.callout *) > :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
-    margin-block: 0 !important;
   }
   /* The words of a list begin where they do in the editor: its sign is as wide as it is there, and each level is a step further. */
   .orbit-shown.markdown-rendered ul {
@@ -238,7 +226,10 @@
     border-radius: min(var(--input-radius), var(--radius-m));
     cursor: text;
   }
-  .orbit-text:hover:not(.is-edited) {
+  .orbit-text:hover:not(.is-edited),
+  .orbit-note-pick-action:hover,
+  .orbit-note-mark-line[data-orbit-tone="resolved"],
+  .orbit-note-mark-line[data-orbit-tone="muted"] {
     background: var(--background-modifier-hover);
   }
   .orbit-text:focus-visible:not([data-quiet-focus]),
@@ -315,7 +306,9 @@
     font-size: var(--font-ui-small);
     flex-wrap: wrap;
   }
-
+  .orbit-writing-bar.is-empty {
+    display: none;
+  }
   .orbit-writing-bar .orbit-shown {
     flex: 1 0 100%;
     max-height: 30vh;
@@ -331,7 +324,6 @@
     color: var(--text-muted);
     font-size: var(--font-ui-small);
   }
-
   .orbit-composer-strip > * {
     flex: 1 1 100%;
     min-width: 0;
@@ -358,9 +350,6 @@
     line-height: var(--line-height-normal);
     vertical-align: baseline;
     cursor: pointer;
-  }
-  .orbit-note-pick-action:hover {
-    background: var(--background-modifier-hover);
   }
   .orbit-note-pick-action:focus-visible,
   .orbit-note-mark-badge:focus-visible {
@@ -411,10 +400,6 @@
   }
   .orbit-note-mark-line[data-orbit-tone="warn"] {
     background: color-mix(in srgb, var(--text-warning) 10%, transparent);
-  }
-  .orbit-note-mark-line[data-orbit-tone="resolved"],
-  .orbit-note-mark-line[data-orbit-tone="muted"] {
-    background: var(--background-modifier-hover);
   }
   .orbit-note-mark-line[data-orbit-tone="muted"] {
     outline: 1px dotted var(--text-faint);
@@ -482,7 +467,6 @@
     background: var(--background-modifier-hover);
     color: var(--text-normal);
   }
-
   /* No frame and no ground: what stands here belongs to the text above it, and an answer that grows here will be text itself. */
   .orbit-note-panel {
     margin-block-end: 6px;
