@@ -8,7 +8,7 @@ import { Clock } from "../decision/fixture.ts";
 
 export async function workspace(t: TestContext, more: Module[] = [], solo = false) {
   const world = new Clock(29);
-  const device = new Device(world, [...modules, ...more], solo ? "me" : "ann");
+  const device = new Device(world, [...modules.filter(m => ["access", "anchor", "comment", "detail", "document", "editor", "project", "task"].includes(m.of.id)), ...more], solo ? "me" : "ann");
   const setup = device.setup.bind(device);
   if (!solo) device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Press" } });
   await device.open();
