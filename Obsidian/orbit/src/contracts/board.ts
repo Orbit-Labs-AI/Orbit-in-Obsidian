@@ -164,7 +164,7 @@ export interface LayoutData {
  * so both sides name them: `Rows` is `Live<Entries<…>>`, `Read` is `Live<TaskIndex<Task, DeletedPlace>>`.
  */
 export interface LayoutSeat<Rows, Read> {
-  /** What the view shows, as List, Table and Columns get it. */
+  /** What the view shows, as List, Table and Columns get it. The `id` of a row is the key of its record, as in `read`. */
   readonly rows: Rows
   /** The one reading of all tasks, also of those that the view leaves out. */
   readonly read: Read
@@ -302,7 +302,16 @@ export const moveCard = operation({
       to.status && statuses[to.status][language], to.priority && priorities[to.priority][language],
       to.project !== undefined && (to.project === null ? taskKind.fields.project.none[language] : nameOf(to.project)),
       to.parent !== undefined && (to.parent === null ? noParent[language] : nameOf(to.parent)),
-      ...(to.assignees?.add ?? []).map(one => `+ ${nameOf(one.to === "agent" ? one.agent : one.person)}`), ...(to.assignees?.remove ?? []).map(one => `− ${nameOf(one.to === "agent" ? one.agent : one.person)}`),
+      ...(to.assignees?.add ?? []).map(one => {
+        if (one.to === "agent") return `+ ${one.agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent"}`
+        const who = nameOf(one.person)
+        return `+ ${who !== one.person ? who : (language === "zh" ? "一位成员" : "a person")}`
+      }),
+      ...(to.assignees?.remove ?? []).map(one => {
+        if (one.to === "agent") return `− ${one.agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent"}`
+        const who = nameOf(one.person)
+        return `− ${who !== one.person ? who : (language === "zh" ? "一位成员" : "a person")}`
+      }),
       to.rank !== undefined && taskKind.fields.rank.name[language],
     ].filter(Boolean)
     return language === "zh" ? `移动“${nameOf(task)}”：${parts.join("，")}` : `Move ${nameOf(task)}: ${parts.join(", ")}`
