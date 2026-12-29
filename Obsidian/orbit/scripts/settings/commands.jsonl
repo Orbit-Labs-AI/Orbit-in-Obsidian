@@ -82,10 +82,6 @@
 {"old":"personal/orbit-personal/command/rebuild-caches","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-sync/command/clean-up","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-projects/command/clear-cache","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
-{"old":"team/orbit-notify/command/request-permission","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
-{"old":"team/orbit-notify/command/send-test-banner","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
-{"old":"team/orbit-notify/command/retry-banners","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
-{"old":"personal/orbit-notify/command/send-test-banner","fate":"place","says":{"zh":"设置，通知，发送测试横幅。","en":"Settings, Notifications, Send a test banner."}}
 {"id":"mention.resend","name":{"zh":"重新发送本页提及","en":"Send mentions again"},"when":"a note is open; team","replaces":["team/orbit-notify/command/resend-mentions"]}
 {"old":"team/orbit-projects/command/connect","fate":"place","says":{"zh":"设置，GitHub。","en":"Settings, GitHub."}}
 {"old":"team/orbit-projects/command/bind-folder","fate":"place","says":{"zh":"在项目的弹窗里，或文件夹的菜单里。","en":"In the dialog of the project or the menu of the folder."}}

@@ -317,7 +317,6 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
         ...some && { more: [...view.lines(), ...unreadCount > 0 ? [{ id: "inbox.read-all", label: words.all, note: fill(words.unreadCount, { n: unreadCount }), icon: "check-check", onPress: () => readAll() }] : []] },
         ...some && { find: { label: words.search, value: search } },
         ...showControls && { views: { label: words.which, options: options.value, value: of } },
-        ...search.value && { narrowed: { text: asWritten(search.value), clear: { label: words.clear, onPress: () => { search.value = ""; } } } },
         news: [
           view.narrowed(),
           renewing && sentence(words.renewing, {}),

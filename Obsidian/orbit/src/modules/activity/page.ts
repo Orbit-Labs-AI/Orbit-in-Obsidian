@@ -4,7 +4,7 @@ import { files, Refusal, type Context, type Draw, type Item, type Name, type Of 
 import { authorLabel, nameAuthor, OTHER_DEVICE_WORDS } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  AlertBar, asWritten, Button, derived, EmptyState, fill, FootLine, h, headings, list, LoadingState, menu, mount, Page, pair, screens, sentence, state,
+  AlertBar, asWritten, Button, derived, EmptyState, fill, FilterChip, FootLine, h, headings, list, LoadingState, menu, mount, Page, pair, screens, sentence, state,
   type Child, type Fact, type Group, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { gathered, Reel, weigh, whoOf, type Answer, type Together } from "./merge.ts";
@@ -21,7 +21,7 @@ const words = {
   when: ["时间", "Time"], who: ["谁做的", "Who did it"], what: ["哪种事", "What happened"], where: ["在哪里", "Where"], group: ["分组", "Group"], shut: ["全部收起", "Collapse all"], unfold: ["全部展开", "Expand all"], everybody: ["不限", "Anybody"], anything: ["不限", "Anything"], anywhere: ["不限", "Anywhere"],
   concerns: ["只看与我有关的", "Only what concerns me"], own: ["也列出我自己做的", "Include what I did"], noOthers: ["其他人和 Agent 还没有新动态", "Nobody else has done anything yet"], clear: ["全部清除", "Clear all"], onlyWho: ["只看{who}", "Only by {who}"], onlyMine: ["只看我自己做的", "Only what I did"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
   me: ["我", "Me"], mine: ["我的其他设备", "My other devices"], agents: ["所有 Agent", "All agents"], others: ["其他人", "Other people"], outside: ["Orbit 之外", "Outside Orbit"],
-  many: ["“{title}”等 {n} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["{says}，仅自己可见", "{says}, only you can see it"], did: ["{who}：{what}", "{who}: {what}"], on: ["{what} · {where}", "{what} · {where}"], untitled: ["没有标题", "Untitled"],
+  many: ["“{title}”及其他 {more} 项", "{title} and {more} more"], times: ["{says}，{from} 起共 {n} 次", "{says}, {n} changes since {from}"], hidden: ["{says}，仅自己可见", "{says}, only you can see it"], did: ["{who}：{what}", "{who}: {what}"], on: ["{what} · {where}", "{what} · {where}"], untitled: ["没有标题", "Untitled"],
   at: ["时间", "Time"], today: ["今天", "Today"], yesterday: ["昨天", "Yesterday"], nowhere: ["其他", "Elsewhere"], unknown: ["来源不详", "Not known"],
   none: ["还没有动态", "Nothing has happened yet"], first: ["修改一篇笔记、新建一项任务或写一条评论，这里就会出现第一行。", "Edit a note, create a task or write a comment, and the first line appears here."],
   noneNew: ["上次查看之后没有新变化", "Nothing new since your last visit"], noFit: ["没有符合的动态", "Nothing fits"], all: ["显示全部动态", "Show everything"],
@@ -117,7 +117,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     };
     const who = (line: Listed): Words | null => line.by ? line.from === "mine" && !line.by.agent ? OTHER_DEVICE_WORDS : nameOf(line.by) : line.from === "outside" ? words.outside : line.from === "away" && team ? pair(origins.away) : null;
     const placeOf = (place: string | null): Words => { const name = place && (place.includes(":") ? stay.nameOf(place) : place); return name && name !== place || name && !name.includes(":") ? asWritten(name) : words.nowhere; };
-    const name = ({ line, parts }: Row): string => { const title = line.title || words.untitled[zh() ? 0 : 1]; return line.item || line.path && !parts || !parts ? title : fill(words.many, { title, n: line.times, more: line.times - 1 })[zh() ? 0 : 1]; };
+    const name = ({ line, parts }: Row): string => { const title = line.title || words.untitled[zh() ? 0 : 1]; return line.item || line.path && !parts || !parts ? title : fill(words.many, { title, more: line.times - 1 })[zh() ? 0 : 1]; };
     /** As in the Inbox: who did what stands behind the name, and of a comment also where. Alone his own hand goes without saying. */
     const says = ({ line, parts }: Row): Words => {
       const what = parts && line.item && line.first ? fill(words.times, { says: pair(line.says), n: line.times, from: clock(line.first) }) : pair(line.says), by = !team && line.by && !line.by.agent && line.from !== "mine" ? null : who(line);
@@ -167,9 +167,9 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
     const placeNow = () => `activity.${group.peek()}`;
     const folds = (): Line => { const all = headings(ground.host, placeNow(), heads.map(one => one.id)); return { id: "activity.fold", label: all.shut ? words.unfold : words.shut, section: "change", onPress: () => { all.turn(all.shut); } }; };
     const narrowed = (): Words | null => {
-      const { period = "all", who: by = [], what = [], where, concerns } = filters.value, typed = search.value.trim();
+      const { period = "all", who: by = [], what = [], where, concerns } = filters.value;
       const parts: Words[] = [
-        ...period === "all" ? [] : [pair(periods[period])], ...by.map(id => labelOf(people(), id)), ...what.map(id => labelOf(kinds(), id)), ...where ? [placeOf(where)] : [], ...concerns ? [words.concerns] : [], ...typed ? [asWritten(typed)] : [],
+        ...period === "all" ? [] : [pair(periods[period])], ...by.map(id => labelOf(people(), id)), ...what.map(id => labelOf(kinds(), id)), ...where ? [placeOf(where)] : [], ...concerns ? [words.concerns] : [],
       ];
       return parts.length ? listed(parts) : null;
     };
@@ -212,7 +212,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
       const failed = result.error.value ?? reel.failed, { answer } = reel, narrow = narrowed(), fresh = rows.some(row => row.line.fresh), oldest = reel.lines.at(-1)?.at;
       const gap = reel.since, partial = Boolean(answer?.partial), begins = gap !== null && !partial && (!reel.more || oldest !== undefined && oldest < gap);
       const nameOfSource = (id: string): Words => { const one = sources.value.find(source => source.id === id); return one ? pair(one.data.name) : asWritten(id); };
-      const nothing = (): Child => narrow
+      const nothing = (): Child => narrow || search.value.trim()
         ? h(EmptyState, { reason: filters.value.period === "fresh" ? words.noneNew : words.noFit, kind: "filtered", primary: { label: words.all, onPress: clear } })
         : asked.value.own === false && answer?.who.some(one => !one.agent && one.person === stay.me) ? h(EmptyState, { reason: words.noOthers, icon: "activity", primary: { label: words.own, onPress: () => change({ own: true }) } })
         : h(EmptyState, { reason: words.none, detail: words.first, icon: "activity" });
@@ -220,7 +220,7 @@ export const page = (context: Context, things: Things): Draw => (screen, stay) =
         title: words.title,
         ...fresh && { act: { label: words.seen, icon: "check-check", onPress: markAll } },
         find: { label: words.search, value: search }, more,
-        ...narrow && { narrowed: { text: narrow, clear: { label: words.clear, onPress: clear } } },
+        ...narrow && { counts: h(FilterChip, { label: narrow, onRemove: clear }) },
         news: [
           problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
           !!failed && h(AlertBar, { tone: "crit", text: why(words.failed, failed), exits: [again] }),
