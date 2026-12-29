@@ -100,7 +100,7 @@ const posted = shape({ message: which, was: one({ posted: { zh: "已发布", en:
 export const createMessage = operation({
   id: "message.create", feature: "message.write", does: "write", agent: "may",
   name: { zh: "写消息", en: "Write a message" },
-  what: { zh: "向成员或 Agent 发送消息。消息进入收件箱供阅读，读后留在消息板；只有发件人明确点选某个 Agent 并发送时，才会唤醒它，Agent 写的消息不会唤醒其他 Agent。", en: "Send a message to people or agents. It stands in the Inbox until read and on the board afterwards; an agent wakes only when a person explicitly picks it and sends, and a message written by an agent never wakes another agent." },
+  what: { zh: "向成员或 Agent 发送消息，或由 Agent 通知、提醒、告诉使用者和其他 Agent。消息进入收件箱供阅读，读后留在消息板；只有发件人明确点选某个 Agent 并发送时才会唤醒它，Agent 写的消息不会唤醒其他 Agent。", en: "Write to people or agents, or let an agent notify, post a notice, or tell the person and other agents. It stands in the Inbox until read and on the board afterwards; an agent wakes only when a person explicitly picks it and sends, and a message written by an agent never wakes another agent." },
   input: shape({
     to: maybe(list(recipient, 1_000, { zh: "发给谁；Agent 不写时，发给它的使用者", en: "Whom it is for; without it an agent writes to its person" })),
     ...content,

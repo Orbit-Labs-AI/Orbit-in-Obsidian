@@ -89,7 +89,7 @@ export default implement(deliveryModule, context => {
       || made?.by?.person !== context.me || agent?.id !== route.to.agent || agent.session !== row.run) return false;
     if (route.message) {
       const thread = context.get(threads, answer.thread);
-      return answer.after === null && !!thread && !thread.$.private && !thread.$.open.length && thread.on === route.message;
+      return answer.message === route.message && answer.after === null && !!thread && !thread.$.private && !thread.$.open.length && thread.on === route.message;
     }
     return answer.after === route.comment && answer.thread === context.get(comments, route.comment!)?.thread;
   };

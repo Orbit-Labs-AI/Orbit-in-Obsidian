@@ -420,7 +420,7 @@ test("messageItemCode watches live and withdrawn messages, hides redundant text,
   const stop2 = code.watch(toAgentKey, device.orbit.me as any, now => { agentSnap.push(now); });
   await world.run();
   assert.equal(agentSnap.at(-1).texts.said.text, "Please check the changelog next time you work.");
-  assert.ok(agentSnap.at(-1).lines.some((l: any) => /start no agent/i.test(l.words.en)));
+  assert.equal(agentSnap.at(-1).lines.some((l: any) => /start no agent/i.test(l.words.en)), false);
   stop2();
 });
 

@@ -79,6 +79,7 @@ export const comments = collection({
     thread: maybe(key("thread")),
     after: maybe(key("comment")),
     about: maybe(key("anchor")),
+    message: maybe(key("message")),
     said,
     reactions: byPerson(one(["like", "dislike"])),
   },
@@ -922,13 +923,10 @@ export const commentModule = contract({
       return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
     }, [messages, replyWaits], { solo: true }),
     sightRule(comments, ({ before, other }, by) => {
-      if (!before.thread) return true;
-      const thread = other(threads, before.thread)?.before;
-      if (!thread) return false;
-      if (!thread.on.startsWith("message:")) return true;
-      const parent = other(messages, thread.on as MessageKey)?.before;
+      if (!before.message) return true;
+      const parent = other(messages, before.message)?.before;
       return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
-    }, [threads, messages, replyWaits], { solo: true }),
+    }, [messages, replyWaits], { solo: true }),
     give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review", "message"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
   ],
   labels: {

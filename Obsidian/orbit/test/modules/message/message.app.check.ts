@@ -29,7 +29,6 @@ const words = {
   allActions: say("全部操作", "All actions"),
   withdraw: say("撤回", "Withdraw"),
   undo: say("撤销", "Undo"),
-  readOnly: say("消息只供阅读，不会启动任何 Agent。", "Messages are only read and start no agent."),
 };
 
 const session = await openOrbitApp({
@@ -271,7 +270,7 @@ await walk(session, hand, "message", ready, [["board walk: empty, seeded matrix 
   await hand.key("Enter", "Enter", 13);
   await hand.until("own message dialog opened", title => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(title), words.ownTitle);
   const ownDialogText = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
-  assert.ok(ownDialogText.includes(words.readOnly), "own message to agent shows read-only hint");
+  assert.ok(ownDialogText.includes(words.ownBody), "own message dialog shows message text");
 
   await hand.press("open all actions", words.allActions);
   await hand.press("withdraw own message", words.withdraw);

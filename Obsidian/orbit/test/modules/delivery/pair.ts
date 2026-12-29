@@ -24,6 +24,7 @@ export const agent = BUILT_IN;
 export const text = "@Alice/AlphainO please check this table", note = "file:table";
 const delivery = modules.find(({ of }) => of.id === "delivery");
 const taskParts = ["anchor", "detail", "editor", "project", "task"];
+const messageParts = ["anchor", "decision", "detail", "document", "editor", "inbox", "message", "project", "task"];
 
 export class Mac {
   readonly disk = new Disk();
@@ -43,6 +44,7 @@ export class Mac {
   worker?: Lab;
   provider?: { net: Net; secrets: Secrets; signal: AbortSignal };
   tasks = false;
+  messages = false;
   kind: "team" | "solo" = "team";
   constructor(name: string, seed: number) {
     this.person = name;
@@ -71,7 +73,7 @@ export class Mac {
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
       ...modules.filter(({ of }) => of.id === "access" || of.id === identityModule.id || of === agentModule || of === delivery?.of || front && of.id === mentionModule.id),
-      ...this.tasks ? modules.filter(({ of }) => taskParts.includes(of.id)) : [],
+      ...this.messages ? modules.filter(({ of }) => messageParts.includes(of.id)) : this.tasks ? modules.filter(({ of }) => taskParts.includes(of.id)) : [],
       { of: commentModule, load: async () => ({ default: createCommentModule({
         privacy: (target, eye) => target === note || this.tasks && target.startsWith("task:") && eye.get(tasks, target as `task:${string}`)?.$.private === false ? "shared" : "private",
       }) }) },
