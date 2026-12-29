@@ -59,7 +59,8 @@ export const drawSide = ({ around, note, keyOf, enter, isHere }: SideNeed): Draw
     surface.title(words.title);
 
     const intoThread = () => { [...el.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)?.focus({ preventScroll: true }); };
-    const desk = discussionOf({ ...around, onEscape: intoThread }, surface, { embedded: true }, {
+    const desk = discussionOf({ ...around, onEscape: intoThread }, surface, {}, {
+      place: "side",
       backLabel: () => words.back,
       onBack: () => { back(); },
     });

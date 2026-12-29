@@ -242,6 +242,13 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
           h(Button, { label: words.discard, onPress: () => act(key, () => asker.discard(key)) })),
         h(Native, { key: open.map(({ request }) => request).join(" "), mount: (place: HTMLElement, own: Life) => {
           own.own(asker.line(open, place));
+          own.frame(() => {
+            const body = place.closest<HTMLElement>(".orbit-dialog[data-short] .orbit-dialog-inside") ?? place.closest<HTMLElement>(".orbit-dialog-body");
+            const foot = place.closest(".orbit-thread")?.querySelector<HTMLElement>(".orbit-thread-foot");
+            if (!body || !foot) return;
+            const line = place.getBoundingClientRect(), edge = foot.getBoundingClientRect().top;
+            if (line.bottom > edge && line.top < body.getBoundingClientRect().bottom) body.scrollTop += line.bottom - edge;
+          });
         } })];
       });
       return () => { box.end(); if (!--watching) end?.(); };
