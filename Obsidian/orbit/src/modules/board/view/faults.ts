@@ -23,7 +23,7 @@ const words = {
   conflict: ["“{title}”的{fields}在两台设备上修改冲突", "“{title}” ({fields}) was changed differently on two devices"],
   unknownState: ["“{title}”的状态当前版本暂不支持", "The state of “{title}” isn’t supported by this version"],
   openTask: ["打开任务", "Open task"],
-  stale: ["这份任务已修改或有冲突，未创建副本。", "This task changed or has a conflict. No copy was made."],
+  stale: ["这个任务已修改或存在冲突，未创建副本。", "This task changed or has a conflict. No copy was made."],
   takeOut: ["移出上级任务", "Take out of its parent"],
   showNote: ["查看笔记", "Show the note"],
   updateOrbit: ["更新 Orbit", "Update Orbit"],
