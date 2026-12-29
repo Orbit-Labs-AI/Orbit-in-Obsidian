@@ -2,7 +2,7 @@ import {
   commentModule, commentRefusals, comments, createComment, openNew, openThread, reopenThread, replyTo, resolveThread, threadOf, threads,
   type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
-import { implement, Refusal, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
+import { implement, Refusal, type Act, type Draw, type Eye, type Key, type Of, type Tx, type Words } from "../../kernel/index.ts";
 import { isDurableKey, namesFit, sameSending, unsettled } from "./rules.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
@@ -50,10 +50,18 @@ export function createCommentModule(options: CommentOptions = {}) {
     return target;
   };
 
+  const checkUndo = async (act: Act, eye: Eye) => {
+    const change = act.do.find(c => c.in === threads.id);
+    const row = change && eye.get(threads, change.id as ThreadKey);
+    if (!row || unsettled(row, ["on"])) throw new Refusal("private", commentRefusals.private);
+    await requireShared(row.on, eye);
+  };
+
   const onSharedThread = <I extends { readonly thread: ThreadKey }, O = void>(
     work: (tx: Tx, input: I, current: Thread) => O,
     onMissing?: (tx: Tx, input: I) => void,
   ) => ({
+    checkUndo,
     async look(input: I, eye: Eye): Promise<Key | null> {
       const row = eye.get(threads, input.thread);
       if (!row) return null;
@@ -77,6 +85,7 @@ export function createCommentModule(options: CommentOptions = {}) {
   return implement(commentModule, () => ({
     operations: {
       createComment: {
+        checkUndo,
         async look(input: Of<typeof createComment.input>, eye: Eye): Promise<Key | null> {
           if (!("item" in input.on) || !isDurableKey(input.on.item)) return null;
           return requireShared(input.on.item, eye);

@@ -21,6 +21,8 @@ Reads run separately for each caller, even with the same key. A module that need
 
 ## What remains visible
 
+The owner sees shared and private records in one view. Follow the [private record rules](store/README.md) before saving or sending anything. Use `checkUndo(act, eye)` to verify the target again when access depends on it. Otherwise Orbit repeats `look` when it can reconstruct valid input. If it cannot, only an ordinary shared change can be undone. When you stop waiting for a missing private change, its ID stays in your private log.
+
 Build a shared index from the module’s `context`, which reads as this device’s person even during an agent call. The run still records any private read. Use the operation’s `eye` or `tx.visible` to check what the caller may see before returning a result. Use `tx.all` for checks over all records. Declare dependencies in `Guard.reads` and avoid calling `sees` through its own lookups: after four nested checks the gate hides the record.
 
 `live` follows rows and `answer` follows a read operation. Draw synchronously and use the callback’s caller for automatic actions. A service bound to a caller by `context.use(service, from)` lasts only as long as that caller, so do not keep it for a later click. A click belongs to the person. Closing a view ends the watches, not a call already sent. Use `signal` or `stop()` to cancel. A view has one second in `leaving` to save its draft.

@@ -38,7 +38,7 @@ import {
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
-import { classifyTarget, wireCommentModule } from "../../../src/modules/comment/wire.ts";
+import { wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Screens } from "../../../src/ui/host.ts";
@@ -48,67 +48,6 @@ import { Device, World } from "../../kit/world/world.ts";
 const NOTE_A = "Notes/Harbour.md";
 const NOTE_B = "Notes/Tide.md";
 const NOTE_BODY = "# Harbour\n\nOriginal synthetic note.\n";
-
-function fakeRegister(states: Record<string, FileState>): FileRegister {
-  return {
-    keyOf: path => {
-      for (const entry of Object.values(states)) {
-        if (entry.is === "here" && entry.path === path) return entry.key;
-      }
-      return undefined;
-    },
-    about: key => states[key] ?? { is: "unknown", key },
-    canonical: key => key,
-    keysOf: target => (target.startsWith("file:") ? [target as FileKey] : []),
-    same: (a, b) => a === b,
-    watch: () => () => {},
-  };
-}
-
-test("classifyTarget allows shared only with confirmed solo workspace and registered here file", () => {
-  const hereKey = "file:harbour001" as FileKey;
-  const deletedKey = "file:deleted001" as FileKey;
-  const pendingKey = "file:pending001" as FileKey;
-  const unknownKey = "file:unknown001" as FileKey;
-  const taskKey = "task:work000001" as Key;
-  const reg = fakeRegister({
-    [hereKey]: {
-      is: "here",
-      key: hereKey,
-      path: NOTE_A,
-      file: { path: NOTE_A, bytes: 32, changed: 1000, folder: false },
-      keys: [hereKey],
-    },
-    [deletedKey]: {
-      is: "deleted",
-      key: deletedKey,
-      path: "Notes/Gone.md",
-      keys: [deletedKey],
-    },
-    [pendingKey]: {
-      is: "on-its-way",
-      key: pendingKey,
-      path: "Notes/Pending.md",
-      keys: [pendingKey],
-    },
-  });
-
-  const solo = { kind: "solo" as const, name: "" };
-  const team = { kind: "team" as const, name: "Harbour" };
-
-  assert.equal(classifyTarget(solo, reg, hereKey), "shared");
-  assert.equal(classifyTarget(team, reg, hereKey), "unknown");
-  assert.equal(classifyTarget(undefined, reg, hereKey), "unknown");
-  assert.equal(classifyTarget(solo, undefined, hereKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, taskKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, unknownKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, deletedKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, pendingKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, null), "shared", "an open note without a key, in the workspace of one person");
-  assert.equal(classifyTarget(team, reg, null), "unknown");
-  assert.equal(classifyTarget(undefined, reg, null), "unknown");
-  assert.equal(classifyTarget(solo, undefined, null), "unknown");
-});
 
 test("commentModule is registered in src/modules/index.ts", () => {
   const entry = registeredModules.find(item => item.of === commentModule);
@@ -398,8 +337,9 @@ test("team workspace, unknown key, deleted file, and nonlocal file refuse privat
 
   try {
     await teamHarness.open();
-    const ensured = await teamHarness.world.finish(teamHarness.device.orbit.me.call(ensureFile, { path: NOTE_A }));
-    const keyA = ensured.out.file;
+    await assert.rejects(() => teamHarness.world.finish(teamHarness.device.orbit.me.call(ensureFile, { path: NOTE_A })), { reason: "private" });
+    assert.equal((await teamHarness.getRegister()).keyOf(NOTE_A), undefined);
+    const keyA = "file:unreg00001" as FileKey;
     const sendKey = "team-refuse-1";
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -502,7 +442,7 @@ test("a workspace that is not confirmed as one person's refuses a note without a
   }
 });
 
-test("a note and a thread from before the team still open there, and every refused act leaves the common log as it was", async () => {
+test("a pre-team thread still opens by key, but an unclassified note cannot open a new discussion", async () => {
   const h = await createHarness({ seed: 29, initialNote: { path: NOTE_A, selected: false } });
   h.services.files.put(NOTE_A, NOTE_BODY);
   h.services.files.flush();
@@ -515,9 +455,9 @@ test("a note and a thread from before the team still open there, and every refus
     const me = h.device.orbit.me;
     const before = await h.commonLog();
 
-    await h.world.finish(me.call(openNew, {}));
+    await assert.rejects(() => h.world.finish(me.call(openNew, {})), isPrivate);
     await h.world.finish(me.call(openThread, { thread }));
-    assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ on: file, selected: false }, { thread }]);
+    assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ thread }]);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await assert.rejects(() => h.world.finish(me.call(createComment, { on: { item: file }, text: "Later", comment: commentOf("late") }, { key: "late" })), isPrivate);
       await assert.rejects(() => h.world.finish(me.call(replyTo, { thread, text: "Later", comment: commentOf("late-reply") }, { key: "late-reply" })), isPrivate);

@@ -423,6 +423,12 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     const uncommittedLoss = await loadRepoRegistry(root);
     assert.match(uncommittedLoss.errors.join("\n"), /mapped origins shrank from 2 \(at HEAD\) to 1/);
 
+    const blob = git("rev-parse", "HEAD:Obsidian/orbit/registry/old/ops.jsonl"), object = join(root, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+    const kept = readFileSync(object);
+    rmSync(object);
+    await assert.rejects(() => loadRepoRegistry(root), /Git cannot read/);
+    writeFileSync(object, kept);
+
     git("checkout", "-b", "topic-drop");
     git("add", "-A");
     git("commit", "-m", "drop ops origins");
