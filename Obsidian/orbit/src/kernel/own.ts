@@ -87,7 +87,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? personSettings(module, solo, tx.by.person, hidden) : module;
     if (!id) throw new Refusal("not-allowed", "a team setting needs a named person");
     const values = { [name]: value }, row = tx.get(table, id);
-    if (row && row.$.private !== hidden) throw privateRead();
+    if (row && (row.$ ? row.$.private : tx.private) !== hidden) throw privateRead();
     if (row) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id, private: hidden });
   };
   type Step = { readonly change: Change; readonly path: string; readonly before: Head[] | undefined };
