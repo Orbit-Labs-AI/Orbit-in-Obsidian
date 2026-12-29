@@ -96,16 +96,18 @@ describe("a passage that changed here and elsewhere", () => {
     assert.deepEqual([kit.readRaw(path), records(), kit.told], ["one TYPED\n", [], []]);
   });
 
-  it("can be read in both versions by the person, and not by an agent", async t => {
+  it("can be read in both versions by the person and by an agent", async t => {
     const { kit, pane, device, world } = open(t, "one\n");
     const running = await world.finish(Orbit.open(device.host(), kit.modules, kit.setup({ person: "ada" })));
     pane.type(" TYPED", 3);
     await kit.externalWrite(path, "one SYNCED\n");
     await kit.save(path);
-    const read = async (path: string) => (await world.finish(Promise.resolve(running.me.call(bothVersions, { path }, { press: running.press() })))).out.versions;
+    const read = async (path: string) => (await world.finish(Promise.resolve(running.me.call(bothVersions, { path })))).out.versions;
     assert.deepEqual((await read(path)).map(({ before, yours, other }) => [before, yours, other]), [["one\n", "one TYPED\n", "one SYNCED\n"]]);
     assert.deepEqual(await read("Other.md"), []);
-    assert.equal(running.offered({ person: "ada" }, "agent").some(({ id }) => id === bothVersions.id), false);
+    assert.equal(running.offered({ person: "ada" }, "agent").some(({ id }) => id === bothVersions.id), true);
+    const agentRead = (await world.finish(Promise.resolve(running.as({ person: "ada", agent: { id: "helper" } }, "agent").call(bothVersions, { path })))).out.versions;
+    assert.deepEqual(agentRead.map(({ before, yours, other }) => [before, yours, other]), [["one\n", "one TYPED\n", "one SYNCED\n"]]);
     await world.finish(running.close());
   });
 

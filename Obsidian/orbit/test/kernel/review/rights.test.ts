@@ -11,8 +11,8 @@ const guard = (rule: { may?: (asked: any) => any; sees?: (by: any, of: any, key:
   return drive(of, () => ({ guard: { may: rule.may ?? (() => ({ yes: true })), sees: rule.sees ?? (() => true) } }));
 };
 
-test("R10 an agent changes settings and settles conflicts only after a person's yes", async () => {
-  assert.equal(updateSettings.agent, "asks");
+test("R10 config.update lets agents change safe settings while conflicts and guarded settings still need a person's yes", async () => {
+  assert.equal(updateSettings.agent, "may");
   assert.equal(resolveConflict.agent, "asks");
 });
 
@@ -256,8 +256,7 @@ test("undoing a resolution over rival paths in a team never writes a now-private
   } }));
   const world = new World(2026), hub = new Hub(world), team = { kind: "team" as const, name: "Studio" };
   const ann = new Device(world, [deskModule, mod], "ann"), ben = new Device(world, [deskModule, mod], "ben");
-  await ann.open({ workspace: team });
-  await ben.open({ workspace: team });
+  for (const device of [ann, ben]) { const setup = device.setup(); device.setup = () => ({ ...setup, workspace: team }); await device.open(); }
   const meet = async () => {
     for (const d of [ann, ben, ann, ben]) {
       await world.finish(hub.meet(d, "git"));

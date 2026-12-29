@@ -19,7 +19,7 @@ export const sendQuestion = operation({
 });
 
 export const answerLength = setting({
-  id: "alphaino.answer-length", feature: "alphaino.instructions", for: "person", level: "main", at: "agents/answers", order: 10,
+  id: "alphaino.answer-length", feature: "alphaino.instructions", for: "person", level: "main", agent: "may", at: "agents/answers", order: 10,
   type: one({ "as-needed": { zh: "按需要", en: "As needed" }, short: { zh: "简短", en: "Short" }, thorough: { zh: "详细", en: "Thorough" } }), normal: "as-needed",
   name: { zh: "回答的长短", en: "Length of answers" },
   what: { zh: "只是给 AlphainO 的要求，问题里写明的长短优先。", en: "Guidance for AlphainO; what the question itself asks for comes first." },
@@ -34,7 +34,7 @@ export const answerLength = setting({
   },
 });
 export const instructions = setting({
-  id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", level: "main", at: "agents/answers", order: 20,
+  id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", level: "main", agent: "may", at: "agents/answers", order: 20,
   type: { ...text(4_000), multiline: true, placeholder: { zh: "例如：用中文回答，先说结论。", en: "For example: answer in English, the conclusion first." } }, normal: "",
   name: { zh: "给 AlphainO 的说明", en: "Instructions for AlphainO" },
   what: { zh: "每次提问前它都会先读这段说明。", en: "It reads them before every question." },

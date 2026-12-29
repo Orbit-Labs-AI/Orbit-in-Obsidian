@@ -612,7 +612,7 @@ export function stepBetween(from: Status, to: Status): TaskStep | null {
 }
 
 export const defaultDue = setting({
-  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 0, for: "person", level: "advanced", at: "general/work", order: 10,
+  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 0, for: "person", level: "advanced", agent: "may", at: "general/work", order: 10,
   name: { zh: "新任务的截止日期", en: "Due date of a new task" }, short: { zh: "新任务几天后截止", en: "New tasks are due after" },
   what: { zh: "只填在新建任务的页面上，新建前可以改掉或清空；Agent 和其他入口新建的任务不会带上。", en: "It is only filled in on the page of a new task, where it can be changed or cleared before you create it; tasks made by agents or anywhere else don't get it." },
   words: [
