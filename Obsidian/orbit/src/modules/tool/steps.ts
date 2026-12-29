@@ -8,7 +8,6 @@ import {
   agentEntry, digest, questions, Refusal, type AnyCollection, type AnyOperation, type Context, type Json, type Options, type Plan as Preview, type Revision, type Speaker, type Words,
 } from "../../kernel/index.ts";
 import { reasonsFor } from "./approvals.ts";
-import { OperationNames } from "./catalogue.ts";
 import { inputsFor, Plans, report, type PlanKey, type Saved } from "./plans.ts";
 
 interface SeenRecord { readonly of: AnyCollection; readonly id: string; readonly revision: Revision }
@@ -104,7 +103,6 @@ export class Changes implements Steps {
   readonly #context: Context;
   readonly #book: Plans;
   readonly #operations = new Map<string, AnyOperation>();
-  #names = new OperationNames([]);
   readonly #collections = new Map<string, AnyCollection>();
   readonly #privateReaders = new WeakSet<Speaker>();
   readonly #running = new Map<PlanKey, { stamp: string; result: Promise<Plan> }>();
@@ -125,7 +123,6 @@ export class Changes implements Steps {
       for (const { of } of modules) for (const operation of Object.values(of.operations ?? {})) {
         if (!sends.has(operation)) changes.#operations.set(operation.id, operation);
       }
-      changes.#names = new OperationNames(changes.#operations.values());
       ready();
     }));
     context.work.once("recover-changes", "soon", async () => {
@@ -136,19 +133,17 @@ export class Changes implements Steps {
   }
 
   #operation(id: string): AnyOperation {
-    const hit = this.#names.find(id);
-    const operation = hit.kind === "found" ? hit.operation : undefined;
-    if (!operation || !this.#operations.has(operation.id) || operation.id.startsWith("tool.") || operation.id.startsWith("ops.")
-      || operation.agent === "never" || operation.does === "read" || operation.does === "write" && operation.silent) throw notAChange();
+    const operation = this.#operations.get(id);
+    if (!operation || id.startsWith("tool.") || id.startsWith("ops.") || operation.agent === "never" || operation.does === "read"
+      || operation.does === "write" && operation.silent) throw notAChange();
     return operation;
   }
 
   async run(given: Proposal, signal: AbortSignal): Promise<Became> {
     const { run, key, on, origin, conversation, rests } = given, { person, agent } = run.by;
     if (!agent || person !== this.#context.me || !key.trim() || run.signal.aborted || signal.aborted) throw denied();
-    const checked = runSteps.input.check({ steps: given.steps, ...given.why !== undefined && { why: given.why } }, "input");
-    if (!checked.steps.length) throw new Refusal("empty", runSteps.refuses.empty);
-    const input = { ...checked, steps: checked.steps.map(step => ({ ...step, operation: this.#operation(step.operation).id })) };
+    const input = runSteps.input.check({ steps: given.steps, ...given.why !== undefined && { why: given.why } }, "input");
+    if (!input.steps.length) throw new Refusal("empty", runSteps.refuses.empty);
     const proposal: Proposal = { ...input, run, key, on, ...origin && { origin }, ...conversation && { conversation }, ...rests && { rests } };
     const plan: PlanKey = `plan:${digest(JSON.stringify([person, agent.id, key]))}`;
     const stamp = digest(JSON.stringify([agent.session, on, input, origin, conversation]));

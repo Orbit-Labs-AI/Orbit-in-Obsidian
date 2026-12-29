@@ -115,6 +115,8 @@ export type Entries<T> = {
   readonly onOpen?: ((row: T, beside: boolean) => unknown) | undefined;
   /** What one can do with a row: a single action stands there, several open from one sign. */
   readonly actions?: ((row: T) => readonly ToolbarAction[]) | undefined;
+  /** What the menu of a row offers (right button, Shift+F10, a held finger) where the row itself shows no action signs; without it, actions. */
+  readonly menu?: ((row: T) => readonly ToolbarAction[]) | undefined;
   /** With it rows can be moved. */
   readonly moves?: Moves<T> | undefined;
   /** With it a plus stands at each heading or column where a new one can begin; it gets the ID of that. */
@@ -132,6 +134,6 @@ export const entryProps = {
   label: s.words(), place: s.text(), rows: s.own<readonly Row[]>(), id: s.own<Of<"id">>(), name: s.own<Of<"name">>(), facts: s.own<Of<"facts">>(), empty: s.own<Cell>(),
   title: s.optional(s.own<Of<"title">>()), sign: s.optional(s.own<Of<"sign">>()), after: s.optional(s.own<Of<"after">>()), more: s.optional(s.own<Of<"more">>()),
   parent: s.optional(s.own<Of<"parent">>()), shut: s.optional(s.own<Of<"shut">>()), belongs: s.optional(s.own<Of<"belongs">>()), group: s.optional(s.own<Of<"group">>()), groups: s.optional(s.own<Of<"groups">>()),
-  done: s.optional(s.own<Of<"done">>()), unread: s.optional(s.own<Of<"unread">>()), onOpen: s.optional(s.own<Of<"onOpen">>()), actions: s.optional(s.own<Of<"actions">>()),
+  done: s.optional(s.own<Of<"done">>()), unread: s.optional(s.own<Of<"unread">>()), onOpen: s.optional(s.own<Of<"onOpen">>()), actions: s.optional(s.own<Of<"actions">>()), menu: s.optional(s.own<Of<"menu">>()),
   moves: s.optional(s.own<Of<"moves">>()), onAdd: s.optional(s.act<[group: string]>()), dense: s.preset(s.flag(), false), formatted: s.preset(s.flag(), false),
 };
