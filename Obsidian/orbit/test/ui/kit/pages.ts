@@ -1,5 +1,5 @@
 import { after, before, describe, test } from "node:test";
-import { openChrome } from "./chrome.ts";
+import { openChrome, within } from "./chrome.ts";
 import { prove, type Proof } from "./prove.ts";
 import type { Screen } from "./screen.ts";
 import { serve } from "./serve.ts";
@@ -21,11 +21,8 @@ export function provePages(groups: Readonly<Record<string, readonly Proof[]>>, o
 
     const start = async (screen: Screen) => {
       await screen.size(1100, 800);
-      for (let turn = 0; turn < 100; turn += 1) {
-        if (await screen.run(() => "orbit" in window)) return;
-        await new Promise(done => setTimeout(done, 50));
-      }
-      throw new Error(`the page did not start: ${chrome.logs.join("\n")}`);
+      const begun = async () => { while (!await screen.run(() => "orbit" in window)) await new Promise(done => setTimeout(done, 10)); };
+      await within(20_000, "the page did not start", begun()).catch(error => { throw new Error([error.message, ...chrome.logs].join("\n")); });
     };
     for (const [group, proofs] of Object.entries(groups)) for (const proof of proofs) test(`${group}: ${proof.name}`, { timeout: 30_000, ...proof.tags && { tags: [...proof.tags] } }, async () => {
       const opened: Screen[] = [], failed: unknown[] = [], keep = (screen: Screen) => { opened.unshift(screen); return screen; };

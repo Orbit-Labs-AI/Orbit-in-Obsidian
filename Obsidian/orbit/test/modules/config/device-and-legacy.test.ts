@@ -25,6 +25,7 @@ const words = (en: string) => ({ en, zh: en });
 
 const localFlag = setting({
   id: "desk.compact",
+  agent: "may",
   feature: "config.per-person-device",
   name: words("Compact"),
   what: words("Compact"),
@@ -36,6 +37,7 @@ const localFlag = setting({
 
 const localNote = setting({
   id: "desk.last-project",
+  agent: "may",
   feature: "config.per-person-device",
   name: words("Last project"),
   what: words("Last project"),

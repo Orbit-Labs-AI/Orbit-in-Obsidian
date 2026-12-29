@@ -2,6 +2,7 @@ import { createElement } from "preact";
 import { component, type Child } from "../../component.ts";
 import { s } from "../../schema.ts";
 import { fill } from "../../words.ts";
+import { SurfacePlace, type SurfacePlaceInfo } from "../../surface-place.ts";
 import { Button } from "../button/button.ts";
 import { Disclosure } from "../disclosure/disclosure.ts";
 
@@ -22,7 +23,7 @@ export const Advanced = component({
     place: s.text(),
     children: s.optional(s.slot()),
   },
-  words: { title: ["高级", "Advanced"], says: ["高级：{holds}", "Advanced: {holds}"], saysChanged: ["高级，改过 {changed} 项：{holds}", "Advanced, {changed} changed: {holds}"], reset: ["全部恢复默认", "Reset all of these"] },
+  words: { how: ["怎么用", "How this works"], title: ["高级", "Advanced"], says: ["高级：{holds}", "Advanced: {holds}"], saysChanged: ["高级，改过 {changed} 项：{holds}", "Advanced, {changed} changed: {holds}"], reset: ["全部恢复默认", "Reset all of these"] },
   role: "group",
   keys: [{ press: "Enter", does: ["打开或收起", "Opens or folds it"] }, { press: " ", does: ["打开或收起", "Opens or folds it"] }],
   states: {
@@ -32,5 +33,19 @@ export const Advanced = component({
   },
 }, ui => ({ holds, changed, onReset, place, children }) => isEmpty(children) ? null : createElement(Disclosure, {
   label: ui.words("title"), place,
-  folds: [{ id: "advanced", says: fill(ui.words(changed ? "saysChanged" : "says"), { holds, changed }), draw: () => [children, changed > 0 && onReset && createElement(Button, { key: "reset", icon: "undo-2", label: ui.words("reset"), onPress: onReset })] }],
+  folds: [{
+    id: "advanced", says: fill(ui.words(changed ? "saysChanged" : "says"), { holds, changed }),
+    draw: () => [
+      children,
+      createElement(SurfacePlace.Consumer, null, (surface: SurfacePlaceInfo | null) => {
+        const guide = ui.host.guide;
+        if (!guide || surface?.kind !== "dialog") return null;
+        const link = guide.find(surface.features);
+        return link && createElement("div", { class: "orbit orbit-advanced-help" }, createElement(Button, {
+          label: ui.words("how"), tone: "quiet", onPress: from => guide.open({ page: link.page, section: link.section }, from.event),
+        }));
+      }),
+      changed > 0 && onReset && createElement(Button, { key: "reset", icon: "undo-2", label: ui.words("reset"), onPress: onReset }),
+    ],
+  }],
 }));

@@ -8,11 +8,15 @@ import { blobId, GitError, type GitRepository, type Page, type Settings } from "
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { caseRenames, differences, noteRenames, type Rename } from "./renames.ts";
-import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
+import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, retiredBlobs, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
 import type { DesktopGuard } from "../guard-git.ts";
 import { untracked } from "./aside.ts";
 import type { WorkingCopy } from "./working-copy.ts";
+import type { DeviceSummary } from "../../../contracts/transfer.ts";
+import { reviewCleanup } from "../../services/obsolete.ts";
+
+export type ExclusiveCleanup = (stop: AbortSignal, work: (held: AbortSignal, verify: () => Promise<void>) => Promise<boolean>) => Promise<boolean>;
 
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
 export interface NoteHost {
@@ -740,6 +744,50 @@ export class Exchange {
       if (first && copy.head) return this.#send(signal);
     }
     return true;
+  }
+
+  cleanup(view: DeviceSummary, signal: AbortSignal, exclusive: ExclusiveCleanup) {
+    const { copy, guard, folder, repo, remote, author, team, signing, waits, now } = this.#is;
+    const generation = () => {
+      this.#authorized();
+      if (this.#is.guard !== guard || !this.#tip || this.#tip !== copy.head || copy.points.shared !== this.#tip || copy.pending ||
+          this.#apart.size || this.waiting || this.#touched.size || this.#refresh || this.#dirty || this.ownCommits) throw new Trouble("moved");
+      return this.#tip + ":" + guard.generation;
+    };
+    const allowed = (path: string) => neverMoves(path) === "excluded" && !this.held.has(path) && !waits(path) && !shareIssue(path, false, guard);
+    return reviewCleanup({
+      read: async (stop, wanted) => {
+        const before = generation(), tracked = await retiredBlobs(repo, this.#tip, wanted, stop);
+        const ignored = await ignoredPaths(this.#is, [...tracked.keys()], this.#rules, stop);
+        if (!ignored) throw new Trouble("policy");
+        for (const path of tracked.keys()) if (ignored.has(path) || !allowed(path)) tracked.delete(path);
+        const files = await folder.retired(stop, tracked);
+        if (before !== generation()) throw new Trouble("moved");
+        return { generation: before, files };
+      },
+      commit: (expected, selected, approve, stop) => exclusive(stop, async (held, stillHeld) => {
+        const names = selected.map(file => file.path), tip = this.#tip;
+        if (generation() !== expected || !names.every(allowed) || !await approve()) return false;
+        const changes = selected.map(({ path, version }) => ({ path, version, gone: true, tracked: true, ignored: false, byOrbit: true as const }));
+        if ((await guard.going(changes, held)).size) return false;
+        const plan = await team.prepare(repo, signing, names, held);
+        if (!plan.sign && plan.required.size) return false;
+        const at = now(), message = commitTitle("sync", at, names);
+        const committed = await repo.build(tip, names.map(path => ({ path, bytes: null })), { author, at, message }, held, {
+          expected: tip, remote: remote.push, branch: remote.branch, sign: plan.sign,
+          approve: async () => {
+            await copy.publishing(held);
+            if (await repo.staged(copy.head, held)) return false;
+            if (!await approve() || !await folder.unchangedRules(names) || !await folder.stillRetired(selected)) return false;
+            await stillHeld();
+            return generation() === expected && names.every(allowed);
+          },
+        });
+        if (!committed) return false;
+        guard.delivered("going");
+        return true;
+      }),
+    }, view, now(), signal);
   }
 
   async #approved(paths: string[], signal: AbortSignal, history?: string[]) {

@@ -179,20 +179,25 @@ export class Runs {
     const signal = AbortSignal.any([open, live.stop.signal, ...asked?.permit ? [asked.permit.signal] : []]);
     work.after(longest, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
+    const release = work.hold("answer");
     const record = { request, run, started: this.#context.now(), question: asked?.ask.words ?? "", model: terms?.model ?? "" };
     this.#journal?.(record);
-    await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
-    this.#clear();
-    if (live.written && !open.aborted && live.why !== "unclear") {
-      const settled = new AbortController();
-      try { await Promise.race([live.written, over(open, settled.signal), this.#pause(LAST_WRITE, "limit").then(() => { live.why = "unclear"; })]); }
-      finally { settled.abort(); }
+    try {
+      await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
+      this.#clear();
+      if (live.written && !open.aborted && live.why !== "unclear") {
+        const settled = new AbortController();
+        try { await Promise.race([live.written, over(open, settled.signal), this.#pause(LAST_WRITE, "limit").then(() => { live.why = "unclear"; })]); }
+        finally { settled.abort(); }
+      }
+      this.#clear();
+      live.stop.abort();
+      await this.#end(live, live.why ?? "no-answer");
+    } finally {
+      this.#journal?.({ ...record, ended: this.#context.now() });
+      this.#live = undefined;
+      release();
     }
-    this.#clear();
-    live.stop.abort();
-    await this.#end(live, live.why ?? "no-answer");
-    this.#journal?.({ ...record, ended: this.#context.now() });
-    this.#live = undefined;
     if (!open.aborted) this.#follow([...this.#context.all(requests)]);
   }
 

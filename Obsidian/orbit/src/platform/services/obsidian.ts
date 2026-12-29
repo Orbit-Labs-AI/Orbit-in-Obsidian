@@ -1,7 +1,7 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
 import * as obsidian from "obsidian";
-import { editorInfoField, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
+import { apiVersion, editorInfoField, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
@@ -18,6 +18,7 @@ import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-c
 import {
   banners,
   clipboard,
+  localEmbeddings,
   net,
   web,
   printing,
@@ -29,6 +30,7 @@ import {
   themes,
   workers,
   type Clipboard,
+  type LocalEmbeddings,
   type Net,
   type Web,
   type Printing,
@@ -242,6 +244,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const surroundingsCtrl = createObsidianSurroundings({
     app,
     device,
+    apiVersion,
     clock: time,
     borrowed,
     language: options.language,
@@ -379,6 +382,10 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   }
   if (keychain) entries.push(offer<Secrets>(secrets, access.secrets(keychain.service)), offer(oldSecret, keychain.old));
   if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
+  if (desktop && processesCtrl && vault) {
+    const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
+    entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl)));
+  }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
   if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, access.saveAs(saveAsSvc)));

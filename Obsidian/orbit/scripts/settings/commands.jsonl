@@ -79,6 +79,7 @@
 {"id":"sync.resume","name":{"zh":"继续同步","en":"Resume sync"},"when":"sync is paused","replaces":["team/orbit-sync/command/resume-sync"]}
 {"id":"sync.run","name":{"zh":"立即同步","en":"Sync now"},"when":"this device syncs with Git","replaces":["team/orbit-sync/command/sync-now"]}
 {"id":"sync.show-conflicts","name":{"zh":"查看同步冲突","en":"Review sync conflicts"}}
+{"id":"system.clean-device","name":{"zh":"重建本机缓存","en":"Rebuild device caches"},"replaces":["team/orbit-identity/command/rebuild-caches","personal/orbit-personal/command/rebuild-caches"]}
 {"id":"system.open-guide","name":{"zh":"打开指南","en":"Open the guide"},"replaces":["team/orbit-identity/command/open-guide","team/orbit-identity/command/start-tour","personal/orbit-personal/command/open-guide"]}
 {"id":"task.new","name":{"zh":"新建任务","en":"New task"},"replaces":["team/orbit-board/command/new-task","personal/orbit-board/command/new-task"]}
 {"id":"template.insert-here","name":{"zh":"插入模板…","en":"Insert a template…"},"when":"a note is open"}
@@ -89,8 +90,6 @@
 {"id":"ui.use-own-theme","name":{"zh":"换回我自己的主题","en":"Go back to my own theme"}}
 {"old":"team/orbit-identity/command/normalize-all-document-properties","fate":"place","says":{"zh":"设置，维护，整理所有笔记的属性。","en":"Settings, Maintenance, Tidy the properties of all notes."}}
 {"old":"personal/orbit-personal/command/normalize-all-document-properties","fate":"place","says":{"zh":"设置，维护，整理所有笔记的属性。","en":"Settings, Maintenance, Tidy the properties of all notes."}}
-{"old":"team/orbit-identity/command/rebuild-caches","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
-{"old":"personal/orbit-personal/command/rebuild-caches","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-sync/command/clean-up","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-projects/command/clear-cache","fate":"place","says":{"zh":"设置，维护，修复 Orbit。","en":"Settings, Maintenance, Repair Orbit."}}
 {"old":"team/orbit-notify/command/resend-mentions","fate":"place","says":{"zh":"在笔记的菜单里：再通知一次被提到的人。","en":"In the menu of the note: Tell the people named here again."}}

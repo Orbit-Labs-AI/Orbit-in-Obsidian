@@ -337,7 +337,7 @@ test("only access guards, and each shared collection is accounted for by its own
   assert.deepEqual(unguarded.sort(), [
     "agent.answers", "agent.parts", "agent.programs", "agent.requests", "alphaino.nexts", "alphaino.readings",
     "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "cite.references", "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared", "config.start",
+    "cite.references", "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.start",
     "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks",
     "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts",
     "forge.connection", "forge.news", "forge.publications", "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config", "guard.private-moves",
@@ -350,7 +350,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "ops.questions", "project.projects", "review.reviews", "review.texts", "search.recent", "search.saved",
     "split.device-rules", "split.device-state", "split.moves", "split.snapshots",
     "store.pending-erases", "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops",
-    "template.runs", "tool.approvals", "tool.plans",
+    "system.device-log", "system.guide-progress", "template.runs", "tool.approvals", "tool.plans",
     "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
   ]);
 });

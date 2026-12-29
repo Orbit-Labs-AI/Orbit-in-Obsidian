@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { affectedTests, namedTests, selectTests } from "../../scripts/test.ts";
 import { fixture } from "./fixture.ts";
 
-test("changed tests follow re-exports, type and dynamic imports, helper cycles, and deletions, never unrelated tests", t => {
+test("changed tests follow re-exports, type and dynamic imports, helper cycles, and deletions, never unrelated tests", { tags: ["system.test-runners"] }, t => {
   const first = "test/modules/a/read.test.ts", other = "test/modules/b/edit.test.ts";
   const root = fixture(t, {
     [first]: 'import "../../kit/clock.ts"',
@@ -252,7 +252,7 @@ test("snapshots select their test and unknown fixtures select the nearest enclos
   assert.deepEqual(affectedTests(root, [selected[1]]), [selected[1]]);
 });
 
-test("a plugin entry, worker, or manifest change selects the bundle test without unrelated tests", t => {
+test("a plugin entry, worker, manifest or guide source change selects the bundle test without unrelated tests", t => {
   const target = "test/build/bundle.test.ts";
   const root = fixture(t, {
     [target]: 'import "../../scripts/build.ts"',
@@ -261,12 +261,14 @@ test("a plugin entry, worker, or manifest change selects the bundle test without
     "src/main.ts": 'import "./kernel/task.ts"',
     "src/workers/work.ts": 'import "../shared/math.ts"',
   });
-  for (const file of ["src/main.ts", "src/kernel/task.ts", "src/shared/math.ts", "src/workers/removed.ts", "manifest.json", "src/ui/part.css"]) {
-    assert.deepEqual(affectedTests(root, [file]), [target]);
+  for (const file of ["src/main.ts", "src/kernel/task.ts", "src/shared/math.ts", "src/workers/removed.ts", "manifest.json", "src/ui/part.css",
+    "../../docs/guide/pages.json", "../../docs/guide/deleted.md", "../../docs/guide/drawing.zh-CN.svg"]) {
+    assert.deepEqual(affectedTests(root, [file]), [target], file);
   }
+  assert.deepEqual(affectedTests(root, ["../../docs/guide/notes.txt", "../../docs/other/page.md"]), []);
 });
 
-test("test filters select a filename fragment or one exact path and reject typos", t => {
+test("test filters select a filename fragment or one exact path and reject typos", { tags: ["system.test-runners"] }, t => {
   const root = fixture(t, { "test/a/unit.test.ts": "", "test/b/unit.test.ts": "", "test/b/extra.test.ts": "" });
   assert.deepEqual(namedTests(root, ["unit"]), ["test/a/unit.test.ts", "test/b/unit.test.ts"]);
   assert.deepEqual(namedTests(root, ["test/b/unit.test.ts", "extra"]), ["test/b/extra.test.ts", "test/b/unit.test.ts"]);

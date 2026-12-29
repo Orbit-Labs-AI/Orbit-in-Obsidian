@@ -53,6 +53,13 @@ export const PAGES: readonly Page[] = [
         "of": ["task.default-due"],
         "zh": "新任务的默认截止日期",
         "en": "when new tasks are due"
+      },
+      {
+        "of": [
+          "system.guide"
+        ],
+        "zh": "指南",
+        "en": "the guide"
       }
     ],
     "tells": "identity.workspace",
@@ -68,6 +75,10 @@ export const PAGES: readonly Page[] = [
           {
             "part": "identity.workspace",
             "after": "ui.look"
+          },
+          {
+            "part": "system.guide",
+            "after": "identity.workspace"
           }
         ]
       },
@@ -906,8 +917,8 @@ export const PAGES: readonly Page[] = [
           "system.",
           "store."
         ],
-        "zh": "Orbit 的版本、存储和修复",
-        "en": "Orbit's version, store and repair"
+        "zh": "Orbit 版本、记录、存储与本机诊断",
+        "en": "Orbit's version, records, storage and device diagnostics"
       },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "of": ["telemetry."],
@@ -922,6 +933,7 @@ export const PAGES: readonly Page[] = [
     ],
     "parts": [
       "system.state",
+      "system.build",
       "store.state",
       "forge.maintenance"
     ],
@@ -931,7 +943,29 @@ export const PAGES: readonly Page[] = [
         "id": "usage",
         "level": "main",
         "parts": [{ "part": "telemetry.sent", "after": "telemetry.send" }]
-      }] as const : [])
+      }] as const : []),
+      {
+        "id": "tools",
+        "level": "advanced",
+        "parts": [
+          {
+            "part": "system.log"
+          },
+          {
+            "part": "system.care"
+          }
+        ]
+      }
+    ],
+    "advanced": [
+      {
+        "of": [
+          "system.log",
+          "system.care"
+        ],
+        "zh": "本机日志与缓存重建",
+        "en": "the device log and rebuilding caches"
+      }
     ]
   }
 ] as const;

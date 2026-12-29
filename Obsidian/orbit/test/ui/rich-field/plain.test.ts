@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { undo, undoDepth } from "@codemirror/commands";
 import { StreamLanguage, syntaxTree } from "@codemirror/language";
 import { EditorState, Text, type TransactionSpec } from "@codemirror/state";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { installObsidianStub } from "./obsidian-stub.ts";
 
 installObsidianStub();
@@ -317,7 +318,7 @@ test("createField without triggers passes registered Triggers to the plain fallb
   owner.unload();
 });
 
-test("plain [[ link completion stays under 4 ms on 10,000 notes and calls fileToLinktext only on accept", () => {
+test("plain [[ link completion walks once through 10,000 notes and calls fileToLinktext only on accept", t => {
   capturedSources.length = 0;
   const { app, parent } = makePlainHost();
   const files = Array.from({ length: 10_000 }, (_, i) => {
@@ -390,12 +391,12 @@ test("plain [[ link completion stays under 4 ms on 10,000 notes and calls fileTo
   };
 
   const queries = ["[[", "[[h", "[[ha", "[[harb", "[[harbour", "[[zzzz-none"];
-  const timings: number[] = [];
+  const steps = countSteps();
   let harbourResult: ReturnType<typeof query> = null;
   for (const q of queries) {
-    const t0 = performance.now();
+    steps();
     const res = query(q);
-    timings.push(performance.now() - t0);
+    assertSteps(t, steps(), q === "[[" ? 65_000 : 30_000, `typing ${q} among 10,000 notes`);
     assert.ok(res);
     assert.equal(res.filter, false, "plain link completion should pre-filter and cap candidates");
     assert.ok(res.options.length <= 50, `expected <= 50 options for ${q}, got ${res.options.length}`);
@@ -403,8 +404,6 @@ test("plain [[ link completion stays under 4 ms on 10,000 notes and calls fileTo
   }
 
   assert.equal(linktextCalls, 0, "typing after [[ must never call fileToLinktext eagerly");
-  const worstMs = Math.max(...timings.slice(1));
-  assert.ok(worstMs < 4, `keystroke after [[ took ${worstMs.toFixed(2)} ms (limit 4 ms), timings=${JSON.stringify(timings.map(t => +t.toFixed(2)))}`);
 
   assert.ok(harbourResult);
   const picked = harbourResult.options.find(o => o.label === "Harbour Ledger");

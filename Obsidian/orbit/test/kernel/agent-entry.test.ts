@@ -103,7 +103,7 @@ test("every run consults the collection's own guard; before start and after swit
 });
 
 test("a private setting is hidden from shared runs and counts as a private read in an owner's chat", { tags: ["ops.check-access"] }, async () => {
-  const note = kernel.setting({ id: "personal.note", feature: "personal.note", name: words("Note"), what: words("Note"), for: "person", private: true, level: "main", type: kernel.text(100), normal: "" });
+  const note = kernel.setting({ id: "personal.note", feature: "personal.note", agent: "may", name: words("Note"), what: words("Note"), for: "person", private: true, level: "main", type: kernel.text(100), normal: "" });
   const part = contract({ id: "personal", settings: [note] });
   const { run, entry, orbit, me, world } = await setup([drive(part, () => ({}))], allow, ownChat);
   await world.finish(me.call(kernel.updateSettings, { for: "person", set: { [note.id]: "My note" } }));

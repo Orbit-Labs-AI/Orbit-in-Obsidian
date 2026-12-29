@@ -361,6 +361,7 @@ export const listFitting = operation({
   what: { zh: "只在本机按规则挑选，不调用模型：先是一定带上的，再是同一项目、同一个人、同一位置的，最后是文字相近的。", en: "Chosen on this device by rule, without a model: first what always goes along, then what is about the same project, person or place, then what shares its words." },
   input: shape({
     words: text(limits.question, { zh: "提问的文字", en: "The words of the question" }),
+    chosen: maybe(list(key("memory"), 1_000, { zh: "只按指定的顺序取这些记忆，不再自动匹配", en: "Use only these entries in the given order instead of matching automatically" })),
     near: list(text(limits.address), limits.near, { zh: "为它读取的位置和条目，以及提到的人，如 project:编号、person:编号", en: "The places and items that are read for it and the people it names, such as project:ID and person:ID" }),
     on: onDay, most: maybe(whole(1, 40, { zh: "最多几条，默认 12", en: "How many at most, 12 unless said otherwise" })),
   }),

@@ -26,10 +26,11 @@ import layoutImpl from "../../../src/modules/layout/index.ts";
 import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { goes, linesOf } from "../../../src/ui/shell/ways.ts";
 import { orderRibbonEntries, type DeclaredWay } from "../../../src/modules/layout/chrome.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 describe("context menus", { tags: ["layout.context-menus"] }, () => {
-  it("the shell arranges each way once, checks permission and passes the selected files to the same operation", async () => {
+  it("the shell arranges each way once, checks permission and passes the selected files to the same operation", async t => {
     const words = { zh: "文件", en: "Files" }, spec = { name: words, what: words, does: "read", agent: "may", feature: "files.menu", output: shape({}) } as const;
     const create = operation({ ...spec, id: "files.create", input: shape({ path: text(200), kind: text(40) }) });
     const open = operation({ ...spec, id: "files.open", input: shape({ path: text(200) }) });
@@ -66,7 +67,9 @@ describe("context menus", { tags: ["layout.context-menus"] }, () => {
     assert.deepEqual(multi.map(line => line.id), ["files.multi"]);
     for (const line of [single[1]!, single[2]!, multi[0]!]) await world.finish(Promise.resolve(line.onPress({ event: {} } as never)));
     assert.deepEqual(invoked, [{ path: "Notes", kind: "note" }, { path: "Notes", kind: "folder" }, { paths }]);
+    const steps = countSteps();
     assert.equal(menu("editor", { path: paths[0]! }).length, 40);
+    assertSteps(t, steps(), 1_500, "collecting a menu of 40 entries");
     await world.finish(orbit.close());
   });
 });

@@ -347,16 +347,12 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const dropped = options.overrides?.dropped
     ? [...options.overrides.dropped]
     : parseCsv(fs.readFileSync(path.join(dataDir, "dropped.csv"), "utf8"));
-  const pages = options.overrides?.pages
-    ? [...options.overrides.pages]
-    : [...PAGES];
+  const pages: readonly any[] = options.overrides?.pages ?? PAGES;
   const words = parseJsonl(path.join(dataDir, "words.jsonl"), fail).map(x => x.data);
   const modules = new Set<string>(parseJsonl(path.join(dataDir, "modules.jsonl"), fail).map(x => x.data.id));
   const validFeatures = new Set<string>(JSON.parse(fs.readFileSync(path.join(dataDir, "features.json"), "utf8")) as string[]);
   const oldCommands = new Set<string>(JSON.parse(fs.readFileSync(path.join(dataDir, "old-commands.json"), "utf8")) as string[]);
-  const finds = options.overrides?.finds
-    ? [...options.overrides.finds]
-    : [...FINDS];
+  const finds: readonly any[] = options.overrides?.finds ?? FINDS;
   const parts = options.overrides?.parts
     ? [...options.overrides.parts]
     : parseJsonl(path.join(dataDir, "parts.jsonl"), fail).map(x => x.data);
@@ -694,7 +690,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     }
     for (const group of page.groups ?? []) {
       for (const { part, after } of group.parts ?? []) {
-        if (after !== "ui.look" && after !== "identity.workspace" && !settingsById.has(after)) {
+        if (after !== undefined && after !== "ui.look" && after !== "identity.workspace" && !settingsById.has(after)) {
           fail(`pages.ts: ${part} after ${after}, which is no setting`);
         }
       }

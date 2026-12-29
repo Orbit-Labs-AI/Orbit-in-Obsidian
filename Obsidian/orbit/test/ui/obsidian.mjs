@@ -85,7 +85,7 @@ try {
     await screen.run(() => { window.orbit.clear(); window.orbit.errors.length = 0; window.orbit.speak("zh"); if (window.other) { window.other.close(); delete window.other; } document.querySelector(".orbit-proof-stage")?.remove(); document.activeElement?.blur?.(); });
     await screen.rest(60);
   }
-  if (!ran) throw new Error(`no proof fits ${wanted}: a pattern is compared with the names alone, without the group that page-*.test.ts puts before them`);
+  if (!ran) throw new Error(`no proof fits ${wanted}: a pattern is compared with the names alone, without the group that provePages puts before them`);
   console.log(failed ? `${failed} failed` : "all proofs hold in Obsidian");
 } finally {
   const report = await host.quit().catch(error => ({ gone: false, how: error.message }));

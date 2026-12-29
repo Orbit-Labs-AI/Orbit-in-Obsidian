@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { beginStart, config, finishStart } from "../../../src/contracts/config.ts";
 import { probes } from "../../../src/contracts/crew.ts";
 import { deviceAccess, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
+import { send as telemetrySend, telemetryModule } from "../../../src/contracts/telemetry.ts";
+import { begun, finished } from "../../../src/modules/config/start.ts";
 import { contract, flag, implement, one, Orbit, Refusal, setting, text, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -52,7 +55,7 @@ test("every packaged module declaring network, link or program access has an act
 
 test("installing or naming a service sends and starts nothing; no module borrows another's approval", { tags: ["host.offline-default"] }, async () => {
   const { sent, network, programs, preview } = device();
-  for (const id of ["model", "auth", "forge", "export", "card", "cite", "telemetry", "unknown"]) {
+  for (const id of ["model", "auth", "forge", "export", "card", "cite", "system", "telemetry", "unknown"]) {
     await assert.rejects(network.for(call(id)).fetch(request, signal), denied);
     await assert.rejects(network.for(call(id)).open(request, signal), denied);
   }
@@ -87,7 +90,7 @@ test("turning link previews off stops a live request and a held handle cannot by
   const { sent, access, preview } = device();
   const world = new World(18), mac = new Device(world, []);
   const name = { en: "Automatic previews", zh: "自动预览" };
-  const auto = setting({ id: "card.fetch-online", feature: "card.offline", name, what: name, type: flag(), normal: true, for: "device", level: "main" });
+  const auto = setting({ id: "card.fetch-online", agent: "asks", feature: "card.offline", name, what: name, type: flag(), normal: true, for: "device", level: "main" });
   const of = contract({ id: "card", name, settings: [auto] });
   const part: Module = { of, load: async () => ({ default: implement(of, () => ({})) }) };
   const orbit = await world.finish(Orbit.open(mac.host(), [part], { person: "me", workspace: { kind: "solo", name: "" } }));
@@ -152,6 +155,30 @@ test("usage has one receiver and method, and loses its one route the moment repo
   assert.equal(sent.length, 1);
 });
 
+test("usage network access ignores inherited team defaults and requires personal or device opt-in after disclosure", { tags: ["host.offline-default", "telemetry.send"] }, async () => {
+  const usage = { module: "telemetry", setting: telemetrySend.id, url: "https://receiver.example/v1/days" };
+  const { access, network, sent } = device(usage), sender = network.for(call("telemetry"));
+  const report = { ...request, why: usage.setting, url: usage.url, method: "POST" };
+  const world = new World(18), mac = new Device(world, []);
+  const cfgPart: Module = { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) };
+  const telPart: Module = { of: telemetryModule, load: async () => ({ default: implement(telemetryModule, () => ({ alarms: () => {}, operations: { save: () => {}, listMessages: () => [] }, gives: { "telemetry.sent": () => {}, "telemetry.messages": () => {} } })) }) };
+  const orbit = await world.finish(Orbit.open(mac.host(), [cfgPart, telPart], { person: "alice", workspace: { kind: "team", name: "Team" } }));
+  access.attach(orbit);
+  await world.finish(orbit.me.call(beginStart, { settings: [telemetrySend.id] }));
+  await world.finish(orbit.me.call(finishStart, { settings: [telemetrySend.id] }));
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [telemetrySend.id]: true } }));
+  await assert.rejects(sender.open(report, signal), denied);
+  assert.equal(sent.length, 0);
+  await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [telemetrySend.id]: true } }));
+  await sender.open(report, signal);
+  assert.equal(sent.length, 1);
+  await world.finish(orbit.me.call(updateSettings, { for: "team", lock: true, set: { [telemetrySend.id]: false } }));
+  assert.ok(sent[0]?.aborted);
+  await assert.rejects(sender.open(report, signal), denied);
+  access.dispose();
+  await world.finish(orbit.close());
+});
+
 test("the chosen program check can probe versions but cannot start an agent", { tags: ["host.offline-default", "agent.programs"] }, async () => {
   const { sent, programs } = device();
   const scan = programs.for(call("agent", "agent.scan-programs"));
@@ -168,8 +195,8 @@ test("forge desktop credential probe starts closed, runs only prompt-free github
   const { sent, access, programs } = device();
   const world = new World(29), mac = new Device(world, []);
   const label = { en: "GitHub sign-in", zh: "GitHub 登录" };
-  const source = setting({ id: "forge.auth-source", feature: "forge.settings", name: label, what: label, type: one(["auto", "token", "gh", "git"]), normal: "auto", for: "device", level: "advanced" });
-  const endpoint = setting({ id: "forge.api-address", feature: "forge.settings", name: label, what: label, type: text(200), normal: "https://api.github.com", for: "device", level: "advanced" });
+  const source = setting({ id: "forge.auth-source", feature: "forge.settings", agent: "asks", name: label, what: label, type: one(["auto", "token", "gh", "git"]), normal: "auto", for: "device", level: "advanced" });
+  const endpoint = setting({ id: "forge.api-address", feature: "forge.settings", agent: "asks", name: label, what: label, type: text(200), normal: "https://api.github.com", for: "device", level: "advanced" });
   const of = contract({ id: "forge", name: label, settings: [source, endpoint] });
   const part: Module = { of, load: async () => ({ default: implement(of, () => ({})) }) };
   const orbit = await world.finish(Orbit.open(mac.host(), [part], { person: "me", workspace: { kind: "solo", name: "" } }));
@@ -225,4 +252,22 @@ test("forge desktop credential probe starts closed, runs only prompt-free github
   await assert.rejects(pressed.run(ghProbe, signal), denied);
   assert.equal(sent.length, 6);
   await world.finish(orbit.close());
+});
+
+test("release check reaches only official release URLs after a person presses Check for updates", { tags: ["host.offline-default", "system.verified-build-delivery"] }, async () => {
+  const { sent, network } = device();
+  const officialUrl = "https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/latest/download/release.json";
+  const assetUrl = "https://release-assets.githubusercontent.com/release/SHA256SUMS";
+  const releaseReq = { ...request, url: officialUrl, redirect: "manual" as const, why: "system.check-build" };
+  assert.equal(network.for(call("system")).online, false);
+  await assert.rejects(network.for(call("system")).fetch(releaseReq, signal), denied);
+  const pressed = network.for(call("system", "system.check-build"));
+  assert.equal(pressed.online, true);
+  await assert.rejects(pressed.fetch({ ...releaseReq, url: "https://example.org/release.json" }, signal), denied);
+  await assert.rejects(pressed.fetch({ ...request, url: officialUrl, why: "system.check-build" }, signal), denied);
+  await assert.rejects(pressed.open({ ...request, url: officialUrl, why: "system.check-build" }, signal), denied);
+  await assert.rejects(pressed.fetch({ ...releaseReq, method: "POST" }, signal), denied);
+  await pressed.fetch(releaseReq, signal);
+  await pressed.fetch({ ...releaseReq, url: assetUrl }, signal);
+  assert.equal(sent.length, 2);
 });

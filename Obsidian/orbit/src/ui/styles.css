@@ -87,6 +87,8 @@
 @import "../modules/split/sidebar.css";
 @import "../modules/cite/styles.css";
 @import "../modules/mention/buttons.css";
+@import "../modules/system/reader/styles.css";
+@import "../modules/system/guide/styles.css";
 @import "../modules/tool/view/question.css";
 @import "../modules/logs/logs.css";
 @import "../modules/lint/styles.css";

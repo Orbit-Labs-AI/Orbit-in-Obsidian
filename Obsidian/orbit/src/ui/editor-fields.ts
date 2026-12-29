@@ -129,7 +129,7 @@ export function createEditorServices(
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
-      const writings = new Writings(runtime.store, runtime.clock);
+      const writings = new Writings(runtime.store, runtime.clock, runtime.holdDraft);
       const drafts = new DeviceWords(runtime.store, runtime.clock), detach = drafts.attach(app);
       ready = drafts.ready.catch(error => report("editor.drafts", error, "editor"));
       moduleOf = runtime.moduleOf;

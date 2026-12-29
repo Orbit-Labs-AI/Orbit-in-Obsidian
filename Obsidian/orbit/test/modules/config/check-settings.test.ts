@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { PAGES } from "../../../src/modules/config/pages.ts";
 import { test } from "node:test";
 import { FINDS } from "../../../src/modules/config/finds.ts";
 import { allSettings } from "../../../scripts/settings/all.ts";
@@ -12,7 +13,10 @@ test("the settings register passes every rule with zero errors", () => {
   const result = checkSettings();
   assert.deepEqual(result.errors, []);
   assert.equal(result.summary.settings, allSettings().length);
-  assert.equal(result.summary.pages, 11);
+  assert.ok(result.summary.settings >= 77);
+  assert.equal(result.summary.pages, PAGES.length);
+  assert.ok(result.summary.pages >= 11);
+  assert.ok(result.summary.sentences >= 380);
   assert.ok(result.summary.sentences >= result.summary.settings * 2);
 });
 

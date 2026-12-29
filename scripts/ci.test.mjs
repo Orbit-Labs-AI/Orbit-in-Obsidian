@@ -363,10 +363,11 @@ test("six test groups partition every file discovered by Obsidian/orbit/scripts/
 
   assert.equal(seen.size, expected.length);
   assert.deepEqual([...seen.keys()].sort(), expected);
-  assert.deepEqual(groups["ui-1"], ["test/ui/page-actions.test.ts"]);
-  assert.deepEqual(groups["ui-2"], ["test/ui/page-parts.test.ts"]);
-  assert.equal(seen.get("test/ui/page-layers.test.ts"), "ui-3");
-  assert.equal(seen.get("test/ui/page-views.test.ts"), "ui-3");
+  assert.equal(seen.get("test/ui/proofs/actions.test.ts"), "ui-1");
+  assert.equal(seen.get("test/ui/proofs/parts.test.ts"), "ui-2");
+  assert.equal(seen.get("test/ui/proofs/window.test.ts"), "ui-3");
+  assert.ok(groups["ui-1"].every(file => file.startsWith("test/ui/proofs/")));
+  assert.ok(groups["ui-2"].every(file => file.startsWith("test/ui/proofs/")));
   assert.equal(seen.get("test/ui/chrome.test.ts"), "ui-3");
   assert.equal(seen.get("test/ui/gallery.test.ts"), "ui-3");
   assert.equal(seen.get("test/registry/check.test.ts"), "rest");

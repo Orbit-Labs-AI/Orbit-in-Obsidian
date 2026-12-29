@@ -61,6 +61,7 @@ export const Page = component({
   purpose: ["内容上方最多两行，每行左右各一类：第一行左边是标题，右边是搜索、工具和主操作；第二行左边是视图，右边是带数量的筛选。变窄时先收起搜索框，再隐藏工具名称，最后把工具移进“更多”。", "At most two lines stand above the content, each with one kind at its left and one at its right: the title, and search, tools and the main act; the views, and the counts that filter. As space runs out, search folds to an icon, then tools lose their labels and finally move into More."],
   props: {
     title: s.words(),
+    back: s.optional(s.own<{ readonly label: Words; readonly onPress: () => void }>()),
     /** A quiet word beside the title, such as the day of today. It is the first to go where there is no room. */
     beside: s.optional(s.words()),
     /** A function gives the lines at the moment the menu opens, and they stay as they are until it closes: what one does with them is done to what one saw. */
@@ -276,12 +277,14 @@ export const Page = component({
     if (step() >= FOLDS.tools) lines.push(...tools().map(({ id, label, icon, note, keys, blocked, onPress }, order): Line => ({ id, label, icon, note, keys, blocked, section: "change", order: order - 20, onPress })));
     return [...lines, ...(typeof more === "function" ? more() : more)];
   });
-  return ({ title: name, beside, turns, views, counts, act, find, more, wide, news, margin, foot, children }) => {
+  return ({ title: name, back, beside, turns, views, counts, act, find, more, wide, news, margin, foot, children }) => {
     const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length), all = tools(), searched = find?.value.value.trim();
     return createElement("section", { ...ui.at(undefined, { wide, margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
-        createElement("div", { ...ui.at("bar"), ref: bar }, createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
+        createElement("div", { ...ui.at("bar"), ref: bar },
+          back && createElement(Button, { icon: "arrow-left", label: back.label, tone: "quiet", onPress: () => back.onPress() }),
+          createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title },
           typeof turns === "function" || turns?.length || places?.length ? createElement(Button, { label: name, icon: "chevron-down", onPress: destinations }) : ui.say(name),
           beside && createElement("span", ui.at("beside"), ui.say(beside))),
         createElement("div", ui.at("actions"),

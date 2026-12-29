@@ -115,11 +115,22 @@
           "for": "everybody",
           "from": [],
           "owns": [
-            "config.first-start",
-            "system.getting-started-guide",
-            "system.interface-tour"
+            "config.first-start"
           ],
           "says": "What its sentences mean, that each can be changed later, and that it comes once."
+        },
+        {
+          "id": "first-steps",
+          "en": "First steps and the tour",
+          "zh": "上手步骤和界面导览",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "system.getting-started-guide",
+            "system.guide-reader",
+            "system.interface-tour"
+          ],
+          "says": "What stands above the first page of the guide, when a step counts as done, and that a tour can be left and taken up again."
         },
         {
           "id": "try",
@@ -2574,7 +2585,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
+          "says": "Choose a person, project, time or custom subject; review sources and open a private draft summary of the selected entries in chat."
         },
         {
           "id": "correct",
@@ -4296,7 +4307,7 @@
             "delivery.catch-up",
             "delivery.send"
           ],
-          "says": "Sent, arrived, started, refused; asleep or offline.",
+          "says": "Sent, arrived, started, refused; asleep or offline. When to retry after a device reaches its daily request limit.",
           "platforms": "A phone can ask and follow; a computer does the work unless AlphainO can do it over the web."
         },
         {
@@ -4686,7 +4697,8 @@
           "owns": [
             "system.clean-shared",
             "lifecycle.notice-digest"
-          ]
+          ],
+          "says": "In Maintenance > Advanced, review old index snapshots and silent device markers after migration. One confirmation removes the unchanged set in one Git commit. Account files and notes stay."
         },
         {
           "id": "back",
