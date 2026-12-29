@@ -22,7 +22,7 @@ export interface Talk {
 }
 
 const facts: readonly Fact<Talk>[] = [
-  { id: "count", name: words.replies, width: 72, end: true, draw: ({ count }) => count === 2 ? words.oneReply : count > 2 && fill(words.replies, { n: count - 1 }) },
+  { id: "count", name: words.replyCount, width: 72, end: true, draw: ({ count }) => count === 2 ? words.oneReply : count > 2 && fill(words.replies, { n: count - 1 }) },
   { id: "last", name: words.lastSaid, width: 184, end: true, draw: ({ last: { who, at } }) => who && at ? sentence(words.lastBy, { who, when: h(Time, { at }) }) : who ?? (at && h(Time, { at })) },
 ];
 const rowOf: Pick<Entries<Talk>, "id" | "name" | "after" | "belongs" | "more" | "facts"> = {

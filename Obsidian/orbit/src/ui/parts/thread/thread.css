@@ -49,7 +49,8 @@
     min-inline-size: 0;
     max-block-size: 40vh;
     overflow: hidden auto;
-    padding: 0;
+    margin: -3px -6px;
+    padding: 3px 6px;
     list-style: none;
   }
 

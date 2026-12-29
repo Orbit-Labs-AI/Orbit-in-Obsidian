@@ -1,6 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drawCell, entryProps, isNothing, type Entries, type Row } from "../../entries.ts";
+import { hint, isCut } from "../../hint.ts";
 import { named } from "../../named.ts";
 import { needing } from "../../needs.ts";
 import { standing, type Line } from "../../outline.ts";
@@ -113,6 +114,10 @@ export const List = component({
   ui.drawn(() => {
     if (!begun && root.current) {
       begun = true;
+      hint(ground, life, root.current, {
+        at: target => target.closest<HTMLElement>(".orbit-list-after, .orbit-list-fact"),
+        text: part => isCut(part) ? part.textContent!.slice(part.querySelector("[data-unseen]")?.textContent?.length ?? 0) : null,
+      });
       life.size(root.current, ({ width }) => { const size = parseFloat(ground.win.peek().getComputedStyle(root.current!).fontSize); em.value = size; room.value = Math.floor(width / size * 10) / 10; });
     }
     set.settle();
