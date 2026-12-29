@@ -69,7 +69,7 @@ export { TrendChart, type TrendPoint, type TrendSeries } from "./parts/trend-cha
 export { treeTable, type Cell, type Column, type Move, type TreeTableProps } from "./parts/tree-table/tree-table.ts";
 export { WindowSample, type WindowColors } from "./parts/window-sample/window-sample.ts";
 export { UnfoldingAction } from "./parts/unfolding-action/unfolding-action.ts";
-export type { From, Opens } from "./press.ts";
+export { lastPress, type From, type Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { belongs, type Known } from "./belongs.ts";
 export { asWritten, counted, fill, pair, type Language, type Words } from "./words.ts";

@@ -25,8 +25,8 @@ export const SentencePattern = component({
   const name = /^\{(\w+)\}$/.exec(part)?.[1];
   if (!name) return part;
   if (!(name in places)) throw new Error(`No value for ${part} in "${ui.say(text)}"`);
-  const place = places[name];
-  return createElement("span", { ...ui.at("place", { after: HAN.test(parts[index - 1]!.slice(-1)), before: HAN.test(parts[index + 1]!.slice(0, 1)) }), key: name }, isWords(place) ? ui.say(place) : place);
+  const place = places[name], said = isWords(place) ? ui.say(place) : null, apart = (beside: string, edge: string | undefined) => HAN.test(beside) && !(edge && HAN.test(edge));
+  return createElement("span", { ...ui.at("place", { after: apart(parts[index - 1]!.slice(-1), said?.[0]), before: apart(parts[index + 1]!.slice(0, 1), said?.at(-1)) }), key: name }, said ?? place);
 })));
 
 type Places<T extends string> = T extends `${string}{${infer Name}}${infer Rest}` ? Name | Places<Rest> : never;
