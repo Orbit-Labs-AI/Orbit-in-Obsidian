@@ -1,8 +1,8 @@
 import type { Menu, Plugin } from "obsidian";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
-import { inLanguage, type Language, type Words } from "../words.ts";
-import { absence, gone, pair } from "./absence.ts";
+import { inLanguage, pair, type Language, type Words } from "../words.ts";
+import { absence, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;

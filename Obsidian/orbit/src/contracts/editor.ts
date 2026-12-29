@@ -315,6 +315,12 @@ export interface TriggerData {
   readonly order?: number;
 }
 
+export interface StripNow {
+  readonly text: string;
+  readonly picks: readonly PickedItem[];
+  readonly lapsed: readonly PickedItem[];
+}
+
 export interface TriggerCode<T = unknown> {
   readonly notAfter?: RegExp;
   readonly now?: Name;
@@ -324,10 +330,11 @@ export interface TriggerCode<T = unknown> {
   text(item: T, asking: TriggerAsking<T>): string | undefined;
   value?(item: T): string | undefined;
   chosen?(item: T, choice: TriggerChoice<T>): void;
+  going?(now: StripNow): string;
   onPicks?(update: PicksUpdate): void;
   waiting?(query: NotePickQuery): NotePickAction | null | undefined;
   act?(run: NotePickRun): void | Promise<void>;
-  strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void): void;
+  strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void, now: StripNow): void;
   before?(asked: TriggerAsked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: TriggerAsked, made: string | undefined): void | Promise<void>;
 }

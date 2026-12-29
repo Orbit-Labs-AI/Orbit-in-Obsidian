@@ -1,27 +1,33 @@
-import { moveAnchor, passages, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
+import { moveAnchor, passages, quoteOf, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
-  addPassage, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
-  type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type SelectionRow, type ThreadKey,
+  addPassage, below, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
+  type BelowCode, type BelowComment, type CommentAct, type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type SelectionRow, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
-import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
+import type { Asker, TermsShown } from "../../../contracts/mention.ts";
+import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
+import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
-  type Child, type From, type Host, type Life, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
+  ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
+  type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
+import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import type { TargetPrivacy } from "../../../shared/privacy.ts";
 import { matchesScope } from "../privacy.ts";
 import {
-  authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, standingOf,
+  canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, standingOf, taskBarrier,
   type CommentIdentity,
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
-import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Writes } from "./sending.ts";
-import { drawnQuote, passageView, quoteOf } from "./standing.ts";
+import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
+import { drawnQuote, passageView } from "./standing.ts";
+import { unaskedIn } from "./unasked.ts";
 import { reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
+  readonly embedded?: true;
   readonly on?: Key | null;
   readonly selected?: boolean | null;
   readonly thread?: ThreadKey | null;
@@ -46,6 +52,8 @@ export interface Around {
   versionOf(file: FileKey): Promise<string | null>;
   readonly host: Host;
   readonly fields: FieldsService;
+  readonly asker: Live<Asker | null>;
+  fileOf(path: string): Promise<Key<"file">>;
   about(on: Key): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
   privacy(on: Key): TargetPrivacy;
   same(one: Key, other: Key): boolean;
@@ -64,8 +72,8 @@ const both = ({ zh, en }: Name): Words => [zh, en];
 const writeKey = (about: Around["about"], on: Key) => about(on)?.key ?? on;
 
 function windowOf(
-  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf }: Around,
-  { stay, life, title, live, ground, screen }: Surface<any, Stay>,
+  { host, fields, about, same, device, privacy, trash, myIds: extraIds, identity, agentName, passages: marks, choose, show: goTo, release, snapshot, versionOf, asker, fileOf }: Around,
+  { stay, life, title, live, watch, ground, screen }: Surface<any, Stay>,
   input: WindowInput,
 ): () => Child {
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
@@ -112,7 +120,23 @@ function windowOf(
     return () => { ended = true; };
   });
 
-  const credit = derived(() => creditFor(stay.by, device, identity, extraIds));
+  const task = on.peek()?.startsWith("task:") ? on.peek() as TaskKey : null;
+  const current = task && live<Task>(tasks, { where: (row: Task) => row.key === task });
+  const barrier = derived(() => task && current && taskBarrier(stay.workspace, task, current.value[0]));
+  const readOnly = () => barrier.value && stay.workspace.kind === "solo";
+  const identityNow = state<IdentityReads | undefined>(undefined);
+  const identityTick = state(0);
+  life.own(stay.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow.value = undefined; return; }
+    if (item.code) { identityNow.value = item.code; return; }
+    void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
+  }));
+  stay.on(identityChanged, () => { identityTick.value += 1; });
+  const credit = derived(() => {
+    void identityTick.value;
+    return creditFor(stay.by, device, identity, extraIds);
+  });
   const canWrite = (row: ThreadRow) => matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
   const canRestore = (row: CommentRow) => {
     const parent = row.thread && stay.get(threads, row.thread);
@@ -150,25 +174,32 @@ function windowOf(
     return (id: ThreadKey) => projectThread(stay, byId.get(id), live.get(id) ?? [], gone.get(id) ?? []);
   };
 
-  const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string } => {
-    if (identity?.byline) {
-      const b = identity.byline(made);
-      return {
-        author: b.agent
-          ? { kind: "agent", name: b.agent.name, ...(b.agent.model ? { model: b.agent.model } : {}), ...(b.you ? {} : { behalf: b.name }) }
-          : { kind: b.you ? "me" : "person", name: b.name },
-        label: b.agent ? b.agent.name : b.name,
-      };
-    }
-    const cur = credit.value, resolved = authorPerson(made, cur), agent = made.by?.agent;
-    const me = resolved !== null && myIdsFor(stay.by, cur.mine).has(resolved);
-    const known = resolved === null ? say(words.somebody) : stay.nameOf(resolved);
-    const personLabel = me && known === resolved ? say(words.me) : known;
-    const agentLabel = agent ? (agentName?.(made) ?? say(words.agent)) : undefined;
-    return {
-      author: agent ? { kind: "agent", name: agentLabel!, ...(me ? {} : { behalf: personLabel }) } : { kind: me ? "me" : "person", name: personLabel },
-      label: agent ? agentLabel! : personLabel,
-    };
+  const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string; readonly you: boolean } => {
+    void identityTick.value;
+    const reads: AuthorIdentity | undefined = identityNow.value ?? (identity?.byline ? {
+      byline: wrote => {
+        const found = identity.byline!(wrote);
+        const sure = "sure" in found && typeof found.sure === "string"
+          ? found.sure as ReturnType<IdentityReads["byline"]>["sure"]
+          : (found.you || found.person !== null ? "known" : "open");
+        return { ...found, sure };
+      },
+      ...(identity.mine ? { mine: () => identity.mine!() } : {}),
+    } : undefined);
+    const named = nameAuthor(made, {
+      me: stay.me,
+      workspace: stay.workspace.kind,
+      device,
+      identity: reads,
+      nameOf: id => stay.nameOf(id),
+      agentName: agentName ? () => agentName(made) : undefined,
+    });
+    const name = say(named.name);
+    const behalf = named.behalf ? say(named.behalf) : undefined;
+    const author: ThreadAuthor = named.kind === "agent"
+      ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
+      : { kind: named.kind, name };
+    return { author, label: say(authorLabel(named)), you: named.you };
   };
 
   const doRestore = async (kind: "comment" | "thread", row: CommentRow | ThreadRow) => {
@@ -230,14 +261,33 @@ function windowOf(
 
   const path = () => note.peek()?.path ?? "";
   const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
-  const writer = (writes: Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
-    const composer = fields(own).composer(element, { ...writes, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => composer.field.focus("end");
+  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined, unasked = unaskedIn(stay, life, asker, byPerson);
+  const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
+    let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
+    const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
+    own.on(element, "click", keep, { capture: true });
+    own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
+    const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
+    const box = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
-    if (kind === "new") own.own(() => { if (composer.state === "empty") release(id as SelectionKey); });
-    if (!pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
+    if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
+    if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
     pressed = false;
     return focus;
   };
+  const others = watch<readonly Item<unknown, BelowCode>[]>(show => stay.items(below, show), []), acts = state<ReadonlyMap<string, ReadonlyMap<Key, readonly CommentAct[]>>>(new Map());
+  const inSight = derived(() => said.value.flatMap(({ thread, comment }) => thread === shown.value ? [comment] : []).join(" "));
+  life.effect(() => {
+    const comments = inSight.value.split(" ").filter(Boolean) as CommentKey[], stops = others.value.flatMap(({ id, code }) => code?.acts ? [code.acts(stay, comments, found => { acts.value = new Map(acts.peek()).set(id, found); })] : []);
+    return () => { for (const stop of stops) stop(); };
+  });
+  const actsOn = (on: CommentKey): ThreadEntryAction[] => [...acts.value.values()].flatMap(found => found.get(on) ?? []).map(({ id, icon, name, run }) => ({
+    id, icon, label: both(name), onPress: async ({ event }) => { problem.value = null; try { await run(byPerson(event)); } catch (error) { fail(error); } },
+  }));
+  const beneath = (on: CommentKey): Child => [
+    unasked.under(on),
+    ...others.value.flatMap(({ id, code }) => code ? h(Native, { key: id, mount: (element: HTMLElement, own: Life) => inlay(code.draw, element, own, stay, { host, input: { on } satisfies BelowComment, pressed: byPerson }) }) : []),
+  ];
   const quotes = derived(() => new Map<string, string>(pointed.value.flatMap(row => {
     const was = row.chosen ?? row.read ?? places.value.get(row.key)?.shown.was;
     return was ? [[row.key, quoteOf(was)] as const] : [];
@@ -248,7 +298,7 @@ function windowOf(
   });
 
   const entry = (row: CommentRow, threadRow: ThreadRow): ThreadEntry => {
-    const actions: ThreadEntryAction[] = [{
+    const actions: ThreadEntryAction[] = [...actsOn(row.comment), {
       id: "copy", icon: "copy", label: words.copy,
       onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
     }];
@@ -264,6 +314,7 @@ function windowOf(
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
       author: whoOf(row.$.made).author,
       actions,
+      block: beneath(row.comment),
       ...row.about && quotes.value.has(row.about) ? { anchor: { passage: drawnQuote(quotes.value.get(row.about)!), onJump: jump(row.about) } } : {},
     };
   };
@@ -331,7 +382,7 @@ function windowOf(
             ...row && reads.length > 1 ? { onRemove: () => attempt(async () => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) } : {},
           };
         }),
-        composer: { key: `${selection} ${host.language.value}`, mount: writer(startOnPassages(stay, selection, show), words.placeholder, words.send, 0) },
+        composer: { key: `${selection} ${host.language.value}`, mount: writer(asks => startOnPassages(stay, selection, show, asks), words.placeholder, words.send, 0) },
       }),
     ];
   };
@@ -365,9 +416,9 @@ function windowOf(
     return [
       trouble(),
       scope === "private" && h(AlertBar, { key: "private", text: words.privateStart }),
-      scope === "unknown" ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
+      readOnly() ? null : scope === "unknown" && !barrier.value ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: scope === "private" ? words.privatePassage : words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show), words.placeholder, words.send, 0)(element, own) }),
+        : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
       unsentList(aboutKey),
       list("open", words.open, visibleThreads.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
@@ -394,7 +445,7 @@ function windowOf(
   };
   const threadPage = (thread: ThreadKey): Child => {
     const view = views()(thread), row = view.thread;
-    const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: words.back, onPress: () => show(null) });
+    const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: input.embedded ? words.taskBack : words.back, onPress: () => show(null) });
     if (!row || (!view.visible.length && !view.deleted.length)) {
       const goneThread = view.deletedThread;
       return [
@@ -426,8 +477,8 @@ function windowOf(
     ];
     return [
       h(ActionRow, { key: "about", label: words.doable, ...endActions.length > 0 ? { end: endActions } : {} }, back, canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages && h(Button, { key: "add", icon: "plus", label: words.another, onPress: () => away(() => choose({ on: row.on, thread })) })),
-      deleter && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: deleter.author.kind === "me" ? words.you : deleter.label }) }),
-      !writable && (scope === "unknown"
+      deleter && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: deleter.you ? words.you : deleter.label }) }),
+      !barrier.value && !writable && (scope === "unknown"
         ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
         : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : words.formerlyShared,
             exits: [{ label: row.$.private ? words.startShared : words.startPrivate, onPress: () => { on.value = target; show(null); } }] })),
@@ -442,11 +493,14 @@ function windowOf(
           return passageView(anchor, quotes.value.get(anchor) ?? "…", now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && canPoint ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
         }),
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: entriesOf(row, view.visible, view.deleted), place: thread, ...at ? { at } : {},
-        ...!writable ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
+        ...readOnly() || !writable && !barrier.value ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
       }),
     ];
   };
-  return () => shown.value ? threadPage(shown.value) : writing.value ? draftPage(writing.value) : on.value && notePage(on.value);
+  return () => [
+    barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(barrier.value) }),
+    shown.value ? threadPage(shown.value) : writing.value ? draftPage(writing.value) : on.value && notePage(on.value),
+  ];
 }
 
 export const drawWindow = (around: Around): Draw => (screen, stay) => {

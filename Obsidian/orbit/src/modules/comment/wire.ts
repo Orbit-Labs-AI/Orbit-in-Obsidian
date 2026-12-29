@@ -1,12 +1,17 @@
 import { anchors as anchorsPoint, type Anchors, type Evidence } from "../../contracts/anchor.ts";
-import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
+import { commentRefusals, comments, commentWindowDialog, forgetSelection, mostPassages, openNew, openThread, selections, setSelection, type CommentPassages, type SelectionKey } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, pagePrivacy, registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { DRAFTS_KEPT, fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
-import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stamp, type Stay } from "../../kernel/index.ts";
+import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
+import { tasks, type TaskKey } from "../../contracts/task.ts";
+import { Refusal, type Context, type Draw, type Json, type Key, type Point, type Speaker, type Stamp, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Screens } from "../../ui/host.ts";
+import type { PrivacyCheck } from "./privacy.ts";
 import { classifyTarget, type TargetPrivacy } from "../../shared/privacy.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
 import { createCommentModule } from "./index.ts";
+import { noteMarksOf } from "./marks/index.ts";
+import { taskBarrier } from "./rules.ts";
 import { draftSelections, watchPassages } from "./passages.ts";
 import { commentWindow, drawWindow, type Meant, type WindowInput } from "./window/index.ts";
 import { unsentOn } from "./window/sending.ts";
@@ -70,6 +75,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const readers = new Set<() => void>();
   const registerTick = state(0);
   const triggerTick = state(0);
+  const asker = state<Asker | null>(null);
+  latest(context, askingPoint, code => { asker.value = code ?? null; });
   const mention = latest(context, triggers, () => { triggerTick.value += 1; }, data => data.opens === "@");
   const register = latest(context, fileRegister, code => {
     stopWatch?.();
@@ -93,7 +100,9 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
+  const barrierOf = (key: TaskKey, look: Pick<Context, "get">) => taskBarrier(context.workspace, key, look.get(tasks, key));
   const currentPrivacy = (target: Key): TargetPrivacy => {
+    if (target.startsWith("task:")) return barrierOf(target as TaskKey, context) ? "unknown" : "shared";
     void registerTick.value;
     const scope = classifyTarget(context.workspace, register.now, target, undefined, pagePrivacy);
     if (scope === "unknown" || !target.startsWith("file:")) return scope;
@@ -130,19 +139,27 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return path === undefined ? null : getScreens().notes.text(path);
   };
 
+  /** The text is read, and told to anchor, only for a note that has passages. */
+  const watchSeen: (engine: Anchors, ...of: Parameters<Anchors["watch"]>) => Stop = (engine, file, show) => {
+    let stop: Stop | undefined, ended = false;
+    void (context.has(screens) ? textOf(file) : Promise.resolve(null)).then(text => {
+      if (ended || context.signal.aborted) return;
+      if (text !== null) engine.see(file, text);
+      stop = engine.watch(file, show);
+    });
+    return () => { ended = true; stop?.(); };
+  };
+
   const passages: CommentPassages = {
     watch(file, show) {
       let stop: (() => void) | undefined, turn = 0;
       const restart = () => {
         stop?.();
         const mine = ++turn;
-        void anchorsNow().then(async engine => {
+        void anchorsNow().then(engine => {
           if (mine !== turn || context.signal.aborted) return;
           if (!engine) return show([]);
-          const text = context.has(screens) ? await textOf(file) : null;
-          if (mine !== turn || context.signal.aborted) return;
-          if (text !== null) engine.see(file, text);
-          stop = watchPassages(context, engine, same, file, show);
+          stop = watchPassages(context, { watch: (note, tell) => watchSeen(engine, note, tell) }, same, file, show);
         });
       };
       readers.add(restart);
@@ -150,6 +167,14 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       return () => { readers.delete(restart); turn++; stop?.(); };
     },
   };
+
+  const marks = noteMarksOf(context, {
+    passages,
+    keyOf: path => register.now?.keyOf(path),
+    onKeys: run => registerTick.subscribe(run),
+    see: (file, text, edits) => anchors.now?.see(file, text, edits).version ?? null,
+    open: thread => void getStay(getScreens()).call(openThread, { thread }),
+  });
 
   const release = (selection: SelectionKey) => {
     if (context.signal.aborted || meant && "selection" in meant && meant.selection === selection) return;
@@ -232,6 +257,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return drawWindow({
       host: screen.host ?? ui.host,
       fields: boundFields,
+      asker,
+      fileOf: path => keyFor(path, ui),
       about,
       same,
       device: context.device,
@@ -255,7 +282,13 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     })(screen, stay);
   };
 
-  return createCommentModule({ window: pane, draw, privacy, currentPrivacy, same, anchors: anchorsNow, passages, async nameOf(on) { await register.ready; return about(on)?.name ?? null; } })(context, caller);
+  /** On a task the person reads why it can't be, not only that it can't. */
+  const mayComment: PrivacyCheck = (target, eye) => {
+    const reason = target.startsWith("task:") && barrierOf(target as TaskKey, eye);
+    if (reason) throw new Refusal("private", reason);
+    return privacy(target);
+  };
+  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, same, anchors: anchorsNow, passages, marks, async nameOf(on) { await register.ready; return about(on)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;
