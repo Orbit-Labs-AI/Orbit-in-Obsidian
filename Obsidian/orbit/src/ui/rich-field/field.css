@@ -56,7 +56,7 @@
     overflow: hidden !important;
   }
   .orbit-field[data-shape="short"] .cm-content {
-    min-height: calc(3lh + 14px) !important;
+    min-height: calc(var(--orbit-field-min, 3lh) + 14px) !important;
   }
   .orbit-field[data-shape="short"] .cm-scroller {
     max-height: var(--orbit-field-max, min(45vh, 360px)) !important;

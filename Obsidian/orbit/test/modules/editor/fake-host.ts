@@ -196,6 +196,7 @@ export function createFakeEditorServices() {
                 await writing.forget(options.base);
                 field.text = "";
               },
+              atWork() {},
               changed(base: DraftBase) {
                 writing.base = base;
               },

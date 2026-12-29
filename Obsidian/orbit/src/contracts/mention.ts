@@ -295,6 +295,7 @@ export interface Asker {
   again(key: string, terms: TermsShown, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
   discard(key: string): Promise<Stopped | null>;
   unfinished(): Promise<readonly Unfinished[]>;
+  readonly box?: AskingBox;
 }
 
 /** A field with Send in which an agent can be asked: of a comment, a chat or a message. */

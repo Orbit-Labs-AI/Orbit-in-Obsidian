@@ -186,18 +186,14 @@ function classOf(Base: ObsidianEditorClass) {
         Prec.highest(
           keymap.of([
             { key: "Mod-Enter", run: view => !view.composing && options.onSubmit() },
-            ...(options.enterSends
-              ? [
-                  {
-                    key: "Enter",
-                    run: (view: EditorView) => {
-                      if (!line && continuesEnter(view)) return false;
-                      if (!view.composing) options.onSubmit();
-                      return true;
-                    },
-                  },
-                ]
-              : []),
+            {
+              key: "Enter",
+              run: (view: EditorView) => {
+                if (!options.enterSends || !line && continuesEnter(view)) return false;
+                if (!view.composing) options.onSubmit();
+                return true;
+              },
+            },
             ...(line
               ? []
               : [
