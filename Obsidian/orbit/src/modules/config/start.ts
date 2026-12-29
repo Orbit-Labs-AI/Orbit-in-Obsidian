@@ -61,15 +61,13 @@ const FirstPage = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const offers: Offers = new Map(), { home } = ui.host;
-  /** The page is over at once; what was marked on it is done meanwhile, and whatever goes wrong is said in the window. */
-  const go = () => {
-    const { stay, onDone } = ui.props.peek();
-    for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
-    onDone();
-  };
+  ui.life.own(() => {
+    const { stay } = ui.props.peek();
+    if (!stay.signal.aborted) for (const act of offers.values()) void attempt(home, () => stay.invoke?.(act));
+  });
   return ({ stay, lines, intro, ways, onDone }) => {
     const open = ways();
-    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: go }) },
+    return h(SettingSheet, { act: h(Button, { label: words.go, tone: "main", onPress: onDone }) },
       h(SettingIntro, { text: intro }),
       ...lines.map((line): Child => "setting" in line
         ? h(SettingRowView, { key: line.id, setting: line.setting, feature: line.feature, stay })

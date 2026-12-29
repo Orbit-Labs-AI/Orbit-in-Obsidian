@@ -8,14 +8,17 @@ import { editorModule } from "../../../src/contracts/editor.ts";
 import { taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
   createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, listTemplates, openTemplates,
-  templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
+  templateDialog, templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
 } from "../../../src/contracts/template.ts";
 import { files, offer, pages, Refusal, switchModule, updateSettings } from "../../../src/kernel/index.ts";
 import type { FileInfo, Files, Setup } from "../../../src/kernel/index.ts";
 import { formatMoment } from "../../../src/platform/services/templates.ts";
 import { fillTemplate } from "../../../src/modules/template/fill.ts";
 import { sanitizeFileName } from "../../../src/modules/template/read.ts";
+import { screens, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 
 class TemplateDevice extends Device {
@@ -30,6 +33,7 @@ class TemplateDevice extends Device {
   };
 
   readonly ws: { readonly kind: "solo" | "team"; readonly name: string };
+  screensService?: Screens;
 
   constructor(world: World, workspace: { readonly kind: "solo" | "team"; readonly name: string } = { kind: "team", name: "Harbour" }) {
     super(world, [
@@ -73,6 +77,7 @@ class TemplateDevice extends Device {
         offer(files, { for: () => store }),
         offer(pages, this.pages),
         offer(templateHost, this.hostConfig),
+        ...(this.screensService ? [offer(screens, this.screensService)] : []),
       ],
     };
   }
@@ -360,4 +365,89 @@ test("template.insert merges missing frontmatter, undoes cleanly, works with tas
   );
 
   await dev.close();
+});
+
+async function templateWindow(t: import("node:test").TestContext, template?: string) {
+  const ui = domHost();
+  const dev = new TemplateDevice(new World());
+  if (template) dev.pages.files.set("Templates/Plan.md", template);
+  const presses: unknown[] = [];
+  dev.screensService = {
+    host: ui.host, here: ui.ground, note: { value: null, peek: () => null },
+    notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
+    open: async () => {}, lines: () => [], again() {}, pressed: (event: unknown) => { presses.push(event); return dev.orbit.press(); },
+    stay: (signal: AbortSignal) => dev.orbit.stay(dev.orbit.me, signal),
+  } as unknown as Screens;
+  await dev.open();
+  await dev.world.finish(dev.orbit.part("template").start());
+  await dev.world.finish(dev.orbit.part("task").start());
+  const pages = new Pages(dev.orbit, ui.host);
+  const settle = async () => { for (let i = 0; i < 8; i++) { await dev.world.run(); ui.flushFrames(); } };
+  t.after(async () => {
+    pages.end();
+    ui.dispose();
+    await dev.close();
+  });
+  return { ui, dev, pages, settle, presses };
+}
+
+test("Take back uses the toast click after the template dialog closes and trashes only the new note", { tags: ["template.undo"] }, async t => {
+  const template = "---\ntemplate-title: Harbour\n---\n# {{title}}";
+  const { ui, dev, pages, settle, presses } = await templateWindow(t, template);
+  const el = ui.win.document.createElement("div");
+  let closed = false;
+  const close = pages.open(el, templateModule, templateDialog, {
+    input: { as: "note" },
+    close() { closed = true; close(); },
+  });
+  await settle();
+  const create = [...el.querySelectorAll("button")].find(button => button.textContent === "New note");
+  assert.ok(create);
+  create.click();
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.ok(closed);
+  assert.ok(dev.pages.files.has("Harbour.md"));
+  const undo = [...ui.win.document.querySelectorAll("button")].find(button => button.textContent === "Take back");
+  assert.ok(undo);
+  const click = new ui.win.MouseEvent("click", { bubbles: true });
+  undo.dispatchEvent(click);
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.deepEqual(dev.trashed, ["Harbour.md"]);
+  assert.ok(!dev.pages.files.has("Harbour.md"));
+  assert.equal(dev.pages.files.get("Templates/Plan.md"), template);
+  assert.ok(presses.includes(click));
+});
+
+test("the template dialog names its empty state and save fields in both languages", { tags: ["template.choose", "template.save"] }, async t => {
+  const { ui, pages, settle } = await templateWindow(t);
+  const el = ui.win.document.createElement("div");
+  const closeSave = pages.open(el, templateModule, templateDialog, { input: { as: "save", path: "Notes/Draft.md" } });
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.match(el.textContent ?? "", /Template name/);
+  assert.match(el.textContent ?? "", /Words in the note to turn into a blank/);
+  assert.match(el.textContent ?? "", /Name of the blank/);
+  assert.match(el.textContent ?? "", /Add blank/);
+  (ui.host.language as { value: "zh" | "en" }).value = "zh";
+  await settle();
+  assert.match(el.textContent ?? "", /模板名称/);
+  assert.match(el.textContent ?? "", /笔记里要变成填空的文字/);
+  assert.match(el.textContent ?? "", /填空的名称/);
+  assert.match(el.textContent ?? "", /添加一处空/);
+  closeSave();
+  (ui.host.language as { value: "zh" | "en" }).value = "en";
+  const empty = ui.win.document.createElement("div");
+  const closeEmpty = pages.open(empty, templateModule, templateDialog, { input: { as: "note" } });
+  await settle();
+  assert.deepEqual(ui.errors, []);
+  assert.match(empty.textContent ?? "", /No templates in your template folder yet/);
+  assert.match(empty.textContent ?? "", /meeting note, a design plan, a decision request, a weekly report or a log sheet with a form/);
+  assert.match(empty.textContent ?? "", /Add 5 ready-made templates/);
+  (ui.host.language as { value: "zh" | "en" }).value = "zh";
+  await settle();
+  assert.match(empty.textContent ?? "", /模板文件夹里还没有模板/);
+  assert.match(empty.textContent ?? "", /会议纪要、设计方案、决策请求、周报和带表单的记录表/);
+  closeEmpty();
 });

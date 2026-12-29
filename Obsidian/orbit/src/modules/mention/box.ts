@@ -1,5 +1,5 @@
 import { whyNot } from "../../contracts/agent.ts";
-import { chats, turns, type TurnKey } from "../../contracts/alphaino.ts";
+import { chats, inChat, turns, type TurnKey } from "../../contracts/alphaino.ts";
 import { comments, threads } from "../../contracts/comment.ts";
 import type { ComposerOptions } from "../../contracts/editor.ts";
 import {
@@ -39,8 +39,9 @@ export function turnStanding(look: Look, source: TurnKey): Known | "hidden" {
     const fate = look.fate(turns, source);
     return fate === "unknown" ? "never" : fate === "on-its-way" ? "unsure" : "hidden";
   }
-  if (!row.$.private || row.after || !row.chat) return "hidden";
-  if (look.get(chats, row.chat)?.$.private) return "here";
+  if (row.after || !row.chat) return "hidden";
+  const chat = look.get(chats, row.chat);
+  if (chat && inChat(row, chat) && (chat.$.private || chat.member === look.by.person)) return "here";
   return look.fate(chats, row.chat) === "on-its-way" ? "unsure" : "hidden";
 }
 

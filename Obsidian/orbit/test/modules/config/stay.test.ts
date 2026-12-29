@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { contract, dialog, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { importMaintainers } from "../../../src/contracts/guard-team.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -66,6 +67,13 @@ test("the real config module applies delivered app settings through the host por
   await world.finish(orbit.me.call(shareObsidianFile, { path: "app.json", content: '{"strictLineBreaks":true}' }));
   await world.finish(orbit.still());
   await world.run();
+  assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, false);
+  await world.finish(orbit.me.call(importMaintainers.team, {
+    key: "roster:team",
+    record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json",
+      values: { members: ["ada"], written: ["ada"], logins: { ada: "ada" }, genesis: null, source: "old" } },
+  }, { press: orbit.press() }));
+  await world.finish(orbit.still());
   assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, true);
   await assert.rejects(files.write(".custom/app.json", "{}", "before"), { code: "changed" });
   await assert.rejects(files.write(".custom/../app.json", "{}", undefined), { code: "invalid" });
@@ -114,9 +122,10 @@ test("Features leaves out team-only modules and what depends on them, but not in
 
 test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "identity", "maintenance"]);
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "github", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   assert.ok(rows("files").includes("split.layout"));
+  assert.ok(rows("github").includes("part:forge.account"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "split.layout" }));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));

@@ -66,8 +66,8 @@ export const list: readonly Proof[] = [
         orbit.clear();
         orbit.speak(language);
         const name = ["状态", "Status"] as const;
-        const facts = [{ id: "status", name, width: 220, draw: () => orbit.createElement(orbit.EditableWord, { name, value: ["低", "I"], change: { turn: () => {} } }) }];
-        orbit.stand("list", () => orbit.list({ label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "path-status", rows: ["Handbook"], id: row => row, name: row => row, facts,
+        orbit.stand("list", () => orbit.list({ label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "path-status", rows: ["Handbook"], id: row => row, name: row => row, facts: [],
+          more: () => orbit.createElement(orbit.EditableWord, { name, value: ["低", "I"], change: { turn: () => {} } }),
           belongs: () => orbit.createElement(orbit.Path, { steps: [{ id: "guide", name: ["候鸟手册修订项目的交付清单与时间表，提交印厂前核对", "Handbook update deliverables and schedule for final production"], onOpen: () => {} }] }),
         }), "width:calc(100vw - 32px)");
       }, language);
@@ -84,16 +84,14 @@ export const list: readonly Proof[] = [
     await screen.size(360, 740, true);
     await screen.run(() => {
       const names = [["状态", "Status"], ["负责人", "Agent"]] as const;
-      const facts = names.map((name, index) => ({
-        id: name[1], name, width: 220, draw: () => orbit.createElement(orbit.EditableWord, {
-          name, value: index ? ["负责候鸟手册的智能体小林", "Handbook assistant Lin"] : ["等待手册修订项目审核通过", "Awaiting handbook review"],
-          change: { slip: () => orbit.createElement("span", { id: "chosen" }, name[1]) },
-        }),
-      }));
-      orbit.stand("list", () => orbit.list({ label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "wrapped", rows: ["修订手册"], id: row => row, name: row => row, facts }), "width:328px;--font-text-size:20px");
+      const more = () => orbit.createElement("span", {}, ...names.map((name, index) => orbit.createElement(orbit.EditableWord, {
+        name, value: index ? ["负责候鸟手册修订项目的智能体小林", "Handbook revision assistant Lin"] : ["等待候鸟手册修订项目的最终审核通过", "Awaiting final handbook review"],
+        change: { slip: () => orbit.createElement("span", { id: "chosen" }, name[1]) },
+      })));
+      orbit.stand("list", () => orbit.list({ label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "wrapped", rows: ["修订手册"], id: row => row, name: row => row, facts: [], more }), "width:328px;--font-text-size:20px");
     });
     await screen.rest();
-    const words = "#list .orbit-list-under .orbit-editable-word";
+    const words = "#list .orbit-list-more .orbit-editable-word";
     const gap = await screen.run((selector: string) => {
       const [first, second] = [...document.querySelectorAll(selector)].map(word => word.getBoundingClientRect());
       return second!.top - first!.bottom;

@@ -710,7 +710,7 @@ export const PAGES: readonly Page[] = [
           "agent.daily-remote"
         ],
         "zh": "每天接收多少成员请求",
-        "en": "daily requests from teammates"
+        "en": "daily requests from members"
       },
       {
         "of": [
@@ -909,16 +909,16 @@ export const PAGES: readonly Page[] = [
         "zh": "Orbit 的版本、存储和修复",
         "en": "Orbit's version, store and repair"
       },
-      {
-        "of": ["forge.maintenance"],
-        "zh": "这台设备上的 GitHub 副本",
-        "en": "GitHub copies on this device"
-      },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "of": ["telemetry."],
         "zh": "是否发送使用数据",
         "en": "whether usage data is sent"
-      }] : [])
+      }] : []),
+      {
+        "of": ["forge.maintenance"],
+        "zh": "GitHub 本机副本",
+        "en": "GitHub device copies"
+      }
     ],
     "parts": [
       "system.state",

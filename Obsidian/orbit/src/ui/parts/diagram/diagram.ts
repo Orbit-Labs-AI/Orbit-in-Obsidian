@@ -9,7 +9,7 @@ import {
   sanitizeCssDeclarations,
   scopeSvgCss,
 } from "../../charts.ts";
-import { component, derived, state, type Ground, type Live } from "../../component.ts";
+import { component, derived, state, type Ground, type Live, type State } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { Icon } from "../../icon.ts";
 import { composing, openLayer, type Layer } from "../../layers.ts";
@@ -294,6 +294,17 @@ async function runCopy(ground: Ground, key: string, svgEl: SVGSVGElement | null,
   toast(ground, { key, text: ok ? WORDS.copied : WORDS.copyFailed, ...(ok ? {} : { tone: "crit" as const }) });
 }
 
+function diagramTools(zoom: State<number>, reset: () => void, copy: () => Promise<void>) {
+  const stepZoom = (factor: number) => { zoom.value = round1(clamp(zoom.peek() * factor, MIN_ZOOM, MAX_ZOOM)); };
+  return {
+    stepZoom,
+    zoomOut: { id: "zoom-out", icon: "minus", label: WORDS.zoomOut, onPress: () => stepZoom(0.8) },
+    fit: { id: "zoom-fit", icon: "target", label: WORDS.zoomReset, onPress: reset },
+    zoomIn: { id: "zoom-in", icon: "plus", label: WORDS.zoomIn, onPress: () => stepZoom(1.25) },
+    copy: { id: "copy", icon: "copy", label: WORDS.copyPng, onPress: copy },
+  };
+}
+
 const FullDiagram = component({
   id: "diagram-full",
   name: ["全屏示意图", "Full diagram"],
@@ -334,8 +345,10 @@ const FullDiagram = component({
     }
   });
 
-  const stepZoom = (factor: number) => { zoom.value = round1(clamp(zoom.peek() * factor, MIN_ZOOM, MAX_ZOOM)); };
   const reset = () => { zoom.value = 1; panX.value = 0; panY.value = 0; };
+  const { stepZoom, zoomOut, fit, zoomIn, copy } = diagramTools(zoom, reset, () =>
+    runCopy(ui.ground, ui.id("copy"), canvas.current?.querySelector("svg") ?? null, ui.props.peek().onCopy?.peek()));
+  const actions: ToolbarAction[] = [zoomOut, fit, zoomIn, copy];
 
   const onKey = (event: KeyboardEvent) => {
     if (composing(event)) return;
@@ -353,20 +366,9 @@ const FullDiagram = component({
     stepZoom(event.deltaY < 0 ? 1.15 : 0.87);
   };
 
-  const doCopy = async () => {
-    const svgEl = canvas.current?.querySelector("svg") ?? null;
-    await runCopy(ui.ground, ui.id("copy"), svgEl, ui.props.peek().onCopy?.peek());
-  };
-
   return ({ title, svg }) => {
     const liveTitle = title.value;
     const liveSvg = svg.value ?? "";
-    const actions: ToolbarAction[] = [
-      { id: "zoom-out", icon: "minus", label: WORDS.zoomOut, onPress: () => stepZoom(0.8) },
-      { id: "zoom-fit", icon: "target", label: WORDS.zoomReset, onPress: reset },
-      { id: "zoom-in", icon: "plus", label: WORDS.zoomIn, onPress: () => stepZoom(1.25) },
-      { id: "copy", icon: "copy", label: WORDS.copyPng, onPress: doCopy },
-    ];
     return createElement("div", { ...ui.at(), "data-svg-len": String(liveSvg.length) },
       createElement("div", ui.at("bar"),
         createElement("span", ui.at("zoom-label"), `${Math.round(zoom.value * 100)}%`),
@@ -511,84 +513,41 @@ export const Diagram = component({
     });
   };
 
-  const doCopy = async () => {
-    const svgEl = holder.current?.querySelector("svg") ?? null;
-    await runCopy(ui.ground, ui.id("copy"), svgEl, ui.props.peek().onCopy);
-  };
-
-  const buildActions = (opts: {
-    readonly hasSvg: boolean;
-    readonly hasSource: boolean;
-    readonly inError: boolean;
-    readonly loading: boolean;
-    readonly showingSource: boolean;
-    readonly currentZoom: number;
-    readonly onEdit?: (() => unknown) | undefined;
-  }): ToolbarAction[] => {
-    const list: ToolbarAction[] = [];
-    if (opts.hasSvg && !opts.inError && !opts.loading && !opts.showingSource) {
-      list.push(
-        { id: "full", icon: "external-link", label: WORDS.fullView, onPress: openFull },
-        { id: "copy", icon: "copy", label: WORDS.copyPng, onPress: doCopy },
-        { id: "zoom-in", icon: "plus", label: WORDS.zoomIn, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 1.25, MIN_ZOOM, MAX_ZOOM)); } },
-      );
-      if (opts.currentZoom !== 1) {
-        list.push(
-          { id: "zoom-out", icon: "minus", label: WORDS.zoomOut, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 0.8, MIN_ZOOM, MAX_ZOOM)); } },
-          { id: "zoom-fit", icon: "target", label: WORDS.zoomReset, onPress: () => { zoom.value = 1; } },
-        );
-      }
-    }
-    if (opts.hasSource && !opts.loading) {
-      list.push({
-        id: "source",
-        icon: "file-text",
-        label: opts.showingSource ? WORDS.hideSource : WORDS.viewSource,
-        onPress: () => { showSource.value = !showSource.peek(); },
-      });
-    }
-    if (opts.onEdit) {
-      list.push({ id: "edit", icon: "pencil", label: WORDS.editSource, onPress: () => opts.onEdit!() });
-    }
-    return list;
-  };
-
-  const actionsMenu = menu((): readonly Line[] => {
-    const { svg, source, error, loading, onEdit } = ui.props.peek();
-    const hasSvg = Boolean(svg && svg.trim());
-    const hasSource = Boolean(source && source.trim());
-    const unreadable = hasSvg && !loading && !error && (parseFailed.peek() || !/<svg\b/i.test(svg!));
-    return buildActions({
-      hasSvg,
-      hasSource,
-      inError: Boolean(error) || unreadable,
-      loading,
-      showingSource: showSource.peek(),
-      currentZoom: zoom.peek(),
-      onEdit,
-    }).map((action, index) => ({
-      id: `diagram.${action.id}`,
-      label: action.label,
-      icon: action.icon,
-      order: index,
-      onPress: action.onPress,
-    }));
-  });
-
-  return ({ title, svg, source, error, loading, height, frozen, onEdit }) => {
+  const tools = diagramTools(zoom, () => { zoom.value = 1; }, () =>
+    runCopy(ui.ground, ui.id("copy"), holder.current?.querySelector("svg") ?? null, ui.props.peek().onCopy));
+  const display = derived(() => {
+    const { svg, source, error, loading, onEdit } = ui.props.value;
     const hasSvg = Boolean(svg && svg.trim());
     const hasSource = Boolean(source && source.trim());
     const unreadable = hasSvg && !loading && !error && (parseFailed.value || !/<svg\b/i.test(svg!));
     const inError = Boolean(error) || unreadable;
-    const actions = buildActions({
-      hasSvg,
-      hasSource,
-      inError,
-      loading,
-      showingSource: showSource.value,
-      currentZoom: zoom.value,
-      onEdit,
-    });
+    const actions: ToolbarAction[] = [];
+    if (hasSvg && !inError && !loading && !showSource.value) {
+      actions.push({ id: "full", icon: "external-link", label: WORDS.fullView, onPress: openFull }, tools.copy, tools.zoomIn);
+      if (zoom.value !== 1) actions.push(tools.zoomOut, tools.fit);
+    }
+    if (hasSource && !loading) {
+      actions.push({
+        id: "source",
+        icon: "file-text",
+        label: showSource.value ? WORDS.hideSource : WORDS.viewSource,
+        onPress: () => { showSource.value = !showSource.peek(); },
+      });
+    }
+    if (onEdit) actions.push({ id: "edit", icon: "pencil", label: WORDS.editSource, onPress: () => onEdit() });
+    return { hasSvg, hasSource, inError, actions };
+  });
+
+  const actionsMenu = menu((): readonly Line[] => display.peek().actions.map((action, index) => ({
+    id: `diagram.${action.id}`,
+    label: action.label,
+    icon: action.icon,
+    order: index,
+    onPress: action.onPress,
+  })));
+
+  return ({ title, source, error, loading, height, frozen, onEdit }) => {
+    const { hasSvg, hasSource, inError, actions } = display.value;
     const singleTool = actions.length === 1 || isTouch.value;
 
     const errorCause: Words = error

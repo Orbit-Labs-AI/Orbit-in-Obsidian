@@ -1,4 +1,5 @@
 import type { Menu, Plugin } from "obsidian";
+import { ribbonRegistration } from "../../contracts/layout.ts";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
 import type { Host } from "../host.ts";
@@ -184,6 +185,8 @@ export class Ways {
 
   #sign(way: AnyWay) {
     const { app, manifest } = this.#plugin, name = this.#name(way), sign = this.#plugin.addRibbonIcon(way.data.icon ?? "circle", name, event => this.#run(way, event));
+    if (sign.dataset) sign.dataset.orbitWay = way.id;
+    ribbonRegistration.get(this.#plugin)?.(way.id, sign);
     return () => {
       sign.detach();
       (app as unknown as Inside).workspace.leftRibbon.removeRibbonAction(`${manifest.id}:${name}`);

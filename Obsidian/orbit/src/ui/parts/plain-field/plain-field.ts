@@ -112,7 +112,8 @@ export const PlainField = component({
   },
   role: "textbox",
   keys: [
-    { press: "Enter", does: ["确认输入并保存", "Commits the value"] },
+    { press: "Enter", does: ["保存单行输入", "Commits a single-line value"] },
+    { press: "Mod+Enter", does: ["保存代码", "Commits code"] },
     { press: "Escape", does: ["撤销本次未提交的修改", "Reverts uncommitted edit before closing"] },
     { press: "ArrowUp", does: ["数值递增一步", "Steps number up"] },
     { press: "ArrowDown", does: ["数值递减一步", "Steps number down"] },
@@ -302,7 +303,7 @@ export const PlainField = component({
       return;
     }
     if (locked) return;
-    if (event.key === "Enter" && kind !== "code") {
+    if (event.key === "Enter" && (kind !== "code" || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       did = event;
       composes = null;

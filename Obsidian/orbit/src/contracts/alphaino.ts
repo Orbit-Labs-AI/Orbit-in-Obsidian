@@ -18,13 +18,16 @@ export const limits = { title: 60, words: 1_000_000, history: 60_000, drawn: 30,
 
 /** The question that a sending writes, and the chat that begins with it: the same after a crash and a second press. */
 export const turnOf = (sending: string): TurnKey => `turn:${digest(JSON.stringify([sending, "turn"]))}`;
+export const teamTurnOf = (member: string, sending: string): TurnKey => `turn:team-${digest(JSON.stringify([member, sending]))}`;
+export const isTeamTurn = (key: string) => key.startsWith("turn:team-");
 export const chatOf = (first: TurnKey): ChatKey => `chat:${digest(first)}`;
 /** One answer for each request, on every device that writes it. */
 export const answerOf = (request: RequestKey): TurnKey => `turn:${request.slice("request:".length)}`;
 export const readingOf = (request: RequestKey): Key<"reading"> => `reading:${request.slice("request:".length)}`;
 export const NEW = "new";
+export const NEW_TEAM = "new-team";
 export const nextOf = (chat: string): Key<"next"> => `next:${chat}`;
-export const draftOf = (person: string, chat: ChatKey | typeof NEW): readonly ["alphaino", string, string] => ["alphaino", person, chat];
+export const draftOf = (person: string, chat: ChatKey | typeof NEW | typeof NEW_TEAM): readonly ["alphaino", string, string] => ["alphaino", person, chat];
 
 const { about, names } = asked.fields;
 const title = text(200, { zh: "对话的标题", en: "The title of the chat" });
@@ -35,10 +38,10 @@ const file = shape({ name: text(200), title: text(200), type: text(100) });
 const files = list(file, limits.along, { zh: "从仓库外带进来的文件", en: "Files brought in from outside the vault" });
 export type Brought = Of<typeof file>;
 
-/** Always made with `{ private: true }`, like every record of a chat. `about`: what each question is about; `model` and `thinking`: for the next question, nothing means as this device is set. */
+const member = maybe(text(80, { zh: "共享对话的发起人", en: "Member who started the team chat" }));
 export const chats = collection({
   id: "alphaino.chats", feature: "alphaino.chat-list", name: { zh: "对话", en: "Chats" }, key: { chat: key("chat") }, shownAs: "title",
-  fields: { title, about: maybe(about), model: maybe(model), thinking: maybe(thinking), last: maybe(key("turn")) },
+  fields: { member, title, about: maybe(about), model: maybe(model), thinking: maybe(thinking), last: maybe(key("turn")) },
   quiet: ["last"],
 });
 export type Chat = Rec<typeof chats>;
@@ -49,6 +52,19 @@ export const turns = collection({
   fields: { chat: maybe(key("chat")), after: maybe(key("turn")), words: long(limits.words), wordsDigest: maybe(text(80)), names, about, files, request: maybe(key("request")), whole: flag() },
 });
 export type Turn = Rec<typeof turns>;
+
+export function memberChat(chat: Chat): boolean {
+  return !chat.$.private && !!chat.member && chat.$.made.by?.person === chat.member && !chat.$.made.by.agent &&
+    !chat.about?.length && !chat.model && !chat.thinking;
+}
+
+export function inChat(turn: Turn, chat: Chat): boolean {
+  if (turn.chat !== chat.chat || turn.$.private !== chat.$.private) return false;
+  if (chat.$.private) return true;
+  const by = turn.$.made.by;
+  return memberChat(chat) && by?.person === chat.member && !turn.files.length && !turn.about.length && !turn.names.length &&
+    (turn.after ? isTeamTurn(turn.after) && by?.agent?.id === BUILT_IN : isTeamTurn(turn.turn) && !by?.agent);
+}
 
 const source = shape({
   n: whole(1, contextLimits.maxSources), address: text(contextLimits.maxAddress), revision: text(contextLimits.maxRevision), title: text(contextLimits.maxTitle), cited: flag(), private: flag(),
@@ -73,6 +89,8 @@ const shown = shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offer
 const onlyOrbit: Name = { zh: "只有 Orbit 自己可以这样记录", en: "Only Orbit itself records this" };
 
 export const chatRefusals = {
+  audience: { zh: "团队对话只能由发起人发送纯文字。私密内容、附件和密钥不能共享。", en: "Only the member who started a team chat can send text to it. Keep private context, attachments and credentials out of team chats." },
+  secret: { zh: "回答中可能包含密钥或登录凭据，未写入团队对话。", en: "This reply may contain a key or sign-in credential. It was not added to the team chat." },
   empty: { zh: "还没有写内容", en: "Nothing is written yet" },
   taken: { zh: "这个编号下已有另一条内容，这次没有写入；你的文字还在", en: "Something else stands under this key. Nothing was written, and your words are still here" },
   deleted: { zh: "这段对话已删除，没有写入；你的文字还在", en: "This chat was deleted, so nothing was written; your words are still here" },
@@ -103,14 +121,15 @@ export const openNew = operation({
 export const createQuestion = operation({
   id: "alphaino.create-question", feature: "alphaino.chat", does: "write", agent: "may",
   name: { zh: "把问题写进对话", en: "Write a question into a chat" },
-  what: { zh: "写下一个问题；不写 chat 就开始一段新对话。只写下文字，不会因此请求任何 Agent。", en: "Writes a question; without chat a new one begins. It only writes the words and asks no agent." },
+  what: { zh: "不指定 chat 时新建对话。默认私密；只有本人提供 share 发送编号才会写入团队对话。此操作本身不会请求 Agent。", en: "Omit chat to start a conversation. Questions are private unless the member supplies a share key for a team chat. This operation does not call an agent." },
   input: shape({
+    share: maybe(text(240, { zh: "仅限新发的团队消息：用同一个发送编号重试，其他人可阅读问题和回答", en: "Share this new question and its reply with the team. Reuse the same sending key for a retry." })),
     turn: maybe(key("turn", { zh: "新问题的编号，由发送的键得出；不写则自动生成", en: "The key that the question gets, made from the key of the sending; made up without it" })),
     chat: maybe(chat), words, names: maybe(names), about: maybe(about), files: maybe(files), model: maybe(model), thinking: maybe(thinking),
   }),
   output: shape({ chat: key("chat"), turn: key("turn") }),
   writes: [writes(chats, { create: true, fields: ["last"] }), writes(turns, { create: true })],
-  refuses: { empty: chatRefusals.empty, taken: chatRefusals.taken, deleted: chatRefusals.deleted },
+  refuses: { audience: chatRefusals.audience, empty: chatRefusals.empty, taken: chatRefusals.taken, deleted: chatRefusals.deleted },
   says: (_, language) => language === "zh" ? "把问题写进对话" : "Write a question into a chat",
   example: { input: { words: "What does this note leave open?" } },
 });
@@ -122,7 +141,7 @@ export const addAnswer = operation({
   input: shape({ request, words, whole: flag({ zh: "是否写完", en: "Whether it was finished" }) }),
   output: shape({ turn: key("turn"), already: flag({ zh: "之前已写入", en: "It stood there before" }) }),
   writes: [writes(chats, { fields: ["last"] }), writes(turns, { create: true })],
-  refuses: { empty: chatRefusals.empty, deleted: chatRefusals.deleted, "not-yours": chatRefusals["not-yours"], over: refusals.over },
+  refuses: { empty: chatRefusals.empty, deleted: chatRefusals.deleted, secret: chatRefusals.secret, "not-yours": chatRefusals["not-yours"], over: refusals.over },
   says: (_, language) => language === "zh" ? "把回答写进对话" : "Write the answer into the chat",
 });
 export const updateChat = operation({
@@ -161,7 +180,7 @@ export const listChats = operation({
   what: { zh: "按最近一次问答排列，可用标题里的字查找。正文里的字由搜索查找。", en: "By their last question or answer, found by letters of the title. Words inside a chat are found by the search." },
   input: shape({ words: maybe(text(200, { zh: "标题里的字", en: "Letters of the title" })), limit: maybe(whole(1, 200, { zh: "最多几段", en: "How many at most" })), after: maybe(text(400, { zh: "上一次回答中的 next", en: "`next` of the answer before" })) }),
   output: shape({
-    chats: list(shape({ chat: key("chat"), title, last: text(40, { zh: "最近一次问答的时间", en: "When it was last asked or answered" }), turns: whole(0, 1_000_000) }), 200),
+    chats: list(shape({ chat: key("chat"), member, title, last: text(40, { zh: "最近一次问答的时间", en: "When it was last asked or answered" }), turns: whole(0, 1_000_000) }), 200),
     next: orNull(text(400)),
   }),
   example: { input: { words: "harbour" } },
@@ -273,7 +292,7 @@ export const instructions = setting({
   id: "alphaino.instructions", feature: "alphaino.instructions", for: "person", private: true, level: "main", agent: "may", at: "agents/answers", order: 20,
   type: { ...text(limits.instructions), multiline: true, placeholder: { zh: "例如：用中文回答，先说结论。", en: "For example: answer in English, the conclusion first." } }, normal: "",
   name: { zh: "给 AlphainO 的说明", en: "Instructions for AlphainO" },
-  what: { zh: "每次提问都会把这里的说明发给所选模型；旧说明不再使用，但可能留在共享历史中，如需沿用请重新输入。", en: "Each question sends these instructions to the selected model; re-enter any earlier instructions, which are no longer used but may remain in shared history." },
+  what: { zh: "共享对话不会发送个人说明；旧说明已停用，但可能留在共享历史中，如需沿用请重新输入。", en: "Shared chats omit personal instructions; re-enter any earlier instructions, which are no longer used but may remain in shared history." },
   words: [
     { zh: "提示词 说明 要求 语气 角色 自定义", en: "prompt instructions tone custom" },
     { zh: "每次都要重复同样的要求", en: "have to repeat the same request" },
@@ -317,8 +336,8 @@ export const alphainoModule = contract({
   uses: [privateFiles],
   operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, getSources, keepReading, listChats, openChat, openNew, restoreChat, sendQuestion, setNext, updateChat },
   skill: {
-    zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
-    en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",
+    zh: "用 alphaino.list-chats 查找对话，用 alphaino.get-chat 读取。只有本人能发起团队对话，其他成员只能阅读。不要把私密对话、说明或附件复制到共享位置。",
+    en: "Use alphaino.list-chats to find chats and alphaino.get-chat to read them. Only the member can start a team chat; teammates can read it. Never copy private chats, instructions or attachments into shared places.",
   },
   settings: [answerLength, enterSends, instructions],
   gives: [

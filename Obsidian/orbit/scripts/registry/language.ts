@@ -51,6 +51,7 @@ const names: Readonly<Record<string, string>> = {
   Word: "Microsoft Word documents",
   PDF: "The portable document format",
   CSS: "The style sheet language",
+  "```orbit": "The opening fence of a live block",
   API: "The interface used by model providers",
   Markdown: "Obsidian's note format",
   Mermaid: "The diagram notation",
@@ -141,6 +142,8 @@ const names: Readonly<Record<string, string>> = {
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const allowed = new RegExp("(?<![a-zA-Z0-9_])(?:" + Object.keys(names).sort((a, b) => b.length - a.length).map(escape).join("|") + ")(?![a-zA-Z0-9_])", "g");
 const han = /\p{Script=Han}/u;
+const escapes = /\\[xu0-7]/;
+const holdsCopy = (source: string) => (source.includes("zh") && source.includes("en")) || escapes.test(source) || han.test(source);
 
 export function mixed(text: string, side: "zh" | "en"): string[] {
   if (side === "en") return text.match(/\p{Script=Han}+/gu) ?? [];
@@ -190,19 +193,26 @@ function literal(node: ts.Node | undefined): string | undefined {
 }
 
 export function checkSourceWords(dir: string): string[] {
-  const api = new API(), errors: string[] = [];
+  const errors: string[] = [];
+  let api: API | undefined;
   try {
     for (const file of paths(dir, "src/**/*.ts")) {
-      const lease = api.createSourceFile(file, readFileSync(join(dir, file), "utf8"));
+      const source = readFileSync(join(dir, file), "utf8");
+      if (!holdsCopy(source)) continue;
+      api ??= new API();
+      const lease = api.createSourceFile(file, source);
       const keys = file.startsWith("src/contracts/") ? new Set<string>() : undefined;
       const pairs: [string, string, number][] = [];
-      function walk(node: ts.Node, inCopy = false, side?: string) {
-        if (keys && !inCopy) {
+      let inside = false;
+      let side: string | undefined;
+      const walk = (node: ts.Node): void => {
+        if (keys && !inside) {
           if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name)) keys.add(node.name.text);
           if (ts.isStringLiteralLikeNode(node) && /^[a-z][a-zA-Z0-9-]*$/.test(node.text)) keys.add(node.text);
         }
-        /** A list of words in one language is no pair of texts. */
-        if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && ["zh", "en"].includes(node.name.text) && ts.isArrayLiteralExpression(node.initializer)) return;
+        const assignment = ts.isPropertyAssignment(node) ? node : undefined;
+        const name = assignment && ts.isIdentifier(assignment.name) ? assignment.name.text : undefined;
+        if (assignment && (name === "zh" || name === "en") && ts.isArrayLiteralExpression(assignment.initializer)) return;
         let zh: string | undefined, en: string | undefined;
         if (ts.isObjectLiteralExpression(node)) {
           for (const prop of node.properties) {
@@ -220,13 +230,16 @@ export function checkSourceWords(dir: string): string[] {
           const line = lease.sourceFile.getLineAndCharacterOfPosition(node.pos).line + 1;
           pairs.push([zh, en, line]);
         }
-        const inside = inCopy || zh !== undefined && en !== undefined;
-        const property = ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) ? node.name.text : undefined;
-        node.forEachChild(child => walk(child, inside, property));
-      }
+        const outerInside = inside, outerSide = side;
+        inside = inside || zh !== undefined && en !== undefined;
+        side = name;
+        node.forEachChild(walk);
+        inside = outerInside;
+        side = outerSide;
+      };
       try { walk(lease.sourceFile); } finally { lease.dispose(); }
       for (const [zh, en, line] of pairs) check(zh, en, file + ":" + line, problem => errors.push(problem), keys);
     }
-  } finally { api.close(); }
+  } finally { api?.close(); }
   return errors;
 }

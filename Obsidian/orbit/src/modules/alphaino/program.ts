@@ -1,5 +1,5 @@
 import { BUILT_IN, cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
-import { answerLength, instructions, sendQuestion, type Source } from "../../contracts/alphaino.ts";
+import { answerLength, instructions, isTeamTurn, sendQuestion, type Source } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
@@ -96,7 +96,7 @@ export class Program implements Driver {
       const { packet, chat } = reading;
       if (turn && (!chat || this.#stamp(reading) !== this.#confirmed.get(ask))) return { why: "changed" };
       const sent = sentOf(packet, chat);
-      const reader = remote ? undefined : this.#context.look(as.speaker ?? as);
+      const reader = remote || chat?.shared ? undefined : this.#context.look(as.speaker ?? as);
       const personal = reader && !reader.sharedAnswer && reader.readPrivate() ? this.#context.setting(instructions) : "";
       return {
         text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: personal }, chat),
@@ -145,8 +145,13 @@ export class Program implements Driver {
   }
 
   async #read(as: Reader, ask: Ask, takes: () => (line: Key) => boolean): Promise<Reading> {
-    const reading = await readQuestion(await this.#packer(), as, ask, MOST_READ, takes), { packet } = reading;
     const turn = turnIn(ask), chat = turn && await history(this.#context, as, ask, turn);
+    if (turn && isTeamTurn(turn)) {
+      if (ask.words.length > MOST_READ) throw cannot("too-long");
+      const packet = { request: ask.request, words: ask.words, limit: MOST_READ, used: ask.words.length, sources: [], omitted: [], hasPrivate: false };
+      return { packet, said: chat ? ask.words : null, chat, isCurrent: () => !!chat?.current() };
+    }
+    const reading = await readQuestion(await this.#packer(), as, ask, MOST_READ, takes), { packet } = reading;
     if (!chat) return reading;
     const omitted = packet.omitted.filter(one => one.address !== turn && one.address !== chat.from);
     if (packet.sources.some(one => one.changed) || omitted.some(one => ["changed", "gone", "not-allowed", "not-here"].includes(one.why))) throw cannot("unavailable", NOT_THERE);

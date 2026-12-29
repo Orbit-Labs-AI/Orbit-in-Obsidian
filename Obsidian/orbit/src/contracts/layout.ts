@@ -89,6 +89,7 @@ export interface StatusBarOptions {
   order(): readonly string[];
   sliderFor(id: string): TextWidthSliderState | undefined;
 }
+export const ribbonRegistration = new WeakMap<object, (id: string, button: HTMLElement) => void>();
 
 export interface LayoutHost {
   readonly statusBar?: {

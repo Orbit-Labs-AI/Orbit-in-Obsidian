@@ -176,12 +176,57 @@ function condition(words: string, term: Expression): Condition {
   return { from, to, not, says: { zh: field.zh + "：" + value, en: field.en + ": " + value } };
 }
 
-export function conditions(words: string) {
+export function termPattern({ value, form, from }: Extract<Expression, { kind: "term" }>, matchCase: boolean): RegExp | null {
+  if (!value) return null;
+  try {
+    const pattern = form === "pattern" ? value : value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(pattern, matchCase ? "gm" : "gim");
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Problem(from, false, "请检查这个正则表达式的写法。", "Check this regular expression.");
+  }
+}
+
+export function sourceName(part: Expression): string {
+  if (part.kind !== "term" || part.form === "pattern") {
+    throw new Problem(part.from, false, "请填写一篇笔记的名称或路径。", "Give the name or path of one note.");
+  }
+  return part.value;
+}
+
+function validate(expr: Expression, matchCase: boolean): void {
+  if ("parts" in expr) {
+    for (const part of expr.parts) validate(part, matchCase);
+  } else if (expr.kind === "term") {
+    termPattern(expr, matchCase);
+  } else if (expr.kind === "scope") {
+    if (expr.scope === "linked-from") sourceName(expr.part);
+    else if (expr.scope !== "tag") validate(expr.part, expr.scope === "match-case" || (expr.scope !== "ignore-case" && matchCase));
+  } else if (expr.part) validate(expr.part, matchCase);
+}
+
+function question(words: string) {
   const expression = new Reader(words).read();
   const terms = !expression ? [] : expression.kind === "all" ? expression.parts : [expression];
-  const isFree = (t: Expression) => t.kind === "term" && t.form === "word";
-  const names = terms.every(isFree) ? words.trim() : "", rest = terms.filter(t => !isFree(t));
+  const rest = terms.filter(t => t.kind !== "term" || t.form !== "word");
   const free = rest.length < terms.length ? terms.flatMap(t => t.kind === "term" && t.form !== "pattern" ? [t.value] : []).join(" ") : "";
+  return { expression, terms, rest, free };
+}
+
+export function freeWords(words: string, matchCase: boolean): string {
+  try {
+    const { expression, free } = question(words);
+    if (expression && free) validate(expression, matchCase);
+    return free;
+  } catch (error) {
+    if (!(error instanceof Problem)) throw error;
+    return "";
+  }
+}
+
+export function conditions(words: string) {
+  const { expression, terms, rest, free } = question(words);
+  const names = rest.length ? "" : words.trim();
   const bound: Expression | null = rest.length ? { kind: "all", parts: rest, from: rest[0]!.from, to: rest.at(-1)!.to } : null;
   return { expression, bound, free, names, conditions: terms.map(t => condition(words, t)) };
 }

@@ -219,12 +219,15 @@ describe("frame-sight", () => {
 
     const firstRemove = box.querySelector<HTMLButtonElement>(".orbit-setting-list-editor-entry button")!;
     firstRemove.click();
-    assert.equal(env.dom.document.activeElement, box.querySelector(".orbit-setting-list-editor"));
+    const list = box.querySelector(".orbit-setting-list-editor");
+    assert.ok(list && env.dom.document.activeElement === list, "a screen keyboard keeps focus on the list");
 
     hands.value = { form: "tablet", keyboard: "keys" };
     const nextRemove = box.querySelector<HTMLButtonElement>(".orbit-setting-list-editor-entry button")!;
     nextRemove.click();
-    assert.equal(env.dom.document.activeElement, box.querySelector("[data-first]"));
+    const entryField = box.querySelector("input[data-first]");
+    assert.ok(entryField, "the add field is marked as the keyboard focus target");
+    assert.ok(env.dom.document.activeElement === entryField, "physical keys return to the add field");
   });
 
   it("Page clears cached toolbar measurements and re-folds when host.css changes at the same width", t => {

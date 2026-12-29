@@ -16,8 +16,8 @@ Keeps the devices of one vault in step and says truthfully where each file has a
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `sync.open` | Show the state of sync | — | `sync.open` | — |
-| `sync.pause` | Pause sync | — | — | — |
-| `sync.resume` | Resume sync | — | — | — |
+| `sync.pause` | Pause sync | — | `sync.pause` | Computer only |
+| `sync.resume` | Resume sync | — | `sync.resume` | Computer only |
 | `sync.run` | Sync now | — | `sync.now` | Computer only |
 | `sync.show-conflicts` | Review sync conflicts | — | `sync.show-conflicts` | — |
 
@@ -97,6 +97,49 @@ For a file that isn't in step, sends the version here or uses the other one. It 
 }
 ```
 
+### Choose sync again on this device (`sync.choose-device`)
+
+Keeps a copy of damaged settings, then leaves sync off or enables Git sync.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person, or agent after confirmation; Computer only |
+| Feature | `sync.damaged-device-choice` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | Yes | — |
+
+### Verify and close the held batch (`sync.end-hold`)
+
+Closes the local batch only if its revision still matches.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `sync.holds` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `token` | `string (<= 120)` | Yes | Batch ID |
+| `unfinished` | `boolean` | No | — |
+
+#### Answer
+
+No output.
+
 ### Follow again (`sync.follow-again`)
 
 Save your commits on a branch named orbit-kept-… and move the current branch and index to the shared version. No files change.
@@ -159,6 +202,29 @@ Lists the files that stay on this device, why, and what can be chosen for each, 
   "input": {}
 }
 ```
+
+### Hold sync for a batch of changes (`sync.hold`)
+
+Records the operation and waits for the current sync to finish. Release the returned ID when the batch is complete.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `sync.holds` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operation` | `string (<= 200)` | Yes | — |
+| `for` | `object` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `token` | `string (<= 120)` | Yes | Batch ID |
 
 ### Import from an older store: Conflicting versions (`sync.import-conflicts`)
 
@@ -302,6 +368,26 @@ Lists the versions you can review, optionally for one file.
 }
 ```
 
+### Update the editing indicator (`sync.mark-editing`)
+
+Updates the indicator only after a local edit to a shareable note. It never locks the file.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `sync.presence-editing` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 4000)` | Yes | Path of the file in the vault |
+
+#### Answer
+
+No output.
+
 ### Send and fetch changes now (`sync.now`)
 
 Brings in what others changed, sends what waits here, and says how it ended.
@@ -353,6 +439,48 @@ No input.
 | --- | --- | --- | --- |
 | `shown` | `enum: here \| offered` | Yes | — |
 
+### Pause sync (`sync.pause`)
+
+Pauses Git sync here. Omit the number of minutes to pause until you resume.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent; Computer only |
+| Feature | `sync.control-commands` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `minutes` | `integer (1..10080)` | No | — |
+
+#### Answer
+
+No output.
+
+### See who is editing (`sync.presence`)
+
+Shows sections edited on other devices or by agents in the last three minutes.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `sync.presence-editing` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 4000)` | Yes | Path of the file in the vault |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `people` | `array<object> (<= 200)` | Yes | — |
+
 ### Compare two versions (`sync.read-conflict`)
 
 Finds the file under its current name and shows what you can choose now.
@@ -391,6 +519,26 @@ Finds the file under its current name and shows what you can choose now.
 }
 ```
 
+### Remember the sync choice here (`sync.record-choice`)
+
+Records the version of the settings you reviewed without changing the old file.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `sync.damaged-device-choice` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `version` | `string (<= 128)` | Yes | — |
+
+#### Answer
+
+No output.
+
 ### Keep both versions or their reviewed choice (`sync.record-conflict`)
 
 Records only a pending comparison or a confirmed save from this device.
@@ -422,6 +570,50 @@ No output.
   }
 }
 ```
+
+### Record a batch that holds sync (`sync.record-hold`)
+
+Keeps a local record so this batch can resume after an interruption.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `sync.holds` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operation` | `string (<= 200)` | Yes | — |
+| `for` | `object` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `token` | `string (<= 120)` | Yes | Batch ID |
+
+### Finish a batch of changes (`sync.release`)
+
+Releases only this batch. An unfinished batch continues to hold sync.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `sync.holds` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `token` | `string (<= 120)` | Yes | Batch ID |
+| `unfinished` | `boolean` | No | — |
+
+#### Answer
+
+No output.
 
 ### Resolve a file conflict (`sync.resolve-conflict`)
 
@@ -470,6 +662,45 @@ Changes only the reviewed part. Records the choice even when the file stays the 
   }
 }
 ```
+
+### Resume sync (`sync.resume`)
+
+Resumes Git sync here without releasing unfinished batches.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent; Computer only |
+| Feature | `sync.control-commands` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+No output.
+
+### Check that sync has finished (`sync.settle`)
+
+Syncs before an archive, move or deletion and explains what is still waiting.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent |
+| Feature | `sync.settled-check` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `settled` | `boolean` | Yes | — |
+| `says` | `object \| null` | Yes | — |
 
 ### Review sync conflicts (`sync.show-conflicts`)
 
@@ -524,6 +755,10 @@ Says what keeps this device in step, whether its changes are out, why it stopped
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `paused` | `object` | No | — |
+| `holds` | `array<object> (<= 128)` | No | — |
+| `damaged` | `boolean` | No | — |
+| `teamGit` | `object` | No | — |
 | `by` | `array<enum: git \| obsidian-sync> (<= 2)` | Yes | — |
 | `phase` | `enum (7)` | Yes | — |
 | `waiting` | `integer (>= 0)` | Yes | — |
@@ -558,3 +793,4 @@ Says what keeps this device in step, whether its changes are out, why it stopped
 | --- | --- | --- | --- |
 | `sync.conflict-follows-note` | Conflicts follow renamed or moved notes | `sync.read-conflict` | Finds the file under its current name and shows what you can choose now. |
 | `sync.exact-commit` | Commit exactly what protection checked | `sync.follow-again`, `sync.keep-branch` | Save your commits on a branch named orbit-kept-… and move the current branch and index to the shared version. No files change. Keep these commits on this branch without asking again. You can still choose Follow again on the sync page. |
+| `sync.settled-check` | Verify sync is settled before major actions | `sync.settle` | Syncs before an archive, move or deletion and explains what is still waiting. |

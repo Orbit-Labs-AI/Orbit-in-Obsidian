@@ -1,5 +1,6 @@
 import { readReceipt } from "../../contracts/git-backup.ts";
-import { card as cardType, GITHUB_LOGIN, heardRoom, personOfLogin } from "../../contracts/identity.ts";
+import { card as cardType, heardRoom, personOfLogin } from "../../contracts/identity.ts";
+import { ME, UNKNOWN } from "./legacy.ts";
 export { personOfLogin };
 import type {
   AgentId,
@@ -23,7 +24,7 @@ import type {
   Verdict,
   Wrote,
 } from "../../contracts/identity.ts";
-import { isOpaqueId } from "../../shared/author.ts";
+import { isOpaqueId, validAgentText } from "../../shared/author.ts";
 
 export interface Me {
   readonly key: KeyText;
@@ -34,6 +35,8 @@ export interface Me {
 export interface Row {
   readonly source: Source;
   readonly self: boolean;
+  readonly autoName?: boolean | null;
+  readonly beforeJoin?: string | null;
   readonly answer: "yes" | "words" | "no" | null;
   readonly whose: PersonId | null;
   readonly gone: boolean;
@@ -238,6 +241,7 @@ export function confirmSelf(list: List, me: Me, seen: readonly KeyText[]): Row |
 export const blank = (source: Source, card: Card | null): Row => ({
   source,
   self: false,
+  autoName: false,
   answer: null,
   whose: null,
   gone: false,
@@ -272,6 +276,7 @@ export function begin(
   previous?: KeyText,
   former?: readonly FormerDevice[],
   found?: Found,
+  autoName = false,
 ): Map<Source, Row> {
   const rows = [...before.values()], was = rows.find(row => row.self && (!previous || row.source === previous));
   const whole = !!previous && !!was?.gone && was.answer === "yes" && !was.conflict;
@@ -282,7 +287,7 @@ export function begin(
   const seeded = new Map<Source, Row>([
     ...rows.filter(row => whole || isOld(row.source)).map(row => [row.source, row] as const),
     [me.key, {
-      ...blank(me.key, card), self: true, heard: whole ? was!.heard : {}, conflict: !!previous && !whole,
+      ...blank(me.key, card), self: true, ...was?.beforeJoin != null && { beforeJoin: was.beforeJoin }, autoName: was ? Boolean(was.autoName) : autoName, heard: whole ? was!.heard : {}, conflict: !!previous && !whole,
       agents: (was ? agentsOf(was) : DEFAULT_AGENTS).map(one => ({ ...one, answers: false })),
     }],
   ]);
@@ -341,7 +346,9 @@ export function who(
   written: { readonly device: DeviceId | null; readonly old?: unknown },
 ): PersonId | null {
   if (written.old) return null;
-  if (written.device !== me.device && writerOf(list, written.device)?.answer !== "yes") return null;
+  const writer = written.device === me.device ? null : writerOf(list, written.device);
+  if (written.device !== me.device && writer?.answer !== "yes") return null;
+  if (id === ME) return written.device === me.device ? me.person : writer!.whose;
   if (id === me.person) return id;
   return (
     [...list.values()].find(row => row.answer === "yes" && (row.card?.person === id || row.whose === id))?.whose ?? null
@@ -350,9 +357,9 @@ export function who(
 
 export function author(list: List, me: Me, wrote: Wrote): PersonId | null {
   if (wrote.old || !wrote.by) return null;
-  if (wrote.device === me.device) return wrote.by.person === me.person ? me.person : null;
+  if (wrote.device === me.device) return wrote.by.person === me.person || wrote.by.person === ME ? me.person : null;
   const row = writerOf(list, wrote.device);
-  return row?.answer === "yes" && row.card?.person === wrote.by.person ? row.whose : null;
+  return row?.answer === "yes" && (row.card?.person === wrote.by.person || wrote.by.person === ME) ? row.whose : null;
 }
 
 const oldFromOf = (old: unknown): string => {
@@ -378,6 +385,16 @@ const oldAgentDisplayName = (id: AgentId): string => {
   }
   if (id.toLowerCase() === "alphaino") return "AlphainO";
   return "";
+};
+
+const agentCredit = (
+  name: string,
+  agent: NonNullable<NonNullable<Wrote["by"]>["agent"]>,
+  mine: boolean,
+): NonNullable<Byline["agent"]> => {
+  const program = validAgentText(agent.program);
+  const model = validAgentText(agent.model);
+  return { name, ...(program ? { program } : {}), model, mine };
 };
 
 const knownPersonRow = (list: List, person: PersonId): Row | undefined => {
@@ -425,37 +442,23 @@ export function byline(
     const row = list.get(oldName(from, by.person));
     const person = row?.whose ?? null;
     const mine = person === me.person;
-    const named = by.agent
-      ? { name: oldAgentDisplayName(by.agent.id), model: by.agent.model ?? null, mine }
-      : null;
+    const named = by.agent ? agentCredit(oldAgentDisplayName(by.agent.id), by.agent, mine) : null;
     const name = mine ? selfCard.called : oldDisplayName(from, by.person, language);
     return { you: mine && !named, name, person, agent: named, sure: person ? "named" : "as-written" };
   }
   if (device === me.device) {
-    if (by.person !== me.person) {
-      const named = by.agent ? { name: agentDisplayName(by.agent.id), model: by.agent.model ?? null, mine: false } : null;
+    if (by.person !== me.person && by.person !== ME) {
+      const named = by.agent ? agentCredit(agentDisplayName(by.agent.id), by.agent, false) : null;
       return { you: false, name: "", person: null, agent: named, sure: "open" };
     }
-    const named = by.agent
-      ? {
-          name: agentDisplayName(by.agent.id, selfCard.agents),
-          model: by.agent.model ?? null,
-          mine: true,
-        }
-      : null;
+    const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, selfCard.agents), by.agent, true) : null;
     return { you: !named, name: selfCard.called, person: me.person, agent: named, sure: "known" };
   }
   const row = device !== null ? writerOf(list, device) : knownPersonRow(list, by.person);
-  if (row && (device === null || row.card?.person === by.person)) {
+  if (row && (device === null || row.card?.person === by.person || by.person === ME)) {
     const person = row.whose;
     const mine = person === me.person;
-    const named = by.agent
-      ? {
-          name: agentDisplayName(by.agent.id, row.card?.agents ?? []),
-          model: by.agent.model ?? null,
-          mine,
-        }
-      : null;
+    const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, row.card?.agents ?? []), by.agent, mine) : null;
     const name = mine ? selfCard.called : row.card?.called || row.card?.name || "";
     return {
       you: mine && !named,
@@ -479,13 +482,7 @@ export function byline(
     return { you: !named, name: selfCard.called, person: me.person, agent: named, sure: "named" };
   }
   const claimed = device === null ? undefined : claimOf(device, by.person);
-  const named = by.agent
-    ? {
-        name: agentDisplayName(by.agent.id, claimed?.agents ?? []),
-        model: by.agent.model ?? null,
-        mine: false,
-      }
-    : null;
+  const named = by.agent ? agentCredit(agentDisplayName(by.agent.id, claimed?.agents ?? []), by.agent, false) : null;
   return { you: false, name: claimed?.name ?? "", person: null, agent: named, sure: "open" };
 }
 
@@ -691,38 +688,4 @@ export function rows(
   });
 }
 
-export const ME: PersonId = "me";
-export const UNKNOWN: PersonId = "unknown";
-export const agentOfHarness = (harness: string): AgentId => `old:${harness}`;
-export const harnessOf = (agent: AgentId) => (agent.startsWith("old:") ? agent.slice(4) : null);
-export const sameReceiver = (a: AgentId, b: AgentId) =>
-  a === b || (harnessOf(a) !== null && harnessOf(a)?.toLowerCase() === harnessOf(b)?.toLowerCase());
-
-export function loginFromEmail(email: unknown): string | null {
-  if (typeof email !== "string") return null;
-  const trimmed = email.trim();
-  const match = /^(?:\d+\+)?([^@\s<>]+)@users\.noreply\.github\.com$/i.exec(trimmed);
-  if (!match) return null;
-  const login = match[1]!.toLowerCase();
-  return GITHUB_LOGIN.test(login) ? login : null;
-}
-
-export interface OldAuthors {
-  readonly edition: "team" | "personal";
-  readonly authors: readonly string[];
-  readonly agent?: { readonly harness: string; readonly model: string } | null;
-}
-
-export function readOldAuthors({ edition, authors, agent: label }: OldAuthors): readonly By[] {
-  const names = authors.filter(one => one !== "agent");
-  const people = new Set(
-    names.map(one => (edition === "team" ? personOfLogin(one) : one === "me" || one === "local" ? ME : `old:${one}`)),
-  );
-  const agent = label
-    ? { id: agentOfHarness(label.harness), model: label.model }
-    : authors.includes("agent")
-      ? { id: UNKNOWN }
-      : undefined;
-  if (agent && !people.size) people.add(UNKNOWN);
-  return [...people].map(person => (agent ? { person, agent } : { person }));
-}
+export { agentOfHarness, harnessOf, loginFromEmail, ME, readOldAuthors, sameReceiver, UNKNOWN, type OldAuthors } from "./legacy.ts";

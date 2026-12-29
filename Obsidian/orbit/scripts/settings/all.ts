@@ -39,7 +39,8 @@ export function rowOf(option: Setting): RegisterSetting {
     const match = /^(team|personal)\/([^/]+)\/setting\/(.+)$/.exec(key);
     if (!match) throw new Error(`${option.id}: invalid old setting key ${key}`);
     const edition = match[1]!, plugin = match[2]!, field = match[3]!;
-    const nested = (plugin === "orbit-board" || plugin === "orbit-personal") && (field === "watchedFolders" || field === "excludedFolders");
+    const nested = plugin === "orbit-board" && field === "rosterSource" ||
+      (plugin === "orbit-board" || plugin === "orbit-personal") && (field === "watchedFolders" || field === "excludedFolders");
     return { edition, plugin, key: nested ? "scope." + field : field };
   });
   return {
