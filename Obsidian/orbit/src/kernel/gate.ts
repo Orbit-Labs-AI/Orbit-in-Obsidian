@@ -62,7 +62,8 @@ function requirePlan(operation: Operation, options: Options): void {
 const privateEvent = () => new Refusal("private", { en: "A private event cannot send anything outside this device.", zh: "私密事件不能向这台设备以外发送内容。" });
 const onPages = ({ uses }: Operation): boolean => uses?.length === 1 && uses[0] === pages;
 const leaves = (operation: Operation): boolean => operation.does === "reach" && !onPages(operation);
-const privateRun = () => new Refusal("private", { en: "This run read a private record and cannot share its contents.", zh: "本次运行读取了私密记录，不能分享其中的内容。" });
+const privateRunSays = { en: "This run read a private record and cannot share its contents.", zh: "本次运行读取了私密记录，不能分享其中的内容。" };
+const privateRun = () => new Refusal("private", privateRunSays);
 const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: "device", key: { id: text(80) },
   fields: { op: text(200), sum: text(80), answer: text(5_000_000) } });
 export interface Eye extends Look, Archive {
@@ -312,6 +313,7 @@ export class Gate {
       } catch (error) { this.#report("agentEntry", error); }
       return no("not-allowed", "this run cannot do that", "本次运行不允许此操作");
     }
+    if (!past && run?.reads.signal.aborted && leaves(operation)) return { yes: false, code: "private", says: privateRunSays };
     return { yes: true };
   }
 
