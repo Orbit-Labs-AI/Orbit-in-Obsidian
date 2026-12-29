@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { globSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { signal } from "@preact/signals";
 import { createElement } from "preact";
@@ -10,7 +12,9 @@ import { openLayer } from "../../src/ui/layers.ts";
 import { Life, type Win } from "../../src/ui/life.ts";
 import { mount } from "../../src/ui/mount.ts";
 import { Button } from "../../src/ui/parts/button/button.ts";
+import { DateField } from "../../src/ui/parts/date-field/date-field.ts";
 import { openDialog } from "../../src/ui/parts/dialog/matter.ts";
+import { styles } from "./kit/serve.ts";
 import { presses } from "../../src/ui/shell/press.ts";
 import { refusals } from "../../src/ui/shell/refusal.ts";
 import { s } from "../../src/ui/schema.ts";
@@ -201,4 +205,94 @@ test("render errors isolate locally in an inline error note while surrounding co
     (globalThis as unknown as { document: Document }).document = prevDoc;
     env.dispose();
   }
+});
+
+test("date picker popover parses natural dates without committing mid-phrase, shows Monday-start calendar and presets, and commits only on explicit choice", { tags: ["ui.date-picker"] }, async () => {
+  const env = domHost();
+  const prevDoc = globalThis.document;
+  (globalThis as unknown as { document: Document }).document = env.dom.document;
+  try {
+    const value = signal("2026-10-05");
+    const commits: string[] = [];
+    const place = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(place);
+    const mounted = mount(env.host, place, () =>
+      h(DateField, {
+        label: ["截止日期", "Due date"],
+        value,
+        today: "2026-10-05",
+        onCommit: day => { commits.push(day); },
+      }),
+    );
+    try {
+      const trigger = place.querySelector(".orbit-date-field-trigger") as HTMLButtonElement | null;
+      assert.ok(trigger, "date field trigger rendered");
+      trigger.click();
+      env.flushFrames();
+
+      const slip = env.dom.document.querySelector(".orbit-date-field-slip");
+      assert.ok(slip, "date popover opened");
+
+      const weekdays = [...slip.querySelectorAll(".orbit-date-field-slip-wd")].map(el => el.textContent?.trim());
+      assert.deepEqual(weekdays, ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]);
+
+      const presets = [...slip.querySelectorAll<HTMLButtonElement>(".orbit-date-field-slip-quick-btn")];
+      assert.ok(presets.length >= 3, "quick presets shown");
+
+      const phraseInput = slip.querySelector(".orbit-date-field-slip-phrase") as HTMLInputElement | null;
+      assert.ok(phraseInput, "natural-language input rendered");
+      for (const [phrase, expectedPreview] of [["10-28", "Oct 28"], ["tomorrow", "Oct 6"], ["next Monday", "Oct 12"], ["in 2 weeks", "Oct 19"]] as const) {
+        phraseInput.value = phrase;
+        phraseInput.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        env.flushFrames();
+        const previewText: string = slip.querySelector(".orbit-date-field-slip-preview")?.textContent ?? "";
+        assert.ok(previewText.includes(expectedPreview), `expected preview for ${phrase} to include ${expectedPreview}, got: ${previewText}`);
+        assert.equal(value.value, "2026-10-05", "typing never commits mid-phrase");
+        assert.deepEqual(commits, []);
+      }
+
+      assert.equal(env.pressKey("Escape"), true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      env.flushFrames();
+      assert.equal(phraseInput.value, "", "first Escape clears phrase");
+      assert.equal(env.pressKey("Escape"), true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      env.flushFrames();
+      assert.equal(env.dom.document.querySelector(".orbit-date-field-slip"), null, "second Escape closes popover");
+      assert.equal(value.value, "2026-10-05", "Escape preserves saved date");
+      assert.deepEqual(commits, []);
+
+      trigger.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      env.flushFrames();
+      const dayBtn = env.dom.document.querySelector('.orbit-date-field-slip [data-day="2026-10-28"]') as HTMLButtonElement | null;
+      assert.ok(dayBtn, "calendar day button rendered");
+      dayBtn.click();
+      env.flushFrames();
+      assert.equal(value.value, "2026-10-28");
+      assert.deepEqual(commits, ["2026-10-28"]);
+    } finally {
+      mounted.end();
+    }
+  } finally {
+    (globalThis as unknown as { document: Document }).document = prevDoc;
+    env.dispose();
+  }
+});
+
+test("unified stylesheet entry bundles all shared UI layers and component stylesheets into styles.css", { tags: ["ui.window-styles"] }, () => {
+  const orbit = resolve(import.meta.dirname, "../..");
+  const entry = readFileSync(join(orbit, "src/ui/styles.css"), "utf8");
+  const bundled = styles();
+  assert.ok(entry.includes("@layer orbit.base, orbit.parts, orbit.user;"));
+  assert.ok(bundled.length > 5000, "bundled stylesheet is non-empty");
+  const partCss = globSync("src/ui/parts/**/*.css", { cwd: orbit }).map(file => file.replaceAll("\\", "/"));
+  assert.ok(partCss.length >= 20);
+  for (const file of partCss) {
+    const rel = "./" + file.slice("src/ui/".length);
+    assert.ok(entry.includes(`@import "${rel}";`), `styles.css imports ${rel}`);
+  }
+  const buildScript = readFileSync(join(orbit, "scripts/build.ts"), "utf8");
+  assert.ok(buildScript.includes('styleEntry = "src/ui/styles.css"'));
 });

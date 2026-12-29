@@ -32,7 +32,7 @@ const answer = (step: Step, words = "", along: readonly Seen[] = step.along?.ite
 const refused = (code: string) => (error: Refusal) => { strictEqual(error.code, code); return true; };
 const field = (name: string) => taskItem.fields[name]!.write as (item: Seen, change: unknown) => Act;
 
-test("every field of a task that is set on its page is stored by its operation, and clearing it leaves nothing behind", { tags: ["task.due", "task.priority", "task.estimate"] }, async () => {
+test("every field of a task that is set on its page is stored by its operation, and clearing it leaves nothing behind", { tags: ["task.estimate"] }, async () => {
   const { on, open, make, me, world } = await desk(), [key, other] = [(await make({ title: "One" }))[0]!, (await make({ title: "Other" }))[0]!];
   const guide = (await world.finish(me.call(createProject, { name: "Guide" }))).out.project, page = await open(key);
   const values: readonly [name: string, set: unknown, stored: unknown, clear: unknown, empty: unknown][] = [
@@ -88,7 +88,7 @@ test("finishing names all that is open below, however deep, and what is confirme
   deepStrictEqual(page.here.steps.filter(step => !step.rare).map(step => step.id), ["reopen"]);
 });
 
-test("the tick of a subtask is the same step as Done on its own page, with everything below it", { tags: ["detail.subtasks"] }, async () => {
+test("the tick of a subtask is the same step as Done on its own page, with everything below it", async () => {
   const { on, open, make, me } = await desk(), [root, child] = await make({ title: "Book", subtasks: [{ title: "Chapter" }] });
   await make({ title: "Picture", parent: child });
   const book = await open(root!), chapter = await open(child!), tick = book.seen.parts["subtasks"]![0]!.tick!;
