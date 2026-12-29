@@ -11,7 +11,7 @@ import { Device, Fuse, World } from "../kit/world/world.ts";
 
 const copy = (from: Device, to: Device): void => { for (const name of from.disk.names("log")) to.disk.put(name, from.disk.peek(name)!); };
 
-test("a file that is cut, emptied, zeroed or edited is not believed; it is named, and counts again when it is whole", async () => {
+test("a file that is cut, emptied, zeroed or edited is not believed; it is named, and counts again when it is whole", { tags: ["store.event-log"] }, async () => {
   const world = new World(1), mac = new Device(world, modules), mini = new Device(world, modules);
   await mac.open();
   for (let i = 0; i < 4; i++) await world.finish(mac.orbit.me.call(createTask, { title: `Task ${i}` }));
@@ -57,7 +57,7 @@ test("nonsense in the folder harms nobody", async () => {
   deepStrictEqual(mac.orbit.problems, []);
 });
 
-test("a copied Mac, a restored backup and a vault set back lose nothing and write no file of the same name", async () => {
+test("a copied Mac, a restored backup and a vault set back lose nothing and write no file of the same name", { tags: ["store.file-per-device"] }, async () => {
   const world = new World(3), old = new Device(world, modules), hub = new Hub(world);
   await old.open();
   await world.finish(old.orbit.me.call(createTask, { title: "Shared past" }));
@@ -143,7 +143,7 @@ async function real<T>(world: World, work: PromiseLike<T>): Promise<T> {
   return work;
 }
 
-test("small files go only when the file that joins them is whole and has gone out", async () => {
+test("small files go only when the file that joins them is whole and has gone out", { tags: ["store.task-event-log"] }, async () => {
   const world = new World(7), out = new Set<string>(), mac = new Device(world, modules, "me", { carrier: carrier(name => out.has(name)) });
   await mac.open();
   const small = (): number => mac.disk.names("log").filter(name => !name.includes("/joined.")).length, joined = (): string => mac.disk.names("log").find(name => name.includes("/joined."))!;

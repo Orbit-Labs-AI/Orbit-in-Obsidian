@@ -17,7 +17,7 @@ test("flattenOneLine joins LF and CRLF lines and strips leading horizontal white
   assert.equal(flattenOneLine("single line"), "single line");
 });
 
-test("oneLine flattens input.merge, input.complete, byOrbit, input.paste, input.type and set transactions", () => {
+test("oneLine flattens input.merge, input.complete, byOrbit, input.paste, input.type and set transactions", { tags: ["editor.line-field"] }, () => {
   const allowedEvents = ["input.merge", "input.complete", "input.paste", "input.drop", "input.type", "set"] as const;
   for (const userEvent of allowedEvents) {
     const state = EditorState.create({ doc: "Old title", extensions: [oneLine] });
@@ -37,7 +37,7 @@ test("oneLine flattens input.merge, input.complete, byOrbit, input.paste, input.
   assert.equal(nextOrbit.doc.toString(), "Remote 1 Remote 2");
 });
 
-test("oneLine rejects raw Enter newline insertions without an allowed userEvent or byOrbit annotation", () => {
+test("oneLine rejects raw Enter newline insertions without an allowed userEvent or byOrbit annotation", { tags: ["editor.line-field"] }, () => {
   const state = EditorState.create({ doc: "Title", extensions: [oneLine] });
   const next = state.update({ changes: { from: 5, insert: "\n" }, userEvent: "input" }).state;
   assert.equal(next.doc.toString(), "Title");
@@ -69,7 +69,7 @@ test("setLocked blocks user edits while still allowing byOrbit transactions", ()
   assert.equal(typed.doc.toString(), "hello!");
 });
 
-test("isComposingKey recognizes isComposing, keyCode 229, and EditorView.composing", () => {
+test("isComposingKey recognizes isComposing, keyCode 229, and EditorView.composing", { tags: ["editor.submit-keys"] }, () => {
   assert.equal(isComposingKey({ isComposing: true, keyCode: 13 } as KeyboardEvent), true);
   assert.equal(isComposingKey({ isComposing: false, keyCode: 229 } as KeyboardEvent), true);
   assert.equal(isComposingKey({ isComposing: false, keyCode: 13 } as KeyboardEvent, { composing: true } as never), true);

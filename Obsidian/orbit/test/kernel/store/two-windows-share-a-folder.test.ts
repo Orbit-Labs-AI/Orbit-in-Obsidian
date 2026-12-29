@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { open } from "./adapter.ts";
 import { Disk } from "./disk.ts";
 
-test("two windows that share a data directory do not replace each other's records", async () => {
+test("two windows that share a data directory do not replace each other's records", { tags: ["store.file-per-device"] }, async () => {
   const disk = new Disk(), a = await open(1, { disk });
   const b = await open(2, { disk, local: a.local.fork() });
   assert.equal(a.id, b.id);

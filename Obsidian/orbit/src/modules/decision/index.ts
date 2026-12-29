@@ -1,0 +1,20 @@
+import { decisionList, decisionModule } from "../../contracts/decision.ts";
+import { implement } from "../../kernel/index.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { listView } from "./list.ts";
+import { page } from "./page.ts";
+import { reads, source } from "./read.ts";
+import { writes } from "./write.ts";
+
+export default implement(decisionModule, context => ({
+  operations: {
+    ...writes(context.device), ...reads(context),
+    async openDecisions(_, { by }) {
+      const ui = context.use(screens), open = () => ui.open(decisionList);
+      if (!by.agent) { await open(); return { shown: "here" }; }
+      toast(ui.here, { key: "decision.open", text: ["Agent 想打开决策列表", "Your agent wants to show you the decisions"], action: { label: ["打开决策", "Open decisions"], onPress: open }, lasting: true });
+      return { shown: "offered" };
+    },
+  },
+  gives: { "decision.item": page(context), "decision.list": listView, "decision.ties": source },
+}));

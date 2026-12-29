@@ -26,7 +26,7 @@ test("on leaving, a listener can finish a save beside one that stalls, within th
   await world.finish(orbit.close());
 });
 
-test("a provider binds the device by default, and uses a named caller only for that turn", async () => {
+test("a provider binds the device by default, and uses a named caller only for that turn", { tags: ["runtime.service-registry"] }, async () => {
   const port = service<{ person: string; signal: AbortSignal }>("file"), of = contract({ id: "desk-provider" });
   const { world, device, orbit } = await start();
   await device.close();
@@ -86,7 +86,7 @@ test("two views share a read, react to the record it used and keep the agent tha
   for (const end of stop) end();
 });
 
-test("the alarm part starts after records are ready and rearms on wake but rejects an invalid moment", async () => {
+test("the alarm part starts after records are ready and rearms on wake but rejects an invalid moment", { tags: ["store.collection-readiness"] }, async () => {
   const of = contract({ id: "clock", alarms: true });
   let calls = 0;
   const { world, device, orbit } = await start([drive(of, context => ({ alarms(caller: Caller) {
