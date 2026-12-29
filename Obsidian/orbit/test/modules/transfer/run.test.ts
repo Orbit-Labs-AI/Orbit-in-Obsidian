@@ -92,8 +92,12 @@ test("an old task on line zero and later damaged records survive transfer and re
   await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
   await world.finish(orbit.me.call(updateSettings, { set: { [privateFolder.id]: "Private" }, for: "team" }));
   for (let attempt = 0; attempt < 2; attempt++) {
-    equal((await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out.whole, true);
-    equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "done");
+    const moved = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
+    equal(moved.whole, false);
+    equal(moved.looks > 0, true);
+    const status = (await world.finish(orbit.me.call(transferStatus, {}))).out;
+    equal(status.is, "stopped");
+    equal(status.first?.ended, undefined);
     const { remarks } = (await world.finish(orbit.me.call(listRemarks, {}))).out;
     const task = remarks.find(row => row.path === path && row.kind === "cycle");
     deepStrictEqual([task?.line, task?.endLine], [1, 1]);
