@@ -3,8 +3,8 @@ import type { PropertyHost, PropertyPlace, PropertyTakes, PropertyValues } from 
 import type { BorrowedReport } from "../borrowed.ts";
 
 type Win = Window & typeof globalThis;
-/** `data` is the text as it stands in the view, also before it is saved. */
-type NoteView = WorkspaceLeaf["view"] & { readonly file?: { readonly path: string } | null; readonly data?: string };
+/** `data` is the text of the view, also before it is saved, and at once at hand. It follows the editor some milliseconds later; `getViewData` puts the text together anew. */
+type NoteView = WorkspaceLeaf["view"] & { readonly file?: { readonly path: string } | null; readonly data?: string; getViewData?(): string };
 
 /** The head of a note as Obsidian cuts it out. `read` gives null where Obsidian can't read it. */
 export interface Head { readonly raw: string; read(): PropertyValues | null }
@@ -84,7 +84,7 @@ export function createObsidianProperties({ app, borrowed, headOf, registerProper
     drawing.places.set(at, place);
     into.append(el);
     try {
-      drawing.show({ el, path, signal: ended.signal, follow(hear) { hears.add(hear); if (told) hear(told); }, leave: () => drawing.back(at, note) }, name);
+      drawing.show({ el, path, signal: ended.signal, values() { read(note, note.view.getViewData?.()); return note.values ?? {}; }, follow(hear) { hears.add(hear); if (told) hear(told); }, leave: () => drawing.back(at, note) }, name);
     } catch (error) {
       drawing.failed.set(at, path);
       place.end();
@@ -109,8 +109,8 @@ export function createObsidianProperties({ app, borrowed, headOf, registerProper
     }
   }
 
-  function read(note: OpenNote): boolean {
-    const head = headOf(note.view.data!);
+  function read(note: OpenNote, text = note.view.data!): boolean {
+    const head = headOf(text);
     if (head.raw === note.raw) return false;
     note.raw = head.raw;
     note.values = head.read();
@@ -172,10 +172,11 @@ export function createObsidianProperties({ app, borrowed, headOf, registerProper
   }
 
   function watch(): () => void {
-    const { workspace, vault } = app, typed = ({ path }: { readonly path: string }) => { for (const note of notes.values()) if (note.path === path) read(note); };
-    const heard: EventRef[] = [workspace.on("layout-change", sync), workspace.on("file-open", sync), workspace.on("quick-preview", typed)], renamed = vault.on("rename", sync);
+    const { workspace, vault, metadataCache } = app, again = ({ path }: { readonly path: string }) => { for (const note of notes.values()) if (note.path === path) read(note); };
+    const heard: EventRef[] = [workspace.on("layout-change", sync), workspace.on("file-open", sync), workspace.on("quick-preview", again)], saved = metadataCache.on("changed", again), renamed = vault.on("rename", sync);
     return () => {
       for (const ref of heard) workspace.offref(ref);
+      metadataCache.offref(saved);
       vault.offref(renamed);
       for (const note of notes.values()) note.end();
     };

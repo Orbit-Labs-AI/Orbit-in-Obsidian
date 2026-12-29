@@ -58,6 +58,43 @@ describe("people and agents in the properties of a note", { concurrency: 3 }, ()
     deepStrictEqual((await calls(page)).map(({ input }) => input), [{ path: DELTA, reviewers: { add: ["marta"], remove: ["ben"] } }]);
   }));
 
+  test("a write of which Obsidian tells nobody, because the keyboard is in the row, still counts: the next choice starts from it, and an undo is seen", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
+    const { screen, until, press } = page, value = `${row("Author")} button`;
+    await open(page, DELTA, { Author: ["ada", "gus"] });
+    await screen.run(() => { property.settings.quiet = true; });
+    await screen.click(await screen.at(value));
+    await press("Gus Nan");
+    await press("Marta Silva");
+    await screen.key("Escape");
+    await until("it is in the note", () => property.app.notes[0]!.data.includes("Author: [ada, marta]"));
+    await screen.key("Enter");
+    await press("Marta Silva");
+    await screen.key("Escape");
+    await until("she is out again", () => property.app.notes[0]!.data.includes("Author: [ada]"));
+    deepStrictEqual((await calls(page)).map(({ input }) => (input as { authors: object }).authors), [{ add: ["marta"], remove: ["gus"] }, { remove: ["marta"] }]);
+    await screen.run(() => { property.app.notes[0]!.write(property.textOf({ Author: ["ada", "gus"] })); });
+    await screen.rest(40);
+    deepStrictEqual(await shown(page, "Author"), ["Ada Okafor", "Gus Nan left the team"]);
+  }));
+
+  test("what is ticked while the write before is still under way stays ticked, and is written by itself", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
+    const { screen, until, press } = page, value = `${row("Author")} button`;
+    await open(page, DELTA, { Author: ["ada"] });
+    await screen.run(() => { property.settings.wait = 900; });
+    await screen.click(await screen.at(value));
+    await press("Ben Lind");
+    await screen.key("Escape");
+    await screen.key("Enter");
+    await press("Marta Silva");
+    strictEqual(await screen.run(() => property.app.notes[0]!.data.includes("ben")), false, "the first write is still under way");
+    await until("the first is in the note", () => property.app.notes[0]!.data.includes("Author: [ada, ben]"));
+    await screen.rest(60);
+    deepStrictEqual(await shown(page, "Author"), ["Ada Okafor", "Ben Lind", "Marta Silva"]);
+    await screen.key("Escape");
+    await until("so is the second", () => property.app.notes[0]!.data.includes("Author: [ada, ben, marta]"));
+    deepStrictEqual((await calls(page)).map(({ input }) => (input as { authors: object }).authors), [{ add: ["ben"] }, { add: ["marta"] }]);
+  }));
+
   test("a write that is answered late doesn't bring back what somebody has changed since", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
     const { screen, until, press } = page;
     await open(page, DELTA, { Author: ["ada"] });

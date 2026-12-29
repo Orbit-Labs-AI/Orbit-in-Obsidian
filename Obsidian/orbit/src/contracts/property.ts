@@ -55,7 +55,9 @@ export interface PropertyPlace {
   readonly el: HTMLElement;
   readonly path: string;
   readonly signal: AbortSignal;
-  /** Hears the values that stand in the open note, at once and after every change, also before it is saved. */
+  /** What stands in the open note at this moment, also before it is saved. */
+  values(): PropertyValues;
+  /** Hears it at once and after every change. A change by Orbit may be heard late: whoever has written asks for `values`. */
   follow(hear: (values: PropertyValues) => void): void;
   /** Gives the keyboard back to the row, as after Escape; from the title bar, to the note. */
   leave(): void;

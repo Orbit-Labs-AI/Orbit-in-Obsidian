@@ -35,6 +35,8 @@ const dates: Readonly<Record<string, PropertyKind>> = { added: "date", updated: 
 const people: Readonly<Record<string, PropertyKind>> = { Author: "multitext", Owner: "text", Reviewer: "multitext" };
 
 const without = (these: readonly string[], those: readonly string[]) => these.filter(one => !those.includes(one));
+/** What was ticked and unticked between two lists, done to a third. */
+const redo = (from: readonly string[], to: readonly string[], on: readonly string[]) => [...without(on, without(from, to)), ...without(without(to, from), on)];
 const isNamed = (names: Iterable<string>, name: string) => [...names].some(one => one.toLowerCase() === name.toLowerCase());
 
 const personOption = ({ key, name, left }: Member, me: string): PickerOption => ({ id: key, label: asWritten(name), keywords: [key], person: { name, kind: key === me ? "me" : "person", left } });
@@ -54,19 +56,22 @@ const People = component({
   keys: [],
   states: { rest: ["人员", "People"] },
 }, ui => {
-  const { which, place: { path, follow }, bar, around: { desk, stay, rights, ownAgents } } = ui.props.peek(), field = fieldsOf[which];
+  const { which, place: { path, follow, values }, bar, around: { desk, stay, rights, ownAgents } } = ui.props.peek(), field = fieldsOf[which];
   const chosen = state<readonly string[]>([]), one = state("");
   /** What the note says. What is chosen beyond it is a wish until the list closes. */
   const said = state<readonly string[]>([]);
   let last: Promise<unknown> = Promise.resolve();
 
   const hear = (about: About) => together(() => {
-    const now = field.of(about), wish = chosen.peek(), before = said.peek(), gone = without(before, wish);
-    chosen.value = [...without(now, gone), ...without(without(wish, before), now)];
+    const now = field.of(about);
+    chosen.value = redo(said.peek(), chosen.peek(), now);
     one.value = now[0] ?? "";
     said.value = now;
   });
-  follow(values => hear(desk.rules.read({ path, scheme: desk.schemeOf(path) }, values)));
+  const about = (now: PropertyValues) => desk.rules.read({ path, scheme: desk.schemeOf(path) }, now);
+  follow(now => hear(about(now)));
+  /** After a write, whether it went well or not, the note says who stands there, and only what was ticked since is still a wish. */
+  const settle = (sent: readonly string[]) => together(() => { const wish = chosen.peek(); hear(about(values())); chosen.value = redo(sent, wish, said.peek()); });
 
   const write = () => {
     const wish = chosen.peek(), now = said.peek(), add = without(wish, now), remove = without(now, wish);
@@ -75,14 +80,11 @@ const People = component({
     last = last.then(async () => {
       try {
         await (which === "agents" ? stay.call(updateProperties, { path, agents: change }) : stay.call(updatePeople, { path, [which]: change }));
-      } catch (error) {
-        chosen.value = said.peek();
-        ui.host.report(error, ui.ground);
-      }
+      } catch (error) { ui.host.report(error, ui.ground); } finally { settle(wish); }
     });
   };
   const give = ({ id, label }: PickerOption, event: Event) => {
-    const [from = null] = said.peek(), hand = async () => { await stay.call(handOver, { path, to: id, from }); };
+    const [from = null] = said.peek(), hand = async () => { try { await stay.call(handOver, { path, to: id, from }); } finally { settle(chosen.peek()); } };
     one.value = from ?? "";
     if (id === from) return;
     if (id === stay.me) { hand().catch((error: unknown) => ui.host.report(error, ui.ground)); return; }

@@ -67,7 +67,7 @@ if (scenario === "team") {
     await hand.picture("list");
     await hand.key("Escape", "Escape", 27);
     await says("Author", ["Ben Lind", "Marta Silva"]);
-    await onDisk(DELTA, "Author:\n  - ben\n  - marta\n");
+    await onDisk(DELTA, "Author:\n  - ben\n  - marta\nOwner");
     assert.equal(await focus(), "value");
     await hand.key("Escape", "Escape", 27);
     assert.equal(await focus(), "row author");
@@ -80,7 +80,7 @@ if (scenario === "team") {
     const began = Date.now();
     await says("Author", ["Ben Lind", "Gus Nan left the team"]);
     assert.ok(Date.now() - began < 1000, `${Date.now() - began} ms`);
-    await onDisk(DELTA, "Author:\n  - ben\n  - gus\n");
+    await onDisk(DELTA, "Author:\n  - ben\n  - gus\nOwner");
   });
   step("handing over asks first", async () => {
     await press("Owner");
@@ -103,11 +103,6 @@ if (scenario === "team") {
     await mode({ mode: "preview" });
     await says("Author", ["Ben Lind", "Gus Nan left the team"]);
     await inTitle(null);
-    await press("Author");
-    await pick("Gus Nan");
-    await hand.press("done", "Done");
-    await says("Author", ["Ben Lind"]);
-    await onDisk(DELTA, "Author:\n  - ben\n");
     await mode({ mode: "source", source: false });
   });
   step("another note in the same tab has its own people; a template keeps Obsidian's field", async () => {
@@ -121,22 +116,33 @@ if (scenario === "team") {
   step("in a window of its own the note has its people, and the list opens there", async () => {
     await open(DELTA);
     const other = await otherWindow(session, () => hand.run(() => { const { workspace } = (window as any).app; workspace.moveLeafToPopout(workspace.activeLeaf); }), shots && join(shots, scenario + "-window-"));
-    await says("Author", ["Ben Lind"], other);
+    await says("Author", ["Ben Lind", "Gus Nan left the team"], other);
     await press("Author", other);
     await pick("Marta Silva", other);
     await other.picture("list");
     await other.press("done", "Done");
-    await onDisk(DELTA, "Author:\n  - ben\n  - marta\n");
+    await onDisk(DELTA, "Author:\n  - ben\n  - gus\n  - marta\nOwner");
+    await says("Author", ["Ben Lind", "Gus Nan left the team", "Marta Silva"], other);
     await other.run(() => { window.close(); }).catch(() => {});
   });
   step("switched off, every row is Obsidian's again; switched on, it is ours", async () => {
     await open(COAST);
-    const turn = (on: boolean) => hand.run(async on => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "property", on, for: "device" }); }, on);
+    const turn = (on: boolean) => hand.run(async on => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "property", on, for: "device" }, { press: orbit.press() }); }, on);
     await turn(false);
     await says("Author", null);
     assert.equal(await hand.run(() => document.querySelectorAll(".orbit-property-place").length), 0);
     await turn(true);
     await says("Author", ["Marta Silva"]);
+  });
+  step("in the reading view a choice is written too", async () => {
+    await open(COAST);
+    await mode({ mode: "preview" });
+    await says("Author", ["Marta Silva"]);
+    await press("Author");
+    await pick("Ben Lind");
+    await hand.press("done", "Done");
+    await onDisk(COAST, "Author:\n  - marta\n  - ben\n---");
+    await says("Author", ["Marta Silva", "Ben Lind"]);
   });
 } else if (scenario === "solo") {
   step("alone only the agents are drawn, and the list has no word about colleagues", async () => {

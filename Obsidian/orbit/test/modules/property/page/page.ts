@@ -23,7 +23,7 @@ export function start() {
   const asked = new URLSearchParams(location.search), team = asked.get("team") !== null, around = pageHost((asked.get("lang") ?? "zh") as "zh" | "en"), app = new Obsidian();
   wear(asked.get("theme") ?? "orbit-light");
   const ends = new AbortController(), calls: { readonly by: string; readonly input: unknown }[] = [], kinds: string[] = [], problems: string[] = [];
-  const settings = { scheme: (team ? "seven" : "four") as Scheme, refuse: null as string | null, may: true, wait: 0, late: 0 }, again: (() => void)[] = [], rights: (() => void)[] = [];
+  const settings = { scheme: (team ? "seven" : "four") as Scheme, refuse: null as string | null, may: true, wait: 0, late: 0, quiet: false }, again: (() => void)[] = [], rights: (() => void)[] = [];
   const members = state<readonly Member[]>([{ key: "ben", name: "Ben Lind", left: false }, { key: "ada", name: "Ada Okafor", left: false }, { key: "marta", name: "Marta Silva", left: false }, { key: "gus", name: "Gus Nan", left: true }]);
   const host: PropertyHost = createObsidianProperties({
     app: app as never, borrowed: probeBorrowed(app, { desktop: false }), headOf, signal: ends.signal,
@@ -31,7 +31,8 @@ export function start() {
   });
   const change = (note: Note, name: string, set: readonly string[] | string) => {
     const now = headOf(note.data).read()!, lists = Object.fromEntries(Object.entries({ ...now, [name]: set }).map(([key, value]) => [key, Array.isArray(value) ? value.map(String) : String(value ?? "")]));
-    note.write(textOf(lists, note.data.split("\n---\n")[1]!.trim()));
+    const text = textOf(lists, note.data.split("\n---\n")[1]!.trim());
+    if (settings.quiet) note.bring(text); else note.write(text);
   };
   async function answer(by: Operation<any, any, any>, given: Record<string, any>): Promise<{ readonly out: About }> {
     const checked = by.input.check(given, "") as unknown as { readonly path: string };

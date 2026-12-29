@@ -62,6 +62,7 @@ export class Note {
     this.#read();
   }
   getViewType() { return "markdown"; }
+  getViewData() { return this.data; }
   row(name: string) { return this.#rows.get(name)!; }
   /** What Obsidian does at every edit in the editor, before anything is saved. */
   write(text: string) { this.data = text; this.#app.workspace.tell("quick-preview", this.file, text); this.#read(); }
