@@ -342,7 +342,6 @@ export function fromLegacyDecision(record: LegacyDecisionRecord): DecisionInput 
 
   return {
     id: record.id,
-    workspace: "team",
     owner: v.owner,
     status: v.status,
     conflicted: conflictKeys.length > 0,
