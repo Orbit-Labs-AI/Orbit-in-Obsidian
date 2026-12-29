@@ -13,6 +13,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+- [Projects](docs/guide/projects.md) check folder privacy before lookup and stop publishing to disputed destinations. Only team maintainers can change team repositories. Agents ask before changing bindings, and opening a shared project no longer counts as reading private content.
+
 - **New team chat** shares new questions and complete answers under each member’s name. Repeated sends appear once. Only the owner can resolve conflicts. Existing private chats, instructions, drafts and attachments stay private. Orbit filters provider keys and OAuth tokens out of prompts and keeps interrupted or credential-bearing replies out of team chats.
 
 - Memory now shows current entries, a timeline and sources. Save a selection privately, correct or undo what an agent remembered, and review an entry before sharing it.

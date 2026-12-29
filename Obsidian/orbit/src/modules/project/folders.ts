@@ -4,7 +4,7 @@ import { connectProject, moveFolder, projectLimits, projects, type Project, type
 import { digest, files, filesChanged, Refusal, type Context, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { cleaned, folderKey, Homes, movedFolder, whyNoProject } from "../../shared/home.ts";
 import { watchPoint } from "../../shared/points.ts";
-import { maintainerRequired, projectPermission } from "./rights.ts";
+import { projectPermission } from "./rights.ts";
 
 type Folders = Readonly<Record<string, string>>;
 type Change = NonNullable<Of<typeof connectProject.input>["folders"]>;
@@ -48,20 +48,19 @@ export function bindings(context: Context) {
   const register = watchPoint(context, fileRegister);
   let cache: { scope: string; homes: Homes } | undefined;
   const forget = () => { cache = undefined; };
-  context.rights(forget);
+  context.defer(context.rights(forget));
   const exists = (path: string) => path === "" || vault?.get(path)?.folder === true;
   const forbidden = (path: string, look: Look) => whyNoProject(path, context.workspace.kind)
-    ?? (path && register.now?.privacy(path + "/index.md", look) === "private" && context.workspace.kind === "team" ? "private" : null);
-  function home(path: string, eye: Look) {
-    const scope = JSON.stringify([eye.by, eye.readPrivate()]);
-    if (cache?.scope !== scope) cache = { scope, homes: new Homes(eye.all(projects)) };
+    ?? (register.now?.privacy(path ? path + "/index.md" : "index.md", look) === "shared" ? null : "private");
+  function home(path: string, eye: Look, fresh = false) {
     const here = cleaned(path);
-    if (forbidden(here, eye) || here && register.now?.privacy(here, eye) === "unknown") return { home: null, folder: null, rivals: [], also: [] };
+    if (forbidden(here, eye) || here && register.now?.privacy(here, eye) !== "shared") return { home: null, folder: null, rivals: [], also: [] };
+    const scope = JSON.stringify(eye.by);
+    if (fresh || cache?.scope !== scope) cache = { scope, homes: new Homes(eye.all(projects, "shared")) };
     return cache.homes.of(here, register.now?.keysOf(here, eye));
   }
   function additions(tx: Tx, paths: readonly string[], current: Folders, item?: ProjectKey) {
     if (!paths.length) return {};
-    if (!localRights(context, tx.by).maintains) throw new Refusal("not-allowed", maintainerRequired);
     const taken = new Set<string>();
     for (const row of tx.visible.all(projects)) if (!row.archived && row.key !== item) {
       for (const path of Object.values(row.folders)) taken.add(folderKey(path));
@@ -74,6 +73,7 @@ export function bindings(context: Context) {
       if (seen.has(key)) continue;
       const present = exists(path) ? path : [...vault?.all() ?? []].find(one => one.folder && folderKey(one.path) === key)?.path;
       if (present === undefined) throw new Refusal("no-folder", connectProject.refuses!["no-folder"]!);
+      if (present !== path && forbidden(present, tx.visible)) throw new Refusal("private", connectProject.refuses!.private!);
       if (seen.size >= projectLimits.folders) throw new Refusal("too-many", connectProject.refuses!["too-many"]!);
       add[folderId(path, { ...current, ...add })] = present;
       seen.add(key);
@@ -89,23 +89,27 @@ export function bindings(context: Context) {
     Object.assign(edits, additions(tx, add, kept, row.key));
     if (Object.keys(edits).length) writeFolders(tx, row, edits);
   }
-  function move(tx: Tx, { from, to }: Of<typeof moveFolder.input>) {
+  function relocate(tx: Tx, row: Project, { from, to }: Of<typeof moveFolder.input>) {
+    if (!from || !to || forbidden(cleaned(to), tx.visible) || !exists(cleaned(to))) return;
+    const taken = new Set<string>();
+    for (const other of tx.visible.all(projects)) if (!other.archived && other.key !== row.key) {
+      for (const path of Object.values(other.folders)) taken.add(folderKey(path));
+    }
+    const edits: Record<string, string> = {};
+    for (const [key, old] of Object.entries(row.folders)) {
+      const path = movedFolder(old, from, to);
+      if (path !== null && !forbidden(path, tx.visible) && !taken.has(folderKey(path)) && exists(path)) edits[key] = path;
+    }
+    if (Object.keys(edits).length) writeFolders(tx, row, edits);
+  }
+  function move(tx: Tx, move: Of<typeof moveFolder.input>) {
     const changed: ProjectKey[] = [];
-    if (!from || !to || forbidden(to, tx.visible) || !exists(cleaned(to))) return { projects: changed };
+    if (forbidden(cleaned(move.to), tx.visible)) return { projects: changed };
     for (const row of tx.visible.all(projects)) {
-      if (!projectPermission(context, tx, row, "connect").yes) continue;
-      const taken = new Set<string>();
-      for (const other of tx.visible.all(projects)) if (!other.archived && other.key !== row.key) {
-        for (const path of Object.values(other.folders)) taken.add(folderKey(path));
-      }
-      const edits: Record<string, string> = {};
-      for (const [key, old] of Object.entries(row.folders)) {
-        const path = movedFolder(old, from, to);
-        if (path !== null && !forbidden(path, tx.visible) && !taken.has(folderKey(path)) && exists(path)) edits[key] = path;
-      }
-      if (!Object.keys(edits).length) continue;
-      writeFolders(tx, row, edits);
-      changed.push(row.key);
+      if (!Object.values(row.folders).some(path => movedFolder(path, move.from, move.to) !== null)
+        || !projectPermission(context, tx, row, "connect").yes) continue;
+      tx.do(connectProject, { project: row.key, move });
+      if (tx.need(projects, row.key).folders !== row.folders) changed.push(row.key);
     }
     return { projects: changed };
   }
@@ -141,7 +145,7 @@ export function bindings(context: Context) {
     await register.ready;
     if (!context.signal.aborted) reconcile(register.now?.startupMoves?.(context) ?? []);
   });
-  context.live(projects, {}, rows => {
+  context.defer(context.live(projects, {}, rows => {
     forget();
     if (!vault || !localRights(context, context.by).maintains) return;
     const moved = new Map<string, string>();
@@ -161,6 +165,6 @@ export function bindings(context: Context) {
         at = path.lastIndexOf("/", at - 1);
       }
     }
-  });
-  return { home, additions, connect, move };
+  }));
+  return { home, additions, connect, relocate, move, exists, forbidden, register };
 }

@@ -1,12 +1,17 @@
 import { foundProjects } from "./found.ts";
-import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
+import { localRights } from "../../contracts/access.ts";
+import { connectProject, createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, repository, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
+import { changeDestinations, destinations, removedDestinations } from "./destination.ts";
 import { bindings } from "./folders.ts";
+import { folderMenu } from "./menu.ts";
+import { repositoriesPart } from "./repositories.ts";
+import { suggestions, suggestionsPart } from "./suggest.ts";
 import { projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
 import { page } from "./page.ts";
-import { leadOf, membersOf, projectPermission, type Action } from "./rights.ts";
+import { leadOf, maintainerRequired, membersOf, projectPermission, type Action } from "./rights.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
@@ -43,7 +48,7 @@ function checkName(tx: Tx, name: string, own?: ProjectKey, again = false) {
 const missing = () => new Refusal("missing", noProject);
 
 export default implement(projectModule, context => {
-  const solo = context.workspace.kind === "solo", folders = bindings(context);
+  const solo = context.workspace.kind === "solo", folders = bindings(context), menu = folderMenu(context, folders);
   const who = identities(context.workspace.kind, context.me, context.device), asked = { solo, who };
   const noteOf = (look: Look, row: Project) => row.note && look.nameOf(row.note) !== row.note ? row.note : null;
 
@@ -65,26 +70,37 @@ export default implement(projectModule, context => {
       })));
     }),
     "project.found": foundProjects(context),
-    "project.item": page(context, asked),
-    "project.reference": projectReferences(context),
-    "project.old": oldProjects(context),
+    "project.item": page(context, asked), "project.menu": menu.fits,
+    "project.old": oldProjects(context), "project.reference": projectReferences(context),
+    "project.repositories": repositoriesPart, "project.suggestions": suggestionsPart,
   }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
-    connectProject(tx, { project, folders: patch }) {
-      folders.connect(tx, check(tx, project, "connect"), patch ?? {});
+    connectProject(tx, { project, folders: patch, move, set, branches, targets }) {
+      const row = check(tx, project, "connect");
+      if (patch) folders.connect(tx, row, patch);
+      if (move) folders.relocate(tx, tx.need(projects, project), move);
+      if (set?.repositories) {
+        checkRepositories(set.repositories.add);
+        tx.change(projects, project, { repositories: set.repositories, ...removedDestinations(row, set.repositories) });
+      }
+      if (branches || targets) changeDestinations(tx, tx.need(projects, project), branches, targets);
       return { project };
     },
     getHome: ({ path }, eye) => folders.home(path, eye),
+    getDestination: destinations(context, folders),
+    openProject: menu.openProject, makeProject: menu.makeProject,
+    listSuggestions: suggestions(context, folders),
     moveFolder: folders.move,
     createProject(tx, { name, again, about, note, files, repositories, folders: paths }) {
+      if ((paths?.length || repositories?.length) && !localRights(context, tx.by).maintains) throw new Refusal("not-allowed", maintainerRequired);
       checkRepositories(repositories);
       checkName(tx, name, undefined, again);
       return { project: tx.create(projects, { name: name.trim(), about: about ?? "", note: note ?? null, files: files ?? [], repositories: repositories ?? [], folders: folders.additions(tx, paths ?? [], {}), archived: false, ...(!solo && { lead: tx.by.person }) }) };
     },
     updateProject(tx, { project, set }) {
       const row = check(tx, project, "update");
-      checkRepositories(set.repositories?.add);
-      const { name, ...fields } = set;
+      const { name, repositories, ...fields } = set;
+      if (repositories) tx.do(connectProject, { project, set: { repositories } });
       if (name === undefined || name.trim() === row.name) tx.change(projects, project, fields);
       else {
         checkName(tx, name, project);

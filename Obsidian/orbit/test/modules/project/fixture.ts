@@ -1,7 +1,8 @@
 import type { ItemNow, Row, Step } from "../../../src/contracts/detail.ts";
+import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { projects, type ProjectKey } from "../../../src/contracts/project.ts";
 import { createTask, type TaskKey } from "../../../src/contracts/task.ts";
-import { contract, files, filesChanged, implement, offer, type FileChange, type Key, type Module, type Operation, type Options, type Orbit, type Stay } from "../../../src/kernel/index.ts";
+import { contract, files, filesChanged, give, implement, offer, type FileChange, type Key, type Module, type Operation, type Options, type Orbit, type Stay } from "../../../src/kernel/index.ts";
 import { Blank } from "../../../src/modules/detail/blank.ts";
 import { Desk, type DeskPorts, type Shown } from "../../../src/modules/detail/desk.ts";
 import type { Page } from "../../../src/modules/detail/page.ts";
@@ -15,12 +16,21 @@ import { VaultFiles } from "../document/harness.ts";
 
 type Told = Parameters<DeskPorts["tell"]>[0];
 
-export async function open({ team = false, person = "ada", world = new World(5), notes = {} }: { readonly team?: boolean; readonly person?: string; readonly world?: World; readonly notes?: Readonly<Record<string, number>> } = {}) {
+export async function open({ team = false, person = "ada", world = new World(5), notes = {}, verified }: { readonly verified?: ReadonlySet<string>; readonly team?: boolean; readonly person?: string; readonly world?: World; readonly notes?: Readonly<Record<string, number>> } = {}) {
   let emit: (change: FileChange) => void = () => {};
   const vault = new VaultFiles(() => world.now, change => emit(change));
   for (const [path, changed] of Object.entries(notes)) if (path.endsWith("/")) vault.seedFolder(path.slice(0, -1)); else vault.seed(path, "", changed);
-  const of = contract({ id: "test-vault", name: { zh: "测试仓库", en: "Test vault" }, fixed: true });
-  const signals: Module = { of, load: async () => ({ default: implement(of, context => { emit = change => { if (!context.signal.aborted) context.emit(filesChanged, change); }; return {}; }) }) };
+  const of = contract({ id: "test-vault", name: { zh: "测试仓库", en: "Test vault" }, fixed: true,
+    gives: [give(maintainers, { id: "test-vault.roles", feature: "guard.maintainer-chain", order: -1, data: {} })],
+  });
+  const signals: Module = { of, load: async () => ({ default: implement(of, context => {
+    emit = change => { if (!context.signal.aborted) context.emit(filesChanged, change); };
+    const roles: Maintainers = {
+      maintains: who => verified?.has(who) ?? null, maintained: () => null,
+      people: () => [...verified ?? []], administrator: () => null, watch: () => () => {},
+    };
+    return { gives: { "test-vault.roles": roles } };
+  }) }) };
   const device = new Device(world, [...modules, signals], person), setup = device.setup.bind(device);
   device.setup = () => { const one = setup(); return { ...one, ...team && { workspace: { kind: "team", name: "Press" } }, services: [...one.services ?? [], offer(files, vault.service)] }; };
   const orbit: Orbit = await device.open(), end = new AbortController(), { me } = orbit;

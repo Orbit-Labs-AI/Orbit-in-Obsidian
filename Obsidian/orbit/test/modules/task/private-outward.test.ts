@@ -6,7 +6,7 @@ import { copyLink, detailModule, listChanges } from "../../../src/contracts/deta
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { progress, waiting } from "../../../src/contracts/inbox.ts";
 import { counted } from "../../../src/contracts/metrics.ts";
-import { createProject, getHome, getProject, listProjects, projectModule } from "../../../src/contracts/project.ts";
+import { createProject, getDestination, getHome, getProject, listProjects, listSuggestions, makeProject, openProject, projectModule } from "../../../src/contracts/project.ts";
 import { reference } from "../../../src/contracts/reference.ts";
 import { clipboard } from "../../../src/contracts/services.ts";
 import {
@@ -185,6 +185,11 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
 
   const privHome = (await world.finish(bob.me.call(getHome, { path: "Private/Secret.md" }))).out;
   strictEqual(privHome.home, null, "project.get-home never exposes a private folder home");
+  await rejects(world.finish(sharedRun.call(getDestination, { path: "Private/Secret.md" })), { code: "private" });
+  await rejects(world.finish(colleague.call(openProject, { path: "Private/Secret.md" })), { code: "no-project" });
+  await rejects(world.finish(alice.me.call(makeProject, { path: "Private" })), { code: "private" });
+  const suggested = (await world.finish(sharedRun.call(listSuggestions, {}))).out.suggestions;
+  ok(!suggested.some(one => one.folder === "Private" || one.folder.startsWith("Private/")), "a shared answer cannot suggest private folders");
   const [privWithSharedFile] = (await world.finish(alice.me.call(createTask, { title: "Priv citing shared file", private: true, files: [sharedFile] }))).out.tasks as [TaskKey];
   const crossRefs = refCode!([sharedFile], alice.me, "delete");
   const cross = crossRefs.find(r => r.id === privWithSharedFile);
@@ -194,7 +199,7 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
     "task.get", "task.get-description", "task.list", "task.list-deleted", "task.deleted-places",
     "task.write-page", "task.list-checkboxes", "task.checkboxes", "task.update-checkbox", "task.write-line",
     "task.open-source", "task.from-selection", "task.check-line", "task.take-line", "task.make-note", "task.promote-checkbox",
-    "project.list", "project.get", "project.get-home",
+    "project.list", "project.get", "project.get-home", "project.get-destination", "project.list-suggestions", "project.open", "project.open-new",
     "board.open", "board.list", "board.list-views", "board.copy-link", "board.create-member-note", "board.refresh",
     "detail.open", "detail.open-new", "detail.copy-link", "detail.open-note", "detail.list-changes",
   ]);

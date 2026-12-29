@@ -25,7 +25,7 @@ export function rolesOf(row: Project, wrote: Stamp | null, person: string, who: 
 }
 export const lets = (action: Action, roles: ReadonlySet<string>): boolean => projectRights[action].roles.some(role => roles.has(role));
 
-export const maintainerRequired = { zh: "只有维护者可以设置项目文件夹", en: "Only a maintainer can set project folders." };
+export const maintainerRequired = { zh: "只有维护者可以设置项目文件夹、仓库和发布位置", en: "Only a maintainer can set project folders, repositories and publishing destinations." };
 const refused: May = { yes: false, code: "not-allowed", says: { zh: "无法更改这个项目", en: "You cannot change this project." } };
 
 function allowed(row: Project, action: Action, roles: ReadonlySet<string>, deleted: boolean): May {
@@ -43,14 +43,14 @@ export function projectPermission(context: Context, look: Look, row: Project, ac
 
 export function mayChangeProject(change: RecordChange<typeof projects>, by: Actor): May {
   if (change.is === "create") {
-    const { folders, branches, targets } = change.set;
-    return !by.maintains && [folders, branches, targets].some(one => one && Object.keys(one).length) ? refused : { yes: true };
+    const { folders, repositories, branches, targets } = change.set;
+    return !by.maintains && [folders, repositories, branches, targets].some(one => one && Object.keys(one).length) ? refused : { yes: true };
   }
   const who = identities(by.solo ? "solo" : "team", by.person, by.device);
   const roles = rolesOf(change.before, change.wrote("lead"), by.person, who, by.maintains);
   const action = change.is !== "change" ? change.is
     : change.field === "archived" ? change.new ? "archive" : "unarchive"
     : change.field === "lead" || change.field === "members" ? "people"
-    : change.field === "folders" || change.field === "branches" || change.field === "targets" ? "connect" : "update";
+    : change.field === "folders" || change.field === "repositories" || change.field === "branches" || change.field === "targets" ? "connect" : "update";
   return allowed(change.before, action, roles, change.is === "restore");
 }
