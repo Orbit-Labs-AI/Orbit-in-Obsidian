@@ -55,62 +55,67 @@ const refuses = {
   busy: { zh: "请等这次移动结束。", en: "Wait for the current move to finish." },
   overlap: { zh: "所选内容有重叠。", en: "Some of the selected blocks overlap." },
   empty: { zh: "请选择要移动的块。", en: "Choose blocks to move." },
-  changed: { zh: "这些块刚被改过，什么也没有动。", en: "These blocks have just been changed. Nothing was moved." },
-  unsure: { zh: "分不清是哪个块，什么也没有动。", en: "It isn't certain which block is meant. Nothing was moved." },
-  gone: { zh: "这些块已经不在笔记里，什么也没有动。", en: "The blocks are no longer in the note. Nothing was moved." },
-  managed: { zh: "其中有 Orbit 自己维护的内容，请在它自己的页面里移动。", en: "Orbit keeps part of this by itself. Move it on its own page." },
+  changed: { zh: "这些块刚被改过，什么也没有动。", en: "The blocks changed. Nothing moved." },
+  unsure: { zh: "分不清是哪个块，什么也没有动。", en: "The block is ambiguous. Nothing moved." },
+  gone: { zh: "这些块已经不在笔记里，什么也没有动。", en: "The blocks are gone. Nothing moved." },
+  managed: { zh: "其中有 Orbit 自己维护的内容，请在它自己的页面里移动。", en: "Move Orbit-managed content on its own page." },
   same: { zh: "它们已经在那里了。", en: "They stand there already." },
-  private: { zh: "这次运行读过私密内容，不能写进别人能看到的笔记。", en: "This run has read something private and can't write it into a note that others read." },
+  private: { zh: "本次运行读过私密内容，不能写入他人可见的笔记。", en: "This run read private content and can’t write to shared notes." },
 } as const satisfies Record<string, Words>;
 const nameIn = (nameOf: (key: string) => string, note: string) => note.startsWith("file:") ? nameOf(note) : note.replace(/^.*\//, "").replace(/\.md$/, "");
 
+const noteWork = <I extends `compose.${string}`>(id: I) =>
+  ({ id, feature: id, does: "reach", resumes: true, agent: "may", uses: [files, noteLinks] } as const);
+const sample = { file: "Projects/Delta.md", since: "k3f9x2ab01" };
+const sampleBlocks = { ...sample, blocks: ["/7mq2c1xd"] };
+
 export const moveBlocks = operation({
-  id: "compose.move", feature: "compose.move", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  ...noteWork("compose.move"),
   name: { zh: "把块移到另一篇笔记", en: "Move blocks to another note" },
-  what: { zh: "把一篇笔记里的块移到另一篇。脚注、链接、讨论和任务跟着走，每篇笔记撤销一次即可撤回。先写进新笔记，再从原笔记删去，所以中途断开也不会丢字。", en: "Moves blocks from one note to another. Their footnotes, links, threads and tasks go along, and one undo in each note takes it back. They are written into the new note before they leave the old one, so nothing is lost if it breaks off." },
+  what: { zh: "跨笔记移动块及其脚注、链接、讨论和任务。先写后删，中断也不丢失内容。每篇笔记各撤销一次即可还原。", en: "Moves blocks, footnotes, links, threads and tasks between notes. Writes before removing to prevent loss on interruption. Undo once per note to restore." },
   input: shape({ ...from, ...target, leave }),
   output: shape(done),
   says: ({ file: old, blocks, to }, language, nameOf) => language === "zh"
     ? `把 ${blocks.length} 个块从“${nameIn(nameOf, old)}”移到“${nameIn(nameOf, to)}”`
     : `Move ${blocks.length} ${blocks.length === 1 ? "block" : "blocks"} from "${nameIn(nameOf, old)}" to "${nameIn(nameOf, to)}"`,
   refuses,
-  example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", blocks: ["/7mq2c1xd"], to: "Projects/Estuary.md" } },
+  example: { input: { ...sampleBlocks, to: "Projects/Estuary.md" } },
 });
 
 const made = list(shape({ path: file({ zh: "新笔记的路径", en: "Where the new note is" }), title: text(500) }), limits.parts, { zh: "新建的笔记", en: "The notes that were made" });
 export const takeOut = operation({
-  id: "compose.take-out", feature: "compose.take-out", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  ...noteWork("compose.take-out"),
   name: { zh: "把块变成新笔记", en: "Make a new note of blocks" },
-  what: { zh: "把一篇笔记里的块取出来，成为一篇新笔记，并按设置在原处留下链接。", en: "Takes blocks out of a note into a new one and leaves a link in their place, or what the settings say." },
+  what: { zh: "把块移入新笔记，按设置在原处留链接。", en: "Moves blocks to a new note and leaves a link if configured." },
   input: shape({ ...from, title: maybe(text(500, { zh: "新笔记的标题；不写就用第一个小标题或开头几个字", en: "Title of the new note; without it its first heading or its first words" })), folder, leave }),
   output: shape({ ...done, made }),
   says: ({ file: old, title }, language, nameOf) => language === "zh"
     ? `从“${nameIn(nameOf, old)}”取出${title ? `“${title}”` : "几个块"}，成为新笔记`
     : `Make a new note${title ? ` "${title}"` : ""} of blocks from "${nameIn(nameOf, old)}"`,
   refuses,
-  example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", blocks: ["/7mq2c1xd"], title: "Sediment cores" } },
+  example: { input: { ...sampleBlocks, title: "Sediment cores" } },
 });
 
 export const splitNote = operation({
-  id: "compose.split", feature: "compose.split", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  ...noteWork("compose.split"),
   name: { zh: "拆分笔记", en: "Split a note" },
-  what: { zh: "按小标题把一篇笔记拆成几篇，原笔记留下开头和指向各篇的链接。", en: "Makes a note of each section of one level. The old note keeps its beginning and a link to each of them." },
+  what: { zh: "按小标题把一篇笔记拆成几篇，原笔记留下开头和指向各篇的链接。", en: "Splits at one heading level, keeping the introduction and links to each new note." },
   input: shape({
     file: from.file, since: from.since,
     level: maybe(whole(1, 6, { zh: "按第几级小标题拆；不写就用出现两次以上的最高一级", en: "The level of heading at which it is split; without it the highest that stands there more than once" })),
     only: maybe(list(place({ zh: "只拆出这些章节", en: "Only these sections" }), limits.parts)),
     folder, leave,
   }),
-  output: shape({ ...done, made }),
+  output: takeOut.output,
   says: ({ file: old }, language, nameOf) => language === "zh" ? `拆分“${nameIn(nameOf, old)}”` : `Split "${nameIn(nameOf, old)}"`,
   refuses: { ...refuses, "no-headings": { zh: "这篇笔记没有可以拆分的小标题。", en: "This note has no headings to split at." } },
   example: { input: { file: "Projects/Delta.md", level: 2 } },
 });
 
 export const joinNotes = operation({
-  id: "compose.join", feature: "compose.join", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  ...noteWork("compose.join"),
   name: { zh: "合并笔记", en: "Join notes" },
-  what: { zh: "把几篇笔记依次接成一篇，指向它们的链接改到新位置，被并入的笔记进回收站，可以撤回。", en: "Puts notes one after the other into one. Links to them lead to the new place, and the notes that were joined go to the trash, from where they can be taken back." },
+  what: { zh: "依次合并笔记并更新链接。被并入的笔记移至回收站，可撤销。", en: "Joins notes in order, redirects links and moves originals to the trash. Undo restores them." },
   input: shape({
     files: list(file({ zh: "一篇笔记", en: "One note" }), limits.notes, { zh: "哪些笔记，按合并后的顺序", en: "Which notes, in the order in which they are to stand" }),
     into: maybe(file({ zh: "并入哪一篇；不写就是第一篇", en: "The note that takes the others; without it the first" })),
@@ -123,15 +128,15 @@ export const joinNotes = operation({
     : `Join ${files.length} notes into "${nameIn(nameOf, into ?? files[0] ?? "")}"`,
   refuses: {
     ...refuses, few: { zh: "至少要两篇笔记。", en: "It takes two notes at least." },
-    broken: { zh: "有一篇笔记的格式无法原样恢复。请修正后再合并，或保留原笔记。", en: "A source note cannot be restored in its current form. Fix its formatting or keep the originals." },
+    broken: { zh: "有一篇笔记的格式无法原样恢复。请修正后再合并，或保留原笔记。", en: "A note can’t be restored. Fix its formatting or keep the originals." },
   },
   example: { input: { files: ["Projects/Delta.md", "Projects/Estuary.md"] } },
 });
 
 export const showElsewhere = operation({
-  id: "compose.show", feature: "compose.show", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  ...noteWork("compose.show"),
   name: { zh: "在另一篇笔记里显示这个块", en: "Show a block in another note" },
-  what: { zh: "让一个块也出现在另一篇笔记里：live 随原文更新，copy 是现在的文字，注明出处和日期。", en: "Lets a block stand in another note too: `live` follows the original, `copy` is its present text with its source and day." },
+  what: { zh: "在另一篇笔记中显示块：live 随原文更新，copy 保留副本、出处和日期。", en: "Shows a block in another note: `live` tracks changes; `copy` includes the source and date." },
   input: shape({
     file: from.file, since: from.since, block: place({ zh: "哪个块", en: "Which block" }), ...target,
     as: maybe(one({ live: { zh: "随原文更新", en: "Follows the original" }, copy: { zh: "现在的文字，注明出处", en: "Its present text, with its source" } })),
@@ -141,13 +146,13 @@ export const showElsewhere = operation({
     ? `在“${nameIn(nameOf, to)}”里显示“${nameIn(nameOf, old)}”的一个块`
     : `Show a block of "${nameIn(nameOf, old)}" in "${nameIn(nameOf, to)}"`,
   refuses,
-  example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", block: "/7mq2c1xd", to: "Projects/Estuary.md" } },
+  example: { input: { ...sample, block: "/7mq2c1xd", to: "Projects/Estuary.md" } },
 });
 
 export const editThrough = operation({
-  id: "compose.edit-through", feature: "compose.edit-through", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  ...noteWork("compose.edit-through"),
   name: { zh: "在引用处修改原文", en: "Edit the original at an embed" },
-  what: { zh: "修改独占一段的实时引用所指的原文，保留块编号。副本不能这样修改。", en: "Changes the one original of a standalone live embed, keeping its block ID. Copies cannot be edited this way." },
+  what: { zh: "通过独占一段的实时引用修改原文，保留块编号。副本不适用。", en: "Edits the source of a standalone live embed, preserving its block ID. Not for copies." },
   input: shape({ file: from.file, at: place({ zh: "引用的位置", en: "Place of the embed" }), since: since({ zh: "引用所在笔记的版本", en: "Version of the note containing the embed" }), sourceSince: from.since, text: text(200_000, { zh: "新的原文，不含块编号", en: "Replacement Markdown without the block ID" }) }),
   output: showElsewhere.output,
   says: ({ file }, language, nameOf) => language === "zh" ? `修改“${nameIn(nameOf, file)}”中引用的原文` : `Edit the original embedded in “${nameIn(nameOf, file)}”`,
@@ -156,13 +161,13 @@ export const editThrough = operation({
 });
 
 export const undoWork = operation({
-  id: "compose.undo", feature: "compose.undo", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  ...noteWork("compose.undo"),
   name: { zh: "撤回整理", en: "Take a piece of work back" },
-  what: { zh: "把移动、拆分或合并整个撤回：内容、讨论、任务和链接都回到原处。之后有人改过的部分留着，并说明是哪些。", en: "Takes a move, a split or a join back as a whole: the text, threads, tasks and links go back to where they were. What somebody has changed since stays, and is named." },
+  what: { zh: "撤销移动、拆分或合并，还原内容、讨论、任务和链接。保留并列出后续改动。", en: "Undoes a move, split or join, restoring text, threads, tasks and links. Preserves and lists later edits." },
   input: shape({ work }),
   output: shape({ stayed: done.stayed }),
   says: ({ work: which }, language, nameOf) => language === "zh" ? `撤回：${nameOf(which)}` : `Take back: ${nameOf(which)}`,
-  refuses: { "no-work": { zh: "这台设备上没有这一次的记录。", en: "This device knows nothing of this piece of work." } },
+  refuses: { "no-work": { zh: "这台设备上没有这一次的记录。", en: "No record on this device." } },
 });
 
 const states = one({
@@ -175,7 +180,8 @@ const states = one({
 });
 const acts = one({ edit: { zh: "修改原文", en: "Edit original" }, move: { zh: "移动", en: "Move" }, "take-out": { zh: "取出", en: "Take out" }, split: { zh: "拆分", en: "Split" }, join: { zh: "合并", en: "Join" }, show: { zh: "引用", en: "Show elsewhere" } });
 /** Each step is one write into one note under a key of its own. It is kept before it runs, so that after a crash one knows what may have happened. */
-const change = shape({ from: whole(0, 50_000_000), to: whole(0, 50_000_000), insert: text(5_000_000) });
+const position = whole(0, 50_000_000);
+const change = shape({ from: position, to: position, insert: text(5_000_000) });
 const changes = list(change, 5_000);
 export const workStep = shape({
   does: one({ write: { zh: "写入", en: "Write" }, make: { zh: "新建", en: "Make" }, trash: { zh: "进回收站", en: "To the trash" } }),
@@ -188,8 +194,8 @@ export const workStep = shape({
 });
 export type WorkStep = Of<typeof workStep>;
 /** What this device has under way or has done. The words of the notes stay on this device. */
-const position = whole(0, 50_000_000);
-const pair = shape({ was: text(400), is: text(400), start: maybe(position), end: maybe(position), now: maybe(position), until: maybe(position) });
+const offset = maybe(position);
+const pair = shape({ was: text(400), is: text(400), start: offset, end: offset, now: offset, until: offset });
 const pairs = list(pair, limits.blocks);
 const route = shape({ source: position, target: position, version: text(80), blocks: pairs });
 export type Route = Of<typeof route>;
@@ -208,19 +214,22 @@ export type Work = Of<typeof keepWork.input>;
 export const keepWork = operation({
   id: "compose.set-work", feature: "compose.recover", does: "write", silent: true, agent: "never",
   name: { zh: "记下整理的进度", en: "Keep how far a piece of work is" },
-  what: { zh: "由模块自己在写每篇笔记前后记下进度，断开后接着做完或说明现状。", en: "By the module itself, before and after each note is written, so that it can go on after a crash or say how things stand." },
+  what: { zh: "模块在每篇笔记写入前后记录进度，中断后继续或报告状态。", en: "The module records progress before and after each write for crash recovery and reporting." },
   input: shape({ work, ...works.fields }),
   refuses: { "not-prepared": { zh: "只能记录正在进行的整理。", en: "Only work in progress can be recorded." } },
   writes: [writes(works, { create: true, fields: ["state", "steps", "pairs", "along", "stayed", "agent", "tracked"] })],
 });
 
 
+const oldNote = key("file", { zh: "原来的笔记", en: "The old note" });
+const newNote = key("file", { zh: "现在的笔记", en: "The note where they are" });
+
 /** Where blocks went, for everything that hangs on them: comments and tasks follow it on each device, and so does a link to the block. It holds places and no words. */
 export const moves = collection({
   id: "compose.moves", feature: "compose.follow", name: { zh: "移动过的块", en: "Blocks that moved" },
   key: { move: key("move") },
   fields: {
-    from: maybe(key("file", { zh: "原来的笔记", en: "The old note" })), to: maybe(key("file", { zh: "现在的笔记", en: "The note where they are" })),
+    from: maybe(oldNote), to: maybe(newNote),
     version: text(80), blocks: pairs, back: maybe(flag({ zh: "已经撤回", en: "It was taken back" })),
   },
   quiet: ["back"],
@@ -228,10 +237,10 @@ export const moves = collection({
 export const tellMoved = operation({
   id: "compose.tell-moved", feature: "compose.follow", does: "write", agent: "may",
   name: { zh: "说明块移到了哪里", en: "Tell where blocks went" },
-  what: { zh: "由模块自己在两篇笔记都写好之后调用，让讨论、任务和链接跟过去。", en: "By the module itself once both notes are written, so that threads, tasks and links follow." },
-  input: shape({ move: key("move"), from: key("file", { zh: "原来的笔记", en: "The old note" }), to: key("file", { zh: "现在的笔记", en: "The note where they are" }), version: moves.fields.version, blocks: moves.fields.blocks, back: moves.fields.back }),
+  what: { zh: "由模块自己在两篇笔记都写好之后调用，让讨论、任务和链接跟过去。", en: "The module reports both writes so threads, tasks and links can follow." },
+  input: shape({ move: key("move"), from: oldNote, to: newNote, version: moves.fields.version, blocks: moves.fields.blocks, back: moves.fields.back }),
   writes: [writes(moves, { create: true, fields: ["back"] })],
-  refuses: { "not-prepared": { zh: "只有两篇笔记中的改动都已核实才能记录移动。", en: "A move can be recorded only once the changes in both notes are verified." } },
+  refuses: { "not-prepared": { zh: "只有两篇笔记中的改动都已核实才能记录移动。", en: "Verify both changes before recording the move." } },
   says: ({ from: old, to, back }, language, nameOf) => {
     const [a, b] = back ? [to, old] : [old, to];
     return language === "zh" ? `块从“${nameOf(a)}”移到“${nameOf(b)}”` : `Blocks went from "${nameOf(a)}" to "${nameOf(b)}"`;
@@ -241,16 +250,16 @@ export const moved = event({ id: "compose.moved", feature: "compose.follow", nam
 export const movedBack = event({ id: "compose.moved-back", feature: "compose.follow", name: { zh: "移动已撤回", en: "A move was taken back" }, of: moves, is: "changed", fields: ["back"], to: { back: [true] } });
 
 export const resumeWork = operation({
-  id: "compose.recover", feature: "compose.recover", does: "reach", resumes: true, agent: "may", uses: [files, noteLinks],
+  ...noteWork("compose.recover"),
   name: { zh: "检查中断的整理", en: "Check interrupted work" },
-  what: { zh: "由 Orbit 在启动时检查两篇笔记，只有原文没有变化时才继续。", en: "Orbit checks both notes at startup and continues only if the original is unchanged." },
-  input: shape({ work }), says: (_, language) => language === "zh" ? "检查中断的整理" : "Check interrupted work",
+  what: { zh: "由 Orbit 在启动时检查两篇笔记，只有原文没有变化时才继续。", en: "At startup Orbit checks both notes and resumes only if the source is unchanged." },
+  input: undoWork.input, says: (_, language) => language === "zh" ? "检查中断的整理" : "Check interrupted work",
 });
 
 export const listWorks = operation({
   id: "compose.list", feature: "compose.recover", does: "read", agent: "may",
   name: { zh: "列出最近的整理", en: "List recent work on notes" },
-  what: { zh: "列出这台设备上最近的移动、拆分与合并，以及哪些没有做完。", en: "Lists what was moved, split and joined on this device lately, and what isn't finished." },
+  what: { zh: "列出这台设备上最近的移动、拆分与合并，以及哪些没有做完。", en: "Lists recent moves, splits and joins on this device, including unfinished work." },
   input: shape({ open: maybe(flag({ zh: "只看没有做完的", en: "Only what isn't finished" })) }),
   output: shape({ works: list(shape({ work, does: acts, title: works.fields.title, state: states, paths: list(file({ zh: "涉及的笔记", en: "The notes that it touched" }), limits.steps) }), 200) }),
   example: { input: { open: true } },
@@ -276,13 +285,14 @@ const openAs = one({ move: { zh: "移到另一篇笔记", en: "Move to another n
 export const openCompose = operation({
   id: "compose.open", feature: "compose.choose", does: "read", agent: "may",
   name: { zh: "整理笔记", en: "Rearrange notes" },
-  what: { zh: "打开选择：移到哪里、拆成哪几篇，或合并哪几篇。", en: "Opens the choice: where to move, what to split, or what to join." },
+  what: { zh: "打开选择：移到哪里、拆成哪几篇，或合并哪几篇。", en: "Choose a destination or notes to split or join." },
   input: shape({ as: openAs, path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })), paths: maybe(list(text(1_100), limits.notes, { zh: "哪些笔记", en: "Which notes" })) }),
 });
 const icon = { move: "corner-up-right", split: "scissors", join: "combine", show: "copy-plus" } as const;
 export const composeDialog = dialog({ id: "compose.window", feature: "compose.choose", name: { zh: "整理笔记", en: "Rearrange notes" }, icon: "scissors", size: "medium", input: openCompose.input });
 
-const splitName = { zh: "按小标题拆分…", en: "Split at headings…" }, joinName = { zh: "合并笔记…", en: "Join notes…" };
+const split = { input: { as: "split" }, icon: icon.split, name: { zh: "按小标题拆分…", en: "Split at headings…" } } as const;
+const join = { input: { as: "join" }, icon: icon.join, name: { zh: "合并笔记…", en: "Join notes…" } } as const;
 export const composeModule = contract({
   id: "compose",
   name: { zh: "块复用", en: "Block reuse" },
@@ -296,19 +306,19 @@ export const composeModule = contract({
   collections: [works, moves], settings: [leaveSetting], events: [moved, movedBack],
   operations: { editThrough, joinNotes, listWorks, moveBlocks, openCompose, resumeWork, keepWork, showElsewhere, splitNote, takeOut, tellMoved, undoWork },
   gives: [
-    way("menu", openCompose, { id: "compose.join-files", at: "files", only: ["note"], group: "change", icon: icon.join, input: { as: "join" }, name: joinName }),
-    command(openCompose, { id: "compose.join-notes", input: { as: "join" }, name: joinName, needs: "note", icon: icon.join }),
+    way("menu", openCompose, { id: "compose.join-files", at: "files", only: ["note"], group: "change", ...join }),
+    command(openCompose, { id: "compose.join-notes", ...join, needs: "note" }),
     command(openCompose, { id: "compose.move-blocks", input: { as: "move" }, name: { zh: "把所选内容移到另一篇笔记…", en: "Move the selection to another note…" }, needs: "note", icon: icon.move }),
     way("menu", openCompose, { id: "compose.move-here", at: "editor", group: "change", icon: icon.move, input: { as: "move" }, name: { zh: "移到另一篇笔记…", en: "Move to another note…" } }),
     give(managedNotes, { id: "compose.notes", feature: "compose.move", data: {} }),
     give(startsWithOrbit, { id: "compose.recover", feature: "compose.recover", data: null }),
     way("menu", openCompose, { id: "compose.show-here", at: "editor", group: "copy", icon: icon.show, input: { as: "show" }, name: { zh: "在另一篇笔记里显示…", en: "Show in another note…" } }),
-    way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", icon: icon.split, input: { as: "split" }, name: splitName }),
-    command(openCompose, { id: "compose.split-note", input: { as: "split" }, name: splitName, needs: "note", icon: icon.split }),
+    way("menu", openCompose, { id: "compose.split-file", at: "file", only: ["note"], group: "change", ...split }),
+    command(openCompose, { id: "compose.split-note", ...split, needs: "note" }),
     composeDialog,
   ],
   skill: {
-    zh: "要把内容从一篇笔记搬到另一篇时，用 compose.move、compose.take-out、compose.split 或 compose.join，不要自己复制再删除：那样脚注、链接、讨论和任务会留在原处。做完把 along 和 stayed 用一句话告诉使用者；需要撤回时用 compose.undo。",
-    en: "To bring text from one note to another use compose.move, compose.take-out, compose.split or compose.join. Never copy and delete by hand: footnotes, links, threads and tasks would stay behind. Tell the person in one sentence what `along` and `stayed` say; compose.undo takes it back.",
+    zh: "跨笔记移动请用 compose.move、compose.take-out、compose.split 或 compose.join。勿手动复制再删除，以免遗漏脚注、链接、讨论和任务。用一句话向用户说明 along 和 stayed。撤销用 compose.undo。",
+    en: "Use compose.move, compose.take-out, compose.split or compose.join across notes. Don’t copy then delete: footnotes, links, threads and tasks won’t follow. Summarize `along` and `stayed` in one sentence. Undo with compose.undo.",
   },
 });
