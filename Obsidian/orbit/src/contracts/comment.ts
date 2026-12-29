@@ -2,9 +2,11 @@ import { itemSources } from "./search.ts";
 import { followers, followWords } from "./compose-follow.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import { itemRules } from "./comment-items.ts";
+import { sightRule } from "./access.ts";
+import { itemRules, longest, names, namesFit, said, sourceOf, wording, type Said } from "./comment-items.ts";
+import { messages, replyWaits, seesMessage, waitOf, type MessageKey } from "./message-records.ts";
 import { beside, tasks } from "./task.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, followAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
@@ -20,26 +22,8 @@ export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
 export type SelectionKey = Key<"selection">;
 
-export const longest = 20_000;
+export { longest, namesFit, said, sourceOf, type Said };
 export const mostPassages = 20;
-
-const names = list(
-  shape({ from: whole(0, longest), to: whole(0, longest), target: json(2_000) }),
-  100,
-  { zh: "文字中点到的人、Agent、笔记和条目；粘贴的名字不算", en: "Who and what the words name, as it was picked; a pasted name is only text" },
-);
-
-const wording = text(longest, { zh: "评论的内容，Markdown", en: "The words, in Markdown" });
-
-export const said = shape({ text: wording, names });
-export type Said = Of<typeof said>;
-
-const splits = (text: string, at: number) => /[\uD800-\uDBFF]/.test(text[at - 1] ?? "") && /[\uDC00-\uDFFF]/.test(text[at] ?? "");
-export const namesFit = ({ text, names }: Said): boolean => names.every(({ from, to }) =>
-  Number.isSafeInteger(from) && Number.isSafeInteger(to) && from >= 0 && from < to && to <= text.length && !splits(text, from) && !splits(text, to));
-
-export const sourceOf = <K extends string>(kind: K, sending: string): Key<K> =>
-  `${kind}:${digest(JSON.stringify([sending, kind]))}` as Key<K>;
 
 export const commentOf = (sending: string): CommentKey => sourceOf("comment", sending);
 
@@ -932,7 +916,20 @@ export const commentModule = contract({
     give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
+    sightRule(threads, ({ before, other }, by) => {
+      if (!before.on.startsWith("message:")) return true;
+      const parent = other(messages, before.on as MessageKey)?.before;
+      return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
+    }, [messages, replyWaits], { solo: true }),
+    sightRule(comments, ({ before, other }, by) => {
+      if (!before.thread) return true;
+      const thread = other(threads, before.thread)?.before;
+      if (!thread) return false;
+      if (!thread.on.startsWith("message:")) return true;
+      const parent = other(messages, thread.on as MessageKey)?.before;
+      return parent !== undefined && seesMessage(parent, by, person => other(replyWaits, waitOf(parent.message, person)) !== null);
+    }, [threads, messages, replyWaits], { solo: true }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review", "message"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },
