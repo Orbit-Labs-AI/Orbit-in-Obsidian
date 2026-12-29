@@ -5,6 +5,7 @@ import {
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type Draw, type Gesture, type Item, type Key, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
@@ -12,11 +13,12 @@ import {
   ActionRow, AlertBar, asWritten, Button, confirm, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
+import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import type { TargetPrivacy } from "../../../shared/privacy.ts";
 import { matchesScope } from "../privacy.ts";
 import {
-  authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, resolveIdentity, standingOf,
-  type IdentitySource, taskBarrier,
+  canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, resolveIdentity, standingOf, taskBarrier,
+  type IdentitySource,
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
@@ -130,7 +132,19 @@ function windowOf(
     return key ? taskBarrier(stay.workspace, key, taskRow.value) : null;
   });
   const readOnly = () => Boolean(barrier.value);
-  const credit = derived(() => creditFor(device, resolveIdentity(identity)));
+  const identityNow = state<IdentityReads | undefined>(undefined);
+  const identityTick = state(0);
+  life.own(stay.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow.value = undefined; return; }
+    if (item.code) { identityNow.value = item.code; return; }
+    void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
+  }));
+  stay.on(identityChanged, () => { identityTick.value += 1; });
+  const credit = derived(() => {
+    void identityTick.value;
+    return creditFor(device, resolveIdentity(identity) ?? identityNow.value);
+  });
   const canWrite = (row: ThreadRow) => !barrier.value && matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
   const canRestore = (row: CommentRow) => {
     const parent = row.thread && stay.get(threads, row.thread);
@@ -168,26 +182,33 @@ function windowOf(
     return (id: ThreadKey) => projectThread(stay, byId.get(id), live.get(id) ?? [], gone.get(id) ?? []);
   };
 
-  const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string } => {
+  const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string; readonly you: boolean } => {
+    void identityTick.value;
     const resolvedIdentity = resolveIdentity(identity);
-    if (resolvedIdentity?.byline) {
-      const b = resolvedIdentity.byline(made);
-      return {
-        author: b.agent
-          ? { kind: "agent", name: b.agent.name, ...(b.agent.model ? { model: b.agent.model } : {}), ...(b.you ? {} : { behalf: b.name }) }
-          : { kind: b.you ? "me" : "person", name: b.name },
-        label: b.agent ? b.agent.name : b.name,
-      };
-    }
-    const cur = credit.value, resolved = authorPerson(made, cur), agent = made.by?.agent;
-    const me = resolved !== null && myIdsFor(stay.by, cur.mine).has(resolved);
-    const known = resolved === null ? say(words.somebody) : stay.nameOf(resolved);
-    const personLabel = me && known === resolved ? say(words.me) : known;
-    const agentLabel = agent ? (agentName?.(made) ?? say(words.agent)) : undefined;
-    return {
-      author: agent ? { kind: "agent", name: agentLabel!, ...(me ? {} : { behalf: personLabel }) } : { kind: me ? "me" : "person", name: personLabel },
-      label: agent ? agentLabel! : personLabel,
-    };
+    const reads: AuthorIdentity | undefined = resolvedIdentity?.byline ? {
+      byline: wrote => {
+        const found = resolvedIdentity.byline!(wrote);
+        const sure = "sure" in found && typeof found.sure === "string"
+          ? found.sure as ReturnType<IdentityReads["byline"]>["sure"]
+          : (found.you || found.person !== null ? "known" : "open");
+        return { ...found, sure };
+      },
+      ...(resolvedIdentity.mine ? { mine: () => resolvedIdentity.mine!() } : {}),
+    } : identityNow.value;
+    const named = nameAuthor(made, {
+      me: stay.me,
+      workspace: stay.workspace.kind,
+      device,
+      identity: reads,
+      nameOf: id => stay.nameOf(id),
+      agentName: agentName ? () => agentName(made) : undefined,
+    });
+    const name = say(named.name);
+    const behalf = named.behalf ? say(named.behalf) : undefined;
+    const author: ThreadAuthor = named.kind === "agent"
+      ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
+      : { kind: named.kind, name };
+    return { author, label: say(authorLabel(named)), you: named.you };
   };
 
   const doRestore = async (kind: "comment" | "thread", row: CommentRow | ThreadRow) => {
@@ -476,7 +497,7 @@ function windowOf(
       h(ActionRow, { key: "about", label: words.doable, ...endActions.length > 0 ? { end: endActions } : {} }, back, canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages && h(Button, { key: "add", icon: "plus", label: words.another, onPress: () => away(() => choose({ on: row.on, thread })) })),
       deleter && h(AlertBar, {
         key: "deleted-before-reply",
-        text: fill(words.deletedBeforeReply, { person: deleter.author.kind === "me" ? words.you : deleter.label }),
+        text: fill(words.deletedBeforeReply, { person: deleter.you ? words.you : deleter.label }),
         ...writable ? { exits: [{ label: words.keepThread, onPress: () => doRestore("thread", row) }] } : {},
       }),
       !barrier.value && !writable && (scope === "unknown"
