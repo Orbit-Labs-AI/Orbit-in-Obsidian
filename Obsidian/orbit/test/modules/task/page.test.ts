@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { act, items, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, getTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { Page, type Note } from "../../../src/modules/detail/page.ts";
 import { contract, implement, type Module, type Orbit, type Refusal, type Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
@@ -50,6 +50,29 @@ test("every field of a task that is set on its page is stored by its operation, 
   }
   await on(field("description")(page.here.item, "# Why\n- [ ] draw it"));
   deepStrictEqual(page.here.texts["description"], { text: "# Why\n- [ ] draw it", revision: page.here.item.revision });
+});
+
+test("Repeat on a task page uses its own operation; only a repeating task offers Skip", { tags: ["task.repeat"] }, async () => {
+  const { on, open, make, me } = await desk();
+  const [task] = await make({ title: "File accounts", due: "2027-01-31" });
+  const page = await open(task!);
+  strictEqual(page.step("skip"), undefined);
+  const repeat = { from: "due", rule: { frequency: "monthly", monthDay: -1 } };
+  const save = field("repeat")(page.here.item, repeat);
+  strictEqual(save.by.id, "task.set-repeat");
+  await on(save);
+  deepStrictEqual(page.here.values["repeat"], repeat);
+  await on(answer(page.step("skip")));
+  deepStrictEqual([...me.all(tasks)].map(row => [row.status, row.due]).sort(), [["canceled", "2027-01-31"], ["todo", "2027-02-28"]]);
+});
+
+test("A saved working-day rule warns on the page when a year is missing, and a Monday–Friday rule does not", async () => {
+  const { on, open, make } = await desk();
+  const [task] = await make({ title: "File accounts", due: "2028-01-07", repeat: { from: "due", rule: { frequency: "daily", onNonWorking: "skip" } } });
+  const page = await open(task!);
+  ok(page.here.lines.some(line => line.words.en.includes("2028") && line.words.zh.includes("2028")));
+  await on(field("repeat")(page.here.item, { from: "due", rule: { frequency: "weekly", weekdays: [1, 2, 3, 4, 5] } }));
+  strictEqual(page.here.lines.length, 0);
 });
 
 test("in a team who accepts and who may change it are set and taken back through their own operations", async () => {
@@ -108,7 +131,7 @@ test("only what the rights of the owner allow is offered, in every state, and wh
   strictEqual(mine.here.next, undefined);
   strictEqual(his.here.next, "start");
   deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit", "give-back"]);
-  deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "start", "subtasks", "tags", "title"]);
+  deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "repeat", "start", "subtasks", "tags", "title"]);
   deepStrictEqual(mine.here.mayNot, []);
   for (const step of ["start", "submit", "send-back", "finish", "reopen", "cancel"]) {
     for (const one of mine.here.steps) ok((taskRights[one.id as "finish"].from as readonly string[]).includes(orbit.me.get(tasks, key!)!.status), one.id);
@@ -435,4 +458,23 @@ test("in the dialog, Restore brings back a grandchild below a live edited middle
   strictEqual(adaOrbit.me.get(tasks, middle)!.title, "Canceled part");
   await world.finish(page.leave());
   for (const device of devices) await device.close();
+});
+
+test("work-18: getTask output schema describes estimate as working days", () => {
+  const fields = (getTask.output.json["properties"] as Record<string, Record<string, unknown>>)["fields"]!;
+  const oneOf = fields["anyOf"] as Record<string, unknown>[];
+  const props = oneOf.find(one => "properties" in one)!["properties"] as Record<string, Record<string, unknown>>;
+  const estimateDesc = JSON.stringify(props["estimate"]);
+  ok(/working days/i.test(estimateDesc), estimateDesc);
+});
+
+test("work-15: choices on an unwatched Stay reflect tasks and tags created afterwards", async () => {
+  const { orbit, me, make, code } = await desk();
+  const ctrl = new AbortController(), stay = orbit.stay(me, ctrl.signal);
+  deepStrictEqual(code.choices("tags", null, stay), []);
+  deepStrictEqual(code.choices("parent", null, stay), []);
+  await make({ title: "Later task", tags: ["later-tag"] });
+  ok(code.choices("tags", null, stay).some(one => one.title === "later-tag"));
+  ok(code.choices("parent", null, stay).some(one => one.title === "Later task"));
+  ctrl.abort();
 });

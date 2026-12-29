@@ -26,7 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 6
     outputs:
-      full_tests: ${{ steps.check.outputs.full_tests }}
+      test_groups: ${{ steps.check.outputs.test_groups }}
+      test_mode: ${{ steps.check.outputs.test_mode }}
       windows_checks: ${{ steps.check.outputs.windows_checks }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,11 +49,11 @@ jobs:
   package-tests:
     name: Tests (${{ matrix.group }})
     needs: [fast]
-    if: needs.fast.outputs.full_tests == 'true'
+    if: needs.fast.outputs.test_groups != '[]' && needs.fast.outputs.test_groups != ''
     strategy:
       fail-fast: false
       matrix:
-        group: [kernel, modules, ui, rest]
+        group: ${{ fromJSON(needs.fast.outputs.test_groups) }}
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -66,7 +67,9 @@ jobs:
           package-manager-cache: false
       - name: Run package test group
         env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
           CI_TEST_GROUP: ${{ matrix.group }}
+          CI_TEST_MODE: ${{ needs.fast.outputs.test_mode }}
         run: node scripts/ci.mjs --phase group
 
   windows:
@@ -136,7 +139,8 @@ jobs:
         env:
           FAST_RESULT: ${{ needs.fast.result }}
           TESTS_RESULT: ${{ needs.package-tests.result }}
-          FULL_TESTS: ${{ needs.fast.outputs.full_tests }}
+          TEST_GROUPS: ${{ needs.fast.outputs.test_groups }}
+          TEST_MODE: ${{ needs.fast.outputs.test_mode }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
           WINDOWS_CHECKS: ${{ needs.fast.outputs.windows_checks }}
           CROSS_PLATFORM_RESULT: ${{ needs.cross-platform.result }}
@@ -152,18 +156,26 @@ jobs:
             echo "Fast checks did not succeed: $FAST_RESULT" >&2
             exit 1
           fi
-          if [ "$FULL_TESTS" = "true" ]; then
+          if [ "$TEST_MODE" = "full" ] || [ "$TEST_MODE" = "changed" ]; then
+            if [ -z "$TEST_GROUPS" ] || [ "$TEST_GROUPS" = "[]" ]; then
+              echo "Missing test_groups for $TEST_MODE package tests" >&2
+              exit 1
+            fi
             if [ "$TESTS_RESULT" != "success" ]; then
               echo "Parallel package test groups did not succeed: $TESTS_RESULT" >&2
               exit 1
             fi
-          elif [ "$FULL_TESTS" = "false" ]; then
+          elif [ "$TEST_MODE" = "inline" ]; then
+            if [ "$TEST_GROUPS" != "[]" ]; then
+              echo "Unexpected test_groups for inline mode: $TEST_GROUPS" >&2
+              exit 1
+            fi
             if [ "$TESTS_RESULT" != "skipped" ]; then
               echo "Unexpected package test state: $TESTS_RESULT" >&2
               exit 1
             fi
           else
-            echo "Missing full_tests output from fast checks" >&2
+            echo "Missing or invalid test_mode output from fast checks: $TEST_MODE" >&2
             exit 1
           fi
           if [ "$WINDOWS_CHECKS" != "true" ] && [ "$WINDOWS_CHECKS" != "false" ]; then

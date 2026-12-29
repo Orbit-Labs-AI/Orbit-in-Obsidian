@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -262,4 +263,10 @@ test("test filters select a filename fragment or one exact path and reject typos
   assert.deepEqual(namedTests(root, ["unit"]), ["test/a/unit.test.ts", "test/b/unit.test.ts"]);
   assert.deepEqual(namedTests(root, ["test/b/unit.test.ts", "extra"]), ["test/b/extra.test.ts", "test/b/unit.test.ts"]);
   assert.throws(() => namedTests(root, ["unit", "missing"]), /missing/);
+});
+
+test("CLI --list prints matching test paths without running them", () => {
+  const script = join(import.meta.dirname, "../../scripts/test.ts");
+  const out = execFileSync(process.execPath, [script, "--list", "test/build/selection.test.ts"], { encoding: "utf8" });
+  assert.deepEqual(out.trim().split(/\r?\n/), ["test/build/selection.test.ts"]);
 });

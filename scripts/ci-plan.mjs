@@ -1,9 +1,16 @@
 import { posix } from "node:path";
 
+import { APPROVED_LICENSES } from "../Obsidian/orbit/scripts/licenses.ts";
+
+export { APPROVED_LICENSES };
 export { PACKAGE_TEST_PATTERN } from "../Obsidian/orbit/scripts/test-files.ts";
-export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui", "rest"];
-const namedPackageTestGroups = new Set(["kernel", "modules", "ui"]);
-const approved = new Set(["MIT", "ISC", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "0BSD", "CC0-1.0", "BlueOak-1.0.0", "Unlicense"]);
+export const PACKAGE_TEST_GROUPS = ["kernel", "modules", "ui-1", "ui-2", "ui-3", "rest"];
+const uiPageGroups = new Map([
+  ["test/ui/page-actions.test.ts", "ui-1"],
+  ["test/ui/page-parts.test.ts", "ui-2"]
+]);
+const uiGroups = new Set(["ui-1", "ui-2", "ui-3"]);
+const uiPageTest = /^test\/ui\/page-[^/]+\.test\.[cm]?[jt]s$/;
 const testFile = /\.test\.[cm]?[jt]s$/;
 const codeFile = /\.[cm]?[jt]s$/;
 const infra = /^(?:scripts\/|\.github\/|\.githooks\/|\.[^/]+$)/;
@@ -22,7 +29,9 @@ export function packageTestGroupOf(file) {
   const parts = file.split("/");
   if (parts[0] !== "test") throw new Error(`Expected path under test/: ${file}`);
   const folder = parts.length > 2 ? parts[1] : null;
-  return folder && namedPackageTestGroups.has(folder) ? folder : "rest";
+  if (folder === "kernel" || folder === "modules") return folder;
+  if (folder === "ui") return uiPageGroups.get(file) ?? "ui-3";
+  return "rest";
 }
 
 export function partitionPackageTests(files) {
@@ -31,6 +40,18 @@ export function partitionPackageTests(files) {
     groups[packageTestGroupOf(file)].push(file);
   }
   return groups;
+}
+
+export function hostedTestGroups(files, fullTests = false) {
+  if (fullTests) return [...PACKAGE_TEST_GROUPS];
+  const unique = [...new Set(files)].sort();
+  if (!unique.length) return [];
+  const groups = partitionPackageTests(unique);
+  const active = PACKAGE_TEST_GROUPS.filter(name => groups[name].length > 0);
+  const uiPageCount = unique.filter(file => uiPageTest.test(file)).length;
+  const hasUiGroup = active.some(name => uiGroups.has(name));
+  if (uiPageCount > 1 || (hasUiGroup && active.length > 1)) return active;
+  return [];
 }
 
 export function checkLicenses(manifests, lock) {
@@ -45,7 +66,7 @@ export function checkLicenses(manifests, lock) {
   for (const [name, entry] of Object.entries(packages)) {
     if (!name) continue;
     if (entry.link || !name.startsWith("node_modules/")) throw new Error(`Unexpected local dependency: ${name}`);
-    if (!approved.has(entry.license)) throw new Error(`Review license: ${name} (${entry.license ?? "missing"})`);
+    if (!APPROVED_LICENSES.has(entry.license)) throw new Error(`Review license: ${name} (${entry.license ?? "missing"})`);
   }
 }
 

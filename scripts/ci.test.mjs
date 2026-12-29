@@ -5,9 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { APPROVED_LICENSES as ORBIT_APPROVED_LICENSES } from "../Obsidian/orbit/scripts/licenses.ts";
 import { namedTests } from "../Obsidian/orbit/scripts/test-files.ts";
 import {
+  APPROVED_LICENSES,
   checkLicenses,
+  hostedTestGroups,
   PACKAGE_TEST_GROUPS,
   packageTestGroupOf,
   partitionPackageTests,
@@ -270,7 +273,7 @@ test("registry, contract and module feature changes trigger check:registry and t
   assert.equal(readmeOnly.registryTests, false);
 });
 
-test("four test groups partition every file discovered by Obsidian/orbit/scripts/test-files.ts with zero overlap and zero omissions", () => {
+test("six test groups partition every file discovered by Obsidian/orbit/scripts/test-files.ts with zero overlap and zero omissions", () => {
   const orbitDir = fileURLToPath(new URL("../Obsidian/orbit", import.meta.url));
   const runnerSource = readFileSync(new URL("../Obsidian/orbit/scripts/test.ts", import.meta.url), "utf8");
   assert.match(runnerSource, /from\s+"\.\/test-files\.ts"/);
@@ -282,7 +285,7 @@ test("four test groups partition every file discovered by Obsidian/orbit/scripts
 
   const groups = partitionPackageTests(discovered);
   assert.deepEqual(Object.keys(groups), PACKAGE_TEST_GROUPS);
-  assert.deepEqual(PACKAGE_TEST_GROUPS, ["kernel", "modules", "ui", "rest"]);
+  assert.deepEqual(PACKAGE_TEST_GROUPS, ["kernel", "modules", "ui-1", "ui-2", "ui-3", "rest"]);
 
   const seen = new Map();
   for (const name of PACKAGE_TEST_GROUPS) {
@@ -294,6 +297,8 @@ test("four test groups partition every file discovered by Obsidian/orbit/scripts
       seen.set(file, name);
       if (name === "rest") {
         assert.ok(!file.startsWith("test/kernel/") && !file.startsWith("test/modules/") && !file.startsWith("test/ui/"), file);
+      } else if (name.startsWith("ui-")) {
+        assert.ok(file.startsWith("test/ui/"), `expected ${file} under test/ui/`);
       } else {
         assert.ok(file.startsWith(`test/${name}/`), `expected ${file} under test/${name}/`);
       }
@@ -302,16 +307,48 @@ test("four test groups partition every file discovered by Obsidian/orbit/scripts
 
   assert.equal(seen.size, expected.length);
   assert.deepEqual([...seen.keys()].sort(), expected);
+  assert.deepEqual(groups["ui-1"], ["test/ui/page-actions.test.ts"]);
+  assert.deepEqual(groups["ui-2"], ["test/ui/page-parts.test.ts"]);
+  assert.equal(seen.get("test/ui/page-layers.test.ts"), "ui-3");
+  assert.equal(seen.get("test/ui/page-views.test.ts"), "ui-3");
+  assert.equal(seen.get("test/ui/chrome.test.ts"), "ui-3");
+  assert.equal(seen.get("test/ui/gallery.test.ts"), "ui-3");
   assert.equal(seen.get("test/registry/check.test.ts"), "rest");
   assert.equal(seen.get("test/registry/repo.test.ts"), "rest");
   assert.equal(seen.get("test/registry/words.test.ts"), "rest");
 
   assert.equal(packageTestGroupOf("test/root.test.ts"), "rest");
   assert.equal(packageTestGroupOf("test/future-zone/new.test.ts"), "rest");
+  assert.equal(packageTestGroupOf("test/ui/future-page.test.ts"), "ui-3");
   assert.equal(packageTestGroupOf("test/kernel/nested/a.test.mts"), "kernel");
   assert.throws(() => packageTestGroupOf("src/main.ts"), /Expected path under test\//);
   assert.throws(() => packageGroupArgs("unknown", discovered), /Unknown package test group/);
-  assert.equal(packageGroupArgs("ui", ["test/kernel/a.test.ts"]), null);
+  assert.equal(packageGroupArgs("ui-1", ["test/kernel/a.test.ts"]), null);
+  assert.equal(packageGroupArgs("ui-2", ["test/kernel/a.test.ts"]), null);
+  assert.equal(packageGroupArgs("ui-3", ["test/kernel/a.test.ts"]), null);
+
+  assert.deepEqual(hostedTestGroups([], true), PACKAGE_TEST_GROUPS);
+  assert.deepEqual(hostedTestGroups([], false), []);
+  assert.deepEqual(hostedTestGroups(["test/kernel/a.test.ts", "test/modules/b.test.ts"], false), []);
+  assert.deepEqual(hostedTestGroups(["test/ui/widths.test.ts"], false), []);
+  assert.deepEqual(hostedTestGroups(["test/ui/page-views.test.ts"], false), []);
+  assert.deepEqual(hostedTestGroups(["test/ui/page-actions.test.ts", "test/ui/page-parts.test.ts"], false), ["ui-1", "ui-2"]);
+  assert.deepEqual(hostedTestGroups(["test/ui/page-layers.test.ts", "test/ui/page-views.test.ts"], false), ["ui-3"]);
+  assert.deepEqual(
+    hostedTestGroups([
+      "test/modules/config/pages.test.ts",
+      "test/ui/chrome.test.ts",
+      "test/ui/page-actions.test.ts",
+      "test/ui/page-layers.test.ts",
+      "test/ui/page-parts.test.ts",
+      "test/ui/page-views.test.ts"
+    ], false),
+    ["modules", "ui-1", "ui-2", "ui-3"]
+  );
+  assert.deepEqual(
+    hostedTestGroups(["test/modules/board/page.test.ts", "test/ui/chrome.test.ts"], false),
+    ["modules", "ui-3"]
+  );
 });
 
 test("windowsChecks automatically triggers on platform, installer, scripts, and EOL/workflow changes only", () => {
@@ -336,7 +373,7 @@ test("windowsChecks automatically triggers on platform, installer, scripts, and 
     "Obsidian/orbit/src/ui/button.ts",
     "Obsidian/orbit/src/modules/board/view.ts",
     "Obsidian/orbit/src/kernel/store.ts",
-    "Obsidian/orbit/test/ui/page.test.ts"
+    "Obsidian/orbit/test/ui/page-actions.test.ts"
   ];
   for (const file of [
     "Obsidian/orbit/src/platform/desktop/disk.ts",
@@ -359,7 +396,7 @@ test("windowsChecks automatically triggers on platform, installer, scripts, and 
     "Obsidian/orbit/src/ui/button.ts",
     "Obsidian/orbit/src/modules/board/view.ts",
     "Obsidian/orbit/src/kernel/store.ts",
-    "Obsidian/orbit/test/ui/page.test.ts",
+    "Obsidian/orbit/test/ui/page-actions.test.ts",
     ".github/labels.json",
     ".github/workflows/next-package.yml"
   ]) {
@@ -368,19 +405,30 @@ test("windowsChecks automatically triggers on platform, installer, scripts, and 
   assert.equal(plan(old, ["scripts/ci.mjs"]).windowsChecks, false);
 });
 
-test("parseCli supports default, fast, changed, windows, daily, group:<name>, and CI_TEST_GROUP and rejects invalid flags", () => {
-  assert.deepEqual(parseCli([], {}), { ref: "origin/next", phase: "all", group: null });
-  assert.deepEqual(parseCli(["HEAD~1"], { PR_BASE: "base1" }), { ref: "HEAD~1", phase: "all", group: null });
-  assert.deepEqual(parseCli([], { PR_BASE: "base1" }), { ref: "base1", phase: "all", group: null });
-  assert.deepEqual(parseCli(["--phase", "fast", "next"], {}), { ref: "next", phase: "fast", group: null });
-  assert.deepEqual(parseCli(["--phase=changed"], { PR_BASE: "base1" }), { ref: "base1", phase: "changed", group: null });
-  assert.deepEqual(parseCli(["--phase", "windows"], { PR_BASE: "base1" }), { ref: "base1", phase: "windows", group: null });
-  assert.deepEqual(parseCli(["--phase", "daily"], {}), { ref: "origin/next", phase: "daily", group: null });
-  assert.deepEqual(parseCli(["--phase", "group:kernel"], {}), { ref: "origin/next", phase: "group", group: "kernel" });
-  assert.deepEqual(parseCli(["--phase", "group"], { CI_TEST_GROUP: "rest" }), { ref: "origin/next", phase: "group", group: "rest" });
+test("parseCli supports default, fast, changed, windows, daily, group:<name>, CI_TEST_GROUP and CI_TEST_MODE and rejects invalid flags", () => {
+  assert.deepEqual(parseCli([], {}), { ref: "origin/next", phase: "all", group: null, mode: null });
+  assert.deepEqual(parseCli(["HEAD~1"], { PR_BASE: "base1" }), { ref: "HEAD~1", phase: "all", group: null, mode: null });
+  assert.deepEqual(parseCli([], { PR_BASE: "base1" }), { ref: "base1", phase: "all", group: null, mode: null });
+  assert.deepEqual(parseCli(["--phase", "fast", "next"], {}), { ref: "next", phase: "fast", group: null, mode: null });
+  assert.deepEqual(parseCli(["--phase=changed"], { PR_BASE: "base1" }), { ref: "base1", phase: "changed", group: null, mode: null });
+  assert.deepEqual(parseCli(["--phase", "windows"], { PR_BASE: "base1" }), { ref: "base1", phase: "windows", group: null, mode: null });
+  assert.deepEqual(parseCli(["--phase", "daily"], {}), { ref: "origin/next", phase: "daily", group: null, mode: null });
+  assert.deepEqual(parseCli(["--phase", "group:kernel"], {}), { ref: "origin/next", phase: "group", group: "kernel", mode: "full" });
+  assert.deepEqual(parseCli(["--phase", "group:ui-1", "--mode", "changed"], {}), { ref: "origin/next", phase: "group", group: "ui-1", mode: "changed" });
+  assert.deepEqual(
+    parseCli(["--phase", "group"], { CI_TEST_GROUP: "ui-2", CI_TEST_MODE: "changed" }),
+    { ref: "origin/next", phase: "group", group: "ui-2", mode: "changed" }
+  );
+  assert.deepEqual(
+    parseCli(["--phase", "group"], { CI_TEST_GROUP: "rest" }),
+    { ref: "origin/next", phase: "group", group: "rest", mode: "full" }
+  );
+  assert.throws(() => parseCli(["--phase", "windows", "--mode", "changed"], {}), /--mode is only valid/);
   assert.throws(() => parseCli(["--phase", "unknown"], {}), /Unknown phase/);
   assert.throws(() => parseCli(["--phase", "group:other"], {}), /Unknown package test group/);
   assert.throws(() => parseCli(["--phase", "group"], {}), /Unknown package test group/);
+  assert.throws(() => parseCli(["--phase", "group:ui-1", "--mode", "bogus"], {}), /Unknown package test mode/);
+  assert.throws(() => parseCli(["--phase", "fast", "--mode", "changed"], {}), /--mode is only valid/);
   assert.throws(() => parseCli(["a", "b"], {}), /Usage:/);
 });
 
@@ -397,6 +445,10 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     "Obsidian/orbit/src/platform/desktop/disk.ts",
     "Obsidian/orbit/test/kernel/a.test.ts",
     "Obsidian/orbit/test/modules/b.test.ts",
+    "Obsidian/orbit/test/ui/page-actions.test.ts",
+    "Obsidian/orbit/test/ui/page-layers.test.ts",
+    "Obsidian/orbit/test/ui/page-parts.test.ts",
+    "Obsidian/orbit/test/ui/page-views.test.ts",
     "Obsidian/orbit/test/ui/c.test.ts",
     "Obsidian/orbit/test/platform/desktop/disk.test.ts",
     "Obsidian/orbit/test/registry/repo.test.ts"
@@ -405,6 +457,10 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     "test/kernel/a.test.ts",
     "test/modules/b.test.ts",
     "test/ui/c.test.ts",
+    "test/ui/page-actions.test.ts",
+    "test/ui/page-layers.test.ts",
+    "test/ui/page-parts.test.ts",
+    "test/ui/page-views.test.ts",
     "test/platform/desktop/disk.test.ts",
     "test/registry/repo.test.ts"
   ];
@@ -419,9 +475,11 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       env,
       phase: options.phase,
       group: options.group,
+      mode: options.mode,
       execPath: "node",
       log: () => {},
       discoverPackageTests: options.discoverPackageTests ?? (() => samplePackageTests),
+      selectPackageTests: options.selectPackageTests ?? (() => []),
       writeOutput: (key, value) => outputs.push(`${key}=${value}`),
       git: (...args) => {
         if (args[0] === "merge-base") return (args[2] === "prhead99" ? "forkbase77" : "base123") + "\n";
@@ -493,8 +551,148 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run test:changed -- --base base123",
         "npm:test -- test/registry/"
       ],
-      outputs: ["full_tests=false", "windows_checks=false"]
+      outputs: ["test_groups=[]", "test_mode=inline", "windows_checks=false"]
     }
+  );
+
+  const affectedUiSet = [
+    "test/modules/b.test.ts",
+    "test/ui/c.test.ts",
+    "test/ui/page-actions.test.ts",
+    "test/ui/page-layers.test.ts",
+    "test/ui/page-parts.test.ts",
+    "test/ui/page-views.test.ts"
+  ];
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "fast",
+      selectPackageTests: () => affectedUiSet,
+      env: { GITHUB_ACTIONS: "true", PR_HEAD: "prhead99", PR_TITLE: "test(ui): shard browser pages" }
+    }),
+    {
+      steps: [
+        "checkTitle:test(ui): shard browser pages",
+        "checkRange:forkbase77..prhead99",
+        "checkLicenses:package.json",
+        "npm:ci --ignore-scripts --no-audit --no-fund",
+        "npm:run check:docs",
+        "npm:run check:registry",
+        "npm:run typecheck",
+        "npm:run check:boundaries",
+        "reproduce:begin",
+        "npm:run build -- --out TMP",
+        "reproduce:end",
+        "npm:run check:budgets"
+      ],
+      outputs: ['test_groups=["modules","ui-1","ui-2","ui-3"]', "test_mode=changed", "windows_checks=false"]
+    }
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "group",
+      group: "modules",
+      mode: "changed",
+      selectPackageTests: () => affectedUiSet,
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:test -- test/modules/b.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "group",
+      group: "ui-1",
+      mode: "changed",
+      selectPackageTests: () => affectedUiSet,
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:test -- test/ui/page-actions.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "group",
+      group: "ui-2",
+      mode: "changed",
+      selectPackageTests: () => affectedUiSet,
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:test -- test/ui/page-parts.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "group",
+      group: "ui-3",
+      mode: "changed",
+      selectPackageTests: () => affectedUiSet,
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:test -- test/ui/c.test.ts test/ui/page-layers.test.ts test/ui/page-views.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/registry/words.jsonl", "Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "fast",
+      selectPackageTests: () => ["test/ui/page-actions.test.ts", "test/ui/page-layers.test.ts"],
+      env: { GITHUB_ACTIONS: "true", PR_TITLE: "feat(ui): update contract words" }
+    }).outputs,
+    ['test_groups=["ui-1","ui-3","rest"]', "test_mode=changed", "windows_checks=false"]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/registry/words.jsonl", "Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "group",
+      group: "rest",
+      mode: "changed",
+      selectPackageTests: () => ["test/ui/page-actions.test.ts", "test/ui/page-layers.test.ts"],
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:test -- test/registry/repo.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      selectPackageTests: () => affectedUiSet,
+      env: { PR_TITLE: "test(ui): shard browser pages" }
+    }).steps.slice(-4),
+    [
+      "npm:test -- test/modules/b.test.ts",
+      "npm:test -- test/ui/page-actions.test.ts",
+      "npm:test -- test/ui/page-parts.test.ts",
+      "npm:test -- test/ui/c.test.ts test/ui/page-layers.test.ts test/ui/page-views.test.ts"
+    ]
+  );
+
+  assert.deepEqual(
+    runRecorded(["Obsidian/orbit/test/ui/page-actions.test.ts"], {
+      phase: "changed",
+      selectPackageTests: () => affectedUiSet,
+      env: { GITHUB_ACTIONS: "true" }
+    }).steps,
+    [
+      "npm:ci --ignore-scripts --no-audit --no-fund",
+      "npm:test -- test/modules/b.test.ts",
+      "npm:test -- test/ui/page-actions.test.ts",
+      "npm:test -- test/ui/page-parts.test.ts",
+      "npm:test -- test/ui/c.test.ts test/ui/page-layers.test.ts test/ui/page-views.test.ts"
+    ]
   );
 
   assert.deepEqual(
@@ -518,7 +716,9 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "npm:run check:budgets",
       "npm:test -- test/kernel/a.test.ts",
       "npm:test -- test/modules/b.test.ts",
-      "npm:test -- test/ui/c.test.ts",
+      "npm:test -- test/ui/page-actions.test.ts",
+      "npm:test -- test/ui/page-parts.test.ts",
+      "npm:test -- test/ui/c.test.ts test/ui/page-layers.test.ts test/ui/page-views.test.ts",
       "npm:test -- test/platform/desktop/disk.test.ts test/registry/repo.test.ts",
       "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
     ]
@@ -550,7 +750,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
         "npm:run check:budgets",
         "run:node --test --test-timeout=60000 --test-concurrency=2 kit/tools/test/startup-budget.test.mjs scripts/ci.test.mjs"
       ],
-      outputs: ["full_tests=true", "windows_checks=true"]
+      outputs: ['test_groups=["kernel","modules","ui-1","ui-2","ui-3","rest"]', "test_mode=full", "windows_checks=true"]
     }
   );
 
@@ -576,7 +776,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       phase: "fast",
       env: { GITHUB_ACTIONS: "true", PR_TITLE: "fix(platform): retry rename" }
     }).outputs,
-    ["full_tests=false", "windows_checks=true"]
+    ["test_groups=[]", "test_mode=inline", "windows_checks=true"]
   );
 
   assert.deepEqual(
@@ -671,6 +871,7 @@ test("policy-only changes run scripts/ci.test.mjs with zero third-party dependen
     "./ci.test.mjs",
     "./repo-check.mjs",
     "./stage-next-package.mjs",
+    "../Obsidian/orbit/scripts/licenses.ts",
     "../Obsidian/orbit/scripts/test-files.ts"
   ]) {
     const source = readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -741,19 +942,20 @@ test("PR_HEAD on a merge commit verifies PR commits against fork base and checks
   });
 
   assert.notEqual(forkBase, nextHead);
-  assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:full_tests=false", "output:windows_checks=false"]);
+  assert.deepEqual(localCalls, ["run check:docs", "run check:registry", "output:test_groups=[]", "output:test_mode=inline", "output:windows_checks=false"]);
   assert.deepEqual(hostedCalls, [
     "ci --ignore-scripts --no-audit --no-fund",
     "run check:docs",
     "run check:registry",
-    "output:full_tests=false",
+    "output:test_groups=[]",
+    "output:test_mode=inline",
     "output:windows_checks=false"
   ]);
 });
 
 test("CLI failures print a clean message without a stack trace", () => {
   const ciScript = fileURLToPath(new URL("./ci.mjs", import.meta.url));
-  for (const args of [["HEAD"], ["--phase", "bogus"], ["--phase", "group:bogus"]]) {
+  for (const args of [["HEAD"], ["--phase", "bogus"], ["--phase", "group:bogus"], ["--phase", "group:ui-1", "--mode", "bogus"]]) {
     const result = spawnSync(process.execPath, [ciScript, ...args], {
       env: { ...process.env, PR_TITLE: "bad title" },
       encoding: "utf8"
@@ -765,6 +967,7 @@ test("CLI failures print a clean message without a stack trace", () => {
 });
 
 test("unlocked, unlicensed and unapproved dependencies need explicit review, including transitive ones", () => {
+  assert.equal(APPROVED_LICENSES, ORBIT_APPROVED_LICENSES);
   const manifests = [["package.json", { name: "orbit", license: "MIT", devDependencies: { tool: "1" } }]];
   const packages = { "node_modules/tool": { license: "Apache-2.0" } };
   checkLicenses(manifests, { packages });
@@ -992,15 +1195,18 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.fast, /fetch-depth:\s*0/);
   assert.match(jobBlocks.fast, /run:\s*node scripts\/ci\.mjs --phase fast/);
   assert.match(jobBlocks.fast, /runs-on:\s*ubuntu-latest/);
-  assert.match(jobBlocks.fast, /full_tests:\s*\$\{\{\s*steps\.check\.outputs\.full_tests\s*\}\}/);
+  assert.match(jobBlocks.fast, /test_groups:\s*\$\{\{\s*steps\.check\.outputs\.test_groups\s*\}\}/);
+  assert.match(jobBlocks.fast, /test_mode:\s*\$\{\{\s*steps\.check\.outputs\.test_mode\s*\}\}/);
   assert.match(jobBlocks.fast, /windows_checks:\s*\$\{\{\s*steps\.check\.outputs\.windows_checks\s*\}\}/);
 
   assert.match(jobBlocks["package-tests"], /needs:\s*\[fast\]/);
-  assert.match(jobBlocks["package-tests"], /if:\s*needs\.fast\.outputs\.full_tests == 'true'/);
+  assert.match(jobBlocks["package-tests"], /if:\s*needs\.fast\.outputs\.test_groups != '\[\]' && needs\.fast\.outputs\.test_groups != ''/);
   assert.match(jobBlocks["package-tests"], /fail-fast:\s*false/);
-  assert.match(jobBlocks["package-tests"], /group:\s*\[kernel, modules, ui, rest\]/);
+  assert.match(jobBlocks["package-tests"], /group:\s*\$\{\{\s*fromJSON\(needs\.fast\.outputs\.test_groups\)\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /runs-on:\s*ubuntu-latest/);
+  assert.match(jobBlocks["package-tests"], /PR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /CI_TEST_GROUP:\s*\$\{\{\s*matrix\.group\s*\}\}/);
+  assert.match(jobBlocks["package-tests"], /CI_TEST_MODE:\s*\$\{\{\s*needs\.fast\.outputs\.test_mode\s*\}\}/);
   assert.match(jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
   assert.match(jobBlocks.windows, /needs:\s*\[fast\]/);
@@ -1017,6 +1223,8 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks.verify, /needs:\s*\[fast, package-tests, windows, cross-platform\]/);
   assert.match(jobBlocks.verify, /always\(\) && !cancelled\(\)/);
   assert.match(jobBlocks.verify, /runs-on:\s*ubuntu-latest/);
+  assert.match(jobBlocks.verify, /TEST_GROUPS:\s*\$\{\{\s*needs\.fast\.outputs\.test_groups\s*\}\}/);
+  assert.match(jobBlocks.verify, /TEST_MODE:\s*\$\{\{\s*needs\.fast\.outputs\.test_mode\s*\}\}/);
   assert.match(jobBlocks.verify, /WINDOWS_RESULT:\s*\$\{\{\s*needs\.windows\.result\s*\}\}/);
   assert.match(jobBlocks.verify, /WINDOWS_CHECKS:\s*\$\{\{\s*needs\.fast\.outputs\.windows_checks\s*\}\}/);
   assert.match(jobBlocks.verify, /CROSS_PLATFORM_RESULT:\s*\$\{\{\s*needs\.cross-platform\.result\s*\}\}/);
@@ -1032,7 +1240,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(daily.jobBlocks.checks, /os:\s*\[ubuntu-latest, windows-latest\]/);
   assert.match(daily.jobBlocks.checks, /run:\s*node scripts\/ci\.mjs --phase daily/);
   assert.match(daily.jobBlocks["package-tests"], /os:\s*\[ubuntu-latest, windows-latest\]/);
-  assert.match(daily.jobBlocks["package-tests"], /group:\s*\[kernel, modules, ui, rest\]/);
+  assert.match(daily.jobBlocks["package-tests"], new RegExp(`group:\\s*\\[${PACKAGE_TEST_GROUPS.join(", ")}\\]`));
   assert.match(daily.jobBlocks["package-tests"], /run:\s*node scripts\/ci\.mjs --phase group/);
 
   const pkg = auditWorkflow("next-package.yml", packageWorkflow, 1, 1);
@@ -1195,12 +1403,15 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   const verifyIf = readYamlField(jobBlocks.verify, "if", 4);
   const crossPlatformRequestedExpr = readYamlField(jobBlocks.verify, "CROSS_PLATFORM_REQUESTED", 10);
 
+  const allGroupsJson = JSON.stringify(PACKAGE_TEST_GROUPS);
+  const changedGroupsJson = JSON.stringify(["modules", "ui-1", "ui-2", "ui-3"]);
   const simulateWorkflow = ({
     action,
     label = undefined,
     labels = [],
     changes = {},
-    fullTests = "false",
+    testGroups = "[]",
+    testMode = "inline",
     windowsChecks = "false",
     fastResult = "success",
     testsResult = "success",
@@ -1220,8 +1431,15 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     const group = evalTemplate(concurrencyGroupExpr, { github, cancelled });
     const fastRuns = evalJobIf(fastIf, { github, needs: {}, cancelled });
     const fast = fastRuns
-      ? { result: fastResult, outputs: { full_tests: fastResult === "success" ? fullTests : "", windows_checks: fastResult === "success" ? windowsChecks : "" } }
-      : { result: "skipped", outputs: { full_tests: "", windows_checks: "" } };
+      ? {
+        result: fastResult,
+        outputs: {
+          test_groups: fastResult === "success" ? testGroups : "",
+          test_mode: fastResult === "success" ? testMode : "",
+          windows_checks: fastResult === "success" ? windowsChecks : ""
+        }
+      }
+      : { result: "skipped", outputs: { test_groups: "", test_mode: "", windows_checks: "" } };
     const packageTestsRuns = evalJobIf(packageTestsIf, { github, needs: { fast }, cancelled });
     const packageTests = packageTestsRuns ? { result: testsResult } : { result: "skipped" };
     const windowsRuns = evalJobIf(windowsIf, { github, needs: { fast }, cancelled });
@@ -1255,17 +1473,20 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     verifyRuns: false,
     crossPlatformRequested: "false"
   });
-  assert.deepEqual(simulateWorkflow({ action: "labeled", label: "ci: cross-platform", labels: ["ci: cross-platform"], fullTests: "true" }), {
-    group: "verify-42-pr",
-    fastRuns: true,
-    packageTestsRuns: true,
-    windowsRuns: true,
-    crossPlatformRuns: true,
-    verifyName: "Verify",
-    verifyRuns: true,
-    crossPlatformRequested: "true"
-  });
-  assert.deepEqual(simulateWorkflow({ action: "labeled", label: "ci: cross-platform", labels: ["ci: cross-platform"], fullTests: "false" }), {
+  assert.deepEqual(
+    simulateWorkflow({ action: "labeled", label: "ci: cross-platform", labels: ["ci: cross-platform"], testGroups: allGroupsJson, testMode: "full" }),
+    {
+      group: "verify-42-pr",
+      fastRuns: true,
+      packageTestsRuns: true,
+      windowsRuns: true,
+      crossPlatformRuns: true,
+      verifyName: "Verify",
+      verifyRuns: true,
+      crossPlatformRequested: "true"
+    }
+  );
+  assert.deepEqual(simulateWorkflow({ action: "labeled", label: "ci: cross-platform", labels: ["ci: cross-platform"] }), {
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: false,
@@ -1305,7 +1526,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     verifyRuns: true,
     crossPlatformRequested: "true"
   });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fullTests: "false", windowsChecks: "false" }), {
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], windowsChecks: "false" }), {
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: false,
@@ -1315,7 +1536,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     verifyRuns: true,
     crossPlatformRequested: "false"
   });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fullTests: "false", windowsChecks: "true" }), {
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], windowsChecks: "true" }), {
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: false,
@@ -1325,7 +1546,17 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     verifyRuns: true,
     crossPlatformRequested: "false"
   });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], fullTests: "true", windowsChecks: "true" }), {
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], testGroups: changedGroupsJson, testMode: "changed" }), {
+    group: "verify-42-pr",
+    fastRuns: true,
+    packageTestsRuns: true,
+    windowsRuns: false,
+    crossPlatformRuns: false,
+    verifyName: "Verify",
+    verifyRuns: true,
+    crossPlatformRequested: "false"
+  });
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: [], testGroups: allGroupsJson, testMode: "full", windowsChecks: "true" }), {
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: true,
@@ -1345,7 +1576,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     verifyRuns: true,
     crossPlatformRequested: "false"
   });
-  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: ["ci: cross-platform"], fullTests: "true", windowsChecks: "true", crossPlatformResult: "failure" }), {
+  assert.deepEqual(simulateWorkflow({ action: "synchronize", labels: ["ci: cross-platform"], testGroups: allGroupsJson, testMode: "full", windowsChecks: "true", crossPlatformResult: "failure" }), {
     group: "verify-42-pr",
     fastRuns: true,
     packageTestsRuns: true,
@@ -1364,12 +1595,13 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   const shBin = process.platform === "win32"
     ? ["C:\\Program Files\\Git\\bin\\sh.exe", "C:\\Program Files\\Git\\usr\\bin\\sh.exe", "sh"].find(candidate => candidate === "sh" || existsSync(candidate))
     : "sh";
-  const checkGate = (FAST_RESULT, FULL_TESTS, TESTS_RESULT, WINDOWS_CHECKS, WINDOWS_RESULT, CROSS_PLATFORM_REQUESTED, CROSS_PLATFORM_RESULT) => {
+  const checkGate = (FAST_RESULT, TEST_MODE, TEST_GROUPS, TESTS_RESULT, WINDOWS_CHECKS, WINDOWS_RESULT, CROSS_PLATFORM_REQUESTED, CROSS_PLATFORM_RESULT) => {
     const res = spawnSync(shBin, ["-c", verifyScript], {
       env: {
         PATH: process.env.PATH,
         FAST_RESULT,
-        FULL_TESTS,
+        TEST_MODE,
+        TEST_GROUPS,
         TESTS_RESULT,
         WINDOWS_CHECKS,
         WINDOWS_RESULT,
@@ -1381,45 +1613,61 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     assert.equal(res.error, undefined, `failed to run ${shBin}: ${res.error?.message}`);
     return res.status;
   };
-  assert.equal(checkGate("success", "false", "skipped", "false", "skipped", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "true", "success", "false", "skipped", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "false", "skipped", "true", "success", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "true", "success", "true", "success", "false", "skipped"), 0);
-  assert.equal(checkGate("success", "false", "skipped", "false", "success", "true", "success"), 0);
-  assert.equal(checkGate("success", "true", "success", "false", "success", "true", "success"), 0);
-  assert.equal(checkGate("success", "false", "skipped", "true", "success", "true", "success"), 0);
-  assert.equal(checkGate("success", "true", "success", "true", "success", "true", "success"), 0);
-  for (const [fast, full, tests, winChk, winRes, cpReq, cpRes] of [
-    ["failure", "false", "skipped", "false", "skipped", "false", "skipped"],
-    ["failure", "true", "skipped", "true", "skipped", "true", "skipped"],
-    ["cancelled", "false", "skipped", "false", "skipped", "false", "skipped"],
-    ["skipped", "false", "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "true", "failure", "false", "skipped", "false", "skipped"],
-    ["success", "true", "cancelled", "false", "skipped", "false", "skipped"],
-    ["success", "true", "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "false", "failure", "false", "skipped", "false", "skipped"],
-    ["success", "false", "success", "false", "skipped", "false", "skipped"],
-    ["success", "", "skipped", "false", "skipped", "false", "skipped"],
-    ["success", "false", "skipped", "", "skipped", "false", "skipped"],
-    ["success", "false", "skipped", "true", "failure", "false", "skipped"],
-    ["success", "false", "skipped", "true", "cancelled", "false", "skipped"],
-    ["success", "false", "skipped", "true", "skipped", "false", "skipped"],
-    ["success", "false", "skipped", "false", "failure", "false", "skipped"],
-    ["success", "false", "skipped", "false", "success", "false", "skipped"],
-    ["success", "false", "skipped", "false", "skipped", "true", "success"],
-    ["success", "false", "skipped", "false", "failure", "true", "success"],
-    ["success", "false", "skipped", "false", "success", "true", "failure"],
-    ["success", "false", "skipped", "false", "success", "true", "cancelled"],
-    ["success", "false", "skipped", "false", "success", "true", "skipped"],
-    ["success", "true", "success", "true", "success", "true", "failure"],
-    ["success", "false", "skipped", "false", "skipped", "false", "failure"],
-    ["success", "false", "skipped", "false", "skipped", "false", "success"],
-    ["success", "false", "skipped", "false", "skipped", "", "skipped"]
+  assert.equal(checkGate("success", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "full", allGroupsJson, "success", "false", "skipped", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "false", "skipped", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "inline", "[]", "skipped", "true", "success", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "full", allGroupsJson, "success", "true", "success", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "true", "success", "false", "skipped"), 0);
+  assert.equal(checkGate("success", "inline", "[]", "skipped", "false", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "full", allGroupsJson, "success", "false", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "changed", changedGroupsJson, "success", "false", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "inline", "[]", "skipped", "true", "success", "true", "success"), 0);
+  assert.equal(checkGate("success", "full", allGroupsJson, "success", "true", "success", "true", "success"), 0);
+  for (const [fast, mode, groups, tests, winChk, winRes, cpReq, cpRes] of [
+    ["failure", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"],
+    ["failure", "full", allGroupsJson, "skipped", "true", "skipped", "true", "skipped"],
+    ["cancelled", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"],
+    ["skipped", "inline", "[]", "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "full", allGroupsJson, "failure", "false", "skipped", "false", "skipped"],
+    ["success", "full", allGroupsJson, "cancelled", "false", "skipped", "false", "skipped"],
+    ["success", "full", allGroupsJson, "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "full", "[]", "success", "false", "skipped", "false", "skipped"],
+    ["success", "full", "", "success", "false", "skipped", "false", "skipped"],
+    ["success", "changed", changedGroupsJson, "failure", "false", "skipped", "false", "skipped"],
+    ["success", "changed", changedGroupsJson, "cancelled", "false", "skipped", "false", "skipped"],
+    ["success", "changed", changedGroupsJson, "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "changed", "[]", "success", "false", "skipped", "false", "skipped"],
+    ["success", "changed", "", "success", "false", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "failure", "false", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "cancelled", "false", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "success", "false", "skipped", "false", "skipped"],
+    ["success", "inline", changedGroupsJson, "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "", "[]", "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "bogus", "[]", "skipped", "false", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "true", "failure", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "true", "cancelled", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "true", "skipped", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "false", "failure", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "false", "success", "false", "skipped"],
+    ["success", "inline", "[]", "skipped", "false", "skipped", "true", "success"],
+    ["success", "inline", "[]", "skipped", "false", "failure", "true", "success"],
+    ["success", "inline", "[]", "skipped", "false", "success", "true", "failure"],
+    ["success", "inline", "[]", "skipped", "false", "success", "true", "cancelled"],
+    ["success", "inline", "[]", "skipped", "false", "success", "true", "skipped"],
+    ["success", "full", allGroupsJson, "success", "true", "success", "true", "failure"],
+    ["success", "full", allGroupsJson, "success", "true", "success", "true", "cancelled"],
+    ["success", "full", allGroupsJson, "success", "true", "success", "true", "skipped"],
+    ["success", "inline", "[]", "skipped", "false", "skipped", "false", "failure"],
+    ["success", "inline", "[]", "skipped", "false", "skipped", "false", "cancelled"],
+    ["success", "inline", "[]", "skipped", "false", "skipped", "false", "success"],
+    ["success", "inline", "[]", "skipped", "false", "skipped", "", "skipped"]
   ]) {
     assert.notEqual(
-      checkGate(fast, full, tests, winChk, winRes, cpReq, cpRes),
+      checkGate(fast, mode, groups, tests, winChk, winRes, cpReq, cpRes),
       0,
-      `expected Verify gate to fail for ${fast}/${full}/${tests}/${winChk}/${winRes}/${cpReq}/${cpRes}`
+      `expected Verify gate to fail for ${fast}/${mode}/${groups}/${tests}/${winChk}/${winRes}/${cpReq}/${cpRes}`
     );
   }
 });

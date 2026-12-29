@@ -87,9 +87,9 @@ export class Desk {
     await this.#ready;
     const kind = this.#kinds.find(one => one.data.creates?.by.id === by);
     if (!kind) throw new Refusal("no-page", openNew.refuses["no-page"]);
-    const { values: fit, unfit } = fitting(kind.data, this.ports.stay.workspace.kind, values);
+    const { ports: { stay } } = this, code = kind.code ?? await kind.load(), { values: fit, unfit } = fitting(kind.data, stay.workspace.kind, { ...code.begins?.(stay), ...values });
     if (unfit.length) { const names = this.#names(kind, unfit); throw new Refusal("no-place", { zh: `空白页上没有地方显示：${names.zh}。`, en: `The empty page has no place for this: ${names.en}.` }); }
-    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, fit, this.ports.wait);
+    const key: BlankKey = `blank:${this.ports.random()}`, blank = new Blank(this.ports, kind.data, code, key, fit, this.ports.wait);
     if (byAgent && this.top) {
       await blank.keep();
       this.ports.tell({ key, title: blank.title, says: offered, blank: key });

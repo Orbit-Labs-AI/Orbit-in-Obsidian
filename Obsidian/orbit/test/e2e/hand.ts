@@ -7,15 +7,15 @@ import type { OrbitAppSession } from "./app.ts";
 
 const dir = resolve(import.meta.dirname, "../..");
 
-/** Orbit as it is built, with the modules of a test in place of its own. */
-export async function installWith(folder: string, modules: string, name = "modules") {
+/** Orbit as it is built, with the modules of a test in place of its own, or `beside` them. */
+export async function installWith(folder: string, modules: string, name = "modules", beside = false) {
   const registry = join(dir, "src/modules/index.ts");
   const { outputFiles } = await build({
     absWorkingDir: dir, entryPoints: ["src/main.ts"], bundle: true, platform: "browser", format: "cjs", target: "es2022", write: false, outdir: "x",
     supported: { "dynamic-import": false }, external: [...hostPackages, "electron", "node:*"], define: { ORBIT_WORKERS: "{}" },
     plugins: [{ name: "sample", setup: it => {
       it.onLoad({ filter: /\.jsonl$/ }, async ({ path }) => ({ contents: `export default [${(await readFile(path, "utf8")).trim().split("\n").join(",")}]`, loader: "js" }));
-      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path }) => path === registry ? { contents: `export { ${name} as modules } from ${JSON.stringify(modules)}; export const loadExport = () => import("./export/index.ts");`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
+      it.onLoad({ filter: /modules\/index\.ts$/ }, ({ path, suffix }) => path === registry && !suffix ? { contents: `import { ${name} as given } from ${JSON.stringify(modules)};${beside ? ' import { modules as own } from "./index.ts?own";' : ""} export const modules = [${beside ? "...own, " : ""}...given]; export const loadExport = () => import("./export/index.ts");`, resolveDir: join(dir, "src/modules"), loader: "ts" } : undefined);
     } }],
   });
   await writeFile(join(folder, "main.js"), outputFiles[0]!.contents);
@@ -28,7 +28,7 @@ export class Hand {
   readonly #shots: string | undefined;
   readonly #patience: number;
   /** `shots`: the folder for pictures and how their names begin; without it none are taken. `patience`: how many ms to wait for what should come. */
-  constructor(send: Send, shots?: string, patience = 8000) { this.#send = send; this.#shots = shots; this.#patience = patience; }
+  constructor(send: Send, shots?: string, patience = 8000) { this.#send = send; this.#shots = shots ?? (process.env.ORBIT_APP_PICTURES && join(process.env.ORBIT_APP_PICTURES, "step-")); this.#patience = patience; }
   async #evaluate(expression: string) {
     const { result, exceptionDetails } = await this.#send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
@@ -36,7 +36,8 @@ export class Hand {
   }
   async run<A extends unknown[], T>(work: (...all: A) => T, ...all: A): Promise<Awaited<T>> { return this.#evaluate(`(${work})(...${JSON.stringify(all)})`); }
   async until<A extends unknown[]>(label: string, test: (...all: A) => unknown, ...all: A) {
-    for (const end = Date.now() + this.#patience; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.run(test, ...all)) return;
+    const probe = `Promise.resolve((${test})(...${JSON.stringify(all)})).then(Boolean)`;
+    for (const end = Date.now() + this.#patience; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if (await this.#evaluate(probe)) return;
     throw new Error(`${label}: ${(await this.run(() => document.body.innerText)).slice(-900)}`);
   }
   async press(label: string, words: string, button: "left" | "right" = "left", which = -1) {
@@ -61,6 +62,11 @@ export class Hand {
   }
   /** Presses the middle of what `find` gives (of its first line), once it rests, can be used and is what a person sees there. What stays covered isn't pressed, and the error names what covers it. Gives back what lay over it until then. */
   async reach<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
+    const { x, y, waited } = await this.point(label, find, ...all);
+    await this.click(x, y);
+    return waited;
+  }
+  protected async point<A extends unknown[]>(label: string, find: (...all: A) => Element | null | undefined, ...all: A) {
     const spot = (found: Element | null | undefined) => {
       if (!found?.getClientRects().length) return null;
       found.scrollIntoView({ block: "nearest" });
@@ -78,8 +84,7 @@ export class Hand {
       if (rests >= 2 && at?.off.endsWith("lies over it")) waited = at.off;
     }
     if (!at || at.off || rests < 2) throw new Error(`${label}: not pressed, ${at ? at.off || "it doesn't come to rest" : "it isn't there"}`);
-    await this.click(at.x, at.y);
-    return waited;
+    return { x: at.x, y: at.y, waited };
   }
   async click(x: number, y: number, button: "left" | "right" = "left") {
     for (const type of ["mousePressed", "mouseReleased"]) await this.#send("Input.dispatchMouseEvent", { type, x, y, button, clickCount: 1 });

@@ -1,0 +1,8 @@
+import { provePages } from "./kit/pages.ts";
+import { actions } from "./proofs/actions.ts";
+import { folds } from "./proofs/folds.ts";
+import { sizes } from "./proofs/sizes.ts";
+import { tones } from "./proofs/tones.ts";
+import { words } from "./proofs/words.ts";
+
+provePages({ folds, actions, words, sizes, tones });

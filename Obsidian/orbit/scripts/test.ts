@@ -171,19 +171,32 @@ function changes(base: string) {
   return files.split("\0").filter(Boolean).map(file => posix.relative("Obsidian/orbit", file));
 }
 
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === "--apps") {
+  try {
+    const { values } = parseArgs({ args: process.argv.slice(3), options: { "at-once": { type: "string", default: "2" }, json: { type: "string" } } });
+    const { runApps } = await import("./apps.ts");
+    process.exitCode = await runApps(resolve(import.meta.dirname, ".."), { atOnce: Number(values["at-once"]), json: values.json });
+  } catch (error) {
+    console.error(error);
+    process.exitCode = 2;
+  }
+} else if (import.meta.main) {
   const dir = resolve(import.meta.dirname, "..");
   const { values, positionals } = parseArgs({
-    options: { changed: { type: "boolean" }, base: { type: "string" } }, allowPositionals: true,
+    options: { changed: { type: "boolean" }, base: { type: "string" }, list: { type: "boolean" } }, allowPositionals: true,
   });
   if (values.changed && (!values.base || positionals.length)) throw new Error("Use npm run test:changed -- --base <commit>");
   let files: string[];
   if (values.changed) {
     const selection = selectTests(dir, changes(values.base!));
     files = selection.tests;
-    if (selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
+    if (!values.list && selection.unread.length) console.log(`Changed files without a known test reader: ${selection.unread.join(", ")}`);
   } else {
     files = namedTests(dir, positionals);
+  }
+  if (values.list) {
+    for (const file of files) console.log(file);
+    process.exit(0);
   }
   if (!files.length) console.log("No Orbit tests affected.");
   for (let index = 0; index < files.length; index += 64) {
