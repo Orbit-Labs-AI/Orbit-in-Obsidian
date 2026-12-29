@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Context, Name } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
@@ -8,10 +9,7 @@ export class Names {
   #identity: IdentityReads | undefined;
   constructor(context: Context) {
     this.#context = context;
-    context.defer(context.items(identityReads, ([first]) => {
-      this.#identity = first?.code;
-      if (first && !first.code) void first.load().then(code => { if (!context.signal.aborted) this.#identity = code; }, () => {});
-    }));
+    watchPoint(context, identityReads, code => { this.#identity = code; });
   }
   of(person: string, agent?: string | null): Name {
     const { me, workspace, device } = this.#context;

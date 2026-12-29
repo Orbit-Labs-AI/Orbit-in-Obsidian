@@ -32,12 +32,12 @@ import {
 import { privacy } from "./context-privacy.ts";
 import { managedNotes } from "./docmodel.ts";
 import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
-import { pathPrivacy, type Guard } from "./guard.ts";
+import { pathPrivacy, vaultParts, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
 export function canRegisterPath(path: string): boolean {
-  const parts = path.replaceAll("\\", "/").split("/");
+  const parts = vaultParts(path);
   return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
 }
 

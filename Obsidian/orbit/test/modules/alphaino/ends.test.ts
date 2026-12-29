@@ -41,6 +41,19 @@ for (const [when, arrange] of Object.entries({
   strictEqual(lab.door.opened[1]!.input.request === request.ask.request, false);
 });
 
+test("if unpacking throws before the worker exists, the question and the failure survive reopening without a send", { tags: ["runtime.staged-startup", "agent.progress"] }, async () => {
+  const lab = await new Lab({ worker: () => { throw new Error("invalid gzip data"); } }).open();
+  const item = await lab.question("Is 第一站 open?", "unpack"), request = await lab.ask(item);
+  await lab.ends(request);
+  deepStrictEqual(lab.workers.started, ["alphaino"]);
+  strictEqual(lab.workers.activeCount, 0);
+  strictEqual(lab.door.opened[0]!.closed, 1);
+  await lab.again();
+  deepStrictEqual(lab.state(request), ["failed", "unavailable"]);
+  strictEqual(lab.on(item).ask.words, request.ask.words);
+  strictEqual(lab.door.sent.length, 0);
+});
+
 test("a storage that can't be opened once fails that request, and asking again takes a new worker", { tags: ["alphaino.program", "agent.ask-again"] }, async () => {
   const lab = await new Lab().open();
   lab.fault.open = async () => { lab.fault.open = undefined; throw new Error("the disk is busy"); };

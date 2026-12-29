@@ -116,6 +116,23 @@ npm run test:apps
 
 [评论模块](src/contracts/comment.ts)通过[条目弹窗](src/modules/detail/README.zh-CN.md)的扩展点提供 `comments`。要直接打开某条回复，调用 `detail.open`，将任务编号传给 `item`，将 `comments/comment:…` 传给 `at`。其他任务的评论不会在这里打开。
 
+## 测量安装后的插件
+
+在仓库根目录运行 `npm run --silent measure` 可得到 JSON 结果。命令比较 `2d147f669` 的十个团队版插件、当前[正式构建](scripts/build.ts)和不装社区插件的情况。统计安装文件的未压缩字节数，包含清单；产品源码按 JS、TS 和 CSS 的实际行数统计，包括尚未启用的模块，不计测试、工具和打包生成的副本。若本地克隆没有旧提交，先获取它。也可用 `--legacy <folder>` 指定从旧提交提取的 `Obsidian` 目录；命令会用摘要核对安装文件。
+
+实机模式需要空闲的 Mac、Clang、Git 和 Obsidian 桌面端。它们使用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)，每次新建配置文件和本地 Git 远端，使用相同的 1,000 篇合成笔记。不接受已有知识库的路径。以下参数接在 `npm run --silent measure --` 后：
+
+- `--mode verify` 检查样本、交互和计数器，不报告性能。
+- `--mode start` 交替跑三轮，每次先首次启动再重启。从进程创建时开始计时。首次启动包括打开和信任知识库。Orbit 读出任务就算响应；未装插件时以布局可用为准。索引完成后，连续观察到应用和子进程的 CPU 用量低达三秒，才认定这段时间已开始空闲，不以定时器触发为准。
+- `--mode exercise` 加入 1,000 项任务，测到画面可见的时间及这段时间内渲染主线程上最长的任务。打开再关闭看板、任务弹窗和设置，比较循环 20 次前后保留的内存。未装插件时只测设置；旧插件没有统一的设置搜索。
+- `--mode closed --variant legacy` 测一次十分钟的空闲。依次换成 `candidate` 和 `bare`，再分别用 `--mode board` 测新旧插件。空闲时间之外要另留准备和清理的时间。`--minutes 5` 只测五分钟，不据此估算十分钟。CPU 和唤醒次数涵盖应用进程及其已退出的子进程。文件读取和程序启动只统计渲染进程调用的接口，不是全系统事件。
+
+首次启动时，三个环境中的笔记相同，都没有任务。在 `exercise`、`board` 和 `closed` 模式下，第二次启动会读取按各自原生格式创建的一千项任务。未装插件的基线只有笔记。安装空闲计数器时可能需要重新加载窗口，不能用空闲测量的记录比较启动时间。
+
+每轮依次单独收集 legacy、candidate、bare 的空闲记录，测三轮。`--mode combine file1.json file2.json …` 会检查记录能否放在一起比较，再报告范围和中位数。打开看板时，基线仍用未装插件且未打开看板的记录。JSON 中，`overBare` 比较新插件各次结果与同轮基线的差，`absolute` 直接检查实测值，`worst` 是这些差值或实测值中的最大值。使用 `--check` 时，只要有指标超限或样本不足以判断，命令就会以失败状态退出。正式构建仍会检查每个文件各自的上限。
+
+每次实测都要独占机器。如果有其他任务干扰，命令会以失败状态退出，把此前未受干扰的结果和 `rejected` 写入 JSON，不保留受干扰的样本。缺样本不等于零。只比较模式、时长、机器和输入摘要均相同的中位数和范围。安装包变小或启动变快，也可能是因为有些功能还没接入。
+
 ## 代码放在哪里
 
 `src/main.ts` 负责组装插件。各目录可以导入自身文件。[导入规则](scripts/policy.ts)列出了 Obsidian 提供的 CodeMirror 和 Lezer 包。这些包的导入规则与 `obsidian` 相同，构建时不打入插件。禁止重新导出外部包。各目录还可导入以下依赖：
@@ -127,7 +144,7 @@ npm run test:apps
 | `contracts/` | `kernel`。仅含数据的模块声明。 |
 | `shared/` | 仅限 `contracts` 中的类型。只用标准 ECMAScript，不使用 DOM、Obsidian、Node 全局对象或三斜线引用。 |
 | `kernel/` | `shared` |
-| `platform/` | `kernel`、`contracts`、`shared`、Obsidian。只有 `platform/desktop/` 可导入 Node 或 Electron。仅在桌面端从平台代码用路径为字面量的 `import()` 加载该目录的代码。边界检查拦截误写的 `import`、`import()`、`require`、宿主 `window.require` 和 `getBuiltinModule`，不追踪宿主别名或嵌套解构；手机端运行时由[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)中的模拟手机运行（`node Obsidian/orbit/test/e2e/lifecycle.mjs`）把关。 |
+| `platform/` | `kernel`、`contracts`、`shared`、Obsidian 和静态导入的 `fflate`。只有 `platform/desktop/` 可导入 Node 或 Electron。仅在桌面端从平台代码用路径为字面量的 `import()` 加载该目录的代码。边界检查拦截误写的 `import`、`import()`、`require`、宿主 `window.require` 和 `getBuiltinModule`，不追踪宿主别名或嵌套解构；手机端运行时由[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)中的模拟手机运行（`node Obsidian/orbit/test/e2e/lifecycle.mjs`）把关。 |
 | `ui/` | `kernel`、`contracts`、`shared`、Obsidian、`preact` 和 `@preact/signals` |
 | `modules/<id>/` | `kernel`、`contracts`、`ui`、`shared`，以及通过 `import type` 从 `platform` 导入的类型。禁止导入其他模块。 |
 | `workers/` | `kernel`、`shared` 及 `contracts` 中的类型 |
@@ -138,7 +155,7 @@ npm run test:apps
 - 链接： 为只读操作声明 `way("link", openBoard, { id: "board.link" })`。[界面外壳](src/ui/shell/links.ts) 通过 `linkAddress(boardLink, input, context.workspace.name)` 生成 `obsidian://orbit?open=board`，并附上输入和仓库名。`readLink(boardLink, address)` 检查后返回输入，不符合时返回 `null`。`view` 参数最多容纳 8,000 个字符的 JSON。在 `replaces` 中保留 `obsidian://orbit-board` 等旧地址，用 `readOld` 转换旧参数。
 - 位置： 声明里带 `rank` 的视图就是一个位置，数字小的在前；`place: "side"` 的排在这一行的末尾，在笔记旁边打开。[这一行](src/ui/parts/places/places.ts)、状态栏菜单、命令和恢复的标签页对“它在不在”只问同一个问题，所以条件只需声明一次：在模块或视图上写 `when: { alone: { id: "…" } }`，表示独自工作的人只有在那个模块开启时才有它。标为 `at: "places"` 的菜单项排在各个位置下面。有筛选或布局的页面在出现时和每次改动后调用 `screen.keep(look)`，并从 `screen.look` 开始。样子属于那个标签页：两个标签页从不共用，复制出来的有自己的一份，“返回”会恢复它。Obsidian 的布局里只有一个键，样子本身留在这台设备上，保留最近用过的 200 份。页面调用 `keep` 之前，这一行会在新标签页里打开下一个位置，不动原来的页面。弹窗、代码块和设置没有 `look` 和 `keep`。
 - 设置： 在模块的契约中声明设置，为每个值写一句话（`says`），并注明位置（`at`）。文字来自[设置登记表](scripts/settings/register.jsonl)，问题、以前的设置和命令登记在同一目录，都由 `npm run check:settings` 检查。带 `first` 的设置还会出现在新设备只显示一次的首页上，之后它的 ID 记在 [`config.start`](src/contracts/config.ts) 的 `told` 中；必须等用户看过说明才能开始的事可以据此判断。命令使用其操作的名称；`needs: "note"` 表示只在打开笔记时提供，`hotkey` 是初始快捷键。
-- 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。[构建脚本](scripts/build.ts)在工作线程打包时将 `@earendil-works/pi-ai` 的环境辅助模块及三家模型 SDK 传输层替换为精简浏览器垫片，确保工作线程绝不导入 `node:*`、不读取 `process.env`、不绕过宿主重试且不打包未使用的 SDK 接口，一旦锁定版本、导出项或导入方发生变化即中止构建。
+- 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。构建时用 gzip 压缩线程代码，再以 base64 嵌入 `main.js`。首次请求每个线程时，`fflate` 负责解压，即使手机不支持 `DecompressionStream` 也能使用。后续请求复用 Blob，不复用运行中的线程。[构建脚本](scripts/build.ts)在工作线程打包时将 `@earendil-works/pi-ai` 的环境辅助模块及三家模型 SDK 传输层替换为精简浏览器垫片，确保工作线程绝不导入 `node:*`、不读取 `process.env`、不绕过宿主重试且不打包未使用的 SDK 接口，一旦锁定版本、导出项或导入方发生变化即中止构建。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，打入包的依赖有变化时运行 `npm run notices`，并一同提交根目录的包清单、锁文件与 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。
 
 ## 在笔记中选取名字

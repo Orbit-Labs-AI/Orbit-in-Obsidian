@@ -1,3 +1,4 @@
+import { isEntryPoint } from "./entry.ts";
 import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import * as ts from "typescript/ast";
@@ -138,7 +139,7 @@ export function boundaryErrors(dir: string) {
   }
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   const errors = boundaryErrors(resolve(import.meta.dirname, ".."));
   if (errors.length) {
     console.error(errors.join("\n"));
