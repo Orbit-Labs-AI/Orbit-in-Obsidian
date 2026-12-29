@@ -5,6 +5,7 @@ import { parsePageRange } from "./pdf/layout.ts";
 import type { ExportPdfModule } from "./pdf/module.ts";
 import { inspectNotesForWord, mergeOmissions, renderStillToWordBytes } from "./prepare-word.ts";
 import type { WordExportWarning } from "./word/index.ts";
+import { defaultPaperForLanguage } from "./word/themes.ts";
 
 export { describeWarnings, inspectNotesForWord, type WordInspectionResult } from "./prepare-word.ts";
 
@@ -236,7 +237,7 @@ export async function runExportOperation(
     }
     checkAborted(signal, zh);
     progress("render");
-    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts);
+    const exported = await renderStillToWordBytes(inspected.doc, deps.fonts, defaultPaperForLanguage(adapter.getLanguage()));
     checkAborted(signal, zh);
     if (separate) progress("write");
     else progress("write", notes.length, notes.at(-1)!.path);

@@ -1,6 +1,5 @@
 import type { LegacyEdition } from "../../contracts/transfer.ts";
 
-export const ORBIT_PLUGIN_ID = "orbit";
 export const TEAM_LEGACY_PLUGINS = [
   "orbit-identity", "orbit-board", "orbit-decisions", "orbit-comments", "orbit-notify",
   "orbit-sync", "orbit-projects", "orbit-tweet-card", "orbit-split-explorer", "orbit-diagrams",

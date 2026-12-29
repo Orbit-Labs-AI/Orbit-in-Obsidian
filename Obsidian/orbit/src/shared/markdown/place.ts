@@ -27,17 +27,6 @@ export type Found =
 export interface Shift { mapPos(at: number, side?: number): number; readonly invertedDesc: Shift }
 export interface Step extends Shift { iterChanges(each: (from: number, to: number, start: number, end: number, insert: { toString(): string }) => void, individual?: boolean): void }
 
-export interface Places {
-  placeOf(tree: MarkdownTree, file: FileKey, spot: Spot | null): Place
-  nameOf(tree: MarkdownTree, block: Block): Place
-  find(tree: MarkdownTree, place: Place, isSource?: boolean): Found
-  follow(before: MarkdownTree, after: MarkdownTree, spot: Spot, moves: Moves | null): Found
-  spanOf(tree: MarkdownTree, spot: Spot): Span
-  versionOf(tree: MarkdownTree): Version
-  linkTo(place: Place): string
-  fromLink(link: string, file: (path: string) => FileKey | null): { readonly place: Place; readonly heading?: string } | null
-}
-
 export const spotOf = (blocks: readonly Block[], section = false, words: Span | null = null): Spot => ({ blocks: blocks as [Block, ...Block[]], section, words })
 type PlainFound =
   | { readonly state: "same" | "changed"; readonly at: Spot; readonly by: How }
