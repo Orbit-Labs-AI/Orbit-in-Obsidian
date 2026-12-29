@@ -1,4 +1,5 @@
-import type { Comment, CommentRead, ItemRule } from "../../../contracts/comment.ts";
+import type { ItemRule } from "../../../contracts/comment-items.ts";
+import type { Comment, CommentRead } from "../../../contracts/comment.ts";
 import type { IdentityReads } from "../../../contracts/identity.ts";
 import type { Context, Eye, Look, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";

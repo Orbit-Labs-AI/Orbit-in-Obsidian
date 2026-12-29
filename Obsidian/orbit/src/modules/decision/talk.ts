@@ -1,5 +1,5 @@
 import { ownerOf } from "./poll.ts";
-import { talkAbout } from "../../contracts/comment.ts";
+import { talkAbout } from "../../contracts/comment-items.ts";
 import { decisions } from "../../contracts/decision.ts";
 
 export const talk = talkAbout(decisions, (row, { by }) => {

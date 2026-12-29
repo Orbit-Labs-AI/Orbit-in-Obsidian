@@ -355,7 +355,7 @@ export class Tx {
       for (const [path, value] of Object.entries(set)) {
         if (force.has(path) || path === GONE) continue;
         const heads = table.heads(id, path), field = fieldOf(path), type = table.of.fields[field];
-        if (!heads.length && value === null || (heads.length && !table.of.countsFor?.[field] && same(heads[0]!.value, type?.apart && value !== null && table.of.place !== "device" ? digest(String(value)) : value))) { delete set[path]; continue; }
+        if (!heads.length && value === null || (heads.length && !table.of.countsFor?.[field] && !table.of.signed?.includes(field) && same(heads[0]!.value, type?.apart && value !== null && table.of.place !== "device" ? digest(String(value)) : value))) { delete set[path]; continue; }
         if (!seen && heads.length > 1 && table.rivals(id).some(r => r.field === path)) throw new Refusal("conflict", "review every value before replacing it", { in: table.of.id, id, field: path, values: heads.map(h => h.stamp.act) });
       }
       if (!made && !old && !Object.keys(set).length) {

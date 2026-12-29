@@ -14,7 +14,7 @@ import {
   update,
   updateAgent,
 } from "../../contracts/identity.ts";
-import type { DeviceRow, Here, Place, Source } from "../../contracts/identity.ts";
+import type { DeviceRow, Here, Members, Place, Source } from "../../contracts/identity.ts";
 import type { Gesture, Screen, Stay } from "../../kernel/index.ts";
 import {
   ActionRow,
@@ -46,6 +46,10 @@ import {
   type Words,
 } from "../../ui/index.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
+import { joining } from "./team/join/view.ts";
+import { W as joinWords } from "./team/join/words.ts";
+import { comparison } from "./team/devices/view.ts";
+import { available, colleague } from "./team/devices/devices.ts";
 import { deviceLabel, W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
@@ -67,6 +71,7 @@ interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
+  readonly team?: { members: Members; suggestion: string | null } | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -85,9 +90,14 @@ const IdentityPage = component(
     states: { rest: ["平时", "At rest"] },
   },
   ui => {
-    const { surface, claimPerson, oldAnswer } = ui.props.peek().deps;
+    const { surface, claimPerson, oldAnswer, team } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
     const focusSource = sourceOf(screen.input);
+    const invited = team && focusSource && screen.input && typeof screen.input === "object" && "invitedBy" in screen.input ? focusSource : undefined;
+    const mode = state<"home" | "join" | "devices" | "invite">(invited ? "invite" : "home");
+    const back = () => { mode.value = "home"; };
+    const naming = team && joining(surface, team.members, team.suggestion, back);
+    const comparing = team && comparison(surface, team.members, back);
 
     const read = state<{ readonly info: Here; readonly rows: readonly DeviceRow[]; readonly places: readonly Place[] } | null>(null);
     const error = state<unknown>(null);
@@ -100,6 +110,7 @@ const IdentityPage = component(
       try {
         const [info, rows, places] = await Promise.all([stay.call(getIdentity, {}), stay.call(listDevices, {}), stay.call(listAgents, {})]);
         if (life.ended || at !== refreshSerial) return;
+        comparing?.prepare(rows.out);
         read.value = { info: info.out, rows: rows.out, places: places.out };
         error.value = null;
       } catch (err) {
@@ -205,7 +216,8 @@ const IdentityPage = component(
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
     const actsOf = (row: DeviceRow, info: Here, leads: boolean): Child => {
-      const owner = focusSource === row.source ? claimPerson(row.source) : null;
+      const claim = focusSource === row.source ? claimPerson(row.source) : null;
+      const owner = team && claim ? colleague(team.members, claim, info.person)?.person : claim;
       if (row.is === "stopped" || row.removedBefore) return [
         trusting(row, W.stillMine, "quiet"),
         h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),
@@ -274,12 +286,19 @@ const IdentityPage = component(
       if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
       const { info, rows, places } = read.value, page = pageSays(info, rows, places);
+      const mine = team?.members.list().find(member => member.me);
+      if (mode.value === "join" && naming) return naming.draw(mine);
+      if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined);
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
       return h(Page, { title: W.title }, [
         h(SettingIntro, { key: "lead", text: page.lead }),
         ...page.bars.map(bar => barOf(bar, page, info, own)),
+        !!naming && !!comparing && !!info.key && h(SettingItemRow, { key: "name", name: mine ? asWritten(mine.name) : joinWords.name },
+          h(Button, { label: mine ? joinWords.change : joinWords.join, tone: mine ? "quiet" : "main", onPress: () => { naming.begin(mine); mode.value = "join"; } }),
+          !!mine && comparing.copy(),
+          rows.some(available) && comparing.open(() => { mode.value = "devices"; })),
         h(SettingGroup, { key: "devices", name: W.myDevices },
           [...page.devices, ...page.leaving].map(line => lineOf(line, info, page.leads)),
           page.leaving.some(({ row }) => !row.former) && h(SettingIntro, { text: W.vaultCopy }),
@@ -332,8 +351,8 @@ const IdentityPage = component(
   },
 );
 
-export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"]) {
+export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"], team?: ViewDeps["team"]) {
   return (screen: Screen, stay: Stay) => {
-    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer } }));
+    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer, team } }));
   };
 }
