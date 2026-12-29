@@ -420,6 +420,8 @@ export default implement(documentModule, context => {
 
   const recheck = () => {
     notifyWatchers();
+    if (!guard) return;
+    adoptPrivatePaths();
     if (!snapshot.pending.size) return;
     context.work.once("pending-moves", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
@@ -470,7 +472,7 @@ export default implement(documentModule, context => {
     scheduleSnapshot();
   }
 
-  adoptPrivatePaths();
+  if (!guarded) adoptPrivatePaths();
 
   context.defer(() => {
     watchers.clear();

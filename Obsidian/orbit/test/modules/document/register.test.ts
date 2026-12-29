@@ -385,6 +385,57 @@ test("a team registers only what the live guard has classified: undecided, one p
   deepStrictEqual(register.keysOf(diary), [mine, nowShared]);
 });
 
+test("Declaring a folder private adopts its 2,000 existing keys in one private act; clearing the setting restores write order", { tags: ["document.move-tracking", "guard.private-folder"] }, async t => {
+  const world = new World(6676);
+  const paths = Array.from({ length: 2_000 }, (_, i) => `Work/Diary/Note-${i}.md`);
+  const give = operation({
+    id: "bulk.give", feature: "bulk.give", does: "write", agent: "may",
+    name: { en: "Register notes", zh: "登记笔记" }, what: { en: "Give each note a key.", zh: "为每篇笔记分配编号。" },
+    input: shape({}), writes: [], with: [ensureFile], says: () => "Register notes",
+  });
+  const of = contract({ id: "bulk", needs: [documentModule], operations: { give } });
+  const bulk: Module = { of, load: async () => ({ default: implement(of, () => ({
+    operations: { give(tx) { for (const path of paths) tx.do(ensureFile, { path }); } },
+  })) }) };
+  const d = new class extends VaultDevice {
+    override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Harbour" } }; }
+    override host() { return { ...super.host(), privacy: { git: async () => "excluded" as const } }; }
+  }(world, [bulk, ...appModules.filter(m => m.of.id === "guard")]);
+  d.disk.slow = d.local.slow = 0;
+  for (const path of paths) d.vault.seed(path, "text");
+  const orbit = await d.open(), { me } = orbit, register = await d.register();
+  t.after(() => d.close());
+  const choose = async (folder: string) => {
+    await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));
+    await world.run();
+  };
+  await choose("");
+  await world.finish(me.call(give, {}));
+  await world.run();
+  const originals = paths.map(path => register.keyOf(path)!);
+  strictEqual(new Set(originals).size, paths.length);
+  await choose("Diary");
+  const privateRows = [...me.all(registeredFiles)].filter(row => row.$.private);
+  strictEqual(privateRows.length, paths.length);
+  strictEqual(new Set(privateRows.map(row => row.$.made.act)).size, 1);
+  const personal = paths.map(path => register.keyOf(path)!);
+  for (const [i, path] of paths.entries()) {
+    deepStrictEqual(register.keysOf(path), [personal[i], originals[i]]);
+    strictEqual(expectState(register.about(originals[i]!), "here").private, true);
+  }
+  const privateLog = () => d.disk.names("private/log/").map(name => d.disk.peek(name)).join("");
+  const before = privateLog();
+  ok(before.includes(personal[0]!));
+  await choose("");
+  for (const [i, path] of paths.entries()) deepStrictEqual(register.keysOf(path), [originals[i], personal[i]]);
+  await choose("Diary");
+  strictEqual(privateLog(), before);
+  strictEqual([...me.all(registeredFiles)].length, 2 * paths.length);
+  const shared = d.disk.names("log/").map(name => d.disk.peek(name)).join("");
+  ok(!shared.includes(personal[0]!));
+  strictEqual(orbit.problems.length, 0);
+});
+
 test("a rename of unknown scope waits in the device snapshot even after another rename, edits and a restart", async () => {
   let kind: "solo" | "team" = "solo";
   const world = new World(47), d = new class extends VaultDevice {
