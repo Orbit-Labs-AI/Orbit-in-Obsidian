@@ -23,7 +23,7 @@ const says = {
   askedBy: (board, item) => written(item.askedBy && board.personOf(item.askedBy)),
   parents: (_, item) => written(item.path.at(-1)?.title),
   tags: (_, { row }) => list(row.tags),
-  files: (board, { row }) => list(row.files.map(file => board.fileName(file))),
+  files: (board, item) => list((board.source.value.fields["files"]!.read(item) as readonly string[]).map(note => board.fileName(note))),
   subtasks: (_, item) => item.subtasks.all > 0 ? fill(words.subtasks, item.subtasks) : undefined,
   created: (board, item) => item.created ? dayWords(localDay(item.created), board.today.value) : undefined,
   changed: (board, item) => item.changed ? dayWords(localDay(item.changed), board.today.value) : undefined,

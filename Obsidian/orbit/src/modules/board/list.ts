@@ -6,10 +6,12 @@ import { Refusal, type Json, type Look } from "../../kernel/index.ts"
 import { nameAuthor } from "../../shared/author.ts"
 import { localDay } from "../../shared/day.ts"
 import { askedOf } from "./looks.ts"
+import { placeBeyond } from "./belongs.ts"
+import { noteFiles } from "./notes.ts"
 import { boardRows } from "./rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "./tasks.ts"
 import { listKindBoardRows, type KindEntry } from "./kind.ts"
-import { ofTasks, startOf, type ViewContext } from "./views.ts"
+import { ofTasks, startOf, viewOf, type ViewContext } from "./views.ts"
 
 function itemOf({ key, title, status, due, finished, project, parent, who, overdue, ready, waits, acceptor, today, row }: Item): Json {
   const out: Record<string, Json> = {
@@ -98,7 +100,7 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
     project: one.project && look.fate(projectRecords, one.project) !== "unknown" ? one.project : null,
     beforeMove: one.beforeMove && look.fate(projectRecords, one.beforeMove) !== "unknown" ? one.beforeMove : null,
   }]))
-  const scope = look.by.person !== context.me ? "shared" : undefined
+  const scope = look.by.person !== context.me ? "shared" : undefined, notes = noteFiles(context.ties.register, look)
   const { items } = new Tasks([...look.all(taskRecords, scope)], { look, me, device, workspace, today, ties: context.ties, deleted: visiblePlaces })
   const sayWords = ([zh, en]: readonly [string, string]) => say({ zh, en })
   const personName = (id: string) => sayWords(nameAuthor({ person: id }, { me, workspace, device, identity: context.identity, nameOf: key => look.nameOf(key as never) }).name)
@@ -110,10 +112,11 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
       return shared.has(one.agent) ? `${name} (${personName(one.person)})` : name
     },
     personOf: personName,
+    notes,
     projects: [...look.all(projectRecords, scope)],
     known,
   }, { me, today, workspace })
-  const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view))
+  const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view, [], notes, placeBeyond(begun.view, begun.saved && viewOf(begun.saved))))
   const picked: BoardAnswer["rows"][number][] = []
   let head: Head | null = null, seen = after === undefined, left = limit, more: string | null = null
   for (const row of rows) {
