@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
 import type { Finding } from "../kit/visual/inspect.ts";
-import type { OrbitAppSession } from "./app.ts";
+import type { WalkSession } from "./hand.ts";
 import { Hand } from "./hand.ts";
 
 export type TouchStep = readonly [name: string, run: (hand: Touch) => Promise<void>];
@@ -98,7 +98,7 @@ function inspect(selector: string, target: boolean, safe: ReturnType<typeof room
 }
 
 export class Touch extends Hand {
-  readonly #app: OrbitAppSession;
+  readonly #app: WalkSession;
   readonly #issues: string[] = [];
   readonly #geometrySeen = new Set<string>();
   #geometryMs = 0;
@@ -106,7 +106,7 @@ export class Touch extends Hand {
   #width = 0;
   #height = 0;
 
-  constructor(app: OrbitAppSession) {
+  constructor(app: WalkSession) {
     const pictures = process.env.ORBIT_APP_PICTURES;
     super((method, params) => app.host.cdp!.send(method, params), pictures && join(pictures, "touch-"));
     this.#app = app;
@@ -255,6 +255,11 @@ export class Touch extends Hand {
     console.log("Touch viewport:", this.#width, this.#height, "usable:", await this.run(room));
   }
 
+  async device() {
+    await this.until("Android phone", () => document.body.classList.contains("is-phone") && navigator.maxTouchPoints > 0 && typeof (window as any).require === "undefined");
+    [this.#width, this.#height] = await this.run(() => [innerWidth, innerHeight] as const);
+  }
+
   async emulate(form: Form) {
     const [width, height] = sizes[form === "split" ? "tablet" : form];
     await this.#size(width, height);
@@ -334,7 +339,7 @@ export class Touch extends Hand {
     const cdp = this.#app.host.cdp!, before = await this.run(() => performance.timeOrigin);
     await cdp.send("Inspector.enable");
     const crashed = Promise.withResolvers<void>();
-    cdp.on("Inspector.targetCrashed", crashed.resolve);
+    cdp.on("Inspector.targetCrashed", () => crashed.resolve());
     const remaining = age - (performance.now() - typed);
     if (remaining > 0) await delay(remaining);
     console.log("Page.crash after typing (ms):", Math.round(performance.now() - typed));

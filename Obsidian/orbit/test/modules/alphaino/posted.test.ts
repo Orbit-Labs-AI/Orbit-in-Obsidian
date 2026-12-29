@@ -1,4 +1,4 @@
-import { deepStrictEqual, doesNotMatch, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, deleteComment, replyTo, threads } from "../../../src/contracts/comment.ts";
@@ -50,8 +50,12 @@ async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
 
 for (const meanwhile of ["a reply in the same thread", "a reply in another thread"] as const) test(`with ${meanwhile} between Send and the request, one press asks once and the reply is counted`, { tags: ["agent.offer", "mention.ask"] }, async () => {
   const { lab, is } = await sendWhile(meanwhile, false);
-  deepStrictEqual([is, lab.door.sent.length], [["answered", null, 1], 1]);
-  doesNotMatch(lab.door.sent[0]!.event.body, /LATE/);
+  strictEqual(lab.door.sent.length, 1);
+  const body = lab.door.sent[0]!.event.body;
+  match(body, /Which paint\?/);
+  match(body, /Old paint/);
+  doesNotMatch(body, /LATE/);
+  deepStrictEqual(is, ["answered", null, 1]);
 });
 for (const meanwhile of ["the question deleted", "the right to read withdrawn"] as const) for (const isFirst of [true, false]) test(`with ${meanwhile} between Send and the request, a ${isFirst ? "first comment" : "reply"} isn't sent`, { tags: ["agent.offer", "agent.once"] }, async () => {
   const { lab, is } = await sendWhile(meanwhile, isFirst);
