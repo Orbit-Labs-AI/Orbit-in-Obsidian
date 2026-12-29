@@ -39,7 +39,7 @@ export const tasks = setting({
 });
 export const comments = setting({
   id: "notify.comments", feature: "notify.kind-settings", type: flag(), locks: [true, false], normal: true, for: "person", agent: "may", level: "main", at: "notify/kinds", order: 40,
-  name: { zh: "有新评论", en: "There is a new comment" }, what: { zh: "你的笔记、任务或参与的讨论里有新评论。", en: "A new comment on your notes and tasks or in a discussion you take part in." },
+  name: { zh: "有新评论", en: "There is a new comment" }, what: { zh: "你的笔记、任务或参与的讨论里有新评论。", en: "A new comment on your notes and tasks or in a thread you take part in." },
   says: { on: { zh: "有新评论时，{通知我}。", en: "When there is a new comment, {tell me}." }, off: { zh: "有新评论时，{不通知我}。", en: "When there is a new comment, {don't tell me}." } },
   words: [{ zh: "通知 评论 回复 讨论", en: "notification comment reply discussion" }, { zh: "有人评论了我不知道", en: "missed a comment" }],
   replaces: oldKind("comment", "team"),
@@ -239,7 +239,7 @@ export const groupMinutes = setting({
 export const quietHours = setting({
   id: "notify.quiet-hours", feature: "notify.quiet-hours", for: "person", agent: "may", level: "advanced", at: "notify/tuning", order: 20, normal: "none",
   type: one({ none: { zh: "不设", en: "None" }, night: { zh: "晚上 10 点到早上 8 点", en: "From 10 pm to 8 am" }, free: { zh: "晚上 7 点到早上 9 点和周末", en: "From 7 pm to 9 am and at weekends" } }),
-  name: { zh: "免打扰时段", en: "Quiet hours" }, what: { zh: "这段时间里不弹出任何提示，结束后合成一条告诉你。收件箱照常收到。", en: "Nothing pops up in this time, and afterwards one banner says what has come. The Inbox gets everything as usual." },
+  name: { zh: "免打扰时段", en: "Quiet hours" }, what: { zh: "这段时间里不弹出任何提示，收件箱照常收到，结束后合成一条告诉你。", en: "Nothing pops up in this time while the Inbox gets everything as usual, and afterwards one banner says what has come." },
   says: { none: { zh: "有事随时告诉我，{不设免打扰时段}。", en: "Tell me at any time, {without quiet hours}." }, night: { zh: "{晚上 10 点到早上 8 点}不打扰我。", en: "Don’t disturb me {from 10 pm to 8 am}." }, free: { zh: "{晚上 7 点到早上 9 点和周末}不打扰我。", en: "Don’t disturb me {from 7 pm to 9 am and at weekends}." } },
   words: [{ zh: "免打扰 勿扰 静音 夜间 周末 下班", en: "do not disturb quiet mute night weekend after work" }, { zh: "晚上别弹通知", en: "no notifications at night" }],
 });

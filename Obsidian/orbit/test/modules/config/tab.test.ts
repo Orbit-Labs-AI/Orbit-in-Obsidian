@@ -64,12 +64,6 @@ test("the sync page can introduce protection without a sync module", { tags: ["g
   }
 });
 
-test("pages.ts matches pages.jsonl verbatim", () => {
-  const file = path.resolve(import.meta.dirname, "../../../scripts/settings/pages.jsonl");
-  const jsonl = fs.readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
-  assert.deepEqual(PAGES, jsonl);
-});
-
 test("sentence formatting handles every placeholder, plural, list length, and value type", () => {
   assert.equal(writeSentence("Every {<n|minute|minutes>} with <mod>+Enter.", 1, "⌘"), "Every {1 minute} with ⌘+Enter.");
   assert.equal(writeSentence("Every {<n|minute|minutes>} with <mod>+Enter.", 5, "Ctrl"), "Every {5 minutes} with Ctrl+Enter.");

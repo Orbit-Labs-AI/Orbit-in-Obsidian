@@ -645,7 +645,7 @@ export const settingDefaultMoveScope = setting({
   },
   words: [
     { zh: "保存位置 规则 共享 本机 移动", en: "save moves vault device rules scope" },
-    { zh: "移动分区不想影响其他人", en: "moving section should not affect team" },
+    { zh: "移动分区不想影响其他设备", en: "moving section should not affect other devices" },
   ],
   replaces: fromBoth("moves", old => old === "vault" || old === "device" ? old : "vault"),
 });
@@ -761,7 +761,7 @@ export const settingLayout = setting({
     { zh: "分栏 三栏 双列表 统一视图 文件列表 侧边栏 关闭分栏", en: "split panes two lists unified view file explorer turn off split" },
     { zh: "文件列表变成了三栏 怎么恢复原来的文件列表", en: "file explorer split in three how to get the normal file list back" },
   ],
-  replaces: fromBoth("layout", old => old === "lists" ? "lists" : "panes"),
+  replaces: [...fromBoth("splitOff", old => old === true ? "single" : undefined), ...fromBoth("layout", old => old === "lists" ? "lists" : "panes")],
 });
 
 export const settingSectionProperty = setting({
@@ -775,7 +775,7 @@ export const settingSectionProperty = setting({
     some: { zh: "笔记放在哪个分区，也看它的属性 {<text>}。", en: "The section of a note also follows its property {<text>}." },
   },
   words: [
-    { zh: "属性 字段 workspace 分区标记", en: "property field workspace section tag metadata" },
+    { zh: "属性 字段 工作空间 分区标记", en: "property field workspace section tag metadata" },
     { zh: "改了属性没分到对应区", en: "note property does not move file to section" },
   ],
   replaces: fromBoth("property", old => typeof old === "string" && old.trim() && !["__proto__", "constructor", "prototype"].includes(old.trim().toLowerCase()) ? old.trim() : "workspace"),

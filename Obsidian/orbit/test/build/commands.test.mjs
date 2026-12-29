@@ -37,7 +37,7 @@ test("the npm commands fail on broken inputs and only a successful default build
     "Obsidian/orbit/test/first.test.mjs": 'throw new Error("first batch failed")',
   });
   const dir = join(root, "Obsidian/orbit");
-  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true, filter: path => !path.endsWith("check-web.ts") });
+  cpSync(new URL("../../scripts/", import.meta.url), join(dir, "scripts"), { recursive: true, filter: path => !/\/(?:check-web\.ts|check-settings\.ts|settings)$/.test(path) });
   cpSync(new URL("../../../orbit-testkit/process-guard.mjs", import.meta.url), join(root, "Obsidian/orbit-testkit/process-guard.mjs"));
   symlinkSync(fileURLToPath(new URL("../../../../node_modules", import.meta.url)), join(root, "node_modules"), "junction");
   const options = { cwd: root, env: gitEnvironment(), encoding: "utf8", timeout: 20_000 };

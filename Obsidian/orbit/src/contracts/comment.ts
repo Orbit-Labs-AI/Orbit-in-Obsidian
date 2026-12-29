@@ -855,7 +855,8 @@ export const marginWidth = setting({
 });
 /** Marks, margin and sidebar follow it alike. */
 export const showResolved = setting({
-  id: "comment.show-resolved",
+  id: "comment.show-resolved", at: "writing/comments", order: 30,
+  words: [{ zh: "显示已解决的讨论 评论 隐藏", en: "show resolved threads comments hide" }],
   feature: "comment.margin",
   type: flag(),
   normal: false,
@@ -866,8 +867,8 @@ export const showResolved = setting({
   what: { zh: "正文里的标记和页边都包括已解决的讨论。", en: "Marks in the text and the margin include threads that are resolved." },
   replaces: wasFlag("team/orbit-comments/setting/showResolved"),
   says: {
-    on: { zh: "正文里和页边{也显示}已解决的讨论。", en: "Resolved threads {are shown} in the text and beside it." },
-    off: { zh: "正文里和页边{不显示}已解决的讨论。", en: "Resolved threads {are left out} of the text and the margin." },
+    on: { zh: "这台设备的正文里和页边{也显示}已解决的讨论。", en: "On this device, resolved threads {are shown} in the text and beside it." },
+    off: { zh: "这台设备的正文里和页边{不显示}已解决的讨论。", en: "On this device, resolved threads {are left out} of the text and the margin." },
   },
 });
 
