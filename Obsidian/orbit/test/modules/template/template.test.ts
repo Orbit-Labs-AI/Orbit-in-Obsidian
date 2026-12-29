@@ -388,7 +388,7 @@ test("the template dialog names its empty state and save fields in both language
   assert.match(el.textContent ?? "", /Template name/);
   assert.match(el.textContent ?? "", /Words in the note to turn into a blank/);
   assert.match(el.textContent ?? "", /Name of the blank/);
-  assert.match(el.textContent ?? "", /Add a blank/);
+  assert.match(el.textContent ?? "", /Add blank/);
   (ui.host.language as { value: "zh" | "en" }).value = "zh";
   await settle();
   assert.match(el.textContent ?? "", /模板名称/);

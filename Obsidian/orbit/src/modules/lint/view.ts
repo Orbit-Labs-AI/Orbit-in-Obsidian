@@ -37,7 +37,7 @@ const W = {
   rules: ["规则", "Rules"],
   refresh: ["重新检查", "Check again"],
   stop: ["停止", "Stop"],
-  broken: ["需要处理", "Needs attention"],
+  broken: ["需要处理", "Broken"],
   hints: ["建议改进", "Suggestions"],
   line: ["行号", "Line"],
   lineNum: ["第 {n} 行", "Line {n}"],

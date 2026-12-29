@@ -199,7 +199,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
             ? fill(["已将模板插入“{path}”", "Inserted the template into “{path}”"], { path: asWritten(out.path) })
             : fill(["已新建“{path}”", "Created “{path}”"], { path: asWritten(out.path) }),
           action: {
-            label: ["撤销", "Undo"],
+            label: ["撤回", "Take back"],
             onPress: from => {
               void Promise.resolve(stay.call(undoTemplate, { run: out.run, path: out.path }, { press: screen.pressed(from.event) })).catch((err: unknown) => ground.report(err));
             },
@@ -283,7 +283,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
           h(TextField, { label: ["模板名称", "Template name"], value: saveName, first: true }),
           h(TextField, { label: ["笔记里要变成填空的文字", "Words in the note to turn into a blank"], value: blankWords }),
           h(TextField, { label: ["填空的名称", "Name of the blank"], value: blankLabel }),
-          h(Button, { label: ["添加一处填空", "Add a blank"], onPress: addPair }),
+          h(Button, { label: ["添加一处空", "Add blank"], onPress: addPair }),
           ...entries.map(([w, n]) => sentence(["“{words}” → {blank}", "“{words}” → {blank}"], { words: asWritten(w), blank: asWritten(`{{${n}}}`) }, "side")),
           trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
           h(ActionRow, {
