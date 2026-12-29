@@ -60,7 +60,7 @@ export const privateFolder = setting({
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
   level: "advanced", agent: "asks", at: "sync/protection", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
-  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享。重置会暂停团队发送。如无其他私有文件夹，请选择“没有额外的私有文件夹”。", en: "Enter one folder name. Matching folders at any depth stay private. Reset pauses team uploads. Choose “No additional private folders” if there are none." },
+  what: { zh: "指定一个文件夹名称，仓库中任意层级下同名的文件夹都不会参与团队共享与同步。重置此项会暂停团队上传直至重新确认；如无其他私有文件夹，请选择“没有额外的私有文件夹”。", en: "Specify one folder name; matching folders at any depth remain excluded from team sharing and sync. Resetting this setting pauses team uploads until confirmed; choose “No additional private folders” if there are none." },
   says: {
     some: { zh: "名为 {<text>} 的文件夹也不共享。", en: "Folders named {<text>} also stay private." },
     none: { zh: "{没有额外的私有文件夹}。", en: "{No additional private folders}." },

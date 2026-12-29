@@ -298,8 +298,8 @@ export const openNote = operation({
 export const openNotes = setting({
   id: "detail.open-notes", feature: "detail.open-mode", for: "device", level: "advanced", agent: "may", at: "general/work", order: 20, normal: "known",
   type: one({ known: { zh: "已打开它的标签页", en: "The tab that shows it" }, current: { zh: "当前标签页", en: "The current tab" }, new: { zh: "新标签页", en: "A new tab" } }),
-  name: { zh: "从条目打开笔记", en: "Open notes from items" }, short: { zh: "笔记打开在", en: "Notes open in" },
-  what: { zh: "按住 Ctrl 或 ⌘ 点按，总是用新标签页。", en: "With Ctrl or ⌘ held, always in a new tab." },
+  name: { zh: "从条目打开笔记的方式", en: "How notes open from items" }, short: { zh: "笔记打开在", en: "Notes open in" },
+  what: { zh: "设置在这台设备上点击任务、评论或通知中的笔记链接时使用的标签页。按住 Ctrl 或 ⌘ 点击时始终在新标签页中打开。", en: "Sets which tab opens a note when clicked from a task, comment, or notification on this device. Holding Ctrl or ⌘ always opens the note in a new tab." },
   words: [
     { zh: "标签页 打开方式 新标签 当前", en: "tab open mode new current reuse" },
     { zh: "点通知时把正在看的笔记换掉了", en: "a click on a notice replaces the note I am reading" },

@@ -101,7 +101,7 @@ export const gitCarries = setting({
   optionName: { off: { zh: "Obsidian Sync", en: "Obsidian Sync" }, on: { zh: "Git", en: "Git" } },
   optionWhat: {
     off: { zh: "通过 Obsidian 的官方同步服务，在电脑与手机之间同步笔记和 Orbit 记录。需要在 Obsidian 的同步设置中启用“同步所有其他文件类型”。", en: "Syncs notes and Orbit records between computers and phones through Obsidian's own service. Requires “Sync all other types” in Obsidian's Sync settings." },
-    on: { zh: "通过 Git 仓库自动提交、推送并拉取修改，同时保留完整的版本历史。仅支持电脑，不能与 Obsidian Sync 同时用作同步通道。", en: "Commits, pushes and pulls changes through a Git repository and keeps the full version history. Available on computers only; it cannot run alongside Obsidian Sync as a second channel." },
+    on: { zh: "通过 Git 仓库自动提交、推送并拉取修改，同时保留完整的版本历史。仅支持电脑端，不能与 Obsidian Sync 同时用作同步通道。", en: "Commits, pushes, and pulls changes through a Git repository and keeps the full version history. Available on computers only; it cannot run alongside Obsidian Sync as a second channel." },
   },
   words: [
     { zh: "Git 同步 自动提交 推送 拉取 GitHub", en: "git sync commit push pull github" },

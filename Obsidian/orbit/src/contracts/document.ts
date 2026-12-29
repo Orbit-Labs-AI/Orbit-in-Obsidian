@@ -260,8 +260,8 @@ export const excludedFolders = setting({
   id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: folderList,
   normal: ["Templates", "Attachments", "Tools", "Memory", "Guides", "Collaboration"],
-  name: { zh: "排除的文件夹", en: "Excluded folders" },
-  what: { zh: "Orbit 不会在这些文件夹中查找任务和提及，也不会自动改动笔记。你仍可自行编辑或请自己的智能体在私密对话中修改。", en: "Orbit skips task and mention scans and automatic edits in these folders. You can still edit notes yourself or ask your agent to do so in a private chat." },
+  name: { zh: "不扫描的文件夹", en: "Excluded folders" },
+  what: { zh: "指定 Orbit 跳过扫描的文件夹（例如模板与附件目录）。这些目录中的笔记不会提取任务、提及或审阅，也不会自动写入作者属性，仍可正常阅读与评论。", en: "Folders skipped by Orbit during scanning (such as templates or attachments). Notes in these folders are excluded from tasks, mentions, reviews, and automatic author properties, while remaining readable and commentable." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
     one: { zh: "Orbit 不会自动修改{<first>}里的笔记。", en: "Orbit skips automatic edits in {<first>}." },
@@ -274,7 +274,7 @@ export const watchedFolders = setting({
   id: "document.watched-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 10,
   type: folderList, normal: [],
   name: { zh: "扫描的文件夹", en: "Scanned folders" },
-  what: { zh: "Orbit 只在这些文件夹里寻找任务、提及和审阅。", en: "Orbit looks for tasks, mentions and reviews only in these folders." },
+  what: { zh: "限定 Orbit 扫描任务、提及与审阅的文件夹范围；留空则扫描整个仓库。未列入文件夹中的笔记不会被纳入看板或提醒。", en: "Limits where Orbit scans for tasks, mentions, and reviews; leave empty to scan the entire vault. Notes outside these folders are not included in boards or reminders." },
   says: {
     none: { zh: "Orbit 读取{整个仓库}里的笔记。", en: "Orbit reads the notes in {the whole vault}." },
     one: { zh: "Orbit 只读取{<first>}里的笔记。", en: "Orbit reads only the notes in {<first>}." },

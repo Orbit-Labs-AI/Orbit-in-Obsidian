@@ -207,7 +207,10 @@ export function optionsOf(setting: Setting, env?: SettingEnv): readonly ChoiceIt
 
 export function shortValueOf(setting: Setting, value: Json, mod = "⌘"): Words {
   const kind = settingKind(setting);
-  if (kind === "flag") return value ? ["开", "On"] : ["关", "Off"];
+  if (kind === "flag") {
+    const own = setting.optionName?.[value ? "on" : "off"];
+    return own ? toWords(own) : value ? ["开", "On"] : ["关", "Off"];
+  }
   if (kind === "one") {
     const type = setting.type as { readonly options?: Readonly<Record<string, Name>> };
     const opt = type.options?.[String(value)];

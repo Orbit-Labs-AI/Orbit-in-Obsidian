@@ -55,6 +55,7 @@ import {
   canReset,
   equalValue,
   foreignEditWords,
+  isChanged,
   lockWords,
   optionsOf,
   SCOPES,
@@ -552,13 +553,64 @@ export function drawPartHead(host: Host, title: string, says: string | undefined
 }
 
 const ADVANCED: Words = ["高级设置", "Advanced settings"];
+
+const SettingFoldView = component({
+  id: "config-fold-row",
+  name: ["高级设置入口", "Advanced settings fold"],
+  purpose: ["展开本页的高级设置，并在挂载后统计其中已修改的项数。", "Opens the advanced settings of this page and counts changed items only once mounted."],
+  props: {
+    stay: s.own<SettingsStay>(),
+    settings: s.own<readonly Setting[]>(),
+    open: s.own<State<boolean>>(),
+    says: s.words(),
+  },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => {
+  const { stay, settings } = ui.props.peek();
+  const countOf = () => settings.filter(one => isChanged(one, readExplain(stay, one))).length;
+  const changed = state(countOf());
+  if (settings.length > 0) ui.life.own(stay.settings(settings, () => { changed.value = countOf(); }));
+  return ({ open, says }) => {
+    const n = changed.value;
+    return h(SettingFold, {
+      open,
+      label: ADVANCED,
+      says: [says[0].replace(/。$/, ""), says[1].replace(/\.$/, "")],
+      ...n > 0 && { beside: [`改过 ${n} 项`, `${n} changed`] as Words },
+    });
+  };
+});
+
 /** Obsidian marks a row that it was asked to show. One behind the fold opens it. */
-export function drawFoldRow(host: Host, open: State<boolean>, says: Words, changed: number): (into: unknown) => () => void {
+export function drawFoldRow(host: Host, stay: SettingsStay, settings: readonly Setting[], open: State<boolean>, says: Words): (into: unknown) => () => void {
   return into => {
-    const place = into as HTMLElement, mounted = mount(host, place, () => h(SettingFold, { open, label: ADVANCED, says: [says[0].replace(/。$/, ""), says[1].replace(/\.$/, "")], ...changed > 0 && { beside: [`改过 ${changed} 项`, `${changed} changed`] as Words } }));
+    const place = into as HTMLElement, mounted = mount(host, place, () => h(SettingFoldView, { stay, settings, open, says }));
     const page = place.closest(".setting-group")?.parentElement;
     if (page) mounted.life.on(page, "animationstart", event => { if ((event as AnimationEvent).animationName === "orbit-setting-found") open.value = true; });
     return () => mounted.end();
+  };
+}
+
+/** Delays mounting a row behind a closed fold until the fold opens or Obsidian flashes the row from search. */
+export function drawWhenOpen(open: State<boolean>, draw: (into: unknown) => () => void): (into: unknown) => () => void {
+  return into => {
+    const place = into as HTMLElement;
+    const rowEl = typeof place?.closest === "function" ? place.closest(".orbit-settings-row") : null;
+    let stopInner: (() => void) | undefined;
+    const mountNow = () => {
+      if (stopInner) return;
+      stopInner = draw(place);
+    };
+    if (open.peek() || rowEl?.classList.contains("is-flashing")) mountNow();
+    const stopOpen = open.subscribe(isOpen => { if (isOpen) mountNow(); });
+    return () => {
+      stopOpen();
+      stopInner?.();
+      stopInner = undefined;
+    };
   };
 }
 

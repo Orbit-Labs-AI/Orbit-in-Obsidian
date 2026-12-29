@@ -77,7 +77,7 @@ const readBool = (old: Json) => (typeof old === "boolean" ? old : undefined);
 export const diagramOrbitTheme = setting({
   id: "diagram.orbit-theme", feature: "diagram.theme", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 10,
   name: { zh: "示意图使用 Orbit 主题", en: "Use Orbit theme for diagrams" },
-  what: { zh: "适用于笔记里的 Mermaid 和 Orbit 示意图。", en: "This goes for Mermaid and Orbit diagrams in notes." },
+  what: { zh: "为笔记中的 Mermaid 与 Orbit 示意图统一应用与当前界面协调的 Orbit 配色。停用后恢复各示意图自身的默认配色方案。", en: "Applies Orbit's theme-matched color palette to Mermaid and Orbit diagrams in notes. Disable to keep each diagram's default colors." },
   words: [
     { zh: "图表 流程图 配色 主题 Mermaid 样式", en: "diagram mermaid chart theme colors style" },
     { zh: "流程图颜色不好看 恢复默认样式", en: "diagram colors look wrong restore default mermaid" },
@@ -92,7 +92,7 @@ export const diagramOrbitTheme = setting({
 export const diagramFitWidth = setting({
   id: "diagram.fit-width", feature: "diagram.fit", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 20,
   name: { zh: "示意图自动适应宽度", en: "Scale diagrams to fit width" },
-  what: { zh: "缩小后可以用全尺寸按钮看细节。", en: "The full-size button shows the details of a diagram that was shrunk." },
+  what: { zh: "将超出正文宽度的示意图自动缩放至正文栏宽以内，避免横向溢出。缩放后仍可通过全尺寸按钮放大查看细节。", en: "Automatically scales oversized diagrams down to fit the note text width. You can still inspect full details using the full-size view button." },
   words: [
     { zh: "适应空间 缩放 宽度 横向滚动 图表裁切", en: "fit space scale width diagram horizontal scroll" },
     { zh: "流程图右边被截断了", en: "diagram cut off on the right" },
@@ -106,8 +106,8 @@ export const diagramFitWidth = setting({
 
 export const diagramFullSizeButton = setting({
   id: "diagram.full-size-button", feature: "diagram.full-view", type: flag(), normal: true, for: "person", level: "advanced", agent: "may", at: "writing/diagrams", order: 30,
-  name: { zh: "示意图全尺寸查看按钮", en: "Diagram full-size button" },
-  what: { zh: "在全尺寸视图里可以缩放和拖动。", en: "In full size you can zoom and move the diagram." },
+  name: { zh: "示意图全尺寸按钮", en: "Diagram full-size button" },
+  what: { zh: "在每张示意图的右上角显示全尺寸查看按钮，点击后可在独立弹窗中自由缩放和平移示意图。停用后仅隐藏按钮，不影响示意图本身渲染。", en: "Displays a full-size button in the top-right corner of each diagram to open an interactive zoom-and-pan dialog. Disabling hides the button only." },
   words: [
     { zh: "全尺寸 放大 缩放 拖动 图表 按钮", en: "full size zoom pan modal diagram button" },
     { zh: "图表太小看不清怎么放大", en: "diagram too small cannot zoom" },

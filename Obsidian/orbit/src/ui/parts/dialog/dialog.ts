@@ -211,7 +211,8 @@ export const Dialog = component({
     if (carried !== null) scroller().scrollTop = carried;
     carried = null;
     measure();
-    if (begun && !stood && !page.peek()) { stood = true; stand(); }
+    if (begun && page.peek() && !moved) stood = false;
+    if (begun && !stood && !page.peek()) { stood = true; if (!lent.peek() && !layer.paired) stand(); }
     const said = answer.current?.textContent ?? undefined;
     if (said !== answered && said) answer.current!.scrollIntoView({ block: "nearest" });
     answered = said;

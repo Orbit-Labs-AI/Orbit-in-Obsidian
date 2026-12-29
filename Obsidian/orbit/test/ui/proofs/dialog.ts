@@ -475,7 +475,8 @@ export const dialog: readonly Proof[] = [
     assert.deepEqual([await screen.run(there), await other.run(there), await other.run(title)], [false, true, "Mine"]);
     await other.size(500, 400);
     await other.rest(100);
-    assert.deepEqual(await other.run(frame), [0, 0, 500, 400]);
+    const moved = await other.run(frame);
+    assert.ok(moved[0] === 8 && moved[2] === 484 && moved[1] >= 8 && moved[1] + moved[3] <= 392, `popout 500x400: ${JSON.stringify(moved)}`);
     await other.key("Escape");
     await other.rest(50);
   } },
