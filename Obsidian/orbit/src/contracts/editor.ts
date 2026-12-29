@@ -2,6 +2,7 @@ import {
   collection,
   command,
   contract,
+  day,
   flag,
   list,
   long,
@@ -492,7 +493,6 @@ export interface EditorMountedHost {
   syncNotePanels?(): void;
   focusPanel?(): boolean;
   flush(): Promise<void>;
-  tidy(now?: number): Promise<void>;
   isOpen(key: DraftKey): boolean;
   status(): EditorHostStatus;
   dispose(): void;
@@ -569,6 +569,10 @@ export const drafts = collection({
     sending: maybe(text(120, { zh: "发送中的幂等键", en: "Idempotency key of an in-flight send" })),
     question: maybe(questionSchema),
     at: maybe(moment({ zh: "最后编辑时间", en: "Last edit time" })),
+    idle: maybe(shape({
+      days: whole(1, 100_000, { zh: "关闭后使用 Orbit 的天数", en: "Days of use since it was last changed" }),
+      on: day({ zh: "最近计入的一天", en: "The last day counted" }),
+    })),
   },
 });
 
@@ -681,7 +685,7 @@ export const setDraft = operation({
   writes: [
     writes(drafts, {
       create: true,
-      fields: ["module", "parts", "preview", "text", "picks", "lapsed", "base", "sending", "question", "at"],
+      fields: ["module", "parts", "preview", "text", "picks", "lapsed", "base", "sending", "question", "at", "idle"],
     }),
   ],
   refuses: {
@@ -698,6 +702,25 @@ export const setDraft = operation({
       text: "Looks good to me.",
     },
   },
+});
+
+export const ageDrafts = operation({
+  id: "editor.age-drafts",
+  feature: "editor.composer",
+  does: "write",
+  silent: true,
+  agent: "never",
+  name: { zh: "清理长期未修改的草稿", en: "Clear out old drafts" },
+  what: { zh: "每个使用日为已关闭的草稿计一天，并删除 90 天未修改的草稿。", en: "Count each day of use for closed drafts and delete those unchanged for 90 days." },
+  input: shape({}),
+  output: shape({
+    removed: list(shape({
+      draft: text(240, { zh: "草稿键", en: "Draft key" }),
+      module: text(60, { zh: "所属模块", en: "Owning module" }),
+    }), DRAFTS_KEPT),
+  }),
+  writes: [writes(drafts, { fields: ["idle"], delete: true })],
+  example: { input: {} },
 });
 
 export const editorStatus = operation({
@@ -748,6 +771,7 @@ export const editorModule = contract({
   what: { zh: "为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与本机草稿。", en: "Provides one rich text field and local drafts for notes, dialogs, comments, tasks and chats." },
   collections: [drafts],
   operations: {
+    ageDrafts,
     deleteDraft,
     focusPanel,
     listDrafts,

@@ -269,6 +269,7 @@ export class Answers implements Answering {
     if (this.#writing.has(request)) throw refusal(row.state === "undoing" ? "being-undone" : "being-written");
     this.#writing.add(request);
     const way = wayTo(request, row), undo = row.state === "undoing";
+    const byPerson = undo || !!row.press && row.drew && isNote(row.to);
     if (isNote(row.to) || row.inverse && "file" in row.inverse) this.#unsettled.add(request);
     let fate: Fate | undefined, failure: Refusal | undefined;
     try {
@@ -276,7 +277,7 @@ export class Answers implements Answering {
         if (turn.expect) await this.#keep(request, row, turn.expect);
         try {
           if (!way) throw refusal("no-place");
-          const run = undo ? turn.from : this.#as(row.agent, way, turn);
+          const run = byPerson ? turn.from : this.#as(row.agent, way, turn);
           if (!undo && !row.press && row.drew && !await this.#private(run, row.to)) throw new Refusal("private", keptWhys.private);
           if (!undo && this.#gone(row.to)) fate = { is: "gone" };
           else if (!undo && !row.press && this.#removed(row.sources)) {
@@ -288,11 +289,12 @@ export class Answers implements Answering {
           else this.#report(error);
         }
       }
+      if (!fate && failure?.code === "private" && !undo && row.drew) fate = { is: "never" };
       if (!fate) {
         const sure = failure && !IN_DOUBT.has(failure.code);
         try {
           fate = !way ? { is: "never" } : await this.#context.work.run({ lane: "now" }, from =>
-            way.became(undo ? from : this.#as(row.agent, way, { from, signal: from.signal, isLive: () => true })));
+            way.became(byPerson ? from : this.#as(row.agent, way, { from, signal: from.signal, isLive: () => true })));
         } catch (error) {
           if (!(error instanceof Refusal)) this.#report(error);
           fate = { is: sure ? "never" : "unclear" };

@@ -4,7 +4,7 @@ import {
 import type { Reader } from "../../contracts/context.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
-import { isPast, keepsWish, trim } from "./admission.ts";
+import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
 
 const PLACES = 8, LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
@@ -70,14 +70,15 @@ export class Runs {
 
   async terms(request: NewRequest, signal: AbortSignal): Promise<Terms> {
     const driver = await this.#only().load();
-    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal)));
+    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal, placeOf(request.ask, this.#context))));
     keepsWish(request, terms);
     return terms;
   }
 
-  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal): Reader {
+  /** `at`: where the answer will stand. Within a run that place is known already. */
+  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, at?: Key): Reader {
     const { sends } = this.#only().data, entry = this.#context.use(agentEntry), run = entry.open({
-      agent, from, signal, bounds: ({ operation }) => operation.does === "read" || operation === sends ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
+      agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => operation.does === "read" || operation === sends ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
     return { ...run, get: (of, key) => entry.get(run, of, key) };
   }
@@ -161,8 +162,8 @@ export class Runs {
       const code = await this.#only().load();
       if (!ask || !terms || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
       const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
-      const outer = await this.#context.work.run({ lane: "now", signal }, async from =>
-        this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, bounds: () => ({ yes: true }) }));
+      const at = placeOf(ask, this.#context), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
+        this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => ({ yes: true }) }));
       const handoff: Handoff = Object.freeze({
         request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal),
         unread: (replies: number) => { live.unread = replies; },
