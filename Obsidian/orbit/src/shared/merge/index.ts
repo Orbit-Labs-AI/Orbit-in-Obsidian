@@ -35,7 +35,7 @@ export function apply(text: string, clash: Clash, choice: "ours" | "theirs" | "b
 export function locate(text: string, from: number, to: number, left = 0, right = text.length) {
   const quote = text.slice(from, to)
   let prefix = text.slice(Math.max(left, from - 64), from), suffix = text.slice(to, Math.min(right, to + 64))
-  if (quote && text.indexOf(quote) === text.lastIndexOf(quote)) {
+  if (!left && right === text.length && quote && text.indexOf(quote) === text.lastIndexOf(quote)) {
     prefix = prefix.replace(/^[\s\S]*\n(?=\r?\n)/, "")
     suffix = suffix.replace(/^(\r?\n)[\s\S]*/, "$1")
   }

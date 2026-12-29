@@ -58,6 +58,31 @@ test("repeated table headers cannot misalign distant edits in mixed notes", () =
   assert.ok(result.text === expected)
 })
 
+test("a deletion against a rewrite does not hold a heading or the other writer's addition", () => {
+  const base = "Alpha. More.\n\n## Next\n\n- [ ] Work\n\nTable\n"
+  const ours = base.replace(" More.", "").replace("Table", "## Added\n\nTable")
+  const theirs = base.slice(base.indexOf("#"))
+  const { text, clashes } = join(base, ours, theirs)
+  assert.equal(clashes.length, 1)
+  assert.ok(!clashes[0]!.quote.includes("Next"))
+  assert.equal(apply(text, clashes[0]!, "theirs"), theirs.replace("Table", "## Added\n\nTable"))
+})
+
+test("a moved paragraph and its blank line can be chosen together without losing the next question", () => {
+  const base = "Move me here.\n\nHeading\n\nItem A\nItem B\n"
+  const ours = "Heading\n\nMove me here.\n"
+  const theirs = "Move me later.\n\nHeading\n\nItem A\nItem C\n"
+  const result = join(base, ours, theirs)
+  assert.equal(result.clashes.length, 2)
+  for (const side of ["ours", "theirs"] as const) {
+    for (const list of [result.clashes, result.clashes.toReversed()]) {
+      let text = result.text
+      for (const c of list) text = apply(text, c, side)!
+      assert.equal(text, side === "ours" ? ours : theirs)
+    }
+  }
+})
+
 test("a complete rewrite does not compare every word with every other word", () => {
   const lines = Array.from({ length: 290 }, (_, i) => "unique" + i + " " + "the next planned release ".repeat(15))
   const base = lines.join("\n")

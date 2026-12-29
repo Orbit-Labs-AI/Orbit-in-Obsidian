@@ -251,8 +251,7 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
     const [, x, y] = p.v
     if (p.clash && p.rows === x && y.length && (!x.length || join(y) < join(x))) p.rows = y
   }
-  const ambiguous = result.some(p => p.clash)
-  if (v.every(rows => rows.length && !rows.some(r => r.list))) {
+  if (!result.some(p => p.clash) && v.every(rows => rows.length && !rows.some(r => r.list))) {
     const same = link(keys(a), keys(b), work), shared = new Set(same)
     const covers = (before: number[], after: number[], edits: Row[], matched: (i: number) => boolean) => {
       const lost = base.filter((r, i) => before[i]! < 0 && word(r.text)).length > edits.filter(r => word(r.text)).length
@@ -262,7 +261,7 @@ export function plan(v: Region, work: Work, lines: boolean): Part[] {
     const left = covers(x, y, remaining[0]!, i => same[i]! >= 0)
     const more = left ? b : a
     if (left !== covers(y, x, remaining[1]!, i => shared.has(i)) && join(result.flatMap(p => p.rows)) !== join(more))
-      return [slot(v, more, ambiguous)]
+      return [slot(v, more)]
   }
   return result
 }
