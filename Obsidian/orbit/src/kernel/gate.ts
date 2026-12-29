@@ -361,7 +361,7 @@ export class Gate {
       for (const turn of turns()) {
         if (turn.own) continue;
         if (!turn.run) {
-          if (name === privateContent && turn.by.agent || turn.observe?.(name, id) === false) hidden = true;
+          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id) === false) hidden = true;
         } else if (this.#private(name, id, turn.run)) {
           if (turn.run.shared) hidden = true;
           else external ||= !!turn.external;
@@ -525,7 +525,9 @@ export class Gate {
       };
       if (change.made) allowed(direct.some(([, rule]) => rule.create), "create");
       const requireOne = (options: typeof rules) => {
-        const choices = options.map(([op]) => op);
+        const all = options.map(([op]) => op);
+        const available = all.length > 1 ? all.filter(op => this.#available(caller, op).yes) : all;
+        const choices = available.length ? available : all;
         const best = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0];
         if (best && (!invoked.has(best) || invoked.has(undo))) need(best);
       };

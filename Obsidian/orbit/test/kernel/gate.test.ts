@@ -140,7 +140,7 @@ test("a change names what the person saw; only that is compared", { tags: ["stor
   strictEqual(orbit.store.table(tasks).get(id)?.status, "doing");
 });
 
-test("undo takes back exactly one act, also over two modules, also a deletion, and leaves what others changed since", async () => {
+test("undo takes back exactly one act, also over two modules, also a deletion, and leaves what others changed since", { tags: ["ops.undo", "store.deletion-receipts"] }, async () => {
   const { world, orbit } = await start(6), { me } = orbit, say = <T>(work: PromiseLike<T>): Promise<T> => world.finish(work);
   const { out: { id } } = await say(me.call(postComment, { on: "page:x", text: "Fix it" }));
   const { act, out: { task } } = await say(me.call(commentToTask, { id }));

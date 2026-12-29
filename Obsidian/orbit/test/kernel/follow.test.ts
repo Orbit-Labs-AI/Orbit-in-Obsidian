@@ -13,7 +13,7 @@ const listener = (id: string, follow: Follow<any>, hear: Hear, more = {}): Modul
   return { of, load: async () => ({ default: implement(of, () => ({ follows: { hear } })) }) };
 };
 
-test("what has to follow an act happens once, wherever the program ends in between", async context => {
+test("what has to follow an act happens once, wherever the program ends in between", { tags: ["events.workspace-stream", "store.delivery-receipts"] }, async context => {
   let steps = 0;
   for (const cut of ["killed", "power"] as const) for (let at = 0, over = false; !over; at++) {
     const world = new World(at + 1), rang: string[] = [];
@@ -63,7 +63,7 @@ test("after a restart nobody acts before all files are read, in whatever order t
   }
 });
 
-test("a device that lost its memory is a new one: it knows everything again and repeats nothing", async () => {
+test("a device that lost its memory is a new one: it knows everything again and repeats nothing", { tags: ["store.delivery-receipts"] }, async () => {
   const world = new World(25), rang: string[] = [];
   const mac = new Device(world, [...modules, listener("bell", { event: completed, runs: "everywhere", feature: "task.edit" }, () => { rang.push("bell"); }), listener("rule", { event: completed, runs: "once", feature: "task.edit" }, async (_, speaker) => { await speaker.call(createTask, { title: "Next" }); })]);
   await mac.open();
@@ -84,7 +84,7 @@ test("a device that lost its memory is a new one: it knows everything again and 
   deepStrictEqual([mac.orbit.store.state(), rang.length, mac.orbit.store.device === device], [state, 1, false]);
 });
 
-test("a rule runs on the device where the act was made, a bell rings on every device, and old acts ring nowhere", async () => {
+test("a rule runs on the device where the act was made, a bell rings on every device, and old acts ring nowhere", { tags: ["events.workspace-stream", "store.delivery-receipts"] }, async () => {
   for (const kind of ["git", "sync", "cloud"] as Kind[]) {
     const world = new World(21), hub = new Hub(world), rang: string[] = [];
     const device = (name: string): Device => new Device(world, [...modules, listener("bell", { event: completed, runs: "everywhere", feature: "task.edit" }, () => { rang.push(name); }), listener("rule", { event: completed, runs: "once", feature: "task.edit" }, async ({ id }, speaker) => { await speaker.call(createTask, { title: `After ${id}` }); })], "ada");
@@ -106,7 +106,7 @@ test("a rule runs on the device where the act was made, a bell rings on every de
   }
 });
 
-test("a part catches up with everything it missed, if it asks for the past", async () => {
+test("a part catches up with everything it missed, if it asks for the past", { tags: ["events.workspace-stream"] }, async () => {
   const world = new World(22), index = new Set<string>();
   const mac = new Device(world, [...modules, listener("index", { event: created, runs: "everywhere", feature: "task.create", past: true }, ({ id }) => { index.add(id); })]);
   await mac.open();

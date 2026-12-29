@@ -39,7 +39,7 @@ test("a part starts on first need, and switched off it leaves nothing behind", {
   deepStrictEqual(orbit.problems, []);
 });
 
-test("what arrives while a part is off is there when it is on again, and its switch holds on the other device", async () => {
+test("what arrives while a part is off is there when it is on again, and its switch holds on the other device", { tags: ["runtime.switch-modules"] }, async () => {
   const world = new World(4), hub = new Hub(world), [mac, mini] = [new Device(world, modules), new Device(world, modules)] as const;
   await mac.open(); await mini.open();
   const meet = async (): Promise<void> => { for (const device of [mac, mini, mac]) { await world.finish(hub.meet(device, "sync")); await world.finish(device.orbit.still()); } };
@@ -104,7 +104,7 @@ test("a part that ends the whole program while it starts stays off after the sec
   await world.finish(orbit.me.call(write, { text: "x" }));
 });
 
-test("a part that needs another one goes and comes with it", async () => {
+test("a part that needs another one goes and comes with it", { tags: ["runtime.missing-provider"] }, async () => {
   const upper = contract({ id: "upper", name: { en: "Upper", zh: "上" }, needs: [part], operations: { ring: operation({ id: "upper.ring", does: "read", agent: "may", feature: "upper.ring", ...called("Ring", "响"), input: shape({}) }) } });
   const world = new World(8), mac = new Device(world, [notesPart(async () => ({ default: works })), { of: upper, load: async () => ({ default: implement(upper, () => ({ operations: { ring: () => undefined } })) }) }]);
   const orbit = await mac.open();
@@ -126,7 +126,7 @@ async function placed() {
   return { mine, theirs, orbit, turn: (on: boolean) => world.finish(Promise.resolve(orbit.me.call(switchModule, { module: "place", on, for: "device" }, { press: orbit.press() }))) };
 }
 
-test("a module that is off is named by the answer about rights, a condition that does not hold is not", async () => {
+test("a module that is off is named by the answer about rights, a condition that does not hold is not", { tags: ["runtime.missing-provider"] }, async () => {
   const { mine, theirs, orbit, turn } = await placed(), named = (one: typeof mine) => { const may = orbit.me.may(one); return may.yes || [may.code, may.module]; };
   deepStrictEqual([named(mine), named(theirs)], [true, ["off", undefined]]);
   await turn(false);
