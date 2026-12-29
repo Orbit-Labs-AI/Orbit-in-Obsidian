@@ -15,14 +15,14 @@ Orbit in Obsidian 0.1.0-dev.24 以单一统一插件形态位于 `Obsidian/orbit
 
 ```mermaid
 flowchart TB
-  MAIN["Entry: src/main.ts"] --> REG["Registry: src/modules/index.ts, usage.ts"]
-  MAIN --> UI["UI: src/ui/ (Preact + Signals)"]
-  MAIN --> PLAT["Platform: src/platform/"]
-  MAIN --> CON["Contracts: src/contracts/"]
-  MAIN --> KERN["Kernel: src/kernel/"]
-  MAIN --> SH["Shared: src/shared/"]
+  MAIN["入口：src/main.ts"] --> REG["注册：src/modules/index.ts、usage.ts"]
+  MAIN --> UI["界面：src/ui/（Preact + Signals）"]
+  MAIN --> PLAT["平台：src/platform/"]
+  MAIN --> CON["契约：src/contracts/"]
+  MAIN --> KERN["内核：src/kernel/"]
+  MAIN --> SH["共享：src/shared/"]
 
-  REG --> MOD["Modules: src/modules/*/ (63 folders, no sibling imports)"]
+  REG --> MOD["模块：src/modules/*/（63 个目录，禁止同级互导）"]
   REG --> CON
   REG --> KERN
 
@@ -30,13 +30,13 @@ flowchart TB
   MOD --> CON
   MOD --> KERN
   MOD --> SH
-  MOD -. "type-only" .-> PLAT
+  MOD -. "仅类型" .-> PLAT
 
   UI --> CON
   UI --> KERN
   UI --> SH
 
-  PLAT -. "dynamic import" .-> DESK["Desktop: src/platform/desktop/ (Node + Electron)"]
+  PLAT -. "动态导入" .-> DESK["桌面：src/platform/desktop/（Node + Electron）"]
   PLAT --> CON
   PLAT --> KERN
   PLAT --> SH
@@ -46,13 +46,13 @@ flowchart TB
   DESK --> KERN
   DESK --> SH
 
-  WORK["Workers: src/workers/ (Pi Durable + docx)"] --> KERN
+  WORK["Worker：src/workers/（Pi Durable + docx）"] --> KERN
   WORK --> SH
-  WORK -. "type-only" .-> CON
+  WORK -. "仅类型" .-> CON
 
   CON --> KERN
   KERN --> SH
-  SH -. "type-only" .-> CON
+  SH -. "仅类型" .-> CON
 ```
 
 ## 10 层源码目录边界
