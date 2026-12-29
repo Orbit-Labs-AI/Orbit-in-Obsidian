@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createComment } from "../../../src/contracts/comment.ts";
+import { comments, createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
+import { readDiscussion } from "../../../src/contracts/context.ts";
 import { getFile } from "../../../src/contracts/document.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { createProject, getProject } from "../../../src/contracts/project.ts";
@@ -160,7 +161,7 @@ test("one character limit includes titles, citations, escaping and every omissio
   const env = await openHarness();
   t.after(env.close);
   const task = (await env.call(createTask, { title: 'A "quoted" title' })).out.tasks[0]!;
-  for (let i = 0; i < 20; i++) await env.call(createComment, { on: { item: task }, text: "Reply " + i });
+  for (let i = 0; i < 150; i++) await env.call(createComment, { on: { item: task }, text: "Reply " + i });
   const packet = await env.pack(makeAsk("?", [item(task)]), 1_000);
   assert.ok(packet.sources.some(s => s.address === task));
   assert.ok(packet.omitted.length);
@@ -203,4 +204,72 @@ test("an unreadable description is named, not silently cut at 4,000 characters",
   const packet = await env.pack(ask, 20_000);
   assert.ok(packet.omitted.some(o => /description/i.test(o.detail)));
   assert.doesNotMatch(packet.sources[0]!.text, /A sentence/);
+});
+
+test("an unchanged comment and its thread accept the revision the caller saw", { tags: ["context.freshness"] }, async t => {
+  const env = await openHarness();
+  t.after(env.close);
+  const task = (await env.call(createTask, { title: "Target" })).out.tasks[0]!;
+  const { comment, thread } = (await env.call(createComment, { on: { item: task }, text: "Current" })).out;
+  for (const [id, seen] of [[comment, env.orbit.me.get(comments, comment)!.$.revision], [thread, env.orbit.me.get(threads, thread)!.$.revision]] as const) {
+    const packet = await env.pack(makeAsk("?", [{ ...item(id), seen }]));
+    assert.equal(packet.sources[0]?.changed, false);
+  }
+});
+
+test("a private task, thread or reply cannot enter another person's request", privacy, async t => {
+  const privateKeys = new Set<string>();
+  const env = await openHarness({ workspace: "team", classify: key => privateKeys.has(key) ? "private" : "shared" });
+  t.after(env.close);
+  const task = (await env.call(createTask, { title: "Sensitive task" })).out.tasks[0]!;
+  const { thread } = (await env.call(createComment, { on: { item: task }, text: "Sensitive discussion" })).out;
+  const { comment } = (await env.call(replyTo, { thread, text: "Sensitive reply" })).out;
+  for (const key of [task, thread, comment]) {
+    privateKeys.clear();
+    privateKeys.add(key);
+    const allowed = await env.pack(makeAsk("?", [item(thread)]));
+    assert.ok(allowed.sources.some(s => s.private && s.text.includes("Sensitive reply")));
+    const other = await env.pack(makeAsk("?", [item(thread)], { asker: "bob", toPerson: "me" }));
+    assert.equal(other.sources.length, 0);
+    assert.doesNotMatch(JSON.stringify(other), /Sensitive/);
+  }
+});
+
+test("the packet and discussion read have the same answer for each hidden reply and thread", privacy, async t => {
+  const hidden = new Set<string>(), deny = new Set<string>();
+  const env = await openHarness({ guard: guardFor(deny, hidden), classify: () => "shared" });
+  t.after(env.close);
+  const task = (await env.call(createTask, { title: "Target" })).out.tasks[0]!;
+  const { thread } = (await env.call(createComment, { on: { item: task }, text: "Root visible" })).out;
+  const { comment } = (await env.call(replyTo, { thread, text: "Secret reply" })).out;
+  const ask = makeAsk("?", [item(thread)]);
+  const direct = () => env.world.finish(env.bot.call(readDiscussion, { on: thread }));
+  hidden.add(comment);
+  for (const result of [(await direct()).out, await env.pack(ask)]) {
+    assert.match(JSON.stringify(result), /Root visible/);
+    assert.doesNotMatch(JSON.stringify(result), /Secret reply/);
+  }
+  hidden.add(thread);
+  assert.equal((await direct()).out.length, 0);
+  assert.equal((await env.pack(ask)).sources.length, 0);
+  hidden.clear();
+  deny.add(readDiscussion.id);
+  await assert.rejects(direct(), e => e instanceof Refusal && e.code === "not-allowed");
+  assert.equal((await env.pack(ask)).omitted[0]?.why, "not-allowed");
+});
+
+test("when citations barely fit, the first whole passage survives an overflow of neighbours", budget, async t => {
+  const env = await openHarness();
+  t.after(env.close);
+  const body = "# Budget\n\nHere.\n\nOutside.\n\n" + "More.\n\n".repeat(1_000);
+  const tree = parse(body), file = await env.addNote("A.md", body);
+  const place = placeOf(tree, file, spotOf([tree.roots[1]!]));
+  const ask = makeAsk("?", [{ ...note(file), on: { to: "place", place } }]);
+  for (const limit of [650, 750, 950, 1_100, 1_500, 2_000]) {
+    const packet = await env.pack(ask, limit);
+    assert.equal(packet.used, JSON.stringify(packet).length);
+    assert.ok(packet.used <= limit);
+    assert.equal(packet.sources[0]?.text, "Here.", String(limit));
+    assert.ok(packet.omitted.length > 0);
+  }
 });
