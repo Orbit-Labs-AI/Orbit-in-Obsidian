@@ -10,7 +10,7 @@ import { digest, Refusal, type Context, type Eye, type Key, type Of, type Speake
 import { parse } from "../../shared/markdown/parser.ts";
 import { find, spanOf, type Place } from "../../shared/markdown/place.ts";
 import { fillTemplate, mergeFrontmatterForInsert, TOO_LARGE, type FilledTemplate } from "./fill.ts";
-import { cleanPath, getTemplateHost, loadTemplate, readRegister, type LoadedTemplate } from "./list.ts";
+import { cleanPath, getTemplateHost, loadTemplate, mayCopyTemplate, readRegister, type LoadedTemplate } from "./list.ts";
 import { sanitizeFileName } from "./read.ts";
 
 const NO_NOTE = { zh: "没有这篇笔记。", en: "There is no such note." };
@@ -69,17 +69,9 @@ function runIdOf(context: Context, turnKey: string | undefined): string {
 
 function checkOutput(context: Context, eye: Eye, loaded: LoadedTemplate, filled: FilledTemplate, destination: string, chosen?: readonly number[]) {
   if (filled.tooLarge) throw new Refusal("too-large", TOO_LARGE);
-  const register = readRegister(context);
-  const privacy = (path: string) => register?.privacy(path, eye) ?? "unknown";
-  const restricted = privacy(loaded.path) === "private" ||
-    [...loaded.sources].some(([path, shared]) => !shared || privacy(path) !== "shared");
-  if (!restricted) return;
   const sharesTasks = context.workspace.kind === "team" && context.isOn(taskModule) &&
     filled.tasks.some(task => !chosen || chosen.includes(task.line));
-  if (privacy(destination) !== "private" || sharesTasks) throw new Refusal("private", {
-    zh: "模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。",
-    en: "The template or an included note is not shared. Choose a private note and deselect team tasks.",
-  });
+  if (!mayCopyTemplate(context, eye, loaded.sources, destination, sharesTasks)) throw new Refusal("private", createNote.refuses.private);
 }
 
 async function createPlannedTasks(
@@ -87,7 +79,6 @@ async function createPlannedTasks(
   turn: Eye & Speaker,
   runId: string,
   notePath: string,
-  noteText: string,
   planned: readonly PlannedTask[],
   chosenLines: readonly number[] | undefined,
   existingActs: readonly string[],
@@ -108,14 +99,12 @@ async function createPlannedTasks(
     }
   }
 
-  const lines = noteText.split("\n");
   const acts = [...existingActs];
   const tasks = [...existingTasks];
 
   for (let i = 0; i < todo.length; i++) {
     const item = todo[i]!;
     if (i < tasks.length) continue;
-    const lineText = (lines[item.line - 1] ?? item.title).trim().slice(0, 500);
     const assignees = resolveAssignees(context, item.assignees);
     const created = await turn.call(
       createTask,
@@ -123,7 +112,7 @@ async function createPlannedTasks(
         title: item.title,
         ...(item.due ? { due: item.due } : {}),
         ...(assignees ? { assignees } : {}),
-        ...(ensuredFile ? { home: { file: ensuredFile, as: "line" as const, at: `L${item.line}`, words: lineText } } : {}),
+        ...(ensuredFile ? { files: [ensuredFile] } : {}),
       },
       { key: `${runId}/task/${item.line}` },
     );
@@ -221,7 +210,6 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         turn,
         run,
         path,
-        filled.text,
         filled.tasks,
         input.tasks,
         existing?.acts ?? [],
@@ -283,7 +271,6 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
     let was = existing?.was ?? input.since;
     let back = existing ? [...existing.back] : [];
     let saved = true;
-    let insertedText = filled.text;
     const check = () => checkOutput(context, turn, loaded, filled, targetPath, input.tasks);
     check();
 
@@ -326,7 +313,6 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
             const needsBreak = before.length > 0 && !before.endsWith("\n");
             const prefix = needsBreak ? "\n\n" : before.length > 0 && !before.endsWith("\n\n") ? "\n" : "";
             const bodyChunk = merged.body.replace(/^\n+/, "");
-            insertedText = bodyChunk;
             changes.push({ from: atOffset, to: atOffset, insert: prefix + bodyChunk });
             return changes;
           },
@@ -361,7 +347,6 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         turn,
         run,
         targetPath,
-        insertedText,
         filled.tasks,
         input.tasks,
         existing?.acts ?? [],

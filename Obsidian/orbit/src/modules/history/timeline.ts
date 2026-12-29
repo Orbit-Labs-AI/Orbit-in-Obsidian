@@ -254,7 +254,7 @@ export class HistoryTimeline {
     }
 
     const versions: VersionInfo[] = [];
-    while (versions.length < most) {
+    for (let examined = 0; examined < most; examined++) {
       const emptyActive = lanes.filter(lane => lane.buffer.length === 0 && !lane.exhausted);
       if (emptyActive.length > 0) {
         await Promise.all(emptyActive.map(lane =>
@@ -271,7 +271,7 @@ export class HistoryTimeline {
       if (!bestLane) break;
       const chosen = bestLane.buffer.shift()!;
       bestLane.seenIds.add(chosen.id);
-      versions.push(chosen);
+      if (this.#resolver.sees(chosen.path, eye)) versions.push(chosen);
     }
 
     const hasMore = lanes.some(lane => lane.buffer.length > 0 || !lane.exhausted);
@@ -350,7 +350,7 @@ export class HistoryTimeline {
     for (const source of candidates) {
       const path = lruGet(this.#knownVersions, this.#versionKey(note, source.id, versionId))
         ?? await this.#scanForVersionPath(source, note, versionId, signal);
-      if (path) requests.push({ source: source.id, id: versionId, path });
+      if (path && this.#resolver.sees(path, eye)) requests.push({ source: source.id, id: versionId, path });
     }
     const batch = await this.#texts.readBatch(candidates, requests, signal);
     let lastFailure: ReadOutcome = { is: "gone" };
@@ -435,6 +435,7 @@ export class HistoryTimeline {
         if (!isUnavailableState(listed.state)) allUnavailable = false;
         if (listed.state === "unreadable") hadUnreadable = true;
         for (const entry of listed.versions) {
+          if (!this.#resolver.sees(entry.path, eye)) continue;
           entries.push({
             source,
             id: entry.id,
@@ -562,7 +563,7 @@ export class HistoryTimeline {
       try {
         const listed = await authorSource.list(path, { most: 1, after: null, since: null }, signal);
         const top = listed.versions[0];
-        if (top) {
+        if (top && this.#resolver.sees(top.path, eye)) {
           tops.set(path, { state: listed.state, newest: { id: top.id, path: top.path } });
           readReqs.push({ source: authorSource.id, id: top.id, path: top.path });
         } else {
