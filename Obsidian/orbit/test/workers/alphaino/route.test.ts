@@ -8,6 +8,7 @@ import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES, type HostRefusalReason, type ModelRoute } from "../../../src/shared/model/exchange.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
+import { evaluateUsageCounts, type ReportedCounts } from "../../../src/workers/alphaino/route.ts";
 import { workerBundle } from "./probe.ts";
 
 const scope = { vaultId: "route-lab", agentId: "one" };
@@ -203,15 +204,22 @@ test("unpriced google model reports costMicrodollars null rather than zero", { t
   await peer.close();
 });
 
-test("missing, input-only, zero-after-output and corrupt usage are reported honestly as unknown", { tags: ["model.usage"] }, async () => {
+test("missing, input-only, zero-after-output, partial breakdown, empty-zero and corrupt usage are reported honestly as unknown", { tags: ["model.usage"] }, async () => {
   const cases: readonly {
     id: string;
+    parts?: readonly Record<string, unknown>[];
     usageMetadata?: Record<string, unknown>;
     expectedReason: "missing" | "partial-output" | "zero-after-output" | "ambiguous";
   }[] = [
     { id: "u-missing", expectedReason: "missing" },
     { id: "u-partial", usageMetadata: { promptTokenCount: 12 }, expectedReason: "partial-output" },
     { id: "u-zero", usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 0, totalTokenCount: 12 }, expectedReason: "zero-after-output" },
+    { id: "u-empty-zero", parts: [{ text: "" }], usageMetadata: { promptTokenCount: 32, candidatesTokenCount: 0, thoughtsTokenCount: 0, totalTokenCount: 32 }, expectedReason: "missing" },
+    { id: "u-thinking-only-after-text", usageMetadata: { promptTokenCount: 30, thoughtsTokenCount: 3, totalTokenCount: 43 }, expectedReason: "partial-output" },
+    { id: "u-thinking-only-matching-total", usageMetadata: { promptTokenCount: 30, thoughtsTokenCount: 3, totalTokenCount: 33 }, expectedReason: "partial-output" },
+    { id: "u-zero-candidates-after-text", usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 0, thoughtsTokenCount: 5, totalTokenCount: 35 }, expectedReason: "zero-after-output" },
+    { id: "u-missing-thoughts-after-thinking", parts: [{ text: "plan", thought: true }, { text: "Pong" }], usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 10, totalTokenCount: 40 }, expectedReason: "partial-output" },
+    { id: "u-total-gt", usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 10, totalTokenCount: 50 }, expectedReason: "ambiguous" },
     { id: "u-neg", usageMetadata: { promptTokenCount: -1, candidatesTokenCount: 5 }, expectedReason: "ambiguous" },
     { id: "u-cached-gt", usageMetadata: { promptTokenCount: 5, cachedContentTokenCount: 8, candidatesTokenCount: 4 }, expectedReason: "ambiguous" },
     { id: "u-total-lt", usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 12 }, expectedReason: "ambiguous" },
@@ -230,7 +238,7 @@ test("missing, input-only, zero-after-output and corrupt usage are reported hone
       kind: "bytes",
       exchangeId: req.exchangeId,
       bytes: sseData({
-        candidates: [{ content: { role: "model", parts: [{ text: "Pong" }] }, finishReason: "STOP" }],
+        candidates: [{ content: { role: "model", parts: item.parts ?? [{ text: "Pong" }] }, finishReason: "STOP" }],
         ...(item.usageMetadata ? { usageMetadata: item.usageMetadata } : {}),
       }),
     });
@@ -241,6 +249,67 @@ test("missing, input-only, zero-after-output and corrupt usage are reported hone
     assert.deepEqual(used.usage, { status: "unknown", reason: item.expectedReason }, item.id);
   }
   await peer.close();
+});
+
+test("evaluateUsageCounts enforces completeness across split and combined count shapes for Google, Anthropic and OpenAI", { tags: ["model.usage"] }, () => {
+  const model = GOOGLE_MODELS["gemini-4-neon"]!;
+  const evidence = (overrides: Partial<{ streamComplete: boolean; producedText: boolean; producedThinking: boolean; producedToolCall: boolean; stopReason: "stop" | "length" | "toolUse" | "aborted" | "error" }> = {}) => ({
+    streamComplete: true,
+    producedText: true,
+    producedThinking: false,
+    producedToolCall: false,
+    stopReason: "stop" as const,
+    ...overrides,
+  });
+  const reported = (input: number, output: number, cacheRead = 0, cacheWrite = 0, total = 0.001) => ({
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    totalTokens: input + output + cacheRead + cacheWrite,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total },
+  });
+
+  const anthropicCacheHit = evaluateUsageCounts(
+    { read: 0, reread: 500, cacheWrite: 20, written: 45 },
+    evidence({ producedThinking: true }),
+    model,
+    reported(0, 45, 500, 20, 0.002),
+  );
+  assert.deepEqual(anthropicCacheHit, { status: "known", read: 0, reread: 500, cacheWrite: 20, written: 45, thinking: 0, costMicrodollars: 2000 });
+
+  const openaiComplete = evaluateUsageCounts(
+    { input: 100, reread: 20, cacheWrite: 0, written: 40, thinking: 10, total: 140 },
+    evidence({ producedThinking: true }),
+    model,
+    reported(80, 40, 20, 0, 0.003),
+  );
+  assert.deepEqual(openaiComplete, { status: "known", read: 80, reread: 20, cacheWrite: 0, written: 40, thinking: 10, costMicrodollars: 3000 });
+
+  const googleThinkingOnly = evaluateUsageCounts(
+    { input: 30, thinking: 100, total: 130 },
+    evidence({ producedText: false, producedThinking: true, stopReason: "length" }),
+    model,
+    reported(30, 100, 0, 0, 0.004),
+  );
+  assert.deepEqual(googleThinkingOnly, { status: "known", read: 30, reread: 0, cacheWrite: 0, written: 100, thinking: 100, costMicrodollars: 4000 });
+
+  const bad: readonly [string, ReportedCounts | undefined, ReturnType<typeof evidence>, ReturnType<typeof reported>, string][] = [
+    ["anthropic missing final output", { read: 100, reread: 10, cacheWrite: 5 }, evidence(), reported(100, 0, 10, 5), "partial-output"],
+    ["anthropic zero written after text", { read: 32, written: 0 }, evidence(), reported(32, 0), "zero-after-output"],
+    ["anthropic zero written on empty output", { read: 32, written: 0 }, evidence({ producedText: false }), reported(32, 0), "missing"],
+    ["openai zero written on empty output", { input: 32, written: 0, total: 32 }, evidence({ producedText: false }), reported(32, 0), "missing"],
+    ["openai unexplained total gap", { input: 30, written: 10, total: 50 }, evidence(), reported(30, 10), "ambiguous"],
+    ["openai thinking exceeds written", { input: 30, written: 10, thinking: 12, total: 40 }, evidence(), reported(30, 10), "ambiguous"],
+    ["openai cache exceeds input", { input: 10, reread: 8, cacheWrite: 5, written: 4, total: 14 }, evidence(), reported(0, 4, 8, 5), "ambiguous"],
+    ["cacheWrite mismatch with pi-ai", { read: 10, reread: 0, cacheWrite: 5, written: 4 }, evidence(), reported(10, 4, 0, 0), "ambiguous"],
+    ["google missing answer count with visible text", { input: 30, thinking: 3, total: 43 }, evidence(), reported(30, 3), "partial-output"],
+    ["google missing thinking count with visible thought", { input: 30, answer: 10, total: 40 }, evidence({ producedThinking: true }), reported(30, 10), "partial-output"],
+    ["google total exceeds parts", { input: 30, answer: 10, total: 50 }, evidence(), reported(30, 10), "ambiguous"],
+  ];
+  for (const [label, counts, ev, rep, reason] of bad) {
+    assert.deepEqual(evaluateUsageCounts(counts, ev, model, rep), { status: "unknown", reason }, label);
+  }
 });
 
 test("multi-turn tool call with input-only usage parks, survives worker restart and runs turn two with real pi-ai", { tags: ["alphaino.program", "agent.once", "model.usage"] }, async () => {

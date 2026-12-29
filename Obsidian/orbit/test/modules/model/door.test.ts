@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { authModule, deleteAccount, keyEntry, updateAccount, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor, type WorkerModelSend, type WorkerModelUsed, type WorkerStreamReply } from "../../../src/contracts/door.ts";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, modelModule, reserveRequest, status } from "../../../src/contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -240,19 +240,161 @@ test("all exchanges of a request share one allowance, over later openings and a 
   strictEqual((await it.begun("request:two")).answer.route.longest, 2_000);
 });
 
-test("an exchange goes out once, for good", { tags: ["model.cost-limit"] }, async t => {
-  const it = await open(t), first = await it.begun();
-  first.send({ exchangeId: "same" });
-  first.send({ exchangeId: "same" });
-  await it.until(() => it.providers.answers.length === 1, "the request");
-  it.providers.answers[0]!.end();
-  await it.settle();
-  await it.world.finish(first.answer.close());
-  first.send({ exchangeId: "late" });
-  const again = await it.begun();
-  again.send({ exchangeId: "same" });
-  await it.settle();
-  deepStrictEqual([it.providers.answers.length, again.no(), it.rows().length], [1, ["stopped"], 1]);
+test("an exchange goes out once, for good, and a refused replay after restart never wipes its reservation", { tags: ["model.cost-limit", "model.usage"] }, async t => {
+  for (const longest of [0, 16_000]) {
+    const it = await open(t, { longest, month: 20 }), first = await it.begun();
+    first.send({ exchangeId: "same", body: bodyOf(1_000) });
+    first.send({ exchangeId: "same", body: bodyOf(1_000) });
+    await it.until(() => it.providers.answers.length === 1, "the request");
+    it.providers.answers[0]!.say("In halves.");
+    it.providers.answers[0]!.end(null);
+    await it.settle();
+    await it.world.finish(first.answer.close());
+    first.send({ exchangeId: "late" });
+    const before = it.rows();
+    strictEqual(before.length, 1);
+    strictEqual(before[0]!.written, 1_000);
+    ok(before[0]!.cost > 15_000);
+    strictEqual(before[0]!.counted, false);
+    await it.world.finish(it.here.orbit.close());
+    await it.begin();
+    deepStrictEqual(it.rows(), before, `before replay (longest=${longest})`);
+    const again = await it.begun();
+    again.send({ exchangeId: "same", body: bodyOf(1_000) });
+    await it.settle();
+    await it.world.finish(again.answer.close());
+    deepStrictEqual([it.providers.answers.length, again.no()], [1, ["stopped"]], `replay refusal (longest=${longest})`);
+    deepStrictEqual(it.rows(), before, `amounts kept after replay (longest=${longest})`);
+    await it.world.finish(it.here.orbit.close());
+    await it.begin();
+    deepStrictEqual(it.rows(), before, `amounts kept after second restart (longest=${longest})`);
+  }
+});
+
+test("stopping before a request leaves costs nothing after a restart, and stopping after it leaves keeps the whole reservation", { tags: ["model.cost-limit", "model.usage"] }, async t => {
+  for (const longest of [0, 16_000]) {
+    const it = await open(t, { longest, month: 1 }), stop = new AbortController(), first = await it.begun("request:first", stop.signal);
+    const began = it.world.now;
+    first.send();
+    await it.world.run(began + 2);
+    stop.abort();
+    await it.until(() => first.no().length === 1, `stopped refusal (longest=${longest})`);
+    deepStrictEqual(first.no(), ["stopped"], `stopped reason (longest=${longest})`);
+    strictEqual((await it.ask()).terms?.month.used, 0, `month already unused once stopped is told (longest=${longest})`);
+    await it.world.finish(first.answer.close());
+    await it.settle();
+    strictEqual(it.providers.answers.length, 0, `nothing left (longest=${longest})`);
+    await it.world.finish(it.here.orbit.close());
+    await it.begin();
+    strictEqual((await it.ask()).terms?.month.used, 0, `month unused after restart (longest=${longest})`);
+    strictEqual(it.rows().reduce((sum, row) => sum + row.cost, 0), 0, `zero cost after restart (longest=${longest})`);
+    strictEqual(it.rows().reduce((sum, row) => sum + row.written, 0), 0, `zero written after restart (longest=${longest})`);
+    const next = await it.begun("request:next");
+    next.send();
+    await it.settle();
+    deepStrictEqual(next.no(), [], `next request allowed under $1 limit (longest=${longest})`);
+    strictEqual(it.providers.answers.length, 1, `next request reached provider (longest=${longest})`);
+    await it.world.finish(next.answer.close());
+  }
+  let unsent = 0, sent = 0;
+  for (let delay = 0; delay < 16; delay++) {
+    const it = await open(t, { longest: 16_000, month: 1 }), stop = new AbortController(), run = await it.begun("request:sweep", stop.signal);
+    run.send();
+    if (delay) await it.world.run(it.world.now + delay);
+    stop.abort();
+    await it.settle();
+    await it.world.finish(run.answer.close());
+    await it.world.finish(it.here.orbit.close());
+    await it.begin();
+    const used = (await it.ask()).terms?.month.used ?? -1;
+    const totalWritten = it.rows().reduce((sum, row) => sum + row.written, 0);
+    if (it.providers.answers.length === 0) {
+      unsent++;
+      deepStrictEqual([used, totalWritten], [0, 0], `unsent stop at +${delay} must cost nothing`);
+    } else {
+      sent++;
+      strictEqual(totalWritten, 16_000, `sent stop at +${delay} must hold full tokens`);
+      ok(used > 240_000, `sent stop at +${delay} must hold full cost`);
+    }
+  }
+  ok(unsent > 0 && sent > 0, `both unsent (${unsent}) and sent (${sent}) stop timings were observed`);
+});
+
+test("an answer with zero or incomplete counts keeps its reservation through the real worker and at the door", { tags: ["model.usage", "model.cost-limit", "alphaino.program"] }, async t => {
+  for (const mode of ["empty-zero", "zero", "thinking-only-count", "partial-total", "partial", "missing", "cut"] as const) {
+    const it = await open(t, { longest: 16_000, month: 20 }), events: WorkerEvent[] = [], request = `request:${mode}` as const;
+    let post!: (command: Command) => void;
+    const answer = await it.world.finish(it.got.door!.open({ request, model: NEON.model, level: NEON.level, seal: it.terms.seal, signal: new AbortController().signal, reply: message => post(message) }));
+    post = createWorker({
+      send: event => { events.push(event); if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") answer.take(event); },
+      open: async () => new MemoryStorage(), own: async (_name, use) => { await use(true); },
+    });
+    const seen = (kind: WorkerEvent["kind"]) => events.some(one => one.kind === kind);
+    post({ kind: "open", vaultId: "door", agentId: "one" });
+    await it.until(() => seen("ready"), "ready");
+    post({ kind: "submit", callId: "call", revision: "1", model: NEON.model, text: "How do whales sleep?", route: answer.route });
+    await it.until(() => it.providers.answers.length === 1, `request for ${mode}`);
+    const [asking] = it.providers.answers, before = it.rows();
+    strictEqual(before.length, 1, mode);
+    strictEqual(before[0]!.written, 16_000, mode);
+    ok(before[0]!.cost > 240_000, mode);
+    if (mode !== "empty-zero") asking!.say("In halves.");
+    if (mode === "cut") asking!.cut();
+    else if (mode === "missing") asking!.end(null);
+    else if (mode === "zero" || mode === "empty-zero") asking!.end({ read: 32, written: 0, thinking: 0 });
+    else {
+      const usageMetadata = {
+        promptTokenCount: 30,
+        ...(mode === "thinking-only-count" ? { thoughtsTokenCount: 3, totalTokenCount: 43 }
+          : mode === "partial-total" ? { candidatesTokenCount: 10, totalTokenCount: 50 } : {}),
+      };
+      asking!.raw(encoder.encode(`data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "" }] }, finishReason: "STOP", index: 0 }], usageMetadata })}\r\n\r\n`));
+      asking!.end(null);
+    }
+    await it.until(() => seen("settled"), `settled for ${mode}`);
+    await it.world.finish(answer.close());
+    const used = events.find((one): one is Extract<WorkerEvent, { kind: "used" }> => one.kind === "used");
+    strictEqual(used?.usage.status, "unknown", `worker reports unknown for ${mode}`);
+    await it.world.finish(it.here.orbit.close());
+    await it.begin();
+    deepStrictEqual(it.rows(), before, `reservation kept after restart for ${mode}`);
+    strictEqual((await it.ask()).terms?.month.used, before[0]!.cost, `month keeps reserved cost for ${mode}`);
+  }
+
+  for (const [name, used] of [
+    ["zero written on empty output", (id: string): WorkerModelUsed => ({
+      kind: "used", callId: "call", exchangeId: id,
+      usage: { status: "known", read: 32, reread: 0, cacheWrite: 0, written: 0, thinking: 0, costMicrodollars: 96 },
+      evidence: { streamComplete: true, producedText: false, producedThinking: false, producedToolCall: false, stopReason: "stop" },
+    })],
+    ["zero written after text", (id: string) => known(id, { read: 32, written: 0, cost: 96 })],
+    ["zero input tokens", (id: string) => known(id, { read: 0, written: 10, cost: 150 })],
+    ["missing cost on priced model", (id: string) => known(id, { read: 32, written: 10, cost: null })],
+  ] as const) {
+    const it = await open(t, { longest: 16_000, month: 20 }), run = await it.begun(`request:door-${name}`);
+    await answered(it, run, used);
+    await it.world.finish(run.answer.close());
+    await it.world.finish(it.here.orbit.close());
+    await it.begin();
+    const [row] = it.rows();
+    deepStrictEqual([row?.written, row?.counted, (row?.cost ?? 0) > 240_000], [16_000, false, true], name);
+  }
+});
+
+test("the monthly limit setting explains stopped and incomplete-count charges in plain words in both languages", { tags: ["model.cost-limit"] }, () => {
+  const { zh, en } = monthLimit.what;
+  match(en, /stopped after sending/i);
+  match(en, /without a complete count/i);
+  match(en, /highest estimate/i);
+  match(en, /0 means no limit/i);
+  match(zh, /发出后停下/);
+  match(zh, /完整用量/);
+  match(zh, /最高估算/);
+  match(zh, /0 表示不限制/);
+  strictEqual(/\b(API|token|JSON|metadata|reservation|settlement)\b/i.test(en), false);
+  strictEqual(/API|Token|JSON|元数据|预留/i.test(zh), false);
+  strictEqual(en.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(part => part.trim()).length, 1);
+  strictEqual(zh.split(/[。！？]+/).filter(part => part.trim()).length, 1);
 });
 
 test("two requests at once can't both take what is left of the month", { tags: ["model.cost-limit"] }, async t => {
