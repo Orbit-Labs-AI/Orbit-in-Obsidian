@@ -1,7 +1,7 @@
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
@@ -10,6 +10,7 @@ import type { NoteMarksCode } from "../../contracts/editor.ts";
 import { identityReads } from "../../contracts/identity.ts";
 import { fileOfPlace } from "../../shared/passage/index.ts";
 import { implement, Refusal, type By, type Draw, type Eye, type Item, type Key, type Look, type Of, type Point, type Tx, type Words } from "../../kernel/index.ts";
+import { changesToComments, checkedWording, onComment, settleOwnWords } from "./change.ts";
 import { commentRules } from "./access.ts";
 import { oldComments, oldThreads } from "./old.ts";
 import { countedComments } from "./counted.ts";
@@ -57,11 +58,6 @@ const invalidTarget: Words = {
   en: "Comment target must be a durable note or item key, not a path",
 };
 
-const invalidNames: Words = {
-  zh: "引用的位置超出了评论内容范围",
-  en: "Mention offsets do not fit the comment text",
-};
-
 const windowUnavailable: Words = {
   zh: "评论窗口尚未连接",
   en: "Comment window is not available here",
@@ -85,7 +81,8 @@ export function createCommentModule(options: CommentOptions = {}) {
   return implement(commentModule, context => {
     const creditOf = (by: By) => creditFor(by, context.device, resolveIdentity(options.identity), localRights(context, by).maintains);
     const items = discussions(context);
-    const { check, checkUndo, onThread, verify } = destinations(items, options.privacy, options.currentPrivacy);
+    const content = destinations(items, options.privacy, options.currentPrivacy);
+    const { check, checkUndo, onThread, verify } = content;
     const visibility = destinations(items, options.privacy, options.currentPrivacy, "visibility");
     const watchPoint = <Data, Code>(point: Point<Data, Code>) => {
       let current: readonly Item<Data, Code>[] = [];
@@ -165,6 +162,7 @@ export function createCommentModule(options: CommentOptions = {}) {
     });
     return {
     operations: {
+      ...changesToComments(content, creditOf, readEnv),
       importTeamComments: oldCommentsWriter.take, importSoloComments: oldCommentsWriter.take,
       importTeamThreads: oldThreadsWriter.take, importSoloThreads: oldThreadsWriter.take,
       createComment: {
@@ -176,8 +174,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         },
         do(tx, { text: body, names = [], comment: wanted }, about: About) {
           const scope = { private: verify(about, about.on, tx.visible).private };
-          const saidValue: Said = { text: body, names };
-          if (!namesFit(saidValue)) throw new Refusal("invalid", invalidNames);
+          const saidValue = checkedWording(body, names);
 
           if (wanted) {
             const thread = threadOf(wanted);
@@ -223,7 +220,13 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (!existingThread) {
           throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" }, { in: threads.id, id: input.thread });
         }
-        if (isItem(existingThread.on)) {
+        if (input.fromLink) {
+          if (existingThread.$.private || unsettled(existingThread, ["on"])) throw new Refusal("private", commentRefusals.private);
+          const place = await check(existingThread.on, eye, existingThread);
+          const current = visibleThread(eye, input.thread);
+          if (!current || current.$.revision !== existingThread.$.revision) throw new Refusal("changed", commentRefusals.stale);
+          verify(place, current.on, eye, current);
+        } else if (isItem(existingThread.on)) {
           const talk = await items.ask(existingThread.on, eye);
           if (talk.is === "missing" || "private" in talk && talk.private !== existingThread.$.private) throw new Refusal("missing", itemRefusals.missing);
         }
@@ -232,6 +235,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           if (!existingComment) {
             throw new Refusal("missing", { zh: "找不到这条评论", en: "Comment not found" }, { in: comments.id, id: input.comment });
           }
+          if (existingComment.$.private !== existingThread.$.private || unsettled(existingComment, ["thread"])) throw new Refusal("private", commentRefusals.private);
           if (existingComment.thread !== input.thread) {
             throw new Refusal("other-thread", commentRefusals["other-thread"]);
           }
@@ -249,14 +253,15 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (input.on && (eye.by.agent || isItem(input.on))) await check(input.on, eye);
         return ui.openNew(input, eye);
       },
+      reactTo: onComment<Of<typeof reactTo.input>>(content, (tx, { comment, reaction }) => {
+        tx.change(comments, comment, { reactions: reaction });
+      }),
       reopenThread: onThread<Of<typeof reopenThread.input>>((tx, { thread }) => {
         tx.change(threads, thread, { resolved: null });
       }),
       replyTo: onThread<Of<typeof replyTo.input>, Of<typeof replyTo.output>>(
         (tx, { thread, after = null, about = null, text: body, names = [], comment: wanted }, current) => {
-          if (!body.trim()) throw new Refusal("empty", commentRefusals.empty);
-          const saidValue: Said = { text: body, names };
-          if (!namesFit(saidValue)) throw new Refusal("invalid", invalidNames);
+          const saidValue = checkedWording(body, names);
 
           if (wanted) {
             const there = tx.get(comments, wanted);
@@ -281,8 +286,7 @@ export function createCommentModule(options: CommentOptions = {}) {
           return { comment: made };
         },
         (tx, { text: body, names = [], comment: wanted }) => {
-          if (!body.trim()) throw new Refusal("empty", commentRefusals.empty);
-          if (!namesFit({ text: body, names })) throw new Refusal("invalid", invalidNames);
+          checkedWording(body, names);
           if (wanted && (tx.get(comments, wanted) !== undefined || tx.fate(comments, wanted) !== "unknown")) {
             throw new Refusal("taken", commentRefusals.taken);
           }
@@ -353,6 +357,9 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (!devices.length) throw new Refusal("stale", commentRefusals["thread-not-deleted"]);
         tx.change(threads, thread, { covered: Object.fromEntries(devices.map(id => [id, null])) });
       }, undefined, true),
+    },
+    follows: {
+      sameAuthor: (event, caller) => settleOwnWords(context, caller, event.record, creditOf(caller.by)),
     },
     gives: {
       ...commentRules(context, creditOf, items, options.currentPrivacy),

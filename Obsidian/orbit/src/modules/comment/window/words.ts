@@ -74,6 +74,8 @@ export const words = {
   deleted: ["这段讨论已删除", "This thread was deleted"],
   copy: both(labels.copy),
   copyLink: ["复制链接", "Copy link"],
+  commentLink: ["原评论", "Original comment"],
+  makeTask: both(labels.task),
   copied: ["已复制", "Copied"],
   missingComment: ["找不到这条评论。它可能已经删除，或者你看不到它。", "This comment can’t be found. It may have been deleted, or you may not be able to see it."],
   moreActions: ["更多操作", "More actions"],

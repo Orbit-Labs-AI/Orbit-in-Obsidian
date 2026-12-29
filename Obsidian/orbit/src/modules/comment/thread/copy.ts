@@ -1,27 +1,18 @@
-import { copyLink } from "../../../contracts/detail.ts";
-import { toast } from "../../../ui/index.ts";
+import { openNew } from "../../../contracts/detail.ts";
+import { createTask } from "../../../contracts/task.ts";
 import { words } from "../window/words.ts";
+import { copyLink, copyText, makeTask } from "./link.ts";
 import type { PartOf } from "./part.ts";
 
-export const copyPart: PartOf = ({ stay, host, ground, thread, pressed, attempt }) => ({
+export const copyPart: PartOf = at => ({
   acts(one) {
-    const link = { item: thread.value.on, at: `comments/${one.comment}` };
+    const share = !one.$.private && at.canShare();
     return [
-      ...!link.item.startsWith("file:") && stay.may(copyLink, link).yes ? [{
-        id: "copy-link",
-        icon: "link",
-        label: words.copyLink,
-        onPress: ({ event }: { readonly event: unknown }) => { void attempt(() => stay.call(copyLink, link, { press: pressed(event) })); },
-      }] : [],
-      {
-        id: "copy",
-        icon: "copy",
-        label: words.copy,
-        onPress: () => {
-          void host.home.win.peek().navigator.clipboard?.writeText(one.said.text).catch(() => {});
-          toast(ground, { key: "comment-copy:" + one.comment, text: words.copied });
-        },
-      },
+      { id: "copy", icon: "copy", label: words.copy, onPress: () => at.attempt(() => copyText(at, one.comment, one.said.text)) },
+      ...share ? [{ id: "copy-link", icon: "link", label: words.copyLink, onPress: () => at.attempt(() => copyLink(at, one)) }] : [],
+      ...share && at.stay.may(openNew).yes && at.stay.may(createTask).yes
+        ? [{ id: "make-task", icon: "list-checks", label: words.makeTask, onPress: () => at.attempt(() => makeTask(at, one)) }]
+        : [],
     ];
   },
 });
