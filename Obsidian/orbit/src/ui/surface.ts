@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
-import type { Ground, Live } from "./component.ts";
+import type { Json, Type } from "../kernel/index.ts";
+import type { Ground, Live, State } from "./component.ts";
 import type { Host } from "./host.ts";
 import type { Life } from "./life.ts";
 import { assertWords, inLanguage, type Words } from "./words.ts";
@@ -19,6 +20,8 @@ export interface KernelScreen {
   close(): void;
   pressed(event: unknown): unknown;
   readonly host?: Host;
+  readonly look?: unknown;
+  keep?(look: Json): void;
 }
 
 export interface KernelStay {
@@ -48,6 +51,7 @@ export interface Surface<Sc extends KernelScreen = KernelScreen, St extends Kern
   readonly stay: St;
   readonly ground: Ground;
   readonly life: Life;
+  keeps<T extends Json>(type: Type<T>, normal: NoInfer<T>): State<T>;
   /** Keeps the screen title in step with the active language (and with live words, if given). */
   title(words: Words | Live<Words>): void;
   /** Turns any kernel subscription (such as stay.live with full kernel inference) into a live signal owned by this surface. */
@@ -87,6 +91,20 @@ export function bindSurface(screen: KernelScreen, stay: KernelStay, life: Life):
 
 const isLive = <T>(value: T | Live<T>): value is Live<T> => typeof value === "object" && value !== null && "peek" in value && typeof (value as Live<T>).peek === "function";
 
+function remembered<T>(type: Type<T>, normal: T, kept: unknown): T {
+  const checked = type.check(kept);
+  if (checked.ok) return checked.value;
+  if (!type.fields || !kept || typeof kept !== "object" || Array.isArray(kept) || !normal || typeof normal !== "object") return normal;
+  const values = { ...normal } as Record<string, unknown>;
+  for (const [name, field] of Object.entries(type.fields)) {
+    if (!Object.hasOwn(kept, name)) continue;
+    const value = remembered(field, values[name], (kept as Record<string, unknown>)[name]);
+    if (value !== undefined) values[name] = value;
+  }
+  const recovered = type.check(values);
+  return recovered.ok ? recovered.value : normal;
+}
+
 /** Builds the reactive data bridge for a mounted view, dialog, or settings part. */
 export function createSurface<Sc extends KernelScreen, St extends KernelStay>(screen: Sc, stay: St, ground: Ground, life: Life): Surface<Sc, St> {
   const rightsTick = signal(0);
@@ -103,6 +121,12 @@ export function createSurface<Sc extends KernelScreen, St extends KernelStay>(sc
     stay,
     ground,
     life,
+
+    keeps<T extends Json>(type: Type<T>, normal: T) {
+      const kept = signal(remembered(type, normal, screen.look));
+      life.effect(() => { screen.keep?.(kept.value); });
+      return kept;
+    },
 
     title(words) {
       life.effect(() => {

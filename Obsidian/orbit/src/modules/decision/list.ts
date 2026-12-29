@@ -1,6 +1,6 @@
 import { createDecision, decisionStates, listDecisions, turned } from "../../contracts/decision.ts";
 import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
-import { Refusal, type Draw, type Name, type Of } from "../../kernel/index.ts";
+import { one, Refusal, shape, text, type Draw, type Name, type Of } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { reminders } from "./waiting.ts";
 import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, pair, Segmented, state, type From, type Words } from "../../ui/index.ts";
@@ -10,6 +10,7 @@ const title: Words = ["决策", "Decisions"];
 const tabs = [
   { id: "current", label: ["当前", "Current"] }, { id: "archive", label: ["归档", "Archive"] }, { id: "trash", label: ["回收站", "Trash"] },
 ] as const;
+const look = shape({ search: text(200), tab: one("current", "archive", "trash") });
 const teamGroups = [
   { id: "draft", name: pair(decisionStates.draft) }, { id: "open", name: ["投票中", "Voting"] },
   ...(["counting", "tie", "unanswered", "incomplete"] as const).map(id => ({ id, name: pair(decisionStates[id]) })),
@@ -24,13 +25,14 @@ export const listView: Draw = (screen, stay) => {
     surface.title(title);
     const tick = state(0);
     stay.on(turned, () => { tick.value++; });
-    const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly tab?: unknown }, search = state(typeof kept.search === "string" ? kept.search : ""), tab = state(tabs.find(({ id }) => id === kept.tab)?.id as string ?? "current"), after = state(""), failure = state<Words | null>(null);
+    const kept = surface.keeps(look, { search: "", tab: "current" });
+    const search = state(kept.peek().search), tab = state(kept.peek().tab), after = state(""), failure = state<Words | null>(null);
     const send = sends(stay, screen.pressed), language = surface.ground.host.language;
     const create = async ({ event }: From) => {
       try { await send({ by: openNew, input: { by: createDecision.id } }, event); }
       catch (error) { failure.value = why(error); }
     };
-    surface.life.effect(() => { screen.keep?.({ search: search.value, tab: tab.value }); after.value = ""; });
+    surface.life.effect(() => { kept.value = { search: search.value, tab: tab.value }; after.value = ""; });
     const result = surface.answer<Of<typeof listDecisions.output>>(listDecisions, () => {
       tick.value;
       return { search: search.value, archiveOnly: tab.value === "archive", trash: tab.value === "trash", ...after.value && { after: after.value } };
