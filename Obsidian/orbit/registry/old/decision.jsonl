@@ -1,0 +1,83 @@
+{"old":"discuss/decision.vote-reminders","to":"decision.reminders","why":"One list of what waits, drawn on Today, in the inbox and in the dialog."}
+{"old":"discuss/mention.start-decision","to":"decision.request","why":"Tag, request and proposal are one way from a paragraph to a decision."}
+{"old":"identity/decision.electorate","to":"decision.voters","why":"A line of names above the block is no longer needed: the voters find the vote among what waits for them."}
+{"old":"identity/decision.final-operator","to":"decision.tie","why":"Dialog, bridge and rule are one act of the tie-breaker."}
+{"old":"identity/decision.owner-gate","to":"decision.rights","why":"One table of rights says it for buttons, operations and agents."}
+{"old":"identity/decision.personal-ballot","to":"decision.vote","why":"Four promises about the same click."}
+{"old":"identity/decision.team-authority","to":"decision.tie-breaker","why":"The upgrade of format and store layout belongs to transfer. In dev.23 any member made the first choice and then only the tie-breaker changed it; now a maintainer does, so that nobody gets the last word by coming first."}
+{"old":"identity/mention.request","to":"decision.request","why":"Tag, request and proposal are one way from a paragraph to a decision."}
+{"old":"identity/mention.vote-line","to":"decision.voters","why":"A line of names above the block is no longer needed: the voters find the vote among what waits for them."}
+{"old":"kernel/decision.bridge-choices","to":"decision.edit","why":"Choices and votes are changed by one operation."}
+{"old":"kernel/decision.bridge-draft","to":"decision.create","why":"Form, agent, plugin and command line call the same operation."}
+{"old":"kernel/decision.bridge-inspect","to":"decision.query","why":"Lists, agents and the command line ask the same question."}
+{"old":"kernel/decision.bridge-tiebreak","to":"decision.tie","why":"Dialog, bridge and rule are one act of the tie-breaker."}
+{"old":"kernel/decision.bridge-vote","to":"decision.start-end","why":"Until now an agent could record any result (W16)."}
+{"old":"kernel/identity.bridge-team","to":"decision.tie-breaker","why":"The upgrade of format and store layout belongs to transfer. In dev.23 any member made the first choice and then only the tie-breaker changed it; now a maintainer does, so that nobody gets the last word by coming first."}
+{"old":"settings/config.identity-team-decisions","to":"decision.tie-breaker","why":"The upgrade of format and store layout belongs to transfer. In dev.23 any member made the first choice and then only the tie-breaker changed it; now a maintainer does, so that nobody gets the last word by coming first."}
+{"old":"settings/decision.commands-and-menus","to":"decision.quick","why":"Four ways into one small form."}
+{"old":"work/decision.admin","to":"decision.rights","why":"One table of rights says it for buttons, operations and agents."}
+{"old":"work/decision.agent-conclude","to":"decision.start-end","why":"Until now an agent could record any result (W16)."}
+{"old":"work/decision.agent-write","to":"decision.create","why":"Form, agent, plugin and command line call the same operation."}
+{"old":"work/decision.api","to":"decision.create","why":"Form, agent, plugin and command line call the same operation."}
+{"old":"work/decision.apply","to":"decision.apply"}
+{"old":"work/decision.archive","to":"decision.archive"}
+{"old":"work/decision.archived-card","to":"decision.card","why":"Votes and choices are one block with one way of drawing."}
+{"old":"work/decision.ballot-safety","to":"decision.vote","why":"Four promises about the same click."}
+{"old":"work/decision.board-summary","to":"decision.browse","why":"The read-only summary goes: the decision itself opens in the dialog."}
+{"old":"work/decision.browse","to":"decision.browse","why":"The read-only summary goes: the decision itself opens in the dialog."}
+{"old":"work/decision.choice-block","to":"decision.card","why":"Votes and choices are one block with one way of drawing."}
+{"old":"work/decision.choice-ops","to":"decision.edit","why":"Choices and votes are changed by one operation."}
+{"old":"work/decision.choice-record","to":"decision.record","why":"Votes of the team and choices of one person are one record."}
+{"old":"work/decision.choice-restore","to":"decision.delete","why":"The trash is the same for every item."}
+{"old":"work/decision.choice-revisit","to":"decision.again"}
+{"old":"work/decision.choice-safe","to":"decision.conflict","why":"One component settles the versions of every record."}
+{"old":"work/decision.conflict","to":"decision.conflict","why":"One component settles the versions of every record."}
+{"old":"work/decision.context","to":"decision.background","why":"Context now names what an agent gets to read; a decision has a background."}
+{"old":"work/decision.counted-ballots","to":"decision.counted","why":"One rule says which ballots count; the three were parts of it."}
+{"old":"work/decision.create","to":["decision.create","decision.voters"],"why":"Form, agent, plugin and command line call the same operation."}
+{"old":"work/decision.delete","to":"decision.delete","why":"The trash is the same for every item."}
+{"old":"work/decision.details","to":"decision.details"}
+{"old":"work/decision.discussion","to":"decision.discussion","why":"Who may discuss is a word about the discussion."}
+{"old":"work/decision.draft","to":"decision.start-end","why":"A draft and a running vote are states of one record."}
+{"old":"work/decision.edit","to":"decision.wording","why":"Until now a ballot could count for a wording that its voter never saw (decisions-41)."}
+{"old":"work/decision.extension","to":"decision.more-time"}
+{"old":"work/decision.format","to":"decision.tie-breaker","why":"The upgrade of format and store layout belongs to transfer. In dev.23 any member made the first choice and then only the tie-breaker changed it; now a maintainer does, so that nobody gets the last word by coming first."}
+{"old":"work/decision.from-list","to":"decision.quick","why":"Four ways into one small form."}
+{"old":"work/decision.from-task","to":"decision.request","why":"Tag, request and proposal are one way from a paragraph to a decision."}
+{"old":"work/decision.grace","to":"decision.counted","why":"One rule says which ballots count; the three were parts of it."}
+{"old":"work/decision.history","to":"decision.history"}
+{"old":"work/decision.link-from-task","to":"decision.relations","why":"A tie is stored once and read from both ends."}
+{"old":"work/decision.links","to":"decision.relations","why":"A tie is stored once and read from both ends."}
+{"old":"work/decision.open-source","to":"decision.places","why":"The small note that was made only to hold a block goes: the dialog opens every decision."}
+{"old":"work/decision.other","to":"decision.own-answer"}
+{"old":"work/decision.other-result","to":"decision.tie","why":"Until now an agent could record any result (W16)."}
+{"old":"work/decision.page-card","to":"decision.card","why":"Votes and choices are one block with one way of drawing."}
+{"old":"work/decision.page-deleted","to":"decision.places","why":"The small note that was made only to hold a block goes: the dialog opens every decision."}
+{"old":"work/decision.page-rights","to":"decision.place","why":"One way puts any block into a note."}
+{"old":"work/decision.permission","to":"decision.discussion","why":"Who may discuss is a word about the discussion."}
+{"old":"work/decision.placement","to":"decision.place","why":"One way puts any block into a note."}
+{"old":"work/decision.places","to":"decision.places","why":"The small note that was made only to hold a block goes: the dialog opens every decision."}
+{"old":"work/decision.priority","to":"decision.priority"}
+{"old":"work/decision.public-ballots","to":"decision.vote","why":"Four promises about the same click."}
+{"old":"work/decision.query","to":"decision.query","why":"Lists, agents and the command line ask the same question."}
+{"old":"work/decision.quick-vote","to":"decision.quick","why":"Four ways into one small form."}
+{"old":"work/decision.read-only","to":"decision.rights","why":"One table of rights says it for buttons, operations and agents."}
+{"old":"work/decision.real-dates","to":"decision.create","why":"Form, agent, plugin and command line call the same operation."}
+{"old":"work/decision.recheck","to":"decision.wording","why":"Until now a ballot could count for a wording that its voter never saw (decisions-41)."}
+{"old":"work/decision.redraw","to":"decision.card","why":"Votes and choices are one block with one way of drawing."}
+{"old":"work/decision.reference","to":"decision.place","why":"One way puts any block into a note."}
+{"old":"work/decision.reference-note","to":"decision.places","why":"The small note that was made only to hold a block goes: the dialog opens every decision."}
+{"old":"work/decision.reminders","to":"decision.reminders","why":"One list of what waits, drawn on Today, in the inbox and in the dialog."}
+{"old":"work/decision.seen-wording","to":"decision.wording","why":"Until now a ballot could count for a wording that its voter never saw (decisions-41)."}
+{"old":"work/decision.slash","to":"decision.quick","why":"Four ways into one small form."}
+{"old":"work/decision.start-end","to":"decision.start-end","why":"A draft and a running vote are states of one record."}
+{"old":"work/decision.state","to":"decision.state"}
+{"old":"work/decision.tie","to":"decision.tie","why":"Dialog, bridge and rule are one act of the tie-breaker."}
+{"old":"work/decision.undo-start","to":"decision.quick","why":"Four ways into one small form."}
+{"old":"work/decision.unread-vote","to":"decision.counted","why":"One rule says which ballots count; the three were parts of it."}
+{"old":"work/decision.unsaved-words","to":"decision.unsaved"}
+{"old":"work/decision.vote","to":"decision.vote","why":"Four promises about the same click."}
+{"old":"work/decision.vote-in-inbox","to":"decision.reminders","why":"One list of what waits, drawn on Today, in the inbox and in the dialog."}
+{"old":"work/decision.voters-quorum","to":"decision.voters","why":"A line of names above the block is no longer needed: the voters find the vote among what waits for them."}
+{"old":"work/decision.withdraw","to":"decision.withdraw"}
+{"old":"work/mention.request-tag","to":"decision.request","why":"Tag, request and proposal are one way from a paragraph to a decision."}

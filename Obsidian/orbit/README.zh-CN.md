@@ -44,7 +44,7 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：接管 `orbit-pdf` 原来保存的值，修改后“导出为 PDF”立即生效。
 
-最后两条命令需要 Obsidian 桌面端。第二条接受 `ways`、`states`、`offered`、`lost`、`team`、`restart`、`note` 或 `phone` 之一，在隔离的仓库中检查样例模块。第一条使用的[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)会检查桌面端的导入，并在单独加载、模拟手机以及与原有插件同时加载时，检查反复重载后是否残留节点、监听器或全局变量。
+最后两条命令需要 Obsidian 桌面端。第二条接受 `ways`、`states`、`offered`、`lost`、`team`、`restart`、`note` 或 `phone` 之一，在隔离的仓库中检查样例模块。改用 `detail` 可检查 `detail.open` 返回后任务页是否仍能接收更新并启动任务。第一条使用的[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)会检查桌面端的导入，并在单独加载、模拟手机以及与原有插件同时加载时，检查反复重载后是否残留节点、监听器或全局变量。
 
 ## 代码放在哪里
 
@@ -68,6 +68,21 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 - 设置： 在模块的契约中声明设置，为每个值写一句话（`says`），并注明位置（`at`）。文字来自[设置登记表](scripts/settings/register.jsonl)，问题、以前的设置和命令登记在同一目录，都由 `npm run check:settings` 检查。带 `first` 的设置还会出现在新设备只显示一次的首页上，之后它的 ID 记在 [`config.start`](src/contracts/config.ts) 的 `told` 中；必须等用户看过说明才能开始的事可以据此判断。命令使用其操作的名称；`needs: "note"` 表示只在打开笔记时提供，`hotkey` 是初始快捷键。
 - 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，并一同提交根目录的包清单和锁文件。
+
+## 使用数据服务器
+
+[`server/telemetry/`](server/telemetry/pulse.ts) 是在维护者的机器上单独运行的程序，从不属于插件。两者只共用 `src/shared/usage.ts`，即每条消息在两端都要通过的同一个检查。它需要 macOS、Node.js 26 和一块专门存放消息的磁盘，并且只监听 `127.0.0.1`。
+
+```sh
+node Obsidian/orbit/server/telemetry/pulse.ts init /Volumes/<disk>/orbit-pulse
+node Obsidian/orbit/server/telemetry/pulse.ts password
+node Obsidian/orbit/server/telemetry/pulse.ts build <version>.json <version>.map
+node Obsidian/orbit/server/telemetry/pulse.ts serve
+```
+
+前两个命令只需运行一次：建立存储，并为维护者页面生成口令，口令只显示这一次。`build` 在版本发布之前登记它，`serve` 开始接收。不带命令运行时，程序会列出全部命令。
+
+`npm test -- telemetry` 运行它的测试。另有三项较重的检查，用 `node --test` 按文件名运行：[`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) 会拔出、调换并写满一个磁盘映像，[`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) 用大量请求冲击服务器，[`day.load.check.ts`](test/server/telemetry/day.load.check.ts) 汇总数据最多的日子。
 
 ## 第三方数据许可声明
 
