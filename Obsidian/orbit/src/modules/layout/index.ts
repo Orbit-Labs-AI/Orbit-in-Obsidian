@@ -11,7 +11,6 @@ import { collectMenuEntries, orderRibbonEntries, type DeclaredWay } from "./chro
 import { layoutFeedback } from "./feedback.ts";
 import { availableOffers, drawLayoutOffers, layoutNotice, localTabs, openedNotice, restoredNotice, tabsName, waiting } from "./offers.ts";
 import { sideTabs } from "./panels.ts";
-import { createStatusBarHost } from "./status-bar.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
 import {
   applyTeamToLayout, captureSidebars, closedCoreTabs, DEFAULT_RIGHT_TABS, forTeam, hasGhostLeaf, keptAfterActive,
@@ -62,7 +61,7 @@ export default implement(layoutModule, (context, caller) => {
     const resolved = currentTextWidth();
     host?.applyDeviceWidth?.(isActiveDeviceWidth(resolved) ? scaleToPixels(resolved.fallbackValue) : null);
     textWidthShow?.({ words: widthWords(resolved) });
-    statusBar.refresh();
+    host?.statusBar?.refresh();
     if (emit) context.emit(textWidthChangedSignal, resolved);
     return resolved;
   };
@@ -72,19 +71,14 @@ export default implement(layoutModule, (context, caller) => {
     return syncTextWidthVisuals(true);
   };
 
-  const statusBar = createStatusBarHost({
-    context, host, ui, customOrder: () => readDevice().statusBarOrder,
+  const stopStatus = host?.statusBar?.configure({
+    order: () => readDevice().statusBarOrder,
     sliderFor: id => id !== statusTextWidth.id ? undefined : {
       resolved: currentTextWidth(),
       words: value => widthWords({ pixels: scaleToPixels(clampScale(value)), source: "device" }),
       onPreview: value => { host?.applyDeviceWidth?.(scaleToPixels(clampScale(value))); },
       onCommit: value => { void Promise.resolve(applyWidthScale(value, "device")).catch(err => ui?.host.report(err, ui.here)); },
       onReset: () => { void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here)); },
-    },
-    onPress: id => {
-      if (id !== statusTextWidth.id) return false;
-      void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here));
-      return true;
     },
   });
 
@@ -188,7 +182,7 @@ export default implement(layoutModule, (context, caller) => {
   });
 
   context.hear(leaving, async (_value, actor) => { await flushTabHandoff(actor); });
-  context.defer(() => { stopViews(); stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); stopWatch?.(); statusBar.dispose(); host?.clearWidths?.(); });
+  context.defer(() => { stopViews(); stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); stopWatch?.(); stopStatus?.(); host?.clearWidths?.(); });
 
   let bootDone = false;
   context.work.once("layout-boot", "now", async actor => {
@@ -374,7 +368,7 @@ export default implement(layoutModule, (context, caller) => {
         },
       },
       status: () => {
-        const snap = statusBar.snapshot(), dev = readDevice();
+        const snap = host?.statusBar?.snapshot() ?? { visible: [], overflow: [], hiddenCount: 0 }, dev = readDevice();
         return {
           textWidth: currentTextWidth(), pendingTeamOfferCount: listOffers().length,
           canRestorePreviousSidebars: Boolean(dev.priorSidebars), pendingTabCount: listPendingTabs().length,

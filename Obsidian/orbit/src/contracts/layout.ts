@@ -95,7 +95,17 @@ export interface HostMenuEntry {
   readonly title: { readonly zh: string; readonly en: string };
   readonly onPress: (event: Event) => void;
 }
+export interface StatusBarOptions {
+  order(): readonly string[];
+  sliderFor(id: string): TextWidthSliderState | undefined;
+}
+
 export interface LayoutHost {
+  readonly statusBar?: {
+    configure(options: StatusBarOptions): () => void;
+    refresh(): void;
+    snapshot(): { readonly visible: readonly RenderedStatusEntry[]; readonly overflow: readonly RenderedStatusEntry[]; readonly hiddenCount: number };
+  };
   readonly desktop: boolean;
   readonly deviceName?: string | undefined;
   statusBarCapacity(): number;

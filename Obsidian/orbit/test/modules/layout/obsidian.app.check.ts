@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { Seat } from "../identity/seats.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
@@ -128,6 +129,35 @@ step("bar: status bar hosts text-width slider, commands adjust CSS vars, per-not
     await orbit.me.call(orbit.named("config.update"), { set: { "layout.status-bar-entries": [] }, for: "device" });
   });
   await hand.until("clearing hidden list restores slider", () => Boolean(document.querySelector(".orbit-status-bar-host .orbit-text-width")));
+
+  const desk = await Seat.at("iPad", { form: "tablet", language: "en" });
+  try {
+    for (const [file, body] of desk.disk.data) {
+      const path = join(session.vault, "Orbit", file);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, body, { flag: "wx" });
+    }
+  } finally { await desk.orbit.close(); }
+  await hand.run(async () => { await (window as any).app.plugins.plugins.orbit.running.orbit.store.look(); });
+  const turn = (on: boolean) => hand.run(async on => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    await orbit.me.call(orbit.named("runtime.switch-module"), { module: "layout", on, for: "device" }, { press: orbit.press() });
+    await orbit.still();
+  }, on);
+  const item = '[data-status-id="identity.status"]';
+  await hand.until("the other module appears once", item => document.querySelectorAll(item).length === 1, item);
+  await turn(false);
+  await hand.until("only the slider disappears", item => !document.querySelector(".orbit-text-width-slider") && document.querySelectorAll(item).length === 1, item);
+  assert.ok(await hand.run(item => {
+    const entry = document.querySelector<HTMLElement>(item)!;
+    entry.focus();
+    return entry.tabIndex === 0 && entry.getAttribute("role") === "button" && document.activeElement === entry;
+  }, item));
+  await hand.picture("bar-without-layout");
+  await hand.key("Enter", "Enter", 13);
+  await hand.until("Enter opens the page", () => document.querySelector<HTMLElement>(".orbit-page")?.innerText.includes("iPad"));
+  await turn(true);
+  await hand.until("one slider and one entry after switching back", item => document.querySelectorAll(".orbit-text-width-slider").length === 1 && document.querySelectorAll(item).length === 1, item);
 });
 
 /** As a person comes to the dialog: the word Orbit in the status bar, then the line of its menu. */

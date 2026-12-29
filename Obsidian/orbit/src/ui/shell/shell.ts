@@ -1,9 +1,10 @@
 import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import type { LayoutHost } from "../../contracts/layout.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
-import { screens, type Host } from "../host.ts";
+import { screens, type Host, type Screens } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
@@ -20,6 +21,7 @@ import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
+import { WindowStatusBar } from "./status-bar.ts";
 import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
@@ -30,6 +32,7 @@ const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后�
 
 /** Puts on the screen of Obsidian what the modules declare, and takes it away with them. It knows none of them by name. */
 export class Shell extends Component {
+  readonly statusBar = new WindowStatusBar();
   readonly host: Host;
   readonly #plugin: Plugin;
   readonly #language: Language;
@@ -96,9 +99,10 @@ export class Shell extends Component {
   get here(): Ground { return { ...this.host.home, win: signal(activeWindow as Win) }; }
 
   /** For the setup of the kernel: what a module gets that opens something itself. */
-  get service() {
+  get service() { return offer(screens, this.#screens); }
+  get #screens(): Screens {
     const shell = this;
-    return offer(screens, {
+    return {
       host: this.host,
       get here() { return shell.here; },
       get note() { return shell.#note(); },
@@ -112,7 +116,7 @@ export class Shell extends Component {
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),
-    });
+    };
   }
   /** What a person's own act did not do, and nobody has taken the answer. */
   readonly refused = (error: unknown) => { this.host.report(error, this.here); };
@@ -157,10 +161,11 @@ export class Shell extends Component {
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }
 
   /** The kernel runs, or runs again. */
-  attach(orbit: Orbit) {
+  attach(orbit: Orbit, layout: LayoutHost) {
     this.detach();
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
+    this.statusBar.attach(stay, layout, this.#screens);
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
       kinds.value = { ...kinds.peek(), [point.id]: items.map(({ id }) => giftKey({ kind: point.gives!, id })) };
       const all = Object.values(kinds.peek());

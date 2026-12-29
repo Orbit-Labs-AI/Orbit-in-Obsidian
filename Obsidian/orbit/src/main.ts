@@ -210,7 +210,7 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;
@@ -231,13 +231,13 @@ export default class OrbitPlugin extends Plugin {
           const { person, ...automatic } = runtime.setup;
           runtime.setup = automatic;
         }
-        const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
+        const { start, modules, setup, services, pages, shell, editor, diagrams, layout } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
         if (!this.#closing && this.ready === opening) {
-          shell.attach(running.orbit);
+          shell.attach(running.orbit, layout);
           running.orbit.me.on(filesHeld, items => {
             for (const group of Map.groupBy(items, item => item.why).values()) {
               const { path, says } = group[0]!, extra = group.length - 1;
