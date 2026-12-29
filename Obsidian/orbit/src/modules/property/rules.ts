@@ -235,10 +235,13 @@ function unchangedPlan(before: string, refused: Plan["refused"], missing: readon
 }
 
 /** A line of the properties is one further down in the note, where the dashes stand above them. */
-const inNote = (says: string) => says.replace(/(\b[Ll]ine |第 )(\d+)/g, (_, word: string, line: string) => word + (Number(line) + 1));
+const inNote = (says: string, above: number) => says.replace(/(\b[Ll]ine |第 )(\d+)/g, (_, word: string, line: string) => word + (Number(line) + above));
 /** The note stays as it is, and the person hears what is in the way and where. */
 const stuck = (before: string, { code, message, line }: YamlError, ...rest: Parameters<typeof unchangedPlan> extends [unknown, unknown, ...infer More] ? More : never): Plan =>
-  ({ ...unchangedPlan(before, mapYamlError(code), ...rest), stands: { says: { zh: inNote(message.zh), en: inNote(message.en) }, line: line === null ? null : line + 1 } });
+{
+  const above = before ? 1 : 0;
+  return { ...unchangedPlan(before, mapYamlError(code), ...rest), stands: { says: { zh: inNote(message.zh, above), en: inNote(message.en, above) }, line: line === null ? null : line + above } };
+};
 
 function aliasMapFor(scheme: Scheme): Map<string, { readonly target: string; readonly rank: number }> {
   const targets = ["added", "updated", "aliases", "tags", "cssclasses"];

@@ -21,6 +21,20 @@ test("a tag goes from the start only where title, folder or another property say
   await desk.close();
 });
 
+test("a tag that repeats the kind of the note or an agent is suggested, and the properties of a note outside the folder are no text that asks for it", { tags: ["property.tidy-choices"] }, async () => {
+  const kinds = "Types:\n  - Plan\nAgent:\n  - Pi · Opus 5.6\n", desk = await new TidyDesk().start({ "River/Delta.md": note("plan pi mud", "# Delta\n", kinds), "Notes/Sea.md": "---\ntags:\n  - \"#plan\"\n---\n# Sea\n" });
+  assert.deepEqual(suggested(await desk.look({ folder: "River" })), ["pi", "plan"]);
+  await desk.close();
+});
+
+test("a note whose properties are never closed is named with the line, not passed over; three dashes at the very end count as the next head", { tags: ["property.normalize-all"] }, async () => {
+  const desk = await new TidyDesk().start({ "A/Open.md": "---\ncreated: 2026-12-28\nNo end\n", "A/Dashes.md": "---\nproject: Estuary\n---\n---" }), look = await desk.look({ removeProperties: ["project"] });
+  assert.deepEqual(look.rows.map(({ path, refused, stands }) => [path, refused, stands?.line]), [["A/Dashes.md", null, undefined], ["A/Open.md", "unreadable", 1]]);
+  await desk.done(desk.orbit.me.call(tidyAll, look.choice));
+  assert.equal(desk.text("A/Dashes.md"), "---\n---\n---");
+  await desk.close();
+});
+
 test("another choice is another look on the same reading: only what the notes have goes into it, and exactly that goes from the notes", { tags: ["property.tidy-choices", "property.normalize-all"] }, async () => {
   const texts = { "River/Delta.md": note("river mud", "# Delta\n", "project: Estuary\ncost: 120\n"), "River/Coast.md": note("mud", "# Coast\n", "project: Shore\n") }, desk = await new TidyDesk().start(texts), first = await desk.look();
   assert.deepEqual(first.properties, [{ name: "project", notes: 2, examples: ["Shore", "Estuary"] }, { name: "cost", notes: 1, examples: ["120"] }]);

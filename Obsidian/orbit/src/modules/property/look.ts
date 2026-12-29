@@ -5,7 +5,7 @@ import type { Implementation } from "../../kernel/index.ts";
 import type { propertyModule } from "../../contracts/property.ts";
 import { tagsInQuery, tagsNamed } from "../../shared/markdown/tags.ts";
 import { FileText } from "../../shared/markdown/text.ts";
-import { readYaml } from "../../shared/markdown/yaml.ts";
+import { editYaml } from "../../shared/markdown/yaml.ts";
 import { tagKey } from "./names.ts";
 import type { Desk, NoteAt, Plan } from "./parts.ts";
 
@@ -52,12 +52,12 @@ export function lookingAt(desk: Desk) {
       if (meant) looked += 1;
       if (text === null) { if (meant && vault.get(path)) locked.push(path); return; }
       if (!isNote(path)) { for (const tag of tagsInQuery(text)) named.add(tagKey(tag)); return; }
-      const scheme = meant ? desk.schemeOf(path) : "none", plan = meant ? rules.tidy({ path, text, scheme }, NOTHING) : null, below = plan ? text.slice(plan.before.length) : text;
+      const scheme = meant ? desk.schemeOf(path) : "none", plan = rules.tidy({ path, text, scheme }, NOTHING), below = text.slice(plan.before.length);
       for (const tag of tagsNamed(below)) named.add(tagKey(tag));
-      if (!plan || plan.refused === "drawing" || plan.before === plan.after && !plan.before) return;
-      seen.push({ note: { path, scheme, text: /^---[ \t]*\n/.test(below) ? text : plan.before }, below: digest(below), isBare: !below.trim(), plan });
+      if (!meant || plan.refused === "drawing" || plan.refused === null && !plan.before && !plan.after) return;
+      seen.push({ note: { path, scheme, text: /^---[ \t]*(?:\n|$)/.test(below) ? text : plan.before }, below: digest(below), isBare: !below.trim(), plan });
       if (plan.tags.length) {
-        const written = readYaml(plan.after), about = written.ok ? rules.read({ path, scheme }, written.values) : null, place = { path, types: about?.types ?? [], agents: about?.agents ?? [] };
+        const written = editYaml(plan.after, []), about = written.ok ? rules.read({ path, scheme }, written.values) : null, place = { path, types: about?.types ?? [], agents: about?.agents ?? [] };
         for (const [key, tag] of new Map(plan.tags.map(tag => [tagKey(tag), tag]))) {
           const use = tags.get(key) ?? { tag, notes: 0, isSaid: true };
           tags.set(key, { ...use, notes: use.notes + 1, isSaid: use.isSaid && rules.isSaid(tag, place) });
