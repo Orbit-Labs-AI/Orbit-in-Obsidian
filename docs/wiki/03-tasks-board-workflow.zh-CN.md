@@ -95,10 +95,12 @@ sequenceDiagram
 | --- | --- |
 | 写下一项任务，从标题、选中的原文或复选框开始 | `task.create`、`task.from-selection`、`task.promote-checkbox` |
 | 读取一项任务、查找任务、列出复选框 | `task.get`、`task.list`、`task.list-checkboxes` |
-| 修改字段、位置和负责人 | `task.update`、`task.move`、`task.assign`、`task.set-acceptor` |
+| 修改字段、位置和负责人 | `task.update`、`task.move`、`task.assign` |
+| 指定由谁验收（仅本人） | `task.set-acceptor` |
 | 提交验收 | `task.submit` |
 | 归档、删除、恢复 | `task.archive`、`task.delete`、`task.restore`、`task.list-deleted` |
-| 写回笔记 | `task.write-line`、`task.check-line`、`task.take-line` |
+| 写回笔记 | `task.write-line`、`task.check-line` |
+| 把笔记里的修改收进任务（仅本人） | `task.take-line` |
 
 验收任务和重新打开已验收的任务不在这张表里：只有人能做（`task.finish`、`task.reopen`）。输入、返回和拒绝情况见[任务参考](../reference/task.zh-CN.md)；逐步操作见[管理任务](../guide/tasks.zh-CN.md)和[笔记里的任务](../guide/note-tasks.zh-CN.md)。
 
@@ -150,7 +152,7 @@ sequenceDiagram
 
 | 要做的事 | 操作 |
 | --- | --- |
-| 打开看板，或临时打开一个视图 | `board.open`、`board.visit-view` |
+| 打开看板，或临时打开其中一个视图 | `board.open` |
 | 按人看到的样子读取视图，列出视图 | `board.list`、`board.list-views` |
 | 保存、修改或删除视图 | `board.create-view`、`board.update-view`、`board.delete-view` |
 | 把卡片移到另一列或另一个位置 | `board.move-card` |
@@ -314,7 +316,7 @@ GitHub 模块在笔记旁边读取项目仓库的议题和拉取请求。点**�
 | 要做的事 | 操作 |
 | --- | --- |
 | 读取这台设备上的自动化，以及最近一次执行的情况 | `flow.list` |
-| 记录一次执行，清除旧的执行记录 | `flow.record-run`、`flow.forget-run` |
+| 记录一次执行，清除旧的执行记录（仅本人） | `flow.record-run`、`flow.forget-run` |
 
 启用、修改和删除自动化不在这张表里：它们等人点击确认（`flow.turn-on`、`flow.change`、`flow.delete`）。输入、返回和拒绝情况见[自动化参考](../reference/flow.zh-CN.md)；逐步操作见[让事情自动进行](../guide/automate.zh-CN.md)。
 

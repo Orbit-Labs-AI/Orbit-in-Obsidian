@@ -139,7 +139,7 @@ Parameters, refusal codes and the exact rules of each call are in the [operation
 
 | Purpose | Operations |
 | --- | --- |
-| Approve waiting plans | `ops.agree` |
+| Approve waiting plans (person only) | `ops.agree` |
 | Choose between competing values | `ops.resolve-conflict` |
 | Take back a change | `ops.undo` |
 
@@ -268,7 +268,8 @@ Parameters and refusal codes are in the [store reference](../reference/store.md)
 | --- | --- |
 | Check the store and its layout | `store.status`, `store.catalog`, `store.layout` |
 | Write the folder guide note | `store.ensure-readme` |
-| Erase for good | `store.erase-preview`, `store.erase`, `store.schedule-erase`, `store.cancel-erase`, `store.erase-status` |
+| Preview an erasure, read its status, cancel a scheduled one | `store.erase-preview`, `store.erase-status`, `store.cancel-erase` |
+| Erase for good, now or on a schedule (person only) | `store.erase`, `store.schedule-erase` |
 | Go on without a lost change | `store.stop-waiting` |
 
 ## Archive and delete (`lifecycle`)
@@ -325,7 +326,7 @@ Starting an import or recovering drafts is person-only; an agent may read progre
 | Inspect earlier plugins and progress | `transfer.inspect`, `transfer.open`, `transfer.status`, `transfer.list-remarks` |
 | Check device builds and format readiness | `transfer.list-devices`, `transfer.check-format` |
 | Stop an import or dismiss a remark | `transfer.stop`, `transfer.update-remark` |
-| Bring old records or drafts over | `transfer.start`, `transfer.retry` |
+| Bring old records or drafts over (person only) | `transfer.start`, `transfer.retry` |
 
 ## Usage data (`telemetry`)
 

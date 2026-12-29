@@ -21,7 +21,7 @@
 - 工作语言与标识符。源码标识符、文件名、提交信息、拉取请求标题、标签、议题文字以及 Agent 之间的沟通一律使用英文。凡使用消息键的地方，消息键保持英文。
 - 界面文字紧挨代码写成双语。契约、功能声明、设置项和界面中的用户可见标签使用 `{ en: "...", zh: "..." }` 这类双语对，由 `npm run check:registry` 和 `npm run check:docs` 对照 `Obsidian/orbit/registry/words.jsonl` 术语表检查。严格遵循 `words.jsonl` 的规范词：Orbit in Obsidian / Orbit，vault / 仓库（指仓库时绝不写“库”或“知识库”；Git 仓库写“Git 仓库”），note / 笔记，personal workspace / 个人空间，team workspace / 团队空间，module / 模块 与 plugin / 插件 分清，background job / 后台工作（绝不写“后台任务”），Word document / Word 文档。不要把 “Orbit Team”、“Orbit Personal”、“Orbit Collab”、“个人版” 或 “协作版” 当作当前产品的名称使用；这些词只允许出现在历史介绍中。
 - 单一全局语言设置。Orbit 只用一个语言设置（`ui.language`：默认跟随 Obsidian，也可选简体中文或英文）统一控制视图、命令、卡片、示意图和导出弹窗。不要在某个模块内部再加第二个语言开关。
-- 每份项目文档都是英中成对文件。先写英文，再在同一提交里写出完整、自然的简体中文 `<name>.zh-CN.md`，与 `<name>.md` 并排存放。现行双语文档的块类型序列必须一致，每个块的数字排序结果一致（链接目标地址不计），每个块内行内代码片段排序后完全一致，代码围栏块内容逐字节相同（校验函数为 `Obsidian/orbit/scripts/docs/pairs.ts` 中的 `pairSites`）。像母语者一样自然翻译正文，不要留下机翻占位、口语俚语或 AI 套话。
+- 每份项目文档都是英中成对文件。先写英文，再在同一提交里写出完整、自然的简体中文 `<name>.zh-CN.md`，与 `<name>.md` 并排存放。现行双语文档的块类型序列必须一致，每个块的数字排序结果一致（链接目标地址不计），每个块内行内代码片段排序后完全一致，代码围栏块内容逐字节相同（校验函数为 `Obsidian/orbit/scripts/docs/pairs.ts` 中的 `pairSites`）。Mermaid 图里显示的文字使用页面的语言，节点、连线、顺序和数字保持一致。像母语者一样自然翻译正文，不要留下机翻占位、口语俚语或 AI 套话。
 - 现行文档的位置。
 
   | 内容 | 现行位置 | 规则 |

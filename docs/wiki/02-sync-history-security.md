@@ -358,7 +358,7 @@ An agent reads protection status and holds, but for private folders it sees only
 | Run install preflight or sort ignored files | `guard.install-preflight`, `guard.sort-private` |
 | Inspect maintainer signing key status | `guard.signer-status` |
 | Confirm deletions, update rules or pin keys (person only) | `guard.deletions`, `guard.update-protection`, `guard.pin-signers` |
-| Hand over maintainers or approve builds (maintainer only) | `guard.hand-over-maintainers`, `guard.approve-build` |
+| Hand over maintainers or approve builds (person only, a maintainer) | `guard.hand-over-maintainers`, `guard.approve-build` |
 | Read or restore kept local versions (person only) | `guard.list-versions`, `guard.show-version`, `guard.restore-version` |
 
 Input, results and refusals, including one-time migration imports for maintainers, rules, signers and approved builds, are in the [guard reference](../reference/guard.md). Step-by-step update checks are in [Keep the team space healthy](../guide/lead-care.md).

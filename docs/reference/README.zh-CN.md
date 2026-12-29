@@ -33,7 +33,7 @@
 | [`config`](config.zh-CN.md) | 设置 | 一个入口，一页一类，用自己的话就能找到。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 始终启用 | 14 全平台，2 有差异 |
 | [`context`](context.zh-CN.md) | 上下文 | 为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。再次核对文件位置和共享范围，不把私密原文放进同事的请求。 | [`docmodel`](docmodel.zh-CN.md)、[`ops`](ops.zh-CN.md)、[`search`](search.zh-CN.md) | 可开关 | 4 全平台 |
 | [`decision`](decision.zh-CN.md) | 决策 | 记下要决定的问题、选项、结果和理由，以后还能查到。 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 37 全平台 |
-| [`delivery`](delivery.zh-CN.md) | 异地请求 | 请指定设备上的 Agent 回答一条共享评论，并查看回执。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md)、[`sync`](sync.zh-CN.md) | 可开关 | 7 全平台 |
+| [`delivery`](delivery.zh-CN.md) | 异地请求 | 请指定设备上的 Agent 回答一条共享评论或消息，并查看回执。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md)、[`sync`](sync.zh-CN.md) | 可开关 | 7 全平台 |
 | [`detail`](detail.zh-CN.md) | 详情 | 不论从哪里点开，条目都在同一个弹窗里打开。 | [`editor`](editor.zh-CN.md) | 可开关 | 11 全平台，2 有差异 |
 | [`diagram`](diagram.zh-CN.md) | 示意图 | 用工作空间的配色绘制 Mermaid 图、热力图与文件夹示意图，并检查写法。 | [`component`](component.zh-CN.md) | 可开关 | 13 全平台，4 有差异 |
 | [`docmodel`](docmodel.zh-CN.md) | 文档模型 | 按块读取笔记，并作为唯一的写入途径，只改指定的位置。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 始终启用 | 13 全平台 |

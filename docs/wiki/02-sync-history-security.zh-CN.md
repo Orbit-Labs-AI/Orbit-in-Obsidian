@@ -358,7 +358,7 @@ Agent 可以读取保护状态和暂留情况，但对私有文件夹只能看�
 | 执行安装前检查或整理忽略文件 | `guard.install-preflight`、`guard.sort-private` |
 | 查看维护者签名密钥状态 | `guard.signer-status` |
 | 确认删除、修改保护规则或固定密钥（仅本人） | `guard.deletions`、`guard.update-protection`、`guard.pin-signers` |
-| 转交维护者名单或批准插件构建（维护者本人） | `guard.hand-over-maintainers`、`guard.approve-build` |
+| 转交维护者名单或批准插件构建（仅本人，须是维护者） | `guard.hand-over-maintainers`、`guard.approve-build` |
 | 查看或恢复本机保护副本（仅本人） | `guard.list-versions`、`guard.show-version`、`guard.restore-version` |
 
 输入、返回和拒绝情况（含维护者名单、保护规则、签名密钥与批准构建的一次性迁移导入操作）见[保护参考](../reference/guard.zh-CN.md)。更新核验的分步做法见[维护团队空间](../guide/lead-care.zh-CN.md)。
