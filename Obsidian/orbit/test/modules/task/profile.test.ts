@@ -69,7 +69,7 @@ test("an agent cannot send back or accept a human submission; task.list continue
   assert.equal((await alice.me(getTask, { task: key })).out.step, "accept");
   const agent = (await alice.agent(getTask, { task: key })).out;
   assert.equal(agent.step, null);
-  assert.equal(agent.mayNot["task.finish"], "目前不能执行此操作");
+  assert.equal(agent.mayNot["task.finish"], "当前状态下无法执行这项操作");
   await alice.me(createTask, { title: "Second" });
   const { out } = await alice.me(listTasks, { limit: 1 });
   assert.equal(out.tasks[0].title, "Second");

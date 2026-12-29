@@ -17,10 +17,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
-- Migrating the remaining earlier functions into `Obsidian/orbit/` (as of 2026-12-29 at commit `a512d0133`, 752 of 1,270 earlier functions are declared in the package, 692 are named by tests, 300 were tried in real Obsidian, 35 are confirmed for removal, and 483 remain open).
+- Bringing the remaining features of the Team and Personal plugins into the unified plugin (`Obsidian/orbit/`).
 - Finishing automatic import of earlier tasks, comments, and records into the unified store.
 - Completing settings and history pages for Git sync (required for team spaces) and real-time Git backup, remaining team collaboration features, Markdown export dialog wiring, link cards, note properties, lint rules, and the split-pane file explorer (note history, interactive note blocks, and remote agent delivery have landed on `next` awaiting walkthroughs).
-- Testing AlphainO against real provider APIs, improving billing and key error messages, and verifying the private-prompt privacy fix (`dcbbe5a208`) before any new preview package ships.
+- Testing AlphainO with live provider APIs, clarifying billing and API key errors, and checking that prompts for shared notes exclude private note text before the next preview ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.
 
 ### Fixed

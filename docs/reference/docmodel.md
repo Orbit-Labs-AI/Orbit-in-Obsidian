@@ -33,6 +33,51 @@ Takes back what was noted about a write into a note once it is certain that noth
 
 No output.
 
+### Quote a passage of a note (`docmodel.excerpt`)
+
+Quote the whole blocks touching the requested lines. A shortened quotation closes its code and formulas. Read with docmodel.get before editing.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `host.pages` |
+| Feature | `docmodel.excerpt` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `string (<= 1100)` | Yes | The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…) |
+| `line` | `integer (0..100000000)` | Yes | Line number, counting from zero |
+| `endLine` | `integer (0..100000000)` | No | Line number, counting from zero |
+| `budget` | `integer (32..200000)` | No | Characters in the quotation, normally 4,000 |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | Yes | Where the note is |
+| `version` | `string (<= 40)` | Yes | Which text of the note this answer was made from; pass it on as since |
+| `passage` | `object \| null` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-note` | There is no such note. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "file": "Projects/Delta.md",
+    "line": 2,
+    "endLine": 4
+  }
+}
+```
+
 ### Read blocks of a note (`docmodel.get`)
 
 Gives the blocks of a note or of one section, each with the place by which docmodel.patch changes it. What is open in the editor counts, also when it is not saved yet. If more is left, call again with next as after.
@@ -163,14 +208,18 @@ Changes, adds, removes or moves only the blocks that are named, all of them or n
 
 | Code | Meaning |
 | --- | --- |
+| `bad-id` | use 1 to 128 English letters, digits or hyphens for a block ID, without ^. |
 | `broken` | The text would break the note. |
 | `busy` | The note cannot be changed at this moment. |
 | `changed` | The block was changed after it was read. |
 | `conflict` | It cannot be told whether an earlier attempt was written. |
 | `cut` | only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen. |
+| `duplicate-id` | this ID occurs more than once, already belongs to another block, or the block already has a different ID. Check the existing IDs before choosing a new one. |
 | `gone` | The block is no longer in the note. |
+| `in-conflict` | this note contains a merge conflict. Choose which version to keep before making other edits. |
 | `invalid` | An edit lacks something or says too much. |
 | `managed` | Orbit keeps this part of the note by itself. |
+| `no-id-place` | the ID cannot be added or removed here without changing the Markdown. Read one complete block and check its existing ID. |
 | `no-note` | There is no such note. |
 | `overlap` | Two edits touch the same text. |
 | `private` | This run has read something private, so it can only write into notes that the same person alone reads. |
@@ -225,6 +274,7 @@ Notes on this device which text a write into a note begins from and ends in, so 
 | `was` | `string (<= 40)` | Yes | Version before |
 | `version` | `string (<= 40)` | Yes | Version after |
 | `back` | `string (<= 5000000)` | Yes | What takes it back |
+| `rawBack` | `string (<= 1000000)` | No | Original line endings for undo, omitted if the inverse exceeds 1,000,000 JSON characters. |
 | `state` | `enum: meant \| pending \| saved` | Yes | How far it got |
 
 #### Answer

@@ -785,6 +785,7 @@ Changes fields, or plans, starts, puts off or sends back. Replacing a descriptio
 | --- | --- | --- | --- |
 | `tasks` | `array<key(task)> (<= 1000)` | Yes | Which tasks; nothing goes along that isn't named |
 | `set` | `object` | No | Only what changes; of lists what is added and removed |
+| `attachPaths` | `array<string (<= 1100)> (<= 100)` | No | — |
 | `descriptionDigest` | `string (<= 40)` | No | The digest returned by task.get-description; required when replacing a description longer than 4,000 characters |
 | `status` | `enum: backlog \| todo \| in-progress` | No | — |
 | `reason` | `string (<= 20000)` | No | The reason, kept in the history |
