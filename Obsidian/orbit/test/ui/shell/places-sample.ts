@@ -22,7 +22,7 @@ function place(id: string, { zh, en, rank, icon, side, when, forgets }: Spec): M
 export const places: readonly Module[] = [
   place("sheets", { zh: "表格", en: "Sheets", rank: 11, icon: "square-kanban" }),
   place("stiff", { zh: "旧页", en: "Old page", rank: 12, icon: "calendar", forgets: true }),
-  place("talk", { zh: "留言板", en: "Message board", rank: 40, icon: "messages-square", when: { alone: { id: "helper" } } }),
+  place("talk", { zh: "消息板", en: "Message board", rank: 40, icon: "messages-square", when: { alone: { id: "helper" } } }),
   place("crews", { zh: "小组", en: "Crews", rank: 45, icon: "activity", when: { workspace: "team" } }),
   place("tray", { zh: "收件箱", en: "Inbox", rank: 10, icon: "inbox", side: true }),
   place("helper", { zh: "AlphainO", en: "AlphainO", rank: 20, icon: "bot", side: true }),
