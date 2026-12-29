@@ -36,6 +36,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "笔记正文的宽度",
         "en": "how wide note text is"
+      },
+      {
+        "of": [
+          "system.guide"
+        ],
+        "zh": "新手指南",
+        "en": "the guide"
       }
     ],
     "tells": "identity.workspace",
@@ -51,6 +58,10 @@ export const PAGES: readonly Page[] = [
           {
             "part": "identity.workspace",
             "after": "ui.look"
+          },
+          {
+            "part": "system.guide",
+            "after": "identity.workspace"
           }
         ]
       },
@@ -725,7 +736,8 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "parts": [
-      "system.state"
+      "system.state",
+      "system.build"
     ],
     "tells": "system.state",
     "groups": [
@@ -738,6 +750,28 @@ export const PAGES: readonly Page[] = [
             "after": "telemetry.send"
           }
         ]
+      },
+      {
+        "id": "tools",
+        "level": "advanced",
+        "parts": [
+          {
+            "part": "system.log"
+          },
+          {
+            "part": "system.care"
+          }
+        ]
+      }
+    ],
+    "advanced": [
+      {
+        "of": [
+          "system.log",
+          "system.care"
+        ],
+        "zh": "本机日志与文件清理",
+        "en": "the device log and file cleanup"
       }
     ]
   }

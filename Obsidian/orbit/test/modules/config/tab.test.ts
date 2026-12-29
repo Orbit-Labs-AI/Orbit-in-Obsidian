@@ -48,6 +48,22 @@ function fakeHost(lang: "zh" | "en" = "zh"): Host {
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 
+test("system.diagnostics-log keeps the device log in Advanced even without telemetry, and health on Maintenance", () => {
+  const parts: SettingsPartItem[] = ["system.state", "system.log"].map(id => ({
+    id, module: "system", data: { id }, code: undefined, async load() { throw Error("not opened"); },
+  }));
+  const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts });
+  const groups = buildTabGroups({ host: fakeHost(), stay, modules: [], parts });
+  const page = groups.flatMap(g => g.rows).find(row => row.id === "maintenance");
+  assert.ok(page && isPage(page));
+  const rows = page.groups.flatMap(g => g.rows);
+  assert.ok(rows.some(row => row.id === "part:system.state"));
+  assert.ok(!rows.some(row => row.id === "part:system.log"));
+  const advanced = rows.find(row => row.id === "maintenance.advanced");
+  assert.ok(advanced && isPage(advanced));
+  assert.ok(advanced.groups.flatMap(g => g.rows).some(row => row.id === "part:system.log"));
+});
+
 test("pages.ts matches pages.jsonl verbatim", () => {
   const file = path.resolve(import.meta.dirname, "../../../scripts/settings/pages.jsonl");
   const jsonl = fs.readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));

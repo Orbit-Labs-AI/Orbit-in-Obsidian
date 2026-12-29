@@ -135,7 +135,7 @@ export const places = {
   github: ["connection"],
   identity: [],
   team: ["rules", "team-ways"],
-  maintenance: ["usage"],
+  maintenance: ["usage", "tools"],
 } as const satisfies Readonly<Record<string, readonly string[]>>;
 
 export type PageId = keyof typeof places;
@@ -146,7 +146,7 @@ export type As = "sentences" | "lines" | "checks";
 
 export interface GroupPartRef {
   readonly part: string;
-  readonly after: string;
+  readonly after?: string;
 }
 
 export interface Group {
