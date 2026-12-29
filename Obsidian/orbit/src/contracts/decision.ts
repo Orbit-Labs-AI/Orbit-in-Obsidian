@@ -1,6 +1,8 @@
 import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { waiting } from "./inbox.ts";
+import { fileKey } from "./document.ts";
+import { clipboard } from "./services.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { assignee, assignTask, cancelTask, createTask, priorities, taskModule, tasks, ties, updateTask } from "./task.ts";
 import {
@@ -639,11 +641,70 @@ const metrics: readonly Metric[] = [
   { id: "decision.open", name: { zh: "待决定的问题", en: "Open decisions" }, unit: units.decisions, now: true, how: { zh: "现在还没有结果的问题，归档的和已被取代的不算。", en: "Questions without an outcome now, except archived and replaced ones." } },
 ];
 
+const path = text(1_100, { zh: "笔记在库中的路径", en: "Path of the note in the vault" });
+const since = text(40, { zh: "读取笔记时的版本", en: "Note version that was read" });
+const at = whole(0, 100_000_000, { zh: "正文的位置，按 LF 换行计数", en: "Offset in the note with LF line endings" });
+const location = { path: maybe(path), since: maybe(since), at: maybe(at) };
+const receipt = text(200, { zh: "这次插入的撤销凭据", en: "Receipt for undoing this insertion" });
+const placedNote = { decision, block: text(8_192), path: orNull(path), version: orNull(since), receipt: orNull(receipt) };
+const place = shape({ file: fileKey, path: orNull(path), state: one(["here", "archived", "deleted", "pending"]), at: list(at, 500) });
+
+export const placeDecision = operation({
+  id: "decision.place", feature: "decision.place", does: "reach", agent: "may", resumes: true,
+  name: { zh: "把决策放进笔记", en: "Put the decision in a note" },
+  what: { zh: "插入引用同一决策的交互块。指定位置时请带上看到的笔记版本。", en: "Inserts a block referring to this decision. Supply the note version with an explicit offset." },
+  input: shape({ decision, ...location }), output: shape(placedNote),
+  says: ({ decision }, language, name) => language === "zh" ? `插入“${name(decision)}”` : `Insert “${name(decision)}”`,
+});
+
+export const copyDecision = operation({
+  id: "decision.copy-block", feature: "decision.place", does: "reach", agent: "may", uses: [clipboard],
+  name: { zh: "复制决策块", en: "Copy decision block" },
+  what: { zh: "返回可粘贴到其他笔记的决策块，仅本人操作时复制到剪贴板。", en: "Returns the block for another note. Only a person’s press also copies it to the clipboard." },
+  input: shape({ decision }), output: shape({ block: placedNote.block, copied: flag() }),
+  says: (_, language) => language === "zh" ? "复制决策块" : "Copy decision block",
+});
+
+export const decisionPlaces = operation({
+  id: "decision.places", feature: "decision.places", does: "read", agent: "may",
+  name: { zh: "决策所在的笔记", en: "Notes containing a decision" },
+  what: { zh: "列出当前可见的引用位置，包含归档、移动和已删除的笔记。", en: "Lists visible references to a decision, including renamed, archived and deleted notes." },
+  input: shape({ decision }), output: shape({ places: list(place, 10_000), archived: flag() }),
+});
+
+export const quickDecision = operation({
+  id: "decision.quick", feature: "decision.quick", does: "reach", agent: "may", resumes: true,
+  name: { zh: "把列表变成决策", en: "Turn a list into a decision" },
+  what: { zh: "以列表上方的文字为问题，把选中的列表变成选项。团队投票默认三天后截止。", en: "Uses the line above a selection as the question and the list as options. Team votes end in three days by default." },
+  input: shape({ ...location, end: maybe(at), question: maybe(text(300)), options: maybe(list(text(200), 20)), closes: maybe(day()) }),
+  output: shape({ shown: one(["dialog", "placed"]), ...placedNote, decision: orNull(decision) }),
+  says: (_, language) => language === "zh" ? "从笔记新建决策" : "Create a decision from the note",
+});
+
+export const requestDecision = operation({
+  id: "decision.request", feature: "decision.request", does: "reach", agent: "may",
+  name: { zh: "提议决策", en: "Propose a decision" },
+  what: { zh: "从带有 #决策 的段落打开新决策，保留来源，不写入笔记。", en: "Opens a new decision from a #decision paragraph with a link back to the source, without writing to the note." },
+  input: shape({ ...location, file: maybe(fileKey), paragraph: maybe(text(10_000)), task: maybe(key("task")) }),
+  output: shape({ shown: one(["dialog", "offered"]) }),
+  says: (_, language) => language === "zh" ? "提议决策" : "Propose a decision",
+});
+
+export const undoPlacement = operation({
+  id: "decision.undo-placement", feature: "decision.quick", does: "reach", agent: "may",
+  name: { zh: "撤销插入决策", en: "Undo decision insertion" },
+  what: { zh: "恢复原文。由这次插入创建的决策也一起撤销，已有决策保留。", en: "Restores the original text and undoes only the decision created by that insertion." },
+  input: shape({ receipt }), output: shape({ path }),
+  says: (_, language) => language === "zh" ? "撤销插入决策" : "Undo decision insertion",
+});
+
+export const noteOperations = { placeDecision, copyDecision, decisionPlaces, quickDecision, requestDecision, undoPlacement };
+
 export const decisionModule = contract({
   id: "decision", name: { zh: "决策", en: "Decisions" }, what: { zh: "记下要决定的问题、选项、结果和理由，以后还能查到。", en: "Keeps questions to decide with their options, outcome and reason, so that they can be looked up later." },
   alarms: true, needs: [detailModule, taskModule],
   collections: [decisions, proposals], reads: [tasks],
-  operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, propose, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
+  operations: { ...noteOperations, applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, propose, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),

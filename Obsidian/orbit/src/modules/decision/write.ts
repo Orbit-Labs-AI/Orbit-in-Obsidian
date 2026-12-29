@@ -1,6 +1,6 @@
 import {
   CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, plain, proposals, standing, updateDecision, wordingOf,
-  type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
+  type Cast, type noteOperations, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
 import { digest, Refusal, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
@@ -11,7 +11,7 @@ import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
-type Writes = Omit<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions" | "openDecisions">;
+type Writes = Omit<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions" | "openDecisions" | keyof typeof noteOperations>;
 const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refusal(code, decisionRefusals[code]); };
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });

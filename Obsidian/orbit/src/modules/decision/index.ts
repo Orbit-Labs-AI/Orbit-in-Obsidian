@@ -1,5 +1,5 @@
 import { decisionList, decisionModule } from "../../contracts/decision.ts";
-import { implement } from "../../kernel/index.ts";
+import { implement, Refusal } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
@@ -11,12 +11,15 @@ import { alarms } from "./poll.ts";
 import { waitingDecisions } from "./waiting.ts";
 import { writes } from "./write.ts";
 
+const unavailable = (): never => { throw new Refusal("off", { en: "Decision blocks are not available here.", zh: "这里暂时无法使用决策块。" }); };
 export default implement(decisionModule, context => {
   const receipts = new ProposalReads();
   return {
     alarms: alarms(context),
     operations: {
       ...writes(context, receipts), ...reads(context, receipts),
+      placeDecision: { run: unavailable }, copyDecision: { run: unavailable }, decisionPlaces: unavailable,
+      quickDecision: { run: unavailable }, requestDecision: { run: unavailable }, undoPlacement: { run: unavailable },
       async openDecisions(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(decisionList);
         if (!by.agent) { await open(); return { shown: "here" }; }
