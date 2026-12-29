@@ -68,14 +68,3 @@ export type {
   RecurrenceEnd,
   RecurrenceRule,
 } from "./recurrence.ts";
-
-export { evaluateDeadlines } from "./deadlines.ts";
-export type {
-  DayDeadline,
-  Deadline,
-  DeadlineNotice,
-  DeadlinePhase,
-  DeadlineReport,
-  EvaluateDeadlinesOptions,
-  MomentDeadline,
-} from "./deadlines.ts";

@@ -346,6 +346,27 @@ export default implement(documentModule, context => {
     },
   };
 
+  const adoptPrivatePaths = (): void => {
+    if (!vault || !index.size) return;
+    context.work.once("private-paths", "soon", () =>
+      context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
+        syncIndexFromStore();
+        let visited = 0;
+        const batch: PrivateMove[] = [];
+        for (const row of context.all(registeredFiles, "shared")) {
+          if (++visited % 256 === 0) await context.work.breathe(speaker);
+          if (row.gone || privacy(row.path) !== "private" || index.keyOf(row.path, false) !== row.file
+            || index.privateFor(row.file, context) || !findFileInfo(vault, row.path)) continue;
+          batch.push({ file: row.file, to: row.path });
+          if (batch.length === MAX_BATCH) {
+            await applyBatch(emptyPlan, speaker, batch);
+            batch.length = 0;
+          }
+        }
+        if (batch.length) await applyBatch(emptyPlan, speaker, batch);
+      }));
+  };
+
   context.live(registeredFiles, {}, (rows, diff) => {
     const newest = context.newest(registeredFiles);
     if (!initialLiveSeen) {
@@ -423,6 +444,8 @@ export default implement(documentModule, context => {
   } else if (snapshotDirty) {
     scheduleSnapshot();
   }
+
+  adoptPrivatePaths();
 
   context.defer(() => {
     watchers.clear();
@@ -682,6 +705,7 @@ export default implement(documentModule, context => {
         for (const { file, to } of input.privateMoves ?? []) {
           const source = tx.need(registeredFiles, file);
           const path = to === null ? source.path : assertValidPath(to);
+          if (!source.$.private && to === source.path && (source.gone || privacy(path) !== "private" || !findFileInfo(vault, path))) continue;
           const existing = index.privateFor(file, tx);
           if (existing) writeGroupState(tx, existing, path, to === null, false, true);
           else requireScope(path, true);

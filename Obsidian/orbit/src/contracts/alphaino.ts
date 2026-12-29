@@ -1,5 +1,5 @@
 import { contract, give, key, one, operation, setting, shape, text } from "../kernel/index.ts";
-import { BUILT_IN, drivers, refusals } from "./agent.ts";
+import { BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { workers } from "./services.ts";
 
 export const sendQuestion = operation({
@@ -57,6 +57,7 @@ export const alphainoModule = contract({
     zh: "Orbit 自带的 Agent：读取提问处的内容，经所选模型写出回答。",
     en: "The agent that lives in Orbit: reads what the question is about and writes the answer through the chosen model.",
   },
+  reads: [requests],
   operations: { sendQuestion },
   settings: [answerLength, instructions],
   gives: [driverGift],

@@ -187,6 +187,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
 
   const pane = commentWindow({
+    about,
     async here() {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;

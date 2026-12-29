@@ -1,7 +1,7 @@
-import { BUILT_IN, cannot, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
+import { BUILT_IN, cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
 import { answerLength, instructions, sendQuestion } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
-import { packer, type Packer } from "../../contracts/context.ts";
+import { packer, type Packer, type Reader } from "../../contracts/context.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
@@ -17,7 +17,7 @@ const NOT_THERE = { zh: "所问的内容已修改或找不到，没有发给 Age
 const OTHER_WORDS = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
 
 /** `leaves`: asked at once before the text goes out, whether it may go as it is. */
-interface Question { readonly text: string; leaves(): boolean }
+interface Question { readonly text: string; readonly leaves: () => boolean }
 type Taken = Parameters<ModelAnswer["take"]>[0];
 type Only<T> = () => Promise<T>;
 function only<T>(context: Context, point: Point<Record<never, never>, T>): Promise<Only<T>> {
@@ -33,8 +33,6 @@ function only<T>(context: Context, point: Point<Record<never, never>, T>): Promi
     });
   });
 }
-
-const mayBoth = (me: Speaker, { request, run, as }: Handoff): boolean => [me, as].every(one => one.may(sendQuestion, { request, run }).yes);
 
 export class Program implements Driver {
   readonly #context: Context;
@@ -56,7 +54,7 @@ export class Program implements Driver {
     return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
   }
 
-  async terms({ ask }: NewRequest, as: Speaker): Promise<Terms> {
+  async terms({ ask }: NewRequest, as: Reader): Promise<Terms> {
     const { wish } = ask, door = await this.#door(), may = as.may(sendQuestion);
     if (!may.yes) throw cannot("rule", may.says);
     try {
@@ -81,12 +79,12 @@ export class Program implements Driver {
     const ended = await this.#ask(handoff, async me => {
       const reading = await read();
       if (!isConfirmed(ask, reading)) return { why: "changed" };
-      if (!mayBoth(me, handoff)) return { why: "rule" };
+      if (!this.#may(me, handoff)) return { why: "rule" };
       const { packet } = reading;
       return {
         text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: this.#context.setting(instructions) }),
-        leaves() {
-          if (!reading.isCurrent() || !as.may(sendQuestion, { request: handoff.request, run: handoff.run }).yes) return false;
+        leaves: () => {
+          if (!this.#may(me, handoff) || !reading.isCurrent()) return false;
           if (draft) draft.read(sentOf(packet)); else draft = answers.begin(handoff, sentOf(packet));
           return true;
         },
@@ -107,7 +105,12 @@ export class Program implements Driver {
     await start();
   }
 
-  async #read(as: Speaker, ask: Ask, takes: () => (line: Key) => boolean): Promise<Reading> {
+  /** Whether the person and his agent may both send it at this moment, and nobody has stopped it. */
+  #may(me: Speaker, { request, run, as }: Handoff): boolean {
+    return this.#context.get(requests, request)?.state === "working" && [me, as].every(one => one.may(sendQuestion, { request, run }).yes);
+  }
+
+  async #read(as: Reader, ask: Ask, takes: () => (line: Key) => boolean): Promise<Reading> {
     const asking = askingIn(ask), packer = await this.#packer();
     let said: string | null = null;
     const packet = await packer.pack(as, ask, MOST_READ, () => {
@@ -160,7 +163,7 @@ export class Program implements Driver {
         now = this.#talk({ call: { callId: run, revision, model, text: run, route: answer.route, answerOnly: true }, take, say });
         return now.begun;
       });
-      const begins = await work.run({ lane: "now", signal }, async me => mayBoth(me, handoff) && !!await me.call(sendQuestion, { request, run }, { key: run, signal }));
+      const begins = await work.run({ lane: "now", signal }, async me => this.#may(me, handoff) && !!await me.call(sendQuestion, { request, run }, { key: run, signal }));
       return begins ? await now!.ended : { why: "rule" };
     } finally {
       this.#starts.delete(run);

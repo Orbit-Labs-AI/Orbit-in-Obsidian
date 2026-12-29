@@ -26,7 +26,7 @@ for (const [where, place, names] of ways) test(`no word of a deleted thread ${wh
   let code!: Packer;
   me.items(packer, ([item]) => { if (item?.code) code = item.code; });
   await lab.pass();
-  const agent = lab.orbit.as({ person: me.me, agent: { id: BUILT_IN } }, "agent");
+  const agent = lab.orbit.stay(lab.orbit.as({ person: me.me, agent: { id: BUILT_IN } }, "agent"), me.signal);
   const reads = async (key: string): Promise<readonly string[]> => {
     const asking = commentOf(key), request = lab.request({ key: asking, words: `@AlphainO Which colour, ${key}?`, about: [about(asking), ...names(on, thread, first)] }), seal = await lab.sealed(request);
     await lab.soon(me.call(createComment, { on: { item: on }, text: request.ask.words, comment: asking }));

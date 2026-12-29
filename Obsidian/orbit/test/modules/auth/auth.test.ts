@@ -579,9 +579,11 @@ test("an account and its revision mean one key for ever: neither the same words,
   ok(again.account !== first.account);
   await note();
   await it.remove(again.account);
-  const { plan } = await it.world.finish(it.orbit.me.call(createAccount, typed, { dry: true }));
+  let used: string | undefined;
   for (const key of [other, third]) {
-    const { account } = await it.call(createAccount, typed, { press: it.orbit.press(), plan: plan!.seal });
+    if (used) await rejects(it.call(createAccount, typed, { press: it.orbit.press(), plan: used }), code("plan-changed"));
+    const { plan } = await it.world.finish(it.orbit.me.call(createAccount, typed, { dry: true }));
+    const { account } = await it.call(createAccount, typed, { press: it.orbit.press(), plan: used = plan!.seal });
     strictEqual((await it.replace(account, key)).state, "ready");
     await note();
     await it.remove(account);
