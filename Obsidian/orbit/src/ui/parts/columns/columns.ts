@@ -562,7 +562,7 @@ export const Columns = component({
           head && createElement("div", ui.at("heading"), ui.say(head.name)),
           createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => createElement(Track, { key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards: list, all: all.value, kept: kept !== undefined && list.some(card => card.id === kept) ? kept : undefined, how: how.value, doing })))))),
         own.rows > 0 && createElement(Foot, { lane: lane.id, tracks, at: ui.at, page: () => (single.peek() ? ground.win.peek().innerHeight : high.peek()) * PAGE }),
-        widths && !one && (lane.id !== last || stands.value.spare > 1) && createElement("i", { ...ui.at("edge"), "data-line": lane.id, "aria-hidden": "true", onDblClick: () => even(at) }));
+        widths && !one && (lane.id !== last || stands.value.spare > 1) && createElement("i", { ...ui.at("edge"), "data-ignore-swipe": "true", "data-line": lane.id, "aria-hidden": "true", onDblClick: () => even(at) }));
     };
     return createElement("div", {
       ...ui.at(undefined, { single: one, moving: now !== null, pulling: pulling.value !== null, dense: how.value.dense, opens: onOpen !== undefined }), ref: root, role: "group", "aria-labelledby": ui.id("label"), style: { blockSize: one || !rows.length ? null : `${high.value}px` },

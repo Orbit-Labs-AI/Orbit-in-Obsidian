@@ -20,7 +20,7 @@ export function faults(box: HTMLElement, { edge, page, few = false, aside }: { r
     const at = element.getBoundingClientRect(), apart = aside !== undefined && element.closest(aside) !== null;
     if (!hidden && !apart && (at.right > edge.right || at.left < edge.left)) say(element, `runs over by ${Math.round(Math.max(at.right - edge.right, edge.left - at.left))}`);
     if (!apart && style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) say(element, "cut off");
-    if (few && element.matches("button, input, [role=menuitem], [role=option], [role=menuitemcheckbox]") && !hidden && Math.min(at.width, at.height) < (matchMedia("(hover: none)").matches ? 44 : 24)) say(element, `a target of ${Math.round(at.width)} by ${Math.round(at.height)}`);
+    if (few && element.matches("button, input, select, textarea, a[href], [role=button], [role=link], [role=tab], [role=radio], [role=switch], [role=checkbox], [role=menuitem], [role=option], [role=menuitemcheckbox], [role=menuitemradio]") && !hidden && Math.min(at.width, at.height) < (matchMedia("(hover: none)").matches ? 44 : 24)) say(element, `a target of ${Math.round(at.width)} by ${Math.round(at.height)}`);
     if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent!.trim())) continue;
     const grounds = below(element);
     if (!grounds) continue;

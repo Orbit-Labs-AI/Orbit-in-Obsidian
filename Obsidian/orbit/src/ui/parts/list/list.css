@@ -232,7 +232,10 @@
 
   @media (hover: none) {
     .orbit-list-line {
-      min-block-size: 44px;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      min-block-size: var(--orbit-target);
     }
 
     .orbit-list-line:not([data-kind="group"]) {
@@ -240,8 +243,8 @@
     }
 
     .orbit-list-actions {
-      block-size: 44px;
-      margin-block: calc((1.6em - 44px) / 2);
+      block-size: var(--orbit-target);
+      margin-block: calc((1.6em - var(--orbit-target)) / 2);
     }
   }
 }

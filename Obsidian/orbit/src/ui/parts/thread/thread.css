@@ -56,10 +56,8 @@
   }
 
   .orbit-thread-passage-text {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow: hidden;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
     text-align: start;
     white-space: pre-line;
   }

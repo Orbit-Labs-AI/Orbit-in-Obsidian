@@ -18,6 +18,7 @@
     display: inline-flex;
     align-items: baseline;
     min-block-size: var(--orbit-target);
+    min-inline-size: var(--orbit-target);
     padding-inline: 2px;
     border-radius: var(--radius-s);
     color: var(--orbit-here);

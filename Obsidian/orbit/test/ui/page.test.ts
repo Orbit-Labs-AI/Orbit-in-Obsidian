@@ -6,6 +6,7 @@ import { charts } from "./proofs/charts.ts";
 import { confirms } from "./proofs/confirm.ts";
 import { dialog } from "./proofs/dialog.ts";
 import { fields } from "./proofs/fields.ts";
+import { finger } from "./proofs/finger.ts";
 import { folds } from "./proofs/folds.ts";
 import { columns } from "./proofs/columns.ts";
 import { facts } from "./proofs/facts.ts";
@@ -25,4 +26,4 @@ import { scrolling, windows } from "./proofs/window.ts";
 import { words } from "./proofs/words.ts";
 
 provePages({ scrolling }, { bars: true });
-provePages({ above, confirms, windows, toasts, folds, actions, answers, charts, words, sizes, tones, dialog, fields, layers, pages, parts, patterns, places, facts, list, columns, table, treeTable, mistakes });
+provePages({ above, confirms, windows, toasts, folds, actions, answers, charts, words, finger, sizes, tones, dialog, fields, layers, pages, parts, patterns, places, facts, list, columns, table, treeTable, mistakes });

@@ -190,7 +190,7 @@ export function rowset({ life, ground, host, props }: { readonly life: Life; rea
       onKeyDown: steps.onKeyDown, onFocusIn: steps.onFocusIn, onFocusOut: steps.onFocusOut,
       onClick(event) {
         const hit = rowAt(event);
-        if (!hit || moving.carried() || event.defaultPrevented || hit.target.closest(parts)) return;
+        if (!hit || asked.peek() === hit.line.id || moving.carried() || event.defaultPrevented || hit.target.closest(parts)) return;
         if (hit.target.closest("[data-pick]") || event.shiftKey && props.peek().chosen) return pick(hit.line, event.shiftKey);
         const control = hit.target.closest(CONTROL);
         if (control && hit.row.contains(control) || !ground.win.peek().getSelection()?.isCollapsed) return;

@@ -48,14 +48,19 @@
     touch-action: none;
   }
 
-  .orbit-columns-edge:hover::after,
-  .orbit-columns[data-pulling] .orbit-columns-edge:active::after {
+  .orbit-columns-edge::after {
     content: "";
     position: absolute;
     inset-block: 0;
     inset-inline-start: 6px;
     inline-size: 2px;
     background: var(--orbit-here);
+  }
+
+  @media (hover: hover) {
+    .orbit-columns:not([data-pulling]) .orbit-columns-edge:not(:hover)::after {
+      content: none;
+    }
   }
 
   .orbit-columns[data-pulling],
@@ -465,8 +470,9 @@
   }
 
   @media (hover: none) {
-    .orbit-columns-tab {
-      min-inline-size: 44px;
+    .orbit-columns-tab,
+    .orbit-columns-full-word {
+      min-inline-size: var(--orbit-target);
     }
 
     .orbit-columns-entry {
@@ -475,7 +481,7 @@
 
     .orbit-columns-rest,
     .orbit-columns-full-word {
-      line-height: 44px;
+      line-height: var(--orbit-target);
     }
   }
 }

@@ -1307,14 +1307,6 @@
     "page": "gallery/property-list#0",
     "size": "390x844",
     "owner": "ui",
-    "metric": "actions",
-    "count": 7,
-    "limit": 5
-  },
-  {
-    "page": "gallery/property-list#0",
-    "size": "390x844",
-    "owner": "ui",
     "metric": "accent",
     "count": 3,
     "limit": 2
@@ -1322,14 +1314,6 @@
   {
     "page": "gallery/property-list#1",
     "size": "1100x800",
-    "owner": "ui",
-    "metric": "bars",
-    "count": 2,
-    "limit": 1
-  },
-  {
-    "page": "gallery/property-list#1",
-    "size": "390x844",
     "owner": "ui",
     "metric": "bars",
     "count": 2,
@@ -1350,14 +1334,6 @@
     "metric": "accent",
     "count": 3,
     "limit": 2
-  },
-  {
-    "page": "gallery/property-list#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "actions",
-    "count": 7,
-    "limit": 5
   },
   {
     "page": "gallery/property-list#3",
