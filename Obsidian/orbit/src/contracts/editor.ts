@@ -289,6 +289,7 @@ export interface PicksUpdate {
 }
 
 export interface NotePickAction {
+  /** Empty: its button stands elsewhere, and here only Mod+Enter does it. */
   readonly label: string;
   readonly ariaLabel?: string;
   readonly icon?: string;
@@ -430,6 +431,8 @@ export interface NotePanelSpec {
   readonly pickId?: string;
   readonly key?: string;
   readonly label?: string;
+  /** A sign at the end of the line instead of lines below the paragraph: nothing comes between it and the next one. */
+  readonly beside?: true;
   render(el: HTMLElement, context: NotePanelContext): (() => void) | void;
 }
 

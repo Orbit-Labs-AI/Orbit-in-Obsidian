@@ -52,6 +52,8 @@ The part `model.accounts` ([page.ts](page.ts)) writes the top of that page from 
 
 The dialogs are `model.pick`, `model.terms` and `model.month` ([dialogs.ts](dialogs.ts)). `model.terms` first asks for the plan of `model.create-consent` (a dry run) and passes on its `seal` with the press. A yes keeps what was read. When something of it changes, `model.status` says which part, and the dialog shows the earlier text below the new one.
 
+Connecting, choosing and agreeing are one way ([next.ts](next.ts)): after `auth.connected` the models open, with the usual one of the person's own provider marked, and after the choice the terms. Whoever finds that an answer can't come yet sends the signal `model.setting-up`, and the question that is missing opens there. Where only one account could pay, choosing the model chooses it too, but only while its terms are still to be read, because they name it before anything is sent.
+
 `model.list-usage` counts by model and account. A request without a complete count stands there at its highest estimate (`atMost`). If the provider turned the newest question of an account away with 402 or 429, `model.list-accounts` says `usedUp` until another one is sent. Neither the page nor the check of a key can see how much credit is left.
 
 An agent can choose a model or stop sending with an account. `model.choose` returns `back`, the input to restore the previous choice, including no choice. Only the person can choose the payer or agree to send. Withdrawing permission leaves no Undo that an agent can use to restore it; agreeing again requires the person to see the terms.

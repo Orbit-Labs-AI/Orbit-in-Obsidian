@@ -45,7 +45,7 @@ const steps: [string, () => Promise<void>][] = [
     });
     await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content') && document.activeElement?.classList.contains("cm-content"));
     await mention("", "how many boats pay?");
-    await hand.until("the line", shows, " · on ");
+    await hand.until("the line", shows, "stand-in, on the account ");
     await hand.picture("1-before-send");
   }],
   ["one press on Comment writes the words and starts one request", async () => {

@@ -34,6 +34,8 @@ const { account, state, blocked } = await entry.connect({ provider, label, key }
 
 只有 [dialogs.ts](dialogs.ts) 里的 `auth.connect` 和 `auth.new-key` 两个弹窗接收密钥。密钥只在打开的弹窗的一个输入框里。除 `not-kept` 以外，每次得到回答后都会清空；改选服务商或关闭弹窗时也会清空。弹窗只显示 Orbit 自己写的句子；遇到不明的错误，上报时不带原文。`auth.rename` 和 `auth.remove` 不接触密钥。
 
+弹窗只问服务商和密钥。粘贴的密钥能看出是哪一家时，服务商会自动选好。账号先用服务商的名字，已被占用时加上编号，之后可以改名。服务商接受密钥后，信号 `auth.connected` 发出通知，由 `model` 接着问下一件事。
+
 填写新密钥以后的检查以填写者本人的名义进行。这时关掉弹窗，检查也会继续。
 
 ## 用密钥发送
