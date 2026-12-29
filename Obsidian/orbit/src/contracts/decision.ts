@@ -635,10 +635,10 @@ export const keepPlacements = operation({
 });
 export type NoteOperation = "placeDecision" | "copyDecision" | "decisionPlaces" | "quickDecision" | "requestDecision" | "undoPlacement" | "keepPlacements";
 
-const teamSetting = { workspace: "team", role: "maintainer" } as const;
+const maintainerSetting = { workspace: "team", role: "maintainer" } as const;
 export const defaultTieBreaker = setting({
   id: "decision.tie-breaker", feature: "decision.tie-breaker", type: person, normal: "",
-  for: "team", agent: "asks", level: "advanced", at: "team/team-ways", order: 10, when: teamSetting,
+  for: "team", agent: "asks", level: "advanced", at: "team/team-ways", order: 10, when: { workspace: "team" },
   name: { zh: "默认平票拍板人", en: "Default tie-breaker" },
   what: { zh: "填写已确认成员的完整编号，留空由发起人拍板。只用于新建且未指定拍板人的决策。", en: "Enter a confirmed member’s exact ID, or leave blank for the owner. This applies only to new decisions without their own choice." },
   says: { none: { zh: "新决策平票时，默认由{发起人}拍板。", en: "For new decisions, {the owner} breaks ties by default." }, some: { zh: "新决策平票时，默认由{<text>}拍板。", en: "For new decisions, {<text>} breaks ties by default." } },
@@ -647,7 +647,7 @@ export const defaultTieBreaker = setting({
 });
 
 export const setTieBreaker = operation({
-  id: "decision.set-tie-breaker", feature: "decision.tie-breaker", does: "write", agent: "never", when: teamSetting,
+  id: "decision.set-tie-breaker", feature: "decision.tie-breaker", does: "write", agent: "never", when: maintainerSetting,
   name: { zh: "设置默认平票拍板人", en: "Set the default tie-breaker" }, what: defaultTieBreaker.what,
   input: shape({ tieBreaker: person }), writes: [], with: [updateSettings], refuses: refuses("voting-rules"),
   says: ({ tieBreaker }, language) => language === "zh" ? `新决策默认由${tieBreaker || "发起人"}拍板` : `Default tie-breaker for new decisions: ${tieBreaker || "the owner"}`,

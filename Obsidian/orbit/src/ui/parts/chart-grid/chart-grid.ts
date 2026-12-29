@@ -235,7 +235,7 @@ export const ChartGrid = component({
       createElement("span", { class: "orbit", role: "status", "data-unseen": "" }, told.value && ui.say(told.value)),
       arranging.value && createElement("div", ui.at("offers"),
         createElement("div", ui.at("line"),
-          createElement("p", { ...ui.at("offered"), id: ui.id("offered") }, ui.say(away.length ? "offered" : "every")),
+          createElement("p", { ...ui.at("offered"), id: ui.id("offered"), role: "heading", "aria-level": 2 }, ui.say(away.length ? "offered" : "every")),
           changed && createElement(UnfoldingAction, { icon: "undo-2", label: WORDS.reset, words: "shown", onPress: reset })),
         groups.map(group => [
           group && createElement("p", { ...ui.at("group"), key: `${group[1]}:` }, ui.say(group)),
