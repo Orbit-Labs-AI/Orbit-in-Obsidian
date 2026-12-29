@@ -7,6 +7,33 @@ export interface ErasePlan {
   readonly scope: "private" | "shared";
   readonly targets: readonly Target[];
   readonly revisions: ReadonlyMap<string, Revision>;
+  readonly attachments?: readonly string[];
+  readonly req?: string;
+  readonly sum?: string;
+  readonly onCommitted?: (act: ActId) => void;
+}
+export interface EraseResult {
+  readonly act: ActId;
+  readonly rewrittenFiles: number;
+  readonly pendingRemovals: number;
+  readonly removedAttachments: number;
+}
+export interface RedactResult {
+  readonly rewrittenFiles: number;
+  readonly removedFiles: number;
+  readonly pendingRemovals: number;
+}
+export interface PendingEraseDeviceInfo {
+  readonly device: string;
+  readonly scope: "private" | "shared";
+  readonly files: number;
+  readonly since: string;
+}
+export interface EraseStatusInfo {
+  readonly erasedRecords: number;
+  readonly pendingOwnRemovals: number;
+  readonly pendingDevices: readonly PendingEraseDeviceInfo[];
+  readonly restoredBackupFiles: number;
 }
 export interface Rule {
   readonly eraseActs: ReadonlySet<ActId>;

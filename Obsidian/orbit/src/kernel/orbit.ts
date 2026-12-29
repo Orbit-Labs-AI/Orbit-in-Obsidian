@@ -1,4 +1,4 @@
-import { canonical, namedAuthor, type Act, type By, type Change } from "./store/act.ts";
+import { canonical, namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { options, service, signal, views, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type Screen, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
 import { Gate, HOPS, type Call, type Caller, type Doing, type Eye, type Guard, type May, type Options, type Outcome, type Rule } from "./gate.ts";
@@ -9,7 +9,8 @@ import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words 
 import { created } from "./store/seen.ts";
 import { memory, pendingReceipt, Store, Unopened, type Head, type LiveIndex, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
-import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look } from "./store/record.ts";
+import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look, Revision } from "./store/record.ts";
+import type { ErasePlan, EraseResult, EraseStatusInfo, RedactResult, Rule as RedactRule, Target as EraseTarget } from "./store/erase.ts";
 import { freeze } from "./store/table.ts";
 import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
@@ -38,6 +39,33 @@ export interface AgentEntry {
   }): Speaker;
 }
 export const agentEntry = freeze(service<AgentEntry>("agentEntry", { en: "An agent run is not available here.", zh: "此处无法启动智能体。" }, ["agent", "tool"]));
+export interface KernelErase {
+  readonly device: string;
+  isErased(collection: string, id: string): boolean;
+  erasedTargets(): ReadonlySet<string>;
+  erase(input: Omit<ErasePlan, "req" | "sum">, from?: Speaker, signal?: AbortSignal): Promise<EraseResult>;
+  redactOwn(signal?: AbortSignal): Promise<RedactResult>;
+  validRedaction(original: Act, candidate: Act, rule: RedactRule): boolean;
+  inspect(targets: readonly { readonly of: string; readonly key: string }[], by: By, allowPrivate: boolean): Promise<readonly {
+    readonly of: string; readonly key: string; readonly scope: "private" | "shared"; readonly label: string; readonly revision: Revision; readonly attachments: readonly string[];
+  }[]>;
+  revisionOf(of: string, key: string): Promise<Revision | undefined>;
+  wasUndone(actIds: readonly ActId[]): Promise<boolean>;
+  status(): Promise<EraseStatusInfo>;
+  environment(): {
+    readonly workspace: "solo" | "team";
+    readonly carrier: "git" | "obsidian-sync" | "folder" | "none";
+    readonly gitBackup: boolean;
+    readonly privateInBackup: boolean;
+    readonly privateWasTracked: boolean;
+    readonly otherDevices: boolean;
+    readonly localOnly: boolean;
+  };
+  onErased(hear: (notice: { readonly act: ActId; readonly scope: "private" | "shared"; readonly targets: readonly EraseTarget[]; readonly at: Moment }) => void, signal: AbortSignal): void;
+  onRewriteStatus(hear: () => void, signal: AbortSignal): void;
+  onUndo(hear: (undoneAct: ActId) => void, signal: AbortSignal): void;
+}
+export const kernelErase = freeze(service<KernelErase>("kernelErase", { en: "Permanent erasure is unavailable here.", zh: "此处无法执行彻底抹除。" }, ["store"]));
 export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
 export interface ModuleState { readonly of: Contract; readonly state: Part["state"]; readonly says?: Words; readonly takes: readonly string[] }
@@ -181,6 +209,9 @@ export class Orbit {
   readonly #holds = new Map<string, number>();
   readonly #services: ReadonlyMap<Service, unknown>;
   readonly #sound = new Set<string>();
+  readonly #eraseListeners = new Set<(notice: { readonly act: ActId; readonly scope: "private" | "shared"; readonly targets: readonly EraseTarget[]; readonly at: Moment }) => void>();
+  readonly #undoListeners = new Set<(undoneAct: ActId) => void>();
+  readonly #rewriteListeners = new Set<() => void>();
   readonly #ended = new Map<string, number>();
 
   private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
@@ -202,11 +233,20 @@ export class Orbit {
         for (const answer of this.#answers.values()) answer.refresh(act, local);
         if (rights.size && act.do.some(c => rights.has(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
       }
+      if (!local && act.erase) {
+        const notice = { act: act.act, scope: (this.store.privateAct(act.act) ? "private" : "shared") as "private" | "shared", targets: act.erase, at: act.at as Moment };
+        for (const hear of this.#eraseListeners) void this.work.watch("store.erased", () => hear(notice));
+      }
+      if (!local && act.undoes) {
+        const undone = act.undoes;
+        for (const hear of this.#undoListeners) void this.work.watch("store.erase-undo", () => hear(undone));
+      }
       if (!local && act.by.person === person && !act.by.agent && ["window", "note"].includes(act.via)) {
         const last = this.#active, mine = this.store.privateAct(act.act);
         if (!last?.n || (mine === this.store.privateAct(last.act) ? created(last, act) < 0 : !mine)) this.#active = { n: act.n, act: act.act, device: act.device };
       }
     }, person, workspace.kind === "team");
+    this.store.onRewrite = () => { for (const hear of this.#rewriteListeners) void this.work.watch("store.erase-status", () => hear()); };
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#bind(owner, { skipped, by: here || cause.by.person === person ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
@@ -369,9 +409,10 @@ export class Orbit {
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
-    if (service !== agentEntry && !this.#services.has(service)) return false;
+    const builtin = service === agentEntry || service === kernelErase;
+    if (!builtin && !this.#services.has(service)) return false;
     if (service.only && service.only !== "named" && !service.only.includes(id)) return false;
-    if (service !== agentEntry && service.only !== "named") return true;
+    if (!builtin && service.only !== "named") return true;
     const of = this.#parts.get(id)?.of;
     return !!of?.uses?.includes(service) || Object.values(of?.operations ?? {}).some(op => op.uses?.includes(service));
   }
@@ -820,6 +861,49 @@ export class Orbit {
         living();
         if (from && this.#callers.get(from)?.own) throw denied();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
+        if (service === kernelErase) return slot(services, service, (): KernelErase => ({
+          device: this.store.device,
+          isErased: (col, id) => this.store.isErased(col, id),
+          erasedTargets: () => this.store.erasedTargets(),
+          erase: (input, fromSpeaker, stop) => {
+            const turn = fromSpeaker ? this.#callers.get(fromSpeaker) : undefined;
+            const request = turn ? this.#gate.reachRequest(turn) : undefined;
+            return this.store.erase({ ...input, ...(request && { req: request.req, sum: request.sum }) }, stop ?? signal);
+          },
+          redactOwn: stop => this.store.redactOwn(stop ?? signal),
+          validRedaction: (original, candidate, rule) => this.store.validRedaction(original, candidate, rule),
+          inspect: (targets, by, allowPrivate) => this.store.inspectEraseTargets(targets, by, allowPrivate),
+          revisionOf: (of, key) => this.store.revisionOf(of, key),
+          wasUndone: ids => this.store.wasUndone(ids),
+          status: () => this.store.eraseStatus(),
+          environment: () => ({
+            workspace: this.#workspace.kind,
+            carrier: this.host.carrier?.kind ?? "none",
+            gitBackup: this.host.carrier?.kind === "git",
+            privateInBackup: this.host.privacy?.includeInBackup === true,
+            privateWasTracked: false,
+            otherDevices: this.store.log.otherDevices(),
+            localOnly: !this.store.log.privacy.carried || !this.host.carrier || this.host.carrier.kind === "none",
+          }),
+          onErased: (hear, life) => {
+            const stop = AbortSignal.any([signal, life]);
+            if (stop.aborted) return;
+            this.#eraseListeners.add(hear);
+            stop.addEventListener("abort", () => this.#eraseListeners.delete(hear), { once: true });
+          },
+          onRewriteStatus: (hear, life) => {
+            const stop = AbortSignal.any([signal, life]);
+            if (stop.aborted) return;
+            this.#rewriteListeners.add(hear);
+            stop.addEventListener("abort", () => this.#rewriteListeners.delete(hear), { once: true });
+          },
+          onUndo: (hear, life) => {
+            const stop = AbortSignal.any([signal, life]);
+            if (stop.aborted) return;
+            this.#undoListeners.add(hear);
+            stop.addEventListener("abort", () => this.#undoListeners.delete(hear), { once: true });
+          },
+        })) as T;
         if (service === agentEntry) return slot(services, service, (): AgentEntry => ({
           get: (speaker, of, key) => {
             const caller = this.#callers.get(speaker);

@@ -1,7 +1,7 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, splitId, type Act, type ActId } from "./act.ts";
-import { redact, targetKey, validRedaction, type ErasePlan, type Rule, type Target } from "./erase.ts";
+import { redact, targetKey, validRedaction, type ErasePlan, type EraseResult, type EraseStatusInfo, type RedactResult, type Rule, type Target } from "./erase.ts";
 import type { Rec, Stamp } from "../declare.ts";
-import type { AnyCollection, Archive, Difference, Health, KeyOf, Look } from "./record.ts";
+import type { AnyCollection, Archive, Difference, Health, KeyOf, Look, Revision } from "./record.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { personal, PRIVATE_FILE_RETENTION_MS, refers, separate, type FileRemoval } from "./private.ts";
@@ -181,7 +181,12 @@ export class Store {
     },
   };
   #order = new Order();
-  #scrub = false;
+  #scrubEpoch = 0;
+  #scrubbedEpoch = 0;
+  #redacting = false;
+  onRewrite?: () => void;
+  readonly #provenErase = new Set<ActId>();
+  readonly #erasedAt = new Map<ActId, string>();
   readonly #deferred = new Map<ActId, [Act, boolean]>();
   isErased(collection: string, id: string): boolean { return this.#order.erased.has(collection + "/" + id); }
   erasedTargets(): ReadonlySet<string> { return new Set(this.#order.erased.keys()); }
@@ -196,32 +201,196 @@ export class Store {
         change.in === c.in && change.id === c.id && change.redacted?.by === act.act));
     });
   }
+  #eraseTrusted(act: Act): boolean {
+    return !this.#host.keys || this.log.owns(act) || this.#provenErase.has(act.act);
+  }
   #readAct = (act: Act, mine: boolean): Act | undefined => {
-    if (act.erase && (!mine || act.by.agent || act.by.person !== this.person && act.by.person !== this.log.linked || act.via !== "window" || !this.#privateTargets(act))) return;
+    if (act.erase && (!mine || act.by.agent || act.by.person !== this.person && act.by.person !== this.log.linked || act.via !== "window"
+      || !this.#eraseTrusted(act) || !this.#privateTargets(act))) return;
     if (act.redacted && (!mine || act.do.some(c => c.redacted && this.#order.erased.get(targetKey(c)) !== c.redacted.by))) return;
     return mine ? redact(act, this.#order.erased, this.#order.name) : act;
   };
-  async erase(input: ErasePlan, signal?: AbortSignal) {
+  async #ensureLoaded(collectionId: string): Promise<{ readonly table: Table | undefined; readonly loaded: AnyCollection | undefined }> {
+    const current = this.#tables.get(collectionId);
+    if (current) return { table: current, loaded: undefined };
+    const of = this.#schemas.get(collectionId);
+    if (!of) return { table: undefined, loaded: undefined };
+    await this.load(of);
+    return { table: this.#tables.get(collectionId), loaded: of };
+  }
+  async erase(input: ErasePlan, signal?: AbortSignal): Promise<EraseResult> {
     const { by, targets, revisions } = input;
     if (by.agent || by.person !== this.person) throw new Refusal("not-allowed", "only the owner can erase private records");
     if (!targets.length || targets.length > 500) throw new Refusal(targets.length ? "too-many" : "empty", "choose up to 500 records");
     if (input.scope !== "private" || targets.some(t => !this.privateRecord(t.id))) throw new Refusal("mixed-scope", "only private records can be erased together");
-    const unique = new Set<string>();
-    const changes = targets.map(target => {
-      const table = this.#tables.get(target.in), { id } = target, key = targetKey(target);
-      if (this.isErased(target.in, id)) throw new Refusal("erased", "already erased");
-      if (unique.has(key) || !table || table.of.place === "device" || table.fate(id) === "travelling" ||
-        (table.get(id) ?? table.deleted(id))?.$.private !== true || table.revision(id) !== revisions.get(key)) {
-        throw new Refusal("stale", "review the current record before erasing");
+    const loaded: AnyCollection[] = [];
+    const candidateAttachments = new Set<string>();
+    for (const hash of input.attachments ?? []) if (PRIVATE_FILE.test(hash)) candidateAttachments.add(hash);
+    let changes: Act["do"];
+    try {
+      for (const target of targets) {
+        const entry = await this.#ensureLoaded(target.in);
+        if (entry.loaded) loaded.push(entry.loaded);
       }
-      unique.add(key);
-      return table.change(id, { [GONE]: true });
-    });
-    const act = await this.#commit({ op: "store.erase", via: "window", by, erase: changes.map(({ in: of, id }) => ({ in: of, id })), do: changes }, signal, undefined, true);
-    await this.#scrubErased();
-    return { act: act.act };
+      const unique = new Set<string>();
+      changes = targets.map(target => {
+        const table = this.#tables.get(target.in), { id } = target, key = targetKey(target);
+        if (this.isErased(target.in, id)) throw new Refusal("erased", "already erased");
+        if (unique.has(key) || !table || table.of.place === "device" || table.fate(id) === "travelling" ||
+          (table.get(id) ?? table.deleted(id))?.$.private !== true || table.revision(id) !== revisions.get(key)) {
+          throw new Refusal("stale", "review the current record before erasing");
+        }
+        unique.add(key);
+        const fileFields = this.#privateFileCols.get(target.in)?.fields;
+        const row = table.rows.get(id);
+        if (fileFields && row) collectRowPrivateFiles(table, row, fileFields, candidateAttachments);
+        return table.change(id, { [GONE]: true });
+      });
+    } finally {
+      for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id));
+    }
+    const act = await this.#commit({
+      op: "store.erase", via: "window", by, erase: changes.map(({ in: of, id }) => ({ in: of, id })), do: changes,
+      ...(input.req && input.sum && { req: input.req, sum: input.sum }),
+    }, signal, undefined, true, saved => input.onCommitted?.(saved.act));
+    this.#redacting = true;
+    try { await this.#scrubErased(); }
+    finally { this.#redacting = false; }
+    const rewrite = await this.redactOwn(signal);
+    const removedAttachments = candidateAttachments.size ? await this.#eraseUnreferencedAttachments(candidateAttachments) : 0;
+    return { act: act.act, rewrittenFiles: rewrite.rewrittenFiles, pendingRemovals: rewrite.pendingRemovals, removedAttachments };
+  }
+  async redactOwn(signal?: AbortSignal): Promise<RedactResult> {
+    if (!this.#order.erased.size) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: 0 };
+    return this.#work.do([IMAGES], "now", async () => {
+      await this.log.settle();
+      const result = await this.log.redactOwn(act => redact(act, this.#order.erased, this.#order.name), signal);
+      if (result.rewrittenFiles || result.removedFiles) {
+        this.#redacting = true;
+        try { await this.#save(); }
+        finally { this.#redacting = false; }
+        this.onRewrite?.();
+      }
+      return result;
+    }, signal);
+  }
+  async #eraseUnreferencedAttachments(candidates: ReadonlySet<string>): Promise<number> {
+    if (!candidates.size || this.#stop.aborted) return 0;
+    await this.log.settle();
+    if (this.#hasUnloadedPrivateWork()) return 0;
+    if (this.log.privacy.owner !== undefined && [...this.log.unread.values()].some(why => why.startsWith("not-allowed:"))) return 0;
+    const loaded: AnyCollection[] = [];
+    try {
+      const revision = this.#privateRevision;
+      const keep = new Set<string>();
+      const sources = this.#schemas.size
+        ? [...this.#privateFileCols.values()]
+        : [...this.#tables.values()].flatMap(table => {
+          const fields = new Map(Object.entries(table.of.fields as Fields).filter(([, t]) => hasPrivateFile(t)));
+          return fields.size ? [{ of: table.of, fields }] : [];
+        });
+      for (const { of, fields } of sources) {
+        if (!this.has(of)) { await this.load(of); loaded.push(of); }
+        const table = this.#tables.get(of.id);
+        if (!table || this.#retry.has(of.id)) return 0;
+        for (const row of table.rows.values()) collectRowPrivateFiles(table, row, fields, keep);
+      }
+      const removable = [...candidates].filter(hash => !keep.has(hash));
+      if (!removable.length || revision !== this.#privateRevision || this.#hasUnloadedPrivateWork()) return 0;
+      return await this.log.privacy.eraseFiles(removable);
+    } finally {
+      for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id));
+    }
+  }
+  async eraseStatus(): Promise<EraseStatusInfo> {
+    if (!this.#order.erased.size) {
+      return { erasedRecords: 0, pendingOwnRemovals: 0, pendingDevices: [], restoredBackupFiles: 0 };
+    }
+    for (const eraseId of new Set(this.#order.erased.values())) {
+      if (!this.#erasedAt.has(eraseId)) {
+        const found = await this.log.find(eraseId);
+        if (found) this.#erasedAt.set(eraseId, found.at);
+      }
+    }
+    const fallback = when(this.#host.clock.now());
+    const needsRedact = (act: Act) => redact(act, this.#order.erased, this.#order.name) !== act;
+    const eraseAtOf = (act: Act): string => {
+      let earliest = "";
+      for (const change of act.do) {
+        if (change.redacted) continue;
+        const eraseId = this.#order.erased.get(targetKey(change));
+        if (!eraseId) continue;
+        const at = this.#erasedAt.get(eraseId) ?? fallback;
+        if (!earliest || at < earliest) earliest = at;
+      }
+      return earliest || fallback;
+    };
+    const logStatus = await this.log.eraseStatus(needsRedact, eraseAtOf);
+    return { erasedRecords: this.#order.erased.size, ...logStatus };
+  }
+  async inspectEraseTargets(
+    targets: readonly { readonly of: string; readonly key: string }[],
+    by: Act["by"],
+    allowPrivate: boolean,
+  ): Promise<readonly { readonly of: string; readonly key: string; readonly scope: "private" | "shared"; readonly label: string; readonly revision: Revision; readonly attachments: readonly string[] }[]> {
+    const loaded: AnyCollection[] = [];
+    try {
+      const out: { readonly of: string; readonly key: string; readonly scope: "private" | "shared"; readonly label: string; readonly revision: Revision; readonly attachments: readonly string[] }[] = [];
+      for (const { of: ofId, key } of targets) {
+        if (this.isErased(ofId, key)) throw new Refusal("not-allowed", "this item was already erased for good");
+        const entry = await this.#ensureLoaded(ofId);
+        if (entry.loaded) loaded.push(entry.loaded);
+        const table = entry.table;
+        if (!table || table.of.place === "device") throw new Refusal("not-allowed", "this item cannot be erased");
+        const row = table.get(key) ?? table.deleted(key);
+        if (!row) throw new Refusal("not-allowed", "record is not available");
+        const isPrivate = row.$.private === true;
+        if (isPrivate && (!allowPrivate || by.person !== this.person)) throw new Refusal("not-allowed", "private record is not visible to this caller");
+        const shownField = table.of.shownAs;
+        const rawLabel = typeof shownField === "string" ? (row as Record<string, unknown>)[shownField] : undefined;
+        const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel.trim() : key;
+        const attachments = new Set<string>();
+        const fileFields = this.#privateFileCols.get(ofId)?.fields;
+        const rawRow = table.rows.get(key);
+        if (fileFields && rawRow) collectRowPrivateFiles(table, rawRow, fileFields, attachments);
+        out.push({ of: ofId, key, scope: isPrivate ? "private" : "shared", label, revision: table.revision(key), attachments: [...attachments] });
+      }
+      return out;
+    } finally {
+      for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id));
+    }
+  }
+  async revisionOf(ofId: string, key: string): Promise<Revision | undefined> {
+    if (this.isErased(ofId, key)) return undefined;
+    const entry = await this.#ensureLoaded(ofId);
+    try {
+      const table = entry.table;
+      if (!table || table.of.place === "device" || table.fate(key) === "travelling") return undefined;
+      return table.revision(key);
+    } finally {
+      if (entry.loaded) await this.unload(entry.loaded, () => this.#isHeld(entry.loaded!.id));
+    }
+  }
+  async wasUndone(actIds: readonly ActId[]): Promise<boolean> {
+    if (!actIds.length) return false;
+    const wanted = new Set(actIds.map(id => this.#order.name(id)));
+    for await (const batch of this.log.all()) {
+      for (const act of batch) if (act.undoes && wanted.has(this.#order.name(act.undoes))) return true;
+      await this.#work.breathe();
+    }
+    return false;
+  }
+  async #sweepStaleErasedImages(): Promise<void> {
+    if (!this.#order.erased.size) return;
+    const affected = new Set([...this.#order.erased.keys()].map(target => target.slice(0, target.indexOf("/"))));
+    for (const path of await this.#host.local.list("kernel")) {
+      const old = /^kernel\/(.+)\.[a-z0-9]{8}\.json$/.exec(path)?.[1];
+      if (old && affected.has(old) && !old.startsWith("device.") && path !== this.#catalog && path !== this.#index
+        && path !== this.#images.get(old)?.file) await this.#host.local.remove(path);
+    }
   }
   #forget(act: Act): void {
+    this.#erasedAt.set(act.act, act.at);
     for (const target of act.erase!) {
       const key = targetKey(target);
       if (this.#order.erased.has(key)) continue;
@@ -232,7 +401,7 @@ export class Store {
       const image = this.#images.get(target.in);
       if (image?.file) this.#obsolete.add(image.file);
       this.#images.delete(target.in);
-      this.#scrub = true;
+      this.#scrubEpoch++;
     }
     for (const [id, [line, past]] of this.#deferred) {
       if (line.erase || !this.#readAct(line, true)) continue;
@@ -244,20 +413,25 @@ export class Store {
     }
   }
   async #scrubErased(): Promise<void> {
-    if (!this.#scrub) return;
-    for await (const batch of this.log.all()) {
-      for (const act of batch) if (act.req && act.redacted) {
-        const receipt = this.keys.get(act.req);
-        if (receipt) receipt.out = undefined;
+    while (this.#scrubbedEpoch < this.#scrubEpoch) {
+      const epoch = this.#scrubEpoch;
+      let failed = false;
+      for await (const batch of this.log.all(() => { failed = true; })) {
+        for (const act of batch) if (act.req && act.redacted) {
+          const receipt = this.keys.get(act.req);
+          if (receipt) receipt.out = undefined;
+        }
+        await this.#work.breathe();
       }
-      await this.#work.breathe();
+      await this.purgeDeviceAnswers([...this.#order.erased.keys()].map(key => {
+        const slash = key.indexOf("/");
+        return { in: key.slice(0, slash), id: key.slice(slash + 1) };
+      }));
+      await this.saveNow();
+      await this.#sweepStaleErasedImages();
+      if (failed || this.log.waiting || this.#late) break;
+      this.#scrubbedEpoch = epoch;
     }
-    await this.purgeDeviceAnswers([...this.#order.erased.keys()].map(key => {
-      const slash = key.indexOf("/");
-      return { in: key.slice(0, slash), id: key.slice(slash + 1) };
-    }));
-    await this.saveNow();
-    this.#scrub = false;
   }
   get keys() { return this.#order.keys; }
   readonly deviceAnswers = new Map<string, DeviceAnswer>();
@@ -416,14 +590,7 @@ export class Store {
     for (const one of head.incoming) this.#incoming.push(one);
     for (const [key, receipt] of head.keys) this.keys.set(key, receipt);
     for (const [name, image] of head.images) this.#images.set(name, image);
-    if (order.erased.size) {
-      const affected = new Set([...order.erased.keys()].map(target => target.slice(0, target.indexOf("/"))));
-      for (const path of await this.#host.local.list("kernel")) {
-        const old = /^kernel\/(.+)\.[a-z0-9]{8}\.json$/.exec(path)?.[1];
-        if (old && affected.has(old) && !old.startsWith("device.") && path !== head.catalog && path !== head.personal?.ids
-          && path !== this.#images.get(old)?.file) await this.#host.local.remove(path);
-      }
-    }
+    await this.#sweepStaleErasedImages();
     for (const [id, since] of head.since) this.#since.set(id, since);
     for (const [name, root] of head.names) order.names.set(name, root);
     for (const [name, stamp] of head.first) order.first.set(name, stamp);
@@ -446,8 +613,13 @@ export class Store {
       this.#scan = this.#audit = false;
       this.#paths.clear();
       for await (const [name, acts] of this.log.look(paths, verify)) {
-        for (const act of acts) try { this.#receive(act, first && !this.origin(act), name.startsWith("private/")); }
-        catch (error) { this.log.unread.set(name, "invalid act " + act.act + ": " + String(error)); }
+        const mine = name.startsWith("private/");
+        for (const act of acts) try {
+          if (mine && act.erase && this.#host.keys && !this.log.owns(act) && !this.#provenErase.has(act.act) && await this.log.proven(act.act)) {
+            this.#provenErase.add(act.act);
+          }
+          this.#receive(act, first && !this.origin(act), mine);
+        } catch (error) { this.log.unread.set(name, "invalid act " + act.act + ": " + String(error)); }
         await this.#work.breathe();
       }
       for (const [id, [marker, past]] of this.#deferred) if (marker.erase && this.#readAct(marker, true)) {
@@ -471,6 +643,7 @@ export class Store {
       }
       this.#began = this.ready = true;
       await this.#scrubErased();
+      if (this.#order.erased.size && !this.#stop.aborted) await this.redactOwn();
       this.#tell();
       if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
       if (startup) this.#schedulePrivateFileSweep();
@@ -494,7 +667,7 @@ export class Store {
     if (order.seen.has(raw.act) || order.blocked.has(raw.act)) return;
     const line = this.#readAct(raw, mine);
     if (!line) {
-      if (mine && (raw.redacted || raw.erase && !raw.by.agent && raw.by.person === this.person)) this.#deferred.set(raw.act, [raw, history]);
+      if (mine && (raw.redacted || raw.erase && !raw.by.agent && (raw.by.person === this.person || raw.by.person === this.log.linked) && this.#eraseTrusted(raw))) this.#deferred.set(raw.act, [raw, history]);
       return;
     }
     this.#deferred.delete(line.act);
@@ -542,11 +715,12 @@ export class Store {
     return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
   }
   commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: () => void): Promise<Act> {
-    if (what.erase || what.redacted || what.op === "store.erase" || what.do.some(c => c.redacted)) throw new Refusal("not-allowed", "use the reviewed erase operation");
+    const reachesOnly = what.op === "store.erase" && what.do.length > 0 && what.do.every(c => c.in === "ops.reaches");
+    if (what.erase || what.redacted || (what.op === "store.erase" && !reachesOnly) || what.do.some(c => c.redacted)) throw new Refusal("not-allowed", "use the reviewed erase operation");
     if (what.do.some(c => this.isErased(c.in, c.id))) throw new Refusal("erased", "this record was erased for good");
     return this.#commit(what, signal, device, privateOnly, onSaved);
   }
-  #commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: () => void): Promise<Act> {
+  #commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: (act: Act) => void): Promise<Act> {
     if (!namedAuthor(what.by) || what.do.some(({ old }) => old && [old.by, old.made?.by].some(author => author !== undefined && !namedAuthor(author))))
       throw new Refusal("invalid", "an author needs a person and, for an agent, its ID");
     const local = what.do.find(c => this.#tables.get(c.in)?.of.place === "device")?.in ?? device;
@@ -570,7 +744,7 @@ export class Store {
       ...(solo && this.log.groups.size > 1 && { link: { author: this.person, groups: [...this.log.groups] } }) };
     const write = local ? this.#draft({ ...draft, act: this.#host.random(12) + ".1" }, local, signal, onSaved) : this.log.append(draft, mine ? this.log.personal : this.log.shared, signal);
     const saved = write.then(act => {
-      if (!local) { onSaved?.(); this.#receive(act, false, mine); this.#tell(); }
+      if (!local) { onSaved?.(act); this.#receive(act, false, mine); this.#tell(); }
       else try { this.#news(act, false, true); } catch (error) { this.#work.report(act.op, error); }
       return act;
     }).finally(() => {
@@ -613,7 +787,7 @@ export class Store {
       return removed;
     });
   }
-  async #draft(act: Act, name: string, signal?: AbortSignal, onSaved?: () => void): Promise<Act> {
+  async #draft(act: Act, name: string, signal?: AbortSignal, onSaved?: (act: Act) => void): Promise<Act> {
     await this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText());
       const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
@@ -631,7 +805,7 @@ export class Store {
         next.answers.delete(key);
       }
       await writeWhole(this.#host.local, "kernel/device." + name, next.toText());
-      onSaved?.();
+      onSaved?.(act);
       for (const key of removed) this.deviceAnswers.delete(key);
       if (act.req && next.answers.has(act.req)) this.deviceAnswers.set(act.req, next.answers.get(act.req)!);
       this.#tables.set(name, next);
@@ -905,6 +1079,9 @@ export class Store {
     this.#unsaved = false;
     this.#work.forget("kernel:save");
     await this.log.settle();
+    if (!replace && !this.#redacting && this.#order.erased.size) {
+      await this.log.redactOwn(act => redact(act, this.#order.erased, this.#order.name));
+    }
     if (!replace) await this.log.tidy();
     if (this.log.waiting || this.#late) {
       if (replace) throw new Refusal("stale", "a write is pending");
@@ -1031,6 +1208,7 @@ export class Store {
         if (!this.privateAct(act.act) || !this.#order.seen.has(act.act)) return false;
         checked.add(...splitId(act.act));
         for (const change of act.do) {
+          if (change.redacted && this.#order.erased.get(targetKey(change)) === change.redacted.by) continue;
           const of = this.#schemas.get(change.in);
           if (!of) return false;
           let table = this.#tables.get(change.in) ?? schemas.get(change.in);

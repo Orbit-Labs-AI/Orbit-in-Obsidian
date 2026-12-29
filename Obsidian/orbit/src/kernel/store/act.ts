@@ -111,8 +111,10 @@ export function readLine(line: string): Act | Seal | "newer" | "broken" {
         const target = (x.erase as unknown[])[i];
         return plain(target) && target.in === c.in && target.id === c.id && !c.made && c.set.$gone === true;
       })))
-    && (x.redacted === undefined ? !x.do.some(c => c.redacted) : (plain(x.redacted) && ids(x.redacted.by) && redactionHash(x.redacted.sum)
-      && (!x.req || redactionHash(x.redacted.job)) && !x.erase && x.out === undefined && x.words === undefined && x.do.some(c => c.redacted)));
+    && (x.redacted === undefined ? !x.do.some(c => c.redacted) : (plain(x.redacted) && ids(x.redacted.by) && x.redacted.by.length > 0 && redactionHash(x.redacted.sum)
+      && (!x.req || redactionHash(x.redacted.job)) && !x.erase && x.out === undefined && x.words === undefined && x.do.some(c => c.redacted)
+      && (x.do as Change[]).every(c => !c.redacted || (x.redacted as { by: ActId[] }).by.includes(c.redacted.by))
+      && (x.redacted as { by: ActId[] }).by.every(id => (x.do as Change[]).some(c => c.redacted?.by === id))));
   return whole ? x as unknown as Act : "broken";
 }
 

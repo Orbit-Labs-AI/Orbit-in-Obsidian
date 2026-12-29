@@ -162,3 +162,25 @@ test("a device row and its old request results disappear together; unrelated row
   await next.store.indexAnswers();
   assert.equal(next.store.deviceAnswers.size, 0);
 });
+
+test("stale erased-image cleanup never removes the active file catalog or private ID index", { tags: ["store.erase-private"] }, async () => {
+  const d = await open(117), original = await seed(d);
+  await d.save();
+  await d.store.erase(request(d));
+  const head = JSON.parse(d.local.data.get("kernel/head.json")!);
+  assert.ok(head.personal?.ids);
+  const catalogPath = "kernel/files.12345678.json";
+  head.catalog = catalogPath;
+  d.local.data.set(catalogPath, "[]");
+  d.local.data.set("kernel/head.json", JSON.stringify(head));
+  d.local.data.set("kernel/tasks.deadbeef.json", JSON.stringify({ rows: [[key]], stamps: [] }));
+  const reopened = await open(118, { disk: d.disk.fork(), local: d.local.fork() });
+  try {
+    await clean(reopened, original);
+    assert.ok(reopened.local.data.has(head.personal.ids), "active private ID index must stay");
+    assert.ok(reopened.local.data.has(catalogPath), "active file catalog must stay");
+    assert.ok(!reopened.local.data.has("kernel/tasks.deadbeef.json"), "orphaned erased collection image must be removed");
+  } finally {
+    await reopened.close();
+  }
+});
