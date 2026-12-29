@@ -1,6 +1,7 @@
 import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type ItemCode, type ItemData, type Send, type Values } from "../../contracts/detail.ts";
 import type { ActId, Key, Name, Stay } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
+import { clearItemDrafts } from "./drafts.ts";
 import { reasonOf, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew } from "./rules.ts";
 
@@ -126,6 +127,7 @@ export class Blank {
     this.#dropped = true;
     this.#dirty = false;
     await this.#remove();
+    await clearItemDrafts(this.#ports.stay, this.key);
   }
 
   async leave(): Promise<"kept" | "only here" | "empty" | "made"> {

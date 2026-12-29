@@ -1,13 +1,15 @@
 import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { newsOf, questionWords } from "../../shared/question.ts";
 import {
-  ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, parseNaturalDate, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type Opens, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
+import { FieldDrafts, type SavedDraft } from "./drafts.ts";
 import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
 import { arrange, controlOf, hasValue, nameOfField, ticked } from "./rules.ts";
 import type { Screen } from "./screen.ts";
@@ -36,6 +38,12 @@ const words = {
   keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
   notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
   deleteTitle: ["删除“{title}”？", "Delete {title}?"],
+  save: ["保存", "Save"], keepMine: ["保留我的", "Keep mine"], elsewhereWord: ["别处", "Elsewhere"],
+  draftNotSaved: ["上次未保存。", "Not saved yet."], draftWithSaved: ["上次未保存（已保存：{saved}）。", "Not saved yet (saved: {saved})."],
+  draftOvertaken: ["上次未保存；期间别处已修改，请先决定保留或采用。", "Not saved yet; this changed elsewhere meanwhile. Choose to keep yours or take the current value first."],
+  draftField: ["{field}尚未保存：“{text}”", "{field} not saved yet: “{text}”"],
+  draftFieldChanged: ["{field}尚未保存：“{text}”（当前已保存：{saved}）", "{field} not saved yet: “{text}” (currently saved: {saved})"],
+  draftStep: ["上次未提交的内容，尚未保存。", "Not sent yet from earlier."],
 } satisfies Record<string, Words>;
 
 interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null; readonly problem: State<Words | null> }
@@ -76,15 +84,48 @@ abstract class View {
   readonly workspace: Workspace;
   readonly asked: Readonly<Record<string, State<string>>>;
   readonly openSlips = state<ReadonlySet<string>>(new Set());
+  readonly drafts: FieldDrafts;
   readonly life: Life;
+  readonly #restoredTyped = new Map<string, State<string>>();
+  readonly #restoredProblem = new Map<string, State<Words | null>>();
 
   constructor(screen: Screen, source: Source, workspace: Workspace, life: Life, parts: readonly string[]) {
     this.screen = screen;
     this.source = source;
     this.workspace = workspace;
     this.life = life;
+    const { stay, report } = screen.desk.ports;
+    this.drafts = new FieldDrafts(stay, source.key, life, report);
     const names = Object.keys(source.data.fields);
     this.asked = Object.fromEntries([...names, ...parts].map(name => [name, state("")]));
+  }
+
+  hasDraft(slot: string): boolean { return this.drafts.entries.value.has(slot); }
+  restoredDraft(slot: string): SavedDraft | undefined { return this.openSlips.value.has(slot) ? undefined : this.drafts.entries.value.get(slot); }
+  recordDraft(slot: string, raw: string, base: DraftBase | null): void {
+    this.drafts.save(slot, raw, base);
+  }
+  plainSchema(type: Type<any>) {
+    const schema = (type.of?.json ?? type.json) as { readonly minimum?: number; readonly maximum?: number; readonly type?: string };
+    const min = typeof schema.minimum === "number" ? schema.minimum : 0, max = typeof schema.maximum === "number" ? schema.maximum : undefined, whole = schema.type === "integer";
+    const validate = (raw: string): Words | undefined => {
+      if (!raw.trim()) return undefined;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || (whole && !Number.isSafeInteger(num))) return max !== undefined ? fill(whole ? words.wholeRange : words.range, { min, max }) : words.notNumber;
+      if (num < min || (max !== undefined && num > max)) return max !== undefined ? fill(whole ? words.wholeRange : words.range, { min, max }) : num < min ? fill(words.tooSmall, { min }) : fill(words.tooLarge, { max: max! });
+      return undefined;
+    };
+    return { min, max, whole, validate };
+  }
+  #restoredInput(slot: string, initial: string): State<string> {
+    let found = this.#restoredTyped.get(slot);
+    if (!found) this.#restoredTyped.set(slot, found = state(initial));
+    return found;
+  }
+  #restoredError(slot: string): State<Words | null> {
+    let found = this.#restoredProblem.get(slot);
+    if (!found) this.#restoredProblem.set(slot, found = state<Words | null>(null));
+    return found;
   }
 
   nameOf(name: string): Words { return pair(nameOfField(this.source.data.fields[name]!, this.workspace)); }
@@ -117,58 +158,237 @@ abstract class View {
       const all = [...choices()], had = chosen().filter(value => !all.some(one => idOf(one.value) === idOf(value))).map(value => ({ value, title: this.source.nameOf(name, value) }) as Choice);
       return [...had, ...all].map(one => { byId.set(idOf(one.value), one.value); return { id: idOf(one.value), label: asWritten(one.title), ...(one.under && { note: asWritten(one.under) }), ...(one.mark && { state: one.mark }) }; });
     };
-    const { make, held } = more, shut = () => { this.asked[name]!.value = ""; if (!more.multiple) close(); };
+    const { make, held } = more, slot = make ? `add:${name}` : null;
+    const shut = () => { this.asked[name]!.value = ""; if (slot) this.drafts.clear(slot); if (!more.multiple) close(); };
     return h(PickerList, { spec: {
       label, options, kind: "generic", workspace: this.workspace === "solo" ? "personal" : "team", wakeableOnly: false, multiple: more.multiple === true, showSearch: true, inline: false,
-      query: this.asked[name]!, selectedIds: () => chosen().map(idOf), onClose: reason => { if (held && reason === "done") return; this.asked[name]!.value = ""; close(); },
+      query: this.asked[name]!, selectedIds: () => chosen().map(idOf), onClose: reason => { if (held && reason === "done") return; this.asked[name]!.value = ""; if (slot && reason === "escape") this.drafts.clear(slot); close(); },
       ...(make && { onCreate: (query: string, event: Event) => {
-        if (!held) { void make(query, event); shut(); return; }
+        if (!held) {
+          void Promise.resolve(make(query, event)).then(ok => { if (ok !== false) shut(); else this.asked[name]!.value = query; });
+          return;
+        }
         void this.apply(name, () => make(query, event), held, shut, () => { this.asked[name]!.value = query; });
       } }),
       onSelect: (option: PickerOption, event: Event) => {
         const one = byId.get(option.id), had = chosen().some(each => idOf(each) === option.id);
-        if (!held) { void pick(one, had, event); shut(); return; }
+        if (!held) {
+          void Promise.resolve(pick(one, had, event)).then(ok => { if (ok !== false) shut(); });
+          return;
+        }
         void this.apply(name, () => pick(one, had, event), held, shut);
       },
     } });
   }
 
   hold(name: string): Held { const value = this.source.values()[name]; return { value, typed: state(text(value)), seen: this.source.seen(), problem: state<Words | null>(null) }; }
+  captureSlip(slot: string, base: DraftBase | null, baseText: string, clearOnEmpty: boolean, child: Child, query?: State<string>): Child {
+    const capture = (raw: string) => {
+      if (clearOnEmpty && !raw.trim()) this.drafts.clear(slot);
+      else this.recordDraft(slot, raw, base);
+    };
+    return h("div", {
+      onInput: (event: Event) => {
+        if ((event as InputEvent).isComposing) return;
+        const el = event.target as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el && "value" in el) capture(el.value);
+      },
+      onCompositionEnd: (event: Event) => {
+        const el = event.target as HTMLInputElement | HTMLTextAreaElement | null;
+        if (el && "value" in el) capture(el.value);
+      },
+      onKeyDown: (event: KeyboardEvent) => {
+        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.isComposing) {
+          const el = event.target as HTMLInputElement | null;
+          if (el && "value" in el) queueMicrotask(() => { capture(el.value); });
+        }
+      },
+      onKeyUp: (event: KeyboardEvent) => {
+        if (event.key !== "Escape" || event.isComposing) return;
+        const el = event.target as HTMLInputElement | null;
+        if (query ? !query.peek() : el && el.value === baseText) this.drafts.clear(slot);
+      },
+      onClick: () => {
+        if (query && !query.peek()) this.drafts.clear(slot);
+      },
+    }, child);
+  }
   opened(name: string, close: () => void): Child {
-    const control = controlOf(this.source.data.fields[name]!.type);
+    const field = this.source.data.fields[name]!, control = controlOf(field.type);
+    const hasMake = control === "words" || ((control === "one" || control === "line") && this.source.mayMake(name));
+    const slot = hasMake ? `add:${name}` : name;
     return h(Opened, {
-      hold: () => { const next = new Set(this.openSlips.peek()); next.add(name); this.openSlips.value = next; return this.hold(name); },
-      onLeave: held => { const next = new Set(this.openSlips.peek()); next.delete(name); this.openSlips.value = next; if (held.problem.peek()) this.source.forget(name); },
-      draw: held => [this.control(name, close, held), control !== "number" && held.problem.value && h(AlertBar, { key: "problem", tone: "crit", text: held.problem.value })],
+      hold: () => {
+        const next = new Set(this.openSlips.peek());
+        next.add(name);
+        next.add(slot);
+        this.openSlips.value = next;
+        const held = this.hold(name);
+        const existing = this.drafts.get(slot);
+        if (existing) {
+          if (control === "number") held.typed.value = existing.text;
+          else if (hasMake && !this.asked[name]!.peek()) this.asked[name]!.value = existing.text;
+        }
+        return held;
+      },
+      onLeave: held => {
+        const next = new Set(this.openSlips.peek());
+        next.delete(name);
+        next.delete(slot);
+        this.openSlips.value = next;
+        if (held.problem.peek()) this.source.forget(name);
+      },
+      draw: held => {
+        const baseText = text(held.value);
+        const base: DraftBase | null = control === "words" ? null : { text: baseText, revision: held.seen?.revision ?? "" };
+        const inner = this.control(name, close, held);
+        const wrapped = control === "number" || control === "day" || hasMake
+          ? this.captureSlip(slot, base, baseText, control === "day" || hasMake, inner, hasMake ? this.asked[name] : undefined)
+          : inner;
+        return [wrapped, control !== "number" && held.problem.value && h(AlertBar, { key: "problem", tone: "crit", text: held.problem.value })];
+      },
     });
   }
   control(name: string, close: () => void, held = this.hold(name)): Child {
     const field = this.source.data.fields[name]!, { type, unit } = field, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
     if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.apply(name, () => this.commit(name, id, event, held.seen), held, close); } });
-    if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.apply(name, () => this.commit(name, day || null, undefined, held.seen), held, close); }, onClose: reason => { if (reason !== "done") close(); } });
+    if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.apply(name, () => this.commit(name, day || null, undefined, held.seen), held, () => { this.drafts.clear(name); close(); }); }, onClose: reason => { if (reason === "escape") this.drafts.clear(name); if (reason !== "done") close(); } });
     if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => this.commit(name, had ? null : one, event, held.seen), close,
       { held, ...(this.source.mayMake(name) && { make: (words, event) => this.source.make(name, words, event, held.seen) }) });
     if (control === "many" || control === "words") {
       return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => this.commit(name, had ? { remove: [one] } : { add: [one] }, event), close,
         { multiple: true, held, ...(control === "words" && { make: (words: string, event: Event) => this.commit(name, { add: [words] }, event) }) });
     }
-    const schema = (type.of?.json ?? type.json) as { readonly minimum?: number; readonly maximum?: number; readonly type?: string };
-    const min = typeof schema.minimum === "number" ? schema.minimum : 0, max = typeof schema.maximum === "number" ? schema.maximum : undefined, whole = schema.type === "integer";
-    const validate = (raw: string): Words | undefined => {
-      if (!raw.trim()) return undefined;
-      const num = Number(raw);
-      if (!Number.isFinite(num) || (whole && !Number.isSafeInteger(num))) return max !== undefined ? fill(whole ? words.wholeRange : words.range, { min, max }) : words.notNumber;
-      if (num < min || (max !== undefined && num > max)) return max !== undefined ? fill(whole ? words.wholeRange : words.range, { min, max }) : num < min ? fill(words.tooSmall, { min }) : fill(words.tooLarge, { max: max! });
-      return undefined;
-    };
+    const { min, max, validate } = this.plainSchema(type);
     return h(PlainField, {
       label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate, first: true,
+      keep: { read: () => null, write: (_, saved) => { if (saved === null) this.drafts.clear(name); return true; } },
       onCommit: async (entered: string) => {
         const ok = await this.apply(name, () => this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen), held, close);
+        if (ok) { this.drafts.clear(name); return; }
         const err = held.problem.peek();
-        if (!ok && err) throw { says: { zh: err[0], en: err[1] } };
+        if (err) throw { says: { zh: err[0], en: err[1] } };
       },
     });
+  }
+  restoredPlain(name: string, draft: SavedDraft): Child {
+    const field = this.source.data.fields[name]!, { type, unit } = field, { min, max, validate } = this.plainSchema(type);
+    const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
+    const overtaken = draft.base !== null && storedText !== draft.base.text;
+    const typed = this.#restoredInput(name, draft.text), problem = this.#restoredError(name);
+    if (typed.peek() !== draft.text) typed.value = draft.text;
+    const discard = () => {
+      problem.value = null;
+      this.#restoredTyped.delete(name);
+      this.drafts.clear(name);
+      this.source.forget(name);
+    };
+    const save = async (event?: Event) => {
+      if (overtaken) return;
+      const raw = typed.peek(), invalid = validate(raw);
+      if (invalid) { problem.value = invalid; return; }
+      problem.value = null;
+      const ok = await this.commit(name, raw.trim() ? Number(raw) : null, event, this.source.seen());
+      if (ok !== false) { discard(); return; }
+      const found = this.source.problem(name);
+      problem.value = found ? pair(found.says) : words.notSaved;
+    };
+    const onTyped = (raw: string) => {
+      problem.value = null;
+      typed.value = raw;
+      this.recordDraft(name, raw, draft.base);
+    };
+    return [
+      h("div", {
+        key: `restored:${name}`,
+        onInput: (event: Event) => {
+          if ((event as InputEvent).isComposing) return;
+          const el = event.target as HTMLInputElement | null;
+          if (el && "value" in el) onTyped(el.value);
+        },
+        onCompositionEnd: (event: Event) => {
+          const el = event.target as HTMLInputElement | null;
+          if (el && "value" in el) onTyped(el.value);
+        },
+        onKeyDownCapture: (event: KeyboardEvent) => {
+          if (event.isComposing) return;
+          if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); void save(event); }
+          else if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); discard(); }
+        },
+      }, h(PlainField, {
+        label: this.nameOf(name), value: typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate,
+        ...(problem.value && { problem: problem.value }),
+        ...(overtaken && { changed: {
+          ...(this.workspace === "solo" && { who: words.elsewhereWord }),
+          value: savedSaid ? this.screen.say(savedSaid) : this.screen.say(words.nothing),
+          keep: () => { this.drafts.rebase(name, storedText, this.source.seen()?.revision ?? ""); },
+          take: discard,
+        } }),
+      })),
+      overtaken
+        ? h(AlertBar, { key: `restored:${name}:bar`, tone: "warn", text: words.draftOvertaken })
+        : h(AlertBar, {
+          key: `restored:${name}:bar`, tone: "warn",
+          text: savedSaid ? fill(words.draftWithSaved, { saved: savedSaid }) : words.draftNotSaved,
+          exits: [
+            { label: words.save, onPress: ({ event }: From) => save(event) },
+            { label: words.discard, onPress: discard },
+          ],
+        }),
+    ];
+  }
+  restoredBars(): Child {
+    const bars: Child[] = [];
+    for (const [name, field] of Object.entries(this.source.data.fields)) {
+      if (!field.write || !this.source.may(name)) continue;
+      const control = controlOf(field.type);
+      if (control === "day") {
+        const draft = this.restoredDraft(name);
+        if (!draft) continue;
+        const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
+        const overtaken = draft.base !== null && storedText !== draft.base.text;
+        const parsed = parseNaturalDate(draft.text);
+        const barText = overtaken
+          ? fill(words.draftFieldChanged, { field: this.nameOf(name), text: asWritten(draft.text), saved: savedSaid ?? words.nothing })
+          : fill(words.draftField, { field: this.nameOf(name), text: asWritten(draft.text) });
+        const exits = overtaken
+          ? [
+            { label: words.keepMine, onPress: () => { this.drafts.rebase(name, storedText, this.source.seen()?.revision ?? ""); } },
+            { label: words.discard, onPress: () => { this.drafts.clear(name); } },
+          ] as const
+          : parsed?.ok
+            ? [
+              { label: words.save, onPress: async ({ event }: From) => { if (await this.commit(name, parsed.day, event, this.source.seen()) !== false) this.drafts.clear(name); } },
+              { label: words.discard, onPress: () => { this.drafts.clear(name); } },
+            ] as const
+            : [{ label: words.discard, onPress: () => { this.drafts.clear(name); } }] as const;
+        bars.push(h(AlertBar, { key: `draft:${name}`, tone: "warn", text: barText, exits }));
+      } else if (control === "words" || ((control === "one" || control === "line") && this.source.mayMake(name))) {
+        const slot = `add:${name}`, draft = this.restoredDraft(slot);
+        if (!draft) continue;
+        const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
+        const overtaken = control !== "words" && draft.base !== null && storedText !== draft.base.text;
+        const barText = overtaken
+          ? fill(words.draftFieldChanged, { field: this.nameOf(name), text: asWritten(draft.text), saved: savedSaid ?? words.nothing })
+          : fill(words.draftField, { field: this.nameOf(name), text: asWritten(draft.text) });
+        const exits = overtaken
+          ? [
+            { label: words.keepMine, onPress: () => { this.drafts.rebase(slot, storedText, this.source.seen()?.revision ?? ""); } },
+            { label: words.discard, onPress: () => { this.drafts.clear(slot); } },
+          ] as const
+          : [
+            { label: words.save, onPress: async ({ event }: From) => {
+              const ok = control === "words"
+                ? await this.commit(name, { add: [draft.text] }, event, this.source.seen())
+                : await this.source.make(name, draft.text, event, this.source.seen());
+              if (ok !== false) this.drafts.clear(slot);
+            } },
+            { label: words.discard, onPress: () => { this.drafts.clear(slot); } },
+          ] as const;
+        bars.push(h(AlertBar, { key: `draft:${slot}`, tone: "warn", text: barText, exits }));
+      }
+    }
+    return bars;
   }
 
   word(name: string): Child | Words {
@@ -182,7 +402,10 @@ abstract class View {
   facts(names: readonly string[], label: Words = words.facts): Child {
     const values = this.source.values(), properties = names.map((name): Property => {
       const field = this.source.data.fields[name]!, said = this.said(name, values[name]);
-      return field.write && this.source.may(name) ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
+      const writable = Boolean(field.write && this.source.may(name));
+      const draft = writable && controlOf(field.type) === "number" ? this.restoredDraft(name) : undefined;
+      if (draft) return { id: name, name: this.nameOf(name), draw: this.restoredPlain(name, draft) };
+      return writable ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
         : { id: name, name: this.nameOf(name), draw: said ?? (field.empty ? pair(field.empty) : words.nothing) };
     });
     return names.length > 0 && h(PropertyList, { label, properties });
@@ -201,9 +424,13 @@ abstract class View {
   draft(field: string): readonly [string, ...string[]] { const { stay } = this.screen.desk.ports; return ["detail", stay.me, stay.workspace.name, this.source.key, field]; }
 }
 
-function arrangedOf(page: Page) {
-  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
-  return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
+function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>) {
+  const values = shownOf(page.now.value)?.values ?? {};
+  const filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0 || Boolean(drafts?.has(`add:${part.name}`))).map(part => part.name));
+  const out = arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
+  if (!drafts?.size) return out;
+  const extra = out.add.filter(name => page.data.fields[name]?.in === "facts" && controlOf(page.data.fields[name]!.type) === "number" && drafts.has(name));
+  return extra.length ? { ...out, facts: [...out.facts, ...extra], add: out.add.filter(name => !extra.includes(name)) } : out;
 }
 export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length > 0;
 
@@ -212,6 +439,8 @@ export class PageView extends View {
   readonly chosen = state<ReadonlySet<string>>(new Set());
   readonly #open: Readonly<Record<string, State<boolean>>>;
   readonly #lists = new Map<string, Omit<Parameters<typeof list<Row>>[0], "rows">>();
+  readonly #restoredStep = state<string | null>(null);
+  #stepComposer: ComposerHandle | null = null;
   form: DetailForm | null = null;
 
   constructor(screen: Screen, page: Page, life: Life) {
@@ -223,6 +452,7 @@ export class PageView extends View {
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
     this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(true)]));
+    life.own(page.writes({ settle: () => this.drafts.settle(), get field() { return this.drafts.writing; } }));
   }
 
   path(): Child {
@@ -430,16 +660,25 @@ export class PageView extends View {
     return found;
   }
   reason(step: Step): Child {
-    const { page, screen } = this, { words: asked } = step;
-    return h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-      const label = screen.say(pair(asked!.name));
-      const composer = screen.writing(life).composer(element, {
-        shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
-        send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? questionWords.gone)) },
-      });
-      life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
-      composer.field.focus();
-    } });
+    const { page, screen } = this, { words: asked } = step, slot = `step:${step.id}`;
+    return [
+      this.#restoredStep.value === step.id && this.hasDraft(slot) && h(AlertBar, {
+        key: `reason:${step.id}:draft`, tone: "warn", text: words.draftStep,
+        exits: [{ label: words.discard, onPress: () => { this.#restoredStep.value = null; void this.#stepComposer?.discard(); } }],
+      }),
+      h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
+        const label = screen.say(pair(asked!.name));
+        this.#restoredStep.value = this.drafts.hasOnDisk(slot) ? step.id : null;
+        const composer = screen.writing(life).composer(element, {
+          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
+          send: async typed => await page.confirm(typed, this.chosen.peek(), null) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(step.id)?.says ?? questionWords.gone)) },
+        });
+        this.#stepComposer = composer;
+        life.own(() => { if (this.#stepComposer === composer) this.#stepComposer = null; if (this.#restoredStep.peek() === step.id) this.#restoredStep.value = null; });
+        life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
+        composer.field.focus();
+      } }),
+    ];
   }
 
   rows(part: Part): Omit<Parameters<typeof list<Row>>[0], "rows"> {
@@ -467,8 +706,25 @@ export class PageView extends View {
     return found;
   }
   add(part: Part, close: () => void): Child {
-    const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown };
-    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => { void page.add(name, { one: value as Seen }, event); }, close, can.typed ? { make: (typed, event) => { void page.add(name, { words: typed }, event); } } : {});
+    const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown }, slot = `add:${name}`;
+    const inner = () => this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => page.add(name, { one: value as Seen }, event), close, can.typed ? { make: (typed, event) => page.add(name, { words: typed }, event) } : {});
+    if (!can.typed) return inner();
+    return h(Opened, {
+      hold: () => {
+        const next = new Set(this.openSlips.peek());
+        next.add(slot);
+        this.openSlips.value = next;
+        const existing = this.drafts.get(slot);
+        if (existing && !this.asked[name]!.peek()) this.asked[name]!.value = existing.text;
+        return this.hold(name);
+      },
+      onLeave: () => {
+        const next = new Set(this.openSlips.peek());
+        next.delete(slot);
+        this.openSlips.value = next;
+      },
+      draw: () => this.captureSlip(slot, null, "", true, inner(), this.asked[name]),
+    });
   }
   mark(name: string): Child {
     return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {
@@ -480,7 +736,7 @@ export class PageView extends View {
     const { page, screen } = this, { name, data, code } = part, title = pair(data.name);
     if (data.as === "text") {
       if (page.data.fields[name]?.shown !== "set") return this.written(name, "long");
-      return page.text(name)?.text ? [sentence(title, {}, "side"), this.written(name, "long")] : undefined;
+      return page.text(name)?.text || this.hasDraft(name) ? [sentence(title, {}, "side"), this.written(name, "long")] : undefined;
     }
     if (data.as === "own") {
       const draw = code?.draw;
@@ -488,13 +744,21 @@ export class PageView extends View {
       return h(Disclosure, { key: name, title, open: this.#open[name]! }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: screen.desk.at.peek() }); } }));
     }
     const rows = page.rows[name]!.value ?? [], over = rows.filter(row => row.over).length, can = data.add && page.may(name);
+    const pendingAdd = can && data.add?.typed ? this.restoredDraft(`add:${name}`) : undefined;
     return h(Disclosure, {
       key: name, title, open: this.#open[name]!, ...(rows.length > 0 && { summary: over ? fill(words.done, { done: over, all: rows.length }) : asWritten(String(rows.length)) }),
       ...(can && { action: h(Button, { icon: "plus", label: pair(data.add!.name), onPress: popover({ title: pair(data.add!.name), head: "heard", draw: close => this.add(part, close) }) }) }),
-    }, this.mark(name), list({ ...this.rows(part), rows }));
+    }, this.mark(name), pendingAdd && h(AlertBar, {
+      key: `draft:add:${name}`, tone: "warn",
+      text: fill(words.draftField, { field: pair(data.add!.name), text: asWritten(pendingAdd.text) }),
+      exits: [
+        { label: words.add, onPress: async ({ event }: From) => { if (await page.add(name, { words: pendingAdd.text }, event)) this.drafts.clear(`add:${name}`); } },
+        { label: words.discard, onPress: () => { this.drafts.clear(`add:${name}`); } },
+      ],
+    }), list({ ...this.rows(part), rows }));
   }
 
-  readonly arranged = derived(() => arrangedOf(this.page));
+  readonly arranged = derived(() => arrangedOf(this.page, this.drafts.entries.value));
   body(): Child {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
@@ -507,6 +771,7 @@ export class PageView extends View {
       now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
       this.rivals(),
       this.troubles(),
+      this.restoredBars(),
       page.question.value && !this.#confirming.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close))),
       this.facts(facts),
       ...parts(main),
@@ -545,6 +810,10 @@ export class BlankView extends View {
     });
   }
 
+  override recordDraft(slot: string, raw: string, base: DraftBase | null): void {
+    super.recordDraft(slot, raw, base);
+    if (this.drafts.get(slot)) void this.blank.keep();
+  }
   typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {
     const { blank, screen } = this, label = screen.say(this.nameOf(name));
     return h(Native, { key: `${blank.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
@@ -560,12 +829,16 @@ export class BlankView extends View {
 
   body(): Child {
     const { blank, screen } = this, { creates, fields, parts, kind } = blank.data, values = blank.values.value, workspace = this.workspace, states = creates!.states;
-    const { sentence: said, facts, add } = arrange(blank.data, {}, values, new Set(), name => blank.may(name), workspace), path = Object.entries(fields).filter(([, field]) => field.in === "path").map(([name]) => name);
+    const arranged = arrange(blank.data, {}, values, new Set(), name => blank.may(name), workspace);
+    const draftFacts = arranged.add.filter(name => fields[name]?.in === "facts" && controlOf(fields[name]!.type) === "number" && this.hasDraft(name));
+    const facts = [...arranged.facts, ...draftFacts], add = arranged.add.filter(name => !draftFacts.includes(name)), said = arranged.sentence;
+    const path = Object.entries(fields).filter(([, field]) => field.in === "path").map(([name]) => name);
     const at = states ? String(values[states.field] ?? states.normal) : "", waits = screen.desk.waiting.value.filter(one => one.key !== blank.key).at(-1), trouble = blank.trouble.value;
     const stateWord = states && h(EditableWord, { name: words.state, value: pair(states.options[at]!), change: { turn: menu(() => Object.entries(states.options).map(([id, name]) => ({ id: `detail.state.${id}`, label: pair(name), checked: id === at, onPress: () => { blank.change(states.field, id); } }))) as never } });
     return [
       waits && h(AlertBar, { key: "waits", text: fill(words.unfinished, { title: waits.title ? asWritten(waits.title) : words.untitled }), exits: [{ label: words.goOn, onPress: () => screen.desk.resume(waits.key) }, { label: words.discard, onPress: () => screen.desk.forget(waits.key) }] }),
       this.sentence(said.words, stateWord),
+      this.restoredBars(),
       this.facts([...path.filter(name => hasValue(values[name])), ...facts]),
       ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
       trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble) }),
