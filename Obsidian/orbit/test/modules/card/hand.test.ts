@@ -34,7 +34,7 @@ test("a menu keeps the original fragment, checks the exact resize, and uses the 
     may: (_: unknown, input: { width?: number }) => ({ yes: input.width !== 510 }),
     call: (op: typeof updateCard, input: unknown) => { calls.push([op.id, input]); },
   } as unknown as Stay;
-  const ui = { lines: () => [] } as unknown as Screens;
+  const ui = { lines: () => [], pressed: () => undefined } as unknown as Screens;
   const shown = () => actions(ui, stay, place, 450, 240, 450, () => {});
   assert.ok(!shown().some(row => row.id === "card.wider"));
   const narrower = shown().find(row => row.id === "card.narrower")!;

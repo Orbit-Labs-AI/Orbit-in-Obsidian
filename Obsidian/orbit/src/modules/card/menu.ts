@@ -40,7 +40,7 @@ export function actions(
   if (width > minimum) edit("narrower", ["变窄", "Narrower"], "chevrons-right-left", { width: Math.max(width - 80, minimum) });
   if (ownWidth !== null) edit("default", ["恢复默认宽度", "Use default width"], "rotate-ccw", { width: null });
   const url = at.link.to;
-  lines.push({ id: "card.copy", section: "share", label: ["复制网址", "Copy address"], icon: "copy", onPress: () => stay.call(copyLink, { url }) });
+  lines.push({ id: "card.copy", section: "share", label: ["复制网址", "Copy address"], icon: "copy", onPress: from => stay.call(copyLink, { url }, { press: ui.pressed(from.event) }) });
   const href = safeUrl(url);
   if (href) lines.push({ id: "card.open", section: "share", order: 1, label: ["在浏览器中打开", "Open in browser"], icon: "external-link",
     onPress: from => { from.ground.win.peek().open(href, "_blank", "noopener,noreferrer"); } });

@@ -5,8 +5,7 @@ import { Hand, installWith, walk } from "../../e2e/hand.ts";
 
 const session = await openOrbitApp({ name: "card-hand", deadlineMs: 150_000, seedFiles: { "Reading.md": "# Reading\n\n\n\nEnd\n" } });
 await installWith(session.pluginDir, "../../test/modules/card/hand-sample.ts", "supplied", true);
-const cdp = session.host.cdp!;
-const hand = new Hand((method, params) => cdp.send(method, params), process.env.ORBIT_GATE_OUT && join(process.env.ORBIT_GATE_OUT, "hand-"));
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), process.env.ORBIT_GATE_OUT && join(process.env.ORBIT_GATE_OUT, "hand-"));
 const ready = () => hand.until("card module", () => (window as any).app.plugins.plugins.orbit?.running);
 const address = "https://example.org/guide", box = ".cm-content .orbit-card-box", edge = box + " .orbit-card-edge-end";
 const see = (selector: string) => hand.until(selector, selector => document.querySelector(selector), selector);
@@ -43,8 +42,9 @@ const steps: [string, () => Promise<void>][] = [
     assert.ok((await text()).includes(' "card")'));
     await hand.run(() => { (window as any).app.workspace.activeLeaf.view.editor.setCursor({ line: 0, ch: 0 }); });
     await see(box + " .orbit-card-action button");
-    await click(box + " .orbit-card-action button");
+    await hand.clickOn(box + " .orbit-card-action button");
     await hand.until("loaded", () => document.body.innerText.includes("Field guide 1"));
+    assert.equal(await hand.run(() => (window as any).handSample.fetches), 1);
   }],
   ["drag, undo and use the menu on the original address", async () => {
     await see(edge);
@@ -54,7 +54,7 @@ const steps: [string, () => Promise<void>][] = [
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }, edge);
     for (const [type, dx] of [["mousePressed", 0], ["mouseMoved", 40], ["mouseReleased", 40]] as const) {
-      await cdp.send("Input.dispatchMouseEvent", { type, x: x + dx, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
+      await session.host.cdp!.send("Input.dispatchMouseEvent", { type, x: x + dx, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
     }
     await hand.until("width saved", () => /\|460\]/.test((window as any).app.workspace.activeLeaf.view.editor.getValue()));
     await undo();
@@ -81,7 +81,7 @@ const steps: [string, () => Promise<void>][] = [
 for (const [form, width, height] of [["computer", 1180, 820], ["tablet", 820, 1180], ["phone", 390, 844]] as const) {
   steps.push([form, async () => {
     await enabled(false);
-    await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     await hand.run(form => { (window as any).handSample.form = form; }, form);
     await enabled(true);
     await see(box);
