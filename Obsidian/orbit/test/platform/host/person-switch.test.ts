@@ -691,6 +691,7 @@ test("rule 8: lost local memory recovers solo 1-person automatically, asks for s
   await s2.close();
 
   solo2Profile.rows.clear();
+  await solo2Adapter.write("Orbit/README.md", "# Unrelated notebook");
   const filesBeforeChoice = new Set([...solo2Adapter.snapshot()[0].keys()]);
   let askedSolo: PendingIdentity | undefined;
   const unclaimedSolo = await openSeat(t, solo2Adapter, { appId: "vault-r8-solo2", onAskIdentity: p => { askedSolo = p; } });

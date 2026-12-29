@@ -95,7 +95,7 @@ export function rootMigration(access: Access) {
     const done = progress.get(pages);
     const verified = new Set<string>(Array.isArray(done) ? done : []);
     const collisions: string[] = [], warned: string[] = [], unreadable: string[] = [];
-    let deferred = false;
+    let deferred = false, found = false;
     for await (const path of candidates(access)) {
       confirm();
       const page = path === "Tasks.md" || path === "README.md";
@@ -105,6 +105,7 @@ export function rootMigration(access: Access) {
       const bytes = await access.read(source);
       const record = await identified(path, bytes);
       if (!record) continue;
+      found = true;
       if (record === "unreadable") { unreadable.push(path); continue; }
       if (record === "partial") warned.push(path);
       let type = await destination(access, target);
@@ -117,6 +118,7 @@ export function rootMigration(access: Access) {
         collisions.push(path);
       } else if (page) verified.add(path);
     }
+    if (!found && !progress.has(pages)) return;
     confirm();
     if (collisions.length) {
       const first = collisions[0]!;
