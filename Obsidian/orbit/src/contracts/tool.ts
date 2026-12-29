@@ -1,5 +1,5 @@
 import {
-  agentEntry, agree, collection, contract, dialog, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, service, settingsPart, shape, text, whole, writes,
+  agentEntry, collection, contract, dialog, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, service, settingsPart, shape, text, whole, writes,
   type AnyOperation, type Contract, type Json, type Name, type Of, type Rec, type Service, type Speaker,
 } from "../kernel/index.ts";
 import { belowAnswer } from "./agent.ts";
@@ -146,9 +146,9 @@ export const getSteps = operation({
   example: { input: { plan: "plan:k7m2q9xd4p" } },
 });
 export const approveSteps = operation({
-  id: "tool.approve-steps", feature: "agent.approval", does: "write", silent: true, agent: "never", with: [agree],
-  name: { zh: "同意修改", en: "Agree to the changes" },
-  what: { zh: "只同意本人看到并选中的几项，其余不做；也可以让其中某类修改以后不再询问。", en: "Agrees to the changes that the person has seen and ticked, and to nothing else; a kind of them may go ahead by itself from now on." },
+  id: "tool.approve-steps", feature: "agent.approval", does: "write", silent: true, agent: "never",
+  name: { zh: "允许修改", en: "Allow the changes" },
+  what: { zh: "只允许本人看到并选中的几项，其余不做；也可以让其中某类修改以后不再询问。每次都要问的操作，还要对它单独同意（ops.agree）。", en: "Allows the changes that the person has seen and ticked, and nothing else; a kind of them may go ahead by itself from now on. An operation that always asks needs a yes of its own as well (ops.agree)." },
   input: shape({
     plan, steps: list(whole(1, limits.steps), limits.steps, { zh: "选中的是第几项", en: "The numbers of those that are ticked" }),
     always: maybe(list(text(200), limits.steps, { zh: "以后不再询问的操作", en: "Operations that need no yes from now on" })),
@@ -270,11 +270,11 @@ export interface Proposal {
 export interface Steps { run(proposal: Proposal, signal: AbortSignal): Promise<Became> }
 export const steps = point<Record<never, never>, Steps>({ id: "tool.steps", feature: "agent.approval", name: { zh: "经同意后做修改", en: "Makes changes after a yes" } });
 
-/** Who stands behind a request from outside, as the way in has proven it; what the request says about itself counts for nothing. */
-export interface Outsider { readonly agent: string; readonly session: string }
+/** Who stands behind a request from outside, as the way in has proven it; what the request says about itself counts for nothing. A `link` can come from any web page, so no approval ever covers it. */
+export interface Outsider { readonly way: "program" | "command-line" | "link"; readonly agent: string; readonly session: string }
 export interface OutsideRequest { readonly operation: string; readonly input: Json; readonly key?: string | undefined; readonly expect?: readonly string[] | undefined; readonly dry?: boolean | undefined }
 export type OutsideReply = { readonly ok: true; readonly result: Json } | { readonly ok: false; readonly code: string; readonly error: string; readonly detail?: Json };
-/** Every way in ends here: the command line of core, MCP, and a program that `crew` has started for a run. `open` gives such a program a way in that acts as its run, within its bounds, and closes with `signal`. */
+/** Every way in ends here: the command line and `obsidian://orbit` of core, MCP, and a program that `crew` has started for a run. `open` gives such a program a way in that acts as its run, within its bounds, and closes with `signal`. */
 export interface Outside {
   take(who: Outsider, request: OutsideRequest, signal: AbortSignal): Promise<OutsideReply>;
   open(run: Speaker, signal: AbortSignal): Promise<{ readonly url: string; readonly secret: string }>;
