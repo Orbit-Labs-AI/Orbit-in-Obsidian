@@ -291,17 +291,25 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
     await closeLayer();
     deepStrictEqual(await screen.run(() => board.errors), []);
 
+    const tap = async (s: Screen, at: { x: number; y: number }) => { await s.touch("touchStart", at); await s.touch("touchEnd"); await s.rest(240); };
+    const wordIn = (s: Screen, rowSel: string, prefix: string) => s.run((sel: string, p: string) => {
+      const hit = [...document.querySelectorAll<HTMLElement>(`${sel} .orbit-editable-word`)].find(el => el.textContent?.trim().startsWith(p));
+      if (!hit) throw new Error(`missing ${p} in ${sel}`);
+      hit.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const box = hit.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    }, rowSel, prefix);
     const { screen: touchScreen, keys: touchKeys } = await openBoard(t, { data: "solo", team: false, view: { layout: "list", fields: ["status", "priority", "due", "assignees"] }, size: [360, 740, true] });
-    const soloId = await touchScreen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && document.querySelector(`[data-id="item:0:${key}"]`))![0]);
+    const soloId = await touchScreen.run(() => [...board.keys].find(([id, key]) => board.get(id).status === "todo" && [...document.querySelectorAll<HTMLElement>(`[data-id="item:0:${key}"] .orbit-editable-word`)].some(el => el.textContent?.trim().startsWith("Status:")))![0]);
     const soloSel = lineOf(touchKeys.get(soloId)!);
-    await touchScreen.click(await touchScreen.at(`${soloSel} [data-fact="status"] .orbit-editable-word`));
+    await tap(touchScreen, await wordIn(touchScreen, soloSel, "Status:"));
     await clickText(touchScreen, "Start");
     await until(touchScreen, "solo touch status changed", (id: string) => board.get(id).status === "in-progress", soloId);
     await until(touchScreen, "solo status layer closed", () => !document.querySelector('.orbit-layer[data-kind="popover"]'));
-    const soloAgentId = await touchScreen.run(() => [...board.keys].find(([, key]) => Boolean(document.querySelector(`[data-id="item:0:${key}"] [data-fact="assignees"] .orbit-editable-word`)))![0]);
+    const soloAgentId = await touchScreen.run(() => [...board.keys].find(([, key]) => [...document.querySelectorAll<HTMLElement>(`[data-id="item:0:${key}"] .orbit-editable-word`)].some(el => el.textContent?.trim().startsWith("Agent:")))![0]);
     const soloAgentSel = lineOf(touchKeys.get(soloAgentId)!);
     const beforeAgents = await touchScreen.run((id: string) => board.get(id).assignees, soloAgentId);
-    await touchScreen.click(await touchScreen.at(`${soloAgentSel} [data-fact="assignees"] .orbit-editable-word`));
+    await tap(touchScreen, await wordIn(touchScreen, soloAgentSel, "Agent:"));
     await until(touchScreen, "solo agent picker options", () => document.querySelectorAll('.orbit-layer [role="option"]').length > 0);
     const soloOptions = await touchScreen.run(() => [...document.querySelectorAll<HTMLElement>('.orbit-layer [role="option"]')].map(el => el.innerText.trim()));
     ok(soloOptions.some(name => name.includes("AlphainO")), `expected agents in solo picker, got ${JSON.stringify(soloOptions)}`);

@@ -135,16 +135,21 @@ describe("task feature proofs in Chrome", { concurrency: 2 }, () => {
       const d = document.querySelector(".orbit-dialog");
       return d !== null && getComputedStyle(d).visibility === "visible";
     });
-    await clickLabel(detailScreen, "Add", ".orbit-dialog");
-    await clickLabel(detailScreen, "Due date");
+    const detailDuePoint = () => detailScreen.run(() => {
+      const hit = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].find(el => el.textContent?.trim().startsWith("Due date:"))!;
+      hit.scrollIntoView({ block: "nearest" });
+      const box = hit.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    await detailScreen.click(await detailDuePoint());
     await until(detailScreen, "detail date calendar", () => Boolean(document.querySelector('.orbit-layer[data-kind="popover"] [data-day]') && document.querySelector('.orbit-layer[data-kind="popover"]')?.textContent?.includes("Tomorrow")));
     await clickLabel(detailScreen, "Tomorrow");
-    await until(detailScreen, "detail due saved", (k: TaskKey, want: string) => detail.get(k)?.due === want, key!, expectedTomorrow);
+    await until(detailScreen, "detail due saved", (k: TaskKey, want: string) => detail.get(k)?.due === want && !document.querySelector('.orbit-layer[data-kind="popover"]'), key!, expectedTomorrow);
     await detailScreen.rest(120);
-    await detailScreen.click(await detailScreen.at(".orbit-dialog .orbit-editable-word"));
+    await detailScreen.click(await detailDuePoint());
     await until(detailScreen, "detail due calendar reopen", () => Boolean(document.querySelector('.orbit-layer[data-kind="popover"]')?.textContent?.includes("Clear date")));
     await clickLabel(detailScreen, "Clear date");
-    await until(detailScreen, "detail due cleared", (k: TaskKey) => detail.get(k)?.due === null, key!);
+    await until(detailScreen, "detail due cleared", (k: TaskKey) => detail.get(k)?.due === null && !document.querySelector('.orbit-layer[data-kind="popover"]'), key!);
     deepStrictEqual(await detailScreen.run(() => detail.errors), []);
   });
 
