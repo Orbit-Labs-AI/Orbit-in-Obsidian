@@ -22,6 +22,7 @@ import { canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor,
 import { allowDelete, destinations, type CurrentPrivacy, type Destination, type PrivacyCheck } from "./privacy.ts";
 import { discussions, isItem, itemScope, mayResolveAll } from "./items.ts";
 import { commentReferences } from "./reference.ts";
+import { commentVersionMarks } from "./versions.ts";
 
 export type OpenNewInput = Of<typeof openNew.input>;
 export type OpenNewOutput = Of<typeof openNew.output>;
@@ -360,6 +361,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       "comment.old-threads": oldThreads(context),
       "comment.counted": countedComments,
       "comment.reference": commentReferences(context, { creditOf, privacy: options.privacy, currentPrivacy: options.currentPrivacy }),
+      "comment.version-marks": commentVersionMarks({ context, register: readEnv.register, same }),
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.waiting": waitingThreads(context, options.nameOf, async (on, eye) =>
