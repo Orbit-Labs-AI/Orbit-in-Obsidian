@@ -1,4 +1,5 @@
 import { addDays, addMonths, daysBetween, isDay, localDay, weekday, type Day, type Weekday } from "../../../shared/day.ts";
+import { giveWay } from "../../widths.ts";
 import { fill, type Language, type Words } from "../../words.ts";
 import {
   formatDay, formatMonthTitle, formatSpokenDay, inRange, monthStart, type DayMark,
@@ -120,6 +121,12 @@ export type WeekRowLayout = {
   readonly laneCount: number;
   readonly visibleByCol: readonly number[];
   readonly hiddenByCol: readonly number[];
+};
+
+export type TimelineLeftBounds = {
+  readonly widthPx: number;
+  readonly minPx: number;
+  readonly maxPx: number;
 };
 
 export type TimelineRow =
@@ -627,6 +634,44 @@ function countSubtree(entries: readonly ScheduleEntry[], childrenOf: ReadonlyMap
     for (const kid of childrenOf.get(cur.item.id) ?? []) stack.push(kid);
   }
   return seen.size;
+}
+
+export function resolveTimelineLeft(
+  roomPx: number,
+  emPx: number,
+  preferredPx: number | null,
+  dayCount: number,
+): TimelineLeftBounds {
+  const em = emPx > 0 && Number.isFinite(emPx) ? emPx : 16;
+  const leftLeastEm = 10;
+  const leftDefaultEm = 14;
+  const leftMaxEm = 36;
+  const axisLeastEm = 16;
+  const splitterPx = 8;
+  const minPx = Math.round(leftLeastEm * em);
+  const innerPx = roomPx > 0 ? Math.max(0, roomPx - splitterPx) : 0;
+  const maxPx = innerPx > 0
+    ? Math.max(minPx, Math.min(Math.round(leftMaxEm * em), innerPx - Math.round(axisLeastEm * em)))
+    : Math.round(leftMaxEm * em);
+  if (preferredPx !== null && Number.isFinite(preferredPx)) {
+    return {
+      widthPx: Math.max(minPx, Math.min(maxPx, Math.round(preferredPx))),
+      minPx,
+      maxPx,
+    };
+  }
+  const roomEm = innerPx > 0 ? innerPx / em : leftDefaultEm + axisLeastEm;
+  const axisNeedEm = Math.max(axisLeastEm, (dayCount * (dayCount <= 14 ? 42 : 28)) / em);
+  const shared = giveWay(
+    [{ need: leftDefaultEm, least: leftLeastEm }, { need: axisNeedEm, least: axisLeastEm }],
+    roomEm,
+  );
+  const autoPx = shared ? Math.round(shared[0]! * em) : minPx;
+  return {
+    widthPx: Math.max(minPx, Math.min(maxPx, autoPx)),
+    minPx,
+    maxPx,
+  };
 }
 
 export function timelineConnectors(

@@ -841,11 +841,12 @@
   .orbit-schedule-bar-title {
     flex: 1 1 0;
     min-inline-size: 0;
-    display: -webkit-box;
+    white-space: nowrap;
     overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 1;
-    overflow-wrap: anywhere;
+  }
+
+  .orbit-schedule-bar-title[hidden] {
+    display: none;
   }
 
   .orbit-schedule-handle {

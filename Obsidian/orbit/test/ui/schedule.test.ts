@@ -11,6 +11,7 @@ import {
   indexSchedule,
   layoutWeekSpans,
   planMove,
+  resolveTimelineLeft,
   stepAnchor,
   timelineConnectors,
   weekdayOrder,
@@ -239,4 +240,24 @@ test("multi-week tasks produce one spanning bar per week even when overlapping a
   for (const w of perWeek) {
     assert.equal(w.bars.some(b => b.entry.item.id === "day-1"), false);
   }
+});
+
+test("timeline name column uses shared width sharing and clamps manual resize within room", () => {
+  const wide = resolveTimelineLeft(1100, 16, null, 14);
+  assert.equal(wide.minPx, 160);
+  assert.ok(wide.widthPx >= 160 && wide.widthPx <= 224);
+  assert.ok(wide.maxPx >= 500);
+
+  const tight = resolveTimelineLeft(520, 16, null, 14);
+  assert.ok(tight.widthPx > 160 && tight.widthPx < wide.widthPx);
+  assert.ok(tight.maxPx <= 520 - 8 - 256);
+
+  const floor = resolveTimelineLeft(400, 16, null, 14);
+  assert.equal(floor.widthPx, 160);
+
+  const dragged = resolveTimelineLeft(1100, 16, 440, 14);
+  assert.equal(dragged.widthPx, 440);
+
+  const clamped = resolveTimelineLeft(1100, 16, 9999, 14);
+  assert.equal(clamped.widthPx, clamped.maxPx);
 });

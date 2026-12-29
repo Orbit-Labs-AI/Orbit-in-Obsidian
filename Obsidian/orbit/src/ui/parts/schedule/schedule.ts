@@ -25,7 +25,7 @@ import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import {
   addDays, buildMonthWeeks, buildTimelineDays, buildTimelineRows, buildWeekDays, clampDay,
   daysBetween, formatDay, formatRangeTitle, formatShortDay, formatSpokenDay, indexSchedule, inRange,
-  isDay, isWeekend, layoutWeekSpans, monthStart, moveVerb, normalizeWeekStart, parseIsoParts, planMove, stepAnchor, timelineConnectors,
+  isDay, isWeekend, layoutWeekSpans, monthStart, moveVerb, normalizeWeekStart, parseIsoParts, planMove, resolveTimelineLeft, stepAnchor, timelineConnectors,
   todayDay, weekdayHeader, weekdayOf, weekdayOrder,
   type Day, type DayMark, type MoveRequest, type ScheduleCanMove, type ScheduleEntry, type ScheduleGroup,
   type ScheduleItem, type ScheduleMode, type ScheduleMove, type ScheduleMoveOutcome, type TimelineRow,
@@ -71,8 +71,7 @@ const NARROW_PX = 520;
 const MONTH_CAP = 3;
 const WEEK_CAP = 12;
 const LEFT_MIN = 160;
-const LEFT_MAX = 420;
-const LEFT_DEFAULT = 216;
+const LEFT_MAX = 640;
 const DAY_COL_PX = 42;
 const WEEK_COL_PX = 28;
 const TIMELINE_ROW_PX = 36;
@@ -236,10 +235,11 @@ export const Schedule = component({
   const ownAnchor = state<Day>(initialToday);
   const scale = state<string>(kept.scale ?? "day");
   const activeScale = derived<TimelineScale>(() => scale.value === "week" ? "week" : "day");
-  const leftWidth = state<number>(kept.left ?? LEFT_DEFAULT);
+  const customLeft = state<number | null>(kept.left ?? null);
   const folded = state<ReadonlySet<string>>(new Set(kept.folded ?? []));
   const overdueOpen = state<boolean>(kept.overdueOpen ?? false);
   const width = state(0);
+  const emPx = state(16);
   const dragging = state<DragPreview | null>(null);
   const said = state<string>("");
 
@@ -262,7 +262,7 @@ export const Schedule = component({
     ui.host.keep.write(keepKey, {
       mode: curMode,
       scale: activeScale.peek(),
-      left: leftWidth.peek(),
+      ...(customLeft.peek() !== null ? { left: customLeft.peek() } : {}),
       folded: [...folded.peek()].slice(-200),
       overdueOpen: overdueOpen.peek(),
     });
@@ -340,10 +340,15 @@ export const Schedule = component({
     return indexSchedule(items, resolvedToday.value, from, to);
   });
 
+  const timelineLeft = derived(() => {
+    const count = activeScale.value === "day" ? 14 : 28;
+    return resolveTimelineLeft(width.value, emPx.value, customLeft.value, count);
+  });
+
   const timelineColPx = derived<number>(() => {
     const count = activeScale.value === "day" ? 14 : 28;
     const minPx = activeScale.value === "day" ? DAY_COL_PX : WEEK_COL_PX;
-    const avail = Math.max(0, width.value - leftWidth.value - 8);
+    const avail = Math.max(0, width.value - timelineLeft.value.widthPx - 8);
     return avail > 0 ? Math.max(minPx, Math.floor(avail / count)) : minPx;
   });
 
@@ -735,6 +740,8 @@ export const Schedule = component({
   const fitRenderedLabels = () => {
     const rootEl = rootRef.current;
     if (!rootEl) return;
+    const fs = Number.parseFloat(ui.ground.win.peek().getComputedStyle(rootEl).fontSize);
+    if (Number.isFinite(fs) && fs > 0 && Math.abs(fs - emPx.peek()) > 0.25) emPx.value = fs;
     for (const bar of rootEl.querySelectorAll<HTMLElement>(".orbit-schedule-span-bar[data-detailed]")) {
       const meta = bar.querySelector<HTMLElement>("[data-span-meta]");
       const title = bar.querySelector<HTMLElement>(".orbit-schedule-span-title");
@@ -742,6 +749,14 @@ export const Schedule = component({
       meta.hidden = false;
       if (title.scrollWidth > title.clientWidth + 1 || bar.scrollWidth > bar.clientWidth + 1) {
         meta.hidden = true;
+      }
+    }
+    for (const bar of rootEl.querySelectorAll<HTMLElement>(".orbit-schedule-bar")) {
+      const title = bar.querySelector<HTMLElement>(".orbit-schedule-bar-title");
+      if (!title) continue;
+      title.hidden = false;
+      if (title.scrollWidth > title.clientWidth + 1) {
+        title.hidden = true;
       }
     }
   };
@@ -755,6 +770,8 @@ export const Schedule = component({
     }
     watched = true;
     width.value = rootEl.clientWidth;
+    const fs = Number.parseFloat(ui.ground.win.peek().getComputedStyle(rootEl).fontSize);
+    if (Number.isFinite(fs) && fs > 0) emPx.value = fs;
     ui.life.size(rootEl, box => { width.value = box.width; });
 
     hint(ui.ground, ui.life, rootEl, {
@@ -766,7 +783,7 @@ export const Schedule = component({
         if (entry) {
           const titleEl = part.querySelector<HTMLElement>(".orbit-schedule-chip-title, .orbit-schedule-span-title, .orbit-schedule-bar-title, .orbit-schedule-tree-text");
           const parts: string[] = [];
-          if (!titleEl || isCut(titleEl) || entry.span || entry.conflict || entry.item.locked) parts.push(entry.item.title);
+          if (!titleEl || titleEl.hidden || isCut(titleEl) || entry.span || entry.conflict || entry.item.locked) parts.push(entry.item.title);
           const spanText = formatItemSpan(entry, lang, resolvedToday.peek());
           if (spanText) parts.push(spanText);
           if (entry.conflict) parts.push(inLanguage(entry.conflict, lang));
@@ -784,13 +801,15 @@ export const Schedule = component({
 
       const splitter = target.closest<HTMLElement>(".orbit-schedule-splitter");
       if (splitter) {
-        const startW = leftWidth.peek();
+        const startBounds = timelineLeft.peek();
+        const startCustom = customLeft.peek();
         return {
           move(dx) {
-            leftWidth.value = Math.max(LEFT_MIN, Math.min(LEFT_MAX, Math.round(startW + dx)));
+            const bounds = timelineLeft.peek();
+            customLeft.value = Math.max(bounds.minPx, Math.min(bounds.maxPx, Math.round(startBounds.widthPx + dx)));
           },
           drop() { saveKept(); },
-          cancel() { leftWidth.value = startW; },
+          cancel() { customLeft.value = startCustom; },
         };
       }
 
@@ -1366,7 +1385,8 @@ export const Schedule = component({
     const todayIndex = days.indexOf(today);
     const connectors = timelineConnectors(rows, rangeStart, days.length);
     const bodyHeight = Math.max(rowPx, rows.length * rowPx);
-    const leftW = leftWidth.value;
+    const leftBounds = timelineLeft.value;
+    const leftW = leftBounds.widthPx;
     const activeDrag = dragging.value;
     const canEdit = Boolean(ui.props.value.onMove);
 
@@ -1421,13 +1441,26 @@ export const Schedule = component({
         role: "separator",
         "aria-orientation": "vertical",
         "aria-valuenow": leftW,
-        "aria-valuemin": LEFT_MIN,
-        "aria-valuemax": LEFT_MAX,
+        "aria-valuemin": leftBounds.minPx,
+        "aria-valuemax": leftBounds.maxPx,
         tabIndex: 0,
+        onDblClick: () => {
+          const tree = rootRef.current?.querySelector<HTMLElement>(".orbit-schedule-tree");
+          if (!tree) return;
+          let widest = leftBounds.minPx;
+          for (const el of tree.querySelectorAll<HTMLElement>(".orbit-schedule-tree-text")) {
+            const row = el.closest<HTMLElement>(".orbit-schedule-tree-row");
+            const extra = row ? row.getBoundingClientRect().left - tree.getBoundingClientRect().left + 56 : 56;
+            widest = Math.max(widest, Math.ceil(el.scrollWidth + extra));
+          }
+          customLeft.value = Math.max(leftBounds.minPx, Math.min(leftBounds.maxPx, widest));
+          saveKept();
+        },
         onKeyDown: (event: KeyboardEvent) => {
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();
-            leftWidth.value = Math.max(LEFT_MIN, Math.min(LEFT_MAX, leftWidth.peek() + (event.key === "ArrowRight" ? 16 : -16)));
+            const step = Math.round(emPx.peek());
+            customLeft.value = Math.max(leftBounds.minPx, Math.min(leftBounds.maxPx, timelineLeft.peek().widthPx + (event.key === "ArrowRight" ? step : -step)));
             saveKept();
           }
         },
