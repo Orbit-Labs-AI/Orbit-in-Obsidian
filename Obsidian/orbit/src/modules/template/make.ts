@@ -1,10 +1,9 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
-import { documentModule, ensureFile, fileKey } from "../../contracts/document.ts";
+import { ensureFile, fileKey } from "../../contracts/document.ts";
 import { identityReads } from "../../contracts/identity.ts";
 import { createTask, taskModule, type Assignee } from "../../contracts/task.ts";
 import {
   createNote, insertTemplate, keepRun, templateRuns,
-  type PlannedTask,
 } from "../../contracts/template.ts";
 import { digest, Refusal, type Context, type Eye, type Key, type Of, type Speaker } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
@@ -79,26 +78,22 @@ async function createPlannedTasks(
   turn: Eye & Speaker,
   runId: string,
   notePath: string,
-  planned: readonly PlannedTask[],
+  managed: ManagedNotes,
+  version: string,
+  filled: FilledTemplate,
   chosenLines: readonly number[] | undefined,
   existingActs: readonly string[],
   existingTasks: readonly Key<"task">[],
-): Promise<{ readonly acts: string[]; readonly tasks: Key<"task">[] }> {
+): Promise<{ readonly acts: string[]; readonly tasks: Key<"task">[]; readonly beforeMarks?: string }> {
   const chosen = chosenLines ? new Set(chosenLines) : null;
-  const todo = planned.filter(item => !chosen || chosen.has(item.line));
+  const todo = filled.tasks.filter(item => !chosen || chosen.has(item.line));
   if (!todo.length || !context.isOn(taskModule)) {
     return { acts: [...existingActs], tasks: [...existingTasks] };
   }
 
-  let ensuredFile: Key<"file"> | undefined;
-  if (context.isOn(documentModule)) {
-    try {
-      const ensured = await turn.call(ensureFile, { path: notePath });
-      if (ensured.out.file) ensuredFile = ensured.out.file;
-    } catch {
-    }
-  }
-
+  const note = await managed.read({ file: notePath }, turn);
+  const { out: { file } } = await turn.call(ensureFile, { path: notePath });
+  const lines = filled.text.split("\n");
   const acts = [...existingActs];
   const tasks = [...existingTasks];
 
@@ -106,13 +101,18 @@ async function createPlannedTasks(
     const item = todo[i]!;
     if (i < tasks.length) continue;
     const assignees = resolveAssignees(context, item.assignees);
+    const raw = lines[item.line - 1]!;
+    const scope = readRegister(context)?.privacy(notePath, turn);
+    if (!scope || scope === "unknown") throw new Refusal("private", createNote.refuses.private);
     const created = await turn.call(
       createTask,
       {
         title: item.title,
         ...(item.due ? { due: item.due } : {}),
         ...(assignees ? { assignees } : {}),
-        ...(ensuredFile ? { files: [ensuredFile] } : {}),
+        private: scope === "private",
+        files: [file],
+        home: { file, as: "line", at: digest(raw), words: raw.trimStart() },
       },
       { key: `${runId}/task/${item.line}` },
     );
@@ -120,7 +120,7 @@ async function createPlannedTasks(
     if (key && !tasks.includes(key)) tasks.push(key);
     if (created.act && !acts.includes(created.act)) acts.push(created.act);
   }
-  return { acts, tasks };
+  return { acts, tasks, ...(version === note.version && { beforeMarks: digest(note.text) }) };
 }
 
 export function createMaker(context: Context, getManaged: () => ManagedNotes | undefined) {
@@ -210,7 +210,9 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         turn,
         run,
         path,
-        filled.tasks,
+        managed,
+        version,
+        filled,
         input.tasks,
         existing?.acts ?? [],
         existing?.tasks ?? [],
@@ -222,8 +224,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         isNew: true,
         version,
         back: [],
-        acts: doneTasks.acts,
-        tasks: doneTasks.tasks,
+        ...doneTasks,
         state: "done",
         at: nowIso,
       });
@@ -347,7 +348,9 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         turn,
         run,
         targetPath,
-        filled.tasks,
+        managed,
+        version,
+        filled,
         input.tasks,
         existing?.acts ?? [],
         existing?.tasks ?? [],
@@ -360,8 +363,7 @@ export function createMaker(context: Context, getManaged: () => ManagedNotes | u
         was,
         version,
         back,
-        acts: doneTasks.acts,
-        tasks: doneTasks.tasks,
+        ...doneTasks,
         state: "done",
         at: nowIso,
       });

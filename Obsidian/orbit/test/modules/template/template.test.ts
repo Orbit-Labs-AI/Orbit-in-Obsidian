@@ -7,7 +7,8 @@ import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
-import { taskModule, tasks } from "../../../src/contracts/task.ts";
+import { finishSeen, finishTask, taskModule, tasks } from "../../../src/contracts/task.ts";
+import { reconcileNote } from "../../../src/contracts/task-notes.ts";
 import {
   createNote, createTemplate, folderSetting, folderTemplates, getTemplate, insertTemplate, listTemplates, openTemplates,
   templateDialog, templateHost, templateModule, templateRuns, undoTemplate, type TemplateHost,
@@ -284,6 +285,28 @@ test("oversized template answers are refused before create or insert and can be 
   await dev.world.finish(dev.orbit.me.call(createNote, { template: "Long", title: "Copy", answers: { Answer: "A" } }));
   assert.equal(dev.pages.files.get("Copy.md")?.length, 500_000);
   assert.ok(dev.pages.files.get("Copy.md")?.endsWith("\nA"));
+});
+
+test("ticking a template checkbox submits its task and finishing the other task ticks only its own line", { tags: ["template.tasks"] }, async t => {
+  const dev = await openTemplatesEnv({ "Templates/Tide.md": "- [ ] {{task}} Check tide\n- [ ] {{task}} Launch boat 📅 2027-01-01\n- [ ] Leave alone\n" });
+  t.after(() => dev.close());
+  const { me } = dev.orbit;
+  const { out } = await dev.world.finish(me.call(createNote, { template: "Tide", title: "Trip" }));
+  const [check, launch] = out.tasks;
+  assert.ok(check && launch);
+  const { out: { file } } = await dev.world.finish(me.call(ensureFile, { path: out.path }));
+  const text = () => dev.pages.files.get(out.path)!;
+  assert.equal(me.get(tasks, check)?.home?.file, file);
+  dev.pages.outside(out.path, text().replace("[ ] Check tide", "[x] Check tide"));
+  await dev.world.finish(me.call(reconcileNote, { file }));
+  assert.equal(me.get(tasks, check)?.status, "in-review");
+  assert.equal(me.get(tasks, launch)?.status, "todo");
+  const seen = finishSeen([me.get(tasks, launch)!]);
+  await dev.world.finish(me.call(finishTask, seen.input, { ...seen.options, press: dev.orbit.press() }));
+  await dev.world.run();
+  assert.equal(me.get(tasks, launch)?.status, "done");
+  assert.ok(text().includes("- [x] Launch boat 📅 2027-01-01"));
+  assert.ok(text().endsWith("- [ ] Leave alone\n"));
 });
 
 test("template.create-note creates note + tasks idempotently and template.undo reverses or keeps modified notes", {
