@@ -1,6 +1,7 @@
+import assert from "node:assert/strict"
 import { createRequire } from "node:module"
 import { follow } from "../../../src/shared/merge/old/tasks.ts"
-import { apply, locate, merge, type Result, type Clash } from "../../../src/shared/merge/index.ts"
+import { apply, locate, merge, type Kind, type Versions, type Clash } from "../../../src/shared/merge/index.ts"
 import { read } from "../../../src/shared/merge/rows.ts"
 import { space } from "../../../src/shared/merge/keep.ts"
 
@@ -10,10 +11,37 @@ const codec = {
   ...require("../../../../orbit-core/collab/task-note-merge.js"),
   ...require("../../../../orbit-core/collab/task-block.js")
 }
-function chooseOurs(result: Result) {
+
+export function available(r: { published?: string; text: string; conflicts: Clash[] }) {
+  return [r.published ?? r.text, ...r.conflicts.flatMap(c => [c.ours, c.theirs])].join("\n")
+}
+
+type ListResult = { rows: string[]; conflicts: Clash[] }
+export function lists(base: string[] | null, ours: string[], theirs: string[], once: ListResult, again: ListResult) {
+  const original = base?.join("\n") ?? ""
+  for (const [r, left] of [[once, ours], [again, once.rows]] as const) {
+    const choices = available({ text: r.rows.join("\n"), conflicts: r.conflicts })
+    for (const id of [...left, ...theirs].join("\n").match(/[a-z]{3}/g) ?? []) {
+      if (!original.includes(id)) assert.ok(choices.includes(id), id)
+    }
+  }
+  return [once, again]
+}
+
+function publish(kind: Kind, input: Versions, path?: string) {
+  const result = merge(kind, input)
+  const peer = merge(kind, { ...input, ours: input.theirs, theirs: input.ours })
+  assert.ok(result.text === peer.text, "Devices published different bytes")
+  if (kind !== "json" && kind !== "canvas") assert.ok(!result.clashes.some(c => c.reason === "unsafe"))
+  if (path) compare?.(kind, input, result, path)
+  const swapped = input.theirs < input.ours
   let text = result.text, shift = 0
   const clashes = result.clashes.map(c => {
-    if (c.reason === "managed") return c
+    if (c.reason === "managed") {
+      assert.ok(apply(text, c, "ours") === null)
+      return swapped ? { ...c, ours: c.theirs, theirs: c.ours } : c
+    }
+    assert.ok(apply(result.text, c, "theirs") !== null, "A fresh incoming choice must apply")
     const chosen = apply(text, c, "ours")
     if (chosen === null) throw new Error("Cannot apply a fresh " + c.kind + " choice: " + JSON.stringify(c))
     const from = c.from + shift
@@ -21,20 +49,19 @@ function chooseOurs(result: Result) {
     text = chosen
     return c.kind === "json" ? c : { ...c, ...locate(text, from, from + c.ours.length) }
   })
-  return { ...result, text, clashes }
+  return { published: result.text, text, clashes }
 }
 
 type File = { path: string; base: Buffer | null; ours: Buffer; theirs: Buffer }
 export function mergeFile({ path, base, ours, theirs }: File) {
   const kind = path.endsWith(".md") ? "note" : path.endsWith(".txt") ? "text" : path.endsWith(".json") ? "json" : "lines"
   const input = { base: base?.toString() ?? null, ours: ours.toString(), theirs: theirs.toString(), tasks: { path, codec } }
-  const value = chooseOurs(merge(kind, input))
-  compare?.(kind, input, value, path)
-  return { content: Buffer.from(value.text), conflicts: value.clashes.map(c => ({ ...c, base: c.base.replaceAll("\r\n", "\n"), ours: c.ours.replaceAll("\r\n", "\n"), theirs: c.theirs.replaceAll("\r\n", "\n") })) }
+  const value = publish(kind, input, path)
+  return { published: value.published, content: Buffer.from(value.text), conflicts: value.clashes.map(c => ({ ...c, base: c.base.replaceAll("\r\n", "\n"), ours: c.ours.replaceAll("\r\n", "\n"), theirs: c.theirs.replaceAll("\r\n", "\n") })) }
 }
 
 export function mergeText(base: string, ours: string, theirs: string) {
-  const result = chooseOurs(merge("text", { base, ours, theirs }))
+  const result = publish("text", { base, ours, theirs })
   return { text: result.text, conflicts: result.clashes }
 }
 

@@ -2,29 +2,37 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Use `merge(kind, { base, ours, theirs })` from [index.ts](index.ts) to join two strings that descend from the same text. The result has `text`, `clashes`, `origin` and `steps`. It does not read files, choose a carrier, check permissions or write a note.
+Call [`merge(kind, { base, ours, theirs })`](index.ts) with two versions of the same original. It returns `text`, `clashes`, `origin` and `steps`. It does not read files, choose a carrier, check permissions or write a note.
 
-- `note` reads the shared Markdown tree. It keeps comments and other gaps between properties, matches properties by key, treats tags and other set fields as sets, aligns headings and list items, recounts automatic numbers and ignores table padding when matching rows. It keeps code and formula lines intact. A generated review banner is special only when its request, reviewers, wording and fold match.
-- `text` aligns lines and then words within likely edits. A date or amount is one token. If a sentence moved into a disputed passage, the merge checks what would disappear before accepting a deletion.
-- `lines` never combines words within a line.
-- `json` and `canvas` match object keys and arrays of objects with unique IDs, including nodes and edges. Other arrays are single values. When both sides change a collection, surviving keys and IDs follow the base order, then new ones sort by name. Equivalent decimal spellings are accepted. Invalid or lossy JSON is held whole.
+- `note` reads changed passages with the shared Markdown parser. It matches headings, list items and table rows, renumbers automatic lists and keeps code and formulas line-based. Properties merge by key. Plain list additions combine; competing quoted names, comments inside values and block scalars remain whole choices. Only valid days and UTC timestamps compete by time. A repeated key can put the properties in question without blocking body edits.
+- `text` matches lines, then words. Dates and amounts are single tokens. `lines` compares whole lines only.
+- `json` and `canvas` match object keys and arrays of objects with unique IDs, including nodes and edges. Other arrays are single values. Surviving keys and IDs keep their original order; new ones sort by name. Equivalent decimals are accepted. Invalid or lossy JSON stays whole.
 
-An unchanged side yields the other string byte for byte; identical edits stand once. Swapping the sides leaves the published bytes unchanged. Only `preview` gives the local draft priority over the other one, including for line endings and insertion order. Never publish a preview as a converged result. For ordinary files, a mixed draft is checked against each input. If a retry would change its bytes, `unsafe` holds the two originals for review. This can cost two extra merges. The old managed-task codec controls its own retries. A unilateral deletion removes unchanged material; additions belong in the text or a clash. The [law tests](../../../test/shared/merge/laws.test.ts) and [replay tests](../../../test/shared/merge/replay.test.ts) check generated cases, not every possible history.
+An unchanged side yields the other string byte for byte. Equal changes stand once. Swapping the sides leaves the published bytes unchanged. An uncontested deletion stands; additions belong in the text or a question. A retry with an old base can ask again or change the draft. It does not veto the first merge. Carry the actual common version forward. See the [laws](../../../test/shared/merge/laws.test.ts) and [retry cases](../../../test/shared/merge/replay.test.ts).
 
-Use `base: null` when the origin is missing and `unrelated: true` when it is known to be wrong. An empty string is a real origin. When one save extends the other, no common word or just one distinct Han character in a nonempty base signals an unrelated origin. Without an origin a containing version wins; otherwise both are held. Text alone cannot establish ancestry.
+Use `base: null` for a missing original and `unrelated: true` for a known mismatch. An empty string is a real original. If one save extends the other and the longer one does not contain the original, no shared word or just one shared Han character suggests a mismatch. Without an original a containing version wins; otherwise both are held. Text alone cannot prove ancestry.
 
-A clash names the reason, versions, UTF-16 range, quote and context or a JSON pointer. `apply(current, clash, "ours" | "theirs" | "base")` returns the new text or `null` if the target changed or cannot be located uniquely. Context stops before the next clash, so choices can be made in either order. Repeated targets also carry an occurrence index and count. Keep the record on refusal. Authorize the choice before writing.
+A clash records the reason, three versions and a UTF-16 range with quote and context, or a JSON pointer. Store the document kind, original version, writer and time alongside it. [`apply(current, clash, "ours" | "theirs" | "base")`](index.ts) can follow a moved passage. Context stops at nearby questions. A repeated target has an occurrence index and count. Keep the record if the target changed or is ambiguous (`null`); for a whole-file question, merge afresh. Check permission before writing.
 
-`steps` counts alignment inputs, candidate matches, boundary probes and structured visits. A single prose edit can skip unchanged Markdown, including inline code and tables. A possible open block requires checking its prefix; a spanning block can force a full parse. Comparing and emitting whole strings still takes linear work.
+[`cut.ts`](cut.ts) skips common stretches before aligning changed passages. `steps` counts probes, alignment inputs, candidate matches and structured visits. Two sparse edits need not align the intervening paragraphs. Reading and emitting strings still cost time proportional to their length. A spanning block may need a full parse.
 
-Review these cases by hand:
+Review moved sections by hand: a line can stay under an old heading, appear twice or return after deletion from a moved list. Adding a column and a row together can leave a short row. Choosing a whole paragraph can undo a separate sentence edit in it.
 
-- Moving a section while another writer changes it can leave a line under its old heading or retain both copies.
-- Adding a column and a row concurrently can leave that row one cell short.
-- Choosing a whole disputed paragraph can undo a separate sentence edit in it.
-
-To add a kind, extend `Kind` in [types.ts](types.ts), dispatch it in [index.ts](index.ts), define its safe choice and add it to the seeded laws. Run `node --test --test-timeout=20000 Obsidian/orbit/test/shared/merge/*.test.ts` at the repository root.
+To add a kind, extend [`Kind`](types.ts), dispatch it in [index.ts](index.ts), define its safe choice and add it to the seeded laws. Run `node --test --test-timeout=20000 Obsidian/orbit/test/shared/merge/*.test.ts` from the repository root.
 
 ## Older builds
 
-Managed task pages need the old format's codec via `tasks`. Without it, a contested page stays whole. [tasks.ts](tasks.ts) follows an edit to a matching task in another page, with both texts provided by the caller. The owner checks rights and relations. Ordinary text choices cannot change a managed record.
+Managed task pages require the old codec via `tasks`. Without it, a contested page stays whole. [Task moves](old/tasks.ts) take both pages as input. The owner checks rights and relations; ordinary text choices cannot change managed records. The [review banner](old/review.ts) needs a matching request, reviewers, wording and fold.
+
+The [compatibility tests](../../../test/shared/merge/legacy-cases.ts) use the dev.23 inputs with the publishing function and real choices. The following expectations differ or are no longer required. Stronger checks that still pass remain in place.
+
+| Cases | Rule |
+| --- | --- |
+| Concurrent additions, formatting and task cards | Both devices use the same order and visible version, not the local one. |
+| text-merge 3 and replay tests | A retry can ask again. Check that additions survive. |
+| text-merge 4, 5, 6, 11, 17, 18, 28, 30 | Similar rows or a shared replacement need not cause a question when both edits fit. |
+| text-merge 23, 27 | The question may include a gap. Deleted parents need not return. |
+| text-merge 31–33, 37, 43–45; text-kept 1, 2, 4–8, 12–17, 20 | A fragment, rewording or repeated copy may be in a choice rather than restored to the draft. Following moves is separate work. |
+| text-numbers 4, 9, 11 | A choice uses its author's number. An unclosed fence may require a question. |
+
+File deletion, binary copies, copy names, cross-device task scenarios and review admission belong to the carrier. A quoted fence with a lazy continuation follows the shared parser, covered by [choices.test.ts](../../../test/shared/merge/choices.test.ts).
