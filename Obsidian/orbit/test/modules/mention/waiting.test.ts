@@ -232,7 +232,7 @@ test("what the page does by itself is no click: nothing is asked, the reason sta
 test("a name that is refused at the press shows the very sentence of whoever refused, in both languages", { tags: ["mention.ask-here", "model.why-not"] }, async () => {
   const { host, win, dispose } = domHost(), note = await new Open(undefined, undefined, host).open(), { from } = await note.pick(), { terms } = note.program, says = { zh: "这个密钥刚刚失效", en: "This key has just expired" };
   let looks = 0;
-  note.program.terms = async (...of) => { if (++looks === 2) throw cannot("unavailable", says); return terms(...of); };
+  note.program.terms = async (...of) => { if (of[0].ask.about[0].on.to === "place" && ++looks === 2) throw cannot("unavailable", says); return terms(...of); };
   await note.press(from);
   assert.deepEqual([looks, note.asked.length, note.waiting, note.stored()], [2, 0, ["a"], 0]);
   const el = win.document.createElement("div"), end = note.panels[0]!.render(el as never, {} as never) as () => void;
