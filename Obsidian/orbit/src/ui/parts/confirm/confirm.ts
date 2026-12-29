@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, h, state, type Child } from "../../component.ts";
-import { claimKeys, openLayer, type Layer } from "../../layers.ts";
+import { claimKeys, focusDialog, openLayer, type Layer } from "../../layers.ts";
 import type { From, Opens } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
@@ -50,7 +50,7 @@ export const Confirm = component({
     element.setAttribute("role", "alertdialog");
     element.setAttribute("aria-labelledby", ui.id("title"));
     element.setAttribute("aria-describedby", ui.id("says"));
-    buttons[spec().tone === "main" ? 1 : 0]!.focus({ preventScroll: true });
+    focusDialog(layer, [slip.current], { target: spec().tone === "main" ? undefined : buttons[0] });
   });
   claimKeys(ui.ground, ui.life, event => event.key === "Escape" && busy.peek());
   const act = async ({ event }: From) => {

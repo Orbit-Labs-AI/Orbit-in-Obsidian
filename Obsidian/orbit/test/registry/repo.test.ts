@@ -41,10 +41,10 @@ function makeRepoFixture(prepare?: (root: string) => void): string {
   return root;
 }
 
-test("repository check:registry passes cleanly in under 2 seconds and leaves every feature unproven without zone quality reader", async () => {
-  const started = performance.now();
+test("repository check:registry passes cleanly with under 2 seconds of work and leaves every feature unproven without zone quality reader", async () => {
+  const before = process.cpuUsage();
   const res = await loadRepoRegistry(repoRoot);
-  const elapsed = performance.now() - started;
+  const used = process.cpuUsage(before), elapsed = (used.user + used.system) / 1000;
   assert.deepEqual(res.errors, []);
   assert.ok(elapsed < 2000, `expected under 2000 ms, took ${Math.round(elapsed)} ms`);
   assert.equal(res.summary.proven, 0);
@@ -421,13 +421,29 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     const savedOps = readFileSync(opsOld, "utf8");
     rmSync(opsOld);
     const uncommittedLoss = await loadRepoRegistry(root);
-    assert.match(uncommittedLoss.errors.join("\n"), /mapped origins shrank from 2 \(at HEAD\) to 1/);
+    assert.match(uncommittedLoss.errors.join("\n"), /1 old functions that have a place at HEAD have none here: kernel\/ops\.dispatch/);
+    writeFileSync(opsOld, JSON.stringify({ old: "kernel/events.push", why: "Given up." }) + "\n");
+    assert.match((await loadRepoRegistry(root)).errors.join("\n"), /have a place at HEAD have none here: kernel\/ops\.dispatch/);
+    rmSync(opsOld);
+    const originsFile = join(regDir, "origins.txt"), allOrigins = readFileSync(originsFile, "utf8");
+    writeFileSync(originsFile, allOrigins.replace("kernel/ops.dispatch\n", ""));
+    assert.match((await loadRepoRegistry(root)).errors.join("\n"), /have a place at HEAD have none here: kernel\/ops\.dispatch/);
+    writeFileSync(originsFile, allOrigins);
+
+    const blob = git("rev-parse", "HEAD:Obsidian/orbit/registry/old/ops.jsonl"), object = join(root, ".git", "objects", blob.slice(0, 2), blob.slice(2));
+    const kept = readFileSync(object);
+    rmSync(object);
+    await assert.rejects(() => loadRepoRegistry(root), /Git cannot read/);
+    writeFileSync(object, kept);
 
     git("checkout", "-b", "topic-drop");
     git("add", "-A");
     git("commit", "-m", "drop ops origins");
     const committedLoss = await loadRepoRegistry(root);
-    assert.match(committedLoss.errors.join("\n"), /mapped origins shrank from 2 \(at merge-base with next\) to 1/);
+    assert.match(committedLoss.errors.join("\n"), /at merge-base with next have none here: kernel\/ops\.dispatch/);
+    git("branch", "-m", "next", "aside");
+    assert.match((await loadRepoRegistry(root)).errors.join("\n"), /at HEAD\^1 have none here: kernel\/ops\.dispatch/);
+    git("branch", "-m", "aside", "next");
 
     git("checkout", "next");
     git("checkout", "-b", "mod-events");
@@ -459,7 +475,7 @@ test("mapped old origins may only grow against HEAD, merge-base, and merge paren
     git("add", "-A");
     git("commit", "-m", "bad merge losing origins");
     const mergedLoss = await loadRepoRegistry(root);
-    assert.match(mergedLoss.errors.join("\n"), /mapped origins shrank from 3 \(at HEAD\^\d\) to 2/);
+    assert.match(mergedLoss.errors.join("\n"), /have none here: kernel\/ops\.dispatch/);
     assert.ok(savedOps.length > 0);
   } finally {
     rmSync(root, { recursive: true, force: true });

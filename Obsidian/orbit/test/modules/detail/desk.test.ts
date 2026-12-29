@@ -663,8 +663,9 @@ test("a kept page belongs to who wrote it and to the workspace: nobody else is o
   const bob = await next("bob");
   deepStrictEqual([bob.desk.waiting.peek(), await world.finish(bob.desk.resume(page.key)), bob.desk.top], [[], false, null]);
   await world.finish(bob.desk.forget(page.key));
-  await rejects(world.finish(bob.me.call(keepBlank, { blank: page.key, by: "task.create", values: { title: "Bob's" }, sent: false })), { code: "missing" });
-  await rejects(world.finish(bob.me.call(dropBlank, { blank: page.key }, { expect: bob.me.get(blanks, page.key)!.$.revision })), { code: "missing" });
+  strictEqual(bob.me.get(blanks, page.key), undefined);
+  await world.finish(bob.me.call(keepBlank, { blank: page.key, by: "task.create", values: { title: "Bob's" }, sent: false }));
+  await world.finish(bob.me.call(dropBlank, { blank: page.key }, { expect: bob.me.get(blanks, page.key)!.$.revision }));
   await bob.device.close();
   const elsewhere = await next("ada", "Another team");
   deepStrictEqual(elsewhere.desk.waiting.peek(), []);

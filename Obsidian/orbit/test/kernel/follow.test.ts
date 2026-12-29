@@ -1,4 +1,4 @@
-import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { commentToTask, comments, postComment, solveComment } from "../kit/world/contracts/comments.ts";
 import { changeTask, completed, createTask, tasks } from "../kit/world/contracts/tasks.ts";
@@ -73,7 +73,10 @@ test("a device that lost its memory is a new one: it knows everything again and 
   const state = mac.orbit.store.state(), device = mac.orbit.store.device;
   await mac.close();
   mac.local.put("kernel/head.json", "{ torn");
-  await rejects(mac.open(), SyntaxError);
+  await mac.open();
+  await world.finish(mac.orbit.still());
+  strictEqual(rang.length, 1);
+  await mac.close();
   for (const name of mac.local.names()) await world.finish(mac.local.remove(name));
   await mac.open();
   for (const name of ["tasks", "comments"]) await world.finish(mac.orbit.part(name).start());

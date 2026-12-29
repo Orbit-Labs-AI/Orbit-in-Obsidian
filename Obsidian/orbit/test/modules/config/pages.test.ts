@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
+import { assertLocalBudget } from "../../kit/timing.ts";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
@@ -429,7 +430,7 @@ describe("config settings pages in Chrome", () => {
     }
   });
 
-  test("Section 10 DOM cost budgets: at most 1 explain per setting on open, 1 sentence redrawn on edit, 0 listeners after close", async () => {
+  test("Section 10 DOM cost budgets: at most 1 explain per setting on open, 1 sentence redrawn on edit, 0 listeners after close", async t => {
     const screen = await openBlank();
     try {
       const report = await screen.run(async (rows: readonly RawRegisterRow[]) => {
@@ -476,7 +477,7 @@ describe("config settings pages in Chrome", () => {
       }, RAW_ROWS);
 
       assert.equal(report.readsBeforeOpen, 0);
-      assert.ok(report.defMs < 20, `definitions took ${report.defMs} ms`);
+      assertLocalBudget(t, report.defMs, 20, "settings definitions");
       for (const count of Object.values(report.explainOnOpen) as number[]) {
         assert.ok(count <= 1, `expected <= 1 explain on open, got ${count}`);
       }

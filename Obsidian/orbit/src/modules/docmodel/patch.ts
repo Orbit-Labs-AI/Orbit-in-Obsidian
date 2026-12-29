@@ -25,7 +25,9 @@ interface Step {
 }
 type Landed = (change: Change) => Span
 
-const bare = (text: string) => text.replace(/\r\n?/g, "\n").replace(/^(?:[ \t]*\n)+/, "").replace(/\s+$/, "")
+const unix = (text: string) => text.replace(/\r\n?/g, "\n")
+/** Without the blank lines around it. Everything else is written as it was given. */
+const bare = (text: string) => text.replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "")
 const pathOf = (tree: MarkdownTree, block: Block | null): string => { let path = ""; for (let at = block; at; at = tree.locate(at).parent) path += `${at.kind}/`; return path }
 const isRows = (text: string) => text.split("\n").every(line => /^[ \t]*\|.*\|[ \t]*$/.test(line))
 const readAlone = (alone: MarkdownTree, path: string) => (path.startsWith("row/") ? alone.text.split("\n").map(() => path) : unitsOf(alone).all.map(({ block }) => pathOf(alone, block) + path))
@@ -107,7 +109,8 @@ function fillings(tree: MarkdownTree, from: number, to: number): readonly [Spot,
   return runs.map(run => spotOf(run)) as unknown as [Spot, ...Spot[]]
 }
 
-function step(tree: MarkdownTree, resolve: (place: Place) => Proven, edit: Edit, index: number, loose: boolean): Step {
+function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit, index: number, loose: boolean): Step {
+  const edit = asked.do === "words" ? { ...asked, find: unix(asked.find), text: unix(asked.text) } : "text" in asked ? { ...asked, text: unix(asked.text) } : asked
   const target = (at: Place, exact: boolean) => (at.includes("/") ? targetOf(tree, resolve, at, index, exact) : null)
   const beside = (after: MarkdownTree, moves: Edits, at: { block: Block; where: Where } | null): { at: Place; where: Where } => {
     if (!at) return { at: HERE as string as Place, where: "end" }
@@ -189,7 +192,7 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, edit: Edit,
     const dest = target(edit.at, false)
     if (dest && dest.blocks.length === 1 && dest.blocks[0].kind === "cell") throw new Refused({ edit: index, why: "spills" })
     const text = bare(edit.text), { change, start, path } = insertion(tree, index, dest, edit.where, text, loose)
-    if (!text) throw new Refused({ edit: index, why: "broken" })
+    if (!text.trim()) throw new Refused({ edit: index, why: "broken" })
     return {
       changes: [change], named: [{ from: change.from, to: change.from }], inside: null, fresh: [{ of: change, alone: parse(text), path }],
       back: (after, _, landed) => { const { from, to } = landed(change); return fillings(after, from + start - change.from, to).map(spot => ({ do: "remove", at: placeOf(after, HERE, spot) })) },
@@ -203,8 +206,9 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, edit: Edit,
     const cell = spot.blocks[0], col = columnOf(tree, cell), loc = tree.locate(cell), row = loc.parent!
     if (!col || !row) throw new Refused({ edit: index, why: "spills" })
     const rowOwn = tree.locate(row).own, span = spot.words ?? { from: loc.from, to: loc.to }, source = tree.text.slice(span.from, span.to)
-    const text = edit.text.replace(/\r\n?/g, "\n").trim()
+    const text = spot.words ? edit.text : bare(edit.text).replace(/^[ \t]+|[ \t]+$/g, "")
     if (text.includes("\n")) throw new Refused({ edit: index, why: "spills" })
+    if (!spot.words && text !== text.trim()) throw new Refused({ edit: index, why: "broken" })
     const change = { ...span, insert: text }
     return {
       changes: [change], named: [rowOwn], inside: rowOwn,
@@ -223,9 +227,8 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, edit: Edit,
   const source = spot.words || spot.section || spot.blocks.length > 1 ? undress(tree.text.slice(span.from, span.to), prefix) : tree.source(spot.blocks[0])
   if (edit.do === "replace") {
     if (!edit.text.isWellFormed()) throw new Refused({ edit: index, why: "broken" })
-    const block = spot.blocks[0], number = block.kind === "item" && block.number !== null ? String(block.number) : null
-    const text = number === null ? bare(edit.text) : bare(edit.text).replace(/^\d+/, number)
-    if (!text) throw new Refused({ edit: index, why: "broken" })
+    const block = spot.blocks[0], text = spot.words ? edit.text : bare(edit.text)
+    if (!(spot.words ? text : text.trim())) throw new Refused({ edit: index, why: "broken" })
     const change = { ...span, insert: loose && !spot.words ? `\n${prefix}${dress(text, prefix)}\n${prefix.trimEnd()}` : dress(text, prefix) }, own = tree.locate(block).own
     return {
       changes: [change], named: [spot.words ? own : span], inside: spot.words ? own : null, fresh: spot.words ? [] : [{ of: change, alone: parse(text), path: block.kind === "row" && isRows(text) ? pathOf(tree, block) : parentPath(tree, block), ownIds: idsInSpan(tree, span) }],
