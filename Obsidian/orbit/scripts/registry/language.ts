@@ -37,6 +37,7 @@ const names: Readonly<Record<string, string>> = {
   MB: "The unit of file size",
   A4: "The paper size",
   iOS: "Apple's phone operating system",
+  Windows: "The operating system that reserves these file names",
   Android: "The mobile operating system",
   WebView: "The mobile rendering component",
   Anthropic: "The model provider",
