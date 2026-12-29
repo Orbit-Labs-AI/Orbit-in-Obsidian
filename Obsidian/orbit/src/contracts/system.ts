@@ -31,7 +31,7 @@ export type DiagnosticRow = Of<typeof diagnosticRow>;
 export const logLimit = 500;
 export const deviceLog = collection({
   id: "system.device-log", feature: log, name: { zh: "本机日志", en: "Device log" },
-  place: "device", key: { month: text(7) }, most: 3, fields: { rows: list(diagnosticRow, logLimit) },
+  place: "device", key: { month: text(7) }, most: 3, fields: { rows: list(diagnosticRow, logLimit), through: whole(0, Number.MAX_SAFE_INTEGER) },
 });
 export const recordHealth = service<{ watch(show: (aside: number) => void): Stop }>("system.record-health", {
   zh: "当前设备无法检查记录。", en: "This device cannot check the records.",
@@ -55,7 +55,7 @@ export const flush = operation({
   id: "system.flush", feature: query, does: "write", silent: true, agent: "may",
   name: { zh: "立即保存日志", en: "Save the log now" },
   what: { zh: "把尚未保存的诊断记录写入这台设备。", en: "Save pending diagnostic entries on this device." },
-  input: shape({}), writes: [writes(deviceLog, { create: true, fields: ["rows"] })], example: { input: {} },
+  input: shape({}), writes: [writes(deviceLog, { create: true, fields: ["rows", "through"] })], example: { input: {} },
 });
 export const copyReport = operation({
   id: "system.copy-report", feature: query, does: "reach", agent: "never", uses: [clipboard],

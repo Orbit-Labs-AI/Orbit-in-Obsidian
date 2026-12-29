@@ -50,7 +50,7 @@ const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 
 test("system.diagnostics-log keeps the device log in Advanced even without telemetry, and health on Maintenance", () => {
   const parts: SettingsPartItem[] = ["system.state", "system.log"].map(id => ({
-    id, module: "system", data: { id }, code: undefined, async load() { throw Error("not opened"); },
+    id, module: "system", data: { id, at: id === "system.state" ? "maintenance" : "maintenance/tools", order: 1 }, code: undefined, async load() { throw Error("not opened"); },
   }));
   const { stay } = createStandinStay({ workspace: { kind: "solo" }, modules: [], parts });
   const groups = buildTabGroups({ host: fakeHost(), stay, modules: [], parts });

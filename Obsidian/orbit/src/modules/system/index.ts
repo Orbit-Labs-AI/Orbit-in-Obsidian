@@ -1,0 +1,39 @@
+import { clipboard } from "../../contracts/services.ts";
+import { diagnostic, flush, logDialog, problems, recordHealth, systemModule } from "../../contracts/system.ts";
+import { implement, leaving } from "../../kernel/index.ts";
+import { DeviceLog } from "./log.ts";
+
+export default implement(systemModule, context => {
+  const log = new DeviceLog(context);
+  context.hear(diagnostic, (entry, from) => {
+    if (log.record(entry, Math.floor(context.now()))) context.work.once("save-log", "idle", async caller => { await caller.call(flush, {}); }, from);
+  });
+  context.hear(leaving, async (_, caller) => {
+    if (log.stats(context).pending) await caller.call(flush, {});
+  });
+  if (context.has(recordHealth)) context.defer(context.use(recordHealth).watch(count =>
+    context.emit(diagnostic, { step: "store.aside", count, level: count ? "warning" : "resolved" })));
+
+  return {
+    operations: {
+      recent: filter => log.recent(filter),
+      stats: (_, eye) => log.stats(eye),
+      flush: tx => log.save(tx),
+      copyReport: { async run(_, turn) {
+        await context.use(clipboard, turn).write({ text: log.recent().map(row => JSON.stringify(row)).join("\n") });
+      } },
+    },
+    gives: {
+      "system.status": (stay, show) => {
+        const stop = log.watch(() => show({ words: log.aside ? stay.say({ zh: "Orbit 有记录暂时读不了", en: "Orbit: unread records" }) : "", tone: "quiet" }));
+        stay.signal.addEventListener("abort", stop, { once: true });
+      },
+      "system.state": (_, show) => log.watch(() => show(log.aside ? [{
+        kind: "item", id: "system.unread", icon: "activity", name: { zh: "有些记录暂时读不了", en: "Some records could not be read" }, opens: { opens: problems },
+      }] : [])),
+      "system.log": (_, show) => show([{ kind: "item", id: "system.show-log", icon: logDialog.icon, name: logDialog.name, opens: { opens: logDialog } }]),
+      "system.problems": async (screen, stay) => { (await import("./screen.ts")).showProblems(screen, stay, log); },
+      "system.device-report": async (screen, stay) => { (await import("./screen.ts")).showLog(screen, stay, log); },
+    },
+  };
+});
