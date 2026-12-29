@@ -25,6 +25,7 @@ export class Seat {
   disk = new Disk();
   local = new Disk();
   secrets = projection();
+  readonly clock = new Time();
   host!: ThisDevice;
   orbit!: Orbit;
   identity!: IdentityReads;
@@ -80,7 +81,7 @@ export class Seat {
       {
         disk: this.disk,
         local: this.local,
-        clock: new Time(),
+        clock: this.clock,
         device: options.renewOnCopy ? host : { id: host.id },
         hash: async text => hash(text),
         random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.#random(36)]).join(""),

@@ -35,7 +35,8 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
   const nameOf = (key: string) => rows.find(row => row.source === key)?.name ?? "";
   const asks = rows.find(row => row.former && row.is === "waiting") ?? null, paused = info.stoppedBy.length > 0 || info.restoredConflict;
   const present = rows.filter(row => !row.former && row.is !== "gone"), mine = present.filter(row => row.is === "mine"), waiting = present.filter(row => row.is === "waiting" || row.is === "stopped");
-  const peers = present.filter(row => row.is === "mine" || row.is === "other"), askers = peers.filter(row => row.knowsMe);
+  const after = (row: DeviceRow) => present.find(one => one !== row && one.person !== null && one.person === row.person && (one.lastSeen ?? "") > (row.lastSeen ?? ""));
+  const peers = present.filter(row => (row.is === "mine" || row.is === "other") && !after(row)), askers = peers.filter(row => row.knowsMe);
   const on = info.agents.filter(agent => agent.answers), agents = listed((on.length ? on : info.agents).map(agent => agent.name));
 
   const stepOf = (row: DeviceRow): Words | null => {
@@ -47,6 +48,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
   const besideOf = (row: DeviceRow): Words => {
     const code = row.code ?? "", who = listed(row.stoppedBy.map(nameOf));
     if (row.is === "this") return row.code && rows.length > 1 ? fill(W.thisDeviceCode, { code }) : W.thisDevice;
+    if (row.removedBefore) return fill(W.removedBefore, { code });
     if (row.is === "waiting") return row.stoppedBy.length ? fill(W.removedOn, { who, code }) : fill(row.knowsMe ? W.waitingKnowsMe : W.waitingBeside, { code });
     if (row.is === "stopped") return fill(W.removedOn, { who, code });
     if (row.is === "was-mine") return W.wasMineBeside;
@@ -55,7 +57,8 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     return !row.code ? W.confirmed : fill(row.removedMe ? W.hasRemovedThis : row.knowsMe ? W.confirmedBoth : W.confirmedHere, { code });
   };
   const notesOf = (row: DeviceRow): readonly Words[] => {
-    const said = row.is === "waiting" ? fill(W.compareCode, { name: row.name }) : row.is === "mine" ? stepOf(row) : null;
+    const next = row.is === "mine" ? after(row) : undefined;
+    const said = next ? fill(W.newCode, { name: next.name, code: next.code ?? "" }) : row.removedBefore ? W.onlyIfBack : row.is === "waiting" ? fill(W.compareCode, { name: row.name }) : row.is === "mine" ? stepOf(row) : null;
     return said ? [said] : [];
   };
   const leftOf = (gone: DeviceRow) => (entry: ElsewhereEntry): Words[] => {

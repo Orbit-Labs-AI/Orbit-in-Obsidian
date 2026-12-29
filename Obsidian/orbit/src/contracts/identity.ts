@@ -130,7 +130,9 @@ export const deviceRow = shape({
   stoppedBy: list(keyText, 100),
   knowsMe: flag(),
   removedMe: flag(),
+  removedBefore: flag(),
   former: flag(),
+  person: orNull(person),
   elsewhere: list(elsewhereEntry, 100),
   lastSeen: orNull(text(40)),
 });

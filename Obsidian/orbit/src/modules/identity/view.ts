@@ -231,6 +231,7 @@ const IdentityPage = component(
         case "this":
           return renaming(row.name, (device, by) => stay.call(update, { device }, by));
         case "waiting":
+          if (row.removedBefore) return [trusting(row, W.stillMine, "quiet"), h(Button, { label: W.remove, tone: "danger", onPress: removing(row) })];
           return [
             trusting(row, W.itsMine),
             owner && owner !== info.person ? trusting(row, W.belongsOther, "quiet", owner) : null,

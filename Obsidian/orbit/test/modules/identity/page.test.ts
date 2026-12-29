@@ -237,6 +237,38 @@ test("a device that got a new key says so in a sentence of its own and asks once
   assert.equal(mac.identity.byline(wrote).you, false);
 });
 
+test("after a backup was put back the page remembers an earlier removal, and on the other devices the former entry offers nothing and says that it can go", { tags: ["identity.trust", "identity.remove-device", "identity.agents"] }, async t => {
+  const [mac, pad, phone] = await seats(t, "Mac", "iPad", "iPhone") as [Seat, Seat, Seat];
+  await pair(mac, pad, phone);
+  await turn(mac, true);
+  await meet(mac, pad, phone);
+  const local = new Map(mac.local.data), former = mac.host.key!;
+  await mac.press(removeDevice, { key: phone.host.key! });
+  await meet(mac, pad);
+  await mac.orbit.close();
+  mac.local.data = local;
+  mac.clock.date += 60_000;
+  await mac.open({ renewOnCopy: true });
+  await mac.restart();
+  await meet(mac, pad, phone);
+
+  const here = await page(mac);
+  says(line(here, "iPhone").beside, /^你以前移除过它 · 核对码/, /^You removed it before · Code/);
+  says(line(here, "iPhone").notes[0], "只有它又回到你手里时，才确认它。", "Confirm it only if it is back in your hands.");
+  says(line(here, "iPad").beside, /^等你确认/, /^Waiting for your answer/);
+
+  const { code } = mac.identity.here(), old = (now: PageSays) => now.devices.find(({ row }) => row.source === former)!;
+  for (const confirmed of [false, true]) {
+    if (confirmed) await yes(pad, mac);
+    const there = await page(pad);
+    assert.deepEqual(there.elsewhere, [], "nobody answers under the former code");
+    assert.equal(old(there).notes.length, 1);
+    says(old(there).notes[0], `“Mac”似乎换了新的核对码 ${code}。如果是同一台设备，请移除这一条。`, `Mac seems to have a new code, ${code}. If it is the same device, remove this entry.`);
+  }
+  await pad.press(removeDevice, { key: former });
+  assert.equal((await page(pad)).devices.filter(({ row }) => row.name === "Mac").length, 1);
+});
+
 test("somebody who returns to a computer that another person used meanwhile is asked once about his earlier words, and gets nobody's rights back", { tags: ["identity.trust", "identity.writer"] }, async t => {
   const [mac, phone] = await seats(t, "Mac", "iPhone") as [Seat, Seat];
   await pair(mac, phone);
