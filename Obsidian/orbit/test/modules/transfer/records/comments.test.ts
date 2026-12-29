@@ -447,7 +447,7 @@ test("blocker 3: settled conflict survives reactions, multi-step fork stays, del
   assert.equal(me.fate(comments, key(restoreId)), "deleted");
   const conflicted = me.get(comments, key(conflictId))!;
   assert.equal(conflicted.said.text, "Version A");
-  const rivalB = conflicted.$.open.find(o => o.is === "other-value" && o.field === "said")!;
+  const rivalB = conflicted.$.open.find((o): o is Extract<typeof o, { is: "other-value" }> => o.is === "other-value" && o.field === "said")!;
   assert.ok(rivalB);
   await world.finish(me.call(resolveConflict, { of: comments.id, key: key(conflictId), field: "said", take: rivalB.wrote.act }, { expect: conflicted.$.revision, press: orbit.press() }));
   assert.equal(me.get(comments, key(conflictId))?.said.text, "Version B");

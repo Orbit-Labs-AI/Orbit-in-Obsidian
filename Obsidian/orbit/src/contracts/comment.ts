@@ -894,10 +894,10 @@ export const commentModule = contract({
   events: [created, deleted, reopened, resolved, restored, updated],
   settings: [showResolved],
   gives: [
-    give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
-    give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
+    give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
+    give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",

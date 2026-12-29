@@ -136,7 +136,7 @@ export function oldComments(look: Look): OldKind<typeof comments> {
         removed.delete(post.id);
         const writers = textWritersOf(post);
         const baseRev = 2 * (post.events.length + (reactInfo?.count ?? 0));
-        const deletedRev = deletedAt !== undefined ? baseRev + 1 : undefined;
+        const deletion = deletedAt !== undefined ? { deletedAt, deletedRev: baseRev + 1 } : {};
         const destKey = oldCommentsWriter.destination(look, key, from, hidden);
         const fate = look.fate(comments, destKey);
         const existing = look.get(comments, destKey);
@@ -174,7 +174,7 @@ export function oldComments(look: Look): OldKind<typeof comments> {
           }));
           yield {
             key, record: recs[0]!, ...(recs.length > 1 && { also: recs.slice(1) }),
-            private: hidden, later: extraLater, ...(deletedAt !== undefined && { deletedAt, deletedRev }),
+            private: hidden, later: extraLater, ...deletion,
           };
           return;
         }
@@ -184,7 +184,7 @@ export function oldComments(look: Look): OldKind<typeof comments> {
           const rec = buildRec(win, win.patch.text as string, {
             bound: fullBound, mark: saidMark, ...(restored && { previous: "" }),
           });
-          yield { key, record: rec, private: hidden, later: extraLater, ...(deletedAt !== undefined && { deletedAt, deletedRev }) };
+          yield { key, record: rec, private: hidden, later: extraLater, ...deletion };
           return;
         }
         if (!existing) return;
@@ -198,7 +198,7 @@ export function oldComments(look: Look): OldKind<typeof comments> {
             bound: existing.$.made.old?.bound ?? fullBound,
             mark: prevBound.headIds.size ? prevMark : saidMark,
           });
-          yield { key, record: rec, private: hidden, later: extraLater, ...(deletedAt !== undefined && { deletedAt, deletedRev }) };
+          yield { key, record: rec, private: hidden, later: extraLater, ...deletion };
           if (unseen.length) {
             yield {
               remark: {
@@ -239,18 +239,18 @@ export function oldComments(look: Look): OldKind<typeof comments> {
             bound: existing.$.made.old?.bound ?? fullBound,
             mark: orbitParsed.headIds.size ? orbitMark : saidMark,
           });
-          yield { key, record: rec, private: hidden, later: extraLater, ...(deletedAt !== undefined && { deletedAt, deletedRev }) };
+          yield { key, record: rec, private: hidden, later: extraLater, ...deletion };
           return;
         }
         if (allOrbitKnown && writers.length === 1) {
           const rec = buildRec(win, win.patch.text as string, { bound: fullBound, mark: saidMark });
-          yield { key, record: rec, private: hidden, later: extraLater, ...(deletedAt !== undefined && { deletedAt, deletedRev }) };
+          yield { key, record: rec, private: hidden, later: extraLater, ...deletion };
           return;
         }
         const newHeadSet = new Set(allHeadIds);
         const missing = writers.filter(w => !knownIn(w.id, orbitParsed)).reverse();
         const supersededOrbit = [...orbitParsed.headIds].some(oid => postIds.has(oid) && !newHeadSet.has(oid));
-        const unionHeads = [...new Set([...orbitParsed.headIds.values()].filter(oid => !postIds.has(oid) || newHeadSet.has(oid)), ...allHeadIds)];
+        const unionHeads = [...new Set([...[...orbitParsed.headIds].filter(oid => !postIds.has(oid) || newHeadSet.has(oid)), ...allHeadIds])];
         const unionMark = digest(canonical([...unionHeads].sort()));
         const unionBound = encodeBound(unionHeads, post.events);
         const recs = missing.map((ev, idx) => buildRec(ev, ev.patch.text as string, {
@@ -260,7 +260,7 @@ export function oldComments(look: Look): OldKind<typeof comments> {
         }));
         yield {
           key, record: recs[0]!, ...(recs.length > 1 && { also: recs.slice(1) }),
-          private: hidden, later: extraLater, ...(deletedAt !== undefined && { deletedAt, deletedRev }),
+          private: hidden, later: extraLater, ...deletion,
         };
       };
       for (const { root, posts, hidden, on, place } of all) {

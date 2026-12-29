@@ -1,4 +1,4 @@
-import type { OldFile, OldRemark, OldSource, Reading } from "../contracts/old-records.ts";
+import type { OldFile, OldRemark, OldSource } from "../contracts/old-records.ts";
 import type { Thread } from "../contracts/comment.ts";
 import type { Author } from "./author.ts";
 import { oldVersions, type OldEvent } from "./old-journal.ts";
@@ -53,7 +53,9 @@ export function unread(file: OldFile, words = file.text): OldRemark {
   } };
 }
 
-export function waitingRemark(path: string, hidden: boolean, id?: string): Reading<any> {
+export type RemarkReading = { readonly remark: OldRemark; readonly unread?: boolean; readonly waiting?: boolean; readonly private?: boolean };
+
+export function waitingRemark(path: string, hidden: boolean, id?: string): RemarkReading {
   return {
     remark: {
       is: "waiting", path, ...(id && { id }),
@@ -92,7 +94,7 @@ export interface Discussion {
 }
 export interface DiscussionResult {
   discussions: Discussion[];
-  remarks: Reading<any>[];
+  remarks: RemarkReading[];
   purgedOrphans: { post: Post; rootId: string; place: string; hidden: boolean; at: string }[];
   privatePathOf(id: string): string | undefined;
 }
@@ -157,7 +159,7 @@ export async function discussions(
   const groups = new Map<string, CommentEvent[]>(), team = source.edition === "team";
   const receipts = new Map<string, AdminReceipt>(), receiptFiles: { file: OldFile; value: unknown }[] = [];
   const deferred: { file: OldFile; value: Record<string, unknown> }[] = [];
-  const remarks: Reading<any>[] = [];
+  const remarks: RemarkReading[] = [];
   const docPrivate = new Map<string, string>(), entityDoc = new Map<string, string>();
   const notePrivate = (id: unknown, docId: unknown, path: unknown, at: unknown) => {
     const when = typeof at === "string" ? at : "";
