@@ -39,9 +39,9 @@ const WORDS = {
   fit: ["适应窗口", "Fit"],
   tidy: ["整理布局", "Tidy layout"],
   tidyConfirm: ["再按一次确认整理", "Press again to apply"],
-  tidyHint: ["预览中：4 秒内再按一次将为团队应用新布局", "Previewing: press again within 4s to apply"],
+  tidyHint: ["预览中：4 秒内再按一次应用新布局", "Previewing: press again within 4 s to apply the new layout"],
   port: ["拖动建立关联", "Drag to relate"],
-  plane: ["自由摆放画布", "Free arrangement plane"],
+  plane: ["自由摆放平面", "Free arrangement plane"],
 } as const satisfies Record<string, Words>;
 
 export const snapToGrid = (n: number): number => Math.round(n / PLANE_GRID_STEP) * PLANE_GRID_STEP;
@@ -112,7 +112,7 @@ export const Plane = component({
     { press: "Enter", does: ["打开选中卡片", "Open chosen card"] },
     { press: "W", does: ["选择前置任务", "Choose prerequisite"] },
   ],
-  states: { rest: ["自由摆放画布", "Free arrangement plane"] },
+  states: { rest: ["自由摆放平面", "Free arrangement plane"] },
 }, ui => {
   const { at, ground, life, props } = ui;
   const viewportRef = createRef<HTMLElement>();

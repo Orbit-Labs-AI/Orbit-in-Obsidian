@@ -22,14 +22,14 @@ import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
-import type { Work } from "./work.ts";
+import { goingWith, inTaskOrder, type Work } from "./work.ts";
 
 type Index = TaskIndex<Task, Task>;
 type Held = ReturnType<typeof rights>;
 type Doing = keyof typeof steps;
 
 const seen = ({ key, title, $ }: Task): Seen<TaskKey> => ({ key, title, revision: $.revision });
-const inOrder = (rows: readonly Task[]) => rows.map(row => ({ row, at: rankKey(row.rank, row.key) })).sort((a, b) => a.at < b.at ? -1 : a.at > b.at ? 1 : a.row.key < b.row.key ? -1 : 1).map(one => one.row);
+const inOrder = inTaskOrder;
 const ends = <T extends string>(...keys: readonly (T | undefined | null)[]) => keys.filter(key => key !== undefined && key !== null);
 const damaged = (row: Task) => row.$.open.some(one => one.is === "unreadable");
 
@@ -120,21 +120,7 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
   return { id, name: { zh, en }, after: after[id], icon: icons[id], item, ...how[id]() };
 }
 
-/** Open subtasks go as long as they hang together with the task and Restore can put them back below it; under one that stays, all stay. */
-function goingWith(row: Task, index: Index, may: (row: Task, action: TaskAction) => boolean) {
-  const along: Task[] = [], stays: Task[] = [], met = new Set([row.key]), next = [row];
-  for (let above = next.pop(); above; above = next.pop()) {
-    if (above !== row) along.push(above);
-    const takes = may(above, "attach"), goes: Task[] = [];
-    for (const one of inOrder((index.children.get(above.key) ?? []).map(child => index.rows.get(child)!))) {
-      if (met.has(one.key)) continue;
-      met.add(one.key);
-      (takes && !one.archived && !closed(one) && may(one, "delete") ? goes : stays).push(one);
-    }
-    next.push(...goes.reverse());
-  }
-  return { along, stays };
-}
+
 
 function deleting(row: Task, index: Index, may: (row: Task, action: TaskAction) => boolean): Step {
   const { key, $: { revision } } = row, { along, stays } = goingWith(row, index, may);
