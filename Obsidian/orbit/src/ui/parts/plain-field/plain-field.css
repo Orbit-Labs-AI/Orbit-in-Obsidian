@@ -58,7 +58,8 @@
 
   .orbit-plain-field-row[data-kind="slider"] > .orbit-plain-field-input:focus-visible {
     border-block-end-color: var(--orbit-here);
-    box-shadow: 0 1px 0 var(--orbit-here);
+    border-radius: 0;
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
   }
 
   /* A number that goes up and down by a press: flat signs at both sides of its value, and a line only while one types. */
@@ -69,12 +70,18 @@
 
   .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
     flex: 0 1 auto;
-    inline-size: auto;
+    inline-size: 5ch;
     min-inline-size: 2ch;
     max-inline-size: 9ch;
-    field-sizing: content;
     border-block-end: 1px solid transparent;
     text-align: end;
+  }
+
+  @supports (field-sizing: content) {
+    .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type] {
+      inline-size: auto;
+      field-sizing: content;
+    }
   }
 
   .orbit-plain-field-row[data-steps] > .orbit-plain-field-input[type]:focus-visible {
@@ -163,13 +170,12 @@
     display: grid;
     gap: 4px;
     border-radius: var(--orbit-round);
-    background: var(--orbit-near);
-    box-shadow: inset 0 -1px 0 var(--orbit-edge);
+    background: linear-gradient(var(--orbit-edge), var(--orbit-edge)) 0 100% / 100% 1px no-repeat, var(--orbit-near);
     overflow: clip;
   }
 
   .orbit-plain-field-code-wrap:focus-within {
-    box-shadow: inset 0 -2px 0 var(--orbit-here);
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat, var(--orbit-near);
   }
 
   .orbit-plain-field-code-bar {

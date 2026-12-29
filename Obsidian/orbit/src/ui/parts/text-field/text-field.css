@@ -22,7 +22,7 @@
   .orbit-text-field > .orbit-text-field-input:focus {
     outline: none;
     border-block-end-color: var(--orbit-here);
-    box-shadow: 0 1px 0 var(--orbit-here);
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
   }
 
   .orbit-text-field[data-wrong] > .orbit-text-field-input {

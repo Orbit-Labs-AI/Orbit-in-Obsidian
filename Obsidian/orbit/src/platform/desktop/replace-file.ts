@@ -32,18 +32,25 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
   const mode = real ? (await files.stat(real)).mode & 0o777 : 0o666;
   const place = real ?? target;
   const temporary = path.join(path.dirname(place), ".orbit-" + randomBytes(6).toString("hex") + ".tmp");
+  let created = false;
   try {
     const file = await files.open(temporary, "wx", mode);
+    created = true;
+    let writeError: unknown;
     try {
       await file.writeFile(bytes);
       await file.sync();
+    } catch (error) {
+      writeError = error;
+      throw error;
     } finally {
-      await file.close();
+      if (writeError !== undefined) await file.close().catch(() => {});
+      else await file.close();
     }
     if (beforeCommit) await beforeCommit();
     await files.rename(temporary, place);
   } catch (error) {
-    await files.rm(temporary, { force: true });
+    if (created) await files.rm(temporary, { force: true }).catch(() => {});
     throw error;
   }
 }

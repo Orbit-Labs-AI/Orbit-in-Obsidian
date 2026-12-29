@@ -1,6 +1,6 @@
 @layer orbit.parts {
   .orbit-editable-word {
-    --orbit-below: 5px;
+    --orbit-below: max(1px, calc((24.5px - 1.2em) / 2));
     margin-inline: 0;
     padding: var(--orbit-below) 3px;
     border-radius: var(--radius-s);

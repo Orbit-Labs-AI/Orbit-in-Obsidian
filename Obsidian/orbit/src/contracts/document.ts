@@ -264,8 +264,8 @@ export const excludedFolders = setting({
   what: { zh: "指定 Orbit 跳过扫描的文件夹（例如模板与附件目录）。这些目录中的笔记不会提取任务、提及或审阅，也不会自动写入作者属性，仍可正常阅读与评论。", en: "Folders skipped by Orbit during scanning (such as templates or attachments). Notes in these folders are excluded from tasks, mentions, reviews, and automatic author properties, while remaining readable and commentable." },
   says: {
     none: { zh: "Orbit {不额外排除文件夹}。", en: "Orbit {excludes no additional folders}." },
-    one: { zh: "Orbit 不写入{<first>}里的笔记。", en: "Orbit leaves notes in {<first>} unchanged." },
-    some: { zh: "Orbit 不写入{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit leaves notes in {<first> and <more|other folder|other folders>} unchanged." },
+    one: { zh: "Orbit 不会自动修改{<first>}里的笔记。", en: "Orbit skips automatic edits in {<first>}." },
+    some: { zh: "Orbit 不会自动修改{<first> 等 <n> 个文件夹}里的笔记。", en: "Orbit skips automatic edits in {<first> and <more|other folder|other folders>}." },
   },
   replaces: [{ key: "personal/orbit-personal/setting/excludedFolders" }, { key: "team/orbit-board/setting/excludedFolders" }, { key: "team/orbit-identity/setting/excludedFolders" }],
 });

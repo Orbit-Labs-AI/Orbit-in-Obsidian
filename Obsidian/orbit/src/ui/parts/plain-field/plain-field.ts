@@ -319,10 +319,10 @@ export const PlainField = component({
     const sliderText = unitText ? sliderVal + " " + unitText : String(sliderVal);
 
     const stepper = (sign: string, delta: 1 | -1, words: "less" | "more") => createElement("button", {
-      ...ui.at("step"), type: "button", tabIndex: -1, "aria-label": ui.say(fill(ui.words(words), { step })), "aria-controls": ids.control,
+      ...ui.at("step"), type: "button", tabIndex: -1, "aria-controls": ids.control,
       disabled: delta < 0 ? min !== undefined && parsed <= min : max !== undefined && parsed >= max,
       onClick: (event: Event) => { stepNumber(delta, event); },
-    }, createElement(Icon, { name: sign }));
+    }, createElement(Icon, { name: sign }), createElement("span", { class: "orbit", "data-unseen": "" }, ui.say(fill(ui.words(words), { step }))));
     const inputEl = kind === "code"
       ? createElement("div", ui.at("code-wrap", { wrap: wrapped.value }),
         createElement("div", ui.at("code-bar"),
