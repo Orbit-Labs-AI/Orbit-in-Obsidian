@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, implement, operation, operationEnded, Refusal, shape, signal, switchModule, text, thrown, type Context, type Module, type Speaker } from "../../src/kernel/index.ts";
+import { collection, contract, implement, operation, operationEnded, Refusal, shape, signal, switchModule, text, thrown, writes, type Context, type Module, type Speaker } from "../../src/kernel/index.ts";
 import { createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { Device, World } from "../kit/world/world.ts";
 import { modules } from "../kit/world/modules/index.ts";
@@ -108,13 +108,17 @@ test("opening and disabling a view ten times leaves no watches or scheduled work
 
 const sample = operation({ name: "probe.sample", does: "read", words, input: shape({ value: text(100) }) });
 
+const local = collection({ id: "probe.local", feature: "ops.dispatch", place: "device", key: { id: text(30) }, fields: { value: text(30) } });
+const failingSave = operation({ id: "probe.save", name: words, what: words, feature: "ops.dispatch", does: "write", silent: true, agent: "may",
+  input: shape({}), writes: [writes(local, { create: true, fields: ["value"] })] });
+
 async function listening() {
-  const world = new World(), of = contract({ id: "probe", words, operations: { sample } });
+  const world = new World(), of = contract({ id: "probe", words, collections: [local], operations: { sample, failingSave } });
   let context!: Context;
   const error = new TypeError("marked words");
   const part: Module = { of, load: async () => ({ default: implement(of, here => {
     context = here;
-    return { operations: { sample: { do: (_, input) => {
+    return { operations: { failingSave: () => { throw error; }, sample: { do: (_, input) => {
       world.now += 7;
       if (input.value === "fail") throw error;
       if (input.value === "refuse") throw new Refusal("marked path", "marked message");
@@ -157,6 +161,32 @@ test("a failure reaches its caller before either observer; a broken observer can
   assert.deepEqual(seen, [{ op: sample.id, who: "person", ms: 7, result: "failed" }]);
   assert.deepEqual(faults, [{ where: sample.id, error }]);
   assert.equal(orbit.problems.filter(p => (p.error as Error).message === "observer").length, 2);
+  await device.close();
+});
+
+test("an operation begun by an observer does not start another frame of observations", { tags: ["ops.dispatch"] }, async () => {
+  const { orbit, world, device, context } = await listening();
+  let count = 0;
+  context.hear(operationEnded, async (_, caller) => {
+    if (++count > 1) return;
+    await caller.call(sample, { value: "observe" });
+  });
+  await world.finish(orbit.me.call(sample, { value: "first" }));
+  assert.equal(count, 1);
+  await device.close();
+});
+
+test("an observer's own failing device write cannot cause a second error signal", { tags: ["jobs.contain-failures"] }, async () => {
+  const { orbit, world, device, context } = await listening();
+  let count = 0;
+  context.hear(thrown, async () => {
+    if (++count > 1) return;
+    await assert.rejects(Promise.resolve(context.own.call(failingSave, {})), { code: "failed" });
+  });
+  orbit.report("probe", new Error("first"));
+  await world.run();
+  assert.equal(count, 1);
+  assert.ok(orbit.problems.some(({ where }) => where === failingSave.id));
   await device.close();
 });
 
