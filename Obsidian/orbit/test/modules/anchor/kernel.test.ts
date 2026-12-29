@@ -2155,7 +2155,11 @@ test("after an editor splits a paragraph, equal words from the last followed par
     };
     doubtful();
     ann.anchors.see(file, text);
-    ann.anchors.see(file, disk, [Edits.of([minimalChange(text, disk)])]);
+    const paragraph = text.indexOf("From now on please");
+    ann.anchors.see(file, disk, [Edits.of([
+      { from: text.indexOf("Since May"), to: paragraph - 2, insert: "A first paragraph from another device." },
+      { from: paragraph, to: text.indexOf("40 now"), insert: disk.slice(disk.indexOf("Since May"), disk.indexOf("40 now")) },
+    ])]);
     await world.run();
     doubtful();
     assert.equal(ann.seen(anchor)?.is, "unsure");

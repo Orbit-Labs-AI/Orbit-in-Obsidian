@@ -557,7 +557,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     const disk = diskStates.get(canon);
     const fromDisk = disk?.awaitingEditor && disk.text === next.text;
     if (fromDisk) disk.awaitingEditor = false;
-    const moves = !fromDisk && edits?.length && seenBefore ? new Moves(toPlaceSteps(edits, seenBefore.text, next.text)) : null;
+    const moves = edits?.length && seenBefore ? new Moves(toPlaceSteps(edits, seenBefore.text, next.text)) : null;
     lastSeen.set(canon, next);
 
     if (moves && seenBefore && seenBefore.version !== next.version) {
@@ -568,6 +568,12 @@ export function createNoteManager(context: Context): AnchorNoteManager {
         const seenRow = context.get(seen, row.key);
         const before = resolvePassageCached(seenBefore, row, seenRow);
         if (before.standing.is !== "here" || !before.standing.at) continue;
+        if (fromDisk) {
+          const { blocks } = before.standing.at;
+          const from = seenBefore.tree.locate(blocks[0]).from;
+          const to = seenBefore.tree.locate(blocks[blocks.length - 1]!).to;
+          if (!moves.span({ from, to: from + 1 }) || !moves.span({ from: to - 1, to })) continue;
+        }
         const moved = follow(seenBefore.tree, next.tree, before.standing.at, moves);
         if (!("at" in moved)) continue;
         const sure = before.standing.proven && (moved.by === "edits" || moved.state === "same" || moved.state === "changed");
