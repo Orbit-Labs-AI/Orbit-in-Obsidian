@@ -251,7 +251,9 @@ test("nobody but the run itself can send a question", { tags: ["agent.once"] }, 
   lab.door.play = nothing;
   const request = await lab.ask(), run = lab.row(request.ask.request)!.run!;
   await lab.until("it is sent", () => lab.door.sent.length === 1);
-  for (const key of ["mine", undefined]) await rejects(lab.soon(lab.orbit.me.call(sendQuestion, { request: request.ask.request, run }, { ...(key && { key }) })), refused("over"));
+  const agent = lab.orbit.as({ person: lab.orbit.me.by.person, agent: { id: "other" } }, "tool");
+  for (const caller of [lab.orbit.me, agent]) for (const key of ["mine", undefined])
+    await rejects(lab.soon(caller.call(sendQuestion, { request: request.ask.request, run }, { ...(key && { key }) })), refused("over"));
   strictEqual(lab.workers.started.length, 1);
   await stop(lab, request);
 });
