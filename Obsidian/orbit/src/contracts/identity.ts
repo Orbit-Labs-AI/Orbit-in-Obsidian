@@ -23,6 +23,7 @@ export interface FormerDevice {
   readonly id: DeviceId;
   readonly key: KeyText;
   readonly person?: PersonId | undefined;
+  readonly retired?: true | undefined;
 }
 
 export type RenewWhy = "removed" | "person" | { readonly person: PersonId };

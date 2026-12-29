@@ -12,7 +12,7 @@ import { menu } from "../parts/menu/menu.ts";
 import { Places, type Place } from "../parts/places/places.ts";
 import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
-import type { Win } from "../life.ts";
+import type { Life, Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
 import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
@@ -28,7 +28,8 @@ const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后�
 
 /** Puts on the screen of Obsidian what the modules declare, and takes it away with them. It knows none of them by name. */
 export class Shell extends Component {
-  readonly host: Host;
+  readonly #pluginHost: Host;
+  #session: { readonly life: Life; readonly host: Host; person: string | null };
   readonly #plugin: Plugin;
   readonly #language: Language;
   readonly #ending = new AbortController();
@@ -69,7 +70,7 @@ export class Shell extends Component {
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
-    this.host = obsidianHost(plugin.app, {
+    this.#pluginHost = obsidianHost(plugin.app, {
       language: signal(language), leaving: this.#ending.signal,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
@@ -77,10 +78,40 @@ export class Shell extends Component {
         if (at) this.#refused(error, at);
       },
     });
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
-    this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
-    this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
+    this.#session = this.#makeSession();
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.#pluginHost.life, this.#sections));
+    this.#noteTop = noteTops(plugin.app, this.#pluginHost, this.#pluginHost.life);
+    this.#around = { looks: new Looks(this.#pluginHost.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
+
+  #makeSession(): { readonly life: Life; readonly host: Host; person: string | null } {
+    const base = this.#pluginHost;
+    const life = base.life.child();
+    const session: { readonly life: Life; host: Host; person: string | null } = {
+      life,
+      host: base,
+      person: null,
+    };
+    const scope = (key: string) => {
+      if (!session.person) return key;
+      if (key.startsWith("draft:")) return `draft:${encodeURIComponent(session.person)}:${key.slice(6)}`;
+      if (key.startsWith("recent:")) return `recent:${encodeURIComponent(session.person)}:${key.slice(7)}`;
+      return key;
+    };
+    const host: Host = {
+      ...base,
+      life,
+      keep: {
+        read: key => base.keep.read(scope(key)),
+        write: (key, value) => base.keep.write(scope(key), value),
+      },
+      get home(): Ground { return { ...base.home, host, view: life }; },
+    };
+    session.host = host;
+    return session;
+  }
+
+  get host(): Host { return this.#session.host; }
 
   get #views() { return [...this.#declared.values()].filter(({ what }) => what.to === views); }
 
@@ -92,13 +123,13 @@ export class Shell extends Component {
     return kind && orbit ? !unnamed(absence(orbit, module, what.when)) : kind;
   };
   /** The window in which the person is now. */
-  get here(): Ground { return { ...this.host.home, win: signal(activeWindow as Win) }; }
+  get here(): Ground { return { ...this.#session.host.home, win: signal(activeWindow as Win) }; }
 
   /** For the setup of the kernel: what a module gets that opens something itself. */
   get service() {
     const shell = this;
     return offer(screens, {
-      host: this.host,
+      get host() { return shell.#session.host; },
       get here() { return shell.here; },
       get note() { return shell.#note(); },
       notes: this.#notes,
@@ -114,14 +145,14 @@ export class Shell extends Component {
     });
   }
   /** What a person's own act did not do, and nobody has taken the answer. */
-  readonly refused = (error: unknown) => { this.host.report(error, this.here); };
+  readonly refused = (error: unknown) => { this.#session.host.report(error, this.here); };
 
-  say(text: Words) { toast(this.host.home, { key: text[1], text, tone: "warn" }); }
+  say(text: Words) { toast(this.#session.host.home, { key: text[1], text, tone: "warn" }); }
 
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
       () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
-    const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
+    const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.#pluginHost;
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
@@ -150,11 +181,13 @@ export class Shell extends Component {
     this.registerEvent(app.workspace.on("file-menu", (menu, { path }) => intoMenu(menu, arrange(this.#lines("file", { path })), this.#language, this.#choose)));
     this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
   }
-  override onunload() { this.#attached?.abort(); this.#ending.abort(); }
+  override onunload() { this.#attached?.abort(); this.#session.life.end(); this.#ending.abort(); }
 
   /** The kernel runs, or runs again. */
   attach(orbit: Orbit) {
-    this.detach();
+    if (this.#running !== null || (this.#session.person !== null && this.#session.person !== orbit.person)) this.detach();
+    else if (this.#session.life.ended) this.#session = this.#makeSession();
+    this.#session.person = orbit.person;
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
@@ -175,7 +208,7 @@ export class Shell extends Component {
           el.classList.add("mod-clickable", "orbit-status-item");
           el.style.display = "none";
           const data = item.data as StatusData;
-          const stopClick = this.host.life.on(el, "click", () => { if (data.opens) void this.open(data.opens).catch(err => this.host.report(err, this.here)); });
+          const stopClick = this.#session.life.on(el, "click", () => { if (data.opens) void this.open(data.opens).catch(err => this.#session.host.report(err, this.here)); });
           const sub = new AbortController();
           const itemStay = orbit.stay(orbit.me, AbortSignal.any([attached.signal, sub.signal]));
           const show = (next: { readonly words: string; readonly tone?: "quiet" | "attention" }) => {
@@ -198,10 +231,14 @@ export class Shell extends Component {
     for (const end of this.#statusEnds.values()) end();
     this.#statusEnds.clear();
     this.#attached?.abort();
+    this.#attached = null;
+    const endSession = this.#running !== null || this.#session.person !== null || why !== null;
+    if (endSession) this.#session.life.end();
     this.#orbit.value = why;
     this.#given.value = null;
     this.#ways.value = [];
     this.#broken.value = new Set();
+    if (endSession && !this.#pluginHost.life.ended) this.#session = this.#makeSession();
   }
 
   /** Shows a declared view or dialog, or brings it forward if it is open already. */
@@ -215,9 +252,10 @@ export class Shell extends Component {
     else this.#dialog(declared, found.value);
   }
 
-  readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.host, {
+  readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.#pluginHost, {
     belongs: this.#belongs, orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
     front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
+    sessionHost: () => this.#session.host,
   }, this.pressed, place, declared, seat);
 
   #place({ what }: Declared, open: (event: Event | undefined) => Promise<unknown>): Place {
@@ -226,7 +264,7 @@ export class Shell extends Component {
   /** The places above the page in this tab. It stands in the middle only, and only where it leads somewhere else; while the kernel starts, its height is kept. */
   #line(place: HTMLElement, { what: { id } }: Declared, leaf: WorkspaceLeaf) {
     const { app } = this.#plugin;
-    return mount(this.host, place, () => {
+    return mount(this.#pluginHost, place, () => {
       this.#layout.value;
       const all = this.#places.value;
       if (isBeside(app, leaf) || (all ? all.every(({ what }) => what.id === id) : this.#orbit.value !== null || placesOf(this.#views).length < 2)) return null;
@@ -240,11 +278,11 @@ export class Shell extends Component {
   }
   /** A new vault shows no ribbon, but this bar: here all places can be reached from everywhere. */
   #entry(item: HTMLElement) {
-    const { life } = this.host, open = menu(() => [
+    const { life } = this.#pluginHost, open = menu(() => [
       ...(this.#places.value ?? []).map((one, order): Line => ({ id: `places.${one.what.id}`, icon: one.what.icon, label: pair(one.what.name), section: "open", order, onPress: () => this.open(one.what) })),
       ...this.#lines("places"),
     ]);
-    const press = (event: Event) => { if (this.#running) open({ at: item, ground: this.here, life, event }); else this.refused(notReady()); };
+    const press = (event: Event) => { if (this.#running) open({ at: item, ground: this.here, life: this.#session.life, event }); else this.refused(notReady()); };
     item.setText("Orbit");
     item.addClass("mod-clickable");
     for (const [name, value] of Object.entries({ role: "button", tabindex: "0", "aria-haspopup": "menu" })) item.setAttribute(name, value);
@@ -294,6 +332,6 @@ export class Shell extends Component {
   #told(work: Promise<unknown>) { const { here } = this; work.catch(error => this.host.report(error, here)); }
   readonly #choose = (line: Line, event: Event) => {
     const { here } = this;
-    this.#told((async () => { await line.onPress({ at: here.win.peek().document.body, ground: here, life: this.host.life, event }); })());
+    this.#told((async () => { await line.onPress({ at: here.win.peek().document.body, ground: here, life: this.#session.life, event }); })());
   };
 }

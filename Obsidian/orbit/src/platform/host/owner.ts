@@ -30,10 +30,22 @@ export interface Owner {
   close(): void | Promise<void>;
 }
 
+function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      error => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 export async function owner(place: Place, signal: AbortSignal, tell: Tell): Promise<Owner> {
   const { folder, files } = place;
-  const spot = files.number ? { folder, number: await files.number() } : { folder };
-  const devices = files.devices ? await files.devices() : [];
+  const spot = files.number ? { folder, number: await abortable(files.number(), signal) } : { folder };
+  const devices = files.devices ? await abortable(files.devices(), signal) : [];
   let db: IDBDatabase | undefined, active = true;
   const fail = () => { if (active) tell(lost); active = false; };
   try {

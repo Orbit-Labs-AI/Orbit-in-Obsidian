@@ -15,8 +15,9 @@ const L = zh
       renew: "这台设备重新开始",
       start: "重新开始…",
       confirm: "重新开始",
-      other: "别人（清空设备列表并重新开始）",
-      keeps: "还不能换人",
+      me: "还是我",
+      other: "新使用者",
+      earlierAuthor: "的那位作者",
       thisDevice: "这台设备",
       myDevices: "我的设备",
       removed: "已移除",
@@ -40,8 +41,9 @@ const L = zh
       renew: "Start this device anew",
       start: "Start anew…",
       confirm: "Start anew",
-      other: "Somebody else (clear list and start fresh)",
-      keeps: "can’t be handed to somebody else yet",
+      me: "Still me",
+      other: "Somebody new",
+      earlierAuthor: "Whoever wrote here until",
       thisDevice: "This device",
       myDevices: "My devices",
       removed: "Removed",
@@ -438,7 +440,7 @@ const steps: [string, () => Promise<void>][] = [
     },
   ],
   [
-    "starting anew offers no change of person and keeps drafts under the same author with a new key",
+    "starting anew supports keeping the same person, switching to somebody new, and returning without a name while closing earlier notices and dialogs",
     async () => {
       const snapshot = () => hand.run(async () => {
         const plugin = (window as any).app.plugins.plugins.orbit;
@@ -446,7 +448,7 @@ const steps: [string, () => Promise<void>][] = [
         const { out } = await orbit.me.call(orbit.named("identity.get"), {});
         const kept = await host.local.read(["device", "draft/note"]);
         return {
-          id: out.device, person: out.person, code: out.code, key: out.key,
+          id: out.device, person: out.person, code: out.code, key: out.key, others: out.others,
           saved: out.device === kept.get("device").id && out.key === kept.get("device").key && out.person === host.person.id && out.person === orbit.person,
           private: kept.get("device").privateKey.extractable === false,
           draft: kept.get("draft/note"),
@@ -454,31 +456,88 @@ const steps: [string, () => Promise<void>][] = [
       });
       await hand.run(async () => {
         const { host } = (window as any).app.plugins.plugins.orbit.running;
-        await host.local.write(new Map([["draft/note", "unfinished"]]));
+        await host.local.write(new Map([["draft/note", "Ada unfinished"]]));
       });
       const before = await snapshot();
       assert.ok(before.saved && before.private && before.code);
       await pageHas("Identity shows the current comparison code", before.code);
-      if (!(await pageText()).includes(L.renew)) {
-        await hand.reach("open Advanced again", text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.innerText.includes(text)), L.advanced);
-      }
-      await hand.reach("start this device anew", label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText === label), L.start);
-      await hand.until("the dialog explains that the same person stays", text => (document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]')?.innerText ?? "").includes(text), L.keeps);
-      assert.equal(await hand.run(label => document.body.innerText.includes(label), L.other), false, "no change of person is offered");
+      const openRenewDialog = async () => {
+        if (!(await pageText()).includes(L.renew)) {
+          await hand.reach("open Advanced again", text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.innerText.includes(text)), L.advanced);
+        }
+        await hand.reach("start this device anew", label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText === label), L.start);
+        await hand.until("the dialog offers still-me and somebody-new", (me: string, other: string) => {
+          const text = document.querySelector<HTMLElement>('[role="alertdialog"]')?.innerText ?? "";
+          return text.includes(me) && text.includes(other);
+        }, L.me, L.other);
+      };
+      await openRenewDialog();
+      assert.doesNotMatch(await hand.run(() => document.querySelector<HTMLElement>('[role="alertdialog"]')?.innerText ?? ""), FORBIDDEN_SOLO);
       await hand.picture("renew-confirm");
-      await hand.press("confirm restart", L.confirm);
+      await hand.press("confirm restart as same person", L.confirm);
       await hand.until("Orbit restarted under the new device", old => {
         const running = (window as any).app.plugins.plugins.orbit.running;
         return running && running.orbit.store.device !== old;
       }, before.id);
-      const current = await snapshot();
-      assert.ok(current.saved && current.private && current.code);
-      assert.notEqual(current.key, before.key);
-      assert.notEqual(current.code, before.code);
-      assert.equal(current.person, before.person);
-      assert.equal(current.draft, "unfinished");
+      const afterMe = await snapshot();
+      assert.ok(afterMe.saved && afterMe.private && afterMe.code);
+      assert.notEqual(afterMe.key, before.key);
+      assert.notEqual(afterMe.code, before.code);
+      assert.equal(afterMe.person, before.person);
+      assert.equal(afterMe.draft, "Ada unfinished");
       await hand.until("one notice about drafts", () => [...document.querySelectorAll(".orbit-toast [data-note]")].filter(el => /drafts|草稿/.test(el.textContent ?? "")).length === 1);
       await hand.picture("renew-device");
+
+      await hand.run(() => {
+        (window as any).app.plugins.plugins.orbit.shell.say(["Ada的旧提示不应留给下一个人", "Ada secret notice must not stay"]);
+      });
+      await hand.until("Ada notice appears", () => document.body.innerText.includes("Ada"));
+
+      await openRenewDialog();
+      await hand.press("choose somebody new", L.other);
+      await hand.press("confirm somebody new", L.confirm);
+      await hand.until("Orbit restarted as Ben", oldPerson => {
+        const running = (window as any).app.plugins.plugins.orbit.running;
+        return running && running.orbit.person !== oldPerson;
+      }, afterMe.person);
+      const asBen = await snapshot();
+      assert.notEqual(asBen.person, afterMe.person);
+      assert.notEqual(asBen.key, afterMe.key);
+      assert.equal(asBen.draft, undefined, "Ben must not see Ada's local draft");
+      assert.equal(asBen.others.some((o: { id: string }) => o.id === afterMe.person), true, "Ada stands in Ben's list of earlier authors");
+      assert.equal(await hand.run(() => document.body.innerText.includes("Ada")), false, "Ada's notice is gone from Ben's screen");
+      await hand.picture("renew-other");
+
+      await pageHas("Identity renders for Ben", L.advanced);
+      await openRenewDialog();
+      await hand.until("returning option for Ada appears", fragment => (document.querySelector<HTMLElement>('[role="alertdialog"]')?.innerText ?? "").includes(fragment), L.earlierAuthor);
+      await hand.picture("renew-return-dialog");
+      const pickAda = await hand.run(fragment => {
+        const radio = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"] [role="radio"]')].find(el => el.innerText.includes(fragment));
+        if (!radio) return null;
+        radio.scrollIntoView({ block: "center" });
+        const r = radio.getBoundingClientRect();
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      }, L.earlierAuthor);
+      assert.ok(pickAda, "returning radio button is visible");
+      await hand.click(pickAda.x, pickAda.y);
+      await hand.press("confirm return to Ada", L.confirm);
+      await hand.until("Orbit returned to Ada", want => {
+        const running = (window as any).app.plugins.plugins.orbit.running;
+        return running && running.orbit.person === want;
+      }, afterMe.person);
+      const backAda = await snapshot();
+      assert.equal(backAda.person, afterMe.person);
+      assert.notEqual(backAda.key, afterMe.key);
+      assert.equal(backAda.draft, "Ada unfinished", "Ada recovered her unsent draft without a name");
+      const formerRow = await hand.run(async (formerKey: string) => {
+        const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+        const { out } = await orbit.me.call(orbit.named("identity.devices"), {});
+        return out.find((r: { source: string }) => r.source === formerKey);
+      }, afterMe.key);
+      assert.equal(formerRow?.is, "was-mine");
+      assert.equal(formerRow?.former, true);
+      await hand.picture("renew-returned-ada");
     },
   ],
 ];

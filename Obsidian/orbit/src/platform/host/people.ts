@@ -73,7 +73,12 @@ export function mergeFormer(...lists: readonly (readonly FormerDevice[] | undefi
     for (const item of list) {
       if (!item.key || !item.id) continue;
       const existing = byKey.get(item.key);
-      if (!existing || (!existing.person && item.person)) byKey.set(item.key, item);
+      if (!existing) byKey.set(item.key, item);
+      else byKey.set(item.key, {
+        ...existing,
+        ...(!existing.person && item.person ? { person: item.person } : {}),
+        ...(existing.retired || item.retired ? { retired: true as const } : {}),
+      });
     }
   }
   return [...byKey.values()];
@@ -90,9 +95,9 @@ function retiredRecord(rec: DeviceRecord): DeviceRecord {
   return { id: rec.id, key: rec.key, retired: true };
 }
 
-function deviceRefOf(rec: DeviceRecord | undefined, person?: string): FormerDevice | undefined {
+function deviceRefOf(rec: DeviceRecord | undefined, person?: string, retired?: true): FormerDevice | undefined {
   if (!rec?.id || !rec.key) return undefined;
-  return { id: rec.id, key: rec.key, ...(person && { person }) };
+  return { id: rec.id, key: rec.key, ...(person && { person }), ...(retired && { retired }) };
 }
 
 function headGroups(raw: unknown): string[] {
@@ -109,7 +114,7 @@ function isRoster(value: unknown): value is Roster {
   return typeof r.present === "string" && r.present.length > 0 && Array.isArray(r.list) && r.list.some(p => p && typeof p.id === "string" && p.id === r.present);
 }
 
-export async function generateDevice(options: { previous?: string; former?: readonly FormerDevice[]; allowUnsigned?: boolean } = {}): Promise<DeviceRecord> {
+export async function generateDevice(options: { previous?: string | undefined; former?: readonly FormerDevice[] | undefined; allowUnsigned?: boolean | undefined } = {}): Promise<DeviceRecord> {
   const id = randomHex(32);
   const former = options.former?.length ? mergeFormer(options.former) : undefined;
   try {
@@ -338,11 +343,14 @@ export async function touchPresent(root: Local, roster: Roster, device: DeviceRe
   const nextName = cleanName ?? current.name;
   const sameDevice = current.device?.id === devRef?.id && current.device?.key === devRef?.key;
   if (current.lastDay === day && current.name === nextName && sameDevice) return roster;
+  const prior = current.device && devRef && current.device.key !== devRef.key ? [{ ...current.device, retired: true as const }] : [];
+  const former = mergeFormer(current.former, prior);
   const updated: StoredPerson = {
     ...current,
     lastDay: day,
     ...(nextName && { name: nextName }),
     ...(devRef && { device: devRef }),
+    ...(former.length > 0 && { former }),
   };
   const next: Roster = {
     present: roster.present,
@@ -355,7 +363,7 @@ export async function touchPresent(root: Local, roster: Roster, device: DeviceRe
 export async function changePerson(
   root: Local,
   target: PersonChange,
-  options: { readonly now?: number; readonly outgoingName?: string } = {},
+  options: { readonly now?: number | undefined; readonly outgoingName?: string | undefined } = {},
 ): Promise<{ readonly roster: Roster; readonly device: DeviceRecord }> {
   const now = options.now ?? Date.now();
   const day = isoDay(now);
@@ -486,7 +494,7 @@ export async function changePerson(
   const outgoingName = options.outgoingName?.trim() || current.name;
 
   const retireCurrent = (): StoredPerson => {
-    const devRef = deviceRefOf(oldRec, current.id);
+    const devRef = deviceRefOf(oldRec, current.id, true);
     if (oldRec) put.set(current.prefix + "device", retiredRecord(oldRec));
     const former = mergeFormer(current.former, devRef ? [devRef] : []);
     return {
@@ -521,8 +529,9 @@ export async function changePerson(
   const switchToExisting = async (destIdx: number, called?: string) => {
     const dest = list[destIdx]!;
     const destRec = asDeviceRecord(areaData.get(dest.prefix + "device"));
-    const destOldRef = deviceRefOf(destRec, dest.id);
-    const former = mergeFormer(dest.former, dest.device ? [dest.device] : [], destOldRef ? [destOldRef] : []);
+    const destOldRef = deviceRefOf(destRec, dest.id, true);
+    const destSavedRef = dest.device ? { ...dest.device, retired: true as const } : undefined;
+    const former = mergeFormer(dest.former, destSavedRef ? [destSavedRef] : [], destOldRef ? [destOldRef] : []);
     const dev = await generateDevice({ former, allowUnsigned: !oldRec?.key && !destRec?.key });
     const newRef = deviceRefOf(dev, dest.id);
     const nextName = called?.trim() || dest.name;
@@ -575,8 +584,9 @@ export async function changePerson(
   if (existingIdx >= 0) return switchToExisting(existingIdx, target.called);
 
   if (anonymous(current.id)) {
-    const oldRef = deviceRefOf(oldRec, current.id);
-    const former = mergeFormer(current.former, current.device ? [current.device] : [], oldRef ? [oldRef] : []);
+    const oldRef = deviceRefOf(oldRec, current.id, true);
+    const curSavedRef = current.device ? { ...current.device, retired: true as const } : undefined;
+    const former = mergeFormer(current.former, curSavedRef ? [curSavedRef] : [], oldRef ? [oldRef] : []);
     const dev = await generateDevice({ former, allowUnsigned: !oldRec?.key });
     const newRef = deviceRefOf(dev, name);
     const display = target.called?.trim() || outgoingName || (!anonymous(name) && !isOpaqueId(name) ? name : undefined);

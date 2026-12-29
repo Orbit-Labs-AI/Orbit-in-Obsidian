@@ -111,7 +111,7 @@ export async function device(local: Local, renewed?: (id: string, why: HostRenew
       return { key, line, signature: base64(signature) };
     },
     async renew(why) {
-      if (state !== "ready") throw new Error("This device is already changing");
+      if (state === "leaving" || state === "changing") throw new Error("This device is already changing");
       state = "leaving";
       try {
         if (why !== "copied" && why !== "team") await area?.beforeChange?.(why);

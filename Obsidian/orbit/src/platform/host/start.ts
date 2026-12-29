@@ -1,4 +1,5 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { clock } from "./clock.ts";
 import { device, ephemeralDevice, hash, random, type HostRenewal, type ThisDevice } from "./device.ts";
@@ -60,7 +61,20 @@ interface Options {
   readonly carrier?: "git" | "obsidian-sync" | null;
   restart(): void;
   leave?(): Promise<void>;
+  leaveFailed?(): void;
   askIdentity?(pending: PendingIdentity): void;
+}
+
+function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      error => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
 }
 
 async function askSync(app: App, { language }: Options, signal: AbortSignal) {
@@ -205,7 +219,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   let memory = await owner(place, signal, tell);
   let contestedOffer: { device: string; accept(): Promise<boolean>; decline(): Promise<void> } | undefined;
   const initialOffer = memory.registration?.offer;
-  if (initialOffer && await hasDeviceLog(place.files, initialOffer.device)) {
+  if (initialOffer && await abortable(hasDeviceLog(place.files, initialOffer.device), signal)) {
     const taken = await initialOffer.accept();
     if (taken) {
       await memory.close();
@@ -269,12 +283,12 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const time = clock(window, document, lifetime.signal, place.mobile);
     const status = monitor(app.vault.adapter, app.vault.configDir, app.vault.getName(), () => {
       if (signal.aborted || lifetime.signal.aborted) return;
+      options.restart();
       tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
         zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
-      options.restart();
     });
     const observe = watch(app, time, lifetime.signal, status.arrived);
-    const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
+    const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await abortable(status.open(), signal);
     signal.throwIfAborted();
 
     const finishChange = async (work: () => Promise<void>) => {
@@ -288,7 +302,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     let pendingCandidates: readonly VaultPerson[] | undefined;
 
     if (!roster && memory.writable()) {
-      const discovered = await discoverVaultPersons(place.files, space.kind === "solo");
+      const discovered = await abortable(discoverVaultPersons(place.files, space.kind === "solo"), signal);
       if (discovered.length === 0) {
         const init = await changePerson(memory.local, { kind: "fresh" }, { now: time.now() });
         roster = init.roster;
@@ -304,13 +318,29 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       }
     }
 
+    let identityReader: IdentityReads | undefined;
+    let capturedOutgoingName: string | undefined;
+    const captureOutgoingName = () => {
+      try {
+        const value = identityReader?.here().called?.trim();
+        if (value) capturedOutgoingName = value;
+      } catch {}
+      return capturedOutgoingName;
+    };
+
     const performPersonChange = (target: PersonChange): Promise<void> =>
       finishChange(async () => {
         if (!memory.writable()) throw new Error("Local storage is unavailable");
+        const outgoingName = captureOutgoingName();
         await leaveAndCloseOrbit();
-        const changed = await changePerson(memory.local, target, { now: time.now() });
-        await memory.registration?.remember(changed.device.id);
-        if (!signal.aborted) options.restart();
+        try {
+          const changed = await changePerson(memory.local, target, { now: time.now(), outgoingName });
+          await memory.registration?.remember(changed.device.id);
+          if (!signal.aborted) options.restart();
+        } catch (error) {
+          options.leaveFailed?.();
+          throw error;
+        }
       });
 
     const formBase = place.mobile ? "phone" as const : "computer" as const;
@@ -329,8 +359,17 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         list: (folder, _, also) => storage.list(folder, undefined, also),
       };
       const { carrier } = offline(disk, () => (options.carrier ?? setup.environment?.carrier) === "git" ? "git" : "folder");
+      const unclaimedProfile = {
+        prefix: "",
+        other: true as const,
+        others: {
+          persons: pendingCandidates.map(c => c.id),
+          groups: space.kind === "solo" ? pendingCandidates.flatMap(c => c.groups) : [],
+        },
+      };
       const host: Running["host"] = {
         person: { id: "unclaimed", name: options.language === "zh" ? "我" : "Me" },
+        profile: unclaimedProfile,
         disk, carrier: sync ? forRecords(carrier, sync) : carrier,
         local, device: identity, clock: time,
         privacy: { tell },
@@ -346,7 +385,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         candidates: pendingCandidates,
         choose(choice) {
           const target: PersonChange = choice === "new"
-            ? { kind: "fresh", peers: space.kind === "solo" ? pendingCandidates : undefined }
+            ? { kind: "fresh", ...(space.kind === "solo" ? { peers: pendingCandidates } : {}) }
             : {
                 kind: "adopt",
                 person: pendingCandidates!.find(c => c.id === choice) ?? (() => { throw new Error("Unknown person choice"); })(),
@@ -389,7 +428,11 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       root: memory.local,
       others,
       now: () => time.now(),
-      beforeChange: async () => { await leaveAndCloseOrbit(); },
+      outgoingName: () => capturedOutgoingName,
+      beforeChange: async () => {
+        captureOutgoingName();
+        await leaveAndCloseOrbit();
+      },
     });
 
     const wrappedRenew = identity.renew.bind(identity);
@@ -400,7 +443,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       get former() { return identity.former; },
       get others() { return identity.others; },
       sign: (purpose, line) => identity.sign(purpose, line),
-      renew: why => finishChange(() => wrappedRenew(why)),
+      renew: why => finishChange(async () => {
+        try { await wrappedRenew(why); }
+        catch (error) { options.leaveFailed?.(); throw error; }
+      }),
     };
 
     if (roster && writable) {
@@ -441,6 +487,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       environment: { ...setup.environment, device: host.form },
       services: [...setup.services ?? [], ...services],
     });
+    orbit.me.items(identityReads, items => { identityReader = items[0]?.code; });
     await orbit.settled;
     if (contestedOffer && contestedOffer.device !== identity.id) {
       await askContestedIdentity(contestedOffer, options, lifetime.signal, tell);
@@ -470,15 +517,41 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   }
 }
 
+interface WindowRun {
+  ready: Promise<Running>;
+  stop: AbortController;
+  users: number;
+  closing?: Promise<void>;
+}
+
+const windows = new WeakMap<App, WindowRun>();
+
 export function start(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace" | "person">, tell: Tell, options: Options) {
-  const stop = new AbortController();
-  const ready = run(app, modules, setup, tell, options, stop.signal);
-  ready.catch(() => {});
+  let home = windows.get(app);
+  if (!home || home.closing) {
+    const stop = new AbortController();
+    const ready = Promise.resolve(home?.closing).then(() => run(app, modules, setup, tell, options, stop.signal));
+    ready.catch(() => {});
+    home = { ready, stop, users: 0 };
+    windows.set(app, home);
+  }
+  const current = home;
+  current.users++;
+  let released = false;
   return {
-    ready,
+    ready: current.ready,
     async close() {
-      stop.abort();
-      await ready.then(running => running.close(), () => {});
+      if (released) return current.closing;
+      released = true;
+      if (--current.users) return;
+      current.stop.abort();
+      const finish = current.ready.then(value => value.close(), () => {});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, 5_000); });
+      return current.closing = Promise.race([finish, limit]).finally(() => {
+        clearTimeout(timer);
+        if (windows.get(app) === current) windows.delete(app);
+      });
     },
   };
 }
