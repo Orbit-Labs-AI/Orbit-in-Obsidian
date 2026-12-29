@@ -1,28 +1,32 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { test } from "node:test";
+import { packGuide } from "../../../../scripts/guide-pack.ts";
+import { update } from "../../../../src/contracts/identity.ts";
+import { phases, syncStatus, transport, type CarrierState, type Transport } from "../../../../src/contracts/sync.ts";
 import { guideContract, noteSeen } from "../../../../src/contracts/system-guide.ts";
 import { guideTop, openGuide } from "../../../../src/contracts/system-reader.ts";
 import { systemModule } from "../../../../src/contracts/system.ts";
 import { createTask } from "../../../../src/contracts/task.ts";
-import { switchModule, type Orbit } from "../../../../src/kernel/index.ts";
+import { offer, switchModule, updateSettings, type Orbit } from "../../../../src/kernel/index.ts";
 import { FirstSteps } from "../../../../src/modules/system/guide/first-steps.ts";
 import { steps } from "../../../../src/modules/system/guide/steps.ts";
 import { stops } from "../../../../src/modules/system/guide/stops.ts";
 import { Life } from "../../../../src/ui/life.ts";
-import { state } from "../../../../src/ui/index.ts";
+import { createGuideHelp, setGuidePackForTest, state } from "../../../../src/ui/index.ts";
 import { guideDevice, solo, team, type Workspace } from "./fixture.ts";
 
 const TEAM_WORDS = /\b(?:team|others?|everybody|colleague|member|sign in|vote)\b|团队|同事|成员|别人|其他人|大家|登录|投票/i;
 
-async function following(workspace: Workspace) {
-  const here = await guideDevice(workspace), { world } = here;
+async function following(workspace: Workspace, more?: Parameters<typeof guideDevice>[1]) {
+  const here = await guideDevice(workspace, more), { world } = here, failures: unknown[] = [];
   const follow = async (orbit: Orbit) => {
     const end = new AbortController(), life = new Life({ win: state(undefined as never), clock: { now: () => world.now, after: () => () => {} }, report: error => { throw error; } });
-    const { rows } = new FirstSteps(orbit.stay(orbit.me, end.signal), life);
+    const { rows } = new FirstSteps(orbit.stay(orbit.me, end.signal), life, error => { failures.push(error); });
     await world.run();
     return { rows: () => rows.value!.map(({ step, done }) => [step.id, done] as const), named: () => rows.value!, stop() { life.end(); end.abort(); } };
   };
-  return { ...here, follow };
+  return { ...here, follow, failures };
 }
 
 test("alone there are four steps, none about a team or signing in; each is done by the fact itself", { tags: ["system.getting-started-guide"] }, async () => {
@@ -63,12 +67,15 @@ test("a step goes with its module and comes back with it", { tags: ["system.gett
   await device.close();
 });
 
-test("in a team somebody new says his name first, and only his own task counts as his", { tags: ["system.getting-started-guide"] }, async () => {
+test("in a team somebody new says his name first, which counts at once, and only his own task counts as his", { tags: ["system.getting-started-guide"] }, async () => {
   const { world, device, orbit, follow } = await following(team), one = await follow(orbit);
-  assert.deepEqual(one.rows(), [["name", false], ["task", false], ["comment", false], ["setting", false], ["tour", false]]);
+  assert.deepEqual(one.rows(), [["name", false], ["sync", false], ["task", false], ["comment", false], ["setting", false], ["tour", false]]);
+  await world.finish(orbit.me.call(update, { called: "Ann" }, { press: orbit.press() }));
+  await world.run();
+  assert.deepEqual(one.rows()[0], ["name", true], "the guide stays open while one says one's name");
   await world.finish(orbit.me.call(createTask, { title: "Count the terns" }));
   await world.run();
-  assert.deepEqual(one.rows()[1], ["task", true]);
+  assert.deepEqual(one.rows()[2], ["task", true]);
   one.stop();
   await device.close();
 });
@@ -81,9 +88,61 @@ test("when the vault becomes a team's, what was done alone stays done and the na
   await device.close();
   device.workspace = team;
   const one = await follow(await device.open());
-  assert.deepEqual(one.rows(), [["name", false], ["task", true], ["comment", false], ["setting", true], ["tour", true]]);
+  assert.deepEqual(one.rows(), [["name", false], ["sync", false], ["task", true], ["comment", false], ["setting", true], ["tour", true]]);
   one.stop();
   await device.close();
+});
+
+const road = (state: () => CarrierState, told = new Set<() => void>()): Transport => ({
+  get state() { return state(); }, watch(tell) { told.add(tell); return () => { told.delete(tell); }; },
+  held: () => new Map(), choices: () => null, choose: async () => false, place: () => null, use() {}, nudge() {}, async now() {},
+});
+
+test("a team's device is in step as soon as nothing is left to do for it, through Git or Obsidian Sync", { tags: ["system.getting-started-guide"] }, async () => {
+  const told = new Set<() => void>();
+  let state: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
+  const git = await following(team, { services: () => [offer(transport, road(() => state, told))] }), one = await git.follow(git.orbit), sync = () => one.rows().find(([id]) => id === "sync");
+  assert.deepEqual(sync(), ["sync", false], "nothing carries the vault yet");
+  await git.world.finish(git.orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
+  const seen: [string, boolean][] = [];
+  for (const phase of phases) {
+    state = { ...state, phase, cause: null };
+    for (const tell of told) tell();
+    await git.world.run();
+    seen.push([phase, sync()![1]]);
+  }
+  assert.deepEqual(seen, [["not-set-up", false], ["settled", true], ["working", true], ["offline", true], ["paused", true], ["stopped", false], ["failed", false]]);
+  one.stop();
+  await git.device.close();
+
+  const other = await following(team, { around: () => ({ carrier: "obsidian-sync" }) }), two = await other.follow(other.orbit);
+  assert.deepEqual(two.rows()[1], ["sync", true], "Obsidian Sync carries it, and Git has nothing to do with it");
+  two.stop();
+  await other.device.close();
+});
+
+test("a step whose fact can't be read is left out and reported, and the others stay", { tags: ["system.getting-started-guide"] }, async () => {
+  const { device, orbit, follow, failures } = await following(team, { services: () => [offer(transport, road(() => { throw new Error("Git is lost"); }))] });
+  const one = await follow(orbit);
+  assert.deepEqual(one.rows().map(([id]) => id), ["name", "task", "comment", "setting", "tour"]);
+  assert.ok(failures.length > 0, syncStatus.id + " fails, and somebody hears of it");
+  one.stop();
+  await device.close();
+});
+
+test("the guide explains every step in a section of its own, and a page that isn't written yet is not offered", { tags: ["system.getting-started-guide"] }, () => {
+  const packed = packGuide(resolve(import.meta.dirname, "../../../../../.."));
+  setGuidePackForTest(packed);
+  try {
+    const found = (workspace: "solo" | "team") => Object.fromEntries(steps.filter(({ how, team }) => how && (!team || workspace === "team")).map(({ id, how }) => {
+      const link = createGuideHelp(() => ({ workspace }), async () => {}).find([how!]);
+      return [id, link && link.page + "#" + link.section];
+    }));
+    assert.deepEqual(found("solo"), { task: "tasks#write", comment: "comment#write", setting: "settings#find" });
+    const { sync, ...others } = found("team");
+    assert.deepEqual(others, { name: "join#card", task: "tasks#write", comment: "comment#write", setting: "settings#find" });
+    assert.ok(sync === null || sync!.startsWith("devices#"), "the page about devices comes later, and the step finds it by itself");
+  } finally { setGuidePackForTest(undefined); }
 });
 
 test("every step does something real, leads to a page of the guide in both languages, and the list stands above the first page", { tags: ["system.getting-started-guide", "system.interface-tour"] }, () => {

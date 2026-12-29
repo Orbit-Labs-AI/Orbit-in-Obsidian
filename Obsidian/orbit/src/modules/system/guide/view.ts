@@ -1,7 +1,7 @@
-import type { GuideHost } from "../../../contracts/system-guide.ts";
 import { openGuide } from "../../../contracts/system-reader.ts";
 import type { Screen, Stay } from "../../../kernel/index.ts";
-import { ActionRow, Button, Disclosure, fill, h, list, mount, sentence, StateMark, type Screens, type Words } from "../../../ui/index.ts";
+import { ActionRow, Button, Disclosure, fill, h, list, mount, sentence, StateMark, type Words } from "../../../ui/index.ts";
+import type { Doing } from "./commenting.ts";
 import { FirstSteps, type Row } from "./first-steps.ts";
 
 const words = {
@@ -13,17 +13,18 @@ const words = {
   open: ["待完成", "To do"],
 } satisfies Record<string, Words>;
 
-export function showFirstSteps(screen: Screen, stay: Stay, ui: Pick<Screens, "host" | "note" | "notes">, host: Pick<GuideHost, "lastNote">) {
-  mount(screen, stay, ({ life }) => {
-    const { rows } = new FirstSteps(stay, life), say = ([zh, en]: Words) => stay.say({ zh, en });
-    const act = ({ step }: Row) => step.act({ stay, ui, host });
+export function showFirstSteps(screen: Screen, stay: Stay, ui: Doing["ui"], host: Doing["host"]) {
+  mount(screen, stay, ({ life, ground }) => {
+    const { rows } = new FirstSteps(stay, life, error => { ui.host.report(error); }), say = ([zh, en]: Words) => stay.say({ zh, en });
+    const act = ({ step }: Row, at = screen.el.querySelector(`[data-id="${step.id}"]`) ?? screen.el) =>
+      step.act({ stay, ui, host, from: { at, ground, life }, pressed: event => ({ press: screen.pressed(event) }) });
     /** Only the next step explains itself and has a button; the others are a name until it is their turn. */
     const next = (row: Row) => {
-      const { step: { page }, says, does } = row;
+      const { step: { how }, says, does } = row, link = how === undefined ? null : ui.host.guide?.find([how]);
       return [
         sentence(says, {}, "side"),
-        h(ActionRow, { label: row.name }, h(Button, { label: does, tone: "main", onPress: () => act(row) }),
-          page && h(Button, { label: words.how, icon: "book-open", onPress: () => stay.call(openGuide, page) })),
+        h(ActionRow, { label: row.name }, h(Button, { label: does, tone: "main", onPress: ({ at }) => act(row, at) }),
+          link && h(Button, { label: words.how, icon: "book-open", onPress: () => stay.call(openGuide, link) })),
       ];
     };
     const table = () => {
@@ -32,7 +33,7 @@ export function showFirstSteps(screen: Screen, stay: Stay, ui: Pick<Screens, "ho
         label: words.steps, place: "system.first-steps", rows: all, facts: [], empty: null,
         id: row => row.step.id, name: row => say(row.name), more: row => row === first ? next(row) : null,
         sign: row => h(StateMark, { state: row.done ? "done" : "todo", label: row.done ? words.done : words.open, words: "hidden" }),
-        onOpen: act,
+        onOpen: row => act(row),
       });
     };
     return () => {

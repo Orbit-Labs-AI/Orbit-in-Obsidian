@@ -1,5 +1,6 @@
 // Somebody new goes from the first page through the first steps and the tour of the real product, leaves the tour and comes back after a restart.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startWay } from "../../../../src/contracts/system-guide.ts";
@@ -13,6 +14,8 @@ import { Touch } from "../../../e2e/touch.ts";
 const form = (["phone", "tablet"] as const).find(one => one === process.argv[2]) ?? "computer", touch = form !== "computer", language = process.argv[3] === "zh" ? "zh" : "en";
 const say = ({ zh, en }: Name) => language === "zh" ? zh : en, two = (zh: string, en: string) => say({ zh, en });
 const step = (id: string) => say(firstSteps.find(one => one.id === id)!.name), stop = (id: string) => stops.find(one => one.id === id)!;
+const STEPS = ".workspace-leaf.mod-active .orbit-disclosure";
+const HOW: Name = JSON.parse(readFileSync(new URL("../../../../../../docs/guide/pages.json", import.meta.url), "utf8")).pages.find((page: { id: string }) => page.id === "tasks").sections.find((section: { id: string }) => section.id === "write");
 const OF_A_TEAM = /\b(?:colleague|teammate|team space|sign in|everybody vote)\b|同事|团队|登录|投票/i;
 const TASK = "Count the terns 清点燕鸥", COMMENT = "Which tide was it? 当时是什么潮位？", ESCAPE = ["Escape", "Escape", 27] as const;
 
@@ -73,7 +76,11 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
   }],
   ["a task that is written counts at once", async () => {
     assert.deepEqual(await hand.run(() => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list button")].filter(one => one.getClientRects().length).map(one => one.innerText.trim())), [two("新建任务", "New task"), two("查看做法", "Read how")], "only the next step has a button and an explanation");
-    await hand.reach("the button of the next step", button, two("新建任务", "New task"), ".workspace-leaf.mod-active .orbit-disclosure");
+    await hand.reach("the way to the page about it", button, two("查看做法", "Read how"), STEPS);
+    await hand.until("the guide explains how, at the right place", words => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active h2")].some(one => { const { top } = one.getBoundingClientRect(); return one.innerText.trim() === words && top > 0 && top < innerHeight / 2; }), say(HOW));
+    await picture("3-how");
+    await inGuide();
+    await hand.reach("the button of the next step", button, two("新建任务", "New task"), STEPS);
     await hand.until("an empty task", () => !!document.querySelector(".orbit-dialog"));
     if (touch) {
       await hand.reach("the title", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog input, .orbit-dialog textarea, .orbit-dialog [contenteditable=true]")].find(one => one.getClientRects().length));
@@ -170,8 +177,21 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     const names = () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure .orbit-list-name")].filter(one => one.getClientRects().length).map(one => one.innerText.trim().split("\n"));
     if (!(await hand.run(names)).length) await hand.reach("the folded steps", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-disclosure button"));
     await hand.until("the step with one's name", shows, step("name"));
-    const done = two("已完成", "Done"), open = two("待完成", "To do");
-    assert.deepEqual(await hand.run(names), [[open, step("name")], [done, step("task")], [done, step("comment")], [done, step("setting")], [done, step("tour")]]);
+    const done = two("已完成", "Done"), open = two("待完成", "To do"), before = [[done, step("task")], [done, step("comment")], [done, step("setting")], [done, step("tour")]];
+    assert.deepEqual(await hand.run(names), [[open, step("name")], [open, step("sync")], ...before]);
     await picture("14-guide-team");
+    await hand.reach("the button for one's name", button, two("填写名字", "Say your name"), STEPS);
+    await hand.until("a field for it", () => !!document.querySelector("[role=dialog] input"));
+    if (touch) await hand.reach("the field", () => document.querySelector<HTMLElement>("[role=dialog] input"));
+    await hand.until("the field takes words", () => !!document.activeElement?.matches("[role=dialog] input"));
+    await hand.type("Ann");
+    await picture("15-name");
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("sync is next", shows, say(firstSteps.find(({ id }) => id === "sync")!.says));
+    assert.deepEqual(await hand.run(names), [[done, step("name")], [open, step("sync")], ...before]);
+    assert.equal(await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("identity.get"), {})).out.called; }), "Ann");
+    await hand.reach("the button for sync", button, two("打开同步页", "Open the sync page"), STEPS);
+    await hand.until("the page says what carries the vault", shows, two("这台设备上的修改只留在这里", "Changes stay on this device"));
+    await picture("16-sync");
   }],
 ]);

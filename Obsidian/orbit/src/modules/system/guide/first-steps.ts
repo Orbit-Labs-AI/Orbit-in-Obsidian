@@ -20,9 +20,10 @@ export class FirstSteps {
   readonly #stay: Stay;
   readonly #rights = state(0);
   readonly #seen = state<ReadonlySet<string>>(new Set());
-  readonly #facts = state<ReadonlyMap<string, boolean>>(new Map());
+  /** Null where it could not be read: that step is left out, and the others stay. */
+  readonly #facts = state<ReadonlyMap<string, boolean | null>>(new Map());
 
-  constructor(stay: Stay, life: Life) {
+  constructor(stay: Stay, life: Life, report: (error: unknown) => void) {
     this.#stay = stay;
     life.own(stay.rights(() => { this.#rights.value += 1; }));
     life.own(stay.live(guideProgress, {}, rows => { this.#seen.value = new Set(rows[0]?.seen); }));
@@ -30,7 +31,7 @@ export class FirstSteps {
       this.#rights.value;
       return steps.filter(({ team, needs }) => (!team || stay.workspace.kind === "team") && needs.every(operation => stay.may(operation).yes));
     });
-    this.#follow(possible, life);
+    this.#follow(possible, life, report);
     this.rows = derived(() => {
       const rows: Row[] = [];
       for (const step of possible.value) {
@@ -42,21 +43,19 @@ export class FirstSteps {
     });
   }
 
-  #follow(possible: Live<readonly Step[]>, life: Life) {
-    const asked = new Map<Step, End>();
+  #follow(possible: Live<readonly Step[]>, life: Life, report: (error: unknown) => void) {
+    const asked = new Map<Step, End>(), tell = (id: string, done: boolean | null) => { this.#facts.value = new Map(this.#facts.peek()).set(id, done); };
     life.own(() => { for (const end of asked.values()) end(); });
     life.effect(() => {
       const wanted = new Set(possible.value);
       for (const [step, end] of asked) if (!wanted.has(step)) { end(); asked.delete(step); }
-      for (const step of wanted) if (step.done && !asked.has(step)) asked.set(step, step.done(this.#stay, done => {
-        this.#facts.value = new Map(this.#facts.peek()).set(step.id, done);
-      }));
+      for (const step of wanted) if (step.done && !asked.has(step)) asked.set(step, step.done(this.#stay, done => { tell(step.id, done); }, why => { tell(step.id, null); report(why); }));
     });
   }
 
-  #row(step: Step): Row | undefined {
+  #row(step: Step): Row | null | undefined {
     const done = step.done ? this.#facts.value.get(step.id) : this.#seen.value.has(step.id);
-    return done === undefined ? undefined : { step, done, name: pair(step.name), says: pair(step.says), does: pair(step.does) };
+    return done === undefined || done === null ? done : { step, done, name: pair(step.name), says: pair(step.says), does: pair(step.does) };
   }
 
   #tour(step: Step): Row | null {

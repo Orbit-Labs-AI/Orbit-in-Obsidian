@@ -10,8 +10,6 @@ export interface Doing {
   readonly host: Pick<GuideHost, "lastNote">;
 }
 
-export const howToComment = { page: "comment", section: "write-a-comment" };
-
 /** Obsidian tells of the note in front a moment after it was opened. */
 async function inFront({ host, note }: Doing["ui"], path: string) {
   const life = host.life.child(), { promise, resolve } = Promise.withResolvers<void>();
@@ -23,7 +21,7 @@ async function inFront({ host, note }: Doing["ui"], path: string) {
 /** Opens the box for a comment on the note that was open last. Where there is no note yet, the guide says how it is done. */
 export async function commentOnNote({ stay, ui, host }: Doing): Promise<unknown> {
   const path = ui.note.peek()?.path ?? host.lastNote();
-  if (!path) return stay.call(openGuide, howToComment);
+  if (!path) return stay.call(openGuide, ui.host.guide?.find([openNew.feature]) ?? {});
   await ui.notes.show(path);
   await inFront(ui, path);
   return stay.call(openNew, {});
