@@ -1,6 +1,6 @@
 import type { Act, ActId, By } from "./store/act.ts";
 import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
-import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Values } from "./store/record.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Revision, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";
@@ -162,8 +162,8 @@ export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise
 interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
 export interface ViewData extends Surface { readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string }
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
-export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
-export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });
+export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number; readonly words?: readonly Words[] }
+export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation; readonly expect?: Revision | readonly Revision[] } | { readonly opens: Given });
 export type LineWord =
   | { readonly words: Words; readonly act?: Press }
   | { readonly now: string; readonly name: Words; readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press }[] };
