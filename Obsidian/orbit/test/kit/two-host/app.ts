@@ -1368,7 +1368,7 @@ export class OrbitAdapter implements PeerAdapter {
     const bar = await this.activeHost().eval(() => {
       const node =
         document.querySelector<HTMLElement>('.status-bar .orbit-status-item[data-status-id="sync.status-item"]')
-        ?? document.querySelector<HTMLElement>(".status-bar .orbit-status-item:not(.orbit-text-width):not(.orbit-status-more)");
+        ?? document.querySelector<HTMLElement>(".status-bar .orbit-status-item:not([data-status-id=\"layout.text-width-status\"]):not(.orbit-status-more)");
       if (!node || getComputedStyle(node).display === "none" || !node.getClientRects().length) {
         return { text: "", label: "", tone: "" };
       }

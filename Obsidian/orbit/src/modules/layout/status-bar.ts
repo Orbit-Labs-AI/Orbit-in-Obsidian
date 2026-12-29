@@ -1,6 +1,6 @@
 import {
   DEFAULT_STATUS_MAX_VISIBLE, settingStatusBarEntries,
-  type LayoutHost, type RenderedStatusEntry, type TextWidthSliderState,
+  type LayoutHost, type RenderedStatusEntry,
 } from "../../contracts/layout.ts";
 import { statusItems, type Context, type Item, type StatusData, type Stay } from "../../kernel/index.ts";
 import { menu, type Line, type Screens } from "../../ui/index.ts";
@@ -29,7 +29,7 @@ export function isStatusItemHidden(item: Pick<StatusItem, "id" | "data">, hidden
 }
 
 export function planStatusBar(
-  entries: readonly { readonly item: StatusItem; readonly words: string; readonly tone: "quiet" | "attention"; readonly clickable: boolean; readonly slider?: TextWidthSliderState | undefined }[],
+  entries: readonly { readonly item: StatusItem; readonly words: string; readonly tone: "quiet" | "attention"; readonly clickable: boolean; readonly sign?: boolean }[],
   capacity: number,
   customOrder: readonly string[] = [],
 ): { readonly visible: readonly RenderedStatusEntry[]; readonly overflow: readonly RenderedStatusEntry[] } {
@@ -43,8 +43,7 @@ export function planStatusBar(
     })
     .map(({ entry }): RenderedStatusEntry => ({
       id: entry.item.id, name: entry.item.data.name, icon: entry.item.data.icon,
-      words: entry.words.trim(), tone: entry.tone, clickable: entry.clickable,
-      ...(entry.slider ? { slider: entry.slider } : {}),
+      words: entry.words.trim(), tone: entry.tone, clickable: entry.clickable, sign: entry.sign ?? false,
     }));
   const limit = Math.max(1, capacity);
   return active.length <= limit ? { visible: active, overflow: [] } : { visible: active.slice(0, limit), overflow: active.slice(limit) };
@@ -58,10 +57,11 @@ export function createStatusBarHost(options: {
   readonly ui?: Screens | undefined;
   readonly maxVisible?: number | undefined;
   readonly customOrder?: (() => readonly string[]) | undefined;
-  readonly sliderFor?: ((id: string) => TextWidthSliderState | undefined) | undefined;
-  readonly onPress?: ((id: string, event: Event) => boolean | Promise<boolean>) | undefined;
+  /** What is in order needs no words in the bar. */
+  readonly isSign?: ((id: string) => boolean) | undefined;
+  readonly onPress?: ((id: string, at: Element, event: Event) => boolean) | undefined;
 }): StatusBarController {
-  const { context, host, ui, maxVisible = DEFAULT_STATUS_MAX_VISIBLE, customOrder, sliderFor, onPress } = options;
+  const { context, host, ui, maxVisible = DEFAULT_STATUS_MAX_VISIBLE, customOrder, isSign, onPress } = options;
   const desktop = host?.desktop ?? true;
   const live = new Map<string, LiveEntry>();
   let declared: readonly StatusItem[] = [];
@@ -77,10 +77,10 @@ export function createStatusBarHost(options: {
     try { entry.cleanup?.(); } catch {}
   };
 
-  const openItem = (id: string, event: Event) => {
+  const openItem = (id: string, at: Element, event: Event) => {
     void (async () => {
       try {
-        if (onPress && await onPress(id, event)) return;
+        if (onPress?.(id, at, event)) return;
         const target = live.get(id)?.item.data.opens;
         if (target && ui) await ui.open(target as never);
       } catch (error) { ui?.host.report(error, ui.here); }
@@ -91,7 +91,7 @@ export function createStatusBarHost(options: {
     lastSnapshot.overflow.map((entry, index): Line => ({
       id: `layout.status.${entry.id}`, icon: entry.icon, label: [entry.words, entry.words],
       section: entry.tone === "attention" ? "open" : "change", order: index,
-      onPress: ({ event }) => { openItem(entry.id, event); },
+      onPress: ({ at, event }) => { openItem(entry.id, at, event); },
     })),
   );
 
@@ -108,8 +108,7 @@ export function createStatusBarHost(options: {
       if (isStatusItemHidden(item, hiddenList)) { hiddenCount += 1; continue; }
       const entry = live.get(item.id);
       if (!entry) continue;
-      const slider = sliderFor?.(item.id);
-      candidates.push({ item, words: entry.words, tone: entry.tone, clickable: Boolean(item.data.opens || onPress), ...(slider ? { slider } : {}) });
+      candidates.push({ item, words: entry.words, tone: entry.tone, clickable: Boolean(item.data.opens || onPress), sign: isSign?.(item.id) ?? false });
     }
     const planned = planStatusBar(candidates, Math.min(maxVisible, host?.statusBarCapacity() ?? maxVisible), customOrder?.() ?? []);
     lastSnapshot = { ...planned, hiddenCount };

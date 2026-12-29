@@ -12,6 +12,7 @@ import { drawLayoutOffers, tabsName, waiting } from "./offers.ts";
 import { sideTabs } from "./panels.ts";
 import { createStatusBarHost } from "./status-bar.ts";
 import { clampScale, isActiveDeviceWidth, pixelsToScale, resolveTextWidth, scaleToPixels } from "./text-width.ts";
+import { widthSlip } from "./width-slip.ts";
 import {
   applyTeamToLayout, captureSidebars, closedCoreTabs, DEFAULT_RIGHT_TABS, forTeam, hasGhostLeaf, keptAfterActive,
   keptAfterLayout, planDefaultRightTab, refusesSideLeaf, restoreExactSidebars, sanitizeTabPaths, snapshotDigest, startupForTeam, validStartupEntry,
@@ -68,18 +69,18 @@ export default implement(layoutModule, (context, caller) => {
     return syncTextWidthVisuals(true);
   };
 
+  const openWidth = widthSlip({
+    now: currentTextWidth,
+    preview: pixels => { if (pixels === null) syncTextWidthVisuals(); else host?.applyDeviceWidth?.(pixels); },
+    store: pixels => applyWidthScale(pixelsToScale(pixels)),
+    reset: async () => { await mine().call(resetTextWidth, { scope: "device" }); },
+  });
   const statusBar = createStatusBarHost({
     context, host, ui, customOrder: () => readDevice().statusBarOrder,
-    sliderFor: id => id !== statusTextWidth.id ? undefined : {
-      resolved: currentTextWidth(),
-      words: value => widthWords({ pixels: scaleToPixels(clampScale(value)), source: "device" }),
-      onPreview: value => { host?.applyDeviceWidth?.(scaleToPixels(clampScale(value))); },
-      onCommit: value => { void Promise.resolve(applyWidthScale(value, "device")).catch(err => ui?.host.report(err, ui.here)); },
-      onReset: () => { void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here)); },
-    },
-    onPress: id => {
-      if (id !== statusTextWidth.id) return false;
-      void Promise.resolve(mine().call(resetTextWidth, { scope: "device" })).catch(err => ui?.host.report(err, ui.here));
+    isSign: id => id === statusTextWidth.id && currentTextWidth().source !== "note",
+    onPress: (id, at, event) => {
+      if (id !== statusTextWidth.id || !ui) return false;
+      openWidth({ at, ground: ui.here, life: ui.host.life, event });
       return true;
     },
   });

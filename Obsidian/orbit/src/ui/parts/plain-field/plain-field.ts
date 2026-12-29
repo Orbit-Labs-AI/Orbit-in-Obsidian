@@ -54,6 +54,8 @@ export const PlainField = component({
     validate: s.optional(s.own<(value: string) => Words | undefined>()),
     /** Stores it. The event is the press, the key or the letters that asked for it, for an operation that only a person may start. */
     onCommit: s.optional(s.act<[value: string, event: Event | undefined]>()),
+    /** While the slider is being dragged: what a view may show already, before it is let go and stored. */
+    onSlide: s.optional(s.act<[value: string]>()),
     /** This value is stored and stands in the field, so a slip can close; nothing is said while newer words stand there. */
     onDone: s.optional(s.act<[value: string]>()),
     debounceMs: s.preset(s.number({ min: 0 }), 0),
@@ -291,7 +293,7 @@ export const PlainField = component({
   };
 
   return props => {
-    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, unitOne, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
+    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, unitOne, min, max, step, clearable, keychain, scope, onReset, onSlide, changed, first } = props;
     const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
     const err = localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
     const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
@@ -366,7 +368,9 @@ export const PlainField = component({
             "aria-valuetext": sliderText,
             onInput: (event: InputEvent) => {
               if (locked) return;
-              type((event.currentTarget as HTMLInputElement).value, event);
+              const { value } = event.currentTarget as HTMLInputElement;
+              type(value, event);
+              onSlide?.(value);
             },
             onChange: (event: Event) => {
               if (locked) return;

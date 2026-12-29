@@ -66,14 +66,6 @@ export const teamOfferShape = shape({
 });
 export type TeamOffer = Of<typeof teamOfferShape>;
 
-export interface TextWidthSliderState {
-  readonly resolved: ResolvedTextWidth;
-  /** The width that this step of the slider means, in words. */
-  words(value: number): string;
-  onPreview(value: number): void;
-  onCommit(value: number): void;
-  onReset(): void;
-}
 export interface RenderedStatusEntry {
   readonly id: string;
   readonly name: { readonly zh: string; readonly en: string };
@@ -81,11 +73,12 @@ export interface RenderedStatusEntry {
   readonly words: string;
   readonly tone: "quiet" | "attention";
   readonly clickable: boolean;
-  readonly slider?: TextWidthSliderState | undefined;
+  /** Only its icon stands in the bar; the words are said to a pointer that rests on it and to a screen reader. */
+  readonly sign: boolean;
 }
 export interface StatusBarHandlers {
   readonly language: "zh" | "en";
-  onPress(id: string, event: Event): void;
+  onPress(id: string, at: Element, event: Event): void;
   onMore(anchor: HTMLElement, event: Event): void;
 }
 export interface HostMenuEntry {

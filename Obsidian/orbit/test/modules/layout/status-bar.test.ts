@@ -241,7 +241,7 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     assert.deepEqual(state.visible.map(e => e.id), ["alpha.state", "beta.state", "layout.text-width-status", "sync.state"]);
     assert.deepEqual(state.overflow.map(e => e.id), ["gamma.state", "delta.state"]);
 
-    state.handlers?.onPress("sync.state", {} as Event);
+    state.handlers?.onPress("sync.state", {} as Element, {} as Event);
     await world.finish(Promise.resolve());
     assert.deepEqual(opened, [sync.targetView]);
 
