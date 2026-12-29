@@ -4,7 +4,8 @@ import { isDraftField, type Keep } from "../../draft.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
 import { modOf } from "../../host.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, composing } from "../../layers.ts";
+import { claimKeys, composing, holdClose } from "../../layers.ts";
+import { askBeforeLoss } from "../../word-loss.ts";
 import { clamp } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
@@ -87,6 +88,9 @@ export const PlainField = component({
     copy: ["复制", "Copy"],
     copied: ["已复制", "Copied"],
     copyFallback: ["已选中文本，请按 {key} 复制", "Selected; press {key} to copy"],
+    restored: ["这是上次未保存的输入，确认后才会生效。", "Restored, not saved. Confirm to apply."],
+    forgets: ["保存前不会保留密钥。", "The key is not kept before you save."],
+    noRoom: ["此设备无法保留草稿。请先保存或复制输入的内容。", "This device could not keep a draft. Save or copy your text first."],
     saveFailed: ["未能保存更改，请重试。", "Could not save; try again."],
     noAnswer: ["保存一直没有回应。输入的内容尚未存下，仍留在这里。", "The save has not answered. What you typed is not stored yet; it stays here."],
     refused: ["没能保存“{label}”，输入的“{typed}”还没有存下。", "“{label}” could not be saved; “{typed}” is not stored yet."],
@@ -202,10 +206,12 @@ export const PlainField = component({
     return true;
   };
 
+  const atRisk = () => writer?.words.edit.peek() && (own.props.kind === "secret" || writer.unkept.peek());
+  let decidingLoss = false;
   claimKeys(ui.ground, ui.life, event => {
     if (event.key !== "Escape" || composing(event)) return false;
     const active = ui.ground.win.peek().document.activeElement;
-    if (!active || !wrapBox.current?.contains(active)) return false;
+    if (!active || !wrapBox.current?.contains(active) || atRisk() && ground !== wrapBox.current) return false;
     return revertToStored();
   });
 
@@ -217,8 +223,12 @@ export const PlainField = component({
   const beside = (target: EventTarget | null) => wrapBox.current?.contains(target as Node | null) ? null : deciding(target);
   const onFocusOut = (event: FocusEvent) => {
     const next = event.relatedTarget as Node | null, control = event.target as Element;
-    if (composes && control === control.ownerDocument.activeElement) { composes = "cut"; return; }
-    if (ui.life.ended || next && (wrapBox.current?.contains(next) || deciding(next))) return;
+    if (control.ownerDocument.hidden || control === control.ownerDocument.activeElement) {
+      if (composes) composes = "cut";
+      writer?.putAway();
+      return;
+    }
+    if (ui.life.ended || decidingLoss || next && (wrapBox.current?.contains(next) || deciding(next))) return;
     if (revealed.peek()) revealed.value = false;
     did = event;
     whole();
@@ -231,6 +241,30 @@ export const PlainField = component({
     shown = writer;
     if (ground || !wrapBox.current) return;
     ground = wrapBox.current.closest<HTMLElement>(".orbit-layer") ?? wrapBox.current;
+    if (ground !== wrapBox.current) holdClose(ui.ground, ui.life, ground, go => {
+      if (!writer?.words.edit.peek() || !ground) return false;
+      if (decidingLoss) return true;
+      const changed = writer.words.edit.peek(), current = writer;
+      if (own.props.keep?.receipt?.state.peek() === "waiting") {
+        void own.props.keep.receipt.wait().then(() => {
+          if (!ui.life.ended && writer === current && current.words.edit.peek() === changed) go();
+        });
+        return true;
+      }
+      if (!atRisk()) return false;
+      decidingLoss = true;
+      const question = askBeforeLoss(ui.ground, ground, own.props.kind === "secret", () => {
+        if (writer !== current || current.words.edit.peek() !== changed) return;
+        current.giveUp();
+        go();
+      });
+      if (question) question.life.own(() => { decidingLoss = false; });
+      else decidingLoss = false;
+      return true;
+    });
+    const doc = ground.ownerDocument;
+    ui.life.on(doc, "visibilitychange", () => { if (doc.hidden) writer?.putAway(); });
+    ui.life.on(doc.defaultView!, "pagehide", () => writer?.putAway(), { capture: true });
     let pressed: Element | null = null;
     const down = (target: EventTarget | null) => { pressed = deciding(target); if (pressed) writer?.press(own); else writer?.release(own); };
     const up = (event: Event) => { if (pressed && deciding(event.target) !== pressed) writer?.release(own); pressed = null; };
@@ -291,9 +325,11 @@ export const PlainField = component({
   };
 
   return props => {
-    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, unitOne, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
+    const { label, value, kind, place, note: hint, placeholder, problem, locked, icon, unit, unitOne, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
     const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
-    const err = localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
+    const warning = kind === "secret" ? ui.words("forgets") : writer?.restored.value ? ui.words("restored") : undefined;
+    const note: Words | undefined = hint && warning ? [hint[0] + " " + warning[0], hint[1] + " " + warning[1]] : warning ?? hint;
+    const err = writer?.unkept.value ? ui.words("noRoom") : localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
     const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
     const shownChanged: ForeignEdit | undefined = changed
       ? { ...changed, keep: () => { writer?.insist(own); changed.keep(); }, take: () => { writer?.giveUp(); changed.take(); } }
@@ -312,6 +348,10 @@ export const PlainField = component({
     const sliderVal = Number.isFinite(parsed) ? clamp(parsed, sliderMin, sliderMax) : sliderMin;
     const sliderText = unitText ? sliderVal + " " + unitText : String(sliderVal);
 
+    const warningLine = warning && place === "slip" && createElement("p", { ...ui.at("notice"), id: ids.note, role: "status" }, ui.say(warning));
+    const keychainLine = isSecret && keychain && place !== "cell" && createElement("p", ui.at("keychain"),
+      createElement(Icon, { name: "key-round" }),
+      createElement("span", { class: "orbit" }, ui.say(keychain)));
     const inputEl = kind === "code"
       ? createElement("div", ui.at("code-wrap", { wrap: wrapped.value }),
         createElement("div", ui.at("code-bar"),
@@ -443,11 +483,7 @@ export const PlainField = component({
       noteId: ids.note,
       lockedId: ids.locked,
       problemId: ids.problem,
-      below: isSecret && keychain && place !== "cell"
-        ? createElement("p", ui.at("keychain"),
-          createElement(Icon, { name: "key-round" }),
-          createElement("span", { class: "orbit" }, ui.say(keychain)))
-        : undefined,
+      below: warningLine || keychainLine ? [warningLine, keychainLine] : undefined,
     },
     inputEl));
   };

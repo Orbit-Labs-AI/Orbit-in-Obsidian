@@ -46,6 +46,35 @@ export const fields: readonly Proof[] = [
     const seen = await screen.run(() => ({ ...(window as unknown as { rebindCheck: Check }).rebindCheck.read(), shown: document.querySelector<HTMLInputElement>("#rebind input")!.value }));
     assert.deepEqual(seen, { first: "first-typed", second: "second", writes: ["first"], shown: "second" });
   } },
+  { name: "Escape with an unrecoverable value asks once and a cancelled question keeps the original field untouched", async run({ screen }) {
+    for (const kind of ["secret", "literal"] as const) {
+      await screen.run((kind: "secret" | "literal") => {
+        orbit.clear();
+        const value = orbit.state(""), writes: string[] = [];
+        Object.assign(window, { writes });
+        orbit.stand("loss", () => orbit.h(orbit.Button, { label: ["改", "Edit"], onPress: orbit.popover({
+          title: ["改", "Edit"], draw: () => orbit.h(orbit.PlainField, {
+            label: ["值", "Value"], first: true, kind, value, keep: { read: () => null, write: () => false },
+            onCommit: text => { writes.push(text); },
+          }),
+        }) }), "padding:16px");
+      }, kind);
+      await screen.click(await screen.at("#loss button"));
+      await screen.rest();
+      await screen.type("not stored");
+      await screen.key("Escape");
+      await screen.rest();
+      assert.equal(await screen.run(() => document.querySelectorAll(".orbit-confirm").length), 1);
+      await screen.key("Escape");
+      await screen.rest();
+      assert.equal(await screen.run(() => document.querySelector<HTMLInputElement>(".orbit-popover input")?.value), "not stored");
+      await screen.key("Escape");
+      await screen.rest();
+      await screen.click(await screen.at(".orbit-confirm-foot button", 1));
+      await screen.rest();
+      assert.deepEqual(await screen.run(() => [document.querySelectorAll(".orbit-popover, .orbit-confirm").length, (window as unknown as { writes: string[] }).writes]), [0, []]);
+    }
+  } },
   { name: "plain field never keeps, quotes or restores a refused secret", async run({ screen }) {
     type Check = { close(): void; open(): void; read(): { kept: boolean; quoted: boolean; attempts: number } };
     await screen.run(() => {

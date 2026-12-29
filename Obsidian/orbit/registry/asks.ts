@@ -63,6 +63,7 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "confirm", id: "src/ui/word-loss.ts#askBeforeLoss.question", zone: "ui", rule: "irreversible", why: "Closing can lose a secret or words this device could not keep. Ordinary drafts close without a question." },
   { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", rule: "rights", why: "Send binds the displayed terms to a real press before a request can leave." },
   { kind: "operation", id: "agent.drop-answer", gate: "asks", zone: "agent", rule: "irreversible", why: "Device kept-answer deletion has no Undo receipt and permanently discards unwritten answer text." },
