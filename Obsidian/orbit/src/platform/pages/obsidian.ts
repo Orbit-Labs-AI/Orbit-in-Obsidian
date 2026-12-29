@@ -2,6 +2,7 @@ import type { Extension, StateField } from "@codemirror/state";
 import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App } from "obsidian";
 import { offer, type Module, type Service } from "../../kernel/index.ts";
 import { clock } from "../host/clock.ts";
+import type { Protection } from "../host/protection.ts";
 import type { OriginTracker } from "../services/files.ts";
 import { createObsidianPages as createPagesAdapter, type ObsidianPagesController } from "./adapter.ts";
 import { deviceClashes, pagesModule } from "./clash.ts";
@@ -35,6 +36,7 @@ export function createObsidianPages(options: {
   readonly app: App;
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly origins: OriginTracker;
+  readonly protection: Protection;
   readonly storage: Parameters<typeof deviceClashes>[0];
   readonly registerEditorExtension: (extension: Extension) => void;
 }): PagesRuntime {
