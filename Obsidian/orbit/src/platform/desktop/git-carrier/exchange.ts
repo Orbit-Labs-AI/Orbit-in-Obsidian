@@ -114,6 +114,7 @@ export class Exchange {
             this.held.delete(path);
           }
         } catch (error) { for (const path of touched) this.#touched.add(path); throw error; }
+        if (all) for (const path of folder.blocked) { this.#open.add(path); this.held.set(path, "name"); }
         const first = !this.#started;
         await this.#ask(first, signal);
         this.#started = true;
@@ -236,7 +237,7 @@ export class Exchange {
   }
 
   #settle() {
-    for (const path of this.#open) if (!this.#touched.has(path) && this.#way(path) === "settled") {
+    for (const path of this.#open) if (!this.#touched.has(path) && !this.#is.folder.blocked.has(path) && this.#way(path) === "settled") {
       this.#open.delete(path);
       this.held.delete(path);
       if (this.#apart.delete(path)) this.#dirty = true;

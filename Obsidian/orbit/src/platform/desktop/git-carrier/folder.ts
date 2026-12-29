@@ -21,6 +21,7 @@ async function flush(path: string) {
 
 export class Folder {
   readonly files = new Map<string, Seen>();
+  readonly blocked = new Set<string>();
   readonly #root: string;
   readonly #format: string;
   readonly #landing: string;
@@ -122,16 +123,19 @@ export class Folder {
 
   async #walk(signal: AbortSignal) {
     const found = new Set<string>(), folders = [""];
+    this.blocked.clear();
     for (let folder; (folder = folders.pop()) !== undefined;) {
       signal.throwIfAborted();
       const entries = await readdir(join(this.#root, folder), { withFileTypes: true });
-      if (folder && entries.some(entry => entry.name === ".git")) continue;
+      if (folder && entries.some(entry => entry.name === ".git")) { this.blocked.add(folder); continue; }
       for (const entry of entries) {
         const name = process.platform === "darwin" ? entry.name.normalize("NFC") : entry.name;
         const path = (folder && folder + "/") + name;
-        if (neverMoves(path)) continue;
-        if (entry.isDirectory()) folders.push(path);
-        else if (entry.isFile()) found.add(path);
+        const why = neverMoves(path);
+        if (why === "hidden") continue;
+        if (why || !entry.isFile() && !entry.isDirectory()) this.blocked.add(path);
+        else if (entry.isDirectory()) folders.push(path);
+        else found.add(path);
       }
     }
     return found;
@@ -171,12 +175,16 @@ export class Folder {
 
   async recover() {
     const landed: string[] = [];
-    const entries = await readdir(this.#landing).catch(absent);
-    if (!entries) return landed;
+    const stage = await stat(this.#landing);
+    if (!stage) return landed;
+    if (!stage.isDirectory()) throw new Trouble("recovery");
+    const entries = await readdir(this.#landing);
     this.#staged = true;
     for (const name of entries) {
       const dir = join(this.#landing, name), prior = join(dir, "prior");
       if (!/^[a-f0-9-]{36}$/.test(name) || !(await stat(dir))?.isDirectory()) throw new Trouble("recovery");
+      const files = await readdir(dir, { withFileTypes: true });
+      if (files.some(file => !file.isFile() || !["prior", "intent", "done", ".orbit-git-next.part"].includes(file.name))) throw new Trouble("recovery");
       const done = await readFile(join(dir, "done"), "utf8").catch(absent);
       const plan = done ?? await readFile(join(dir, "intent"), "utf8").catch(absent);
       const moved = await stat(prior);

@@ -92,6 +92,7 @@ export class WorkingCopy {
     const part = this.#file + ".part", staged = await read(part);
     let stored = await read(this.#file);
     if (staged !== null) {
+      if (!stored && !staged.endsWith("}") && !follow) throw new Trouble("binding");
       if (!stored && staged.endsWith("}")) {
         await rename(part, this.#file);
         stored = staged;

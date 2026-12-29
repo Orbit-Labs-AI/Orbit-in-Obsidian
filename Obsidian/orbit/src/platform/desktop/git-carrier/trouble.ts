@@ -14,6 +14,7 @@ const troubles = {
   policy: ["paused", { zh: "同步保护规则已变化，Orbit 将按新规则重新检查", en: "Sync protection changed. Orbit will check the files again" }],
   plugins: ["stopped", { zh: "无法读取已启用的社区插件列表，请先在 Obsidian 中检查", en: "The enabled plugin list is unreadable. Check it in Obsidian before syncing" }],
   unfinished: ["stopped", { zh: "Git 操作尚未完成，请先完成操作或解决冲突", en: "Finish the Git operation or resolve its conflicts before syncing" }],
+  binding: ["stopped", { zh: "首次关联工作副本时被中断。请核对两边的文件，再关闭并重新开启 Git 同步", en: "Setup was interrupted. Check both copies before switching Git sync off and on" }],
   recovery: ["stopped", { zh: "上次写入被中断，两个版本均已保留。请先检查工作副本和 Git 目录中的 .orbit-landing", en: "A write was interrupted. Check both the working copy and .orbit-landing in the Git directory" }],
   conversion: ["stopped", { zh: "此仓库自动转换换行符，Orbit 无法确认要共享的原始字节", en: "Git converts line endings here. Orbit cannot verify the exact bytes to share" }],
   "old-sync": ["stopped", { zh: "旧的 Orbit Sync 插件还在运行，请先停用它", en: "The old Orbit Sync plugin is still switched on; switch it off first" }],

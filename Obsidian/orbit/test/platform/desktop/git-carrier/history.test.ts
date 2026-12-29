@@ -120,6 +120,25 @@ test("a warning from Git leaves ignore coverage unknown even for a tracked name"
   assert.equal(await s.there("Plan.md"), "one");
 });
 
+test("a torn initial binding cannot silently overwrite a same-byte save", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A");
+  await a.now();
+  await a.stop();
+  const file = (await readdir(a.device)).find(name => name.startsWith("position-"))!;
+  const binding = join(a.device, file);
+  await fs.rename(binding, binding + ".part");
+  await fs.truncate(binding + ".part", 9);
+  for (const ref of (await a.git("for-each-ref", "--format=%(refname)", "refs/orbit/")).split("\n")) await a.git("update-ref", "-d", ref);
+  await writeFile(join(s.seed, "Plan.md"), "new");
+  await s.at(s.seed, "commit", "-qam", "later");
+  await s.at(s.seed, "push", "-q", "origin", "main");
+  await a.write("Plan.md", "one\n");
+  const again = await s.open("A");
+  assert.equal((await again.now()).phase, "stopped");
+  assert.equal(await again.read("Plan.md"), "one\n");
+  assert.equal(await s.there("Plan.md"), "new");
+});
+
 test("a partial failed scan cannot prove another edit or a deleted folder delivered", { tags: ["sync.delivery-status"] }, async t => {
   const s = await shared(t, { "a.txt": "a", "b.txt": "b", "Sub/c.txt": "c" }), a = await s.add("A");
   await a.now();
@@ -151,6 +170,7 @@ test("unsupported names are held on every platform", { tags: ["sync.skipped-file
   await a.now();
   assert.equal(await s.there("NUL.txt"), null);
   assert.equal(a.carrier.place("NUL.txt")?.why, "name");
+  assert.deepEqual([...a.carrier.held()], [["NUL.txt", "name"]]);
 });
 
 for (const boundary of ["displace", "install"]) test("a save at " + boundary + " stays on disk and the peer keeps its version", { tags: ["sync.exact-commit"] }, async t => {
