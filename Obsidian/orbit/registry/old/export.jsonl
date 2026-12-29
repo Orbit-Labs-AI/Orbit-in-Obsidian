@@ -11,6 +11,7 @@
 {"old":"content/export.pdf-quick","to":"export.pdf-quick"}
 {"old":"content/export.pdf-replace","to":"export.pdf-replace"}
 {"old":"content/export.pdf-standalone","why":"Export is now a built-in module of the single Orbit plugin and inherits Orbit's single language setting."}
+{"old":"personal/orbit-pdf/record/<dir>/<note>.pdf","reader":"Obsidian/orbit/src/modules/export/pdf/module.ts#ExportPdfModule.exportFile","test":"Obsidian/orbit/test/modules/export/pdf-module.test.ts#exports one PDF per note without overwriting case-colliding files, reports failures, and stops when requested"}
 {"old":"personal/orbit-pdf/setting/avoidBreaks","reader":"Obsidian/orbit/src/modules/export/pdf/settings.ts#DEFAULT_SETTINGS.avoidBreaks","test":"Obsidian/orbit/test/modules/export/pdf-settings.test.ts#reads what the dialog remembers from legacy orbit-pdf data until this device has its own"}
 {"old":"personal/orbit-pdf/setting/breakBefore","reader":"Obsidian/orbit/src/modules/export/pdf/settings.ts#DEFAULT_SETTINGS.breakBefore","test":"Obsidian/orbit/test/modules/export/pdf-settings.test.ts#reads what the dialog remembers from legacy orbit-pdf data until this device has its own"}
 {"old":"personal/orbit-pdf/setting/cjkFont","reader":"Obsidian/orbit/src/modules/export/pdf/settings.ts#DEFAULT_SETTINGS.cjkFont","test":"Obsidian/orbit/test/modules/export/pdf-settings.test.ts#reads what the dialog remembers from legacy orbit-pdf data until this device has its own"}

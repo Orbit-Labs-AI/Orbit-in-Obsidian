@@ -24,3 +24,4 @@
 {"old":"sync/sync.safe-stops","to":"git.safe-stops"}
 {"old":"sync/sync.set-aside-copies","to":"git.set-aside-copies"}
 {"old":"sync/sync.stale-lock","to":"git.stale-lock"}
+{"old":"team/orbit-sync/record/.gitignore","reader":"Obsidian/orbit/src/platform/desktop/git-backup/ignore.ts#ignorePlan","test":"Obsidian/orbit/test/platform/desktop/git-backup/setup-evidence.test.ts#an equal-size change to .gitignore after review wins even if its modification time is restored"}

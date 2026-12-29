@@ -1,3 +1,5 @@
+{"old":"personal/orbit-split-explorer/record/.split-explorer-history/<YYYY-MM>/<device>.jsonl","reader":"Obsidian/orbit/src/platform/services/split-old.ts#readPrevious","test":"Obsidian/orbit/test/modules/split/ui-split-old.dare.test.ts#unites both history locations by entry, not by title, and keeps complete lines beside a torn one"}
+{"old":"personal/orbit-split-explorer/record/Orbit/data/explorer/<YYYY-MM>/<device>.jsonl","reader":"Obsidian/orbit/src/platform/services/split-old.ts#readPrevious","test":"Obsidian/orbit/test/modules/split/ui-split-old.dare.test.ts#unites both history locations by entry, not by title, and keeps complete lines beside a torn one"}
 {"old":"personal/orbit-split-explorer/setting/switcher","reader":"Obsidian/orbit/src/modules/split/old.ts#previousSplit","test":"Obsidian/orbit/test/modules/split/ui-split-old.dare.test.ts#keeps the neighbours of a missing folder, icon overrides and the last account's folded heights"}
 {"old":"settings/split.commands-and-menus","to":"split.pane-options","why":"Merges the pane right-click options menu and explorer commands into one feature while routing all file and folder actions through layout's unified context menu."}
 {"old":"split/split.atomic-rule-writes","to":"split.section-rules"}
@@ -31,4 +33,6 @@
 {"old":"split/split.three-pane-layout","to":"split.three-panes"}
 {"old":"split/split.unified-view","to":"split.unified-view"}
 {"old":"store/store.explorer-log","to":"split.section-history"}
+{"old":"team/orbit-split-explorer/record/.split-explorer-history/<YYYY-MM>/<device>.jsonl","reader":"Obsidian/orbit/src/platform/services/split-old.ts#readPrevious","test":"Obsidian/orbit/test/modules/split/ui-split-old.dare.test.ts#unites both history locations by entry, not by title, and keeps complete lines beside a torn one"}
+{"old":"team/orbit-split-explorer/record/Collaboration/log/explorer/<YYYY-MM>/<device>.json","reader":"Obsidian/orbit/src/platform/services/split-old.ts#readPrevious","test":"Obsidian/orbit/test/modules/split/ui-split-old.dare.test.ts#unites both history locations by entry, not by title, and keeps complete lines beside a torn one"}
 {"old":"team/orbit-split-explorer/setting/switcher","reader":"Obsidian/orbit/src/modules/split/old.ts#previousSplit","test":"Obsidian/orbit/test/modules/split/ui-split-old.dare.test.ts#keeps the neighbours of a missing folder, icon overrides and the last account's folded heights"}
