@@ -538,7 +538,7 @@ test("bounds run after access, before reading, and with the actual proposal; err
   await assert.rejects(world.finish(child.call(add, input)), no);
 });
 
-test("the record, event and log name the agent; the owner takes it back, never the other way round", { tags: ["ops.operator-attribution", "ops.undo"] }, async () => {
+test("the record, event and log name the agent; the owner takes it back, never the other way round", { tags: ["ops.operator-attribution", "ops.undo", "ops.audit-writes"] }, async () => {
   const witness = contract({ id: "witness", name: words("witness"), follows: { added: { event: added, runs: "once", feature: "witness.added" } } });
   const events: kernel.By[] = [];
   const { run, world, me, orbit } = await setup([drive(witness, () => ({ follows: {
