@@ -1,7 +1,9 @@
 import { HEAD, listChanges, MOST } from "../../contracts/property.ts";
 import type { Choice, Look, NoteRow, Step } from "../../contracts/property.ts";
 import { digest, files, Refusal } from "../../kernel/index.ts";
-import type { Implementation } from "../../kernel/index.ts";
+import type { Caller, Eye, Implementation, Item, Look as Reader } from "../../kernel/index.ts";
+import { fileRegister, type FileRegister } from "../../contracts/document.ts";
+import { getBlocks } from "../../contracts/docmodel.ts";
 import type { propertyModule } from "../../contracts/property.ts";
 import { tagsInQuery, tagsNamed } from "../../shared/markdown/tags.ts";
 import { FileText } from "../../shared/markdown/text.ts";
@@ -20,6 +22,7 @@ interface Reading {
   readonly looked: number;
   readonly seen: readonly Seen[];
   readonly locked: readonly string[];
+  readonly paths: readonly string[];
   readonly tags: Look["tags"];
   readonly properties: Look["properties"];
   readonly shown: Map<string, Shown>;
@@ -37,12 +40,31 @@ export const lookAgain = () => new Refusal("look-again", listChanges.refuses["lo
 /** `sea/north` is found by whoever asks for `sea`, so it is missed as well. */
 const isMissed = (key: string, named: ReadonlySet<string>) => key.split("/").some((_, at, parts) => named.has(parts.slice(0, at + 1).join("/")));
 
+export type MayRead = (path: string) => boolean;
 export function lookingAt(desk: Desk) {
   const { context, rules } = desk, readings: Reading[] = [];
   let serial = 0;
+  let first: Item<Record<string, never>, FileRegister> | undefined;
+  const ready = Promise.withResolvers<void>();
+  context.defer(context.items(fileRegister, items => { first = items[0]; ready.resolve(); }));
+  async function visible(eye: Reader, allowed: MayRead): Promise<MayRead> {
+    if (!eye.by.agent) return () => true;
+    await ready.promise;
+    const register = first?.code ?? await first?.load();
+    return path => {
+      if (!allowed(path)) return false;
+      const privacy = register?.privacy(path, eye);
+      return privacy === "shared" || privacy === "private" && eye.readPrivate();
+    };
+  }
+  const forReader = (eye: Eye) => {
+    const allowed = eye.may(getBlocks).yes;
+    return visible(eye, () => allowed);
+  };
+  const forCaller = (turn: Caller) => visible(context.look(turn), file => turn.may(getBlocks, { file }).yes);
 
-  async function* read(folder: string | undefined, signal: AbortSignal): AsyncGenerator<Progress, Reading> {
-    const vault = context.use(files), all = [...vault.all()].filter(one => !one.folder && /\.(?:md|base)$/i.test(one.path)).sort((a, b) => a.path < b.path ? -1 : 1);
+  async function* read(folder: string | undefined, signal: AbortSignal, mayRead: MayRead): AsyncGenerator<Progress, Reading> {
+    const vault = context.use(files), all = [...vault.all()].filter(one => !one.folder && /\.(?:md|base)$/i.test(one.path) && mayRead(one.path)).sort((a, b) => a.path < b.path ? -1 : 1);
     const isMeant = (path: string) => isNote(path) && (folder === undefined || path.startsWith(folder + "/")) && !desk.isLeftAlone(path) && desk.schemeOf(path) !== "none";
     const seen: Seen[] = [], locked: string[] = [], named = new Set<string>(), tags = new Map<string, { tag: string; notes: number; isSaid: boolean }>(), own = new Map<string, { notes: number; examples: string[] }>();
     let looked = 0;
@@ -78,7 +100,7 @@ export function lookingAt(desk: Desk) {
     }
     const fits = (name: string) => name.length <= NAME;
     const reading: Reading = {
-      id: `${context.now()}.${serial += 1}`, folder, looked, seen, locked, shown: new Map(),
+      id: `${context.now()}.${serial += 1}`, folder, looked, seen, locked, paths: all.map(({ path }) => path), shown: new Map(),
       tags: [...tags].filter(([, { tag }]) => fits(tag)).map(([key, { tag, notes, isSaid }]) => ({ tag, notes, suggested: isSaid && !isMissed(key, named) })).sort((a, b) => Number(b.suggested) - Number(a.suggested) || most(a, b)).slice(0, KINDS),
       properties: [...own].filter(([name]) => fits(name)).map(([name, use]) => ({ name, ...use })).sort(most).slice(0, KINDS),
     };
@@ -114,23 +136,26 @@ export function lookingAt(desk: Desk) {
   const find = (look: string) => readings.flatMap(({ shown }) => [...shown.values()]).find(({ choice }) => choice.look === look);
   return {
     /** The look that this choice stands for, while the settings still are what they were when it was shown. */
-    of(choice: Choice): Shown | null {
+    forReader, forCaller,
+    of(choice: Choice, mayRead: MayRead): Shown | null {
       const shown = find(choice.look);
       const isSame = shown && [shown.choice, choice].map(({ look, notes, folder = null, removeTags, removeProperties }) => JSON.stringify([look, notes, folder, removeTags, removeProperties])).every((one, _, [first]) => one === first);
-      return isSame && shown.reading.seen.every(({ note: { path, scheme } }) => desk.schemeOf(path) === scheme && !desk.isLeftAlone(path)) ? shown : null;
+      return isSame && shown.reading.paths.every(mayRead) && shown.reading.seen.every(({ note: { path, scheme } }) => desk.schemeOf(path) === scheme && !desk.isLeftAlone(path)) ? shown : null;
     },
     async *listChanges({ folder: asked, look, removeTags, removeProperties, after = 0 }, eye) {
       const from = look === undefined ? undefined : find(look), folder = folderOf(asked);
       if (look !== undefined && (!from || asked !== undefined && folder !== from.reading.folder)) throw lookAgain();
-      const reading = from?.reading ?? (yield* read(folder, eye.signal));
+      const mayRead = await forReader(eye);
+      const reading = from?.reading ?? (yield* read(folder, eye.signal, mayRead));
       const { choice, rows } = await show(reading, {
         removeTags: removeTags ?? from?.choice.removeTags ?? reading.tags.filter(({ suggested }) => suggested).map(({ tag }) => tag),
         removeProperties: removeProperties ?? from?.choice.removeProperties ?? [],
       });
+      if (!reading.paths.every(mayRead)) throw lookAgain();
       const { looked: notes, tags, properties } = reading, next = after + MOST;
       return { choice, notes, tags, properties, rows: rows.slice(after, next), next: next < rows.length ? next : null };
     },
-  } satisfies { of(choice: Choice): Shown | null; listChanges: Implementation<typeof propertyModule>["operations"]["listChanges"] };
+  } satisfies { forReader: typeof forReader; forCaller: typeof forCaller; of(choice: Choice, mayRead: MayRead): Shown | null; listChanges: Implementation<typeof propertyModule>["operations"]["listChanges"] };
 }
 
 /** Why this plan isn't carried out. A note of which nothing would be left can't be told from any other empty one, so nobody could give it back. */

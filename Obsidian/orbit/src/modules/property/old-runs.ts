@@ -1,6 +1,7 @@
 import { RUNS, runs, type RunKey, type Step } from "../../contracts/property.ts";
 import { oldDevice, type Taken } from "../../contracts/transfer.ts";
-import { digest, files, type Values, type Words } from "../../kernel/index.ts";
+import type { MayRead } from "./look.ts";
+import { digest, files, type Caller, type Values, type Words } from "../../kernel/index.ts";
 import { FileText } from "../../shared/markdown/text.ts";
 import type { Desk, TidyPart } from "./parts.ts";
 
@@ -19,9 +20,11 @@ function readRuns(raw: string): readonly OldRun[] | null {
     typeof one?.at === "string" && Number.isFinite(Date.parse(one.at)) && Array.isArray(one.notes) ? [{ at: one.at, notes: one.notes.filter(texts) }] : []);
 }
 
-export function oldRuns(desk: Desk, nameOf: (place: string | undefined, at: number) => string, keep: (run: RunKey, values: Values<typeof runs>) => Promise<void>): Pick<ReturnType<TidyPart>, "takeOver"> {
+export function oldRuns(desk: Desk, nameOf: (place: string | undefined, at: number) => string, keep: (run: RunKey, values: Values<typeof runs>) => Promise<void>, forCaller: (turn: Caller) => Promise<MayRead>): Pick<ReturnType<TidyPart>, "takeOver"> {
   const { context } = desk;
   return { takeOver: { async run(_, turn): Promise<Taken> {
+    if (turn.by.agent && !context.look(turn).readPrivate()) return { taken: 0, left: [] };
+    const mayRead = await forCaller(turn);
     const raw = await context.use(oldDevice, turn).file("orbit-personal", FILE), left: { what: string; why: Words }[] = [];
     if (raw === null) return { taken: 0, left };
     const old = readRuns(raw);
@@ -33,6 +36,7 @@ export function oldRuns(desk: Desk, nameOf: (place: string | undefined, at: numb
       return stands.get(path)!;
     };
     for (const { at, notes } of old) {
+      if (notes.some(({ path }) => !mayRead(path))) continue;
       const name = nameOf(undefined, Date.parse(at)), run: RunKey = `run:${digest(JSON.stringify([at, notes]))}`, steps: Step[] = [];
       for (const { path, ...note } of notes) {
         const text = await standing(path), before = new FileText(note.before).text, after = new FileText(note.after).text;

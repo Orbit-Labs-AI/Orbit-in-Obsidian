@@ -1,11 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { listChanges, tidyAll, undoTidy } from "../../../src/contracts/property.ts";
+import { agentEntry, contract, implement, type AgentEntry } from "../../../src/kernel/index.ts";
+import { World } from "../../kit/world/world.ts";
+import { getRun, listChanges, listRuns, tidyAll, undoTidy } from "../../../src/contracts/property.ts";
 import { tagsNamed } from "../../../src/shared/markdown/tags.ts";
 import { codeOf, TidyDesk } from "./tidying.ts";
 
 const note = (tags: string, body = "# Note\n", more = "") => `---\nadded: 2026-12-28\nupdated: 2026-12-28\ntags:\n${tags.split(" ").map(tag => `  - ${tag}\n`).join("")}${more}---\n${body}`;
 const suggested = (look: { readonly tags: readonly { readonly tag: string; readonly suggested: boolean }[] }) => look.tags.filter(one => one.suggested).map(({ tag }) => tag).sort();
+
+test("a shared answer sees no private paths, counts, examples, queries, cached choices or runs; own chat still can", { tags: ["property.normalize-all", "property.undo"] }, async t => {
+  const of = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, what: { en: "Runs agents.", zh: "运行智能体。" }, uses: [agentEntry] });
+  let entry!: AgentEntry;
+  const desk = await new TidyDesk("solo", new World(), [{ of, load: async () => ({ default: implement(of, context => { entry = context.use(agentEntry); return {}; }) }) }]).start({
+    "Public/Sea.md": "---\ncreated: 2026-12-28\ntags: [sea]\n---\nOcean\n",
+    "Private/Diary.md": "---\ncreated: 2026-12-28\nsalary: 999999 USD\ntags: [confidential]\n---\nDiary\n",
+    "Private/Find.base": "filters: file.hasTag('sea')\n",
+  });
+  const stop = new AbortController();
+  t.after(() => { stop.abort(); return desk.close(); });
+  await desk.world.finish(desk.orbit.part("agent").start());
+  const run = { from: desk.orbit.me, agent: { id: "ao" }, signal: stop.signal, bounds: () => ({ yes: true } as const) };
+  const shared = entry.open(run), own = entry.open({ ...run, answer: { at: "own-chat" } });
+  const both = await desk.done(own.call(listChanges, {})), publicOnly = await desk.done(shared.call(listChanges, {}));
+  assert.equal(both.notes, 2);
+  assert.equal(both.properties[0]!.examples[0], "999999 USD");
+  assert.equal(both.tags.find(({ tag }) => tag === "sea")!.suggested, false);
+  assert.equal(publicOnly.notes, 1);
+  assert.deepEqual(publicOnly.rows.map(({ path }) => path), ["Public/Sea.md"]);
+  assert.deepEqual(publicOnly.properties, []);
+  assert.deepEqual(publicOnly.tags, [{ tag: "sea", notes: 1, suggested: true }]);
+  assert.equal(await codeOf(desk, shared.call(listChanges, { look: both.choice.look })), "look-again");
+  assert.equal(await codeOf(desk, shared.call(tidyAll, both.choice, { key: "not-for-you" })), "look-again");
+  const { run: key } = await desk.done(desk.orbit.me.call(tidyAll, both.choice));
+  assert.deepEqual((await desk.done(shared.call(listRuns, {}))).runs, []);
+  assert.equal((await desk.done(own.call(listRuns, {}))).runs[0]!.run, key);
+  assert.equal(await codeOf(desk, shared.call(getRun, { run: key })), "no-run");
+  assert.equal(await codeOf(desk, shared.call(undoTidy, { run: key }, { key: "undo" })), "no-run");
+});
 
 test("a tag goes from the start only where title, folder or another property says it in every note, and no text, query or base asks for it or for what it stands under", { tags: ["property.tidy-choices"] }, async () => {
   const desk = await new TidyDesk().start({

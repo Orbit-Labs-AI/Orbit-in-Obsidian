@@ -5,7 +5,7 @@ import type { ManagedWork } from "../../contracts/docmodel.ts";
 import { digest, files, Refusal } from "../../kernel/index.ts";
 import type { Rec, Values } from "../../kernel/index.ts";
 import { FileText } from "../../shared/markdown/text.ts";
-import { lookAgain, lookingAt, refusedIn, rowOf, type Progress } from "./look.ts";
+import { lookAgain, lookingAt, refusedIn, rowOf, type MayRead, type Progress } from "./look.ts";
 import { oldRuns } from "./old-runs.ts";
 import type { TidyPart } from "./parts.ts";
 import { bring, sideOf, stepOf, type Side } from "./steps.ts";
@@ -37,9 +37,10 @@ export const tidy: TidyPart = desk => {
     return [`${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())} ${two(when.getHours())}:${two(when.getMinutes())}`, ...place === undefined ? [] : [place]].join(" · ");
   };
   const keep = async (run: RunKey, { name, state, steps, stopped }: Record) => { await context.own.call(saveRun, { run, name, state, steps, stopped }); };
-  function kept(run: RunKey): Run {
+  const visible = (run: Run, mayRead: MayRead) => run.steps.every(({ path }) => mayRead(path));
+  function kept(run: RunKey, mayRead: MayRead): Run {
     const found = context.own.get(runs, run);
-    if (!found) throw new Refusal("no-run", undoTidy.refuses["no-run"]);
+    if (!found || !visible(found, mayRead)) throw new Refusal("no-run", undoTidy.refuses["no-run"]);
     return found;
   }
   function told({ key, $, name, state, steps }: Run, after = 0): Tidied {
@@ -76,8 +77,8 @@ export const tidy: TidyPart = desk => {
   }
 
   /** Where the notes are by now that somebody has moved or renamed: each is known by its whole text, and one that stands there twice is known by nothing. */
-  async function* whereabouts(gone: readonly Step[], to: Side, taken: ReadonlySet<string>): AsyncGenerator<Progress, ReadonlyMap<string, string>> {
-    const vault = context.use(files), all = [...vault.all()].filter(({ path, folder }) => !folder && /\.md$/i.test(path) && !taken.has(path)), found = new Map<string, Readonly<{ [Of in Side]: string[] }>>(gone.map(({ path }) => [path, { before: [], after: [] }]));
+  async function* whereabouts(gone: readonly Step[], to: Side, taken: ReadonlySet<string>, mayRead: MayRead): AsyncGenerator<Progress, ReadonlyMap<string, string>> {
+    const vault = context.use(files), all = [...vault.all()].filter(({ path, folder }) => !folder && /\.md$/i.test(path) && !taken.has(path) && mayRead(path)), found = new Map<string, Readonly<{ [Of in Side]: string[] }>>(gone.map(({ path }) => [path, { before: [], after: [] }]));
     for (const [at, { path }] of all.entries()) {
       const text = await vault.read(path).then(raw => new FileText(raw).text, () => null);
       if (text !== null) for (const step of gone) { const side = sideOf(step, text); if (side) found.get(step.path)![side].push(path); }
@@ -91,7 +92,7 @@ export const tidy: TidyPart = desk => {
    * Brings every note of a run to one side. Where a note stands is read from the note, so a run that broke off is simply done again.
    * While it lasts, `left` marks the notes that this pass has nothing to do with; afterwards those that it couldn't bring there.
    */
-  async function* bringAll(run: Run, to: Side, work: ManagedWork): AsyncGenerator<Progress, Tidied> {
+  async function* bringAll(run: Run, to: Side, work: ManagedWork, mayRead: MayRead): AsyncGenerator<Progress, Tidied> {
     const { key, name } = run, { turn } = work, again = run.state === "undone", stopped = turn.via === "automatic";
     const steps = again ? run.steps.map(({ left, ...step }): Step => left ? step : { ...step, left: "changed" }) : run.steps;
     const state = to === "after" ? "writing" : "undoing";
@@ -102,6 +103,7 @@ export const tidy: TidyPart = desk => {
       const newer = to === "before" ? await newerSteps(run) : null;
       const one = async (step: Step): Promise<Step["left"]> => {
         turn.signal.throwIfAborted();
+        if (!mayRead(step.path)) return "right";
         if (newer?.(step)) return "newer";
         if (desk.isLeftAlone(step.path)) return "alone";
         const scheme = desk.schemeOf(step.path);
@@ -119,7 +121,7 @@ export const tidy: TidyPart = desk => {
       }
       const gone = after.filter(({ left }) => left === "gone");
       if (to === "before" && gone.length) {
-        const now = yield* whereabouts(gone, to, new Set(steps.map(({ path }) => path)));
+        const now = yield* whereabouts(gone, to, new Set(steps.map(({ path }) => path)), mayRead);
         for (const [at, { left, ...step }] of after.entries()) {
           const path = left === "gone" ? now.get(step.path) : undefined;
           if (path === undefined) continue;
@@ -129,7 +131,7 @@ export const tidy: TidyPart = desk => {
       }
       await keep(key, { name, state: to === "after" ? "done" : "undone", steps: after, stopped: false });
       isDone = true;
-      return told(kept(key));
+      return told(kept(key, mayRead));
     } finally {
       if (!isDone && !context.signal.aborted) await keep(key, { name, state, steps, stopped: true });
     }
@@ -146,10 +148,13 @@ export const tidy: TidyPart = desk => {
   }));
 
   return {
-    ...oldRuns(desk, nameOf, keep),
+    ...oldRuns(desk, nameOf, keep, looks.forCaller),
     listChanges: looks.listChanges,
-    listRuns: () => ({ runs: newestFirst().map(run => { const { rows: _, next: __, ...ran } = told(run); return ran; }) }),
-    getRun: ({ run, after }) => told(kept(run), after),
+    async listRuns(_, eye) {
+      const mayRead = await looks.forReader(eye);
+      return { runs: newestFirst().filter(run => visible(run, mayRead)).map(run => { const { rows: _, next: __, ...ran } = told(run); return ran; }) };
+    },
+    async getRun({ run, after }, eye) { return told(kept(run, await looks.forReader(eye)), after); },
     saveRun(tx, { run, ...values }) {
       const { state, steps, stopped } = values;
       if (tx.get(runs, run)) tx.change(runs, run, { state, steps, stopped });
@@ -192,25 +197,27 @@ export const tidy: TidyPart = desk => {
     tidyAll: { async *run(input, turn) {
       const { look, notes: many, folder = null, removeTags, removeProperties } = input, run: RunKey = `run:${digest(JSON.stringify([look, many, folder, removeTags, removeProperties]))}`, before = context.own.get(runs, run);
       if (context.workspace.kind === "team") throw new Refusal("not-yours", refuse["not-yours"]);
+      const mayRead = await looks.forCaller(turn);
+      if (before && !visible(before, mayRead)) throw lookAgain();
       if (before?.state === "done") return told(before);
       if (before && before.state !== "writing") throw lookAgain();
       return yield* alone(async function* () {
         if (!before) {
-          const shown = looks.of(input), name = nameOf(input.folder);
+          const shown = looks.of(input, mayRead), name = nameOf(input.folder);
           if (!shown) throw lookAgain();
           if (!shown.steps.length) return { run, name, at: new Date(context.now()).toISOString() as Tidied["at"], state: "done", notes: 0, left: 0, rows: [], next: null };
           await begin(run, name, shown.steps);
         }
-        return yield* bringAll(kept(run), "after", { operation: tidyAll, input, turn });
+        return yield* bringAll(kept(run, mayRead), "after", { operation: tidyAll, input, turn }, mayRead);
       });
     } },
     continueTidy: { async *run(input, turn) {
-      const run = kept(input.run), { state } = run;
-      return state === "writing" || state === "undoing" ? yield* alone(() => bringAll(run, state === "writing" ? "after" : "before", { operation: continueTidy, input, turn })) : told(run);
+      const mayRead = await looks.forCaller(turn), run = kept(input.run, mayRead), { state } = run;
+      return state === "writing" || state === "undoing" ? yield* alone(() => bringAll(run, state === "writing" ? "after" : "before", { operation: continueTidy, input, turn }, mayRead)) : told(run);
     } },
     undoTidy: { async *run(input, turn) {
-      const run = kept(input.run);
-      return run.state === "undone" && !run.steps.some(({ left }) => left) ? told(run) : yield* alone(() => bringAll(run, "before", { operation: undoTidy, input, turn }));
+      const mayRead = await looks.forCaller(turn), run = kept(input.run, mayRead);
+      return run.state === "undone" && !run.steps.some(({ left }) => left) ? told(run) : yield* alone(() => bringAll(run, "before", { operation: undoTidy, input, turn }, mayRead));
     } },
   };
 };
