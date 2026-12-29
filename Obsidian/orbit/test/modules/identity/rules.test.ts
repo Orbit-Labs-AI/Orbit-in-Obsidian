@@ -136,10 +136,11 @@ test("only a person can grant trust, remove a device or accept a security change
     );
     assert.ok(writers.length, field);
     const agents = writers.filter(op => op.agent !== "never");
-    assert.deepEqual(agents.map(op => op.id), field === "answer" || field === "whose" ? ["identity.link-records", "identity.unlink-records"] : [], field);
+    assert.deepEqual(agents.map(op => op.id), field === "answer" || field === "whose" ? ["identity.link-records", "identity.unlink-records", "identity.update", "identity.update-known"] : [], field);
     for (const op of agents) {
       assert.ok("writes" in op);
-      assert.deepEqual(op.writes.find(rule => rule.in === known.id)?.only?.answer, ["words", "no", null]);
+      const linking = op.id === "identity.link-records" || op.id === "identity.unlink-records";
+      assert.deepEqual(op.writes.find(rule => rule.in === known.id)?.only?.answer, linking ? ["words", "no", null] : ["words", null]);
     }
   }
   assert.deepEqual(Object.keys(devices.fields), ["line", "signature"]);

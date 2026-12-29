@@ -18,6 +18,17 @@ export const forgeModules = [
   { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
 ];
 
+export async function asMaintainer<T>(orbit: Orbit, seed: () => Promise<T>): Promise<T> {
+  if (orbit.me.workspace.kind === "solo") return seed();
+  const role = orbit.me.role();
+  orbit.setRole("maintainer");
+  try {
+    return await seed();
+  } finally {
+    orbit.setRole(role);
+  }
+}
+
 export async function start(options: { team?: boolean; processes?: Provider<Processes>; old?: (key: string) => Promise<string | null>; ephemeral?: boolean } = {}) {
   const world = new World(), modules = forgeModules;
   const device = new Device(world, modules, "ada");
@@ -36,7 +47,7 @@ export async function start(options: { team?: boolean; processes?: Provider<Proc
   };
   await begin();
   const me = () => device.orbit.me;
-  const { out: { project } } = await world.finish(me().call(createProject, { name: "Tools", repositories: [repo] }));
+  const { out: { project } } = await asMaintainer(device.orbit, () => world.finish(me().call(createProject, { name: "Tools", repositories: [repo] })));
   async function entryOf() {
     let load: (() => Promise<Entry>) | undefined;
     const stop = me().items(gitHubEntry, items => { load = items[0]?.load; });
