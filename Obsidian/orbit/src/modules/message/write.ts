@@ -3,7 +3,7 @@ import { decisions, type DecisionKey } from "../../contracts/decision.ts";
 import { ensureFile, pagePrivacy, registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import {
-  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, createFromOrbit, createMessage, drafts, endWaiting, itemsOf, limits, mayWithdraw, messageFields, messageOf, messageRefusals, messages, messageWithdrawn, replyWaits, setDraft, waitOf, withdrawMessage,
+  ackOf, acknowledgeMessage, acknowledgements, askPeople, coSenderConfirmOf, coSenderConfirms, coSenderKey, confirmCoSender, createFromOrbit, createMessage, drafts, endWaiting, itemsOf, limits, mayWithdraw, messageFields, messageOf, messageRefusals, messages, replyWaits, setDraft, waitOf, withdrawMessage,
   type CoSender, type Message, type MessageKey, type Recipient,
 } from "../../contracts/message.ts";
 import { tasks, type TaskKey } from "../../contracts/task.ts";
@@ -322,11 +322,6 @@ export function writeOps({ context, register, identity }: WriteDeps) {
         throw new Refusal("not-yours", messageRefusals["not-yours"]);
       }
       tx.delete(messages, message);
-      queueMicrotask(() => {
-        if (!context.signal.aborted) {
-          try { context.emit(messageWithdrawn, { message }); } catch {}
-        }
-      });
     },
 
     confirmCoSender(tx: Tx, input: Of<typeof confirmCoSender.input>) {
