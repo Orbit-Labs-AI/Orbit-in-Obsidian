@@ -1,5 +1,5 @@
 import type { Answer, MetricId } from "../../../contracts/metrics.ts";
-import { fill, h, Metric, type Words } from "../../../ui/index.ts";
+import { pair, fill, h, Metric, type Words } from "../../../ui/index.ts";
 import { beforeOf, byAgents, together, valueOf, type Seen, type Widget } from "../widget.ts";
 import { amountOf, changeOf, lineOf, numberOf } from "../words.ts";
 
@@ -44,7 +44,7 @@ function widget(id: string, { of, title, less, beside, shared, advanced, offered
       if (agents) more.push(fill(["其中 Agent {n}", "{n} by agents"], { n: numberOf(agents) }));
     }
     return {
-      label: title ?? [metrics[0]!.name.zh, metrics[0]!.name.en], unit: [unit.zh, value === 1 ? unit.one : unit.en], how: [metrics.map(one => one.how.zh).join(""), metrics.map(one => one.how.en).join(" ")],
+      label: title ?? pair(metrics[0]!.name), unit: [unit.zh, value === 1 ? unit.one : unit.en], how: [metrics.map(one => one.how.zh).join(""), metrics.map(one => one.how.en).join(" ")],
       ...value !== null && { value: numberOf(value) }, ...more.length > 0 && { change: lineOf(more) },
     };
   };
@@ -55,11 +55,12 @@ function widget(id: string, { of, title, less, beside, shared, advanced, offered
   };
 }
 
+const ownFigure = (id: string, options: Omit<Figure, "of"> = {}) => widget(id, { of: [`metrics.${id}`], ...options });
 const inNotes: Words = ["涉及 {some}", "in {some}"], onDays: Words = ["活跃 {some}", "on {some}"];
 export const figures = {
-  words: widget("words", { of: ["metrics.words"], less: "metrics.words-cut" }),
-  notes: widget("notes", { of: ["metrics.notes"], beside: ["metrics.new-notes", ["新建 {n} 篇", "{n} new"]] }),
-  changes: widget("changes", { of: ["metrics.changes"], beside: ["metrics.active-days", onDays] }),
+  words: ownFigure("words", { less: "metrics.words-cut" }),
+  notes: ownFigure("notes", { beside: ["metrics.new-notes", ["新建 {n} 篇", "{n} new"]] }),
+  changes: ownFigure("changes", { beside: ["metrics.active-days", onDays] }),
   agents: widget("agents", { of: ["metrics.agent-words"], beside: ["metrics.agent-notes", inNotes] }),
   outside: widget("outside", { of: ["metrics.outside-words"], beside: ["metrics.outside-notes", inNotes] }),
   tasks: widget("tasks", { of: ["task.done"], beside: ["task.created", ["新建 {n} 项", "{n} created"]], shared: true }),
@@ -68,7 +69,7 @@ export const figures = {
   votes: widget("votes", { of: ["decision.voted"] }),
   reviews: widget("reviews", { title: ["审阅", "Reviews"], of: ["review.approved", "review.sent-back"], beside: ["review.requested", ["提交 {n} 次", "{n} requested"]] }),
   bulk: widget("bulk", { of: ["metrics.bulk-words"], beside: ["metrics.bulk-notes", inNotes], advanced: true }),
-  attachments: widget("attachments", { of: ["metrics.attachments"], advanced: true }),
-  commits: widget("commits", { of: ["metrics.commits"], beside: ["metrics.active-days", onDays], advanced: true, offered: ({ coverage }) => coverage.history !== "none" }),
-  requests: widget("requests", { of: ["metrics.requests"], advanced: true }),
+  attachments: ownFigure("attachments", { advanced: true }),
+  commits: ownFigure("commits", { beside: ["metrics.active-days", onDays], advanced: true, offered: ({ coverage }) => coverage.history !== "none" }),
+  requests: ownFigure("requests", { advanced: true }),
 } as const satisfies Record<string, Widget>;

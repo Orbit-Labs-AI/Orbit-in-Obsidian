@@ -30,8 +30,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-notify/operation/notify.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `personal/orbit-notify/operation/notify.read` | Operation | [`inbox.update`](inbox.md) | — |
 | `personal/orbit-notify/operation/notify.review` | Operation | [`review.hand-in`](review.md) | — |
+| `personal/orbit-notify/operation/notify.stats` | Operation | [`metrics.list`](metrics.md) | — |
 | `personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | Record | [`inbox.marks`](inbox.md) | — |
 | `personal/orbit-notify/setting/enabled` | Setting | [`notify.system-banners`](notify.md) | — |
+| `personal/orbit-notify/setting/foldMinutes` | Setting | [`notify.group-minutes`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.agent` | Setting | [`notify.agents`](notify.md) | — |
 | `personal/orbit-notify/setting/kinds.review` | Setting | [`notify.reviews`](notify.md) | — |
 | `personal/orbit-notify/setting/openIn` | Setting | [`detail.open-notes`](detail.md) | — |
@@ -45,21 +47,20 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/command/archive-note-safely` | Command | [`lifecycle.archive`](lifecycle.md) | — |
 | `personal/orbit-personal/command/comment-document` | Command | [`comment.open-new`](comment.md) | — |
 | `personal/orbit-personal/command/comment-selection` | Command | [`comment.open-new`](comment.md) | — |
-| `personal/orbit-personal/command/comment-structure` | Command | [`comment.create-on-block`](comment.md) | — |
-| `personal/orbit-personal/command/comment-structure` | Command | [`comment.open-new`](comment.md) | — |
+| `personal/orbit-personal/command/comment-structure` | Command | [`comment.open-on-block`](comment.md) | — |
 | `personal/orbit-personal/command/insert-choice` | Command | [`decision.create`](decision.md) | — |
 | `personal/orbit-personal/command/normalize-all-document-properties` | Command | Retired | Settings, Maintenance, Tidy the properties of all notes. |
 | `personal/orbit-personal/command/normalize-document-properties` | Command | [`property.tidy`](property.md) | — |
 | `personal/orbit-personal/command/open-guide` | Command | [`system.open-guide`](system.md) | — |
-| `personal/orbit-personal/command/rebuild-caches` | Command | Retired | Settings, Maintenance, Repair Orbit. |
+| `personal/orbit-personal/command/rebuild-caches` | Command | [`system.clean-device`](system.md) | — |
 | `personal/orbit-personal/command/show-history` | Command | [`history.open`](history.md) | — |
-| `personal/orbit-personal/command/show-my-reminders` | Command | [`inbox.open`](inbox.md) | — |
-| `personal/orbit-personal/command/show-sidebar` | Command | [`comment.open`](comment.md) | — |
+| `personal/orbit-personal/command/show-my-reminders` | Command | [`calendar.open-reminders`](calendar.md) | — |
+| `personal/orbit-personal/command/show-sidebar` | Command | [`comment.open-list`](comment.md) | — |
 | `personal/orbit-personal/command/text-width-narrower` | Command | [`layout.narrow-text`](layout.md) | — |
 | `personal/orbit-personal/command/text-width-reset` | Command | [`layout.reset-text-width`](layout.md) | — |
 | `personal/orbit-personal/command/text-width-wider` | Command | [`layout.widen-text`](layout.md) | — |
 | `personal/orbit-personal/command/toggle-margin` | Command | [`comment.toggle-margin`](comment.md) | — |
-| `personal/orbit-personal/command/undo-normalize-document-properties` | Command | [`ops.undo`](ops.md) | — |
+| `personal/orbit-personal/command/undo-normalize-document-properties` | Command | [`property.open`](property.md) | — |
 | `personal/orbit-personal/event/orbit-board-layout:changed` | Event | [`graph.card-moved`](graph.md) | — |
 | `personal/orbit-personal/event/orbit-comments:changed` | Event | Retired | — |
 | `personal/orbit-personal/event/orbit-comments:changes` | Event | Retired | — |
@@ -80,6 +81,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/choice.update` | Operation | [`decision.update`](decision.md) | — |
 | `personal/orbit-personal/operation/comment.add` | Operation | [`comment.create`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.capture` | Operation | [`comment.open-new`](comment.md) | — |
+| `personal/orbit-personal/operation/comment.edit` | Operation | [`comment.update`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.open` | Operation | [`comment.open`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.post` | Operation | [`comment.create`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.query` | Operation | [`comment.list`](comment.md) | — |
@@ -101,11 +103,14 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/lifecycle.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/lifecycle.collect` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/lifecycle.health` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/lifecycle.impact` | Operation | [`lifecycle.impact`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/lifecycle.restore` | Operation | [`lifecycle.restore`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/lifecycle.scan` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/maintenance.rebuild` | Operation | [`system.clean-device`](system.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `personal/orbit-personal/operation/review.approve` | Operation | [`review.approve`](review.md) | — |
 | `personal/orbit-personal/operation/review.changes` | Operation | [`review.send-back`](review.md) | — |
+| `personal/orbit-personal/operation/review.get` | Operation | [`review.check`](review.md) | — |
 | `personal/orbit-personal/operation/review.list` | Operation | [`review.list`](review.md) | — |
 | `personal/orbit-personal/operation/review.request` | Operation | [`review.submit`](review.md) | — |
 | `personal/orbit-personal/operation/review.revised` | Operation | [`review.revise`](review.md) | — |
@@ -115,6 +120,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/task.unlink` | Operation | [`task.update`](task.md) | — |
 | `personal/orbit-personal/operation/task.update` | Operation | [`task.update`](task.md) | — |
 | `personal/orbit-personal/operation/workspace.canvas` | Operation | [`graph.create-canvas`](graph.md) | — |
+| `personal/orbit-personal/operation/workspace.migrate` | Operation | [`transfer.start`](transfer.md) | — |
 | `personal/orbit-personal/operation/workspace.query` | Operation | [`task.list`](task.md) | — |
 | `personal/orbit-personal/property/Agent` | Property | [`Agent`](property.md) | — |
 | `personal/orbit-personal/property/Types` | Property | [`Types`](property.md) | — |
@@ -124,9 +130,13 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/record/Orbit/data/choices/<uuid>.json` | Record | [`decision.decisions`](decision.md) | — |
 | `personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json` | Record | [`comment.threads`](comment.md) | — |
 | `personal/orbit-personal/record/Orbit/data/state/<name>--<device>.json` | Record | [`graph.places`](graph.md) | — |
+| `personal/orbit-personal/record/Orbit/data/state/lifecycle-ops--<device>.json` | Record | [`lifecycle.outcomes`](lifecycle.md) | — |
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | Record | [`task.tasks`](task.md) | — |
+| `personal/orbit-personal/record/Orbit/任务.md` | Record | [`task.tasks`](task.md) | — |
 | `personal/orbit-personal/setting/comments.margin` | Setting | [`comment.show-in-margin`](comment.md) | — |
 | `personal/orbit-personal/setting/comments.marginAutoFold` | Setting | [`comment.auto-collapse-margin`](comment.md) | — |
+| `personal/orbit-personal/setting/comments.marginAutoFold` | Setting | [`comment.collapse-margin`](comment.md) | — |
+| `personal/orbit-personal/setting/comments.marginWidth` | Setting | [`comment.margin-width`](comment.md) | — |
 | `personal/orbit-personal/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `personal/orbit-personal/setting/language` | Setting | [`ui.language`](ui.md) | — |
 | `personal/orbit-personal/setting/remindersEnabled` | Setting | [`calendar.reminders`](calendar.md) | — |
@@ -135,10 +145,12 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/setting/textWidthDefault` | Setting | [`layout.text-width-default`](layout.md) | — |
 | `personal/orbit-personal/setting/textWidthSlider` | Setting | [`layout.status-bar-entries`](layout.md) | — |
 | `personal/orbit-personal/setting/watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
+| `personal/orbit-personal/view/orbit-comments-sidebar` | View | [`comment.side`](comment.md) | — |
 | `personal/orbit-projects/command/bind-folder` | Command | Retired | In the dialog of the project or the menu of the folder. |
 | `personal/orbit-projects/command/open-projects` | Command | [`forge.open`](forge.md) | — |
 | `personal/orbit-projects/command/publish-note` | Command | [`forge.publish-note`](forge.md) | — |
 | `personal/orbit-projects/operation/projects.list` | Operation | [`project.list`](project.md) | — |
+| `personal/orbit-projects/operation/projects.set` | Operation | [`project.connect`](project.md) | — |
 | `personal/orbit-projects/operation/projects.status` | Operation | [`project.list`](project.md) | — |
 | `personal/orbit-projects/record/Orbit/data/publications/<uuid>.json` | Record | [`forge.publications`](forge.md) | — |
 | `personal/orbit-projects/record/Orbit/projects.json` | Record | [`project.projects`](project.md) | — |
@@ -171,12 +183,17 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-split-explorer/setting/splitOff` | Setting | [`split.layout`](split.md) | — |
 | `personal/orbit-tweet-card/command/refresh-cards` | Command | [`card.refresh`](card.md) | — |
 | `personal/orbit-tweet-card/command/switch-card-link` | Command | [`card.toggle`](card.md) | — |
-| `personal/orbit-tweet-card/command/toggle-offline` | Command | Retired | Settings, Writing and export, This device goes online to load link cards. |
+| `personal/orbit-tweet-card/command/toggle-offline` | Command | [`card.set-online`](card.md) | — |
+| `personal/orbit-tweet-card/operation/cards.refresh` | Operation | [`card.refresh`](card.md) | — |
+| `personal/orbit-tweet-card/operation/cards.resize` | Operation | [`card.update`](card.md) | — |
+| `personal/orbit-tweet-card/operation/cards.switch` | Operation | [`card.update`](card.md) | — |
+| `personal/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json` | Record | [`card.cache`](card.md) | — |
 | `personal/orbit-tweet-card/setting/offline` | Setting | [`card.fetch-online`](card.md) | — |
 | `team/orbit-board/command/new-task` | Command | [`task.new`](task.md) | — |
 | `team/orbit-board/command/open-board` | Command | [`board.open`](board.md) | — |
 | `team/orbit-board/command/refresh-board` | Command | [`board.refresh`](board.md) | — |
 | `team/orbit-board/link/obsidian://orbit-board` | Link | [`board.link`](board.md) | — |
+| `team/orbit-board/record/<member folder>/任务与待办.md` | Record | [`task.tasks`](task.md) | — |
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | Record | [`task.tasks`](task.md) | — |
 | `team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json` | Record | [`graph.places`](graph.md) | — |
 | `team/orbit-board/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
@@ -188,9 +205,8 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-board/view/orbit-board` | View | [`board.main`](board.md) | — |
 | `team/orbit-comments/command/comment-document` | Command | [`comment.open-new`](comment.md) | — |
 | `team/orbit-comments/command/comment-selection` | Command | [`comment.open-new`](comment.md) | — |
-| `team/orbit-comments/command/comment-structure` | Command | [`comment.create-on-block`](comment.md) | — |
-| `team/orbit-comments/command/comment-structure` | Command | [`comment.open-new`](comment.md) | — |
-| `team/orbit-comments/command/show-sidebar` | Command | [`comment.open`](comment.md) | — |
+| `team/orbit-comments/command/comment-structure` | Command | [`comment.open-on-block`](comment.md) | — |
+| `team/orbit-comments/command/show-sidebar` | Command | [`comment.open-list`](comment.md) | — |
 | `team/orbit-comments/command/toggle-margin` | Command | [`comment.toggle-margin`](comment.md) | — |
 | `team/orbit-comments/event/orbit-comments:changed` | Event | Retired | — |
 | `team/orbit-comments/event/orbit-comments:changes` | Event | Retired | — |
@@ -203,7 +219,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-comments/record/Collaboration/state/anchors/<topic>--<login>--<device>.json` | Record | [`anchor.passages`](anchor.md) | — |
 | `team/orbit-comments/setting/margin` | Setting | [`comment.show-in-margin`](comment.md) | — |
 | `team/orbit-comments/setting/marginAutoFold` | Setting | [`comment.auto-collapse-margin`](comment.md) | — |
+| `team/orbit-comments/setting/marginAutoFold` | Setting | [`comment.collapse-margin`](comment.md) | — |
+| `team/orbit-comments/setting/marginWidth` | Setting | [`comment.margin-width`](comment.md) | — |
 | `team/orbit-comments/setting/showResolved` | Setting | [`comment.show-resolved`](comment.md) | — |
+| `team/orbit-comments/view/orbit-comments-sidebar` | View | [`comment.side`](comment.md) | — |
+| `team/orbit-comments/view/settings:orbit-comments` | View | Retired | — |
 | `team/orbit-decisions/command/insert-decision` | Command | [`decision.create`](decision.md) | — |
 | `team/orbit-decisions/command/open-decision` | Command | [`decision.open`](decision.md) | — |
 | `team/orbit-decisions/command/start-vote` | Command | [`decision.create`](decision.md) | — |
@@ -213,10 +233,13 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-decisions/operation/decision.create` | Operation | [`decision.create`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.delete` | Operation | [`decision.delete`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.edit` | Operation | [`decision.update`](decision.md) | — |
+| `team/orbit-decisions/operation/decision.end` | Operation | [`decision.conclude`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.get` | Operation | [`decision.get`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.link` | Operation | [`decision.update`](decision.md) | — |
+| `team/orbit-decisions/operation/decision.open` | Operation | [`decision.reopen`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.propose` | Operation | [`decision.create`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.query` | Operation | [`decision.list`](decision.md) | — |
+| `team/orbit-decisions/operation/decision.tiebreak` | Operation | [`decision.conclude`](decision.md) | — |
 | `team/orbit-decisions/record/Collaboration/records/decisions/<uuid>.md` | Record | [`decision.decisions`](decision.md) | — |
 | `team/orbit-diagrams/command/redraw` | Command | Retired | Diagrams redraw by themselves when the theme changes. |
 | `team/orbit-diagrams/event/orbit-split-view:changed` | Event | Retired | — |
@@ -235,25 +258,34 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/command/open-guide` | Command | [`system.open-guide`](system.md) | — |
 | `team/orbit-identity/command/open-identity` | Command | [`identity.open`](identity.md) | — |
 | `team/orbit-identity/command/publish-member-card` | Command | [`identity.open`](identity.md) | — |
-| `team/orbit-identity/command/rebuild-caches` | Command | Retired | Settings, Maintenance, Repair Orbit. |
+| `team/orbit-identity/command/rebuild-caches` | Command | [`system.clean-device`](system.md) | — |
 | `team/orbit-identity/command/refresh-identity` | Command | Retired | Identity stays fresh by itself. |
 | `team/orbit-identity/command/restore-document` | Command | [`lifecycle.restore`](lifecycle.md) | — |
 | `team/orbit-identity/command/set-document-policy` | Command | [`access.open`](access.md) | — |
-| `team/orbit-identity/command/show-my-reminders` | Command | [`inbox.open`](inbox.md) | — |
+| `team/orbit-identity/command/show-my-reminders` | Command | [`calendar.open-reminders`](calendar.md) | — |
 | `team/orbit-identity/command/start-tour` | Command | [`system.open-guide`](system.md) | — |
 | `team/orbit-identity/command/text-width-narrower` | Command | [`layout.narrow-text`](layout.md) | — |
 | `team/orbit-identity/command/text-width-reset` | Command | [`layout.reset-text-width`](layout.md) | — |
 | `team/orbit-identity/command/text-width-wider` | Command | [`layout.widen-text`](layout.md) | — |
+| `team/orbit-identity/event/orbit-access:changed` | Event | [`access.rule-changed`](access.md) | — |
 | `team/orbit-identity/event/orbit-board-layout:changed` | Event | [`graph.card-moved`](graph.md) | — |
 | `team/orbit-identity/event/orbit-identity:changed` | Signal | [`identity.updated`](identity.md) | — |
+| `team/orbit-identity/event/orbit-reminders:changed` | Signal | [`calendar.reminded`](calendar.md) | — |
 | `team/orbit-identity/event/orbit-reviews:changed` | Event | [`review.changed`](review.md) | — |
+| `team/orbit-identity/fence/orbit-access` | Code block | [`component.old-access`](component.md) | — |
+| `team/orbit-identity/operation/access.check` | Operation | [`access.check`](access.md) | — |
+| `team/orbit-identity/operation/access.get` | Operation | [`access.list-places`](access.md) | — |
+| `team/orbit-identity/operation/access.remove` | Operation | [`access.delete-rule`](access.md) | — |
+| `team/orbit-identity/operation/access.set` | Operation | [`access.update`](access.md) | — |
 | `team/orbit-identity/operation/board.layout.get` | Operation | [`graph.list-places`](graph.md) | — |
 | `team/orbit-identity/operation/board.layout.set` | Operation | [`graph.move-card`](graph.md) | — |
 | `team/orbit-identity/operation/comment.add` | Operation | [`comment.create`](comment.md) | — |
 | `team/orbit-identity/operation/comment.capture` | Operation | [`comment.open-new`](comment.md) | — |
+| `team/orbit-identity/operation/comment.edit` | Operation | [`comment.update`](comment.md) | — |
 | `team/orbit-identity/operation/comment.open` | Operation | [`comment.open`](comment.md) | — |
 | `team/orbit-identity/operation/comment.post` | Operation | [`comment.create`](comment.md) | — |
 | `team/orbit-identity/operation/comment.query` | Operation | [`comment.list`](comment.md) | — |
+| `team/orbit-identity/operation/comment.react` | Operation | [`comment.react`](comment.md) | — |
 | `team/orbit-identity/operation/comment.reactions` | Operation | [`comment.get`](comment.md) | — |
 | `team/orbit-identity/operation/comment.reattach` | Operation | [`anchor.move`](anchor.md) | — |
 | `team/orbit-identity/operation/comment.reply` | Operation | [`comment.reply`](comment.md) | — |
@@ -272,19 +304,27 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/operation/document.owner` | Operation | [`property.hand-over`](property.md) | — |
 | `team/orbit-identity/operation/document.restore` | Operation | [`lifecycle.restore`](lifecycle.md) | — |
 | `team/orbit-identity/operation/document.reviewers` | Operation | [`property.update-people`](property.md) | — |
+| `team/orbit-identity/operation/document.update` | Operation | [`access.set-priority`](access.md) | — |
 | `team/orbit-identity/operation/identity.get` | Operation | [`identity.get`](identity.md) | — |
+| `team/orbit-identity/operation/journal.capacity` | Operation | [`store.status`](store.md) | — |
+| `team/orbit-identity/operation/journal.held` | Operation | [`store.status`](store.md) | — |
 | `team/orbit-identity/operation/lifecycle.collect` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
 | `team/orbit-identity/operation/lifecycle.health` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
+| `team/orbit-identity/operation/lifecycle.impact` | Operation | [`lifecycle.impact`](lifecycle.md) | — |
 | `team/orbit-identity/operation/lifecycle.log` | Operation | [`lifecycle.result`](lifecycle.md) | — |
 | `team/orbit-identity/operation/lifecycle.retry` | Operation | [`lifecycle.retry`](lifecycle.md) | — |
 | `team/orbit-identity/operation/lifecycle.scan` | Operation | [`lifecycle.list-finds`](lifecycle.md) | — |
 | `team/orbit-identity/operation/lifecycle.settle` | Operation | [`lifecycle.settle`](lifecycle.md) | — |
+| `team/orbit-identity/operation/maintenance.clean` | Operation | [`system.clean-device`](system.md) | — |
 | `team/orbit-identity/operation/reminders.ack` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-identity/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `team/orbit-identity/operation/review.list` | Operation | [`review.list`](review.md) | — |
 | `team/orbit-identity/operation/review.request` | Operation | [`review.submit`](review.md) | — |
 | `team/orbit-identity/operation/review.revised` | Operation | [`review.revise`](review.md) | — |
 | `team/orbit-identity/operation/review.timeline` | Operation | [`review.list-steps`](review.md) | — |
+| `team/orbit-identity/operation/store.catalog` | Operation | [`store.catalog`](store.md) | — |
+| `team/orbit-identity/operation/store.status` | Operation | [`store.status`](store.md) | — |
+| `team/orbit-identity/operation/task.accept` | Operation | [`mention.convert`](mention.md) | — |
 | `team/orbit-identity/operation/task.create` | Operation | [`task.create`](task.md) | — |
 | `team/orbit-identity/operation/task.link` | Operation | [`task.update`](task.md) | — |
 | `team/orbit-identity/operation/task.toggle` | Operation | [`task.finish`](task.md) | — |
@@ -300,9 +340,15 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/property/Types` | Property | [`Types`](property.md) | — |
 | `team/orbit-identity/property/added` | Property | [`added`](property.md) | — |
 | `team/orbit-identity/property/editor-width` | Property | [`editor-width`](layout.md) | — |
+| `team/orbit-identity/property/orbit_notify_rewrites` | Property | [`orbit_notify_rewrites`](mention.md) | — |
+| `team/orbit-identity/property/orbit_notify_round` | Property | [`orbit_notify_round`](mention.md) | — |
+| `team/orbit-identity/property/orbit_notify_senders` | Property | [`orbit_notify_senders`](mention.md) | — |
 | `team/orbit-identity/property/updated` | Property | [`updated`](property.md) | — |
+| `team/orbit-identity/record/Collaboration/log/documents/<id>.json` | Record | [`document.files`](document.md) | — |
 | `team/orbit-identity/record/Collaboration/log/events/<uuid>.json` | Record | [`comment.threads`](comment.md) | — |
+| `team/orbit-identity/record/Collaboration/log/lifecycle/<uuid>.json` | Record | [`lifecycle.outcomes`](lifecycle.md) | — |
 | `team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json` | Record | [`identity.devices`](identity.md) | — |
+| `team/orbit-identity/record/Collaboration/team/members.json` | Record | [`identity.earlier-names`](identity.md) | — |
 | `team/orbit-identity/setting/access.enforce` | Setting | [`access.enforce-rules`](access.md) | — |
 | `team/orbit-identity/setting/autoAttributeNewNotes` | Setting | [`property.auto-author`](property.md) | — |
 | `team/orbit-identity/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
@@ -319,7 +365,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/command/open-bulletin` | Command | [`activity.open`](activity.md) | — |
 | `team/orbit-notify/command/open-inbox` | Command | [`inbox.open`](inbox.md) | — |
 | `team/orbit-notify/command/request-permission` | Command | [`notify.send-test`](notify.md) | — |
-| `team/orbit-notify/command/resend-mentions` | Command | Retired | In the menu of the note: Tell the people named here again. |
+| `team/orbit-notify/command/resend-mentions` | Command | [`mention.resend`](mention.md) | — |
 | `team/orbit-notify/command/retry-banners` | Command | [`notify.send-test`](notify.md) | — |
 | `team/orbit-notify/command/send-test-banner` | Command | [`notify.send-test`](notify.md) | — |
 | `team/orbit-notify/operation/notify.ack` | Operation | [`inbox.update`](inbox.md) | — |
@@ -330,8 +376,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-notify/operation/notify.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.notice` | Operation | [`message.create`](message.md) | — |
 | `team/orbit-notify/operation/notify.read` | Operation | [`inbox.update`](inbox.md) | — |
+| `team/orbit-notify/operation/notify.resend` | Operation | [`mention.resend`](mention.md) | — |
 | `team/orbit-notify/operation/notify.restore` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-notify/operation/notify.review` | Operation | [`review.hand-in`](review.md) | — |
+| `team/orbit-notify/operation/notify.stats` | Operation | [`metrics.list`](metrics.md) | — |
 | `team/orbit-notify/operation/notify.withdraw` | Operation | [`message.withdraw`](message.md) | — |
 | `team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json` | Record | [`inbox.marks`](inbox.md) | — |
 | `team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json` | Record | [`message.messages`](message.md) | — |
@@ -356,6 +404,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-projects/command/publish` | Command | [`forge.publish-note`](forge.md) | — |
 | `team/orbit-projects/command/refresh` | Command | Retired | The projects view stays fresh; it has Reload inside. |
 | `team/orbit-projects/operation/projects.list` | Operation | [`project.list`](project.md) | — |
+| `team/orbit-projects/operation/projects.set` | Operation | [`project.connect`](project.md) | — |
 | `team/orbit-projects/operation/projects.status` | Operation | [`project.list`](project.md) | — |
 | `team/orbit-projects/record/Collaboration/records/publications/<uuid>.json` | Record | [`forge.publications`](forge.md) | — |
 | `team/orbit-projects/record/Tools/obsidian/projects.json` | Record | [`project.projects`](project.md) | — |
@@ -403,8 +452,12 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/operation/sync.signers` | Operation | [`guard.pin-signers`](guard.md) | — |
 | `team/orbit-sync/operation/sync.status` | Operation | [`sync.status`](sync.md) | — |
 | `team/orbit-sync/record/.git/orbit-sync.pause` | Record | [`sync.stops`](sync.md) | — |
+| `team/orbit-sync/record/.git/orbit-sync/signers-pin.json` | Record | [`guard.signer-pin`](guard.md) | — |
 | `team/orbit-sync/record/<config>/plugins/orbit-sync/device.json` | Record | [`sync.decisions`](sync.md) | — |
+| `team/orbit-sync/record/Collaboration/state/conflicts/<uuid>.json` | Record | [`sync.conflicts`](sync.md) | — |
 | `team/orbit-sync/record/Tools/obsidian/layout.json` | Record | [`layout.team-template`](layout.md) | — |
+| `team/orbit-sync/record/Tools/obsidian/protection.json` | Record | [`guard.protected`](guard.md) | — |
+| `team/orbit-sync/record/Tools/obsidian/sync.json` | Record | [`guard.maintainers`](guard.md) | — |
 | `team/orbit-sync/setting/branch` | Setting | [`git.branch`](git.md) | — |
 | `team/orbit-sync/setting/enabled` | Setting | [`sync.method`](sync.md) | — |
 | `team/orbit-sync/setting/fetchSeconds` | Setting | [`git.check-interval`](git.md) | — |
@@ -413,10 +466,15 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/setting/letObsidianGit` | Setting | [`git.runner`](git.md) | — |
 | `team/orbit-sync/setting/protection.privateFolder` | Setting | [`guard.private-folder`](guard.md) | — |
 | `team/orbit-sync/setting/remoteHeadProbe` | Setting | [`git.ask-github-first`](git.md) | — |
-| `team/orbit-tweet-card/command/line-card-menu` | Command | Retired | Right-click the card or press the menu key. |
+| `team/orbit-tweet-card/command/line-card-menu` | Command | [`card.open-menu`](card.md) | — |
 | `team/orbit-tweet-card/command/refresh-cards` | Command | [`card.refresh`](card.md) | — |
 | `team/orbit-tweet-card/command/toggle-line-card` | Command | [`card.toggle`](card.md) | — |
+| `team/orbit-tweet-card/operation/cards.refresh` | Operation | [`card.refresh`](card.md) | — |
+| `team/orbit-tweet-card/operation/cards.resize` | Operation | [`card.update`](card.md) | — |
+| `team/orbit-tweet-card/operation/cards.switch` | Operation | [`card.update`](card.md) | — |
+| `team/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json` | Record | [`card.cache`](card.md) | — |
 | `team/orbit-tweet-card/setting/align` | Setting | [`card.align`](card.md) | — |
+| `team/orbit-tweet-card/setting/blurSensitive` | Setting | [`card.x-cover-sensitive`](card.md) | — |
 | `team/orbit-tweet-card/setting/cacheSize` | Setting | [`card.cache-limit`](card.md) | — |
 | `team/orbit-tweet-card/setting/dateStyle` | Setting | [`card.date-format`](card.md) | — |
 | `team/orbit-tweet-card/setting/density` | Setting | [`card.density`](card.md) | — |
@@ -426,18 +484,19 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-tweet-card/setting/namedLinks` | Setting | [`card.named-links`](card.md) | — |
 | `team/orbit-tweet-card/setting/offline` | Setting | [`card.fetch-online`](card.md) | — |
 | `team/orbit-tweet-card/setting/pasteLinks` | Setting | [`card.paste-as-card`](card.md) | — |
-| `team/orbit-tweet-card/setting/playInline` | Setting | [`card.x-show-media`](card.md) | — |
+| `team/orbit-tweet-card/setting/playInline` | Setting | [`card.x-play-here`](card.md) | — |
 | `team/orbit-tweet-card/setting/readingView` | Setting | [`card.show-in`](card.md) | — |
 | `team/orbit-tweet-card/setting/refreshHours` | Setting | [`card.refresh-hours`](card.md) | — |
 | `team/orbit-tweet-card/setting/scheme` | Setting | [`card.color-scheme`](card.md) | — |
-| `team/orbit-tweet-card/setting/showMedia` | Setting | [`card.x-show-media`](card.md) | — |
-| `team/orbit-tweet-card/setting/showMetrics` | Setting | [`card.x-show-details`](card.md) | — |
-| `team/orbit-tweet-card/setting/showNotes` | Setting | [`card.x-show-details`](card.md) | — |
-| `team/orbit-tweet-card/setting/showPreviews` | Setting | [`card.x-show-media`](card.md) | — |
-| `team/orbit-tweet-card/setting/showQuotes` | Setting | [`card.x-show-media`](card.md) | — |
-| `team/orbit-tweet-card/setting/showReplyTo` | Setting | [`card.x-show-details`](card.md) | — |
+| `team/orbit-tweet-card/setting/showMedia` | Setting | [`card.x-media`](card.md) | — |
+| `team/orbit-tweet-card/setting/showMetrics` | Setting | [`card.x-counts`](card.md) | — |
+| `team/orbit-tweet-card/setting/showNotes` | Setting | [`card.x-community-notes`](card.md) | — |
+| `team/orbit-tweet-card/setting/showPreviews` | Setting | [`card.x-previews`](card.md) | — |
+| `team/orbit-tweet-card/setting/showQuotes` | Setting | [`card.x-quotes`](card.md) | — |
+| `team/orbit-tweet-card/setting/showReplyTo` | Setting | [`card.x-reply-to`](card.md) | — |
 | `team/orbit-tweet-card/setting/skipArchive` | Setting | [`card.show-in-archive`](card.md) | — |
 | `team/orbit-tweet-card/setting/width` | Setting | [`card.width`](card.md) | — |
+| `team/orbit-tweet-card/view/settings:orbit-tweet-card` | settings | [`card.kept`](card.md) | — |
 
 ## Retired settings
 
@@ -488,7 +547,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Personal | `orbit-pdf` | `usePrintStyles` | Remembered by view |
 | Personal | `orbit-pdf` | `wrapCode` | Remembered by view |
 | Personal | `orbit-pdf` | `zoomMode` | Remembered by view |
-| Personal | `orbit-personal` | `comments.marginWidth` | Remembered automatically |
 | Personal | `orbit-personal` | `comments.showResolved` | Remembered by view |
 | Personal | `orbit-personal` | `guide` | Stored as state |
 | Personal | `orbit-personal` | `textWidthSliderLength` | Decided by Orbit |
@@ -508,8 +566,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Team | `orbit-board` | `showDone` | Remembered automatically |
 | Team | `orbit-board` | `showSecondary` | Remembered automatically |
 | Team | `orbit-board` | `sorts` | Remembered by view |
-| Team | `orbit-comments` | `marginWidth` | Remembered automatically |
-| Team | `orbit-comments` | `showResolved` | Remembered by view |
 | Team | `orbit-identity` | `decisionFormat` | Decided by Orbit |
 | Team | `orbit-identity` | `defaultFolder` | Decided by Orbit |
 | Team | `orbit-identity` | `enableFolderAttribution` | Removed |
@@ -531,12 +587,35 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Team | `orbit-sync` | `sync.json:plugins.*.policy` | Merged into `config.team-policy` |
 | Team | `orbit-sync` | `sync.json:startup` | Stored as record |
 | Team | `orbit-sync` | `upstream` | Stored as state |
-| Team | `orbit-tweet-card` | `blurSensitive` | Decided by Orbit |
 
 ## Feature mappings
 
 | Previous origin | Now |
 | --- | --- |
+| `content/card.agent` | [`card.agent`](card.md) |
+| `content/card.cache` | [`card.cache`](card.md) |
+| `content/card.diagnostics` | [`card.diagnostics`](card.md) |
+| `content/card.github` | [`card.github`](card.md) |
+| `content/card.github-private` | [`card.github-private`](card.md) |
+| `content/card.language` | [`card.language`](card.md) |
+| `content/card.link-rule` | [`card.link-rule`](card.md) |
+| `content/card.load-policy` | [`card.load-policy`](card.md) |
+| `content/card.look` | [`card.look`](card.md) |
+| `content/card.menu` | [`card.menu`](card.md) |
+| `content/card.offline` | [`card.offline`](card.md) |
+| `content/card.paste` | [`card.paste`](card.md) |
+| `content/card.refresh` | [`card.refresh`](card.md) |
+| `content/card.refused-reason` | [`card.refused-reason`](card.md) |
+| `content/card.respect-rules` | [`card.respect-rules`](card.md) |
+| `content/card.safe-fetch` | [`card.safe-fetch`](card.md) |
+| `content/card.show` | [`card.show`](card.md) |
+| `content/card.skip-archive` | [`card.skip-archive`](card.md) |
+| `content/card.team-settings` | [`card.team-settings`](card.md) |
+| `content/card.web` | [`card.web`](card.md) |
+| `content/card.width` | [`card.width`](card.md) |
+| `content/card.x-article` | [`card.x-article`](card.md) |
+| `content/card.x-fetch` | [`card.x-fetch`](card.md) |
+| `content/card.x-post` | [`card.x-post`](card.md) |
 | `content/component.choice-block` | [`component.decision-block`](component.md) |
 | `content/component.vote-block` | [`component.decision-block`](component.md) |
 | `content/diagram.buttons` | [`diagram.buttons`](diagram.md) |
@@ -1049,6 +1128,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `kernel/board.bridge-layout` | [`graph.positions`](graph.md) |
 | `kernel/calendar.bridge-ack` | [`calendar.acknowledge`](calendar.md) |
 | `kernel/calendar.bridge-reminders` | [`calendar.reminders`](calendar.md) |
+| `kernel/card.bridge-control` | [`card.agent`](card.md) |
 | `kernel/comment.bridge-attributed` | [`comment.agent-write`](comment.md) |
 | `kernel/comment.bridge-reactions` | [`comment.react`](comment.md) |
 | `kernel/comment.bridge-receipt` | [`comment.send-once`](comment.md) |
@@ -1200,11 +1280,13 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `kernel/ui.owner-overlays` | [`ui.owner-overlays`](ui.md) |
 | `kernel/ui.window-styles` | [`ui.window-styles`](ui.md) |
 | `settings/board.commands-and-menus` | [`board.open`](board.md) |
+| `settings/card.commands-and-menus` | [`card.menu`](card.md) |
 | `settings/comment.commands-hotkeys-menus` | [`comment.write`](comment.md) |
 | `settings/config.appearance-keep` | [`config.own-appearance`](config.md) |
 | `settings/config.board-project-root` | [`config.project-root`](config.md) |
 | `settings/config.board-scan-scope` | [`document.scan-scope`](document.md) |
 | `settings/config.board-team-defaults` | [`board.shared-views`](board.md) |
+| `settings/config.cards-settings` | [`card.look`](card.md) |
 | `settings/config.comments-settings` | [`comment.margin`](comment.md) |
 | `settings/config.corrupt-settings-guard` | [`config.corrupt-guard`](config.md) |
 | `settings/config.diagrams-settings` | [`diagram.settings`](diagram.md) |

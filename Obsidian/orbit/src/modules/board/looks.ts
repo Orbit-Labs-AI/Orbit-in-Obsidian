@@ -1,4 +1,6 @@
 import { boardView, layouts, taskKind, todayParts, type BoardField, type BoardView, type Filter, type Layout, type LayoutData, type Order, type ShownField } from "../../contracts/board.ts"
+import { isProject, type Place } from "./belongs.ts"
+import type { NoteFiles } from "./notes.ts"
 
 export type Guests = readonly LayoutData[]
 
@@ -34,11 +36,21 @@ export const layoutOf = (view: BoardView, guests: Guests = []): string => {
   return isOwn(raw) || guests.some(one => one.layout === raw) ? raw : "list"
 }
 
-export const askedOf = (view: BoardView, guests: Guests = []): BoardView => {
-  const layout = layoutOf(view, guests)
+/** A view may name a note as it was known when it was made; the tasks go by the key that it has now. */
+const byKey = (view: BoardView, notes: Pick<NoteFiles, "keyOf"> | undefined): BoardView => {
+  const files = view.filters?.["files"], known = (values: readonly unknown[]) => [...new Set(values.map(one => typeof one === "string" ? notes!.keyOf(one) : one))]
+  if (!notes || !files) return view
+  const now = Array.isArray(files) ? known(files) : "not" in files ? { not: known(files.not) } : files
+  return { ...view, filters: { ...view.filters, files: now as Filter } }
+}
+
+/** What is asked of the rows; `at` is the place that the title says already. */
+export const askedOf = (asked: BoardView, guests: Guests = [], notes?: Pick<NoteFiles, "keyOf">, at: Place = {}): BoardView => {
+  const view = byKey(asked, notes), layout = layoutOf(view, guests)
   if (layout === "today") return TODAY
   const { swimlane: _, ...rest } = view, guest = isOwn(layout) ? undefined : guests.find(one => one.layout === layout), merged = { ...beginsOf(layout, guests), ...guest ? takenBy(guest, rest) : layout === "columns" ? view : rest, layout }
-  return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
+  if (layout === "columns") return merged.group === null ? { ...merged, group: "status" } : merged
+  return merged.group === "project" && view.group === undefined && isProject(at) ? { ...merged, group: null } : merged
 }
 
 export const orderBy = (field: string, down: boolean): readonly Order[] => field === "rank" ? [{ field }] : [{ field, direction: down ? "desc" : "asc" }, { field: "rank" }]

@@ -42,7 +42,6 @@ jobs:
       test_groups: ${{ steps.check.outputs.test_groups }}
       test_mode: ${{ steps.check.outputs.test_mode }}
       windows_checks: ${{ steps.check.outputs.windows_checks }}
-      stale: ${{ steps.check.outputs.stale }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,10 +127,10 @@ jobs:
         run: node scripts/ci.mjs
 
   verify:
-    name: ${{ needs.fast.result != 'skipped' && needs.fast.outputs.stale != 'true' && 'Verify' || 'Verify (no-op)' }}
+    name: ${{ needs.fast.result != 'skipped' && 'Verify' || 'Verify (no-op)' }}
     needs: [fast, package-tests, windows, cross-platform]
     if: >-
-      always() && !cancelled() && needs.fast.result != 'skipped' && needs.fast.outputs.stale != 'true'
+      always() && !cancelled() && needs.fast.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

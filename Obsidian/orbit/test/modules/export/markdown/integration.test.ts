@@ -10,8 +10,7 @@ import { copyMarkdown, getMarkdown, markdownOperations } from "../../../../src/c
 import { noteLinks } from "../../../../src/contracts/lifecycle.ts";
 import { clipboard, type ClipboardData } from "../../../../src/contracts/services.ts";
 import { contract, implement, offer, operation, shape, text, maybe, type Module, type Setup } from "../../../../src/kernel/index.ts";
-import { drawMarkdownLook, markdownAlerts, markdownBar, markdownFacts } from "../../../../src/modules/export/markdown/look.ts";
-import { openSession } from "../../../../src/modules/export/dialog.ts";
+import { drawMarkdownLook, markdownAlerts } from "../../../../src/modules/export/markdown/look.ts";
 import { archive } from "../../../../src/modules/export/markdown/archive.ts";
 import { makeBundle, type MarkdownSource, type MarkdownTools } from "../../../../src/modules/export/markdown/bundle.ts";
 import { markdownFor } from "../../../../src/modules/export/markdown/copy.ts";
@@ -500,8 +499,6 @@ test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/m
   assert.match(lookHost.querySelector(".orbit-export-md-side")?.textContent ?? "", /https:\/\/orbit\.example\.org/);
   assert.match(lookHost.querySelector(".orbit-export-md-side")?.textContent ?? "", /pier\.png/);
   assert.ok(markdownAlerts(session));
-  assert.ok(markdownBar(session));
-  assert.ok(markdownFacts(session, mod));
   session.mdMode.value = "source";
   assert.match(lookHost.querySelector(".orbit-export-source")?.textContent ?? "", /# Harbour/);
   session.mdMode.value = "preview";
@@ -542,8 +539,6 @@ test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/m
   t.after(() => mobileLife.end());
   const mobileSession = new ExportSession(mobileMod, mobileLife, [noteRef("Guide/Harbour.md")], "Harbour", "md");
   assert.equal(mobileSession.mdAs.value, "archive");
-  assert.ok(markdownFacts(mobileSession, mobileMod));
-  assert.equal(typeof openSession, "function");
   const native = new ExportModule(
     { ...mobileMod.adapter, availability: () => ({ available: true, mode: "mobile" }) },
     mobileMod.wordAdapter, mobileMod.ui,

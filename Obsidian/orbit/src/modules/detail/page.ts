@@ -1,6 +1,6 @@
 import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text, type Whole } from "../../contracts/detail.ts";
 import { choiceOf, meantKey, TRIGGER, type Address, type Picked } from "../../contracts/mention.ts";
-import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
+import { digest, Refusal, resolveConflict, undo, type ActId, type AnyCollection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
@@ -19,7 +19,7 @@ export interface Part { readonly name: string; readonly module?: string; readonl
 export interface Trouble { readonly says: Name; readonly wanted?: { readonly value: unknown } }
 type Undoing = (event: unknown) => Promise<unknown>;
 export interface Writing { readonly field?: unknown; settle(): Promise<unknown>; text?: () => string }
-export interface Home { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }
+export interface Home { readonly of: AnyCollection; readonly labels: Readonly<Record<string, Name>> }
 export function homesOf(all: readonly ModuleState[]) {
   return new Map<string, Home>(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => {
     const kind = Object.values(of.key)[0]?.prefix;
@@ -96,6 +96,13 @@ export async function undoWrite(send: Send, id: ActId, event: unknown, ports: Po
   return true;
 }
 
+export async function makeFromDraft(ports: Ports, send: Send, item: string, name: string, words: string, { by, input }: Act, event: unknown, key?: string) {
+  const actKey = key ?? await draftActKey(ports.stay, item, `add:${name}`, words, ports.random);
+  const prior = actKey && await ports.stay.became(by, actKey);
+  const { out } = prior && prior.is === "done" ? prior : await send({ by, input }, event, actKey ? { key: actKey } : undefined);
+  return { actKey, out };
+}
+
 export class Page {
   readonly key: Key;
   readonly data: ItemData;
@@ -150,7 +157,7 @@ export class Page {
       this.counts[name]!.value = words === null ? null : (count ?? null);
     });
     code.watch(key, this.stay, now => { this.#show(now); });
-    if (code.report) this.stay.rights(() => this.#report());
+    if (code.report) this.stay.leaving(this.stay.rights(() => this.#report()));
     for (const { name, code } of this.parts) code?.rows?.(key, this.stay, (rows, whole) => { this.rows[name]!.value = rows; this.wholes[name]!.value = whole ?? null; this.#follow(); this.#wake(); });
   }
 
@@ -168,7 +175,7 @@ export class Page {
     return !now ? null : this.data.fields[name]?.in === "title" ? { text: now.item.title, revision: now.item.revision } : now.texts[name] ?? null;
   }
 
-  typeOf(field: string): Type<any> | undefined { return this.#home?.of.fields[field]; }
+  typeOf(field: string): Type<unknown> | undefined { return this.#home?.of.fields[field]; }
 
   #asked(name: string, now: Extract<ItemNow, { readonly fate: "here" }>, item: Seen): Act | undefined {
     const part = this.parts.find(one => one.name === name)?.data, write = this.data.fields[name]?.write as ((item: Seen, change: unknown) => Act) | undefined;
@@ -206,18 +213,10 @@ export class Page {
 
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
   async make(name: string, words: string, event?: unknown, seen: Seen | null = this.item, key?: string): Promise<boolean> {
-    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+    const { act, made } = this.data.fields[name]!.make!, action = act(words);
     this.#clear(name);
     try {
-      const actKey = key ?? await draftActKey(this.#ports.stay, this.key, `add:${name}`, words, this.#ports.random);
-      let out: unknown;
-      if (actKey) {
-        const outcome = await this.#ports.stay.became(by, actKey);
-        if (outcome.is === "done") out = outcome.out;
-        else ({ out } = await this.#send({ by, input }, event, { key: actKey }));
-      } else {
-        ({ out } = await this.#send({ by, input }, event));
-      }
+      const { actKey, out } = await makeFromDraft(this.#ports, this.#send, this.key, name, words, action, event, key);
       return await this.change(name, (made as (out: unknown) => unknown)(out), event, seen, actKey ? `${actKey}:set` : undefined);
     } catch (error) { this.#fail(name, error); return false; }
   }

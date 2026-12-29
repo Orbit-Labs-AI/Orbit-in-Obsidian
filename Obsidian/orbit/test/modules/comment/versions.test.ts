@@ -122,4 +122,10 @@ test("groups note comment threads with captured anchor versions and exposes open
   assert.match(marks[1]!.words.en, /2 comments/);
   assert.ok("by" in marks[1]!.opens && marks[1]!.opens.by === openThread);
   assert.deepEqual(marks[1]!.opens.input, { thread: thread1 });
+  const restricted = commentVersionMarks({
+    context: { ...context, readPrivate: () => false },
+    register: () => ({ ...register, privacy: () => "unknown" }),
+    same: (a, b) => a === b,
+  });
+  assert.deepEqual(await restricted("Projects/Delta.md", new AbortController().signal), []);
 });

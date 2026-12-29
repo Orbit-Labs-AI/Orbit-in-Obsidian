@@ -82,11 +82,12 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       : days.value === "365" && isFigure(one) ? known([...one.of, "metrics.notes", "metrics.active-days"]) : []);
     const listOf = <T extends string>(text: string) => text ? text.split(" ") as T[] : [];
     const ask = (span: number, to: Day, metrics: string, also: string): Asked | null => { again.value; return metrics || also ? { ...together && { who: who.value }, days: span, to, metrics: listOf<MetricId>(metrics), also: listOf<Part>(also) } : null; };
-    const roster = surface.answer<Answer, Asked>(listMetrics, () => allowed.value ? { who: "everyone", to: now.value as Day, days: Number(days.value), metrics: [], also: ["people"] } : null);
+    const answer = (input: () => Asked | null) => surface.answer<Answer, Asked>(listMetrics, input);
+    const roster = answer(() => allowed.value ? { who: "everyone", to: now.value as Day, days: Number(days.value), metrics: [], also: ["people"] } : null);
     const current = (answer: Answer | undefined) => answer?.who === who.value ? answer : undefined;
-    const period = surface.answer<Answer, Asked>(listMetrics, () => ask(Number(days.value), now.value as Day, some.value, also.value));
-    const single = surface.answer<Answer, Asked>(listMetrics, () => day.value && ask(1, day.value, some.value, also.value));
-    const year = surface.answer<Answer, Asked>(listMetrics, () => some371.value ? ask(YEAR, now.value as Day, some371.value, "days") : null);
+    const period = answer(() => ask(Number(days.value), now.value as Day, some.value, also.value));
+    const single = answer(() => day.value && ask(1, day.value, some.value, also.value));
+    const year = answer(() => some371.value ? ask(YEAR, now.value as Day, some371.value, "days") : null);
     stay.on(recounted, () => { again.value += 1; });
     const count = () => {
       if (stay.may(runCount, {}).yes) void stay.call(runCount, {}).then(undefined, error => {
@@ -117,7 +118,7 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       if (arranging.peek()) arranging.value = false; else if (day.peek()) day.value = null; else grid.value = false;
     });
 
-    const metricOf = (widget: Widget): Metric => { const ids = widget.choice ? known(widget.choice) : known(widget.needs.metrics); return metrics.value.get(widget.choice && ids.includes(pickOf(widget).value as MetricId) ? pickOf(widget).value : ids[0] ?? "metrics.words")!; };
+    const metricOf = (widget: Widget): Metric => { const ids = known(widget.choice ?? widget.needs.metrics); return metrics.value.get(widget.choice && ids.includes(pickOf(widget).value as MetricId) ? pickOf(widget).value : ids[0] ?? "metrics.words")!; };
     /** What was asked before a widget was added doesn't hold its numbers yet. */
     const holds = ({ needs }: Widget, answer: Answer) => known(needs.metrics).every(id => metrics.value.get(id)!.now || answer.figures.some(one => one.metric === id)) && needs.also.every(part => part === "people" || answer[part] !== undefined);
     const seenBy = (widget: Widget): Seen | null => {
@@ -129,9 +130,9 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
         choice: options.length > 0 && h(EditableWord, { name: words.metric, value: nameOf(metric), change: { options, value: pickOf(widget) } }),
       };
     };
-    const nameOf = ({ name }: Metric): Words => [name.zh, name.en];
+    const nameOf = ({ name }: Metric): Words => pair(name);
     const tileOf = (widget: Widget): ChartTile => {
-      const seen = seenBy(widget), metric = metricOf(widget), about = widget.about ?? [metric.how.zh, metric.how.en];
+      const seen = seenBy(widget), metric = seen?.metric ?? metricOf(widget), about = widget.about ?? pair(metric.how);
       return {
         id: widget.id, title: widget.title ?? nameOf(metric), wide: widget.wide, ...widget.advanced && { starts: "hidden", group: advanced },
         about: widget.choice ? [`${about[0]}\n${metric.name.zh}：${metric.how.zh}`, `${about[1]}\n${metric.name.en}: ${metric.how.en}`] : about,

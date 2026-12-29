@@ -4,12 +4,13 @@ import type { App, MarkdownView } from "obsidian";
 import type { LockPane, NoteLock } from "../../contracts/access.ts";
 
 type Page = MarkdownView & {
+  readonly editor: MarkdownView["editor"] & { readonly cm?: EditorView };
   readonly inlineTitleEl?: HTMLElement;
   readonly metadataEditor?: { readonly containerEl?: HTMLElement };
 };
 
 const editorOf = (page: Page) => {
-  const cm = (page.editor as unknown as { cm?: EditorView } | undefined)?.cm;
+  const cm = page.editor?.cm;
   return cm && page.containerEl.contains(cm.contentDOM) ? cm : undefined;
 };
 

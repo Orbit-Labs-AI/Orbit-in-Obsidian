@@ -9,7 +9,7 @@ Lists the files in panes for people and agents.
 | Module | `split` |
 | Needs | [`ui`](ui.md) |
 | Availability | — |
-| Platforms | 26 not stated |
+| Platforms | 22 all, 4 different ([details](platforms.md)) |
 
 ## Commands
 

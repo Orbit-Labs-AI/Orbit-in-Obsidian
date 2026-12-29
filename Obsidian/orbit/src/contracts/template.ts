@@ -108,6 +108,10 @@ const writtenOut = {
 const chosenTasks = maybe(list(whole(1, 1_000_000), limits.tasks, { zh: "只创建这些行的任务；不写就是全部", en: "Make only the tasks of these lines; all unless given" }));
 const refusals = {
   "no-template": noTemplate, busy,
+  private: {
+    zh: "模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。",
+    en: "The template or an included note is not shared. Choose a private note and deselect team tasks.",
+  },
   several: { zh: "有几个同名模板，请写路径。", en: "Several templates have this name; give the path." },
   blanks: { zh: "还有必须填写的空。", en: "A blank that has to be filled in is empty." },
   tasks: { zh: "笔记已写好，任务没有创建。再试一次只补上任务。", en: "The note is there, but its tasks weren't made. Trying again only adds the tasks." },
@@ -196,7 +200,10 @@ export const createTemplate = operation({
     const what = name ?? ("example" in from ? examples[from.example][language] : from.file);
     return language === "zh" ? `新建模板“${what}”` : `Make the template "${what}"`;
   },
-  refuses: { "no-note": { zh: "没有这篇笔记。", en: "There is no such note." }, exists: { zh: "已有同名模板。", en: "A template of that name exists." }, busy },
+  refuses: {
+    "no-note": { zh: "没有这篇笔记。", en: "There is no such note." }, exists: { zh: "已有同名模板。", en: "A template of that name exists." }, busy,
+    private: { zh: "无法确认这篇笔记可共享。请选择私密模板文件夹。", en: "This note is not known to be shared. Choose a private template folder." },
+  },
   example: { input: { from: { example: "meeting" } } },
 });
 

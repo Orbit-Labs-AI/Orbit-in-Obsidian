@@ -80,6 +80,7 @@ Saves a note as a template, or puts a ready-made one into the template folder. T
 | `busy` | The note can't be written at this moment. |
 | `exists` | A template of that name exists. |
 | `no-note` | There is no such note. |
+| `private` | This note is not known to be shared. Choose a private template folder. |
 
 #### Example
 
@@ -132,6 +133,7 @@ Makes a note from a template, and the tasks that the template names. After an in
 | `busy` | The note can't be written at this moment. |
 | `exists` | A note of that name exists. |
 | `no-template` | There is no such template. |
+| `private` | The template or an included note is not shared. Choose a private note and deselect team tasks. |
 | `several` | Several templates have this name; give the path. |
 | `tasks` | The note is there, but its tasks weren't made. Trying again only adds the tasks. |
 | `title` | The new note needs a title. |
@@ -244,6 +246,7 @@ Writes a template into a note, and makes the tasks that the template names. Of i
 | `changed` | The note has changed since it was read. Nothing was written. |
 | `no-note` | There is no such note. |
 | `no-template` | There is no such template. |
+| `private` | The template or an included note is not shared. Choose a private note and deselect team tasks. |
 | `several` | Several templates have this name; give the path. |
 | `tasks` | The note is there, but its tasks weren't made. Trying again only adds the tasks. |
 

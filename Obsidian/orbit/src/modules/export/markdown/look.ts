@@ -1,9 +1,9 @@
 import { markdownReaders, type MarkdownReader } from "../../../contracts/export.ts";
 import type { MarkdownBundle } from "../../../platform/markdown-place.ts";
 import { taken, type Taken } from "../../../shared/outgoing.ts";
-import { AlertBar, asWritten, Checkbox, counted, fill, h, Segmented, state, type Child, type Fold, type Life, type Place, type Words } from "../../../ui/index.ts";
+import { AlertBar, asWritten, Button, Checkbox, counted, fill, h, popover, Segmented, state, UnfoldingAction, type Child, type Life, type Words } from "../../../ui/index.ts";
 import type { ExportModule } from "../module.ts";
-import { listed, previewItem, saving, several, sizeOf, word } from "../options.ts";
+import { control, previewItem, select, sizeOf } from "../options.ts";
 import type { ExportSession } from "../session.ts";
 
 export interface ShowMarkdownHandle {
@@ -20,8 +20,7 @@ const words = {
   archive: ["压缩包 (.zip)", "ZIP archive"],
   properties: ["笔记属性", "Properties"],
   noProperties: ["不带属性", "No properties"],
-  someProperties: ["带 {count}", "With {count}"],
-  vault: ["Markdown 压缩包会保存在这个仓库里。PDF 要在电脑上的 Obsidian 中导出。", "The Markdown archive will be saved in this vault. For a PDF, use Obsidian on a computer."],
+  someProperties: ["属性 {count}", "{count}"],
   embedsWarn: ["正文包含其他笔记的内容（{notes}），导出后会一并带出。", "Words from other notes are included ({notes}) and will leave the vault."],
   embedsMore: ["{first} 等 {count} 篇笔记", "{first} and {more} more"],
   omitEmbeds: ["不带上", "Leave them out"],
@@ -29,7 +28,7 @@ const words = {
   includeEmbeds: ["重新带上", "Include them"],
   view: ["显示方式", "View"],
   preview: ["预览", "Preview"],
-  source: ["原文", "Source"],
+  source: ["源码", "Source"],
   file: ["查看文件", "File"],
   goesAlong: ["一并带出", "Going along"],
   staysHere: ["留在仓库中", "Stays in the vault"],
@@ -58,44 +57,38 @@ export function exportFolderPath(parent: string, firstWritten: string): string {
   return slash < 0 ? base : base + sep + rest.slice(0, slash);
 }
 
-function propertiesWord(session: ExportSession): Child | null {
-  const available = session.mdAllProperties.value;
-  if (!available.length) return null;
-  const chosen = session.mdProperties.value;
-  const value = chosen.length
-    ? fill(words.someProperties, { count: counted(chosen.length, "项属性", "property", "properties") })
-    : words.noProperties;
-  return word("md-properties", words.properties, {
-    slip: () => available.map(name => {
-      const checked = state(session.mdProperties.value.includes(name));
-      return h(Checkbox, {
-        key: name,
-        label: asWritten(name),
-        checked,
-        onChange: next => {
-          const current = session.mdProperties.peek();
-          session.mdProperties.value = next
-            ? [...new Set([...current, name])]
-            : current.filter(item => item !== name);
-        },
-      });
-    }),
-  }, value);
-}
-
-export function markdownFacts(session: ExportSession, module: ExportModule): Child {
-  const mobile = module.wordAdapter.isMobile;
-  const facts: Place[] = [
-    word("md-reader", words.reader, { options: READER_OPTIONS, value: session.mdReader }),
+export function markdownTools(session: ExportSession, module: ExportModule, several: Child): Child {
+  const files = session.mdBundle.value?.texts ?? [], narrow = session.narrow.value;
+  const available = session.mdAllProperties.value, chosen = session.mdProperties.value;
+  const properties = () => available.map(name => {
+    const checked = state(session.mdProperties.value.includes(name));
+    return h(Checkbox, {
+      key: name,
+      label: asWritten(name),
+      checked,
+      onChange: next => {
+        const current = session.mdProperties.peek();
+        session.mdProperties.value = next
+          ? [...new Set([...current, name])]
+          : current.filter(item => item !== name);
+      },
+    });
+  });
+  const count = chosen.length ? fill(words.someProperties, { count: counted(chosen.length, "项", "property", "properties") }) : words.noProperties;
+  const source = session.mdMode.value === "source";
+  return [
+    control(narrow, "md-reader", words.reader, select("md-reader", words.reader, session.mdReader, READER_OPTIONS)),
+    several,
+    !module.wordAdapter.isMobile && control(narrow, "md-as", words.as, select("md-as", words.as, session.mdAs, AS_OPTIONS)),
+    available.length > 0 && (narrow ? control(true, "md-properties", words.properties, properties())
+      : h(Button, { key: "md-properties", label: count, icon: "list-checks", onPress: popover({ title: words.properties, draw: properties }) })),
+    narrow ? control(true, "md-mode", words.view, h(Segmented, { label: words.view, value: session.mdMode, along: "well",
+      options: [{ id: "preview", label: words.preview }, { id: "source", label: words.source }] }))
+      : h(UnfoldingAction, { key: "md-mode", label: words.source, icon: "file-text", words: "shown", pressed: source,
+        onPress: () => { session.mdMode.value = source ? "preview" : "source"; } }),
+    files.length > 1 && control(narrow, "md-file", words.file, select("md-file", words.file, session.mdFile,
+      files.map((entry, index) => ({ id: String(index), label: asWritten(entry.to) })))),
   ];
-  if (session.files.length > 1) facts.push(several(session.options));
-  if (!mobile) {
-    facts.push(word("md-as", words.as, { options: AS_OPTIONS, value: session.mdAs }));
-  }
-  const props = propertiesWord(session);
-  if (props) facts.push(props);
-  if (mobile) facts.push(words.vault);
-  return listed(facts);
 }
 
 export function markdownAlerts(session: ExportSession): Child {
@@ -120,32 +113,6 @@ export function markdownAlerts(session: ExportSession): Child {
     });
   }
   return null;
-}
-
-export function markdownBar(session: ExportSession): Child {
-  const bundle = session.mdBundle.value;
-  if (!bundle) return null;
-  const files = bundle.texts;
-  const mode = h(Segmented, {
-    key: "md-mode",
-    label: words.view,
-    value: session.mdMode,
-    options: [
-      { id: "preview", label: words.preview },
-      { id: "source", label: words.source },
-    ],
-  });
-  if (files.length <= 1) return mode;
-  const picker = word("md-file", words.file, {
-    options: files.map((entry, index) => ({ id: String(index), label: asWritten(entry.to) })),
-    value: session.mdFile,
-  });
-  return [mode, picker];
-}
-
-export function markdownFolds(session: ExportSession, module: ExportModule): readonly Fold[] {
-  if (module.wordAdapter.isMobile) return [];
-  return [{ id: saving.id, says: saving.title, draw: () => session.options.draw(saving) }];
 }
 
 function renderSide(side: HTMLElement, bundle: MarkdownBundle, zh: boolean): void {

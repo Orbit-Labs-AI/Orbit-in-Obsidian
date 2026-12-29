@@ -454,6 +454,20 @@ function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
   };
 }
 
+test("an embedded Reply remains available without taking the main accent", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock();
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Comment", sendLabel: "Reply", sendTone: "quiet", draft: ["item", "comment"], send: async () => ({ done: true }),
+  }, { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock });
+  composer.load();
+  await composer.ready;
+  composer.headlessField.append("Yes");
+  const reply = composer.root.findButton("Reply");
+  assert.ok(reply && !reply.disabled);
+  assert.equal(reply.classList.contains("mod-cta"), false);
+  composer.unload();
+});
+
 test("editor.composer: a crash on the first change after compositionend restores Hanzi even after the preedit was acknowledged", async () => {
   const clock = new FakeClock(), keep = fakeKeep(), store = new MemoryDraftStore();
   const key = ["comment", "commit"] as const;

@@ -1,4 +1,4 @@
-import { give, point, type Operation } from "../kernel/index.ts";
+import { give, point, type AnyOperation, type Of } from "../kernel/index.ts";
 import type { Actor, PlaceMay } from "./access.ts";
 
 /** What somebody is about to do with files. `path` is a path or the lasting key of a note; a folder means all that lies in it. */
@@ -18,6 +18,9 @@ export const placeRules = point<Record<string, never>, PlaceRule>({
 });
 
 /** Which places an operation changes, worked out from its input and the folder where a note lives. Whoever declares the operation gives it; then access answers for its button, its call, the command line and an agent alike, and nobody asks for a role. */
-export interface Touches<I = any> { readonly of: Operation<I, any, any>; readonly places: (input: I, folderOf: (path: string) => string) => readonly Touch[] }
+export interface Touches<Op extends AnyOperation = AnyOperation> {
+  readonly of: Op;
+  readonly places: (input: Of<Op["input"]>, folderOf: (path: string) => string) => readonly Touch[];
+}
 export const touches = point<Touches>({ id: "access.touches", feature: "access.check", name: { zh: "操作会改动哪些文件", en: "Which files an operation changes" } });
-export const touching = <I>(of: Operation<I, any, any>, places: Touches<I>["places"]) => give(touches, { id: of.id, feature: of.feature, data: { of, places } });
+export const touching = <Op extends AnyOperation>(of: Op, places: Touches<Op>["places"]) => give(touches, { id: of.id, feature: of.feature, data: { of, places } });

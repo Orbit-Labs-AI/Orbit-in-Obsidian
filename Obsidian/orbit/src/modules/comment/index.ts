@@ -113,7 +113,6 @@ export function createCommentModule(options: CommentOptions = {}) {
     const readEnv: ReadEnv = {
       context,
       former: formerPaths(context),
-      privacy: options.privacy,
       same,
       get identityOption() { return resolveIdentity(options.identity); },
       identity: watchPoint(identityReads).load,
