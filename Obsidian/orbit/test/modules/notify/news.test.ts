@@ -16,8 +16,8 @@ import { desk } from "../decision/fixture.ts";
 const at = "2026-12-30T00:00:00.000Z";
 const line = {
   source: "activity.acts", line: "task-1", at, by: { person: "ann", agent: null }, from: "others",
-  event: "task.finished", says: { zh: "任务已经完成", en: "A task was finished" }, item: "task:hello", title: "Private title",
-  path: null, under: null, times: 1, first: null, concerns: true, private: false, fresh: false,
+  event: "task.finished", says: { zh: "任务已经完成", en: "A task was finished" }, item: "task:hello", part: null, title: "Private title",
+  path: null, under: null, place: null, times: 1, first: null, concerns: true, private: false, fresh: false,
 } as const;
 
 test("activity.edit-notifications: only eligible news, never another copy of a comment, a review or my own work", async () => {
@@ -46,7 +46,7 @@ test("notify.news: each of two people hears the other once, never their own acts
           ...line, line: task.key, item: task.key, title: task.title, source: "activity.records",
           by: { person: authorOf(task.$.made)!.person, agent: null }, at: task.$.made.at!,
         }));
-        return { lines, next: null, who: [], what: [], since: null, arrived: "", missing: [] };
+        return { lines, next: null, who: [], what: [], since: null, partial: false, arrived: "", missing: [] };
       },
     },
     gives: { "activity.records": { read: () => ({ lines: [], end: true, since: null }) } },
@@ -82,7 +82,7 @@ test("notify.news: each of two people hears the other once, never their own acts
   }
 });
 
-const ask: Ask = { before: null, record: null, until: null, visit: null, most: 20 };
+const ask: Ask = { before: null, record: null, until: null, visit: null, git: false, most: 20 };
 function results(me: Stay) {
   let source: HappenedSource | undefined;
   const stop = me.items(happened, gifts => { source = gifts.find(item => item.id === "decision.happened")?.code; });

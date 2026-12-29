@@ -1,4 +1,4 @@
-import { happened } from "./activity.ts";
+import { happened } from "./happened.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
