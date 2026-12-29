@@ -31,6 +31,7 @@ async function start() {
     bytes: async path => new TextEncoder().encode(notes.get(path) ?? ""),
     write: async (path, _s, text) => { notes.set(path, text); return true; },
     move: async (from, to) => { const t = notes.get(from); if (t === undefined) return false; notes.delete(from); notes.set(to, t); return true; },
+    trash: async path => { notes.delete(path); return true; },
   };
   const vaultSecrets: Secrets = {
     get: async key => raw.get(key),
