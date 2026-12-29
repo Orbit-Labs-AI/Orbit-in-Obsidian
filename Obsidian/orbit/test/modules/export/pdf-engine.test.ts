@@ -30,6 +30,44 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
+  it("puts the installed CJK family before generic fonts on headings, body and cells", { tags: ["export.pdf-fonts"] }, async () => {
+    const markup = '<h1 style="font-family:serif">标题</h1><p style="font-family:sans-serif">正文</p>'
+      + '<table><tr><td style="font-family:system-ui">单元格</td></tr></table>';
+    const { world, job, page } = await mountedNote(markup);
+    try {
+      Object.assign(job.host, { isMacOS: false });
+      Object.assign(world.dom.window.HTMLCanvasElement.prototype, {
+        getContext: () => ({
+          font: "",
+          measureText() { return { width: this.font.includes('"Noto Sans CJK SC"') ? 92 : 100 }; },
+        }),
+      });
+      job.prepare();
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS }));
+      for (const node of page.querySelectorAll<HTMLElement>("h1,p,td")) {
+        assert.match(node.style.fontFamily, /^"Noto Sans CJK SC",/);
+      }
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, cjkFont: "Other Font" }));
+      assert.match(page.querySelector("td")!.style.fontFamily, /^"Other Font",\s*"Noto Sans CJK SC",\s*system-ui$/);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
+  it("exposes the fully laid out page to a native printer only until the job closes", { tags: ["export.pdf-engine"] }, async () => {
+    const { world, job, page } = await mountedNote("<h1>标题</h1><p>正文</p><table><tr><td>单元格</td></tr></table>");
+    try {
+      assert.throws(() => job.preparedPage(), /print window/);
+      job.prepare();
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, pageSize: "A5", landscape: true }));
+      const ready = job.preparedPage();
+      assert.equal(ready.title, "Page");
+      assert.deepEqual([ready.geometry.width, ready.geometry.height], [210, 148]);
+      assert.ok(ready.document.body.contains(page));
+      assert.equal(ready.root.querySelector("td")!.textContent, "单元格");
+      job.destroy();
+      assert.throws(() => job.preparedPage(), /print window/);
+    } finally { job.destroy(); world.dispose(); }
+  });
+
   it("takes a rendered page, layout and options and gives bytes without knowing the dialog or plugin", { tags: ["export.pdf-engine"] }, async () => {
     const world = await createMockPdfWorld({ useRealEngine: true });
     try {
@@ -101,12 +139,13 @@ describe("the standalone PDF print engine", () => {
     );
     try {
       job.prepare();
-      const anchor = (id: string) => job.linkInfo.get(page.querySelector("#" + id) as HTMLAnchorElement)!;
+      await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks: "obsidian" }));
+      const href = (id: string) => page.querySelector("#" + id)!.getAttribute("href");
       const headings = Array.from(page.querySelectorAll<HTMLElement>("h2"));
-      assert.equal(anchor("page").anc, headings[0]!.id);
+      assert.equal(href("page"), "#" + headings[0]!.id);
       assert.ok(headings[1]!.id);
-      assert.equal(anchor("own").anc, headings[1]!.id);
-      assert.deepEqual([anchor("missing").anc, anchor("missing").path, anchor("missing").sub], ["", "Notes/Other.md", "#Elsewhere"]);
+      assert.equal(href("own"), "#" + headings[1]!.id);
+      assert.equal(href("missing"), "obsidian://open?vault=TestVault&file=Notes%2FOther.md%23Elsewhere");
       assert.deepEqual([job.vaultLinks(false), job.vaultLinks(true)], [2, 2], "links to Other, not those inside the file or to nothing");
       assert.equal(page.querySelector("#there")!.classList.contains("is-unresolved"), false);
       assert.equal(page.querySelector("#nowhere")!.classList.contains("is-unresolved"), true);

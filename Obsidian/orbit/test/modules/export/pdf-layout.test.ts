@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { cjkFallbackFonts, fontList } from "../../../src/modules/export/pdf/fonts.ts";
 import {
   BASE_CSS,
-  cjkFallbackFonts,
   computeGeometry,
   fitZoom,
-  fontList,
   parsePageRange,
   rewriteCssText,
   tplContent,
@@ -63,6 +62,24 @@ describe("PDF layout geometry, ranges, fonts, templates and print CSS repairs", 
     assert.equal(fontList(" , "), "");
     assert.match(cjkFallbackFonts("", true, ["ja-JP"]), /^"Hiragino Sans"/);
     assert.equal(cjkFallbackFonts("", false, ["zh-CN"]), "");
+  });
+
+  it("prefers an installed Chinese font on Windows and Linux, with a custom font first", { tags: ["export.pdf-fonts"] }, () => {
+    const display = (...names: string[]) => {
+      const context = {
+        font: "",
+        measureText() {
+          return { width: names.some(name => this.font.includes('"' + name + '"')) ? 90 : 100 };
+        },
+      };
+      return { createElement: () => ({ getContext: () => context }) } as unknown as Document;
+    };
+    const windows = display("Microsoft YaHei", "SimSun");
+    const linux = display("Noto Sans CJK SC", "Noto Serif CJK SC");
+    assert.equal(cjkFallbackFonts("", false, ["zh-CN"], windows), '"Microsoft YaHei", "SimSun"');
+    assert.equal(cjkFallbackFonts("", false, ["en"], linux), '"Noto Sans CJK SC", "Noto Serif CJK SC"');
+    assert.equal(cjkFallbackFonts("My Font", false, ["zh-CN"], linux), '"My Font", "Noto Sans CJK SC", "Noto Serif CJK SC"');
+    assert.equal(cjkFallbackFonts("SimSun", false, ["zh-CN"], windows), '"SimSun", "Microsoft YaHei"');
   });
 
   it("renders header and footer templates with title, date, time, vault, page and pages counters", { tags: ["export.pdf-header"] }, () => {

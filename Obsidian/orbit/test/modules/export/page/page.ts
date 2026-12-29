@@ -1,3 +1,4 @@
+import { exportFolder } from "../../../../src/platform/export-files.ts";
 import { ExportModule } from "../../../../src/modules/export/module.ts";
 import type { PrintDocument } from "../../../../src/modules/export/pdf/engine.ts";
 import { DEFAULT_SETTINGS } from "../../../../src/modules/export/pdf/settings.ts";
@@ -54,8 +55,7 @@ export function start() {
   const bench = { host, errors: around.errors, written, said, opened, hold: asked.has("loading"), fail: asked.has("failed"), target: "/Users/lin/Documents/Harbour.pdf" as string | null, slow: 0, kept: null as Record<string, unknown> | null, printed: [] as PdfPrintOptions[], module: null as unknown as ExportModule, open(format: Format) { module.open(module.notesIn(paths), format); } };
   const title = lang === "zh" ? "港口停泊指南" : "Harbour guide", paths = Array.from({ length: count }, (_, index) => `Guide/${title}${index ? ` ${index + 1}` : ""}.md`);
   const note = (path: string): ExportNoteRef => ({ kind: "note", path, basename: path.split("/").at(-1)!.slice(0, -3), extension: "md" });
-  const desktop = { pickSavePath: async () => bench.target, pickFolder: async () => bench.target && "/Users/lin/Documents", openPath: (path: string) => { opened.push(path); }, writeFile: async (path: string) => { written.push(path); }, listDirNames: async () => [], isAbsolutePath: () => true, normalizePath: (path: string) => path, joinPath: (...parts: string[]) => parts.join("/"), dirnamePath: (path: string) => path.replace(/\/[^/]*$/, "") };
-  const word = { ...desktop, pickWordSavePath: async () => bench.target, pickWordFolder: desktop.pickFolder, openWordPath: desktop.openPath, writeWordFile: desktop.writeFile };
+  const desktop = { pickSavePath: async () => bench.target, pickFolder: async () => bench.target && "/Users/lin/Documents", openPath: (path: string) => { opened.push(path); }, writeFile: async (path: string) => { written.push(path); }, folder: async (dir: string) => exportFolder(dir, [], (base, name) => base + "/" + name), dirnamePath: (path: string) => path.replace(/\/[^/]*$/, "") };
   const adapter = {
     isMacOS: true, availability: () => phone ? { available: false, reason: { zh: "", en: "" } } : { available: true }, desktop: async () => desktop, getLanguage: () => lang, getVaultName: () => "Harbour", getVaultConfig: () => undefined,
     getNoteByPath: (path: string) => paths.includes(path) ? note(path) : null, listNotesInFolder: () => paths.map(note), readNoteMarkdown: async () => { if (bench.hold) await new Promise(() => {}); if (bench.fail) throw new Error("Note not found: Guide/Harbour.md"); return asked.has("empty") ? "" : GUIDE; },
@@ -74,7 +74,7 @@ export function start() {
       }) }) };
     } }),
   } as unknown as ExportHostAdapter;
-  const module = bench.module = new ExportModule(adapter, { isMobile: phone, desktop: async () => phone ? null : word, readBinaryAsset: async () => null, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
+  const module = bench.module = new ExportModule(adapter, { isMobile: phone, readBinaryAsset: async () => null, saveWordToVault: async (name: string) => { written.push(name); return `${name}.docx`; } } as unknown as WordHostAdapter, { host, here: host.home } as unknown as Screens, { read: () => bench.kept, write: async options => { bench.kept = { ...options }; } });
   const say = module.say.bind(module);
   module.say = (text, tone) => { said.push(module.inLanguage(text)); say(text, tone); };
   module.pdf.settings = { ...DEFAULT_SETTINGS, ...Object.fromEntries([...asked].filter(([key]) => key in DEFAULT_SETTINGS)) };

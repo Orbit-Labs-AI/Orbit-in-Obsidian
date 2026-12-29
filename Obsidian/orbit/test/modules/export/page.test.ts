@@ -58,7 +58,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
   test("Cancel ends an export of several notes in the middle", { tags: ["export.pdf-batch"] }, t => use(t, "&notes=30&multiMode=separate", async ({ screen, until, press }) => {
     await screen.run(() => { bench.slow = 150; });
     await press("Export");
-    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Exporting 3 of 30"));
+    await until(() => Number(/Exporting (\d+) of 30/.exec(document.querySelector(".orbit-dialog")!.textContent!)?.[1]) >= 3);
     await press("Cancel");
     strictEqual(await screen.run(open), false);
     await screen.rest(500);
