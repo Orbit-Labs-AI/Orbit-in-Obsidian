@@ -19,6 +19,27 @@ const nest = () => {
 };
 
 export const layers: readonly Proof[] = [
+  { name: "an outside press applies the ticks with that gesture, a refusal keeps the slip and Escape cancels", async run({ screen }) {
+    await screen.run(nest);
+    await screen.run(() => {
+      const anchor = document.querySelector<HTMLElement>("#first")!;
+      orbit.openLayer(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+        kind: "popover", anchor, draw: () => orbit.createElement("p", { id: "ticks" }, "three ticks"),
+        holds: (_go, reason, event) => {
+          if (reason !== "outside") return false;
+          anchor.dataset.applied = event?.type;
+          document.querySelector("#ticks")!.textContent = "Locked";
+          return true;
+        },
+      });
+    });
+    await screen.click(await screen.at("#aside-button"));
+    assert.deepEqual(await screen.run(() => [document.querySelector<HTMLElement>("#first")!.dataset.applied, document.querySelector("#ticks")?.textContent]), ["pointerdown", "Locked"]);
+    await screen.run(() => { delete document.querySelector<HTMLElement>("#first")!.dataset.applied; });
+    await screen.key("Escape");
+    assert.equal(await screen.run(open, "#ticks"), false);
+    assert.equal(await screen.run(open, "#first[data-applied]"), false);
+  } },
   { name: "a replacement popover still listens for outside presses", async run({ screen }) {
     await screen.run(nest);
     await screen.click(await screen.at("#first"));
@@ -194,7 +215,7 @@ export const layers: readonly Proof[] = [
   { name: "a layer follows its anchor, turns to the other side at the edge, and closes when the anchor is gone or scrolled away", async run({ screen }) {
     await screen.run(() => {
       orbit.stand("scroll", (ground, life) => orbit.createElement("div", { id: "scroller", style: { height: "200px", overflow: "auto" } }, orbit.createElement("div", { style: { height: "150px" } }),
-        orbit.createElement("button", { id: "anchor", onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "popover", anchor: event.currentTarget as Element, draw: () => orbit.createElement("div", { class: "follows", style: { height: "120px", width: "160px" } }, "x") }); } }, "anchor"),
+        orbit.createElement("button", { id: "anchor", onClick: (event: Event) => { orbit.openLayer(ground, life, { kind: "popover", anchor: event.currentTarget as Element, draw: () => orbit.createElement("div", { class: "follows", style: { height: "120px", width: "160px" } }, orbit.createElement("input", { id: "editing" })) }); } }, "anchor"),
         orbit.createElement("div", { style: { height: "900px" } })), "position:absolute;left:0;top:0;width:400px");
     });
     const gap = () => { const layer = document.querySelector(".orbit-layer")!.getBoundingClientRect(), anchor = document.querySelector("#anchor")!.getBoundingClientRect(); return Math.round(layer.top - anchor.bottom); };
@@ -207,8 +228,28 @@ export const layers: readonly Proof[] = [
     await screen.run(() => { document.querySelector("#scroller")!.scrollTop = 600; });
     await screen.rest(150);
     assert.equal(await screen.run(open, ".follows"), false, "scrolled away");
-    await screen.run(() => { document.querySelector("#scroller")!.scrollTop = 0; });
-    await screen.click(await screen.at("#anchor"));
+    await screen.size(844, 390);
+    const edit = async () => {
+      await screen.run(() => {
+        const scroller = document.querySelector<HTMLElement>("#scroller")!;
+        scroller.style.height = "200px";
+        scroller.scrollTop = 0;
+      });
+      await screen.click(await screen.at("#anchor"));
+      await screen.run(() => {
+        document.querySelector<HTMLInputElement>("#editing")!.focus();
+        document.documentElement.style.setProperty("--keyboard-height", "200px");
+        document.querySelector<HTMLElement>("#scroller")!.style.height = "80px";
+        window.dispatchEvent(new Event("keyboardDidShow"));
+      });
+      await screen.rest(150);
+      assert.equal(await screen.run(() => document.activeElement?.id), "editing", "the landscape keyboard hides the anchor, not the editor");
+    };
+    await edit();
+    await screen.run(() => document.querySelector<HTMLInputElement>("#editing")!.blur());
+    await screen.rest(150);
+    assert.equal(await screen.run(open, ".follows"), false, "focus left the editor with its anchor still hidden");
+    await edit();
     await screen.run(() => { document.querySelector("#anchor")!.remove(); document.querySelector("#scroller")!.dispatchEvent(new Event("scroll")); });
     await screen.rest(150);
     assert.equal(await screen.run(open, ".follows"), false, "gone");

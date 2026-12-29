@@ -98,7 +98,7 @@ export const PAGES: readonly Page[] = [
     },
     "what": [
       {
-        "zh": "Orbit 能做的事。不用的可以停用，笔记和记录都会留着",
+        "zh": "停用功能不会删除笔记和记录",
         "en": "Switch off what you don't use; notes and records stay"
       }
     ],
@@ -183,10 +183,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "lifecycle."
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "归档位置和保留期限",
+        "en": "where and how long to keep archived files"
       },
       {
         "of": [
@@ -259,10 +259,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder"
+          "lifecycle."
         ],
-        "zh": "归档放在哪里",
-        "en": "where the archive is"
+        "zh": "归档位置和保留期限",
+        "en": "where and how long to keep archived files"
       },
       {
         "of": [
@@ -742,10 +742,11 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
-          "system."
+          "system.",
+          "store."
         ],
-        "zh": "Orbit 的版本和修复",
-        "en": "Orbit's version and repair"
+        "zh": "Orbit 的版本、存储和修复",
+        "en": "Orbit's version, store and repair"
       },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "of": ["telemetry."],
@@ -754,7 +755,8 @@ export const PAGES: readonly Page[] = [
       }] : [])
     ],
     "parts": [
-      "system.state"
+      "system.state",
+      "store.state"
     ],
     "tells": "system.state",
     "groups": [

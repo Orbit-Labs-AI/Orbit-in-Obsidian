@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, getTask, listDeleted, restoreTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, getDescription, getTask, listDeleted, restoreTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import { undo, type Refusal } from "../../../src/kernel/index.ts";
 import { only, people, two } from "./fixture.ts";
 
@@ -29,7 +29,7 @@ test("the trash lists what was deleted on either device, the latest first, with 
   ok(alice.get(second));
 });
 
-test("a task and the subtasks that were deleted with it come back together, others deleted before stay in the trash", async () => {
+test("a task and the subtasks that were deleted with it come back together, others deleted before stay in the trash", { tags: ["task.delete"] }, async () => {
   const { alice, key } = await two({ subtasks: [{ title: "Cover" }, { title: "Index" }] });
   const [cover, index] = ["Cover", "Index"].map(title => [...alice.orbit.me.all(tasks)].find(row => row.title === title)!.key) as [TaskKey, TaskKey];
   await alice.me(deleteTask, { tasks: [index] }, saw(alice, index));
@@ -65,10 +65,11 @@ test("the places name exactly the deleted tasks to which a remaining one still p
   strictEqual((await alice.me(getTask, { task: waits })).out.facts.ready, true);
 });
 
-test("deleted here and changed there: the task stays in sight with the change, isn't in the trash, and Undo of the deletion settles it", async () => {
+test("deleted here and changed there: the task stays in sight with the change, isn't in the trash, and Undo of the deletion settles it", { tags: ["task.delete", "task.edit", "task.description"] }, async () => {
   const { alice, bob, key, meet } = await two();
   const { act } = await alice.me(deleteTask, { tasks: [key] }, saw(alice, key));
-  await bob.me(updateTask, { tasks: [key], set: { title: "Print the book twice" } }, saw(bob, key));
+  const description = "Two editions\n\n- [ ] 保留原稿";
+  await bob.me(updateTask, { tasks: [key], set: { title: "Print the book twice", description } }, saw(bob, key));
   await meet();
   for (const one of [alice, bob]) {
     strictEqual(one.get(key).title, "Print the book twice");
@@ -77,7 +78,10 @@ test("deleted here and changed there: the task stays in sight with the change, i
   }
   await alice.me(undo, { act }, { press: alice.orbit.press() });
   await meet();
-  for (const one of [alice, bob]) deepStrictEqual([one.get(key).title, one.open(key)], ["Print the book twice", []]);
+  for (const one of [alice, bob]) {
+    deepStrictEqual([one.get(key).title, one.open(key)], ["Print the book twice", []]);
+    strictEqual((await one.me(getDescription, { task: key })).out.text, description);
+  }
 });
 
 test("deleted on one device and finished on another before both met: the other sees it with the question, and a deletion after that holds on both", async () => {
@@ -91,17 +95,19 @@ test("deleted on one device and finished on another before both met: the other s
   for (const one of [alice, bob]) deepStrictEqual([one.get(key), (await trash(one)).tasks.map(row => row.key)], [undefined, [key]]);
 });
 
-test("an agent reads the trash and deletes or restores only after a yes, and never what its person may not", async () => {
+test("an agent can move a task to the trash and restore it directly, but only with its person’s rights", { tags: ["task.delete"] }, async () => {
   const { all: [alice, bob], meet } = await people("gh-alice", "gh-bob"), { out: { tasks: [key] } } = await alice!.me(createTask, { title: "Print the book" });
   await meet();
-  await rejects(alice!.agent(deleteTask, { tasks: [key] }, saw(alice!, key)));
-  ok(alice!.get(key));
-  await rejects(bob!.yes(deleteTask, { tasks: [key] }, "delete", saw(bob!, key)), only("not-allowed"));
-  await alice!.yes(deleteTask, { tasks: [key] }, "delete", saw(alice!, key));
+  await rejects(bob!.agent(deleteTask, { tasks: [key] }, saw(bob!, key)), only("not-allowed"));
+  await alice!.agent(deleteTask, { tasks: [key] }, saw(alice!, key));
+  strictEqual(alice!.get(key), undefined);
+  await meet();
   const { out } = await alice!.agent(listDeleted, {});
   deepStrictEqual(out.tasks.map((row: { key: string; by: unknown }) => [row.key, row.by]), [[key, { person: "gh-alice", agent: "alphaino" }]]);
-  await rejects(alice!.agent(restoreTask, { tasks: [key] }, { expect: out.tasks[0].revision }));
-  strictEqual(alice!.get(key), undefined);
+  await rejects(bob!.agent(restoreTask, { tasks: [key] }, { expect: bob!.orbit.store.table(tasks).revision(key) }), only("not-allowed"));
+  await alice!.agent(restoreTask, { tasks: [key] }, { expect: out.tasks[0].revision });
+  await meet();
+  for (const one of [alice!, bob!]) strictEqual(one.get(key).title, "Print the book");
 });
 
 test("a family that was deleted together stays together: a page ends between families, the parent comes first, and nothing is lost or shown twice", async () => {

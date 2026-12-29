@@ -17,6 +17,7 @@ import type { Win } from "../life.ts";
 import { pair, type Language, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { noteTops, openNote } from "./note.ts";
+import { renderedMarks } from "../rich-field/rendered.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
@@ -110,6 +111,13 @@ export class Shell extends Component {
       pressed: this.pressed,
       again: module => { if (shell.#running) retry(shell.#running, module); },
       open: (what, input) => this.open(what, input),
+      visible: view => {
+        const declared = this.#declared.get(view);
+        if (!declared) return false;
+        const type = (view.data as ViewData).type;
+        return [typeOf(declared), ...type ? [type] : []].some(name =>
+          this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
+      },
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),
     });
@@ -135,6 +143,9 @@ export class Shell extends Component {
     }
     this.#plugin.registerEditorExtension(caretSource(editorInfoField));
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
+    this.#plugin.registerMarkdownPostProcessor((root, context) => {
+      if (context.getSectionInfo(root)) renderedMarks(app, root, true);
+    });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);
     app.workspace.onLayoutReady(() => { if (!life.ended) names(); });

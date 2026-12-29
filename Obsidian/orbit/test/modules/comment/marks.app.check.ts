@@ -153,9 +153,26 @@ async function run(): Promise<void> {
       const { app } = globalThis as any, text = await app.vault.adapter.read(path) as string;
       await app.vault.adapter.write(path, text.replace("# Harbour fees\n", "# Harbour fees\n\nA first paragraph from another device.\n").replace("Pay 40", "Pay just 40").replace("every boat", "each boat"));
     }, NOTE);
-    const late = await until(session, "after a change from the disk", now => now.length >= 3 && now[0]!.text === "is 40 crowns");
+    const reloaded = () => session.host.eval(() => {
+      const { app } = globalThis as any;
+      return app.workspace.getLeavesOfType("markdown")[0].view.editor.getValue().includes("Pay just 40") as boolean;
+    });
+    const atFirstPaint = await reloaded();
+    console.log("editor already contains the disk change at the first check", atFirstPaint);
+    for (const end = Date.now() + 6000; !await reloaded() && Date.now() < end;) await sleep(40);
+    assert.ok(await reloaded(), "the open editor applied the disk text");
+    const late = await until(session, "both equal words after the disk change", now => now[0]?.text === "is 40 crowns" && now.filter(one => one.text === "40").length === 2);
     console.log("after the disk", JSON.stringify(late.map(({ text, tone, line, title }) => [text, tone, line, title])));
     assert.ok(late.filter(one => one.text === "40").every(one => one.tone === "muted" && one.line === "dotted" && one.title), "of two equal words nobody claims to know which one it was");
+    const result = await session.host.eval(async () => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      const records = orbit.part("anchor").of.collections.find((one: any) => one.id === "anchor.passages");
+      const row = [...orbit.me.all(records)].find(one => one.read?.words === "40");
+      const { now } = (await orbit.me.call(orbit.named("anchor.get-passage"), { anchors: [row.key] })).out.passages[0];
+      return { is: now.is, count: now.among?.length, target: !!now.target };
+    });
+    assert.deepEqual(result, { is: "unsure", count: 2, target: false });
+    console.log("passage after the disk update", JSON.stringify(result));
     await picture(session, "4-possible");
 
     const kinds: Record<string, unknown> = {};

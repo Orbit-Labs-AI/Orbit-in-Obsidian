@@ -27,23 +27,23 @@ async function open(person?: string, kind: "team" | "solo" = "solo") {
     rows: (page: string) => groups.flatMap(({ rows }) => rows).flatMap(row => row.id === page && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []) };
 }
 
-test("Features leaves out team-only modules and what depends on them, but not in a team", async () => {
+test("Features leaves out team-only modules and what depends on them, but not in a team", { tags: ["runtime.shared-engines"] }, async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
     assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
   }
 });
 
-test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", async () => {
+test("the settings stand on the real kernel as soon as it runs, and config.open leads to a page and a sentence", { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit, opened, pages, rows } = await open();
-  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "agents", "identity", "maintenance"]);
+  assert.deepEqual(pages(), ["orbit.find", "general", "features", "sync", "files", "writing", "notify", "agents", "identity", "maintenance"]);
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
-  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "document.excluded-folders" }));
-  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "document.excluded-folders"]]);
+  await world.finish(orbit.me.call(orbit.named("config.open"), { page: "files", setting: "lifecycle.archive-days" }));
+  assert.deepEqual(opened, [[["writing"], "card.fetch-online"], [["files"], "lifecycle.archive-days"]]);
 });
 
-for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, async () => {
+for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person}: this device, then me, then the team, then the default`, { tags: ["config.unified-settings"] }, async () => {
   const { world, orbit } = await open(person), width = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings as Setting[] : []).find(({ id }) => id === "card.paste-as-card")!;
   const from = () => { const { value, from, team } = explained(orbit.me, width as never, true); return [value, from, team]; };
   const set = (value: boolean | null, layer: "team" | "person" | "device") => world.finish(orbit.me.call(updateSettings, { set: { [width.id]: value }, for: layer }));
@@ -59,7 +59,7 @@ for (const person of ["me", "lin"]) test(`the nearest layer decides for ${person
   assert.deepEqual(from(), [false, "team", undefined]);
 });
 
-test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", async () => {
+test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", { tags: ["runtime.switch-modules", "config.unified-settings"] }, async () => {
   const { world, orbit, fills, rows } = await open(), before = fills();
   await world.finish(orbit.me.call(orbit.named("card.refresh"), {}).then(() => {}, () => {}));
   await world.finish(orbit.still());
@@ -72,7 +72,7 @@ test("a feature that is only started draws no page again; one that is switched o
 
 const here = (orbit: Orbit) => { const { told, on, shown, seen } = orbit.me.get(start, "here")!; return { told, on, shown, seen: Boolean(seen) }; };
 
-test("the first page comes once; if Obsidian ends before it is closed it comes once more, and never a third time", async () => {
+test("the first page comes once; if Obsidian ends before it is closed it comes once more, and never a third time", { tags: ["host.offline-default"] }, async () => {
   const { world, orbit } = await open(), settings = ["ui.language", "telemetry.send"], begin = async () => (await world.finish(orbit.me.call(beginStart, { settings }))).out.show;
   assert.deepEqual(here(orbit), { told: [], on: settings, shown: 1, seen: false });
   assert.equal(await begin(), true);

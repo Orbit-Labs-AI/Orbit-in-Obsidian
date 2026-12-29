@@ -20,7 +20,7 @@ test("the vault's local author survives restarts and name changes, never coming 
   assert.equal((await person(projection(), undefined, "zh")).name, "我");
 });
 
-test("desktop moves on one volume keep the image; a new path and inode require confirmation", async () => {
+test("desktop moves on one volume keep the image; a new path and inode require confirmation", { tags: ["store.device-id"] }, async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (folder: string, number: string) => register(registry, { folder, number }, ["dev"], signal);
   const first = await open("old", "vol:1");
@@ -127,6 +127,33 @@ test("a new session can answer a pending move but an empty phone vault is never 
   assert.equal((await open("copy", ["old"])).offer, undefined);
 });
 
+test("a pending restore warns in both languages about drafts written since the move", { tags: ["identity.devices"] }, async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (number: string) => register(registry, { folder: "/vault", number }, ["original", "recent"], signal);
+  await (await open("vol:1")).remember("original");
+  const pending = await open("vol:2");
+  await pending.remember("recent");
+  const again = await open("vol:2");
+  assert.equal(again.image, pending.image);
+  assert.equal(again.offer?.device, "original");
+  assert.match(again.offer!.question.en, /drafts and device settings.*since.*unavailable/i);
+  assert.match(again.offer!.question.zh, /草稿和设备设置.*无法/);
+});
+
+test("a new vault can itself be restored without reviving the earlier declined device", { tags: ["identity.devices"] }, async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (number: string) => register(registry, { folder: "/vault", number }, ["first", "second"], signal);
+  await (await open("vol:1")).remember("first");
+  const next = await open("vol:2");
+  await next.remember("second");
+  await next.offer!.decline();
+  assert.equal((await open("vol:2")).offer, undefined);
+  const restored = await open("vol:3");
+  assert.equal(restored.offer?.device, "second");
+  assert.equal(await restored.offer!.accept(), true);
+  assert.equal((await open("vol:3")).image, next.image);
+});
+
 test("a second vault cannot take over a running device or use a stale confirmation", async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (folder: string) => register(registry, { folder }, ["dev"], signal);
@@ -138,7 +165,7 @@ test("a second vault cannot take over a running device or use a stale confirmati
   assert.equal(await second.offer?.accept(), false);
 });
 
-test("the profile learns the new device before reopening after a copied writer", async () => {
+test("the profile learns the new device before reopening after a copied writer", { tags: ["store.device-id"] }, async () => {
   const local = projection(), reported: string[] = [];
   const first = await device(local, async (id, why) => {
     assert.equal((await device(local)).id, id);
@@ -272,7 +299,7 @@ test("a failed person renewal leaves the old device, key and person; losing the 
   assert.notEqual((await person(here, "", "en")).id, before.id);
 });
 
-test("device keys survive structured clone, stay private and sign only the named purpose", async () => {
+test("device keys survive structured clone, stay private and sign only the named purpose", { tags: ["store.device-id"] }, async () => {
   const data = new Map<string, unknown>();
   const local: Local = {
     async read(keys) { return new Map(keys.map(key => [key, structuredClone(data.get(key))])); },

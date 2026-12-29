@@ -48,6 +48,7 @@ export interface FieldData {
   readonly type: Type<any>;
   readonly in: "title" | "path" | "sentence" | "facts" | "text" | "rows" | "advanced";
   readonly shown?: "always" | "set";
+  readonly literal?: true;
   readonly for?: Workspace;
   readonly empty?: Name;
   readonly unit?: { readonly one: Name; readonly many: Name };
@@ -160,7 +161,9 @@ export const cameOf = ({ after, along, says = [] }: Pick<Step, "after" | "along"
 });
 
 export interface Text { readonly text: string; readonly revision: Revision }
+export interface ItemTool { readonly id: string; readonly icon: string; readonly name: Name; run(event: unknown): unknown }
 interface Shown {
+  readonly tools?: readonly ItemTool[];
   readonly item: Seen;
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
@@ -179,6 +182,7 @@ export interface Row {
   readonly key: string;
   readonly title: string;
   readonly item?: Seen;
+  readonly to?: Key;
   readonly mark?: Mark;
   readonly under?: Line;
   readonly rank?: string;
@@ -270,11 +274,14 @@ export const dropBlank = operation({
 });
 
 export const copyLink = operation({
-  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "never", uses: [clipboard],
+  id: "detail.copy-link", feature: "detail.link", does: "reach", agent: "may", uses: [clipboard],
   name: { zh: "复制链接", en: "Copy link" },
-  what: { zh: "把条目的链接放进剪贴板；写了位置，打开后就停在那里。", en: "Puts a link to the item into the clipboard; with a place it opens there." },
-  input: place, says: ({ item }, language, nameOf) => language === "zh" ? `复制“${nameOf(item)}”的链接` : `Copy a link to ${nameOf(item)}`,
+  what: { zh: "返回条目的链接，本人调用时也放进剪贴板；写了位置，打开后就停在那里。", en: "Returns a link to the item and puts it in the clipboard for a person; with a place it opens there." },
+  input: place,
+  output: shape({ link: text(100_000, { zh: "条目的链接", en: "The link to the item" }) }),
+  says: ({ item }, language, nameOf) => language === "zh" ? `复制“${nameOf(item)}”的链接` : `Copy a link to ${nameOf(item)}`,
 });
+export const copyLinkMenu = way("menu", copyLink, { id: "detail.copy-link-menu", at: "item", group: "copy", icon: "link" });
 
 const file = key("file", { zh: "笔记的持久编号", en: "The lasting key of the note" });
 export const openNote = operation({
@@ -333,16 +340,15 @@ export const toBuild = {
     takes: { "detail.open": { beside: maybe(flag({ zh: "在已打开的条目旁边再开一个；放不下时在同一处打开，并可返回", en: "In a second dialog beside the one that is open; without room it opens in its place, with the way back" })) } },
     shown: { side: { zh: "在侧边栏里", en: "At the side" } },
   },
-  "board-links": { operations: { copyLink } },
   "task-past": { operations: { listChanges } },
 } as const;
 
 export const detailModule = contract({
   id: "detail", name: { zh: "详情", en: "Details" }, what: { zh: "不论从哪里点开，条目都在同一个弹窗里打开。", en: "Opens any item in one dialog, the same from everywhere." },
   collections: [blanks],
-  operations: { dropBlank, keepBlank, openItem, openNew },
+  operations: { copyLink, dropBlank, keepBlank, openItem, openNew },
   signals: [showing],
-  gives: [itemLink],
+  gives: [copyLinkMenu, itemLink],
   needs: [editorModule],
   points: [items, parts],
   skill: {

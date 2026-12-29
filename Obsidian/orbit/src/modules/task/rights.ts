@@ -3,7 +3,7 @@ import { noPerson } from "../../contracts/project.ts";
 import { nameOfAssignee, restoreTask, solo as soloWords, stepBetween, taskRights, tasks, type Assignee, type StoredAssignee, type Task, type TaskAction, type TaskField, type TaskKey, type TaskRole } from "../../contracts/task.ts";
 import { Refusal, type By, type Context, type Look, type May } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
-import { acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
+import { accepted, acceptorOf, address, assigned, heldOf, identities, type Held as HeldBy, type Who, type WroteOf } from "../../shared/held.ts";
 import { closed } from "../../shared/tasks.ts";
 
 export interface Held extends HeldBy { readonly submitted?: By | undefined; readonly deleted?: boolean }
@@ -37,6 +37,10 @@ export function allows(action: TaskAction, actor: Actor, task: Held, removed: re
 }
 
 export function eligible(action: TaskAction, actor: Actor, task: Held, removed: readonly Assignee[] = []): boolean {
+  return eligibleByRole(action, actor, task.editing, () => task, removed);
+}
+
+function eligibleByRole(action: TaskAction, actor: Actor, editing: Held["editing"], read: () => Held, removed: readonly Assignee[] = []): boolean {
   const row = taskRights[action];
   if (actor.agent && row.agent === "never") return false;
   const { person, agent } = actor;
@@ -45,6 +49,11 @@ export function eligible(action: TaskAction, actor: Actor, task: Held, removed: 
   const roles = new Set<TaskRole>(["member"]);
   if (actor.maintains) roles.add("maintains");
   if (actor.solo && !agent) roles.add("solo");
+  const granted = () => row.roles.some(role => role === "edits"
+    ? taskRights.policy[editing ?? "team"].some(role => roles.has(role))
+    : roles.has(role));
+  if ((action === "archive" || action === "delete") && granted()) return true;
+  const task = read();
   if ((task.askedBy ?? task.madeBy) === person) roles.add("asked");
   if (task.submitted?.person === person && (!agent || task.submitted.agent?.id === agent)) roles.add("submitted");
   const assigned = task.assignees.some(one => one.person === person && (!agent || one.to === "agent" && one.agent === agent));
@@ -54,8 +63,7 @@ export function eligible(action: TaskAction, actor: Actor, task: Held, removed: 
   if (assigned) roles.add("has");
   if (task.editors.includes(person)) roles.add("editor");
   if (own && roles.has("has")) roles.add("self");
-  if (taskRights.policy[task.editing ?? "team"].some(role => roles.has(role))) roles.add("edits");
-  return row.roles.some(role => roles.has(role));
+  return granted();
 }
 export const unknownPerson = () => new Refusal("unknown-person", noPerson);
 export const denied = () => new Refusal("not-allowed", { en: "You cannot change this task.", zh: "没有权限修改这个任务。" });
@@ -95,6 +103,14 @@ export type TaskRecordChange = RecordChange<typeof tasks>;
 
 const yes: May = { yes: true };
 const notYours: May = { yes: false, code: "not-allowed", says: { en: "You cannot change this task.", zh: "没有权限修改这个任务。" } };
+export function fileRights(context: Context, look: Look, action: "archive" | "delete") {
+  const { solo, maintains } = localRights(context, look.by);
+  const { actor, heldBy } = authority(look.by, context.device, solo, maintains);
+  return (before: Task): May => eligibleByRole(action, actor, before.editing, () => heldBy({
+    before, wrote: (field, member) => look.wrote(tasks, before.key, field, member),
+  })) ? yes : notYours;
+}
+
 const byField = {
   parent: "move", project: "move", assignees: "assign", acceptor: "acceptor", editing: "permission", editors: "permission", askedBy: "permission", accepted: "accept", repeat: "repeat", repeatedFrom: "permission",
 } as const satisfies Partial<Record<TaskField, TaskAction>>;
@@ -108,6 +124,8 @@ export function checkTaskRestoreParent(row: Task, parent: Task | null | undefine
     says: { zh: words.zh.replace("{parent}", () => parent.title), en: words.en.replace("{parent}", () => parent.title) },
   };
 }
+
+export const wasAccepted = (row: Task) => row.status === "done" && accepted(row, false) !== null;
 
 export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
   const { who, actor, stood, heldBy } = authority(by, by.device, by.solo, by.maintains);
@@ -142,6 +160,7 @@ export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
   if (change.field === "archived") return may(change.new ? "archive" : "unarchive") ? yes : notYours;
   const takesBack = (change.field === "status" || change.field === "accepted") && before.status === "done" && !by.agent && acceptorOf(held) === by.person && stood(wrote)?.person === by.person;
   if (takesBack) return yes;
+  if (by.agent && (change.field === "status" || change.field === "accepted") && wasAccepted(before)) return notYours;
   if (change.field === "accepted" && !change.new) return may("reopen") ? yes : notYours;
   if (change.field === "files" && may("submit")) return yes;
   const action = change.field === "status" ? stepBetween(change.old, change.new) ?? stepBetween("todo", change.new)! : (byField as Partial<Record<TaskField, TaskAction>>)[change.field] ?? "update";
