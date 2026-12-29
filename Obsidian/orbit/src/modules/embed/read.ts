@@ -39,6 +39,26 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
     return current?.privacy(path, eye) === "private";
   };
 
+  const watchPrivacy = (listener: () => void): Stop => {
+    let stopped = false;
+    let stop: Stop | undefined;
+    const attach = (current: FileRegister | undefined) => {
+      if (stopped || !current) return;
+      stop?.();
+      stop = current.watch(listener);
+    };
+    if (register) attach(register);
+    else void ensureRegister().then(current => {
+      if (stopped || !current) return;
+      attach(current);
+      listener();
+    });
+    return () => {
+      stopped = true;
+      stop?.();
+    };
+  };
+
   const resolvePath = (asked: string, eye: Look): string => {
     const store = context.has(files) ? context.use(files) : undefined;
     if (asked.startsWith("file:")) {
@@ -159,5 +179,5 @@ export function createReader(context: Context, known: KnownItems, getManaged: ()
     return apply(text, edits);
   };
 
-  return { list, get, onPaper, prepareForExport, resolvePath, readText, mayRead, isPrivatePath, isPrivatePathAsync };
+  return { list, get, onPaper, prepareForExport, resolvePath, readText, mayRead, isPrivatePath, isPrivatePathAsync, watchPrivacy };
 }

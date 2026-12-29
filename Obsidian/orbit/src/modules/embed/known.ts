@@ -37,6 +37,9 @@ export function sharedEye<T extends Look>(eye: T): T {
   return Object.create(eye, {
     readPrivate: { value: () => false },
     nameOf: { value: (key: string) => eye.nameOf(key) },
+    ...("may" in eye && typeof (eye as { may?: unknown }).may === "function"
+      ? { may: { value: (...args: unknown[]) => (eye as unknown as { may(...a: unknown[]): unknown }).may(...args) } }
+      : {}),
     get: {
       value: (of: Parameters<Look["get"]>[0], key: Parameters<Look["get"]>[1]) => {
         const rec = eye.get(of, key);

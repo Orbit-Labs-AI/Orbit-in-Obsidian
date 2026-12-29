@@ -1,11 +1,30 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { openPicker, pickerDialog } from "../../contracts/embed.ts";
-import type { Context, Eye, Key, Look, Of } from "../../kernel/index.ts";
+import { Refusal, type Context, type Eye, type Key, type Look, type Of } from "../../kernel/index.ts";
 import { parseItemAddress, writeItemMarkdown } from "../../shared/item-link.ts";
-import { screens } from "../../ui/index.ts";
-import type { KnownItems } from "./known.ts";
+import { screens, type Screens } from "../../ui/index.ts";
+import { sharedEye, type KnownItems } from "./known.ts";
 
-export function createInserter(context: Context, known: KnownItems, getManaged: () => ManagedNotes | undefined) {
+const NO_CURSOR = openPicker.refuses!["no-cursor"]!;
+const NO_ITEM = openPicker.refuses!["no-item"]!;
+
+function activeCursor(ui: Screens | undefined, requested?: string): { readonly path: string; readonly caret: number } {
+  const active = ui?.note.peek()?.path ?? null;
+  if (!ui || !active || (requested !== undefined && requested !== active)) {
+    throw new Refusal("no-cursor", NO_CURSOR);
+  }
+  const caret = ui.notes.caret?.(active) ?? null;
+  if (caret === null) throw new Refusal("no-cursor", NO_CURSOR);
+  return { path: active, caret };
+}
+
+export function createInserter(
+  context: Context,
+  known: KnownItems,
+  getManaged: () => ManagedNotes | undefined,
+  isPrivatePath: (path: string, eye: Look) => boolean,
+  isPrivatePathAsync: (path: string, eye: Look) => Promise<boolean>,
+) {
   const formatPastedAddress = async (pasted: string, eye: Look): Promise<string | null> => {
     const parsed = parseItemAddress(pasted);
     if (!parsed) return null;
@@ -18,31 +37,39 @@ export function createInserter(context: Context, known: KnownItems, getManaged: 
     const managed = getManaged();
     const ui = context.has(screens) ? context.use(screens) : undefined;
     if (!managed) return false;
-    const entry = await known.snapshot(item, eye);
+    const initial = activeCursor(ui, path);
+    const allowPrivate = (await isPrivatePathAsync(initial.path, eye)) && eye.readPrivate();
+    const lookupEye = allowPrivate ? eye : sharedEye(eye);
+    const entry = await known.snapshot(item, lookupEye);
+    if (entry.is === "unknown" || entry.is === "on-its-way") {
+      throw new Refusal("no-item", NO_ITEM);
+    }
     const markdown = writeItemMarkdown(item, entry.title || item, "link");
-    const caret = ui?.notes.caret?.(path) ?? null;
-    const turn = ui ? ui.stay(eye.signal) : context.own;
+    const turn = ui!.stay(eye.signal);
     await managed.write(
       {
-        file: path,
+        file: initial.path,
         undo: "own step",
         make(now) {
-          const at = caret !== null && caret >= 0 && caret <= now.text.length ? caret : now.text.length;
-          const prefix = at === now.text.length && now.text.length > 0 && !now.text.endsWith("\n") ? "\n" : "";
-          return [{ from: at, to: at, insert: prefix + markdown }];
+          const current = activeCursor(ui, initial.path);
+          if (allowPrivate && !isPrivatePath(now.path, eye)) {
+            throw new Refusal("no-item", NO_ITEM);
+          }
+          if (current.caret < 0 || current.caret > now.text.length) {
+            throw new Refusal("no-cursor", NO_CURSOR);
+          }
+          return [{ from: current.caret, to: current.caret, insert: markdown }];
         },
       },
-      { operation: openPicker, input: { path }, turn },
+      { operation: openPicker, input: { path: initial.path }, turn },
     );
     return true;
   };
 
   const open = async (input: Of<typeof openPicker["input"]>, _eye: Eye): Promise<void> => {
     const ui = context.has(screens) ? context.use(screens) : undefined;
-    if (!ui) return;
-    const path = input.path ?? ui.note.peek()?.path;
-    if (!path) return;
-    await ui.open(pickerDialog, { path });
+    const { path } = activeCursor(ui, input.path);
+    await ui!.open(pickerDialog, { path });
   };
 
   return { open, formatPastedAddress, insertItemAtCursor };

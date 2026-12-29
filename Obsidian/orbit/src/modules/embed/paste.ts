@@ -18,7 +18,7 @@ export function createEmbedPasting(
 ): Pasting {
   const eyeFor = (path: string | null): Look => {
     const base = baseEye();
-    return path && base.readPrivate() && isPrivatePath(path, base) ? base : sharedEye(base);
+    return path && isPrivatePath(path, base) && base.readPrivate() ? base : sharedEye(base);
   };
 
   const replaceLink = async (trimmed: string, item: Key, eye: Look, form: "link" | "card" | "block"): Promise<string | null> => {

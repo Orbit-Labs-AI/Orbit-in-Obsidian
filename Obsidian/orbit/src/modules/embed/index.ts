@@ -18,9 +18,9 @@ export default implement(embedModule, context => {
   const known = new KnownItems(context);
   const reader = createReader(context, known, getManaged);
   const forms = createFormOps(context, known, getManaged);
-  const titles = createTitleTools(context, known, getManaged);
+  const titles = createTitleTools(context, known, getManaged, reader.isPrivatePath, reader.isPrivatePathAsync, reader.watchPrivacy);
   const places = createPlaces(context, known);
-  const inserter = createInserter(context, known, getManaged);
+  const inserter = createInserter(context, known, getManaged, reader.isPrivatePath, reader.isPrivatePathAsync);
   const ui = context.has(screens) ? context.use(screens) : undefined;
   if (ui?.pasting) context.defer(wireEmbedPasting(ui, context, known, reader.isPrivatePath, inserter.formatPastedAddress));
 
@@ -37,7 +37,7 @@ export default implement(embedModule, context => {
     gives: {
       "embed.notes": (notes: ManagedNotes) => { managed = notes; },
       "embed.marks": createEmbedMarks(context, known),
-      "embed.picker": createPickerDialog(context, reader.isPrivatePathAsync, inserter.insertItemAtCursor),
+      "embed.picker": createPickerDialog(context, reader.isPrivatePathAsync, reader.watchPrivacy, inserter.insertItemAtCursor),
       "embed.paper": (path: string, text: string) => reader.prepareForExport(path, text),
       "embed.rules": titles.lintRule,
       "embed.where": places.detailPart,

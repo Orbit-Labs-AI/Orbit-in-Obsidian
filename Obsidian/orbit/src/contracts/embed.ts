@@ -131,6 +131,10 @@ export const openPicker = operation({
   name: { zh: "插入任务、决策或讨论…", en: "Insert a task, decision or thread…" },
   what: { zh: "在光标处选一个条目，写成链接。", en: "Chooses an item at the cursor and writes it as a link." },
   input: shape({ path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })) }),
+  refuses: {
+    "no-cursor": { zh: "请先在可编辑的笔记里点出光标位置。", en: "Place the cursor in an open editable note first." },
+    "no-item": { zh: "这个条目现在不能插入这篇笔记。", en: "This item cannot be inserted into this note." },
+  },
 });
 export const openHere = operation({
   id: "embed.open-here", feature: "embed.act", does: "read", agent: "may",
