@@ -3,6 +3,7 @@ import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
 import { commentModule } from "../contracts/comment.ts";
+import { componentModule } from "../contracts/component.ts";
 import { config } from "../contracts/config.ts";
 import { decisionModule } from "../contracts/decision.ts";
 import { detailModule } from "../contracts/detail.ts";
@@ -27,6 +28,7 @@ export const modules: readonly Module[] = [
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },
   { of: commentModule, load: () => import("./comment/wire.ts") },
+  { of: componentModule, load: () => import("./component/index.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: decisionModule, load: () => import("./decision/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },

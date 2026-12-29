@@ -476,9 +476,9 @@ export const componentModule = contract({
   name: { zh: "组件框架", en: "Component framework" },
   what: { zh: "把笔记里的几行文字变成能看、能点、能填的内容。", en: "Turns a few lines in a note into something to look at, press and fill in." },
   needs: [docmodelModule], collections: [blockDrafts],
-  operations: { addRow, checkBlocks, dropDraft, getBlock, keepDraft, listKinds },
+  operations: { checkBlocks, getBlock, listKinds },
   points: [kinds, acts, nameSources],
-  gives: [addRowAct, ownNotes, choiceFence, decisionFence, orbitFence],
+  gives: [ownNotes, orbitFence],
   skill: {
     zh: "需要会自己更新、能勾选、能点或能填的内容时，在笔记里写一个 orbit 块：第一行是“种类: 标题”，其余每行一项“名称: 值”，不嵌套。先用 component.list-kinds 看有哪些种类和写法，写完用 component.check 检查。普通文字、表格和列表照常写 Markdown。",
     en: "Where a note needs something that stays up to date, is ticked, pressed or filled in, write an orbit block: the first line is `kind: title`, each further line one fact `name: value`, never nested. See component.list-kinds for the kinds and their lines, and run component.check afterwards. Prose, tables and lists stay plain Markdown.",
