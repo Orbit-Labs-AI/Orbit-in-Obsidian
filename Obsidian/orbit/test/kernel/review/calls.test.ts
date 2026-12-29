@@ -86,6 +86,21 @@ test("two views share a read, react to the record it used and keep the agent tha
   for (const end of stop) end();
 });
 
+test("switching off while alarms start is quiet, but a real alarm failure is reported", { tags: ["jobs.contain-failures"] }, async () => {
+  const of = contract({ id: "alarm", alarms: true });
+  let attempt = 0;
+  const { world, orbit, device } = await start([drive(of, () => ({ alarms() {
+    if (!attempt++) throw new Error("broken alarm");
+    return new Promise(() => {});
+  } }))]);
+  device.wake();
+  await world.run(world.now + 10);
+  await world.finish(orbit.me.call(switchModule, { module: of.id, on: false, for: "person" }, { press: orbit.press() }));
+  await world.run();
+  assert.equal(attempt, 2);
+  assert.deepEqual(orbit.problems.map(p => String(p.error)), ["Error: broken alarm"]);
+});
+
 test("the alarm part starts after records are ready and rearms on wake but rejects an invalid moment", { tags: ["store.collection-readiness"] }, async () => {
   const of = contract({ id: "clock", alarms: true });
   let calls = 0;

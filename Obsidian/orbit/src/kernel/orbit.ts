@@ -311,11 +311,11 @@ export class Orbit {
   }
 
   async #arm(part: Part): Promise<void> {
-    await this.work.watch(part.id, async () => {
+    try {
       const alive = await part.start();
       if (!alive.handlers.alarms) throw new Refusal("failed", "this module has no alarm handler");
       await this.work.limit(60_000, alive.signal, signal => alive.handlers.alarms!(this.#speaker(this.#bind(alive.signal, { by: { person: this.person }, via: "automatic", signal }))));
-    });
+    } catch (error) { if (part.living || !(error instanceof Refusal && error.reason === "off")) this.report(part.id, error); }
   }
 
   as(by: By, via: string, signal?: AbortSignal): Speaker {
