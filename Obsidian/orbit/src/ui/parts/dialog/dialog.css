@@ -83,10 +83,6 @@
     font-size: var(--orbit-side);
   }
 
-  .orbit-dialog-path > .orbit-path {
-    flex: 1 1 12em;
-  }
-
   .orbit-dialog-title {
     grid-area: title;
     align-self: center;
@@ -157,7 +153,11 @@
   .orbit-dialog-text {
     display: grid;
     align-content: start;
-    gap: 12px;
+    gap: 14px;
+  }
+
+  .orbit-dialog-text > .orbit-text {
+    margin-block: 6px;
   }
 
   /* What one can do now stays in sight below a long text. */
