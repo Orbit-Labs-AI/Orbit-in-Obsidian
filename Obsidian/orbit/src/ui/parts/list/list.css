@@ -69,8 +69,21 @@
     min-inline-size: 4em;
   }
 
+  .orbit-list-after:has(.orbit-state-mark[data-state="waiting"]) {
+    min-inline-size: 10.5em;
+  }
+
   .orbit-list-after > * + * {
     margin-inline-start: 8px;
+  }
+
+  .orbit-list-name > .orbit-list-belongs {
+    min-inline-size: 5em;
+  }
+
+  .orbit-list-belongs .orbit-path-item:first-child:not(:last-child) {
+    flex: none;
+    max-inline-size: 45%;
   }
 
   .orbit-list-belongs {
