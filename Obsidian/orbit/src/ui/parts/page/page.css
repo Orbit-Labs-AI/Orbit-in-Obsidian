@@ -36,15 +36,6 @@
     min-inline-size: 0;
   }
 
-  .orbit-page-changed {
-    flex: none;
-    align-self: center;
-    inline-size: 7px;
-    block-size: 7px;
-    border-radius: 999px;
-    background: var(--orbit-here);
-  }
-
   .orbit-page-title {
     min-inline-size: 0;
     overflow: hidden;
@@ -181,11 +172,6 @@
     margin-inline-start: 0;
   }
 
-  .orbit-page-top[data-fold="3"] > .orbit-page-tools > .orbit-button:has(> .orbit-icon),
-  .orbit-page-seek > .orbit-button {
-    padding-inline: 0;
-  }
-
   .orbit-page-top:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) > .orbit-page-tools > .orbit-button:is([data-tone="main"], [data-tone="danger"]):not(:first-child) {
     margin-inline-start: 6px;
   }
@@ -313,51 +299,6 @@
   @container orbit (inline-size < 510px) {
     .orbit-page {
       --orbit-page-edge: 14px;
-    }
-
-    .orbit-page-top {
-      padding-block: 8px 6px;
-      row-gap: 4px;
-    }
-
-    .orbit-page-head {
-      gap: 6px;
-    }
-
-    .orbit-page-title {
-      font-size: calc(var(--orbit-text) * 1.25);
-    }
-
-    .orbit-page-beside {
-      display: none;
-    }
-
-    .orbit-page-controls {
-      flex-wrap: nowrap;
-      gap: 4px;
-    }
-
-    .orbit-page-control,
-    .orbit-page-gathered {
-      flex: 0 1 auto;
-      min-inline-size: 0;
-      flex-wrap: nowrap;
-      gap: 2px;
-    }
-
-    .orbit-page-controls .orbit-button {
-      min-inline-size: var(--orbit-target);
-      max-inline-size: 100%;
-      padding-inline: 8px;
-      margin-inline-start: 0;
-      white-space: nowrap;
-    }
-
-    .orbit-page-controls .orbit-button > .orbit-button-words {
-      min-inline-size: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
   }
 }
