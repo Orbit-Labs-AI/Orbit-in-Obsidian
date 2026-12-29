@@ -4,7 +4,15 @@ const HUES = [212, 28, 140, 280, 352, 180, 45, 320, 100, 248] as const;
 const at = (index: number): number => HUES[index % HUES.length]!;
 
 /** By the ID alone, for whoever has no entry that keeps a colour: it is the same on every device, whoever else is there. */
-export const hueOf = (id: PersonId): number => at([...id].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 997, 0));
+export const hueOf = (id: PersonId): number => {
+  let sum = 0;
+  for (let index = 0; index < id.length;) {
+    const point = id.codePointAt(index)!;
+    sum = (sum * 31 + point) % 997;
+    index += point > 0xffff ? 2 : 1;
+  }
+  return at(sum);
+};
 
 /** Given once, with the entry, and never changed: the first that nobody has yet, afterwards by the ID, the same on every device. */
 export const hueFor = (id: PersonId, taken: ReadonlySet<number>): number => HUES.find(hue => !taken.has(hue)) ?? hueOf(id);
