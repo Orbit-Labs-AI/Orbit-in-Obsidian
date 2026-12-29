@@ -191,12 +191,9 @@ export function createDesk(context: Context): LintDesk {
       const done = (value: string | undefined) => {
         if (settled) return;
         settled = true;
-        signal.removeEventListener("abort", onAbort);
         void Promise.resolve().then(() => stop?.());
-        resolve(value);
+        resolve(signal.aborted ? undefined : value);
       };
-      const onAbort = () => done(undefined);
-      signal.addEventListener("abort", onAbort, { once: true });
       try {
         stop = context.answer(
           getOutline,
