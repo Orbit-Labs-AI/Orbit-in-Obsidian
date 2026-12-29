@@ -1,5 +1,6 @@
 import { docmodelModule, managedNotes, noteEdit } from "./docmodel.ts";
 import { noteMarks, triggers } from "./editor.ts";
+import { exportNotes } from "./export.ts";
 import { lintRules } from "./lint.ts";
 import { net, web } from "./services.ts";
 import {
@@ -222,6 +223,7 @@ export const createReference = operation({
     return language === "zh" ? `收录文献“${what}”` : `Keep the reference "${what}"`;
   },
   refuses: {
+    "no-note": noNote,
     "look-up": { zh: "先用 cite.list-candidates 查询这个编号；查到的信息只保留到 Obsidian 关闭。", en: "Look this number up with cite.list-candidates first; an answer is remembered until Obsidian closes." },
     untitled: { zh: "请写标题。", en: "It needs a title." },
     label: { zh: "这个写法已属于另一条文献。", en: "This label belongs to another reference." },
@@ -290,6 +292,7 @@ export const addCitation = operation({
   what: { zh: "在一句话后面写上引用，并在笔记末尾的参考文献里写好条目，撤销一次即可一起撤回。已有的条目不会重复。", en: "Puts a citation behind the words that are named and its entry into the bibliography at the end of the note, as one step of undo. An entry that is there isn't written again." },
   input: shape({
     file: noteAt, since: version(),
+    offset: maybe(whole(0, 5_000_000, { zh: "当前版本中光标的位置", en: "Cursor offset in this version" })),
     at: text(2_000, { zh: "哪个块，照抄 docmodel.get 给出的位置", en: "The block, as docmodel.get named it" }),
     after: maybe(text(5_000, { zh: "写在块中的哪段文字之后，须恰好出现一次；不写就是块的末尾", en: "The words in the block behind which it goes; they stand there once. Without them it goes to the end of the block" })),
     instead: maybe(text(5_000, { zh: "换掉块中的哪段文字，例如刚粘贴的网址，须恰好出现一次", en: "The words in the block that it replaces, such as an address that was pasted; they stand there once" })),
@@ -331,7 +334,7 @@ export const updateBibliography = operation({
   name: { zh: "整理参考文献", en: "Tidy the bibliography" },
   what: { zh: "按样式重写笔记末尾的参考文献：补上缺少的条目，按首次引用排序。条目后面自己写的话会保留；自己改过的条目不动，并列出来。", en: "Writes the bibliography at the end of a note again in its style: missing entries are added and all stand in the order of first use. Words that somebody added behind an entry stay. An entry that somebody reworded isn't touched, and is named." },
   input: shape({
-    file: noteAt, since: maybe(version()), style: maybe(style),
+    file: maybe(noteAt), path: maybe(noteAt), since: maybe(version()), style: maybe(style),
     anyway: maybe(list(labelText, 1_000, { zh: "这些改过的条目也重写", en: "Reworded entries to write again all the same" })),
   }),
   output: shape({
@@ -347,7 +350,7 @@ export const updateBibliography = operation({
 });
 
 export const listCitations = operation({
-  id: "cite.list-citations", feature: "cite.in-files", does: "read", agent: "may",
+  id: "cite.list-citations", feature: "cite.in-files", does: "reach", agent: "may",
   name: { zh: "列出笔记的文献引用", en: "List the citations of a note" },
   what: { zh: "按首次出现的顺序列出一篇笔记引用的文献、编号、排好的条目和核实情况。", en: "Lists what a note cites in the order of first use, with numbers, entries in a style and how far each is confirmed." },
   input: shape({ file: noteAt, style: maybe(style) }),
@@ -501,10 +504,11 @@ export const citeTyping = give(triggers, { id: "cite.typing", feature: "cite.fin
 export const citeInsert = give(triggers, { id: "cite.insert", feature: "cite.find", data: { opens: "/", where: ["note"], order: 210 } });
 export const citeMarks = give(noteMarks, { id: "cite.marks", feature: "cite.on-screen", data: { order: 60, modes: ["live"] } });
 
+export const printed = give(exportNotes, { id: "cite.print", feature: "cite.in-files", data: null });
 export const citing = give(managedNotes, { id: "cite.notes", feature: "cite.set", data: {} });
 export const checking = give(lintRules, { id: "cite.check", feature: "cite.rules", data: { rules: citeRules } });
 export const citeModule = contract({
-  id: "cite", needs: [docmodelModule],
+  id: "cite", needs: [docmodelModule], uses: [files],
   name: { zh: "文献引用", en: "Citations" },
   what: { zh: "文献只收录一次，输入几个字就能引用，笔记末尾自动写好参考文献，离开 Orbit 也能阅读。", en: "References are kept once, cited after a few letters, and listed at the end of the note in a way that reads well without Orbit." },
   collections: [references],
@@ -515,7 +519,7 @@ export const citeModule = contract({
   events: [referenceCreated, referenceWarned],
   settings: [askRegisters, referenceFiles, folderStyles, headingSetting, styleSetting, zoteroSetting],
   gives: [
-    citing, checking, citeDialog, citeInsert, citeMarks,
+    printed, citing, checking, citeDialog, citeInsert, citeMarks,
     command(openReferences, { icon: "library" }),
     command(openCite, { icon: "quote", needs: "note" }),
     referenceDialog, referencesView,
