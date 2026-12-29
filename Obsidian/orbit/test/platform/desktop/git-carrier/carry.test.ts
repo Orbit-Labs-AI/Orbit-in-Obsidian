@@ -185,3 +185,20 @@ test("nothing starts beside the old Orbit Sync, without somebody who says what m
   await writeFile(join(hooked.root, ".git/hooks/pre-push"), "#!/bin/sh\nexit 1\n");
   assert.match((await (await open("Hooked")).now()).says!.en, /own checks/);
 });
+
+test("Git carries unchanged bytes under text=auto eol=lf, but not a real conversion", { tags: ["sync.skipped-files"] }, async t => {
+  const { add, there } = await shared(t, { ".gitattributes": "* text=auto eol=lf\n*.filter filter=driver\n*.raw -text\n" });
+  const ann = await add("Ann"), ben = await add("Ben");
+  await Promise.all([ann.now(), ben.now()]);
+  for (const [path, data] of [["Plan.md", "page\n"], [line(1), "record\n"], ["a.bin", "\0\r\n"], ["a.raw", "as-is\r\n"], ["other.md", "CRLF\r\n"], ["a.filter", "filtered\n"]])
+    await ann.write(path!, data!);
+  await ann.now();
+  await ben.now();
+  assert.deepEqual([...ann.carrier.held()].sort(), [["a.filter", "type-off"], ["other.md", "type-off"]]);
+  assert.equal(await there("other.md"), null);
+  assert.equal(await there("a.filter"), null);
+  await ann.write(".gitattributes", "* -text\n");
+  await ann.now();
+  assert.equal(await there("other.md"), null, "the fetched attributes alone would normalize these bytes");
+  for (const path of ["Plan.md", line(1), "a.bin", "a.raw"]) assert.equal(await ben.read(path), await ann.read(path), path);
+});
