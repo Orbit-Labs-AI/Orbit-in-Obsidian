@@ -242,16 +242,16 @@ At the end of this walkthrough, you have connected Claude Code, Codex, Pi or a l
 
 ```bash
 # Claude Code
-claude mcp add --transport http orbit http://127.0.0.1:41920/mcp \
+claude mcp add --transport http orbit http://127.0.0.1:<port>/mcp \
   --header "Authorization: Bearer <token-from-orbit>"
 
 # Codex
 export ORBIT_MCP_TOKEN="<token-from-orbit>"
-codex mcp add orbit --url http://127.0.0.1:41920/mcp \
+codex mcp add orbit --url http://127.0.0.1:<port>/mcp \
   --bearer-token-env-var ORBIT_MCP_TOKEN
 
 # Pi
-pi mcp add orbit --url http://127.0.0.1:41920/mcp \
+pi mcp add orbit --url http://127.0.0.1:<port>/mcp \
   --header "Authorization=Bearer <token-from-orbit>"
 ```
 
