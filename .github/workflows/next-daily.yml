@@ -1,0 +1,61 @@
+name: Daily next checks
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: next-daily-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Daily checks (${{ matrix.os }})
+    if: github.event_name != 'schedule' || github.repository == 'Orbit-Labs-AI/Orbit-in-Obsidian'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'next' || '' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Run daily baseline checks
+        run: node scripts/ci.mjs --phase daily
+
+  package-tests:
+    name: Daily tests (${{ matrix.os }} / ${{ matrix.group }})
+    if: github.event_name != 'schedule' || github.repository == 'Orbit-Labs-AI/Orbit-in-Obsidian'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        group: [kernel, modules, ui-1, ui-2, ui-3, rest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'next' || '' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Run package test group
+        env:
+          CI_TEST_GROUP: ${{ matrix.group }}
+        run: node scripts/ci.mjs --phase group
