@@ -143,7 +143,7 @@ async function real<T>(world: World, work: PromiseLike<T>): Promise<T> {
   return work;
 }
 
-test("small files go only when the file that joins them is whole and has gone out", async () => {
+test("small files go only when the file that joins them is whole and has gone out", { tags: ["store.task-event-log"] }, async () => {
   const world = new World(7), out = new Set<string>(), mac = new Device(world, modules, "me", { carrier: carrier(name => out.has(name)) });
   await mac.open();
   const small = (): number => mac.disk.names("log").filter(name => !name.includes("/joined.")).length, joined = (): string => mac.disk.names("log").find(name => name.includes("/joined."))!;
