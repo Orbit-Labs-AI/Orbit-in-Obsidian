@@ -1,10 +1,10 @@
-import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { boardLink } from "../../../src/contracts/board.ts";
 import { commentModule, createComment } from "../../../src/contracts/comment.ts";
 import { createDecision, decisionModule } from "../../../src/contracts/decision.ts";
-import { blanks, detailModule, keepBlank, parts as detailParts, type ItemNow, type Seen } from "../../../src/contracts/detail.ts";
+import { blanks, detailModule, keepBlank, openNote, openNotes, parts as detailParts, type ItemNow, type Seen } from "../../../src/contracts/detail.ts";
 import { documentModule, ensureFile, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { identityChanged } from "../../../src/contracts/identity.ts";
@@ -19,7 +19,7 @@ import { Page } from "../../../src/modules/detail/page.ts";
 import { Screen } from "../../../src/modules/detail/screen.ts";
 import { BlankView, PageView } from "../../../src/modules/detail/view.ts";
 import { whyNotTask } from "../../../src/modules/task/rights.ts";
-import { Contribution, EditableWord, KeptAfterDelete } from "../../../src/ui/index.ts";
+import { Contribution, EditableWord, KeptAfterDelete, screens } from "../../../src/ui/index.ts";
 import { Life } from "../../../src/ui/life.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -96,7 +96,7 @@ async function begin(device: Device, startNames: readonly string[] = ["project",
   };
 }
 
-function viewOf(desk: Desk, page: Page, openedNotes: string[] = []) {
+function viewOf(desk: Desk, page: Page, openedNotes: { path: string; how: unknown }[] = []) {
   const screen = {
     desk,
     places: () => [],
@@ -105,7 +105,7 @@ function viewOf(desk: Desk, page: Page, openedNotes: string[] = []) {
       again: () => {},
       pressed: (e: unknown) => desk.ports.pressed(e),
       stay: (signal: AbortSignal) => desk.ports.during(signal),
-      notes: { show: async (path: string) => { openedNotes.push(path); } },
+      notes: { show: async (path: string, _place?: unknown, how?: unknown) => { openedNotes.push({ path, how }); } },
     },
     say: (words: readonly string[]) => words[1],
     close: () => { desk.stage.close(); },
@@ -399,7 +399,7 @@ test("task.refusal-reasons: locked EditableWord in sentence and PropertyList exp
   a.stop(); b.stop();
 });
 
-test("task.documents & task.documents-follow: atomic attachPaths, rename follow, archived/deleted marks, Row.path open, notes picker", { tags: ["task.documents", "task.documents-follow"] }, async () => {
+test("task.documents & task.documents-follow: atomic attachPaths, rename follow, archived/deleted marks, Row.path open, notes picker", { tags: ["task.documents", "task.documents-follow", "detail.order"] }, async () => {
   const world = new World(18);
   const vdev = new VaultDevice(world, baseModules, "ada");
   const { vault } = vdev;
@@ -435,12 +435,15 @@ test("task.documents & task.documents-follow: atomic attachPaths, rename follow,
   strictEqual(rows3[2]!.mark, "canceled");
   strictEqual(rows3[2]!.under?.words.en, "Deleted");
 
-  // Row.path opens note via ui.notes.show, and PageView.add uses shared Notes picker
-  const opened: string[] = [];
+  // Row.path opens note via ui.notes.show, ordinary and with beside as a fresh tab, and PageView.add uses shared Notes picker
+  const opened: { path: string; how: unknown }[] = [];
   const view = viewOf(desk, page, opened);
   const filesPart = page.parts.find(one => one.name === "files")!;
   await view.rows(filesPart).onOpen!(rows3[0]!, false);
-  deepStrictEqual(opened, ["notes/moved.md"]);
+  deepStrictEqual(opened, [{ path: "notes/moved.md", how: undefined }]);
+  opened.length = 0;
+  await view.rows(filesPart).onOpen!(rows3[0]!, true);
+  deepStrictEqual(opened, [{ path: "notes/moved.md", how: { fresh: true } }]);
   const pickerEl = view.add(filesPart, Object.assign(() => {}, { hold: () => () => {} })) as any;
   ok(pickerEl?.props?.spec?.onApply && pickerEl?.props?.spec?.linked, "PageView.add renders shared notes(spec, close) picker");
 
@@ -559,5 +562,50 @@ test("asks detail/blank.ts:9: uncertain Blank.became checks store automatically 
   strictEqual(res2, existing, "finds existing created task automatically");
   strictEqual(b2.trouble.peek(), null);
   strictEqual(orbit.me.get(blanks, b2.key), undefined, "drops blank once existing item is found");
+  stop();
+});
+
+test("detail.place: detail.open-note passes line, block and words to the notes service, reports a gone place as note-only, and refuses a missing note", { tags: ["detail.place"] }, async () => {
+  const world = new World(21);
+  const vdev = new VaultDevice(world, baseModules, "ada");
+  vdev.vault.seed("Notes/Place.md", "# Place\nFirst line\n^blk1\n");
+  const calls: { path: string; place: unknown; how: unknown }[] = [];
+  let answer: "shown" | "gone" | "none" = "shown";
+  const ui = { here: { host: { life: { ended: true } } }, notes: { show: async (path: string, place?: unknown, how?: unknown) => { calls.push({ path, place, how }); return answer; } } };
+  const { world: w, orbit, stop } = await begin(vdev, ["document", "project", "task", "detail"], [offer(screens, ui as never)]);
+  const { out: { file } } = await w.finish(orbit.me.call(ensureFile, { path: "Notes/Place.md" }, { press: orbit.press() }));
+  await w.run();
+  const open = (input: object) => w.finish(orbit.me.call(openNote, { file, ...input } as never, { press: orbit.press() }));
+  deepStrictEqual((await open({ line: 1, block: "blk1", words: "First line" })).out, { shown: "place" });
+  deepStrictEqual(calls.at(-1), { path: "Notes/Place.md", place: { line: 1, block: "blk1", words: "First line" }, how: { fresh: false } });
+  answer = "gone";
+  deepStrictEqual((await open({ words: "Now gone" })).out, { shown: "note" });
+  deepStrictEqual(calls.at(-1), { path: "Notes/Place.md", place: { words: "Now gone" }, how: { fresh: false } });
+  answer = "none";
+  await rejects(open({ line: 0 }), { code: "missing" });
+  stop();
+});
+
+test("detail.open-mode: open-notes offers known, current and new device values, remaps old openIn, and beside requests a fresh tab", { tags: ["detail.open-mode"] }, async () => {
+  strictEqual(openNotes.id, "detail.open-notes");
+  strictEqual(openNotes.for, "device");
+  strictEqual(openNotes.normal, "known");
+  for (const value of ["known", "current", "new"]) {
+    const checked = openNotes.type.check(value);
+    ok(checked.ok && checked.value === value, "open-notes accepts " + value);
+  }
+  strictEqual(openNotes.type.check("other").ok, false);
+  deepStrictEqual(openNotes.replaces?.map(one => [one.read!("reuse"), one.read!("tab"), one.read!("current"), one.read!("other")]), [["known", "new", "current", undefined], ["known", "new", "current", undefined]]);
+  const world = new World(23);
+  const vdev = new VaultDevice(world, baseModules, "ada");
+  vdev.vault.seed("Notes/Open.md", "# Open\n");
+  const calls: unknown[] = [];
+  const ui = { here: { host: { life: { ended: true } } }, notes: { show: async (_path: string, _place?: unknown, how?: unknown) => { calls.push(how); return "shown"; } } };
+  const { world: w, orbit, stop } = await begin(vdev, ["document", "project", "task", "detail"], [offer(screens, ui as never)]);
+  const { out: { file } } = await w.finish(orbit.me.call(ensureFile, { path: "Notes/Open.md" }, { press: orbit.press() }));
+  await w.run();
+  await w.finish(orbit.me.call(openNote, { file }, { press: orbit.press() }));
+  await w.finish(orbit.me.call(openNote, { file, beside: true }, { press: orbit.press() }));
+  deepStrictEqual(calls, [{ fresh: false }, { fresh: true }]);
   stop();
 });

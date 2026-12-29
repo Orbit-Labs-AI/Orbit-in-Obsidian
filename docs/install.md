@@ -2,7 +2,7 @@
 
 English | [简体中文](install.zh-CN.md)
 
-The one-click offline installer for Orbit in Obsidian is not yet published. Once available, a single download, `orbit-installer.zip`, will include the `orbit` plugin with desktop PDF export. If you have a plugin-only preview or built from source, use [manual installation](#manual-installation).
+This internal development build is for isolated tests. If you have a plugin-only ZIP or built from source, use [manual installation](#manual-installation). The offline installer instructions apply only if you have a matching `orbit-installer.zip`.
 
 > [!CAUTION]
 > Use a new, empty test vault, never a vault with real notes. For a test vault that already has Orbit, follow [Update and migrate](update.md) first. Never enable the old and new plugins together.
@@ -11,7 +11,7 @@ The one-click offline installer for Orbit in Obsidian is not yet published. Once
 
 Use Obsidian `1.15.0` or later. In “Manage vaults”, create `Orbit Test` outside any other vault, open it once, then quit Obsidian completely. The offline installer needs no Node.js. On Linux, have Bash and Python 3 available.
 
-Once published, download `orbit-installer.zip` from the [project releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). Before unpacking, compare the result below with the `orbit-installer.zip` entry in the same release’s published `SHA256SUMS`. Stop if the value is missing or differs. The copy inside the ZIP cannot verify the download itself.
+For a packaged release, look for `orbit-installer.zip` on the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). Before unpacking, compare the result below with the `orbit-installer.zip` entry in the same release’s published `SHA256SUMS`. Stop if the value is missing or differs. The copy inside the ZIP cannot verify the download itself.
 
 | System | Run in the download folder |
 | --- | --- |
@@ -44,7 +44,7 @@ By default, the bundled scripts look in the extracted folder for the plugin ZIP,
 
 ## Manual installation
 
-For a plugin-only ZIP, use the checksum commands above with its actual filename and compare with the checksum for that exact file. The [fifth preview checksums](release-notes/0.1.0-dev.24.md#download-checksums) apply only to that preview, not to the installer. For a [source build](../README.md#install-in-a-test-vault), use `Obsidian/orbit/dist/`.
+For a plugin-only ZIP, use the commands above with its actual filename. Check that file’s entry in the same release’s `SHA256SUMS`, not the installer’s entry. Stop if it is missing or differs. For a [source build](../README.md#install-in-a-test-vault), use `Obsidian/orbit/dist/`.
 
 1. In the test vault, open “Settings → Community plugins”. Use the folder icon beside “Installed plugins” to locate `.obsidian/plugins/`, then quit Obsidian. To see hidden folders, use `Cmd+Shift+.` in Finder, “View → Show → Hidden items” in File Explorer, or `Ctrl+H` on Linux.
 2. Unpack the verified plugin ZIP and copy its `orbit` folder into `.obsidian/plugins/`. For a source build, create that folder yourself. Place `main.js`, `manifest.json` and `styles.css` directly in `.obsidian/plugins/orbit/`, with no extra folder level.
@@ -56,7 +56,7 @@ Close Settings. Orbit starts right away without changing your theme (if **Orbit 
 
 ## Install on iPhone and iPad
 
-These steps are unverified on physical iOS and iPadOS devices. Start with a disposable personal test vault on a computer. Choose one way to transfer the plugin; desktop launchers do not run on mobile.
+Start with a disposable personal test vault on a computer. Choose one way to transfer the plugin; desktop launchers do not run on mobile.
 
 - Obsidian Sync: Connect the computer to a separate test remote vault. Connect a new local `Orbit Test` vault on the phone or tablet to that same remote. In “Settings → Sync” on both devices, enable “Installed community plugins”, “Active community plugins” and “Sync all other types” for Orbit records. Wait for sync to finish. Obsidian Sync is for personal vaults only. Team spaces require Git.
 - iCloud Drive: Create `Orbit Test` in iCloud Drive from Obsidian on the phone or tablet. If Files hides `.obsidian`, use Finder on a Mac (`Cmd+Shift+.`) to copy the verified plugin folder to `iCloud Drive/Obsidian/Orbit Test/.obsidian/plugins/orbit/`. Wait for all three files to arrive.
@@ -65,18 +65,7 @@ Open the vault on the device. Under “Settings → Community plugins”, allow 
 
 ## Platform status at a glance
 
-These checks concern earlier previews, not the unpublished installer.
-
-| Platform | Preview status | Notes |
-| --- | --- | --- |
-| macOS | Walked on Obsidian `1.16.2` | Install, notes, board, comments, export, and restart checked in English and Chinese. Finder folder step and system save dialog were not clicked interactively. |
-| Windows | Core path walked on Obsidian `1.16.2` | Clean install, Chinese note across restart, board List and Columns, subtasks, prerequisites, undo (`Ctrl+Z`), and relaunch after forced stop checked. Hidden-folder toggle, Chinese PDF/Word fonts, high contrast, and display scaling are not yet verified. |
-| Linux | Automated tests only | The real Obsidian desktop app on Linux has not been walked end to end yet. |
-| iPhone and iPad | Not yet walked on physical hardware | Sync, iCloud, touch input and exports remain unverified. |
-
-## Older builds
-
-The earlier plugin-only preview and the upcoming installer both use `0.1.0-dev.24`. Look for `orbit-installer.zip` with launchers and `orbit-0.1.0-dev.24.zip` inside. An archive containing only the `orbit` folder is for manual installation.
+See [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for the exact package, systems and Obsidian versions tried. Earlier downloads can share a version number. Use the filename and checksum to tell them apart.
 
 ## How to go back or uninstall
 

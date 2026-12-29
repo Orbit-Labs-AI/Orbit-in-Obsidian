@@ -209,7 +209,7 @@ step("How this works appears beside Export in Settings and opens export#page", a
 
   await hand.until("How this works closes Settings and opens export page", () =>
     !document.querySelector(".modal.mod-settings")
-    && (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Make a PDF or Word document");
+    && (document.querySelector(".orbit-view .orbit-page-title")?.textContent?.trim() ?? "") === "Make a PDF, Word or Markdown file");
 });
 
 step("measure plugin start time before and after packing the guide", async () => {

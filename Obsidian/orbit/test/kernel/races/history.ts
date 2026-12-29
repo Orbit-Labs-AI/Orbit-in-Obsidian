@@ -54,7 +54,7 @@ async function verify(desks: Desk[], words: Word[], file: FileKey) {
   }
   for (const desk of desks) {
     const { world, orbit, disk } = desk;
-    const { drafts } = (await world.finish(orbit.me.call(listDecisionDrafts, {}))).out;
+    const { drafts } = (await world.finish(orbit.me.call(listDecisionDrafts, {}, { press: orbit.press() }))).out;
     const state = (await desk.register()).about(file, orbit.me);
     if (state.is !== "here" || state.path !== minutes) return "lost note";
     const note = await desk.vault.service.read(state.path);

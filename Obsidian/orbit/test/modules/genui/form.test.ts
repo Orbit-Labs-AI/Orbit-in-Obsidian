@@ -80,7 +80,7 @@ function makeWorld(opts: {
   ]);
   return {
     act: id => actMap.get(id) ?? null,
-    table: (_src: TableSource) => opts.table ?? "none",
+    table: (_src: TableSource) => opts.table === undefined ? "none" : opts.table,
     names: (space: NameSpace) => opts.names?.[space] ?? null,
   };
 }
@@ -161,6 +161,30 @@ test("genui.button binds operation inputs, refuses missing required fields, and 
   assert.equal(agentShown.parts[0]?.part, "button");
   assert.match((agentShown.parts[0] as ButtonPart).says, /整理观测记录/);
   assert.match((agentShown.parts[0] as ButtonPart).says, /bob\/writer/);
+});
+
+test("genui.form waits without a submit action until its note supplies the target table", { tags: ["genui.form"] }, () => {
+  const here = makeHere({ language: "en" });
+  const pending = makeWorld({ table: null });
+  const reading = read("form: Sightings", { kinds: allKinds, workspace: here.workspace, act: pending.act, acts: () => ["component.add-row"] });
+  const show = (world: BlockWorld) => {
+    const placed = place(reading, here, world);
+    assert.deepEqual(placed.findings, []);
+    return formKindFull.shows(placed.values, { answer: undefined, table: placed.table, bound: placed.bound }, here, placed.title);
+  };
+  const waiting = show(pending);
+  assert.equal(waiting.title, "Sightings");
+  assert.ok(waiting.empty);
+  assert.deepEqual(waiting.parts, []);
+  const columns = ["Species", "Count"];
+  assert.ok(here.note);
+  const table = { file: here.note, since: "v1", at: "/t1", head: { at: "/h1", text: "| Species | Count |" } };
+  const ready = show(makeWorld({ table: { table: { columns, rows: [] }, target: { table, columns, called: "Sightings" } } }));
+  const part = ready.parts[0];
+  assert.ok(part?.part === "form");
+  assert.deepEqual(part.fields.map(field => field.name), columns);
+  assert.equal(part.act.does, "component.add-row");
+  assert.deepEqual(part.act.with["table"], table);
 });
 
 test("genui.form binds table columns, says what is missing without a table, refuses into+does, and omits colleagues alone", { tags: ["genui.form"] }, () => {

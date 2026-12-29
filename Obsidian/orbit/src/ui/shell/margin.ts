@@ -127,6 +127,9 @@ export class Margins {
         const top = at === null ? 0 : now.topOf(at);
         if (top !== null) now.scroller.scrollTo({ top: top - now.scroller.clientHeight / 3 });
       },
+      focus: () => {
+        if (view.getMode() === "source") view.editor.focus(); else lines.peek()?.scroller.focus({ preventScroll: true });
+      },
     });
     look();
     const mounted = mount(this.#host, box, () => createElement(Margin, { content: owner.content, lines, room, inUse, rests, onOpen: (card, from) => owner.onOpen(card, from), onWidth: width => owner.onWidth(width) }));

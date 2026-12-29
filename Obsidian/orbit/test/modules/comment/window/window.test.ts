@@ -206,8 +206,7 @@ test("returned thread shows quiet KeptAfterDelete line with Delete press, deleti
       await settle(world, dom);
       forceChanged = false;
 
-      await win2.clickButton("More actions", win2.root.querySelector(".orbit-action-row")!);
-      await win2.clickButton("Delete thread");
+      await win2.clickButton("Delete thread", win2.root.querySelector(".orbit-action-row")!);
       assert.equal(dom.win.document.querySelector('[role="alertdialog"]'), null, "deleting a whole thread asks no confirmation");
       assert.match(dom.win.document.body.textContent!, /Undo/);
 

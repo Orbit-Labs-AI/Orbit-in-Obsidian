@@ -69,8 +69,9 @@ function entries(records: Iterable<DayCount>, { me, device, who, here, consent, 
   for (const row of records) {
     if (!row.day || replaced.has(row.count)) continue;
     const person = authorOf(row.$.made)?.person;
-    if (!person || row.$.private && (!allow || person !== me || who !== me)) continue;
-    out.push({ ...row, person, day: row.day });
+    if (!person && (row.from !== "old" || who !== "everyone" || row.$.private)) continue;
+    if (row.$.private && (!allow || person !== me || who !== me)) continue;
+    out.push({ ...row, person: person ?? "", day: row.day });
   }
   const reported = new Set(out.filter(row => row.from === "git").map(row => row.day + "/" + row.person));
   for (const past of here?.past ?? []) {

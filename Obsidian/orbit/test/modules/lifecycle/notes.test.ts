@@ -4,6 +4,8 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import { archiveNote, deleteNote, impact, lifecycleModule, moves, outcomes, result } from "../../../src/contracts/lifecycle.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { undo } from "../../../src/kernel/index.ts";
+import { show } from "../../../src/modules/lifecycle/dialog.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 import { only, taskModules } from "../task/fixture.ts";
@@ -24,6 +26,19 @@ async function start() {
   const preview = async (action: "archive" | "delete") => (await world.finish(me.call(impact, { path, action }))).out;
   return { world, device, vault, me, task, add, preview };
 }
+
+test("the archive preview puts the original and destination paths in separate rows before the linked choices", { tags: ["lifecycle.preview-impact"] }, async t => {
+  const { world, device } = await start(), dom = domHost(), end = new AbortController();
+  t.after(async () => { end.abort(); dom.dispose(); await device.close(); });
+  const el = dom.win.document.createElement("div");
+  dom.win.document.body.appendChild(el);
+  const screen = { el, input: { path }, signal: end.signal, host: dom.host, title() {}, close: () => end.abort(), pressed: () => device.orbit.press() };
+  await world.finish(show("archive", screen, device.orbit.stay(device.orbit.me, end.signal)));
+  dom.flushFrames();
+  const rows = [...el.querySelectorAll(".orbit-property-list-line")];
+  assert.deepEqual(rows.map(row => row.textContent), ["Selection" + path, "Move to" + to]);
+  assert.ok(el.querySelector("[data-fold=along]"), "related content still has its own controls");
+});
 
 test("an unregistered note gets a key on approval and an absent task module stays unknown", { tags: ["lifecycle.archive", "lifecycle.reference-registry"] }, async () => {
   const world = new World(2), device = new VaultDevice(world, [lifecycle]);

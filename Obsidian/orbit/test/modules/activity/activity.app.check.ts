@@ -77,7 +77,9 @@ await walk(session, hand, "activity", ready, [
     await hand.run(() => { (window as any).app.commands.executeCommandById("app:go-back"); });
     await has(words.map);
     assert.ok(!(await texts()).some(text => text.includes(words.print)), "Back brings the choice again");
-    await hand.press("clear", say("全部清除", "Clear all"));
+    const away = view + " .orbit-filter-chip[data-removable]";
+    assert.match(await hand.run(selector => document.querySelector<HTMLElement>(selector)?.innerText ?? "", away), /AlphainO/, "the filter in effect says who");
+    await hand.reach("the filter taken off", selector => document.querySelector(selector), away);
     await has(words.print);
   }],
   ["grouped by who did it, all headings collapse and open again at once", async () => {
