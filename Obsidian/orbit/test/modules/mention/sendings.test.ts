@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asking, asks, digestOf, mentionModule, sendings, storeSending, type Asker, type Instruction, type Known, type NewRequest, type RequestKey, type Send, type Sending } from "../../../src/contracts/mention.ts";
+import { asking, asks, digestOf, mentionModule, sendings, settleSending, storeSending, type Asker, type Instruction, type Known, type NewRequest, type RequestKey, type Send, type Sending } from "../../../src/contracts/mention.ts";
 import type { Around, Shown } from "../../../src/modules/mention/ask.ts";
 import { createMentionModule } from "../../../src/modules/mention/module.ts";
 import { keptBy } from "../../../src/modules/mention/sendings.ts";
-import type { By, Key, Module } from "../../../src/kernel/index.ts";
+import { questions, type By, type Key, type Module } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const NOW = "2026-12-29T00:00:00.000Z", UNTIL = "2027-01-05T00:00:00.000Z", source: Key = "comment:c1";
@@ -56,6 +56,22 @@ async function start() {
   return { world, evidence, device, open, kept, asker, box };
 }
 const refused = (code: string) => (error: unknown) => { assert.equal((error as { code?: string }).code, code); return true; };
+
+test("an agent can store and clear a draft without asking, notifying or dispatching, even across restart", { tags: ["mention.unasked"] }, async () => {
+  const { world, device, evidence, kept, open, asker } = await start();
+  const agent = device.orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
+  await kept().store(sending());
+  assert.deepEqual(kept().sendings(), [sending()]);
+  const { key, $ } = device.orbit.me.get(sendings, "k1")!;
+  await world.finish(agent.call(settleSending, { key }, { expect: $.revision }));
+  assert.deepEqual(kept().sendings(), []);
+  await world.finish(agent.call(storeSending, sending()));
+  device.cut("power");
+  await open();
+  assert.deepEqual(kept().sendings(), [sending()]);
+  assert.deepEqual(await world.finish((await asker()).unfinished()), []);
+  assert.deepEqual([evidence.given, evidence.shown, [...device.orbit.me.all(questions)]], [[], [], []]);
+});
 
 test("the exact requests survive a power cut as soon as they are stored, and stay on this device", async () => {
   const { device, open, kept } = await start();
@@ -111,9 +127,10 @@ test("a draft that never left is replaced under the same key", async () => {
   assert.deepEqual(kept().sendings(), [sending("Better words")]);
 });
 
-test("an agent can't store a sending without the yes of its person", async () => {
-  const { world, device } = await start(), agent: By = { person: "me", agent: { id: "alphaino" } }, { asks: all, ...rest } = sending();
-  await assert.rejects(world.finish(device.orbit.as(agent, "agent").call(storeSending, { ...rest, asks: all as never })), refused("ask-first"));
+test("an agent cannot store a sending under another person's name", async () => {
+  const { world, device, evidence } = await start(), agent: By = { person: "me", agent: { id: "alphaino" } };
+  evidence.who = "next";
+  await assert.rejects(world.finish(device.orbit.as(agent, "agent").call(storeSending, sending())), refused("other-person"));
   assert.deepEqual([...device.orbit.me.all(sendings)], []);
 });
 

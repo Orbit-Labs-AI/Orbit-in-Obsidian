@@ -18,15 +18,20 @@ export function takenByNew(data: ItemData, workspace: Workspace): ReadonlySet<st
   const fields = Object.entries(data.fields).filter(([name, field]) => holds(field, workspace) && !["rows", "advanced"].includes(field.in) && name in inputs).map(([name]) => name);
   return new Set([...fields, ...states ? [states.field] : []]);
 }
+export function takesNull(data: ItemData, name: string): boolean {
+  const input = data.creates?.by.input as { readonly fields?: Readonly<Record<string, Type<unknown>>> } | undefined;
+  return input?.fields?.[name]?.check(null).ok === true;
+}
 export function fitting(data: ItemData, workspace: Workspace, values: Values, restored = false): { readonly values: Values; readonly unfit: readonly string[] } {
   const takes = takenByNew(data, workspace), { states } = data.creates!;
   const fits = (name: string, value: unknown): boolean => {
     if (!takes.has(name)) return false;
+    if (value === null) return takesNull(data, name);
     if (name === states?.field) return typeof value === "string" && Object.hasOwn(states.options, value);
     const field = data.fields[name]!;
     return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok && (!field.fits || field.fits(value as never, workspace));
   };
-  const given = Object.entries(values).filter(([, value]) => value !== null && value !== undefined), unfit = given.filter(([name, value]) => !fits(name, value)).map(([name]) => name);
+  const given = Object.entries(values).filter(([name, value]) => value !== undefined && (value !== null || takesNull(data, name))), unfit = given.filter(([name, value]) => !fits(name, value)).map(([name]) => name);
   return { values: Object.fromEntries(given.filter(([name]) => !unfit.includes(name))), unfit };
 }
 

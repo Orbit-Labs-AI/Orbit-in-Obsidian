@@ -9,7 +9,7 @@ import { Hub } from "../../../kit/world/carriers.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
 import { shownOf, versionOf } from "../../../../src/modules/anchor/rules.ts";
 import { parse } from "../../../../src/shared/markdown/parser.ts";
-import { mayChange } from "../../../../src/modules/comment/rules.ts";
+import { checkAuthorRight, checkDeleteRight } from "../../../../src/modules/comment/rules.ts";
 import { recordMigrator } from "../../../../src/modules/transfer/records/index.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 import { listAvailableStores, oldStore } from "./source.ts";
@@ -104,7 +104,8 @@ for (const store of ["team-dev23", "personal-0.0.12"]) {
     const { device, world, orbit: { me }, expected, run, person } = await setup(store);
     await run();
     const post = me.get(comments, key(expected.collections.comments[0]!.oldId))!;
-    assert.equal(mayChange(post, { person }), false);
+    assert.equal(checkAuthorRight(post, { person }), "old-record");
+    assert.equal(checkDeleteRight(post, { person }), "old-record");
     const thread = post.thread!;
     await world.finish(me.call(replyTo, { thread, after: post.comment, text: "A new reply" }));
     await world.finish(me.call(resolveThread, { thread }, { expect: me.get(threads, thread)!.$.revision }));

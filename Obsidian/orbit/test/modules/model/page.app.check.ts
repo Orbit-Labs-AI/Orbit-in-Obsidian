@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
-import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 
 const [scenario = "first", shots] = process.argv.slice(2), zh = scenario === "own" || scenario === "looks-zh", own = scenario === "own";
 const key = sampleKeys.google, second = "AIza-sample-0002-not-a-key", wrong = "AIza-sample-0666-not-a-key";
@@ -26,7 +26,7 @@ const press = async (label: string, words: string) => {
   await pane.run(find, words, false);
   if (scenario !== "phone") return pane.press(label, words);
   await wait(300);
-  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
+  const at = await pane.run(words => { const box = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!.getClientRects()[0]!; return { x: box.left + box.width / 2, y: box.top + box.height / 2, height: box.height }; }, words);
   for (const [type, touchPoints] of [["touchStart", [{ x: at.x, y: at.y }]], ["touchEnd", []]] as const) await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints });
 };
 const flat = () => document.body.innerText.replace(/\s+/g, " ");
@@ -44,7 +44,7 @@ const open = async (dark = false) => {
 };
 const ready = async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
-  await hand.run(routeToStandIn, server.port, Object.values(hosts));
+  await hand.run(await hand.run(() => (window as any).app.isMobile) ? routeWebToStandIn : routeToStandIn, server.port, Object.values(hosts));
 };
 const begin = async () => {
   await ready();
@@ -121,10 +121,11 @@ const flow: [string, () => Promise<void>][] = [
     await pane.picture("empty");
     await connect("Work", key);
     await pane.picture("connect");
-    await pane.key("Enter", "Enter", 13);
+    if (scenario === "phone") await press("save the key", "Connect");
+    else await pane.key("Enter", "Enter", 13);
     await closed();
     await says(t("Google，可用", "Google, ready"));
-    await chooseModel("Gemini 4 Neon", true);
+    await chooseModel("Gemini 4 Neon", scenario !== "phone");
     await press("pay", t("用“Work”付费", "Pay with “Work”"));
     await agree();
     await says(t("Google，使用中", "Google, in use"));
@@ -297,7 +298,7 @@ const looks: [string, () => Promise<void>][] = [
   }],
 ];
 const phone: [string, () => Promise<void>][] = [
-  ["on Obsidian's phone the page says in one sentence where it works, and what can be changed there can be touched", async () => {
+  ["the installed plugin uses the web and Obsidian’s keychain in phone form", async () => {
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     await session.host.cdp!.send("Emulation.setFocusEmulationEnabled", { enabled: true });
@@ -306,11 +307,23 @@ const phone: [string, () => Promise<void>][] = [
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
     await pastFirstPage(hand);
-    await open();
-    await says("On a phone no account can be connected and no agent answers yet");
-    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-setting-todo, .orbit-setting-item").length), 0);
-    await wait(700);
-    await hand.picture("page");
+    assert.deepEqual(await hand.run(() => {
+      const { services } = (window as any).app.plugins.plugins.orbit;
+      return [services.surroundings.service.form, !!services.secrets, !!services.processes];
+    }), ["phone", true, false]);
+  }],
+  flow[0]!,
+  ["the device budget and the length of an answer both apply on the phone", async () => {
+    assert.deepEqual(await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      for (const [scope, set] of [["device", { "model.month-limit": 7 }], ["person", { "model.longest-answer": 8000 }]]) {
+        await orbit.me.call(orbit.named("config.update"), { for: scope, set }, { press: orbit.press() });
+      }
+      const { terms, blocked } = (await orbit.me.call(orbit.named("model.status"), {})).out;
+      return [blocked, terms?.month.limit, terms?.answer, terms?.accountLabel];
+    }), [null, 7, 8000, "Work"]);
+    await says("7 US dollars");
+    await nowhere();
     await press("the length", "as long as the question needs");
     await press("briefly", "Short");
     await says("AlphainO answers briefly");

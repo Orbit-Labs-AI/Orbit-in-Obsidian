@@ -8,7 +8,7 @@ import { offer, Orbit, switchModule, updateSettings, type AnyOperation } from ".
 import { modules as own } from "../../../src/modules/index.ts";
 import { createLeavingController } from "../../../src/platform/services/leaving.ts";
 import { sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
-import { listsModels, passOn } from "../../kit/models.ts";
+import { modelHost, listsModels, passOn } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -38,7 +38,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     throw new Error(`never came: ${what}`);
   };
   const settle = async () => { for (let turn = 0; turn < 12; turn++) { await world.run(); await new Promise(setImmediate); } };
-  const openOpts = () => ({ ...here.setup(), environment: { device: "computer" as const }, services: [offer(net, web.service), offer(secrets, keychain), offer(workers, fake.service)] });
+  const openOpts = () => ({ ...here.setup(), environment: { device: "computer" as const }, services: [offer(net, web.service), offer(secrets, keychain), offer(workers, fake.service), modelHost(end.signal, "computer")] });
   const begin = async () => {
     here.orbit = await world.finish(Orbit.open(here.host(), real, openOpts()));
     await world.finish(here.orbit.caughtUp());

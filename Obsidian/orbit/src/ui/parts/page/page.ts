@@ -114,13 +114,8 @@ export const Page = component({
     for (const type of ["transitionend", "animationend"] as const) {
       turn.on(win as EventTarget, type, scheduleBottom, { capture: true, passive: true });
     }
-    const MO = (win as unknown as { MutationObserver?: typeof MutationObserver }).MutationObserver;
     const container = win.document.querySelector(".app-container");
-    if (container && typeof MO === "function") {
-      const mo = new MO(scheduleBottom);
-      mo.observe(container, { childList: true });
-      turn.own(() => mo.disconnect());
-    }
+    if (container) turn.observe(container, { childList: true }, scheduleBottom);
     return () => {
       queuedBottom?.();
       queuedBottom = null;
