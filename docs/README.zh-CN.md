@@ -92,6 +92,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | 页面 | 回答的问题 |
 | --- | --- |
 | [整理文件](guide/files.zh-CN.md) | 怎样归档、删除或恢复一篇笔记和它的任务？ |
+| [整理文件列表](guide/panes.zh-CN.md) | 怎样把自己的文件和 Agent 的文件分开，并按习惯排列？ |
 | [找回以前的版本](guide/versions.zh-CN.md) | 这篇笔记以前怎么写的，怎样找回来？ |
 | [让几台设备保持同步](guide/devices.zh-CN.md) | 笔记和任务怎样到另一台电脑或手机上？ |
 | [两台设备改了同一处时](guide/two-versions.zh-CN.md) | 两台设备都改过，会不会丢内容，以哪个为准？ |

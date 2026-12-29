@@ -228,6 +228,23 @@ test("one damaged block leaves its sibling, the original words and the affected 
   await device.close();
 });
 
+test("the earlier monthly JSON page of tasks-db keeps the same writers and permissions as the log", { tags: ["transfer.legacy-task-fields"] }, async t => {
+  const { run, files, device, orbit } = await setup("team-dev23");
+  t.after(() => device.close());
+  const note = "Docs/季度方案.md", key = keyOf("75000000-0000-4000-8000-000000000001");
+  files.set(note, Buffer.from(files.get(note)!.toString().replace("Owner: linwei", "Owner: linwei\norbit_kind: document-task")));
+  const log = [...files.keys()].find(p => p.includes("/tasks-db/") && p.endsWith(".jsonl"))!;
+  const rows = files.get(log)!.toString().split("\n").filter(line => line.trim()).map(line => JSON.parse(line));
+  files.set(log.slice(0, -1), Buffer.from(JSON.stringify(rows, null, 2)));
+  files.delete(log);
+  await run();
+  const row = orbit.me.get(tasks, key);
+  assert.ok(row);
+  assert.deepEqual([...row.editors].sort(), ["linwei", "mayabrooks"]);
+  assert.equal(row.priority, "high");
+  assert.equal(row.$.made.by, undefined);
+});
+
 test("Team policy recorded only in tasks-db joins a whole-note task without borrowing the importer's name", { tags: ["transfer.legacy-task-fields"] }, async () => {
   const { run, files, device, orbit } = await setup("team-dev23");
   const path = "Docs/季度方案.md", key = keyOf("75000000-0000-4000-8000-000000000001");
