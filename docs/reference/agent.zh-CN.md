@@ -97,7 +97,7 @@
 
 ### 确认回答是否在笔记里 (`agent.confirm-answer`)
 
-只有本人查看笔记后才能确认写入或撤销的结果。不会改动笔记。
+只有本人查看笔记后才能确认写入或撤销的结果。不会修改笔记。
 
 | 属性 | 值 |
 | --- | --- |
@@ -169,12 +169,102 @@
 | --- | --- |
 | `limit` | 已有一个请求在处理，或额度已用完 |
 | `no-home` | 这台设备上没有这个 Agent |
-| `not-trusted` | 目前只能请求自己的 Agent |
+| `not-trusted` | 这台设备没有确认这个请求 |
 | `over` | 请求已撤回或已过期 |
 | `reused` | 这个请求已经交给 Agent，内容不能再改 |
 | `rule` | 你的设置不允许这样请求 |
 | `too-long` | 内容太长，Agent 无法处理 |
 | `unavailable` | Agent 现在无法在这里工作，没有向它发出任何内容 |
+
+### 识别 Agent 参与的修改 (`agent.credit-activity`)
+
+根据请求记录、Assisted-by 标记或 Agent 笔记路径，判断一次修改属于本人、Agent 还是外部程序，并标明代表的人与模型。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或智能体 |
+| 所属功能 | `agent.activity-credit` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | 否 | — |
+| `text` | `string (<= 20000)` | 否 | — |
+| `path` | `string (<= 1000)` | 否 | — |
+| `person` | `string (<= 80)` | 否 | — |
+| `agent` | `string (<= 80)` | 否 | — |
+| `model` | `string (<= 200)` | 否 | — |
+| `fromOutside` | `boolean` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `source` | `enum: own \| agent \| outside` | 是 | — |
+| `assisted` | `boolean` | 是 | — |
+| `person` | `string (<= 80) \| null` | 是 | — |
+| `agent` | `string (<= 80) \| null` | 是 | — |
+| `model` | `string (<= 200) \| null` | 是 | — |
+| `reason` | `enum: request \| trailer \| agent-page \| stamp \| outside \| person` | 是 | — |
+| `says` | `object` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "text": "fix(agent): clarify summary\n\nAssisted-by: Pi:claude-sonnet-4",
+    "person": "me"
+  }
+}
+```
+
+### 标出更新中的 Agent 作者 (`agent.describe-attribution`)
+
+为一条编辑、评论或消息生成包含人、Agent 与模型标记的作者信息；个人空间中不显示他人的名字。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或智能体 |
+| 所属功能 | `agent.notification-attribution` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `person` | `string (<= 80)` | 否 | — |
+| `agent` | `string (<= 80)` | 否 | — |
+| `model` | `string (<= 200)` | 否 | — |
+| `trailer` | `string (<= 500)` | 否 | — |
+| `kind` | `enum: edit \| comment \| message` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `assisted` | `boolean` | 是 | — |
+| `person` | `string (<= 200) \| null` | 是 | — |
+| `agent` | `string (<= 200) \| null` | 是 | — |
+| `model` | `string (<= 200) \| null` | 是 | — |
+| `label` | `object` | 是 | — |
+| `summary` | `object` | 是 | — |
+| `tags` | `array<object> (<= 8)` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "person": "me",
+    "agent": "alphaino",
+    "model": "claude-sonnet-4",
+    "kind": "comment"
+  }
+}
+```
 
 ### 丢弃保留的回答 (`agent.drop-answer`)
 
@@ -217,7 +307,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 仅限本人 |
 | 所属功能 | `agent.answer-in-note` |
 
 #### 输入
@@ -245,7 +335,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 仅限本人 |
 | 所属功能 | `agent.progress` |
 
 #### 输入
@@ -306,6 +396,51 @@
 | `undo-uncertain` | 回答可能仍在笔记中。请查看原处再确认，也可以复制回答。 |
 | `unplaced` | 没有写入，回答仍为你保留 |
 
+### 接受异地请求 (`agent.receive-request`)
+
+只接受这台设备已核对并允许的请求。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 本人或智能体 |
+| 所属功能 | `agent.request` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `ask` | `object` | 是 | — |
+| `until` | `date-time` | 是 | 最晚开始时间 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `device` | `string (<= 400)` | 是 | — |
+| `pays` | `string (<= 200)` | 是 | — |
+| `stays` | `enum: device` | 是 | — |
+| `starts` | `enum: at-once` | 是 | — |
+| `change` | `enum: suggest` | 是 | — |
+| `model` | `string (<= 400)` | 是 | — |
+| `thinking` | `string (<= 80) \| null` | 是 | — |
+| `account` | `string (<= 400)` | 是 | — |
+| `destination` | `string (<= 400)` | 是 | — |
+| `seal` | `string (<= 400)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `limit` | 已有一个请求在处理，或额度已用完 |
+| `no-home` | 这台设备上没有这个 Agent |
+| `not-trusted` | 这台设备没有确认这个请求 |
+| `over` | 请求已撤回或已过期 |
+| `reused` | 这个请求已经交给 Agent，内容不能再改 |
+| `rule` | 你的设置不允许这样请求 |
+| `too-long` | 内容太长，Agent 无法处理 |
+| `unavailable` | Agent 现在无法在这里工作，没有向它发出任何内容 |
+
 ### 补记已写入的回答 (`agent.settle-request`)
 
 回答确实已在原处时，由 Orbit 自己补记；停止过的请求保持停止。
@@ -313,7 +448,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 仅限本人 |
 | 所属功能 | `agent.progress` |
 
 #### 输入
@@ -339,8 +474,8 @@
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 类型 | 写入 |
+| 权限 | 本人或智能体 |
 | 所属功能 | `agent.stop` |
 
 #### 输入
@@ -367,7 +502,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 本人或智能体 |
 | 所属功能 | `agent.answer-in-note` |
 
 #### 输入
@@ -396,3 +531,9 @@
 | --- | --- |
 | `being-written` | 这个回答正在写入 |
 | `no-answer` | 这个回答已经写入，或已不在这台设备上 |
+
+## 无需单独说明的功能
+
+| 功能 | 名称 | 声明项 | 说明 |
+| --- | --- | --- | --- |
+| `agent.notification-attribution` | 在消息和评论里标出 Agent 的工作 | `agent.describe-attribution` | 为一条编辑、评论或消息生成包含人、Agent 与模型标记的作者信息；个人空间中不显示他人的名字。 |

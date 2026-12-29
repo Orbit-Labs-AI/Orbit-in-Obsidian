@@ -2,7 +2,7 @@
 
 English | [简体中文](inbox.zh-CN.md) | [Reference index](README.md)
 
-Lists what waits for you, and remembers what you have read, put away or put off.
+Lists what waits for you, and remembers what you have read, put away, or snoozed.
 
 | Property | Value |
 | --- | --- |
@@ -22,7 +22,7 @@ Lists what waits for you, and remembers what you have read, put away or put off.
 
 ### Count inbox by category (`inbox.count-panels`)
 
-Counts waiting and unread inbox entries across tasks, decisions, reviews, mentions, discussions and notices using the same rule as the board.
+Counts waiting and unread inbox entries across tasks, decisions, reviews, mentions, threads, and messages using the same rule as the board.
 
 | Property | Value |
 | --- | --- |
@@ -83,7 +83,7 @@ No input.
 
 ### List what waits (`inbox.list`)
 
-Lists what waits for the person. What was put away or put off is a list of its own.
+Lists what waits for the person. Put-away and snoozed entries are listed separately.
 
 | Property | Value |
 | --- | --- |
@@ -95,7 +95,7 @@ Lists what waits for the person. What was put away or put off is a list of its o
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `of` | `enum: waiting \| away` | No | Without it: what waits now |
+| `of` | `enum: waiting \| progress \| away` | No | Without it: what waits now |
 | `search` | `string (<= 200)` | No | Words in the title, the line, the place or the name |
 | `limit` | `integer (1..10000)` | No | How many at most |
 
@@ -107,6 +107,7 @@ Lists what waits for the person. What was put away or put off is a list of its o
 | `all` | `integer (0..10000000)` | Yes | How many there are in all |
 | `counts` | `object` | Yes | — |
 | `missing` | `array<object> (<= 50)` | Yes | Sources that could not be read, so the list is not complete |
+| `settled` | `array<object> (<= 100)` | No | — |
 
 #### Example
 
@@ -149,9 +150,54 @@ No input.
 }
 ```
 
+### Post a local agent completion report (`inbox.report`)
+
+Posts a deduplicated local completion summary with linked notes and tasks to the inbox without requiring a team roster.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `inbox.agent-report` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `summary` | `string (<= 200)` | Yes | Short summary of what was finished |
+| `paths` | `array<string (<= 1024)> (<= 20)` | No | Related note paths |
+| `tasks` | `array<string (<= 256)> (<= 20)` | No | Related task keys |
+| `key` | `string (<= 200)` | No | Optional deduplication key |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `report` | `key(report)` | Yes | — |
+| `status` | `enum: created \| duplicate` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `empty` | Write a summary for the report |
+
+#### Example
+
+```json
+{
+  "input": {
+    "summary": "Updated harbour fee table",
+    "paths": [
+      "Harbour guide.md"
+    ]
+  }
+}
+```
+
 ### The hour has come (`inbox.ring`)
 
-Reads the inbox of this device again when a put off entry is due or a new day begins.
+Reads the inbox of this device again when a snoozed entry is due or a new day begins.
 
 | Property | Value |
 | --- | --- |
@@ -183,18 +229,40 @@ Keeps the last inbox list on this device so reopening shows it immediately while
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `of` | `enum: waiting \| away` | Yes | — |
+| `of` | `enum: waiting \| progress \| away` | Yes | — |
 | `entries` | `array<object> (<= 100)` | Yes | — |
 | `all` | `integer (0..10000000)` | Yes | — |
 | `counts` | `object` | Yes | — |
+| `settled` | `array<object> (<= 100)` | No | — |
 
 #### Answer
 
 No output.
 
+### Take over the marks of the old inbox (`inbox.take-over`)
+
+At the switch of this device, reads the read, put away, and snoozed marks of the old version once and writes them only for the entries that exist now. The old files stay as they are, and what could not be read is named.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; uses `transfer.old-version`, `transfer.old-device` |
+| Feature | `inbox.reminder-import` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `taken` | `integer (0..1000000)` | Yes | — |
+| `left` | `array<object> (<= 500)` | Yes | — |
+
 ### Sort the inbox (`inbox.update`)
 
-Marks entries as read or unread, puts them away, back or off. The matter itself stays as it is, and a new round shows it again. What an agent has read is kept apart from what the person has read.
+Marks entries as read or unread, puts them away or back, or snoozes them. The matter itself stays as it is, and a new round shows it again. What an agent has read is kept apart from what the person has read.
 
 | Property | Value |
 | --- | --- |
@@ -218,7 +286,7 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
-| `wrong-time` | It can be put off for up to 30 days |
+| `wrong-time` | Entries can be snoozed for up to 30 days |
 
 #### Example
 

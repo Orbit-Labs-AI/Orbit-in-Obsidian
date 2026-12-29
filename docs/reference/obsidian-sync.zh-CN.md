@@ -2,7 +2,7 @@
 
 [English](obsidian-sync.md) | 简体中文 | [参考索引](README.zh-CN.md)
 
-查看本机的 Obsidian Sync 状态和记录同步限制。
+查看这台设备的 Obsidian Sync 状态和记录同步限制。
 
 | 属性 | 值 |
 | --- | --- |
@@ -41,7 +41,7 @@
 
 ### 打开 Obsidian Sync 设置 (`obsidian-sync.open-settings`)
 
-打开 Obsidian 原生的 Sync 设置页，方便查看或更改同步选项。
+打开 Obsidian Sync 设置页，方便查看或更改同步选项。
 
 | 属性 | 值 |
 | --- | --- |

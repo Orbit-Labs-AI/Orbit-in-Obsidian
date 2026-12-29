@@ -12,7 +12,7 @@
 - `embed.get`：生成条目的 `link`、`card` 或 `block` Markdown 写法。
 - `embed.update`：一步撤销地在 `link`、`card` 与 `block` 之间切换条目的显示形式。
 - `embed.update-titles`：更新笔记中已改名条目的旧标题，同时保留作者自定义的说法。
-- `embed.list-places`：列出提到某个条目的全部笔记及所在行。
+- `embed.list-places`：列出提到某个条目的笔记及所在行。在条目详情中展开**提到它的笔记**，选择**查找提到它的笔记**后才会查找。仅打开详情不会读取笔记正文。
 - `embed.open-here` 与 `embed.open-picker`：打开光标处条目或插入条目的命令。
 - `embed.kinds`：供 `detail.items` 之外的条目类型注册的扩展点。
 
