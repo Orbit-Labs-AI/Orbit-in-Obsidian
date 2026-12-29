@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { decideDeletions, deletionLimit, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
+import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
 import { explained } from "../../../src/modules/config/stay.ts";
 import { problemOf } from "../../../src/modules/config/value.ts";
 import { splitSentence } from "../../../src/modules/config/sentence.ts";
@@ -229,13 +229,46 @@ test("a person can review both directions, confirm only one batch and restore th
   await decide(into.batch, "restore");
   strictEqual((await guard.going(many, signal)).size, 0);
   strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "restore");
-  strictEqual((await status()).waiting.length, 0);
+  ok((await status()).waiting.every(review => review.decided));
   strictEqual((await guard.going(many, signal)).size, 0);
   strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "restore");
   guard.delivered("going");
   guard.delivered("coming");
+  strictEqual((await status()).waiting.length, 0);
   strictEqual((await guard.going(many, signal)).size, 101);
   strictEqual((await guard.coming(incoming, signal)).get(incoming[0]!.path), "unexpected");
+});
+
+test("one local list explains all holds, says each once and remembers when it began", { tags: ["guard.private-folder", "guard.mass-deletion"] }, async t => {
+  const { guard, orbit, world, set, status } = await open(t);
+  const announced: string[] = [];
+  orbit.me.on(filesHeld, items => { for (const item of items) announced.push(item.path); });
+  await set({ [privateFolder.id]: "Vault", [deletionLimit.id]: 0 }, "person");
+  const files = [file("Vault/a.md", { tracked: true }), file("B", { ignored: null }),
+    file("C", { ignored: true }), file("private/d", { ignored: true }), gone("E")];
+  const reasons = await guard.going(files, signal);
+  const since = (await status()).held[0]!.since;
+  world.now += 5_000;
+  await guard.going(files, signal);
+  await guard.coming([file("Vault/in.md", { tracked: true }), file("bad", { ignored: null })], signal);
+  const { held, waiting, setup } = await status();
+  strictEqual(since, held[0]!.since);
+  strictEqual(held.length, 7);
+  strictEqual(waiting.length, 1);
+  strictEqual(setup, null);
+  for (const item of held) {
+    ok(item.says.en && item.says.zh);
+    ok(!/team|maintainer|团队|维护者/i.test(item.says.zh + item.says.en));
+    strictEqual(item.role, "person");
+    if (item.direction === "going") strictEqual(item.why, reasons.get(item.path));
+  }
+  strictEqual(reasons.get("private/d"), "private");
+  strictEqual(announced.length, 7);
+  await guard.going([], signal);
+  strictEqual((await status()).held.length, 2);
+  await guard.going(files.slice(0, 1), signal);
+  strictEqual(announced.length, 8);
+  ok((await status()).held.some(row => row.path === "Vault/a.md" && row.since !== since));
 });
 
 test("ten minutes of distinct deletions count together without double counting a retry", { tags: ["guard.mass-deletion"] }, async t => {

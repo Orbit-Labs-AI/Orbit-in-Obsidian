@@ -1,6 +1,6 @@
 import {
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, setting, settings, shape, signal, text,
-  Refusal, updateSettings, whole, type Name,
+  Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
 
 export interface Moving {
@@ -83,13 +83,13 @@ export const deletionDecided = signal<null>({
 });
 
 export const guardReasons = {
-  private: { zh: "在私有文件夹里，只留在这台设备上。", en: "This file is in a private folder and stays on this device." },
-  excluded: { zh: "Git 的忽略规则排除了它。", en: "Git’s ignore rules exclude this file." },
+  private: { zh: "此文件在私有文件夹里。要共享它，请先移出该文件夹。", en: "This file is private. Move it out of the private folder to share it." },
+  excluded: { zh: "Git 已忽略此文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
   "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
-  unknown: { zh: "还不清楚能否共享这个文件，暂不同步。", en: "This file waits until Orbit knows it can be shared." },
+  unknown: { zh: "无法确定此文件是否可共享。请检查私有文件夹设置和 Git 忽略规则，再重试。", en: "Sharing is uncertain. Check the private folder and Git ignore rules, then retry." },
   many: { zh: "这批删除触发了数量限额，请确认删除或恢复文件。", en: "This batch triggered the deletion limit. Review it and confirm or restore the files." },
-  unexpected: { zh: "共享记录在 Orbit 之外被删除，请检查后确认或恢复。", en: "A shared record disappeared outside Orbit. Review the deletions and confirm or restore the files." },
-  restore: { zh: "保留现有版本，等待恢复缺失的副本。", en: "The surviving version stays in place until the missing copy is restored." },
+  unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Review the deletions and confirm or restore the files." },
+  restore: { zh: "已保留现有版本。请完成同步以恢复缺失的副本。", en: "The surviving version is safe. Finish syncing to restore the missing copy." },
 } as const satisfies Record<string, Name>;
 
 export type GuardReason = keyof typeof guardReasons;
@@ -126,13 +126,21 @@ const words = shape({ zh: text(500), en: text(500) });
 const direction = one("going", "coming");
 const action = one({ confirm: { zh: "确认删除", en: "Confirm deletion" }, restore: { zh: "恢复文件", en: "Restore files" } });
 
+const heldFile = shape({
+  path: text(4096), device: orNull(text(256)), direction, since: moment(), why: one(guardReasons), says: words, role: one("person", "maintainer"),
+});
+export type HeldFile = Of<typeof heldFile>;
+export const filesHeld = signal<readonly HeldFile[]>({
+  id: "guard.files-held", feature: "guard.private-folder", name: { zh: "有文件暂不同步", en: "Files held back" },
+});
+
 export const guardStatus = operation({
   id: "guard.status", feature: "guard.private-folder", does: "read", agent: "may",
   name: { zh: "查看同步保护和待确认的删除", en: "Check sync protection and pending deletions" },
   what: { zh: "查看每种同步方式能拦截什么，以及待确认的文件、时间和来源。", en: "See which transfers Orbit can stop, which files are waiting, since when and where the change began." },
   input: shape({ offset: maybe(whole(0, Number.MAX_SAFE_INTEGER, { zh: "每个方向跳过的文件数", en: "Number of files to skip in each direction" })) }),
   output: shape({
-    limit: count, git: words, obsidianSync: words, none: words,
+    limit: count, git: words, obsidianSync: words, none: words, held: list(heldFile, 200),
     setup: orNull(shape({ says: words, operation: text(80), input: shape({ for: one("team"), set: shape({ "guard.private-folder": text(200) }) }), role: one("maintainer") })),
     waiting: list(shape({
       batch, direction, since: moment(), count, says: words, decided: orNull(action),
@@ -155,8 +163,8 @@ export const decideDeletions = operation({
 
 export const setupFolder = {
   says: {
-    zh: "暂不发送文件，请维护者在团队设置中填写额外的私有文件夹名，或留空并确认没有其他私有文件夹。",
-    en: "Sending is paused until a maintainer sets the additional private folder in team settings or confirms there is none by saving an empty name.",
+    zh: "暂不发送文件，请维护者在团队设置中填写额外的私有文件夹名，或选择“没有额外的私有文件夹”。",
+    en: "Sending is paused until a maintainer sets the additional private folder in team settings or chooses “No additional private folders”.",
   },
   operation: updateSettings.id, input: { for: "team", set: { "guard.private-folder": "" } }, role: "maintainer",
 } as const;
@@ -165,6 +173,6 @@ export const guardModule = contract({
   id: "guard", name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
   operations: { decideDeletions, guardStatus },
-  reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, policyChanged], points: [transferGuard],
+  reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, policyChanged, filesHeld], points: [transferGuard],
   gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })],
 });
