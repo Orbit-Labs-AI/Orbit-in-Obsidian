@@ -17,7 +17,9 @@ export class World {
   readonly random: () => number;
   now = Date.UTC(2026, 11, 29);
   steps = 0;
+  #standing = false;
   readonly #due: { at: number; order: number; run(): void }[] = [];
+  standing(): void { this.#standing = true; }
 
   constructor(seed = 1) { this.random = seeded(seed); }
 
@@ -33,7 +35,7 @@ export class World {
   // Between two steps some promises go on, but not necessarily all: a slow processor is a legal order too.
   // Only before the end a real turn of the event loop makes sure that nothing is left.
   async run(until?: number): Promise<void> {
-    const limit = until ?? this.now + 3_600_000, last = this.steps + 60_000;
+    const limit = until ?? (this.#standing ? this.now + 3_600_000 : Infinity), last = this.steps + 60_000;
     for (let sure = false; ;) {
       if (this.steps > last) throw new Error("this goes on for ever: 60,000 steps and still something is due");
       if (sure) await new Promise(resolve => setImmediate(resolve)); else for (let i = 0; i < 24; i++) await null;
@@ -180,6 +182,7 @@ export class Device {
 
   constructor(world: World, modules: readonly Module[], person = "me", more: Partial<Host> = {}) {
     this.world = world;
+    if (modules.some(module => module.of.id === "calendar" && module.of.alarms)) world.standing();
     this.person = person;
     this.modules = modules;
     this.disk = new MemoryDisk(world, this.fuse);
