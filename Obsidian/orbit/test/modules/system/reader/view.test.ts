@@ -18,7 +18,10 @@ describe("system.guide-reader UI components and GuideSurface in Chrome", () => {
   let packed: PackedGuide;
 
   before(async () => {
-    packed = packGuide(repoRoot);
+    const book = packGuide(repoRoot);
+    const owners = { ...book.owners };
+    delete owners["inbox.open"];
+    packed = { ...book, owners };
     [files, chrome] = await Promise.all([serve(), openChrome()]);
   });
 

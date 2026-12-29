@@ -243,7 +243,7 @@ test("system.guide-reader: settings groups carry features for How this works whi
     assert.ok(headedGroups.length > 0, "headed settings groups carry their feature IDs");
 
     const soloHelp = createGuideHelp(() => ({ workspace: "solo" }), async () => {});
-    assert.equal(soloHelp.find(["inbox.open"]), null);
+    assert.equal(soloHelp.find(["inbox.open"])?.page, "waiting");
     assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 }, "startup inbox must not unpack guide data");
     const exportGroup = headedGroups.find(g => g.id === "writing/export");
     assert.ok(exportGroup, "writing/export headed settings group exists");
@@ -254,9 +254,11 @@ test("system.guide-reader: settings groups carry features for How this works whi
     assert.ok(commentsAdvGroup, "writing/comments headed group exists");
     assert.equal(soloHelp.find(commentsAdvGroup!.features!), null, "unowned advanced feature group hides How this works");
 
-    // Plain feature and unwritten feature return null via GuideHelp
-    assert.equal(soloHelp.find(["inbox.open"]), null, "unwritten page hides How this works");
     assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 }, "settings must not unpack guide data");
+    const owners = { ...packed.owners };
+    delete owners["inbox.open"];
+    setGuidePackForTest({ ...packed, owners });
+    assert.equal(soloHelp.find(["inbox.open"]), null, "an omitted page has no help link");
     const meta = await loadGuideMeta();
     assert.equal(soloHelp.find([meta.plain[0]!]), null, "plain feature hides How this works");
 

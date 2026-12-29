@@ -224,18 +224,12 @@ test("system.guide-reader: How this works is missing where the feature is plain 
     assert.equal(solo.ownerFor([plainFeature]), null, `plain feature ${plainFeature} must not show How this works`);
   }
 
-  // Features whose owning page is not written return null
-  assert.equal(solo.ownerFor(["inbox.open"]), null, "inbox.open owns waiting#open which is not written yet");
-  assert.equal(solo.ownerFor(["calendar.page"]), null, "calendar.page owns calendar which is not written yet");
-
-  // Planted fault: removing a feature from meta.plain or falsely marking waiting as written exposes it
-  const plantedWritten: GuideMeta = { ...meta, written: [...meta.written, "waiting"] };
-  assert.equal(guideAccess(plantedWritten, { workspace: "solo" }).ownerFor(["inbox.open"])?.page, "waiting");
-  const plainFeature = meta.plain.find(id => meta.pages.some(p => meta.written.includes(p.id) && p.sections.some(s => s.owns.includes(id))));
-  if (plainFeature) {
-    const plantedUnplain: GuideMeta = { ...meta, plain: meta.plain.filter(id => id !== plainFeature) };
-    assert.notEqual(guideAccess(plantedUnplain, { workspace: "solo" }).ownerFor([plainFeature]), null);
-  }
+  const missing = guideAccess({ ...meta, written: meta.written.filter(id => id !== "waiting" && id !== "calendar") }, { workspace: "solo" });
+  assert.equal(missing.ownerFor(["inbox.open"]), null);
+  assert.equal(missing.ownerFor(["calendar.page"]), null);
+  assert.equal(solo.ownerFor(["inbox.open"])?.page, "waiting");
+  const plainBoard: GuideMeta = { ...meta, plain: [...meta.plain, "board.open"] };
+  assert.equal(guideAccess(plainBoard, { workspace: "solo" }).ownerFor(["board.open"]), null);
 });
 
 test("system.guide-reader: search finds pages by title, question, heading and body text in both languages", {
