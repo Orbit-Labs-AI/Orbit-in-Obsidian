@@ -28,16 +28,21 @@ async function main() {
     allowPositionals: false,
   });
 
-  if (values.release && values.proof === undefined) {
-    console.error("registry: --release needs a kept round of this commit; make one with `node Obsidian/orbit/scripts/test.ts --out DIR` (join shares with `--join`), then run again with `--proof DIR`.");
-    process.exitCode = 1;
-    return;
-  }
-
   const [{ formatFeature }, { loadRepoRegistry }] = await Promise.all([
     import("./registry/check.ts"),
     import("./registry/repo.ts"),
   ]);
+
+  if (values.release && values.proof === undefined) {
+    const { errors } = await loadRepoRegistry(rootDir, { release: true, full: values.full });
+    const limit = values.all ? errors.length : 20;
+    const blockers = errors.filter(line => !line.endsWith("; no passing test proves it"));
+    console.error("registry: --release needs a kept round of this commit; no passing test proves it without one: make one with `node Obsidian/orbit/scripts/test.ts --out DIR` (join shares with `--join`), then run again with `--proof DIR`.");
+    for (const line of blockers.slice(0, limit)) console.error(line);
+    if (blockers.length > limit) console.error(`${blockers.length - limit} more; pass --all to list every error`);
+    process.exitCode = 1;
+    return;
+  }
 
   const { summary, result, errors } = await loadRepoRegistry(rootDir, {
     release: values.release,

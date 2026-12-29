@@ -177,14 +177,15 @@ test("loadProof accepts a carried round of this clean Git tree by folder or file
 
 test("--release without --proof says in one sentence which command makes the round", () => {
   const script = join(repoRoot, "Obsidian", "orbit", "scripts", "registry.ts");
-  const run = spawnSync(process.execPath, [script, "--release", "--all"], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
+  const run = spawnSync(process.execPath, [script, "--release"], { cwd: repoRoot, encoding: "utf8", timeout: 10_000 });
   assert.equal(run.status, 1);
   assert.equal(run.stdout, "");
-  const lines = run.stderr.trim().split("\n");
-  assert.equal(lines.length, 1, run.stderr);
-  assert.match(lines[0]!, /--release needs a kept round/);
-  assert.match(lines[0]!, /scripts\/test\.ts --out/);
-  assert.match(lines[0]!, /--proof/);
+  const [first] = run.stderr.trim().split("\n");
+  assert.match(first!, /--release needs a kept round/);
+  assert.match(first!, /scripts\/test\.ts --out/);
+  assert.match(first!, /--proof/);
+  assert.doesNotMatch(run.stderr, /: (?:open|tested); no passing test proves it/);
+  assert.ok(run.stderr.trim().split("\n").length <= 22, run.stderr);
 });
 
 const NODE_ENV = (() => {
