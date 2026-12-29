@@ -10,7 +10,7 @@ export const examples: readonly Example[] = [
     createElement(Diff, { before, after, names: { before: ["审核稿", "Approved"], after: ["当前笔记", "Current"] } }) },
   { name: ["选择要保留的版本", "Choose the version to keep"], shows: ["choose"], draw: () =>
     createElement(Diff, { before, after, decide: async () => {} }) },
+  { name: ["内容相同", "Identical notes"], shows: ["same"], draw: () => createElement(Diff, { before, after: before }) },
   { name: ["评论时和现在的一句话", "A sentence then and now"], shows: ["brief"], draw: () =>
     createElement(Diff, { before: "船只冬季不需缴纳 40 克朗。", after: "船只冬季需缴纳 40 克朗。", brief: true, names: { before: ["评论时", "When it was commented on"], after: ["现在", "Now"] } }) },
-  { name: ["内容相同", "Identical notes"], shows: ["same"], draw: () => createElement(Diff, { before, after: before }) },
 ];
