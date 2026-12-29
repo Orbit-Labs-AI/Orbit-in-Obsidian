@@ -7,7 +7,7 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
 import { standingOf } from "../../../src/modules/comment/rules.ts";
-import { contract, implement, resolveConflict, undo, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { contract, implement, key, operation, resolveConflict, shape, undo, writes, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
 
@@ -708,6 +708,29 @@ test("crashing at every disk write step across create, reply, resolve and reopen
       assert.equal(finished, true, how + ":" + kind);
     }
   }
+});
+
+test("undo of a guarded comment deletion reviews the deleted row", { tags: ["comment.delete"] }, async () => {
+  const name = comments.name!, id = commentOf("review deletion");
+  const base = { name, what: name, feature: "comment.delete", does: "write", agent: "may", says: () => "Change", input: shape({ comment: key("comment") }) } as const;
+  const add = operation({ ...base, id: "comment.add", writes: [writes(comments, { create: true })] });
+  const change = operation({ ...base, id: "comment.change", writes: [writes(comments, { delete: true })] });
+  const of = contract({ id: "comment", name, operations: { add, change }, collections: [comments] });
+  const world = new World(992);
+  const device = new BaseDevice(world, [{ of, load: async () => ({ default: implement(of, () => ({ operations: {
+    add(tx, { comment }) { tx.create(comments, { thread: null, after: null, said: { text: "Keep this", names: [] } }, { key: comment }); },
+    change: {
+      async look({ comment }, eye) { return eye.get(comments, comment) ?? eye.deleted(comments, comment); },
+      do(tx, { comment }) { tx.delete(comments, comment); },
+    },
+  } })) }) }], "ann");
+  const orbit = await device.open();
+  await world.finish(orbit.me.call(add, { comment: id }));
+  const removed = await world.finish(orbit.me.call(change, { comment: id }, { expect: orbit.me.get(comments, id)!.$.revision }));
+  assert.equal(orbit.me.get(comments, id), undefined);
+  await world.finish(orbit.me.call(undo, { act: removed.act! }));
+  assert.equal(orbit.me.get(comments, id)?.said?.text, "Keep this");
+  await device.close();
 });
 
 test("undo rechecks the thread before taking back a reply or a new discussion", { tags: ["comment.write", "comment.reply"] }, async () => {

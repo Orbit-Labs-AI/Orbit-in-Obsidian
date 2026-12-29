@@ -7,6 +7,17 @@ import {
 } from "../../../src/contracts/task.ts";
 import { helper, judged, only, people, two } from "./fixture.ts";
 
+test("undoing a split after one child was deleted keeps the other child", { tags: ["task.split"] }, async () => {
+  const { alice, key } = await two();
+  const { act, out } = await alice.me(splitTask, { task: key, into: [{ title: "One" }, { title: "Two" }] });
+  const [first, second] = out.tasks;
+  await alice.me(deleteTask, { tasks: [first] }, { expect: alice.get(first).$.revision });
+  const result = await alice.me(undo, { act }, { press: alice.orbit.press() });
+  assert.equal(result.out.undone, 0);
+  assert.equal(alice.get(first), undefined);
+  assert.equal(alice.get(second).title, "Two");
+});
+
 test("undo a split on a shared task without needing the original step text", { tags: ["task.split"] }, async () => {
   const { alice, key } = await two();
   const { act, out } = await alice.me(splitTask, { task: key, into: [{ title: "Part" }] });

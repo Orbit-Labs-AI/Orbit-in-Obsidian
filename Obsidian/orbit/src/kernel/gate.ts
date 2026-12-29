@@ -643,7 +643,7 @@ export class Gate {
           if (!action) throw privateRead();
           if (action.look || action.checkUndo) {
             const checked = undoing.do.map(c => {
-              const of = this.#find(c.in), table = of && this.#store.table(of), row = table?.get(c.id);
+              const of = this.#find(c.in), table = of && this.#store.table(of), row = table?.get(c.id) ?? table?.deleted(c.id);
               if (!table || !row) throw privateRead();
               return { table, row, id: c.id };
             });
@@ -652,7 +652,7 @@ export class Gate {
               const value = undoInput(original, undoing, this.#store.privateAct(undoing.act));
               if (value !== undefined) await inspect(owner, active, action.look!.bind(action), value);
             }
-            if (checked.some(c => c.row !== c.table.get(c.id))) throw new Refusal("changed", "the record changed during review");
+            if (checked.some(c => c.row !== (c.table.get(c.id) ?? c.table.deleted(c.id)))) throw new Refusal("changed", "the record changed during review");
           }
         }
         if (reversing && original.with?.length) for (const change of reversing.act.do) {
