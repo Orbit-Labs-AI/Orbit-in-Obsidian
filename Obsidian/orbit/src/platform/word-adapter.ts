@@ -96,7 +96,7 @@ async function drawDiagramInObsidian(app: App, language: string, source: string,
   try {
     await MarkdownRenderer.render(app, "```" + language + "\n" + source + "\n```", paper, sourcePath, life);
     const found = () => paper.querySelector<SVGSVGElement>("svg.pele, .mermaid > svg");
-    const isComing = () => !found() && !paper.querySelector(".pele-error") && paper.querySelector(".mermaid, code.language-mermaid");
+    const isComing = () => !found() && !paper.querySelector(".pele-error") && paper.querySelector(".mermaid, code.language-mermaid, .block-language-heatmap");
     for (let turn = 0; turn < PATIENCE && isComing(); turn++) await new Promise(done => setTimeout(done, 50));
     const svg = found();
     if (!svg) return null;

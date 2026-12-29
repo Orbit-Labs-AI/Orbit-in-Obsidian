@@ -61,8 +61,7 @@ describe("the standalone PDF print engine", () => {
     try {
       job.prepare();
       assert.deepEqual([await hasGround({}), await hasGround({ pageBackground: true })], [false, true]);
-      job.preparedPage().document.body.classList.add("theme-dark");
-      assert.equal(await hasGround({}), true);
+      assert.equal(await hasGround({ theme: "dark" }), true);
     } finally { job.destroy(); world.dispose(); }
   });
 

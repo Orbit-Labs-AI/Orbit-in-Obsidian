@@ -76,6 +76,13 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
     await says("differences in Word");
     await hand.until("the formula is drawn", () => document.querySelector(".orbit-export-sheet mjx-container") && !document.querySelector(".orbit-export-sheet")!.textContent!.includes("cdot"));
+    assert.ok(await hand.run(async () => {
+      const { plugins } = (window as any).app;
+      await plugins.disablePlugin("orbit");
+      await plugins.enablePlugin("orbit");
+      for (const end = Date.now() + 9000; !plugins.plugins.orbit?.exportModule && Date.now() < end;) await new Promise(done => setTimeout(done, 50));
+      return Boolean(await plugins.plugins.orbit.exportModule.wordAdapter.drawDiagram("heatmap", "columns [a]\nrow b [1]", "Harbour.md"));
+    }), "the first heatmap after a start is drawn, although what draws it is still being loaded");
     await hand.until("both diagrams stand in the sheet", () => [...document.querySelectorAll<HTMLImageElement>(".orbit-export-sheet img")].filter(one => one.naturalWidth > 200).length === 2);
     await hand.picture("3-word-en");
     await hand.key("Enter", "Enter", 13, 4);

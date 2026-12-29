@@ -84,9 +84,8 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
   }));
 
   test("a diagram stands in the sheet as the file will hold it, and one that cannot be drawn stands there as its source", { tags: ["export.word"] }, t => use(t, "&format=docx&diagrams", async ({ screen, until }) => {
-    await until(() => document.querySelectorAll(".orbit-export-sheet img").length === 2 && document.querySelector(".orbit-export-sheet pre") !== null);
+    await until(() => document.querySelectorAll(".orbit-export-sheet img").length === 2 && [...document.querySelectorAll(".orbit-export-sheet pre")].at(-1)?.textContent === "broken");
     deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLImageElement>(".orbit-export-sheet img")].map(one => [one.alt, one.naturalWidth])), [["Diagram", 480], ["Week", 480]]);
-    strictEqual(await screen.run(() => document.querySelector(".orbit-export-sheet pre")!.textContent), "broken");
   }));
 
   test("by keyboard alone: arrows change the format, Tab reaches every choice, the pages and Export, and Enter looks at a page closely", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until }) => {
