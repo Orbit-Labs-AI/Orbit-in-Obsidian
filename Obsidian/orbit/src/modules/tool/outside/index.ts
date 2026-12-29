@@ -1,0 +1,373 @@
+import {
+  accesses, getHelp, getSteps, localDoor, runSteps, skillTexts,
+  type Outside, type OutsideReply, type OutsideRequest, type Outsider,
+} from "../../../contracts/tool.ts";
+import {
+  agentEntry, Refusal, type AnyOperation, type Context, type Json, type Speaker,
+} from "../../../kernel/index.ts";
+import { serveSkill } from "../skills.ts";
+import type { Changes } from "../steps.ts";
+import type { Catalogue } from "../catalogue.ts";
+import {
+  constantTimeEqual, createAccessOperations, secretProof, type AccessKey, type AccessRow,
+} from "./access.ts";
+import { handleMcpBody } from "./mcp.ts";
+
+interface EphemeralSession {
+  readonly id: string;
+  readonly proof: string;
+  readonly run: Speaker;
+  readonly controller: AbortController;
+}
+
+const DEFAULT_INSTRUCTIONS = "Work in this Obsidian vault through Orbit using help, read, and change. Call help first.";
+
+export class OutsideHub implements Outside {
+  readonly #context: Context;
+  readonly #changes: Changes;
+  readonly #catalogue: Catalogue;
+  readonly #accessOps;
+  #operations = new Map<string, AnyOperation>();
+  #accessRows: readonly AccessRow[] = [];
+  readonly #inflightByAccess = new Map<AccessKey, Set<AbortController>>();
+  readonly #ephemeral = new Map<string, EphemeralSession>();
+  #doorPort: number | null = null;
+  #doorStop: AbortController | null = null;
+  #doorOpening: Promise<number | null> | null = null;
+
+  constructor(context: Context, changes: Changes, catalogue: Catalogue) {
+    this.#context = context;
+    this.#changes = changes;
+    this.#catalogue = catalogue;
+    this.#accessOps = createAccessOperations(context, {
+      getPort: () => this.#doorPort,
+      ensureOpen: () => this.#ensureDoor(),
+      onCreated: () => { void this.#syncDoor(); },
+      onDeleted: access => {
+        const running = this.#inflightByAccess.get(access);
+        if (running) {
+          for (const ctrl of running) ctrl.abort();
+          this.#inflightByAccess.delete(access);
+        }
+        void this.#syncDoor();
+      },
+    });
+    context.defer(context.modules(parts => {
+      const next = new Map<string, AnyOperation>();
+      for (const { of } of parts) {
+        for (const op of Object.values(of.operations ?? {})) next.set(op.id, op);
+      }
+      this.#operations = next;
+    }));
+    context.defer(context.live(accesses, {}, rows => {
+      this.#accessRows = rows;
+      void this.#syncDoor();
+    }));
+    context.defer(() => { this.#closeDoor(); });
+  }
+
+  get operations() {
+    return this.#accessOps.operations;
+  }
+
+  get port(): number | null {
+    return this.#doorPort;
+  }
+
+  #shouldBeOpen(): boolean {
+    return this.#accessRows.length > 0 || this.#ephemeral.size > 0;
+  }
+
+  async #syncDoor(): Promise<void> {
+    if (this.#shouldBeOpen()) {
+      await this.#ensureDoor();
+    } else {
+      this.#closeDoor();
+    }
+  }
+
+  #closeDoor(): void {
+    this.#doorStop?.abort();
+    this.#doorStop = null;
+    this.#doorPort = null;
+    this.#doorOpening = null;
+  }
+
+  async #ensureDoor(): Promise<number | null> {
+    if (this.#doorPort !== null) return this.#doorPort;
+    if (!this.#context.has(localDoor)) return null;
+    if (this.#doorOpening) return this.#doorOpening;
+    this.#doorOpening = (async () => {
+      const controller = new AbortController();
+      const onContextAbort = () => controller.abort();
+      this.#context.signal.addEventListener("abort", onContextAbort, { once: true });
+      this.#doorStop = controller;
+      try {
+        const preferredPort = this.#accessRows[0]?.port ?? null;
+        let bound: { readonly port: number };
+        try {
+          bound = await this.#context.use(localDoor).listen(preferredPort, (req, sig) => this.#handleHttp(req, sig), controller.signal);
+        } catch {
+          if (preferredPort === null) throw new Error("door failed");
+          bound = await this.#context.use(localDoor).listen(null, (req, sig) => this.#handleHttp(req, sig), controller.signal);
+        }
+        this.#doorPort = bound.port;
+        return bound.port;
+      } catch {
+        this.#doorStop = null;
+        this.#doorPort = null;
+        return null;
+      } finally {
+        this.#doorOpening = null;
+      }
+    })();
+    return this.#doorOpening;
+  }
+
+  #instructions(): string {
+    if (!this.#context.has(skillTexts)) return DEFAULT_INSTRUCTIONS;
+    const texts = this.#context.use(skillTexts);
+    const orbitPair = texts["orbit"];
+    if (!orbitPair) return DEFAULT_INSTRUCTIONS;
+    const served = serveSkill("orbit", orbitPair.en, {
+      isOn: id => this.#catalogue.isModuleOn(id),
+      noteOf: (id, lang) => this.#catalogue.moduleNote(id, lang),
+      workspace: this.#context.workspace.kind,
+      language: "en",
+    });
+    return served?.text ?? DEFAULT_INSTRUCTIONS;
+  }
+
+  #authenticate(headers: Readonly<Record<string, string>>):
+    | { readonly kind: "access"; readonly row: AccessRow }
+    | { readonly kind: "ephemeral"; readonly session: EphemeralSession }
+    | null {
+    const auth = headers["authorization"];
+    if (!auth) return null;
+    const match = /^Bearer\s+(\S+)$/i.exec(auth.trim());
+    if (!match?.[1]) return null;
+    const proof = secretProof(match[1]);
+    for (const row of this.#accessRows) {
+      if (constantTimeEqual(row.proof, proof)) return { kind: "access", row };
+    }
+    for (const session of this.#ephemeral.values()) {
+      if (constantTimeEqual(session.proof, proof)) return { kind: "ephemeral", session };
+    }
+    return null;
+  }
+
+  async #handleHttp(
+    request: { readonly headers: Readonly<Record<string, string>>; readonly body: string },
+    signal: AbortSignal,
+  ): Promise<{ readonly status: number; readonly headers?: Readonly<Record<string, string>>; readonly body: string }> {
+    const auth = this.#authenticate(request.headers);
+    if (!auth) {
+      return { status: 401, body: JSON.stringify({ error: "Unauthorized" }) };
+    }
+
+    const reqCtrl = new AbortController();
+    const combined = AbortSignal.any(
+      auth.kind === "ephemeral"
+        ? [signal, reqCtrl.signal, auth.session.controller.signal, this.#context.signal]
+        : [signal, reqCtrl.signal, this.#context.signal],
+    );
+
+    if (auth.kind === "access") {
+      const accessKey = auth.row.access as AccessKey;
+      let set = this.#inflightByAccess.get(accessKey);
+      if (!set) { set = new Set(); this.#inflightByAccess.set(accessKey, set); }
+      set.add(reqCtrl);
+      void this.#accessOps.recordUse(accessKey);
+      try {
+        return await handleMcpBody(request.body, {
+          instructions: () => this.#instructions(),
+          call: (toolName, args, callSig) => this.#dispatchMcpTool(
+            { way: "program", agent: auth.row.agent, session: auth.row.access },
+            null,
+            toolName,
+            args,
+            callSig,
+          ),
+        }, combined);
+      } finally {
+        set.delete(reqCtrl);
+        if (set.size === 0) this.#inflightByAccess.delete(accessKey);
+      }
+    }
+
+    return await handleMcpBody(request.body, {
+      instructions: () => this.#instructions(),
+      call: (toolName, args, callSig) => this.#dispatchMcpTool(
+        { way: "program", agent: auth.session.run.by.agent?.id ?? "program", session: auth.session.id },
+        auth.session.run,
+        toolName,
+        args,
+        callSig,
+      ),
+    }, combined);
+  }
+
+  async #dispatchMcpTool(
+    who: Outsider,
+    boundRun: Speaker | null,
+    toolName: "help" | "read" | "change",
+    args: Record<string, Json>,
+    signal: AbortSignal,
+  ): Promise<OutsideReply> {
+    if (toolName === "help") {
+      return this.#execute(who, boundRun, { operation: getHelp.id, input: args }, signal);
+    }
+    if (toolName === "read") {
+      const op = args["operation"];
+      if (typeof op !== "string" || !op) {
+        return { ok: false, code: "invalid", error: "Missing operation name" };
+      }
+      const target = this.#operations.get(op);
+      if (target && target.does !== "read") {
+        return { ok: false, code: "read-only", error: "The read tool only calls read operations" };
+      }
+      return this.#execute(who, boundRun, { operation: op, input: (args["input"] ?? {}) as Json }, signal);
+    }
+    return this.#execute(who, boundRun, { operation: runSteps.id, input: args }, signal);
+  }
+
+  async take(who: Outsider, request: OutsideRequest, signal: AbortSignal): Promise<OutsideReply> {
+    return this.#execute(who, null, request, signal);
+  }
+
+  async open(run: Speaker, signal: AbortSignal): Promise<{ readonly url: string; readonly secret: string }> {
+    if (!this.#context.has(localDoor)) {
+      throw new Refusal("off", localDoor.missing);
+    }
+    const id = `session:${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    let binary = "";
+    for (const b of bytes) binary += String.fromCharCode(b);
+    const secret = btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    const proof = secretProof(secret);
+    const controller = new AbortController();
+    const session: EphemeralSession = { id, proof, run, controller };
+    this.#ephemeral.set(id, session);
+    const teardown = () => {
+      controller.abort();
+      this.#ephemeral.delete(id);
+      void this.#syncDoor();
+    };
+    if (signal.aborted) {
+      teardown();
+      throw new Refusal("cancelled", { zh: "会话已结束", en: "Session ended" });
+    }
+    signal.addEventListener("abort", teardown, { once: true });
+    const port = await this.#ensureDoor();
+    if (port === null) {
+      teardown();
+      throw new Refusal("off", localDoor.missing);
+    }
+    return { url: `http://127.0.0.1:${port}/mcp`, secret };
+  }
+
+  async #execute(
+    who: Outsider,
+    boundRun: Speaker | null,
+    request: OutsideRequest,
+    signal: AbortSignal,
+  ): Promise<OutsideReply> {
+    const operation = this.#operations.get(request.operation);
+    if (!operation) {
+      return { ok: false, code: "unknown", error: `Unknown operation: ${request.operation}` };
+    }
+    if (operation.agent === "never" || ("silent" in operation && operation.silent)) {
+      return { ok: false, code: "not-allowed", error: "This operation cannot be called from outside" };
+    }
+    const combined = AbortSignal.any([signal, this.#context.signal]);
+    const run = boundRun ?? await this.#context.work.run({ lane: "now", signal: combined }, async from =>
+      this.#context.use(agentEntry).open({
+        agent: { id: who.agent, session: who.session },
+        from,
+        signal: combined,
+        bounds: ({ operation: op }) => {
+          if (op.agent === "never" || ("silent" in op && op.silent)) {
+            return { yes: false, code: "not-allowed", says: { zh: "外部程序不能调用此操作", en: "External callers cannot run this operation" } };
+          }
+          return { yes: true };
+        },
+      }));
+
+    try {
+      if (request.key && operation.does !== "read" && request.dry !== true && operation !== runSteps) {
+        const previous = await run.became(operation, request.key);
+        if (previous.is === "done") {
+          return { ok: true, result: (previous.out ?? null) as Json };
+        }
+        if (previous.is === "uncertain") {
+          return { ok: false, code: "uncertain", error: "Previous call outcome is uncertain; inspect before retrying" };
+        }
+      }
+
+      if (operation.does === "read") {
+        const { out } = await run.call(operation, request.input, { signal: combined });
+        return { ok: true, result: (out ?? null) as Json };
+      }
+
+      if (request.dry) {
+        const { out, plan } = await run.call(operation, request.input, {
+          dry: true,
+          ...(request.key ? { key: request.key } : {}),
+          ...(request.expect ? { expect: request.expect as never } : {}),
+          signal: combined,
+        });
+        return { ok: true, result: { out: (out ?? null) as Json, plan: (plan ?? null) as unknown as Json } };
+      }
+
+      if (operation === runSteps) {
+        const checked = runSteps.input.check(request.input, "input");
+        const key = request.key ?? `outside:${who.way}:${crypto.randomUUID()}`;
+        const became = await this.#changes.run(
+          {
+            run,
+            on: null,
+            origin: who.way,
+            key,
+            steps: checked.steps,
+            ...(checked.why !== undefined ? { why: checked.why } : {}),
+          },
+          combined,
+        );
+        return { ok: true, result: became as unknown as Json };
+      }
+
+      const key = request.key ?? `outside:${who.way}:${crypto.randomUUID()}`;
+      const became = await this.#changes.run(
+        {
+          run,
+          on: null,
+          origin: who.way,
+          key,
+          steps: [{
+            operation: operation.id,
+            input: request.input,
+            ...(request.expect ? { expect: request.expect } : {}),
+          }],
+        },
+        combined,
+      );
+      if (became.state === "done" && became.steps[0]?.state === "done") {
+        return { ok: true, result: (became.steps[0].out ?? null) as Json };
+      }
+      return { ok: true, result: became as unknown as Json };
+    } catch (error) {
+      if (error instanceof Refusal) {
+        return {
+          ok: false,
+          code: error.code,
+          error: this.#context.say(error.says),
+          ...(error.detail !== null && error.detail !== undefined ? { detail: error.detail } : {}),
+        };
+      }
+      return { ok: false, code: "failed", error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+}
+
+export { getSteps };

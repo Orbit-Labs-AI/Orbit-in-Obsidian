@@ -1,5 +1,6 @@
 import { drivers, type DriverData } from "../../contracts/agent.ts";
-import { patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
+import { getBlocks, patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
+import { riskOf } from "../../shared/rewrite.ts";
 import {
   allowSteps, change, limits, plans, runSteps, type Became, type Change, type Plan, type Proposal, type Reason, type Step, type Steps,
 } from "../../contracts/tool.ts";
@@ -47,7 +48,24 @@ const same = (a: readonly number[], b: readonly number[]) => a.join() === b.join
 
 const textOf = (edits: readonly NoteEdit[]) => edits.flatMap(edit => edit.text === undefined ? [] : [edit.text]).join("\n\n");
 
-async function previewNote(actor: Speaker, input: Json, key: string) {
+async function readNoteText(actor: Speaker, file: string, hasGetBlocks: boolean): Promise<string | null> {
+  if (!hasGetBlocks) return null;
+  try {
+    const parts: string[] = [];
+    let after: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const { out } = await actor.call(getBlocks, { file, budget: 100_000, ...(after ? { after } : {}) });
+      for (const block of out.blocks) parts.push(block.text);
+      if (!out.next) break;
+      after = out.next;
+    }
+    return parts.join("\n\n");
+  } catch {
+    return null;
+  }
+}
+
+async function previewNote(actor: Speaker, input: Json, key: string, hasGetBlocks: boolean) {
   const { file, edits, since, dryRun, key: supplied } = patchNote.input.check(input, "input");
   if (dryRun || supplied !== undefined) throw new Refusal("invalid", {
     zh: "只需提供笔记和修改内容，预演和防止重复写入由 Orbit 负责。",
@@ -56,8 +74,18 @@ async function previewNote(actor: Speaker, input: Json, key: string) {
   const { out } = await actor.call(patchNote, { file, edits, ...since !== undefined && { since }, key, dryRun: true });
   if (out.already) throw changed();
   change.fields.input.check(out, "out");
+  const goes = out.back.flatMap(edit => edit.text === undefined ? [] : [edit.text]);
+  const comes = edits.flatMap(edit => edit.text === undefined ? [] : [edit.text]);
   const before = textOf(out.back), after = textOf(edits);
-  return { input: change.fields.input.check({ file, edits, since: out.version, key }, "input"), since: out.version, back: out.back.length > 0, texts: { before, after } };
+  const fullNote = (await readNoteText(actor, file, hasGetBlocks)) ?? before;
+  const rewrites = riskOf({ note: fullNote, goes, comes });
+  return {
+    input: change.fields.input.check({ file, edits, since: out.version, key }, "input"),
+    since: out.version,
+    back: out.back.length > 0,
+    texts: { before, after },
+    rewrites,
+  };
 }
 
 function completed(step: Step, act: string | null, output: unknown): Step {
@@ -218,7 +246,7 @@ export class Changes implements Steps {
     if (!may.yes) throw new Refusal(may.code, may.says);
     const options: Options = { key, ...step.expect && { expect: step.expect.map(value => this.#latest(work, value as Revision)) } };
     const actor = await this.#actor(work.proposal, lifetime);
-    const note = operation === patchNote ? await previewNote(actor, input, key) : null;
+    const note = operation === patchNote ? await previewNote(actor, input, key, this.#operations.has(getBlocks.id)) : null;
     const used = note?.input ?? input;
     const { plan: preview, out } = await actor.call(operation, used, { ...options, dry: true });
     if (!preview) throw changed();
@@ -235,7 +263,7 @@ export class Changes implements Steps {
     const prepared = { actor, targets, operation, input: used, options: { ...options, plan: preview.seal }, preview, reversible };
     work.actions.set(n, prepared);
     const shown = digest(JSON.stringify([preview.says, preview.changes, used, note?.texts]));
-    work.steps[n] = { ...step, says: preview.says, texts: note?.texts ?? null, ...note && { noteSince: note.since }, ...preview.private && { privateResult: true }, because: this.#reasons(work, prepared), shown };
+    work.steps[n] = { ...step, says: preview.says, texts: note?.texts ?? null, ...note && { noteSince: note.since }, ...note?.rewrites && { rewrites: note.rewrites }, ...preview.private && { privateResult: true }, because: this.#reasons(work, prepared), shown };
   }
 
   async #perform(work: Work, allowed?: readonly number[]): Promise<Plan | undefined> {
