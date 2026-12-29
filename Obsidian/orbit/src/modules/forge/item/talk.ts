@@ -71,21 +71,39 @@ export function createTalkPart(
   let lastState = "";
   let sendToken = `${ctx.now()}:${Math.random().toString(36).slice(2, 10)}`;
 
-  const commentSender = (account: Account) => createComposerSender({
-    operation: createComment,
-    act: commentAct,
-    lineOf: session.lineOf,
-    speaker: stay,
-    build: text => ({ account, repository: repo, number, text }),
-  });
+  const commentSenders = new Map<string, ReturnType<typeof createComposerSender>>();
+  const reviewSenders = new Map<string, ReturnType<typeof createComposerSender>>();
+  const commentSender = (account: Account) => {
+    const id = `${account.host}:${account.login}:${account.connection}`;
+    let fn = commentSenders.get(id);
+    if (!fn) {
+      fn = createComposerSender({
+        operation: createComment,
+        act: commentAct,
+        lineOf: session.lineOf,
+        speaker: stay,
+        build: text => ({ account, repository: repo, number, text }),
+      });
+      commentSenders.set(id, fn);
+    }
+    return fn;
+  };
 
-  const reviewSender = (account: Account, head: string, base: string, verdict: "approve" | "changes") => createComposerSender({
-    operation: reviewPull,
-    act: reviewAct,
-    lineOf: session.lineOf,
-    speaker: stay,
-    build: text => ({ account, repository: repo, number, seen: { head, base }, verdict, text }),
-  });
+  const reviewSender = (account: Account, head: string, base: string, verdict: "approve" | "changes") => {
+    const id = `${account.host}:${account.login}:${account.connection}:${head}:${base}:${verdict}`;
+    let fn = reviewSenders.get(id);
+    if (!fn) {
+      fn = createComposerSender({
+        operation: reviewPull,
+        act: reviewAct,
+        lineOf: session.lineOf,
+        speaker: stay,
+        build: text => ({ account, repository: repo, number, seen: { head, base }, verdict, text }),
+      });
+      reviewSenders.set(id, fn);
+    }
+    return fn;
+  };
 
   const toggleReaction = (reaction: Reaction, currentlyMine: boolean) => async ({ event }: From) => {
     const account = session.account;
@@ -158,7 +176,7 @@ export function createTalkPart(
         icon: "external-link",
         label: words.openWeb,
         onPress: () => {
-          ctx.use(screens).here.win.peek().open(urlOf(repo, item, of), "_blank", "noopener,noreferrer");
+          ctx.use(screens).here.win.peek().open(urlOf(repo, item, of, session.host), "_blank", "noopener,noreferrer");
         },
       },
     ];

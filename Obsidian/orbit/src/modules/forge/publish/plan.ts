@@ -2,7 +2,8 @@ import { canRegisterPath, pagePrivacy, type FileKey, type FileRegister } from ".
 import { attempts, type Account } from "../../../contracts/forge-act.ts";
 import { checkNote, type PublishPlan, type Stop, type Ticked } from "../../../contracts/forge-publish.ts";
 import { projects, repository, type Project } from "../../../contracts/project.ts";
-import { digest, files, type Context, type Eye, type Files, type Of } from "../../../kernel/index.ts";
+import { surroundings } from "../../../contracts/services.ts";
+import { digest, files, Refusal, type Context, type Eye, type Files, type Of } from "../../../kernel/index.ts";
 import { isWhole, listTaken, outgo, type FileRef, type NoteRef, type Ways } from "../../../shared/outgoing.ts";
 import { allows } from "../display.ts";
 import { object } from "../facts.ts";
@@ -32,6 +33,7 @@ export interface BuiltPlan {
 
 const MAX_ISSUE_CHARS = 65_536;
 const MAX_MEDIA_BYTES = 50_000_000;
+const MAX_MOBILE_MEDIA_BYTES = 10_000_000;
 const BRANCH_PREFIX = "docs/";
 
 export function defaultTarget(text: string): string {
@@ -83,6 +85,15 @@ async function readCheckedText(store: Files, path: string, ctx: Context, eye: Ey
   const text = await store.read(info.path);
   if (isStaysHere(info.path, ctx, eye, fileReg)) return null;
   return text;
+}
+
+async function readCheckedBytes(store: Files, path: string, ctx: Context, eye: Eye, fileReg: FileRegister | undefined): Promise<Uint8Array | null> {
+  if (isStaysHere(path, ctx, eye, fileReg)) return null;
+  const info = store.get(path);
+  if (!info || info.folder) return null;
+  const data = await store.bytes(info.path);
+  if (isStaysHere(info.path, ctx, eye, fileReg)) return null;
+  return data;
 }
 
 function resolveVaultNote(vault: Files, fromPath: string, note: string): string | null {
@@ -257,6 +268,7 @@ export async function makePlan(
   const defaultTo = (input.to ? cleanPath(input.to) : prior?.to ? cleanPath(prior.to) : dirPrefix + safeSegment(path.split("/").pop() ?? "note.md")).slice(0, 1_000);
   const destDir = defaultTo.includes("/") ? defaultTo.slice(0, defaultTo.lastIndexOf("/") + 1) : "";
 
+  const mediaCap = ctx.has(surroundings) && ctx.use(surroundings).form !== "computer" ? MAX_MOBILE_MEDIA_BYTES : MAX_MEDIA_BYTES;
   if (validNote && store && as === "pull") {
     for (const wanted of alongSet) {
       const resolved = resolveVaultAsset(store, path, wanted);
@@ -266,9 +278,10 @@ export async function makePlan(
         continue;
       }
       try {
-        const bytes = await store.bytes(resolved);
+        const bytes = await readCheckedBytes(store, resolved, ctx, eye, fileReg);
+        if (bytes === null) { pushStop("stays-here"); continue; }
         totalAssetBytes += bytes.byteLength;
-        if (totalAssetBytes > MAX_MEDIA_BYTES) continue;
+        if (totalAssetBytes > mediaCap) continue;
         const assetDest = destDir + "assets/" + safeSegment(resolved.split("/").pop() ?? "file");
         assetBuffers.set(resolved, { path: resolved, bytes, dest: assetDest });
       } catch {}
@@ -348,6 +361,8 @@ export async function makePlan(
         if (!base && typeof infoObj.default_branch === "string" && infoObj.default_branch) base = infoObj.default_branch.slice(0, 255);
       } else if (repoReply.is === "refused" && repoReply.why === "denied") {
         pushStop("read-only");
+      } else if (repoReply.is === "refused" && repoReply.why === "account") {
+        pushStop("signed-out");
       }
       base ??= "main";
 
@@ -395,7 +410,9 @@ export async function makePlan(
           into = { number: intoNumber, head: null, state: "gone", changedThere: false };
         }
       }
-    } catch {}
+    } catch (err) {
+      if (err instanceof Refusal && err.code === "account") pushStop("signed-out");
+    }
   }
 
   let left: PublishPlan["left"] = null;
@@ -418,7 +435,7 @@ export async function makePlan(
   }));
 
   const sum = digest(JSON.stringify({
-    account, as, repository: chosenRepo, base, title, message, text: bodyText, ticked,
+    file, account, as, repository: chosenRepo, base, title, message, text: bodyText, ticked,
     files: plannedFiles.map(f => ({ to: f.to, bytes: f.bytes, sha: f.contentSha, there: f.there, blob: f.blob })),
     into: into ? { number: into.number, head: into.head, state: into.state, changedThere: into.changedThere } : null,
   }));

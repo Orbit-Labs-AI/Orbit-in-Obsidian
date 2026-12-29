@@ -1,5 +1,5 @@
 import { changed, type Problem } from "../../contracts/forge.ts";
-import { getPull, type Check, type Commit, type PullFile, type PullThread } from "../../contracts/forge-act.ts";
+import { copiesCleared, getPull, type Check, type Commit, type PullFile, type PullThread } from "../../contracts/forge-act.ts";
 import { repository } from "../../contracts/project.ts";
 import type { Context, Of } from "../../kernel/index.ts";
 import { object } from "./facts.ts";
@@ -96,7 +96,7 @@ async function fetchArrayPages(line: Line, startPath: string, signal: AbortSigna
     }
     let next = "";
     if (reply.link) {
-      try { next = nextPath(reply.link, path, page); }
+      try { next = nextPath(reply.link, path, page, line.base); }
       catch (error) {
         if (error instanceof Failure) return { ok: false as const, problem: "failed" as Problem, rows, partial: true };
         throw error;
@@ -139,7 +139,7 @@ async function collectCheckPages(
     }
     let next = "";
     if (reply.link) {
-      try { next = nextPath(reply.link, path, page); }
+      try { next = nextPath(reply.link, path, page, line.base); }
       catch { partial = true; problem ??= "failed"; break; }
     }
     if (!next || checks.length >= MAX_CHECKS || page >= 10) {
@@ -264,6 +264,7 @@ export class PullReader {
         }
       }
     });
+    ctx.hear(copiesCleared, () => { this.#cache.clear(); });
   }
 
   clear() { this.#cache.clear(); }

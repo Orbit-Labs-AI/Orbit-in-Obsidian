@@ -1,4 +1,4 @@
-import { fileRegister, type FileKey, type FileRegister } from "../../../contracts/document.ts";
+import { fileRegister, pagePrivacy, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { listPublished, publications, recordPublication, type PublicationKey, type Ticked } from "../../../contracts/forge-publish.ts";
 import { projects } from "../../../contracts/project.ts";
 import { digest, files, type Context, type Eye, type Look, type Of, type Rec, type Write } from "../../../kernel/index.ts";
@@ -107,10 +107,11 @@ export async function listPublishedNotes(ctx: Context, input: Of<typeof listPubl
   for (const row of rows) {
     const currentPath = resolvePath(row, fileReg, eye, ctx);
     let changed: "no" | "yes" | "unknown" = "unknown";
-    if (row.sum && currentPath && store && (!fileReg || fileReg.privacy(currentPath, eye) !== "private")) {
+    const hidden = (p: string) => (fileReg ? fileReg.privacy(p, eye) : pagePrivacy(ctx.workspace, p)) === "private";
+    if (row.sum && currentPath && store && !hidden(currentPath)) {
       try {
         const raw = await store.read(currentPath);
-        changed = noteDigest(raw, row.ticked ?? undefined) === row.sum ? "no" : "yes";
+        changed = hidden(currentPath) ? "unknown" : noteDigest(raw, row.ticked ?? undefined) === row.sum ? "no" : "yes";
       } catch {
         changed = "unknown";
       }

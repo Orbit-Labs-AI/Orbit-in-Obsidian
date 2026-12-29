@@ -167,6 +167,7 @@ export class DeviceAccess {
         return this.#scope(who, stop, "program:" + path);
       };
       return {
+        ...(service.windows !== undefined ? { windows: service.windows } : {}),
         run: async (command, stop) => {
           const probe = command.args.length === 1 && (command.args[0] === "--version" || command.args[0] === "--list-models")
             && !command.env && !command.input && !command.cwd;

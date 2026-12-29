@@ -1,4 +1,5 @@
 import { changed } from "../../contracts/forge.ts";
+import { copiesCleared } from "../../contracts/forge-act.ts";
 import type { Context, Point } from "../../kernel/index.ts";
 import type { Session } from "./session.ts";
 
@@ -23,10 +24,13 @@ const GONE_MS = 600_000, REUSE_MS = 3_600_000, MOST_MEMO = 200;
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max = 4_000): string => typeof v === "string" ? v.slice(0, max) : "";
 
-export function cardTarget(raw: string): CardTarget | null {
+export function cardTarget(raw: string, host = "github.com"): CardTarget | null {
   let u: URL;
   try { u = new URL(String(raw || "").trim()); } catch { return null; }
-  if (u.protocol !== "https:" || !/^(?:www\.)?github\.com$/i.test(u.hostname) || u.username || u.password) return null;
+  const target = host.toLowerCase();
+  const actual = u.hostname.toLowerCase();
+  const hostMatch = target === "github.com" ? actual === "github.com" || actual === "www.github.com" : actual === target;
+  if (u.protocol !== "https:" || !target || !hostMatch || u.username || u.password) return null;
   const [owner = "", rawName = "", kind, ref = "", ...rest] = u.pathname.split("/").filter(Boolean);
   const name = rawName.replace(/\.git$/i, "");
   if (!/^[A-Za-z0-9-]{1,39}$/.test(owner) || !/^[A-Za-z0-9._-]{1,100}$/.test(name) || /^\.{1,2}$/.test(name)) return null;
@@ -83,6 +87,7 @@ export function gitHubCards(context: Context, session: Session): GitHubSource {
     if (conn !== memoConn) { memoConn = conn; memo.clear(); gone.clear(); running.clear(); }
   };
   context.hear(changed, value => { if (value.reset && !value.repository) { memo.clear(); gone.clear(); running.clear(); } });
+  context.hear(copiesCleared, () => { memo.clear(); gone.clear(); running.clear(); });
 
   const goneHit = (at: CardTarget, now: number): GitHubLookupHit | null => {
     const g = gone.get(`${session.account?.connection ?? 0}|${cardKey(at)}`);
@@ -108,8 +113,9 @@ export function gitHubCards(context: Context, session: Session): GitHubSource {
   return {
     connected: () => Boolean(session.account),
     lookup(url) {
-      const at = cardTarget(url);
-      if (!at || !session.account) return null;
+      const identity = session.account;
+      const at = identity ? cardTarget(url, identity.host) : null;
+      if (!at || !identity) return null;
       clearForNewConnection();
       const now = context.now();
       if (goneHit(at, now)) return null;
@@ -122,11 +128,10 @@ export function gitHubCards(context: Context, session: Session): GitHubSource {
       return (card.fetchedAt ?? 0) >= (copy.fetchedAt ?? 0) ? card : copy;
     },
     fetchCard(url, options) {
-      const at = cardTarget(url);
-      if (!at) return Promise.resolve(null);
       clearForNewConnection();
       const identity = session.account;
-      if (!identity) return Promise.resolve(null);
+      const at = identity ? cardTarget(url, identity.host) : null;
+      if (!at || !identity) return Promise.resolve(null);
       const now = context.now(), g = goneHit(at, now);
       if (g) return Promise.resolve(g);
       const key = `${identity.connection}|${cardKey(at)}`;

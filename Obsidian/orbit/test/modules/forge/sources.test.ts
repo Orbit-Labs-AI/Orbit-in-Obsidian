@@ -5,6 +5,7 @@ import { Work } from "../../../src/kernel/work.ts";
 import type { Speaker } from "../../../src/kernel/index.ts";
 import { World, Device } from "../../kit/world/world.ts";
 import { normalizeBase, defaultBase } from "../../../src/modules/forge/connection/host.ts";
+import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { probe } from "../../../src/modules/forge/connection/sources.ts";
 
 test("only an HTTPS API with an unambiguous origin and path may receive the token", () => {
@@ -51,5 +52,9 @@ for (const source of ["gh", "git"] as const) for (const windows of [true, false]
   await world.run(at + 3000);
   assert.equal(await promise, undefined);
   assert.equal(scheduler.open.timers, 0);
+  const bound = new DeviceAccess().processes(service).for({
+    module: "forge", operation: "forge.open", pressed: false, signal: end.signal, takePress: () => false,
+  } as never);
+  assert.equal(bound.windows, windows);
   end.abort();
 });

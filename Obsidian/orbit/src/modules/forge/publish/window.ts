@@ -1,3 +1,4 @@
+import { attempts, settleAttempt } from "../../../contracts/forge-act.ts";
 import { checkNote, openPublish, publishAs, publishNote, publishSteps, stops as stopText, type PublishPlan, type Stop, type Ticked } from "../../../contracts/forge-publish.ts";
 import { openGitHub } from "../../../contracts/forge.ts";
 import type { Context, Of, Stay } from "../../../kernel/index.ts";
@@ -142,9 +143,12 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         message: plan.message,
         sum: plan.sum,
       };
-      const seed = useResume.peek() && plan.left?.sameWords ? plan.left.attempt : String(ctx.now());
+      if (!useResume.peek() && plan.left) {
+        const row = stay.get(attempts, plan.left.attempt);
+        if (row) try { await stay.call(settleAttempt, { attempt: plan.left.attempt }, { expect: row.$.revision }); } catch {}
+      }
       const call = stay.call(publishNote, req, {
-        key: keyOf(publishNote, req, seed),
+        key: keyOf(publishNote, req, String(ctx.now())),
         press: ui.pressed(from.event),
       });
       for await (const step of call) {

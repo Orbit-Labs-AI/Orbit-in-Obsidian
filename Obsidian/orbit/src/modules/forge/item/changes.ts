@@ -233,7 +233,7 @@ export function createChangesPart(
     const active = tab.value;
     const isBusy = !!loading.value[active];
     const err = errors.value[active];
-    const prUrl = urlOf(repo, item);
+    const prUrl = urlOf(repo, item, undefined, session.host);
     const currentHead = item.facts?.pull?.head ?? null;
     const staleFiles = !!currentHead && !!filesHead.value && filesHead.value !== currentHead;
 

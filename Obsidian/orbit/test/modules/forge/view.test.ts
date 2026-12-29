@@ -30,7 +30,7 @@ test("filter by kind, state and every search term; closed includes merged", { ta
   assert.deepEqual(filter("", "all", "merged"), [2]);
 });
 
-test("foreign text never loads images or opens an active URL; issue and pull URLs use the project, not response HTML", { tags: ["forge.safe-text"] }, () => {
+test("foreign text never loads images or opens an active URL; issue and pull URLs use the project, not response HTML", { tags: ["forge.safe-text", "forge.copy-open"] }, () => {
   const body = "![a](https://example.org/diagram.svg) <script>throw 1</script> " +
     "![trap](javascript:alert(1)) ![b](data:image/png,hi) <img src='https://example.org/raw.jpg'>";
   const links = foreign(body);
@@ -42,7 +42,7 @@ test("foreign text never loads images or opens an active URL; issue and pull URL
   assert.equal(newPullUrl("Owner/Repo"), "https://github.com/Owner/Repo/compare");
 });
 
-test("mine filter, folder-to-project switcher and ribbon/folder entry ways work cleanly", { tags: ["forge.switch-project", "forge.health", "forge.keyboard", "forge.new-item"] }, () => {
+test("mine filter, folder-to-project switcher and ribbon/folder entry ways work cleanly", { tags: ["forge.view", "forge.switch-project", "forge.health", "forge.keyboard", "forge.new-item"] }, () => {
   const mineItems: Item[] = [
     { ...base, number: 10, facts: { created: base.updated, locked: false, mine: true, assignees: ["alice"], labels: [], reactions: [] } },
     { ...base, number: 11, facts: { created: base.updated, locked: false, mine: false, assignees: ["bob"], labels: [], reactions: [] } },

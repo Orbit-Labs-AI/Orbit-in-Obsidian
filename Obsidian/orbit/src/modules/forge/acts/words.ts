@@ -46,7 +46,7 @@ export async function scanPages(line: Line, startPath: string, signal: AbortSign
     }
     let next = "";
     if (reply.link) {
-      try { next = nextPath(reply.link, path, page); }
+      try { next = nextPath(reply.link, path, page, line.base); }
       catch (error) {
         if (error instanceof Failure) throw refuse(uncertain ? "unsure" : "refused");
         throw error;

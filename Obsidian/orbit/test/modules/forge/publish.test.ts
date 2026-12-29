@@ -193,4 +193,32 @@ test("publish as issue creates and updates the same issue, flags changedThere, a
   }));
   const all = (await world.finish(me().call(listPublished, {}))).out.published;
   assert.equal(all.length, 2);
+
+  vault.put("resume.md", "# Resume Note\nSame words for resume.");
+  const { out: { file: rFile } } = await world.finish(me().call(ensureFile, { path: "resume.md" }));
+  const rPlan = (await world.finish(me().call(checkNote, { path: "resume.md", as: "pull" }))).out;
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname.endsWith("/pulls") && ans.status === 201) return response(503);
+    if (url.pathname.endsWith("/pulls") && ans.status === 200) return response(200, []);
+    return ans;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file: rFile, path: "resume.md", as: "pull", repository: repo,
+    to: rPlan.files[0]!.to, title: rPlan.title, sum: rPlan.sum,
+  }, { key: "initial-window-key", press: press() })), { code: "unsure" });
+  delete fake.intercept;
+  const commitsBefore = fake.requests.filter(r => r.path.endsWith("/git/commits") && r.method === "POST").length;
+  const afterFail = (await world.finish(me().call(checkNote, { path: "resume.md", as: "pull" }))).out;
+  assert.ok(afterFail.left?.attempt);
+  assert.equal(afterFail.left?.sameWords, true);
+  assert.ok(afterFail.left?.branch);
+  const resumed = await world.finish(me().call(publishNote, {
+    account: account(), file: rFile, path: "resume.md", as: "pull", repository: repo,
+    to: afterFail.files[0]!.to, title: afterFail.title, sum: afterFail.sum,
+  }, { key: afterFail.left!.attempt, press: press() }));
+  assert.equal(resumed.out.as, "pull");
+  const commitsAfter = fake.requests.filter(r => r.path.endsWith("/git/commits") && r.method === "POST").length;
+  assert.equal(commitsAfter, commitsBefore);
+  const afterDone = (await world.finish(me().call(checkNote, { path: "resume.md", as: "pull" }))).out;
+  assert.equal(afterDone.left, null);
 });

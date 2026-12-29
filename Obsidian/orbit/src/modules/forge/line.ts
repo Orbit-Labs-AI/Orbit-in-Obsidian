@@ -24,15 +24,18 @@ type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 type Timing = Pick<Context, "work" | "now" | "signal">;
 const no = (why: Exclude<ActRefusal, "unsure">, wait: { readonly says?: string; readonly until?: number } = {}): Reply => ({ is: "refused", why, ...wait });
 
+function scrubMessage(raw: string, secret: string): string | undefined {
+  if (!raw || (secret && raw.includes(secret))) return undefined;
+  const clean = raw.replace(/[\x00-\x1f\x7f]/g, " ").trim();
+  if (!clean || (secret && clean.includes(secret))) return undefined;
+  return clean.slice(0, 300);
+}
+
 function messageOf(text: string, secret: string): string | undefined {
   if (!text) return undefined;
   try {
     const parsed = JSON.parse(text) as { message?: unknown };
-    if (typeof parsed?.message === "string") {
-      const clean = parsed.message.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 300);
-      if (!clean || (secret && clean.includes(secret))) return undefined;
-      return clean;
-    }
+    if (typeof parsed?.message === "string") return scrubMessage(parsed.message, secret);
   } catch {}
   return undefined;
 }
@@ -151,7 +154,8 @@ export class Wire {
           }
           if (result?.errors?.length) {
             const types = result.errors.map(error => String(error.type ?? "").toUpperCase());
-            const says = result.errors.map(error => error.message).find(Boolean)?.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 300);
+            const rawSays = result.errors.map(error => error.message).find(Boolean);
+            const says = typeof rawSays === "string" ? scrubMessage(rawSays, this.#token) : undefined;
             if (types.includes("FORBIDDEN")) return no("denied", says ? { says } : {});
             if (types.includes("NOT_FOUND")) return no("missing", says ? { says } : {});
             if (types.includes("UNPROCESSABLE")) return no("refused", says ? { says } : {});
@@ -177,6 +181,7 @@ export class Wire {
     };
     return {
       account: Object.freeze({ ...account }),
+      base: this.base,
       get: (path, signal, background) => ask("GET", path, signal, undefined, background),
       send: (method, path, body, signal) => ask(method, path, signal, body),
       graph: (query, variables, signal, background) => ask("POST", "/graphql", signal, { query, variables }, background),

@@ -86,7 +86,7 @@ export function createPublishedTab(ctx: Context, stay: Stay, signal: AbortSignal
             id: "github",
             icon: "external-link",
             label: words.openGitHub,
-            onPress: () => { ui.here.win.peek().open(urlOf(row.repository, { kind: row.as, number: row.number }), "_blank", "noopener,noreferrer"); },
+            onPress: () => { ui.here.win.peek().open(urlOf(row.repository, { kind: row.as, number: row.number }, undefined, row.host), "_blank", "noopener,noreferrer"); },
           },
         ],
         onOpen: row => row.path

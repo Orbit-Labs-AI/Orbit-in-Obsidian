@@ -9,7 +9,8 @@ import { Orbit } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
-import type { GitHubSource } from "../../../src/modules/forge/cards.ts";
+import { cardTarget, type GitHubSource } from "../../../src/modules/forge/cards.ts";
+import { clearCopies } from "../../../src/contracts/forge-act.ts";
 
 const githubSourcePoint = point<Record<never, never>, GitHubSource>({
   id: "card.github-sources", feature: "forge.cards", name: { zh: "GitHub 链接卡片来源", en: "GitHub link card source" },
@@ -151,4 +152,8 @@ test("card source works on a phone with the person's token", { tags: ["forge.car
   assert.equal(h.source.connected(), true);
   const hit = await h.source.fetchCard(`https://github.com/${repo}/pull/1`);
   assert.ok(hit && hit.title === "Private pull card title");
+  assert.equal(cardTarget(`https://github.com/${repo}/pull/1`, "ghe.example.com"), null);
+  assert.equal(cardTarget(`https://ghe.example.com/${repo}/pull/1`, "ghe.example.com")?.number, 1);
+  await h.settle(h.orbit.me.call(clearCopies, {}));
+  assert.equal(h.source.lookup(`https://github.com/${repo}/pull/1`), null);
 });

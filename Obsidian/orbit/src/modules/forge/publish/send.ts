@@ -57,6 +57,8 @@ function encodePublishMark(mark: PublishMark): Record<string, Json> {
   };
 }
 
+const encodeRef = (ref: string): string => ref.split("/").map(encodeURIComponent).join("/");
+
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
@@ -84,16 +86,21 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
         const first = built.plan.stops[0]!;
         throw new Refusal(first, stopWords[first]);
       }
-      if (built.plan.file !== input.file && built.plan.sum !== input.sum) {
-        throw refuse("changed", { now: { sum: built.plan.sum, stops: built.plan.stops } });
-      }
-      if (built.plan.sum !== input.sum) {
-        throw refuse("changed", { now: { sum: built.plan.sum, into: built.plan.into } });
+      if (built.plan.file !== input.file || built.plan.sum !== input.sum) {
+        throw refuse("changed", { now: { sum: built.plan.sum, into: built.plan.into, stops: built.plan.stops } });
       }
 
       const repo = built.plan.repository!;
       const base = built.plan.base ?? "main";
-      const attemptKey: AttemptKey = `attempt:${digest(turn.key)}`;
+      const ownKey: AttemptKey = `attempt:${digest(turn.key)}`;
+      const ownMark = parsePublishMark(turn.get(attempts, ownKey)?.mark);
+      const leftKey = !ownMark && built.plan.left?.sameWords ? built.plan.left.attempt : null;
+      const leftMark = leftKey ? parsePublishMark(turn.get(attempts, leftKey)?.mark) : null;
+      const attemptKey: AttemptKey = leftKey && leftMark && leftMark.file === input.file
+        && leftMark.repository.toLowerCase() === repo.toLowerCase()
+        && leftMark.contentSum === built.contentSum
+        ? leftKey
+        : ownKey;
       const readMark = (): PublishMark | null => parsePublishMark(turn.get(attempts, attemptKey)?.mark);
       const keep = async (mark: PublishMark) => {
         await turn.call(keepAttempt, { attempt: attemptKey, mark: encodePublishMark(mark) });
@@ -130,7 +137,7 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
 
           let baseSha = built.plan.into?.state === "open" ? built.plan.into.head ?? "" : "";
           if (!baseSha) {
-            const refReply = await line.get(`/repos/${repo}/git/ref/heads/${base}`, turn.signal);
+            const refReply = await line.get(`/repos/${repo}/git/ref/heads/${encodeRef(base)}`, turn.signal);
             const refData = object(answered(refReply));
             const obj = refData.object && typeof refData.object === "object" ? refData.object as RecordOf : {};
             baseSha = String(obj.sha ?? "");
@@ -176,11 +183,12 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
 
           const updatingOpen = built.plan.into?.state === "open";
           if (updatingOpen && branch) {
-            const existingRef = await line.get(`/repos/${repo}/git/ref/heads/${branch}`, turn.signal);
+            const branchRef = encodeRef(branch);
+            const existingRef = await line.get(`/repos/${repo}/git/ref/heads/${branchRef}`, turn.signal);
             const curSha = existingRef.is === "done" && existingRef.data && typeof existingRef.data === "object"
               ? String(((existingRef.data as RecordOf).object as RecordOf | undefined)?.sha ?? "") : "";
             if (curSha !== commitSha) {
-              const patchReply = await line.send("PATCH", `/repos/${repo}/git/refs/heads/${branch}`, {
+              const patchReply = await line.send("PATCH", `/repos/${repo}/git/refs/heads/${branchRef}`, {
                 sha: commitSha, force: false,
               }, turn.signal);
               if (patchReply.is === "refused") {
@@ -188,7 +196,7 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
                 throw refuse(patchReply.why === "refused" ? "changed" : patchReply.why, patchReply);
               }
               if (patchReply.is !== "done") {
-                const recheck = await line.get(`/repos/${repo}/git/ref/heads/${branch}`, turn.signal);
+                const recheck = await line.get(`/repos/${repo}/git/ref/heads/${branchRef}`, turn.signal);
                 const nowSha = recheck.is === "done" && recheck.data && typeof recheck.data === "object"
                   ? String(((recheck.data as RecordOf).object as RecordOf | undefined)?.sha ?? "") : "";
                 if (nowSha !== commitSha) throw refuse("unsure");
@@ -199,7 +207,8 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
               : branchCandidates(baseTitle(input.path), new Date(ctx.now()));
             let createdBranch = "";
             for (const cand of candidates) {
-              const checkRef = await line.get(`/repos/${repo}/git/ref/heads/${cand}`, turn.signal);
+              const candRef = encodeRef(cand);
+              const checkRef = await line.get(`/repos/${repo}/git/ref/heads/${candRef}`, turn.signal);
               if (checkRef.is === "done") {
                 const curSha = String(((object(checkRef.data).object ?? {}) as RecordOf).sha ?? "");
                 if (curSha === commitSha) { createdBranch = cand; break; }
@@ -210,13 +219,13 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
               }, turn.signal);
               if (refReply.is === "done") { createdBranch = cand; break; }
               if (refReply.is === "refused" && refReply.why === "refused") {
-                const after = await line.get(`/repos/${repo}/git/ref/heads/${cand}`, turn.signal);
+                const after = await line.get(`/repos/${repo}/git/ref/heads/${candRef}`, turn.signal);
                 const curSha = after.is === "done" ? String(((object(after.data).object ?? {}) as RecordOf).sha ?? "") : "";
                 if (curSha === commitSha) { createdBranch = cand; break; }
                 continue;
               }
               if (refReply.is === "refused") { await settle(); throw refuse(refReply.why, refReply); }
-              const after = await line.get(`/repos/${repo}/git/ref/heads/${cand}`, turn.signal);
+              const after = await line.get(`/repos/${repo}/git/ref/heads/${candRef}`, turn.signal);
               const curSha = after.is === "done" ? String(((object(after.data).object ?? {}) as RecordOf).sha ?? "") : "";
               if (curSha === commitSha) { createdBranch = cand; break; }
               throw refuse("unsure");
@@ -231,6 +240,12 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
 
         if (!number) {
           yield "item";
+          const itemGuard = await makePlan(ctx, session, checkInput, turn, { confirmedAccount: input.account });
+          if (itemGuard.plan.stops.length > 0) {
+            const first = itemGuard.plan.stops[0]!;
+            await settle();
+            throw new Refusal(first, stopWords[first]);
+          }
           if (built.plan.into?.state === "open") {
             number = built.plan.into.number;
           } else {
