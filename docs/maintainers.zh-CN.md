@@ -136,15 +136,15 @@
 
 ## 旧多插件档案（只读）
 
-以下页面保留下来“只为”让迁移查阅和历史链接仍能打开，描述的是已退休的多插件代码，不代表统一插件行为。各主题的替代页面列在归档索引（`docs/archive/README.zh-CN.md`）中。
+以下页面保留下来“只为”让迁移查阅和历史链接仍能打开，描述的是已退休的多插件代码，不代表统一插件行为。各主题的替代页面列在归档索引（`docs/archive/README.md`）中。
 
 | 旧版页面（已归档） | 原主题 |
 | --- | --- |
-| 旧版智能体桥接（`docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.zh-CN.md`） | 已退休的 `agent.mjs` 桥接请求格式 |
-| 旧版架构说明（`docs/archive/legacy-dev23/agent-orbit-collab/architecture.zh-CN.md`） | 多插件包目录结构与打包方式 |
-| 旧版平台笔记（`docs/archive/legacy-dev23/agent-orbit-collab/platform-notes.zh-CN.md`） | 观察记录的旧版 Obsidian、Electron 和 Git 行为 |
-| 旧版存储契约（`docs/archive/legacy-dev23/agent-orbit-collab/contract/store.zh-CN.md`） | 旧存储位置与保留规则 |
-| 旧版团队文件契约（`docs/archive/legacy-dev23/agent-orbit-collab/contract/team-files.zh-CN.md`） | 旧共享设置、受保护文件与维护者信任规则 |
-| 旧版成员维护者指南（`docs/archive/legacy-dev23/human-orbit-collab/zh-CN/orbit-collab/maintainers.md`） | 已退休的 10 插件维护者手册 |
+| 旧版智能体桥接（`docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.md`） | 已退休的 `agent.mjs` 桥接请求格式 |
+| 旧版架构说明（`docs/archive/legacy-dev23/agent-orbit-collab/architecture.md`） | 多插件包目录结构与打包方式 |
+| 旧版平台笔记（`docs/archive/legacy-dev23/agent-orbit-collab/platform-notes.md`） | 观察记录的旧版 Obsidian、Electron 和 Git 行为 |
+| 旧版存储契约（`docs/archive/legacy-dev23/agent-orbit-collab/contract/store.md`） | 旧存储位置与保留规则 |
+| 旧版团队文件契约（`docs/archive/legacy-dev23/agent-orbit-collab/contract/team-files.md`） | 旧共享设置、受保护文件与维护者信任规则 |
+| 旧版成员维护者指南（`docs/archive/legacy-dev23/human-orbit-collab/en-US/orbit-collab/maintainers.md`） | 已退休的 10 插件维护者手册 |
 
 保留在 `Obsidian/orbit/` 旁边的共享旧包，以及标注了归档横幅的退休包： [Orbit Collab Core](../Obsidian/orbit-collab-core/README.md)、[Orbit Core](../Obsidian/orbit-core/README.md) 与 [测试工具包](../Obsidian/orbit-testkit/README.md)。现行统一插件源码只在 [Obsidian/orbit/](../Obsidian/orbit/) 中。

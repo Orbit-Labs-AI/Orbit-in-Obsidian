@@ -146,7 +146,7 @@ Orbit in Obsidian 把笔记、任务与看板、原文评论、仅限人做的�
 
 ## 已归档与被取代的页面
 
-统一插件之前的旧页面（包括旧多插件使用指南和历史设计契约）保存在 `docs/archive/README.zh-CN.md` 下，归档 README 标明各自的适用截止日期和现行替代页面。当前产品行为一律以上方列出的现行页面和 `Obsidian/orbit/src/contracts/` 中的声明为准，绝不要以归档文档为准。
+统一插件之前的旧页面（包括旧多插件使用指南和历史设计契约）保存在 `docs/archive/README.md` 下，归档 README 标明各自的适用截止日期和现行替代页面。当前产品行为一律以上方列出的现行页面和 `Obsidian/orbit/src/contracts/` 中的声明为准，绝不要以归档文档为准。
 
 <!-- markdownlint-disable MD033 -->
 

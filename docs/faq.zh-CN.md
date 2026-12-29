@@ -70,7 +70,7 @@ Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向
 
 ## 原来各个插件的使用指南在哪里？
 
-统一插件的现行指南位于 [docs/README.md](README.zh-CN.md)、[guide/](guide/start.zh-CN.md)、[reference/](reference/README.zh-CN.md) 和 [wiki/](wiki/README.zh-CN.md)。旧多插件成员指南与智能体契约（原 `docs/human/` 和 `docs/agent/orbit-collab/`）已归档到 `docs/archive/legacy-dev23/` 下，由 `docs/archive/README.zh-CN.md` 统一索引；旧插件文件夹保留在 `Obsidian/orbit/` 旁边并标注为已归档。请勿在统一插件上照旧指南操作。
+统一插件的现行指南位于 [docs/README.md](README.zh-CN.md)、[guide/](guide/start.zh-CN.md)、[reference/](reference/README.zh-CN.md) 和 [wiki/](wiki/README.zh-CN.md)。旧多插件成员指南与智能体契约（原 `docs/human/` 和 `docs/agent/orbit-collab/`）已归档到 `docs/archive/legacy-dev23/` 下，由 `docs/archive/README.md` 统一索引；旧插件文件夹保留在 `Obsidian/orbit/` 旁边并标注为已归档。请勿在统一插件上照旧指南操作。
 
 ## 怎样彻底卸载 Orbit 或清理测试凭据？
 
