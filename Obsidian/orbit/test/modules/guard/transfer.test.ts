@@ -1,10 +1,11 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
+import { keptVersions, listKept, restoreKept, showKept, type KeptVersions } from "../../../src/contracts/guard.ts";
 import { explained } from "../../../src/modules/config/stay.ts";
 import { problemOf } from "../../../src/modules/config/value.ts";
 import { splitSentence } from "../../../src/modules/config/sentence.ts";
-import { updateSettings, type Json } from "../../../src/kernel/index.ts";
+import { offer, updateSettings, type Json } from "../../../src/kernel/index.ts";
 import { decode, encode } from "../../kernel/store/adapter.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -15,9 +16,9 @@ const signal = new AbortController().signal;
 const file = (path: string, more: Partial<Moving> = {}): Moving =>
   ({ path, tracked: false, ignored: false, gone: false, ...more });
 
-async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean, person = kind === "solo" ? "me" : "ada") {
+async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean, person = kind === "solo" ? "me" : "ada", versions?: KeptVersions) {
   const device = new Device(world, modules.filter(m => m.of.id === "guard"), "me", sent ? { carrier: carrier(sent) } : {});
-  device.setup = () => ({ person, workspace: { kind, name: "Vault" } });
+  device.setup = () => ({ person, services: versions ? [offer(keptVersions, versions)] : [], workspace: { kind, name: "Vault" } });
   const orbit = await device.open();
   t.after(() => device.close());
   let guard: Guard | undefined;
@@ -31,6 +32,48 @@ async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new 
     world.finish(orbit.me.call(decideDeletions, { batch, action }, { press: orbit.press() }));
   return { guard, device, orbit, set, world, status, decide };
 }
+
+test("hidden, private, archived and chosen paths are read-only for Orbit, not excluded from receipt", { tags: ["guard.excluded-folders"] }, async t => {
+  const world = new World(), device = new Device(world, modules.filter(m => ["guard", "document"].includes(m.of.id)));
+  const orbit = await device.open();
+  t.after(() => device.close());
+  let guard: Guard | undefined;
+  orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
+  await world.finish(orbit.still());
+  ok(guard);
+  for (const path of ["A/.meta/Q.md", "A/ARCHIVED/Q.md", "A/Archives/Q.md", "归档/Q.md", "Private/Q.md", "A/私有/Q.md", "Templates/Q.md"])
+    strictEqual(guard.excluded(path), true, path);
+  strictEqual(guard.excluded("A/Archive report.md"), false);
+  const set = (layer: "device" | "team", names: string[]) => world.finish(orbit.me.call(updateSettings, {
+    for: layer, set: { "document.excluded-folders": names },
+  }));
+  await set("team", ["Work/Été"]);
+  await set("device", ["旧稿"]);
+  strictEqual(guard.excluded("WORK\\e\u0301te\u0301\\X.MD"), true);
+  strictEqual(guard.excluded("Work/Été 2/X.md"), false);
+  strictEqual(guard.excluded("旧稿/X.md"), true);
+  strictEqual(guard.excluded("Templates/Q.md"), false);
+  strictEqual((await guard.coming([file("旧稿/X.md"), file("Archive/Q.md")], signal)).size, 0);
+  await rejects(set("team", ["../outside"]));
+});
+
+test("incoming files ignore note exclusions but wait for a durable copy; reading one and returning it use the same service", { tags: ["guard.kept-versions"] }, async t => {
+  const world = new World(), path = "Archive/旧.md", calls: string[] = [];
+  const info = { id: "sample", at: new Date(world.now).toISOString(), bytes: 1, path, reason: "carrier" as const };
+  const { guard, orbit } = await open(t, "solo", world, undefined, "me", {
+    async keep(file, bytes, why) { calls.push([file, bytes[0], why].join(":")); },
+    async list() { return { count: 1, used: 1, limit: 9, versions: [info] }; },
+    async show(id, offset) { calls.push(id); return { info, offset, base64: "YQ==", text: "a" }; },
+    async restore(id) { calls.push(id); return info; },
+  });
+  await guard.beforeWrite(path, Uint8Array.of(97), "carrier");
+  deepStrictEqual((await world.finish(orbit.me.call(listKept, {}, { press: orbit.press() }))).out.versions, [info]);
+  strictEqual((await world.finish(orbit.me.call(showKept, { id: info.id }, { press: orbit.press() }))).out.base64, "YQ==");
+  await world.finish(orbit.me.call(restoreKept, { id: info.id }, { press: orbit.press() }));
+  deepStrictEqual(calls, [path + ":97:carrier", info.id, info.id]);
+  const other = await open(t);
+  await rejects(other.guard.beforeWrite(path, Uint8Array.of(97), "carrier"), { code: "off" });
+});
 
 test("only shareable paths cross between devices; Git exclusions still apply to tracked files", { tags: ["guard.private-folder"] }, async t => {
   const { guard } = await open(t);

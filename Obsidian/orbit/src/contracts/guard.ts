@@ -1,5 +1,5 @@
 import {
-  checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, setting, settings, shape, signal, text,
+  checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
 
@@ -87,6 +87,8 @@ export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: R
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
+  excluded(path: string): boolean;
+  beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
   delivered(direction: "going" | "coming"): void;
@@ -100,6 +102,47 @@ export const transferGuard = point<null, Guard>({
 });
 
 const count = whole(0, Number.MAX_SAFE_INTEGER);
+const versionId = text(100, { zh: "保留版本的编号", en: "ID of the kept version" });
+const version = shape({
+  id: versionId, path: text(4096), bytes: count, at: moment(),
+  reason: one({
+    carrier: { zh: "同步", en: "Sync" }, takeover: { zh: "接管", en: "Takeover" },
+    module: { zh: "编辑", en: "Edit" }, merge: { zh: "合并", en: "Merge" }, restore: { zh: "恢复", en: "Restore" },
+  }),
+});
+export type Version = Of<typeof version>;
+const keptList = shape({ versions: list(version, 100), count, used: count, limit: count });
+const keptCopy = shape({ info: version, offset: count, base64: text(65536), text: orNull(text(49152)) });
+export interface KeptVersions {
+  keep(path: string, previous: Uint8Array, reason: Version["reason"]): Promise<void>;
+  list(offset: number): Promise<Of<typeof keptList>>;
+  show(id: string, offset: number): Promise<Of<typeof keptCopy>>;
+  restore(id: string, signal: AbortSignal): Promise<Version>;
+}
+export const keptVersions = service<KeptVersions>("host.versions", {
+  zh: "本机的版本存储不可用。请先检查本机存储。", en: "Kept versions are unavailable. Check storage on this device.",
+}, ["guard"]);
+const kept = { feature: "guard.kept-versions", agent: "never", uses: [keptVersions] } as const;
+export const listKept = operation({
+  ...kept, id: "guard.list-versions", does: "read",
+  name: { zh: "列出保留版本", en: "List kept versions" },
+  what: { zh: "查看本机近 30 天保留的文件和已用空间，每次最多 100 个版本。", en: "List up to 100 versions kept on this device for 30 days and see how much space they use." },
+  input: shape({ offset: maybe(count) }), output: keptList, example: { input: {} },
+});
+export const showKept = operation({
+  ...kept, id: "guard.show-version", does: "read",
+  name: { zh: "查看保留版本", en: "Show a kept version" },
+  what: { zh: "从指定字节开始，最多读取 49152 个字节，返回原文预览和 Base64。", en: "Read up to 49152 bytes from the given offset as Base64, with a text preview when available." },
+  input: shape({ id: versionId, offset: maybe(count) }), output: keptCopy,
+});
+export const restoreKept = operation({
+  ...kept, id: "guard.restore-version", does: "reach",
+  name: { zh: "恢复保留版本", en: "Restore a kept version" },
+  what: { zh: "先保留当前文件，再把所选版本放回原处。", en: "Keep the current file first, then put the chosen version back at its original path." },
+  input: shape({ id: versionId }), output: version,
+  says: (_, language) => language === "zh" ? "恢复保留版本" : "Restore a kept version",
+});
+
 export const deletionLimit = setting({
   id: "guard.deletion-limit", feature: "guard.mass-deletion", type: whole(0, 100), normal: 100, for: "team",
   at: "sync/method", order: 30, level: "advanced",
@@ -157,9 +200,9 @@ export const setupFolder = {
 } as const;
 
 export const guardModule = contract({
-  id: "guard", name: { zh: "保护", en: "Protection" },
+  id: "guard", fixed: true, name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
-  operations: { decideDeletions, guardStatus },
+  operations: { decideDeletions, listKept, restoreKept, showKept, guardStatus },
   reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, filesHeld, policyChanged], points: [transferGuard],
   gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })],
 });

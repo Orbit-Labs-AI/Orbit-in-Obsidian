@@ -23,7 +23,25 @@ Obsidian Sync 不会询问 Orbit。即使用 Git 备份仓库，也要在 Obsidi
 
 只有本人可以在窗口中调用 `guard.deletions`，传入核对过的 `batch` 和选择的 `action`：`confirm` 确认删除，`restore` 让 Git 把现存版本复制回去。完全相同的传输在送达前可重试，无须再次确认。路径、版本、来源设备、方向或保护规则发生变化，或会话结束，决定即失效。智能体不能确认删除。
 
+## Orbit 不改动的笔记
+
+在**文件**的**排除的文件夹**（`document.excluded-folders`）中，填写相对于仓库根目录的路径。例如，`Work/Drafts` 包含其子文件夹，不包含 `Work/Drafts 2`。初始列表为 `Templates`、`Attachments`、`Tools`、`Memory`、`Guides` 和 `Collaboration`。隐藏文件夹、私有文件夹、归档目录、名为 `Archive`、`Archives`、`Archived` 或 `归档` 的文件夹，以及 Obsidian 忽略的笔记也受保护。Orbit 不在这些位置创建或修改笔记。你仍可阅读、输入和评论。这条规则不拦截来自其他设备的更改。
+
+## 取回文件
+
+Orbit 替换文件前，先在本机保留完整副本 30 天。任何同步方式都不会带走这些副本。如果本机空间不足，或保留副本将超过 512 MiB 或 20,000 个版本，文件保持原样。请腾出本机空间或等待旧版本过期。下次列出版本或成功保存时，会移除过期版本。
+
+以下操作都只能由本人使用，每次都要重新确认：
+
+1. `guard.list-versions` 按从新到旧的顺序列出路径、时间、大小、原因和 `id`。翻页时将 `offset` 增加 100。
+2. `guard.show-version` 接收 `id` 和可选的字节偏移量 `offset`，以 Base64 显示最多 49,152 个字节，能预览原文时也显示原文。
+3. 关闭笔记，把同一个 `id` 传给 `guard.restore-version`。Orbit 会先保留当前文件。如果 Orbit 无权写入该文件夹，仍可读取副本。
+
+[笔记写入](../../platform/pages/README.zh-CN.md)会单独保留每处冲突段落的位置和原文，直到解决冲突不再需要这些信息。它们并非完整文件版本。
+
 ## 同步方式的约定
+
+替换或移除已有文件前，先用原文件的确切字节调用 `guard.beforeWrite(path, previous, "carrier")`，等待完成，再检查原文件是否仍是这些字节。保存失败时，跳过这个文件并显示拒绝原因。交给笔记写入模块 `note` 方法的笔记由它处理。宿主启动前，接管流程使用同一本机存储调用 `keepVersion`，原因是 `takeover`。新文件没有先前版本。
 
 使用[保护模块](../../contracts/guard.ts)提供的 `transferGuard`。缺少保护模块就不能传输。在共享记录、消息或冲突中写入路径或内容之前，请先询问 `privacy(path)`。只有 `shared` 允许共享。查询不会改变待核对的删除。
 

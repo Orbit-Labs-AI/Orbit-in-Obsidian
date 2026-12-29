@@ -44,7 +44,7 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 ## 同步与备份
 
-[Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用，不改动已经检出的分支。[同步保护](src/modules/guard/README.zh-CN.md)介绍了私有文件夹、发送文件前必须完成的团队设置，以及本人如何核对删除。
+[Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用，不改动已经检出的分支。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
 
 ## 代码放在哪里
 

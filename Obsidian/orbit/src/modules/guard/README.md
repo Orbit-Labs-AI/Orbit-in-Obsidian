@@ -23,7 +23,25 @@ Orbit announces new holds once. Read `guard.status` for `setup`, the list of `he
 
 Only a person in the window can call `guard.deletions` with the reviewed `batch` and `action` set to `confirm` or `restore`. Restore asks Git to copy the surviving version back. A decision covers exact retries until delivery. It expires if the paths, versions, source devices, direction or policy change, or the session ends. An agent cannot approve a batch.
 
+## Notes Orbit leaves alone
+
+In **Files**, add vault-relative paths to **Excluded folders** (`document.excluded-folders`). For example, `Work/Drafts` covers its subfolders but not `Work/Drafts 2`. The initial folders are `Templates`, `Attachments`, `Tools`, `Memory`, `Guides` and `Collaboration`. Hidden folders, private folders, the archive, folders named `Archive`, `Archives`, `Archived` or `归档`, and notes Obsidian ignores are also protected. Orbit does not create or edit notes there. You can still read, type and comment. This rule does not stop incoming changes from another device.
+
+## Get a file back
+
+Orbit keeps the whole file on this device for 30 days before replacing it. No carrier takes these copies. If the device is full or the copies would exceed 512 MiB or 20,000 versions, the file stays as it is. Free space on the device or wait for older versions to expire. Expired versions are removed on the next listing or successful save.
+
+Only a person can use these operations, each with a fresh confirmation:
+
+1. `guard.list-versions` lists the path, time, size, reason and `id`, newest first. Increase `offset` by 100 for the next page.
+2. `guard.show-version` takes the `id` and an optional byte `offset`. It shows up to 49,152 bytes as Base64 with a text preview when possible.
+3. Close the note and pass the same `id` to `guard.restore-version`. Orbit first keeps the present file. If Orbit cannot write to this folder, the copy remains available to read.
+
+[Pages](../../platform/pages/README.md) keeps the location and wording of each disputed passage separately for as long as it needs them to resolve the clash. Those records are not whole-file versions.
+
 ## Carrier contract
+
+Before replacing or removing an existing file, await `guard.beforeWrite(path, previous, "carrier")` with the exact previous bytes, then check that those bytes are still current. If saving fails, leave that file alone and show the refusal. Pages handles notes handed to its `note` method. Before the host opens, takeover calls `keepVersion` with the same device storage and the reason `takeover`. New files have no previous version.
 
 Use the [guard](../../contracts/guard.ts) module’s `transferGuard` contribution. No guard means no transfer. Ask `privacy(path)` before exposing a path or its contents in a shared record, message or clash. Only `shared` is permission. This query does not change a review.
 
