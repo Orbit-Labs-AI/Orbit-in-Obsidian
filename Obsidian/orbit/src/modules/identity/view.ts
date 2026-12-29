@@ -18,7 +18,6 @@ import type {
   DeviceRow,
   ElsewhereEntry,
   Here,
-  LocalAgent,
   Place,
   Source,
 } from "../../contracts/identity.ts";
@@ -39,6 +38,7 @@ import {
   mount,
   Page,
   PlainField,
+  popover,
   s,
   Segmented,
   SettingIntro,
@@ -54,6 +54,13 @@ import {
 import { W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
+const NAME_LENGTH = 40;
+const OLD_ME = "old:personal:me";
+
+const nameProblem = (raw: string): Words | undefined => {
+  const now = raw.trim().length;
+  return now === 0 ? W.nameEmpty : now > NAME_LENGTH ? fill(W.nameLong, { length: NAME_LENGTH, now }) : undefined;
+};
 
 const deviceIcon = (form: DeviceRow["form"]): string =>
   form === "phone" ? "smartphone" : form === "tablet" ? "tablet" : "laptop";
@@ -98,9 +105,7 @@ const IdentityPage = component(
     const deviceRows = state<readonly DeviceRow[] | null>(null);
     const remotePlaces = state<readonly Place[]>([]);
     const error = state<unknown>(null);
-    const calledDraft = state("");
-    let lastLoadedCalled: string | null = null;
-    const oldMeLinked = state(false);
+    const oldMe = state<"mine" | "open" | null>(null);
     const localOpen = state(true);
     const remoteOpen = state(true);
     const devicesOpen = state(true);
@@ -119,10 +124,6 @@ const IdentityPage = component(
         hereData.value = hRes.out;
         deviceRows.value = dRes.out;
         remotePlaces.value = aRes.out;
-        if (lastLoadedCalled === null || calledDraft.peek() === lastLoadedCalled) {
-          calledDraft.value = hRes.out.called;
-        }
-        lastLoadedCalled = hRes.out.called;
         error.value = null;
       } catch (err) {
         if (!life.ended && at === refreshSerial) error.value = err;
@@ -140,8 +141,9 @@ const IdentityPage = component(
     };
 
     const syncOldLink = () => {
-      const row = stay.get(known, "old:personal:me");
-      oldMeLinked.value = row?.$.last.by?.person === stay.by.person && (row.answer === "words" || row.answer === "yes");
+      const row = stay.get(known, OLD_ME);
+      const answer = row?.$.last.by?.person === stay.by.person ? row.answer : null;
+      oldMe.value = answer === "words" || answer === "yes" ? "mine" : answer || focusSource === OLD_ME ? "open" : null;
     };
 
     surface.title(W.title);
@@ -153,51 +155,34 @@ const IdentityPage = component(
 
     const press = (from: From) => screen.pressed(from.event);
 
-    const openRenameDevice = (current: string) =>
-      Object.assign(
-        (from: From) => {
-          const draft = state(current);
-          return confirm({
-            title: W.renameDeviceTitle,
-            says: W.renameDeviceSays,
-            tone: "main",
-            also: h(PlainField, { label: W.nameField, value: draft, kind: "words", first: true }),
-            act: {
-              label: W.save,
-              onPress: async actFrom => {
-                const next = draft.peek().trim();
-                if (!next) return;
-                await stay.call(update, { device: next }, { press: press(actFrom) });
-                toast(ground, { text: W.savedToast });
-              },
-            },
-          })(from);
-        },
-        { opens: "dialog" as const },
-      );
-
-    const openRenameAgent = (agent: LocalAgent) =>
-      Object.assign(
-        (from: From) => {
-          const draft = state(agent.name);
-          return confirm({
-            title: fill(W.renameAgentTitle, { name: agent.name }),
-            says: W.renameAgentSays,
-            tone: "main",
-            also: h(PlainField, { label: W.nameField, value: draft, kind: "words", first: true }),
-            act: {
-              label: W.save,
-              onPress: async actFrom => {
-                const next = draft.peek().trim();
-                if (!next) return;
-                await stay.call(updateAgent, { agent: agent.id, name: next }, { press: press(actFrom) });
-                toast(ground, { text: W.savedToast });
-              },
-            },
-          })(from);
-        },
-        { opens: "dialog" as const },
-      );
+    const renaming = (current: string, save: (next: string, from: From) => PromiseLike<unknown>) =>
+      h(UnfoldingAction, {
+        icon: "pencil",
+        label: W.rename,
+        toward: "start",
+        onPress: Object.assign(
+          (from: From) => {
+            const label = fill(W.nameField, { name: current }), value = state(current);
+            return popover({
+              title: label,
+              head: "heard",
+              draw: close => h(PlainField, {
+                label,
+                value,
+                kind: "words",
+                place: "slip",
+                first: true,
+                validate: nameProblem,
+                onCommit: async (raw: string) => {
+                  await save(raw.trim(), from);
+                  close();
+                },
+              }),
+            })(from);
+          },
+          { opens: "dialog" as const },
+        ),
+      });
 
     const openRemove = (row: DeviceRow) =>
       confirm({
@@ -271,6 +256,7 @@ const IdentityPage = component(
       const removedRows = rows.filter(row => row.is === "gone");
       const halfPaired = trustedRows.find(row => row.is === "mine" && !row.knowsMe);
       const multi = rows.length > 1;
+      const asking = multi && info.key !== null;
       const nowMs = ground.clock.now();
       const silentRows = trustedRows.filter(row => row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
@@ -329,33 +315,22 @@ const IdentityPage = component(
         );
       }
 
-      if (!info.key) {
-        children.push(h(AlertBar, { tone: "warn", icon: "circle-alert", text: W.unsignedBar }));
-      }
-
       children.push(
         h(
           Disclosure,
-          { title: fill(W.localAgentsHead, { device: info.name }), open: localOpen },
+          { title: W.localAgentsHead, open: localOpen },
           info.agents.map(agent => {
             const paused = info.stoppedBy.length > 0 || info.restoredConflict;
-            const beside: Words = !info.key
-              ? W.agentUnsigned
-              : paused
-                ? W.agentPaused
-                : agent.answers
-                  ? W.agentOn
-                  : W.agentOff;
+            const beside: Words = paused ? W.agentPaused : agent.answers ? W.agentOn : W.agentOff;
             return h(
               SettingItemRow,
-              { key: agent.id, icon: "sparkles", name: asWritten(agent.name), beside },
+              { key: agent.id, icon: "sparkles", name: asWritten(agent.name), ...asking && { beside } },
               h(
                 ActionRow,
                 { label: asWritten(agent.name) },
-                h(Button, {
+                asking && h(Button, {
                   label: agent.answers ? W.turnOff : W.turnOn,
                   tone: agent.answers ? "quiet" : "main",
-                  blocked: !info.key ? W.agentUnsigned : undefined,
                   onPress: async from => {
                     await stay.call(
                       updateAgent,
@@ -364,19 +339,14 @@ const IdentityPage = component(
                     );
                   },
                 }),
-                h(UnfoldingAction, {
-                  icon: "pencil",
-                  label: W.rename,
-                  toward: "start",
-                  onPress: openRenameAgent(agent),
-                }),
+                renaming(agent.name, (name, from) => stay.call(updateAgent, { agent: agent.id, name }, { press: press(from) })),
               ),
             );
           }),
         ),
       );
 
-      if (multi || remotePlaces.value.length > 0) {
+      if (asking) {
         children.push(
           h(
             Disclosure,
@@ -469,21 +439,12 @@ const IdentityPage = component(
       }
 
       if (thisRow) {
-        const beside: Words = !thisRow.code
-          ? W.thisDeviceUnsigned
-          : multi
-            ? fill(W.thisDeviceCode, { code: thisRow.code })
-            : W.thisDevice;
+        const beside: Words = multi && thisRow.code ? fill(W.thisDeviceCode, { code: thisRow.code }) : W.thisDevice;
         deviceItems.push(
           h(
             SettingItemRow,
             { key: thisRow.source, icon: deviceIcon(thisRow.form), name: asWritten(thisRow.name), beside },
-            h(UnfoldingAction, {
-              icon: "pencil",
-              label: W.rename,
-              toward: "start",
-              onPress: openRenameDevice(thisRow.name),
-            }),
+            renaming(thisRow.name, (device, from) => stay.call(update, { device }, { press: press(from) })),
           ),
         );
       }
@@ -543,7 +504,7 @@ const IdentityPage = component(
       }
 
       if (!multi) {
-        children.push(h(SettingIntro, { text: W.oneDeviceHint }));
+        children.push(h(SettingIntro, { text: info.key ? W.oneDeviceHint : W.notYetHint }));
       }
 
       if (removedRows.length > 0) {
@@ -572,68 +533,32 @@ const IdentityPage = component(
         children.push(h(Disclosure, { title: W.removedDevices, open: removedOpen }, removedItems));
       }
 
-      const advancedChildren: Child[] = [
-        h(PlainField, { label: W.myNameLabel, note: W.myNameNote, value: calledDraft, kind: "words", place: "dialog" }),
-        h(
-          ActionRow,
-          { label: W.myNameLabel },
-          h(Button, {
-            label: W.save,
-            onPress: async from => {
-              const next = calledDraft.peek().trim();
-              lastLoadedCalled = next;
-              await stay.call(update, { called: next }, { press: press(from) });
-              toast(ground, { text: W.savedToast });
-            },
-          }),
-        ),
-        h(
-          SettingItemRow,
-          {
-            icon: "history",
-            name: W.oldRecordsName,
-            beside: oldMeLinked.value ? W.oldRecordsLinked : W.oldRecordsUnlinked,
-          },
-          h(
-            ActionRow,
-            { label: W.oldRecordsName },
-            h(Button, {
-              label: W.iWroteThat,
-              tone: oldMeLinked.value ? "quiet" : "main",
-              onPress: async from => {
-                await stay.call(linkRecords, { source: "old:personal:me" }, { press: press(from) });
-              },
-            }),
-            h(Button, {
-              label: W.iDidntWrite,
-              onPress: async from => {
-                await stay.call(unlinkRecords, { source: "old:personal:me" }, { press: press(from) });
-              },
-            }),
-          ),
-        ),
-        silentRows.length === 0
-          ? h(SettingItemRow, { icon: "clock", name: W.silentName, beside: W.silentNone })
-          : silentRows.map(row =>
-              h(
-                SettingItemRow,
-                { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: asWritten(row.name), beside: W.silentDays },
-                h(Button, { label: W.remove, tone: "danger", onPress: openRemove(row) }),
-              ),
-            ),
-        h(
-          SettingItemRow,
-          { icon: "rotate-ccw", name: W.renewName, beside: W.renewNote },
-          h(Button, { label: W.startAnewBtn, onPress: openRenew() }),
-        ),
-        h(SettingIntro, { text: W.offlineRestoreNote }),
-      ];
-
       children.push(
         h(
           Advanced,
-          { holds: W.advancedHolds, changed: info.called ? 1 : 0, place: "identity.advanced" },
-          advancedChildren,
+          { holds: W.advancedHolds, place: "identity.advanced" },
+          oldMe.value && h(
+            SettingItemRow,
+            { icon: "history", name: W.oldRecordsName, beside: oldMe.value === "mine" ? W.oldRecordsLinked : W.oldRecordsUnlinked },
+            h(Button, {
+              label: oldMe.value === "mine" ? W.takeBack : W.iWroteThat,
+              onPress: async from => {
+                await stay.call(oldMe.peek() === "mine" ? unlinkRecords : linkRecords, { source: OLD_ME }, { press: press(from) });
+              },
+            }),
+          ),
+          silentRows.map(row =>
+            h(
+              SettingItemRow,
+              { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: asWritten(row.name), beside: W.silentDays },
+              h(Button, { label: W.remove, tone: "danger", onPress: openRemove(row) }),
+            ),
+          ),
+          info.key !== null && h(
+            SettingItemRow,
+            { icon: "rotate-ccw", name: W.renewName, beside: W.renewNote },
+            h(Button, { label: W.startAnewBtn, onPress: openRenew() }),
+          ),
         ),
       );
 

@@ -13,7 +13,7 @@ import {
 import { oldName, readOldAuthors } from "../../../src/modules/identity/rules.ts";
 import { Seat } from "./seats.ts";
 
-test("step 1: one person on one device takes over host person ID, credits records, and refuses rights on old stamps", { tags: ["identity.me", "identity.writer", "identity.alias", "identity.explain"] }, async t => {
+test("step 1: one person on one device takes over host person ID, credits records, and refuses rights on old stamps", { tags: ["identity.me", "identity.writer"] }, async t => {
   const mac = await Seat.at("Mac", { called: "Ada", language: "en" });
   t.after(async () => {
     assert.deepEqual(mac.orbit.problems, []);
@@ -70,7 +70,7 @@ test("step 1: one person on one device takes over host person ID, credits record
   assert.equal(mac.identity.byline({ by: oldPersonalMe!, device: null, old: { from: "personal/comments" } }).you, false);
 });
 
-test("step 2: local agents have display names on day one, rename cleanly, and stay separate from remote agents", { tags: ["identity.agents", "identity.writer", "identity.avatar"] }, async t => {
+test("step 2: local agents have display names on day one, rename cleanly, and stay separate from remote agents", { tags: ["identity.agents", "identity.writer"] }, async t => {
   const mac = await Seat.at("Mac", { called: "Ada", language: "en" });
   t.after(async () => {
     assert.deepEqual(mac.orbit.problems, []);
@@ -110,7 +110,7 @@ test("step 2: local agents have display names on day one, rename cleanly, and st
   );
 });
 
-test("writes immediately after open succeed and identical updates do not churn card number", { tags: ["identity.alias", "identity.devices"] }, async t => {
+test("writes immediately after open succeed and identical updates do not churn card number", { tags: ["identity.devices"] }, async t => {
   const mac = await Seat.at("Mac", { called: "Ada", language: "en" });
   await mac.orbit.close();
   await mac.open({ settle: false });

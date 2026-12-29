@@ -247,6 +247,17 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       vouches: (key, device, person) => rules.vouches(now(), key, device, person),
     };
 
+    const waitingName = () => {
+      const list = now();
+      const current = me();
+      for (const [key, { card }] of claims) {
+        if (key === current.key || rules.isGone(list, current, key)) continue;
+        const row = list.get(key);
+        if (!row || (!row.self && row.answer === null)) return card.name;
+      }
+      return null;
+    };
+
     return {
       operations: {
         confirmDevice(tx, { seen }) {
@@ -355,21 +366,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       gives: {
         "identity.reads": reads,
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null),
-        "identity.overview": drawOverview(reads),
-        "identity.status": drawStatus(
-          reads,
-          () => {
-            const list = now();
-            const current = me();
-            for (const [key, { card }] of claims) {
-              if (key === current.key || rules.isGone(list, current, key)) continue;
-              const row = list.get(key);
-              if (!row || (!row.self && row.answer === null)) return card.name;
-            }
-            return null;
-          },
-          language,
-        ),
+        "identity.overview": drawOverview(reads, waitingName),
+        "identity.status": drawStatus(reads, waitingName, language),
       },
     };
   });

@@ -399,7 +399,7 @@ test("names, cards and claims are only words; taken also guards linkRecords; cla
   assert.equal(mac.identity.here().waiting, 1, "forged duplicate device ID stays tracked by card key");
 });
 
-test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash between local write and publish", { tags: ["identity.alias", "identity.writer", "identity.devices", "identity.silent-devices"] }, async t => {
+test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash between local write and publish", { tags: ["identity.writer", "identity.devices", "identity.silent-devices"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   await mac.press(updateAgent, agent);
   const wrote = { by: { person: pad.person }, device: pad.host.id };
