@@ -1,17 +1,18 @@
-import { boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
+import { boardLink, boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
+import { clipboard } from "../../contracts/services.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
-import { mount, toast, type Words } from "../../ui/index.ts"
+import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
 import { callsOf } from "./moves.ts"
 import { BoardCache } from "./cache.ts"
-import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
+import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView, viewLinkInput } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
-const words = { offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"] } as const satisfies Record<string, Words>
+const words = { offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"], copied: ["已复制视图链接", "View link copied"] } as const satisfies Record<string, Words>
 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
@@ -33,9 +34,23 @@ export default implement(boardModule, context => {
   }
   return {
     operations: {
+      copyViewLink: {
+        async run(input, turn) {
+          const payload = viewLinkInput(turn, info(), input)
+          const link = linkAddress(boardLink, payload, context.workspace.name)
+          if (!turn.by.agent) {
+            await context.use(clipboard).write({ text: link })
+            const here = context.has(screens) ? context.use(screens).here : undefined
+            if (here?.host) toast(here, { key: "board.copy-link", text: words.copied })
+          }
+          return { link }
+        },
+      },
       async openBoard(input, { by }) {
         ofTasks(input.of)
-        const shown = input.view ? { ...input, view: forWorkspace(input.view, context.workspace.kind) } : input
+        const { person, ...rest } = input
+        const base = context.workspace.kind === "team" && person !== undefined ? { ...rest, person } : rest
+        const shown = base.view ? { ...base, view: forWorkspace(base.view, context.workspace.kind) } : base
         const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
         if (!by.agent) { await open(); return { shown: "here" } }
         toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })
