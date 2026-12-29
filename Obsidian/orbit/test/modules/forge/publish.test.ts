@@ -237,6 +237,10 @@ test("publish rejects traversal/non-md target paths, Orbit-Ob notes, 404 repos, 
   const nonMdPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull", to: "docs/no-ext" }))).out;
   assert.ok(nonMdPlan.stops.includes("no-destination"));
 
+  const badRepoPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull", repository: "evil/other" }))).out;
+  assert.ok(badRepoPlan.stops.includes("no-destination"));
+  assert.equal(badRepoPlan.repository, null);
+
   const okPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
   assert.deepEqual(okPlan.stops, []);
   fake.intercept = (url, _, ans) => {
@@ -277,4 +281,79 @@ test("publish rejects traversal/non-md target paths, Orbit-Ob notes, 404 repos, 
   await world.finish(entry!.change({ accept: firstSwitch.ticket } as never, me(), press()));
   const bobPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
   assert.equal(bobPlan.left, null);
+});
+
+test("risk-forge-astra #15613 blockers: no private filename GET, sanitized PR title/body with Q19 warning, host-scoped prior, remote issue edit sum, and tree-matched resume", { tags: ["forge.publish-guard", "forge.publish-pr", "forge.publish-issue", "forge.publish-resume", "forge.publish-record"] }, async t => {
+  const { fake, world, vault, me, press, account } = await desk(t, "solo");
+  vault.put("Private/secret-salary.md", "# Confidential");
+  vault.put("note.md", "# Launch\nClean body.");
+  const { out: { file } } = await world.finish(me().call(ensureFile, { path: "note.md" }));
+
+  const reqsBeforePrivate = fake.requests.length;
+  const privPlan = (await world.finish(me().call(checkNote, { path: "Private/secret-salary.md", as: "pull" }))).out;
+  assert.ok(privPlan.stops.includes("stays-here"));
+  const privateReqs = fake.requests.slice(reqsBeforePrivate);
+  assert.equal(privateReqs.some(r => r.path.toLowerCase().includes("secret-salary")), false, "blocked private preview must never send filename in GET");
+
+  const linkPlan = (await world.finish(me().call(checkNote, {
+    path: "note.md", as: "pull",
+    title: "Release [[Private/secret-salary|Q4 plan]]",
+    message: "Context [[Private/secret-salary|hidden]] and ![[Private/secret-salary]]",
+  }))).out;
+  assert.equal(linkPlan.title.includes("[["), false, "PR title must not keep raw wikilinks");
+  assert.equal(linkPlan.message.includes("[["), false, "PR message must not keep raw wikilinks");
+  assert.equal(linkPlan.message.includes("secret-salary"), false, "PR message must not leak raw private target path");
+  assert.ok(linkPlan.taken.some(row => row.kind === "vault-link"), "PR title/body internal links must produce a Q19 taken warning");
+  assert.ok(linkPlan.taken.some(row => row.kind === "embed"), "PR body embeds must produce a taken warning");
+
+  await world.finish(me().call(recordPublication, {
+    file, path: "note.md", host: "ghe.example.com", repository: repo, as: "issue", number: 1, login: "alice", sum: "a".repeat(64),
+  }));
+  const ghPlan = (await world.finish(me().call(checkNote, { path: "note.md", as: "issue" }))).out;
+  assert.equal(ghPlan.into, null, "GHES prior must not target github.com #1");
+
+  fake.items[0]!.body = "First remote edit by Bob";
+  fake.items[0]!.updated_at = "2026-12-29T10:00:00Z";
+  const remotePlan1 = (await world.finish(me().call(checkNote, { path: "note.md", as: "issue", into: 1 }))).out;
+  fake.items[0]!.body = "Second distinct remote edit by Carol";
+  fake.items[0]!.updated_at = "2026-12-29T10:05:00Z";
+  const remotePlan2 = (await world.finish(me().call(checkNote, { path: "note.md", as: "issue", into: 1 }))).out;
+  assert.notEqual(remotePlan1.sum, remotePlan2.sum, "distinct remote issue edits must yield distinct confirmation sums");
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file, path: "note.md", as: "issue", repository: repo, into: 1, title: remotePlan1.title, sum: remotePlan1.sum,
+  }, { key: "stale-issue-edit", press: press() })), { code: "changed" });
+
+  const oldPlan = (await world.finish(me().call(checkNote, { path: "note.md", as: "pull", to: "docs/old.md" }))).out;
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname.endsWith("/pulls") && ans.status === 201) return response(503);
+    if (url.pathname.endsWith("/pulls") && ans.status === 200) return response(200, []);
+    return ans;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file, path: "note.md", as: "pull", repository: repo,
+    to: "docs/old.md", title: oldPlan.title, sum: oldPlan.sum,
+  }, { key: "lost-old-path", press: press() })), { code: "unsure" });
+  delete fake.intercept;
+
+  const newPlan = (await world.finish(me().call(checkNote, {
+    path: "note.md", as: "pull", to: "docs/new.md",
+    title: "Release [[Private/secret-salary|Q4 plan]]",
+    message: "Notes [[Private/secret-salary|hidden]] and ![[Private/secret-salary]]",
+  }))).out;
+  assert.equal(newPlan.left?.sameWords, false, "changed target path must not claim sameWords reuse of old Git tree");
+  const movedRes = await world.finish(me().call(publishNote, {
+    account: account(), file, path: "note.md", as: "pull", repository: repo,
+    to: "docs/new.md", title: newPlan.title, message: newPlan.message, sum: newPlan.sum,
+  }, { key: "publish-new-path", press: press() }));
+  assert.equal(movedRes.out.as, "pull");
+  const prHeadSha = String((fake.pulls.get(movedRes.out.number)?.head as { sha?: string } | undefined)?.sha ?? "");
+  const prCommit = fake.git.get("/git/commits/" + prHeadSha);
+  const prTree = fake.git.get("/git/trees/" + String(prCommit?.tree ?? ""));
+  const actualPaths = Array.isArray(prTree?.tree) ? prTree.tree.map(entry => String((entry as { path?: string }).path ?? "")) : [];
+  assert.deepEqual(actualPaths, ["docs/new.md"], "PR head commit tree must contain docs/new.md, not docs/old.md");
+  const createdPr = fake.items.find(item => item.number === movedRes.out.number);
+  assert.ok(createdPr);
+  assert.equal(createdPr.title.includes("[["), false);
+  assert.equal((createdPr.body ?? "").includes("[["), false);
+  assert.equal((createdPr.body ?? "").includes("secret-salary"), false);
 });

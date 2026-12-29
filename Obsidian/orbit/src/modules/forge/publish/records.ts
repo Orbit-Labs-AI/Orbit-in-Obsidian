@@ -49,11 +49,20 @@ export function noteDigest(raw: string, ticked?: Ticked, extra?: { readonly alon
   return digest(cleaned.text);
 }
 
-export function findPrior(eye: Look, file: FileKey | undefined, path: string, fileReg: FileRegister | undefined, ctx: Context) {
+export function findPrior(
+  eye: Look,
+  file: FileKey | undefined,
+  path: string,
+  fileReg: FileRegister | undefined,
+  ctx: Context,
+  host?: string | null,
+) {
   let prior: PublicationRow | undefined;
   let sameAs: { readonly publication: PublicationKey; readonly as: "pull" | "issue"; readonly number: number } | null = null;
+  const wantHost = host?.trim().toLowerCase() ?? "";
   const all = [...eye.all(publications)].sort((a, b) => Date.parse(String(b.$.last.at)) - Date.parse(String(a.$.last.at)));
   for (const row of all) {
+    if (host !== undefined && (!wantHost || row.host.toLowerCase() !== wantHost)) continue;
     if (file && row.file && (row.file === file || (fileReg && fileReg.same(row.file, file, eye)))) {
       prior ??= row;
       continue;

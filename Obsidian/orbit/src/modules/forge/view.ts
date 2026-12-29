@@ -139,7 +139,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     const error = state<Words | null>(null);
     const project = derived(() => all.value.find(row => row.key === selected.value) ?? all.value[0]);
     const reader = observe(ctx, stay, life.signal, value => { read.value = value; });
-    const publishedTab = createPublishedTab(ctx, stay, life.signal);
+    const publishedTab = createPublishedTab(ctx, stay, life.signal, session);
     visible(life, screen.el, reader);
 
     const savePrefs = () => {

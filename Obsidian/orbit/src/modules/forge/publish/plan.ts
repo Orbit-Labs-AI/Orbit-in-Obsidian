@@ -28,6 +28,7 @@ export interface BuiltPlan {
   readonly plan: PublishPlan;
   readonly files: readonly PlannedFile[];
   readonly contentSum: string;
+  readonly treeSum: string;
   readonly legacyProperty: boolean;
 }
 
@@ -209,20 +210,25 @@ export async function makePlan(
   if (validNote && isStaysHere(path, ctx, eye, fileReg)) pushStop("stays-here");
   if (ctx.workspace.kind === "team" && eye.by.person !== ctx.me) pushStop("not-yours");
 
-  const file: FileKey = (validNote && fileReg?.keyOf(path, eye)) || `file:${digest(path)}` as FileKey;
-  const { prior, sameAs } = findPrior(eye, file, path, fileReg, ctx);
+  const targetHost = account?.host ?? (session.host || null);
+  const blockedEarly = stops.includes("stays-here") || stops.includes("no-note") || stops.includes("not-yours");
+  const file: FileKey = (validNote && !blockedEarly && fileReg?.keyOf(path, eye)) || `file:${digest(path)}` as FileKey;
+  const { prior, sameAs } = blockedEarly
+    ? { prior: undefined, sameAs: null }
+    : findPrior(eye, file, path, fileReg, ctx, targetHost);
+  const hostPrior = prior && targetHost && prior.host.toLowerCase() === targetHost.toLowerCase() ? prior : undefined;
   const project = findProjectForNote(eye, path, file);
   const repositories = project ? [...project.repositories] : [];
-  const chosenRepo = input.repository && allows(repositories, input.repository)
-    ? input.repository
-    : prior?.repository && allows(repositories, prior.repository)
-      ? prior.repository
+  const chosenRepo = input.repository !== undefined
+    ? (allows(repositories, input.repository) ? input.repository : null)
+    : hostPrior?.repository && allows(repositories, hostPrior.repository)
+      ? hostPrior.repository
       : repositories[0] ?? null;
   if (!project || !chosenRepo || !repository(chosenRepo)) pushStop("no-destination");
 
-  const as = input.as ?? prior?.as ?? "pull";
+  const as = input.as ?? hostPrior?.as ?? "pull";
   let raw = "";
-  if (validNote && store) {
+  if (validNote && !blockedEarly && store) {
     try {
       const checked = await readCheckedText(store, path, ctx, eye, fileReg);
       if (checked === null) pushStop("stays-here");
@@ -233,9 +239,9 @@ export async function makePlan(
   if (validNote && ctx.workspace.kind === "team" && inReviewByFrontmatter(raw)) pushStop("in-review");
 
   const ticked: Ticked = {
-    keep: [...(input.ticked?.keep ?? prior?.ticked?.keep ?? [])],
-    along: as === "issue" ? [] : [...(input.ticked?.along ?? prior?.ticked?.along ?? [])],
-    notes: [...(input.ticked?.notes ?? prior?.ticked?.notes ?? [])],
+    keep: [...(input.ticked?.keep ?? hostPrior?.ticked?.keep ?? [])],
+    along: as === "issue" ? [] : [...(input.ticked?.along ?? hostPrior?.ticked?.along ?? [])],
+    notes: [...(input.ticked?.notes ?? hostPrior?.ticked?.notes ?? [])],
   };
 
   const keepSet = new Set(ticked.keep);
@@ -275,7 +281,7 @@ export async function makePlan(
   const dirPrefix = targetDir || defaultTarget(initialClean.text);
   const requestedTo = input.to !== undefined ? safeRepoPath(input.to) : undefined;
   if (as === "pull" && input.to !== undefined && !requestedTo) pushStop("no-destination");
-  const priorTo = prior?.to ? safeRepoPath(prior.to) : null;
+  const priorTo = hostPrior?.to ? safeRepoPath(hostPrior.to) : null;
   const defaultTo = (requestedTo ?? priorTo ?? (dirPrefix + safeSegment(path.split("/").pop() ?? "note.md"))).slice(0, 1_000);
   const destDir = defaultTo.includes("/") ? defaultTo.slice(0, defaultTo.lastIndexOf("/") + 1) : "";
 
@@ -314,19 +320,28 @@ export async function makePlan(
     },
   };
 
-  const outgoing = outgo(raw, ways);
+  const blockedPrivately = stops.includes("stays-here") || stops.includes("no-note") || stops.includes("not-yours");
+  const outgoing = outgo(blockedPrivately ? "" : raw, ways);
   if (!isWhole(outgoing)) throw new Error("outgoing proof failed");
 
-  const title = (input.title?.trim() || outgoing.heading?.words?.trim() || baseTitle(path)).slice(0, 256);
-  const bodyText = as === "issue" ? stripLeadingH1(outgoing.text, outgoing.heading) : outgoing.text;
-  if (as === "issue" && bodyText.length > MAX_ISSUE_CHARS) pushStop("too-long");
-  const contentSum = noteDigest(raw, ticked, { along: ways.along, embed: ways.embed });
-  const message = (input.message ?? "").slice(0, 5_000);
+  const rawTitle = blockedPrivately ? "" : (input.title?.trim() || outgoing.heading?.words?.trim() || baseTitle(path));
+  const titleOut = outgo(rawTitle);
+  if (!isWhole(titleOut)) throw new Error("outgoing proof failed");
+  const fallbackTitle = blockedPrivately ? "" : (outgo(baseTitle(path)).text.replace(/\s+/g, " ").trim() || "Note");
+  const title = (titleOut.text.replace(/\s+/g, " ").trim() || fallbackTitle).slice(0, 256);
+
+  const messageOut = outgo(blockedPrivately ? "" : (input.message ?? ""));
+  if (!isWhole(messageOut)) throw new Error("outgoing proof failed");
+  const message = messageOut.text.slice(0, 5_000);
+
+  const bodyText = blockedPrivately ? "" : (as === "issue" ? stripLeadingH1(outgoing.text, outgoing.heading) : outgoing.text);
+  if (!blockedPrivately && as === "issue" && bodyText.length > MAX_ISSUE_CHARS) pushStop("too-long");
+  const contentSum = noteDigest(blockedPrivately ? "" : raw, ticked, { along: ways.along, embed: ways.embed });
 
   const encoder = new TextEncoder();
   const noteBytes = encoder.encode(bodyText);
   const plannedFiles: PlannedFile[] = [];
-  if (validNote) {
+  if (validNote && !blockedPrivately) {
     plannedFiles.push({
       to: as === "pull" ? defaultTo : path,
       from: path,
@@ -355,12 +370,13 @@ export async function makePlan(
   }
 
   let base: string | null = project && repoKey && project.branches[repoKey] ? project.branches[repoKey]! : null;
-  let branch: string | null = as === "pull" ? branchCandidates(baseTitle(path), new Date(ctx.now()))[0]! : null;
+  let branch: string | null = as === "pull" && !blockedPrivately ? branchCandidates(baseTitle(path), new Date(ctx.now()))[0]! : null;
   let pulls: PublishPlan["pulls"] = [];
   let into: PublishPlan["into"] = null;
-  const intoNumber = input.into ?? (prior && prior.as === as && chosenRepo && prior.repository.toLowerCase() === chosenRepo.toLowerCase() ? prior.number : undefined);
+  let remoteIssueFingerprint: string | null = null;
+  const intoNumber = input.into ?? (hostPrior && hostPrior.as === as && chosenRepo && hostPrior.repository.toLowerCase() === chosenRepo.toLowerCase() ? hostPrior.number : undefined);
 
-  if (account && chosenRepo && repository(chosenRepo)) {
+  if (!blockedPrivately && account && chosenRepo && repository(chosenRepo)) {
     try {
       const line = await session.lineOf(account);
       const repoReply = await line.get(`/repos/${chosenRepo}`, eye.signal);
@@ -398,8 +414,11 @@ export async function makePlan(
             const prState = merged ? "merged" : p.state === "closed" ? "closed" : "open";
             const head = p.head && typeof p.head === "object" && typeof (p.head as RecordOf).sha === "string" ? String((p.head as RecordOf).sha) : null;
             const ref = p.head && typeof p.head === "object" && typeof (p.head as RecordOf).ref === "string" ? String((p.head as RecordOf).ref) : null;
+            const prAuthor = p.user && typeof p.user === "object" ? String((p.user as RecordOf).login ?? "") : "";
+            const ownPublishPull = prState === "open" && !!ref && ref.startsWith(BRANCH_PREFIX) && prAuthor.toLowerCase() === account.login.toLowerCase();
             into = { number: intoNumber, head, state: prState, changedThere: false };
-            if (prState === "open" && ref) branch = ref.slice(0, 255);
+            if (ownPublishPull) branch = ref!.slice(0, 255);
+            else if (prState === "open") pushStop("read-only");
           } else if (prReply.is === "refused" && prReply.why === "gone") {
             into = { number: intoNumber, head: null, state: "gone", changedThere: false };
           }
@@ -415,8 +434,12 @@ export async function makePlan(
         if (issueReply.is === "done") {
           const row = object(issueReply.data);
           const remoteBody = typeof row.body === "string" ? row.body.replace(/\r\n?/g, "\n") : "";
-          const changedThere = Boolean(prior?.sum && digest(remoteBody) !== prior.sum);
-          into = { number: intoNumber, head: null, state: row.state === "closed" ? "closed" : "open", changedThere };
+          const remoteTitle = typeof row.title === "string" ? row.title : "";
+          const remoteUpdated = typeof row.updated_at === "string" ? row.updated_at : "";
+          const remoteState = row.state === "closed" ? "closed" : "open";
+          remoteIssueFingerprint = digest(JSON.stringify({ title: remoteTitle, body: remoteBody, updated: remoteUpdated, state: remoteState }));
+          const changedThere = Boolean(hostPrior?.sum && digest(remoteBody) !== hostPrior.sum);
+          into = { number: intoNumber, head: null, state: remoteState, changedThere };
         } else if (issueReply.is === "refused" && issueReply.why === "gone") {
           into = { number: intoNumber, head: null, state: "gone", changedThere: false };
         }
@@ -426,32 +449,49 @@ export async function makePlan(
     }
   }
 
+  const treeSum = digest(JSON.stringify({
+    as, base, into: into?.number ?? null,
+    files: plannedFiles.map(f => ({ to: f.to, sha: f.contentSha })),
+  }));
+
   let left: PublishPlan["left"] = null;
-  for (const row of eye.all(attempts)) {
-    const m = row.mark && typeof row.mark === "object" && !Array.isArray(row.mark) ? row.mark as RecordOf : null;
-    if (m?.kind === "publish" && m.file === file
-      && (!chosenRepo || String(m.repository ?? "").toLowerCase() === chosenRepo.toLowerCase())
-      && (!m.host || !account || String(m.host).toLowerCase() === account.host.toLowerCase())
-      && (!m.login || !account || String(m.login).toLowerCase() === account.login.toLowerCase())) {
-      left = {
-        attempt: row.attempt,
-        branch: typeof m.branch === "string" ? m.branch : null,
-        number: typeof m.number === "number" ? m.number : null,
-        sameWords: m.contentSum === contentSum,
-      };
-      break;
+  if (!blockedPrivately) {
+    for (const row of eye.all(attempts)) {
+      const m = row.mark && typeof row.mark === "object" && !Array.isArray(row.mark) ? row.mark as RecordOf : null;
+      if (m?.kind === "publish" && m.file === file
+        && (!chosenRepo || String(m.repository ?? "").toLowerCase() === chosenRepo.toLowerCase())
+        && (!m.host || !account || String(m.host).toLowerCase() === account.host.toLowerCase())
+        && (!m.login || !account || String(m.login).toLowerCase() === account.login.toLowerCase())) {
+        left = {
+          attempt: row.attempt,
+          branch: typeof m.branch === "string" ? m.branch : null,
+          number: typeof m.number === "number" ? m.number : null,
+          sameWords: m.contentSum === contentSum && m.treeSum === treeSum,
+        };
+        break;
+      }
     }
   }
 
-  const taken = listTaken(outgoing).slice(0, 20).map(row => ({
-    kind: row.kind,
-    what: row.what.slice(0, 500).map(item => item.slice(0, 300)),
+  const takenByKind = new Map<string, string[]>();
+  for (const src of [outgoing, titleOut, messageOut]) {
+    for (const row of listTaken(src)) {
+      const list = takenByKind.get(row.kind) ?? [];
+      for (const item of row.what) list.push(item.slice(0, 300));
+      takenByKind.set(row.kind, list);
+    }
+  }
+  const taken = [...takenByKind].slice(0, 20).map(([kind, what]) => ({
+    kind,
+    what: what.slice(0, 500),
   }));
+  const allAddresses = [...new Set([...outgoing.addresses, ...titleOut.addresses, ...messageOut.addresses])];
 
   const sum = digest(JSON.stringify({
     file, account, as, repository: chosenRepo, base, title, message, text: bodyText, ticked,
     files: plannedFiles.map(f => ({ to: f.to, bytes: f.bytes, sha: f.contentSha, there: f.there, blob: f.blob })),
     into: into ? { number: into.number, head: into.head, state: into.state, changedThere: into.changedThere } : null,
+    remoteIssue: remoteIssueFingerprint,
   }));
 
   const plan: PublishPlan = {
@@ -467,11 +507,11 @@ export async function makePlan(
     title,
     message,
     ticked,
-    text: options.forAgent ? null : bodyText,
+    text: options.forAgent || blockedPrivately ? null : bodyText,
     taken,
     files: plannedFiles.map(({ to, from, bytes, there, blob }) => ({ to, from, bytes, there, blob })),
-    addresses: outgoing.addresses.slice(0, 1_000).map(a => a.slice(0, 2_000)),
-    notes: includedNotes.slice(0, 100),
+    addresses: allAddresses.slice(0, 1_000).map(a => a.slice(0, 2_000)),
+    notes: blockedPrivately ? [] : includedNotes.slice(0, 100),
     into,
     pulls,
     sameAs,
@@ -480,5 +520,5 @@ export async function makePlan(
     sum,
   };
 
-  return { plan, files: plannedFiles, contentSum, legacyProperty };
+  return { plan, files: plannedFiles, contentSum, treeSum, legacyProperty };
 }

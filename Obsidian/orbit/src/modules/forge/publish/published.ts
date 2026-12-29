@@ -5,6 +5,7 @@ import {
   EmptyState, LoadingState, StateMark, Time, h, list, screens, state, type Child, type Words,
 } from "../../../ui/index.ts";
 import { urlOf } from "../display.ts";
+import type { Session } from "../session.ts";
 
 type Row = Of<typeof listPublished.output>["published"][number];
 
@@ -22,7 +23,7 @@ const words = {
   when: ["发布时间", "Published"],
 } as const satisfies Record<string, Words>;
 
-export function createPublishedTab(ctx: Context, stay: Stay, signal: AbortSignal) {
+export function createPublishedTab(ctx: Context, stay: Stay, signal: AbortSignal, session?: Session) {
   const rows = state<readonly Row[]>([]);
   const loading = state<boolean>(false);
   let lastProject: ProjectKey | undefined;
@@ -64,34 +65,48 @@ export function createPublishedTab(ctx: Context, stay: Stay, signal: AbortSignal
           label: row.changed === "no" ? words.inStep : row.changed === "yes" ? words.changed : words.unknown,
           words: "hidden",
         }),
-        after: row => `${row.repository}#${row.number}`,
+        after: row => `${row.host.toLowerCase() !== "github.com" ? row.host + "/" : ""}${row.repository}#${row.number}`,
         facts: [
           { id: "status", name: words.status, width: 120, draw: row => row.changed === "no" ? words.inStep : row.changed === "yes" ? words.changed : words.unknown },
           { id: "target", name: words.target, width: 180, draw: row => row.to ?? "" },
           { id: "when", name: words.when, width: 110, draw: row => h(Time, { at: row.at }) },
         ],
-        actions: row => [
-          ...(row.path ? [{
-            id: "republish",
-            icon: "upload",
-            label: words.republish,
-            onPress: () => stay.call(openPublish, { path: row.path!, repository: row.repository, as: row.as, into: row.number, ...(row.to ? { to: row.to } : {}) }),
-          }, {
-            id: "note",
-            icon: "file-text",
-            label: words.openNote,
-            onPress: () => ui.notes.show(row.path!),
-          }] : []),
-          {
-            id: "github",
-            icon: "external-link",
-            label: words.openGitHub,
-            onPress: () => { ui.here.win.peek().open(urlOf(row.repository, { kind: row.as, number: row.number }, undefined, row.host), "_blank", "noopener,noreferrer"); },
-          },
-        ],
-        onOpen: row => row.path
-          ? stay.call(openPublish, { path: row.path, repository: row.repository, as: row.as, into: row.number, ...(row.to ? { to: row.to } : {}) })
-          : undefined,
+        actions: row => {
+          const sameHost = !session || (!!session.host && row.host.toLowerCase() === session.host.toLowerCase());
+          const republishInput = () => ({
+            path: row.path!, repository: row.repository, as: row.as,
+            ...(sameHost ? { into: row.number } : {}),
+            ...(row.to ? { to: row.to } : {}),
+          });
+          return [
+            ...(row.path ? [{
+              id: "republish",
+              icon: "upload",
+              label: words.republish,
+              onPress: () => stay.call(openPublish, republishInput()),
+            }, {
+              id: "note",
+              icon: "file-text",
+              label: words.openNote,
+              onPress: () => ui.notes.show(row.path!),
+            }] : []),
+            {
+              id: "github",
+              icon: "external-link",
+              label: words.openGitHub,
+              onPress: () => { ui.here.win.peek().open(urlOf(row.repository, { kind: row.as, number: row.number }, undefined, row.host), "_blank", "noopener,noreferrer"); },
+            },
+          ];
+        },
+        onOpen: row => {
+          if (!row.path) return undefined;
+          const sameHost = !session || (!!session.host && row.host.toLowerCase() === session.host.toLowerCase());
+          return stay.call(openPublish, {
+            path: row.path, repository: row.repository, as: row.as,
+            ...(sameHost ? { into: row.number } : {}),
+            ...(row.to ? { to: row.to } : {}),
+          });
+        },
       });
     },
   };

@@ -43,6 +43,7 @@ const words = {
   keepNote: ["嵌入笔记 {name}", "Include note {name}"],
   none: ["没有打开的笔记。", "No open note."],
   refresh: ["更新方案", "Update plan"],
+  vaultLinksWarn: ["包含 {n} 处指向其他笔记的内部链接，发布到 GitHub 时将改为纯文字。", "{n} internal note link(s) will be published as plain text on GitHub."],
 } as const satisfies Record<string, Words>;
 
 const pairOf = (n: { readonly zh: string; readonly en: string }): Words => [n.zh, n.en];
@@ -294,6 +295,10 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
           plan.as === "pull" && h(TextField, { label: words.prBody, value: messageState }),
           ...plan.files.map(f => sentence(asWritten(`${f.to} · ${f.bytes} B · ${f.there}`), {}, "side")),
           needsReplace && h(Checkbox, { label: words.replace, checked: replaceOk }),
+          (() => {
+            const links = plan.taken.find(group => group.kind === "vault-link");
+            return links ? h(AlertBar, { text: fill(words.vaultLinksWarn, { n: links.what.length }), tone: "warn" }) : null;
+          })(),
           takenFolds.length > 0 && h(Disclosure, { label: words.staysHere, folds: takenFolds, place: "forge.publish.taken" }),
           plan.stops.length === 0 && !!plan.account && !!plan.repository && h(Button, {
             label: fill(words.publishAs, { repo: plan.repository, login: plan.account.login }),
