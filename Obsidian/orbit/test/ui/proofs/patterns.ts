@@ -1461,7 +1461,7 @@ export const patterns: readonly Proof[] = [
     },
   },
   {
-    name: "a resolved thread says so once, and its folded row stays on one line at 360 px",
+    name: "a resolved thread says so once, and the count of its entries stands beside the sign",
     async run({ screen }) {
       await screen.size(360, 600);
       await screen.run(() => {
@@ -1470,10 +1470,10 @@ export const patterns: readonly Proof[] = [
       });
       await screen.rest(60);
       const row = await screen.run(() => {
-        const toggle = document.querySelector<HTMLElement>("#thr-done .orbit-thread-resolved-toggle")!, box = toggle.getBoundingClientRect(), reopen = document.querySelector<HTMLElement>("#thr-done [data-reopen]")!.getBoundingClientRect();
-        return { said: (toggle.textContent!.match(/已解决|resolved/gi) ?? []).length, oneLine: Math.abs(reopen.top - box.top) <= 8 };
+        const toggle = document.querySelector<HTMLElement>("#thr-done .orbit-thread-resolved-toggle")!;
+        return { said: (toggle.textContent!.match(/已解决|resolved/gi) ?? []).length, entries: toggle.textContent!.includes("3 条记录") };
       });
-      assert.deepEqual(row, { said: 1, oneLine: true });
+      assert.deepEqual(row, { said: 1, entries: true });
     },
   },
   {
