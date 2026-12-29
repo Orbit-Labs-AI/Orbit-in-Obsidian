@@ -26,7 +26,7 @@ export const ItemLink = component({
     /** In a list: the lines of a long name hang under its first word, not under the sign. */
     hang: s.preset(s.flag(), false),
     /** With the command key or the middle button it opens beside what is there. */
-    onOpen: s.act<[beside: boolean]>(),
+    onOpen: s.act<[beside: boolean, event: Event]>(),
     onRemove: s.optional(s.act<[event: Event]>()),
     /** Why it leads nowhere any more. */
     missing: s.optional(s.words()),
@@ -44,7 +44,7 @@ export const ItemLink = component({
 }, ui => {
   const link = createRef<HTMLElement>();
   const remove = pressing(ui, () => ({ blocked: undefined, onPress: ({ event }) => ui.props.peek().onRemove?.(event) }));
-  const open = (beside: boolean) => { const { onOpen, missing } = ui.props.peek(); if (!missing) onOpen(beside); };
+  const open = (beside: boolean, event: Event) => { const { onOpen, missing } = ui.props.peek(); if (!missing) onOpen(beside, event); };
   let told = false;
   ui.drawn(() => {
     if (told || !link.current) return;
@@ -54,10 +54,10 @@ export const ItemLink = component({
   return ({ title, to, number, sign, bare, hang, missing, onRemove }) => {
     const target = createElement("span", {
       ...ui.at(undefined, { to, bare, hang, missing: Boolean(missing) }), ref: link, role: "link", tabIndex: 0, "aria-labelledby": `${ui.id("kind")} ${ui.id("text")} ${ui.id("sign")}`, "aria-disabled": missing ? true : undefined, "aria-describedby": missing ? ui.id("why") : undefined,
-      onClick: (event: MouseEvent) => open(event.metaKey || event.ctrlKey), onAuxClick: (event: MouseEvent) => { if (event.button === 1) open(true); },
+      onClick: (event: MouseEvent) => open(event.metaKey || event.ctrlKey, event), onAuxClick: (event: MouseEvent) => { if (event.button === 1) open(true, event); },
       onKeyDown: (event: KeyboardEvent) => {
         if (composing(event)) return;
-        if (event.key === "Enter") { event.preventDefault(); open(event.metaKey || event.ctrlKey); }
+        if (event.key === "Enter") { event.preventDefault(); open(event.metaKey || event.ctrlKey, event); }
         if (event.key === "Delete" && onRemove) {
           event.preventDefault();
           event.stopPropagation();

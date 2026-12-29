@@ -55,6 +55,7 @@
 @import "./parts/heatmap/heatmap.css";
 @import "./parts/diagram/diagram.css";
 @import "./parts/chart-grid/chart-grid.css";
+@import "./parts/schedule/schedule.css";
 @import "./rich-field/field.css";
 @import "./parts/empty-state/empty-state.css";
 @import "./parts/failed-state/failed-state.css";

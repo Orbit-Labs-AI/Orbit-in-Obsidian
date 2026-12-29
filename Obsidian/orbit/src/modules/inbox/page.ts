@@ -3,7 +3,7 @@ import { openItem, sends, type Act } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { limits, listWaiting, waiting, type Kind, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
-import { Refusal, type Context, type Draw, type Item } from "../../kernel/index.ts";
+import { one, Refusal, shape, text, type Context, type Draw, type Item } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import {
   AlertBar, asWritten, Button, dateSlip, derived, EmptyState, fill, find, FootLine, h, list, LoadingState, menu, mount, Native, Page, popover, Segmented, sentence, state, Time,
@@ -43,11 +43,14 @@ const kindWords: Record<Kind, Words> = {
 const pair = ({ zh, en }: { readonly zh: string; readonly en: string }): Words => [zh, en];
 const why = (error: unknown): Words => fill(words.failed, { why: error instanceof Refusal ? pair(error.says) : String(error) });
 
+const look = shape({ of: one("waiting", "away"), search: text(200) });
+
 export const page = (context: Context): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { life, ground } = surface, { language } = ground.host, { el } = screen;
     surface.title(words.title);
-    const of = state<InboxTab>("waiting"), search = state(""), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
+    const kept = surface.keeps(look, { of: "waiting", search: "" });
+    const of = state<InboxTab>(kept.peek().of), search = state(kept.peek().search), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
     const identityNow = state<IdentityReads | undefined>(undefined), identityTick = state(0);
     if (typeof stay.items === "function") {
       life.own(watchPoint(stay, identityReads, code => { identityNow.value = code; }).dispose);
@@ -60,7 +63,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
     const sourceOf = (one: Listed) => sources.peek().find(source => source.id === one.source)?.code;
     const shownAnswer = (): Answer | undefined => result.value.peek() ?? (!search.peek().trim() ? readCachedSnapshot(stay, of.peek()) ?? undefined : undefined);
 
-    life.effect(() => { of.value; search.value; limit.value = limits.page; });
+    life.effect(() => { kept.value = { of: of.value, search: search.value }; limit.value = limits.page; });
     life.effect(() => {
       const fresh = result.value.value;
       if (!fresh || search.value.trim() || limit.value !== limits.page) return;

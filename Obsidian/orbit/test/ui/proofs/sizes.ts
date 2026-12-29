@@ -51,7 +51,7 @@ function isKnownGeometry(
 /** The sessions of the layers and of the data views bring their own parts here. */
 const LATER = ["text-field", "dialog", "tree-table"];
 /** What scrolls sideways on purpose and shows a cut cell in full; its own proofs say how far. */
-const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
+const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-schedule-axis, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
 /** Everything stands in the page once; theme, language and size of text change while it stands there, and each component is checked in its own bounded call. */

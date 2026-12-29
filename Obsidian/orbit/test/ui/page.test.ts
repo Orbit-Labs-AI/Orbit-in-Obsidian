@@ -19,6 +19,7 @@ import { parts } from "./proofs/parts.ts";
 import { patterns } from "./proofs/patterns.ts";
 import { people } from "./proofs/people.ts";
 import { places } from "./proofs/places.ts";
+import { schedule } from "./proofs/schedule.ts";
 import { sheets } from "./proofs/sheet.ts";
 import { sizes } from "./proofs/sizes.ts";
 import { table } from "./proofs/table.ts";
@@ -28,4 +29,4 @@ import { tones } from "./proofs/tones.ts";
 import { windows } from "./proofs/window.ts";
 import { words } from "./proofs/words.ts";
 
-provePages({ above, back: backProofs, confirms, windows, toasts, folds, actions, answers, charts, words, sheets, sizes, tones, dialog, fields, layers, pages, notes, parts, patterns, people, places, facts, list, columns, table, treeTable, mistakes });
+provePages({ above, back: backProofs, confirms, windows, toasts, folds, actions, answers, charts, words, sheets, sizes, tones, dialog, fields, layers, pages, notes, parts, patterns, people, places, facts, list, columns, table, treeTable, schedule, mistakes });
