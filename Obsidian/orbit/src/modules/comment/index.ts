@@ -258,7 +258,7 @@ export function createCommentModule(options: CommentOptions = {}) {
         }
         const ui = resolveWindow(options.window);
         if (!ui) throw new Refusal("off", windowUnavailable);
-        return ui.openThread(input, eye);
+        return ui.openThread({ thread: input.thread, ...(input.comment !== undefined && input.comment !== null ? { comment: input.comment } : {}) }, eye);
       },
       toggleMargin() {
         const ui = resolveWindow(options.window);
