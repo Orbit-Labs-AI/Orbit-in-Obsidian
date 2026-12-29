@@ -103,7 +103,9 @@ export const tidy: TidyPart = desk => {
       const one = async (step: Step): Promise<Step["left"]> => {
         turn.signal.throwIfAborted();
         if (newer?.(step)) return "newer";
-        const isAlone = to === "after" && (desk.isLeftAlone(step.path) || desk.schemeOf(step.path) === "none");
+        if (desk.isLeftAlone(step.path)) return "alone";
+        const scheme = desk.schemeOf(step.path);
+        const isAlone = to === "after" && (scheme === "none" || step.scheme !== undefined && scheme !== step.scheme);
         try {
           if (isAlone) return sideOf(step, (await door.read({ file: step.path }, turn)).text) === to ? undefined : "alone";
           return await bring(door, step, to, work) === null ? "changed" : undefined;
@@ -166,7 +168,7 @@ export const tidy: TidyPart = desk => {
         throw new Refusal("unclear", { zh: `“${path}”保持原样：${says.zh}`, en: `"${path}" stays as it is: ${says.en}` }, { path, why, ...line !== null && { stands: { path, line } } });
       }
       if (dryRun || plan.before === plan.after) return row;
-      const step = stepOf(path, text, plan), run: RunKey = `run:${digest(JSON.stringify([context.device, context.now(), step]))}`, name = nameOf(path);
+      const step = { ...stepOf(path, text, plan), scheme }, run: RunKey = `run:${digest(JSON.stringify([context.device, context.now(), step]))}`, name = nameOf(path);
       start();
       try {
         await begin(run, name, [step]);

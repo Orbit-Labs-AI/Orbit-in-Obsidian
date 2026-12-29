@@ -242,7 +242,13 @@ export type RunKey = Of<typeof runKey>;
  * A note in a run: its head before and after with the fences, and a digest of everything below. So both whole notes are known,
  * and Orbit touches a note only while it reads, with every word in it, as one of the two. Anything else is \`left\`.
  */
-const step = shape({ path: text(PATH), before: text(HEAD), after: text(HEAD), below: text(40), left: maybe(reason) });
+const schemes = {
+  seven: { zh: "日期、人员、Agent 和类型", en: "dates, people, agents and kinds" },
+  four: { zh: "日期、Agent 和类型", en: "dates, agents and kinds" },
+  none: { zh: "不写属性", en: "none" },
+} as const;
+const stepScheme = one({ ...schemes, dates: { zh: "日期", en: "dates" } });
+const step = shape({ path: text(PATH), before: text(HEAD), after: text(HEAD), below: text(40), scheme: maybe(stepScheme), left: maybe(reason) });
 export type Step = Of<typeof step>;
 /** The way back. One record is one run with all its notes, on the disk before the first note is changed; the oldest goes as a whole. */
 export const runs = collection({
@@ -354,7 +360,7 @@ const scheme = { feature: "property.model", level: "advanced", at: "files/into-n
 const words = [{ zh: "属性 元数据 日期 类型 不写属性 更新时间", en: "properties frontmatter metadata dates types updated" }, { zh: "不想让插件改我的笔记", en: "stop the plugin from writing into my notes" }];
 export const ownScheme = setting({
   id: "property.own-scheme", ...scheme, name: { zh: "笔记的属性", en: "Properties of notes" }, for: "person", when: { workspace: "solo" }, words,
-  type: one({ four: { zh: "日期、Agent 和类型", en: "dates, agents and kinds" }, none: { zh: "不写属性", en: "none" } }), normal: "four",
+  type: one({ four: schemes.four, none: schemes.none }), normal: "four",
   what: { zh: "不写属性时，Orbit 的其他功能不受影响。", en: "Without them, everything else in Orbit works on." },
   says: {
     four: { zh: "Orbit 维护笔记的{日期、Agent 和类型}。", en: "Orbit keeps {the dates, the agents and the kinds} of a note." },
@@ -363,7 +369,7 @@ export const ownScheme = setting({
 });
 export const teamScheme = setting({
   id: "property.team-scheme", ...scheme, name: { zh: "共享笔记的属性", en: "Properties of shared notes" }, for: "team", when: { workspace: "team" }, words,
-  type: one({ seven: { zh: "日期、人员、Agent 和类型", en: "dates, people, agents and kinds" }, four: { zh: "日期、Agent 和类型", en: "dates, agents and kinds" }, none: { zh: "不写属性", en: "none" } }), normal: "seven",
+  type: one(schemes), normal: "seven",
   what: { zh: "对整个团队生效；不写属性时，Orbit 的其他功能不受影响。", en: "Holds for the whole team. Without them, everything else in Orbit works on." },
   says: {
     seven: { zh: "Orbit 维护笔记的{日期、作者、所有者、审阅人、Agent 和类型}。", en: "Orbit keeps {the dates, authors, owner, reviewers, agents and kinds} of a note." },

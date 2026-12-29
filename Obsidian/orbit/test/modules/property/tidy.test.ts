@@ -280,13 +280,28 @@ test("Orbit goes on by itself only once: if the app ends again meanwhile, the ru
   await desk.close();
 });
 
-test("a run that goes on keeps to the settings of now: where Orbit writes nothing any more the notes stay and are named; taking back still works there", { tags: ["property.normalize-all", "property.undo"] }, async () => {
-  const desk = await new TidyDesk().start(NOTES), { choice } = await desk.look(), call = desk.orbit.me.call(tidyAll, choice);
+test("a moved note is not taken back in a template folder; it can be taken back once outside", { tags: ["property.undo"] }, async () => {
+  const desk = await new TidyDesk().start({ [SEA]: NOTES[SEA] }), { run } = await desk.tidy(), files = desk.pages.files;
+  files.delete(SEA);
+  files.set("Templates/Index.md", TIDIED[SEA]);
+  assert.deepEqual((await desk.done(desk.orbit.me.call(undoTidy, { run }))).rows, [{ path: SEA, why: "alone" }]);
+  assert.equal(desk.text("Templates/Index.md"), TIDIED[SEA]);
+  files.delete("Templates/Index.md");
+  files.set("Index.md", TIDIED[SEA]);
+  assert.equal((await desk.done(desk.orbit.me.call(undoTidy, { run }))).left, 0);
+  assert.equal(desk.text("Index.md"), NOTES[SEA]);
+  await desk.close();
+});
+
+for (const scheme of ["none", "four"] as const) test(`a run leaves unwritten notes alone when the scheme changes from seven to ${scheme}; taking back still works`, { tags: ["property.normalize-all", "property.undo"] }, async () => {
+  const desk = await new TidyDesk().start(NOTES);
+  settings.scheme = "seven";
+  const { choice } = await desk.look(), call = desk.orbit.me.call(tidyAll, choice);
   desk.pages.meanwhile = moment => { if (moment === "replaced") call.cancel(); };
   await codeOf(desk, call);
   desk.pages.meanwhile = () => {};
   const [run] = desk.all(), half = textsOf(desk);
-  settings.scheme = "none";
+  settings.scheme = scheme;
   const out = await desk.done(desk.orbit.me.call(continueTidy, { run: run!.key }));
   assert.deepEqual([out.state, out.rows.map(({ why }) => why), textsOf(desk)], ["done", ["alone", "alone"], half]);
   await desk.done(desk.orbit.me.call(undoTidy, { run: run!.key }));

@@ -97,7 +97,7 @@ export function lookingAt(desk: Desk) {
     for (const { note, below, isBare, plan: plain } of reading.seen) {
       const plan = plain.tags.some(tag => goes.tags.has(tagKey(tag))) || plain.own.some(({ name }) => goes.properties.has(name)) ? rules.tidy(note, goes) : plain;
       const { path } = note, { before, after } = plan, refused = refusedIn(plan, isBare), row = rowOf(path, plan, refused);
-      if (refused === null && before !== after) { steps.push({ path, before, after, below }); changed.push(row); }
+      if (refused === null && before !== after) { steps.push({ path, before, after, below, scheme: note.scheme }); changed.push(row); }
       else if (refused !== null || row.kept.length) stays.push(row);
       await context.work.breathe();
     }
