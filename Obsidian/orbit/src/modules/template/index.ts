@@ -60,7 +60,7 @@ export default implement(templateModule, context => {
         }
         toast(ui.here, {
           key: "template.open",
-          text: ["Agent 想为你打开模板窗口", "Your agent wants to open the templates dialog"],
+          text: ["Agent 想为你打开模板弹窗", "Your agent wants to open the templates dialog"],
           action: { label: ["打开模板", "Open templates"], onPress: open },
           lasting: true,
         });

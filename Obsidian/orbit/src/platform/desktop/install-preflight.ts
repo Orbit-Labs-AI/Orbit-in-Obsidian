@@ -1,5 +1,6 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { PRODUCT_NAME } from "../../kernel/brand.ts";
 import {
   evaluateInstallPreflight,
   LEGACY_SUITE_IDS,
@@ -158,7 +159,7 @@ export async function runInstallPreflight(
     ...(buildSources ? { buildSources } : {}),
   };
 
-  return evaluateInstallPreflight(snapshot, options);
+  return evaluateInstallPreflight(snapshot, options, PRODUCT_NAME);
 }
 
 export function createInstallPreflightHost(
