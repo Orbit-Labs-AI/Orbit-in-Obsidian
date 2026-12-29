@@ -337,8 +337,8 @@ test("verdict 2 #6: unconfirmed rows stop nobody, removing a device leaves stand
   await meet(alice, eve, bob);
   const allowBob = (p: string) => p === bob.person;
   assert.equal(await mayStart(alice, await bob.ask(alice), allowBob), "start");
-  await alice.press(unlinkRecords, { source: eve.host.key! });
-  assert.equal(await mayStart(alice, await bob.ask(alice), allowBob), "start", "unlinking Eve never turns Eve into a universal stopper");
+  await assert.rejects(alice.press(unlinkRecords, { source: eve.host.key! }), refused("trusted"));
+  assert.equal(await mayStart(alice, await bob.ask(alice), allowBob), "start", "a trusted device can’t be unlinked, and Bob still starts");
 });
 
 test("two devices remove each other: both stop on the third until a hand decides", { tags: ["identity.remove-device", "identity.trust"] }, async t => {
@@ -415,8 +415,8 @@ test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash betw
   assert.deepEqual([mac.identity.byline(wrote).you, mac.identity.author(wrote), await mayStart(mac, await pad.ask(mac))], [true, null, "waiting"]);
   await yes(mac, pad);
   assert.equal(await mayStart(mac, await pad.ask(mac)), "start");
-  await mac.press(unlinkRecords, { source: pad.host.key! });
-  assert.deepEqual([mac.identity.byline(wrote).you, await mayStart(mac, await pad.ask(mac))], [false, "waiting"]);
+  await assert.rejects(mac.press(unlinkRecords, { source: pad.host.key! }), refused("trusted"));
+  assert.deepEqual([mac.identity.byline(wrote).you, await mayStart(mac, await pad.ask(mac))], [true, "start"]);
 
   await pair(mac, pad);
   const request = await pad.ask(mac);
@@ -809,7 +809,6 @@ for (const [state, unsettle] of Object.entries(unsettled)) {
 
 const farewells: Readonly<Record<string, (mini: Seat, mac: Seat) => Promise<unknown>>> = {
   removed: (mini, mac) => mini.press(removeDevice, { key: mac.host.key! }),
-  unlinked: (mini, mac) => mini.press(unlinkRecords, { source: mac.host.key! }),
   "started anew": async (mini, mac) => {
     const key = mac.host.key!;
     await mac.press(renewDevice, { before: "me" });
@@ -1063,18 +1062,20 @@ test("automatic device name follows the window language until explicitly renamed
   await supplied.open();
   assert.equal(supplied.identity.here().name, "This computer", "supplied name stays fixed across language changes");
 });
-test("a device that was unlinked here stays outside after the memory of this device was put back and confirmed", { tags: ["identity.trust"] }, async t => {
+
+test("a trusted device can’t be unlinked: removal is the way, and it outlives a restored memory", { tags: ["identity.trust"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   await mac.press(updateAgent, agent);
   await pair(mac, pad);
-  assert.equal(await mayStart(mac, await pad.ask(mac)), "start");
+  const request = await pad.ask(mac);
+  assert.equal(await mayStart(mac, request), "start");
+  await assert.rejects(mac.press(unlinkRecords, { source: pad.host.key! }), refused("trusted"));
   const localBackup = new Map(mac.local.data);
-  await mac.press(unlinkRecords, { source: pad.host.key! });
-  assert.equal(await mayStart(mac, await pad.ask(mac)), "waiting");
+  await mac.press(removeDevice, { key: pad.host.key! });
   await meet(mac, pad);
   await mac.orbit.close();
   mac.local.data = new Map(localBackup);
   await mac.open();
   await mac.press(confirmDevice, { seen: mac.identity.here().stoppedKeys });
-  assert.notEqual(await mayStart(mac, await pad.ask(mac)), "start");
+  assert.notEqual(await mayStart(mac, request), "start");
 });

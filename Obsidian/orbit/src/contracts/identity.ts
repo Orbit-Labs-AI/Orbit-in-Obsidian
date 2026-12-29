@@ -113,6 +113,7 @@ export const identityRefusals = {
   taken: { zh: "另一台设备已经使用这个编号，请不要确认", en: "Another device already goes by this ID. Don’t say yes to it" },
   over: { zh: "Orbit 正要在这台设备上重新开始，请稍后再试", en: "Orbit is about to start anew on this device. Try again in a moment" },
   "look-again": { zh: "你的另一台设备说它已经不是你的了，请先看一看", en: "Another device of yours says that it isn’t yours any more. Look at that first" },
+  trusted: { zh: "这台设备仍受信任，不能标为不是我写的；请移除它。", en: "This device is still trusted and can’t be marked as not mine. Remove it instead." },
 } as const;
 
 export const knownPerson = shape({
@@ -178,7 +179,6 @@ export type Place = Of<typeof place>;
 const refreshed = ["home", "self", "autoName", "beforeJoin", "card", "agents", "heard", "conflict"] as const;
 const refreshList = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", null] } });
 const creditRecords = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] } });
-const withdrawn = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] }, takes: { answer: ["yes"] } });
 const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
@@ -317,7 +317,7 @@ export const unlinkRecords = operation({
   does: "write",
   agent: "may",
   name: { zh: "不是我写的", en: "I didn’t write that" },
-  what: { zh: "那里写的内容不再显示为我写的；如果是一台设备，它也不再受信任。", en: "What was written there no longer shows my name; if it is a device, it isn’t trusted any more either." },
+  what: { zh: "那里写的内容不再显示为我写的；一台仍受信任的设备不能这样取消，移除它才会停止信任。", en: "What was written there no longer shows my name. A device that is still trusted can’t be unlinked this way; removing it stops the trust." },
   input: shape({ source, undecided: maybe(flag({ zh: "恢复为尚未认领", en: "Leave the author undecided" })) }),
   writes: [creditRecords],
   refuses: identityRefusals,
@@ -364,7 +364,7 @@ export const updateKnown = operation({
   name: { zh: "读取设备记录", en: "Read the device records" },
   what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
   input: shape({}),
-  writes: [withdrawn],
+  writes: [refreshList],
 });
 
 export type Verdict =
