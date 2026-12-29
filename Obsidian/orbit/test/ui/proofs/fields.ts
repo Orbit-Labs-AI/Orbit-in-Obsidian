@@ -630,12 +630,16 @@ export const fields: readonly Proof[] = [
     });
     await screen.rest(40);
 
-    await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(1) input"));
-    await screen.key("End");
-    await screen.key("Backspace");
-    await screen.key("Backspace");
-    await screen.type("45");
-    await screen.rest(220);
+    const debounce = await ownTime(screen, 120);
+    try {
+      await screen.click(await screen.at("#pf1 .orbit-plain-field:nth-of-type(1) input"));
+      await screen.key("End");
+      await screen.key("Backspace");
+      await screen.key("Backspace");
+      await screen.type("45");
+      assert.deepEqual(await screen.run(() => (window as unknown as { pf1: { debSaved: string[] } }).pf1.debSaved), []);
+      await debounce.pass();
+    } finally { await debounce.end(); }
     await screen.key("Escape");
     await screen.rest(60);
     await screen.run(() => { (document.activeElement as HTMLElement | null)?.blur(); });
