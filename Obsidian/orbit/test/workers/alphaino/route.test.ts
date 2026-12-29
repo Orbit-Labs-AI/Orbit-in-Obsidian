@@ -15,6 +15,10 @@ import { Asking, hosted } from "../../kit/accounts.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { evaluateUsageCounts, type ReportedCounts } from "../../../src/workers/alphaino/usage.ts";
+import Anthropic from "../../../src/workers/alphaino/shims/anthropic-sdk.ts";
+import { GoogleGenAI } from "../../../src/workers/alphaino/shims/google-genai.ts";
+import { ProviderHttpError } from "../../../src/workers/alphaino/shims/http.ts";
+import OpenAI from "../../../src/workers/alphaino/shims/openai-sdk.ts";
 import { workerBundle } from "./probe.ts";
 
 const scope = { vaultId: "route-lab", agentId: "one" };
@@ -136,6 +140,46 @@ function lab() {
   }
   return { worker, disks, locks };
 }
+
+test("hosted SDK adapters keep the request signal, filtered headers and provider errors on the same POST path", async () => {
+  const { signal } = new AbortController();
+  const sent: string[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    assert.equal(init?.method, "POST");
+    assert.ok(init?.signal === signal);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("content-type"), "application/json");
+    assert.equal(headers.get("x-stainless-test"), null);
+    assert.equal(headers.get("x-trace"), "request");
+    sent.push(String(input));
+    return Response.json({ error: { type: "busy", message: "Later", details: [1] } }, { status: 429, headers: { "retry-after": "5" } });
+  };
+  const headers = { "x-stainless-test": "skip", "x-trace": "request" };
+  const requests = [
+    new OpenAI({ fetch }).responses.create({}, { headers, signal }).withResponse(),
+    new GoogleGenAI({ apiKey: "placeholder", httpOptions: { fetch } }).models.generateContentStream({
+      model: "sample", contents: [], config: { abortSignal: signal, httpOptions: { headers } },
+    }),
+    new Anthropic({ fetch }).beta.messages.create({}, { headers, signal }).asResponse(),
+  ];
+  await Promise.all(requests.map((request, i) => assert.rejects(request, (error: unknown) => {
+    assert.ok(error instanceof ProviderHttpError);
+    assert.equal(error.message, "429 Later");
+    assert.equal(error.status, 429);
+    assert.equal(error.headers.get("retry-after"), "5");
+    assert.equal(error instanceof Anthropic.APIError, i === 2);
+    if (error instanceof Anthropic.APIError) {
+      assert.equal(error.type, "busy");
+      assert.deepEqual(error.details, [1]);
+    }
+    return true;
+  })));
+  assert.deepEqual(sent, [
+    "https://api.openai.com/v1/responses",
+    "https://generativelanguage.googleapis.com/v1beta/models/sample:streamGenerateContent?alt=sse",
+    "https://api.anthropic.com/v1/messages?beta=true",
+  ]);
+});
 
 test("hosted chat accepts only inline pictures, one capped model and client-side tools", { tags: ["model.disclosure", "model.longest-answer"] }, () => {
   for (const route of routes.filter(one => one.api === "openai-completions" || one.api === "mistral-conversations")) {

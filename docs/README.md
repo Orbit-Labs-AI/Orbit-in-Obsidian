@@ -57,6 +57,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Keep track of tasks](guide/tasks.md) | How do I write down what has to be done, and see what comes next? |
 | [Arrange the board](guide/board.md) | How do I get the view that I need, and keep it? |
 | [See what holds up what](guide/plan.md) | What has to happen first, and when can all of it be finished? |
+| [See your days](guide/calendar.md) | What falls on which day, and how do I move it? |
 | [Tasks in your notes](guide/note-tasks.md) | How do I turn a line of a note into a task, and keep both in step? |
 | [Keep a project together](guide/projects.md) | How do I gather the notes, folders and tasks of one goal? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |

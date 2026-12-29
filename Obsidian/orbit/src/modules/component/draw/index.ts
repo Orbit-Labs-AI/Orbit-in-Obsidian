@@ -17,6 +17,7 @@ export interface DrawOptions {
   readonly onOutcome?: OutcomeHandler;
   readonly fieldsService?: FieldsService | null;
   readonly formSession?: FormSession;
+  readonly voteSlots?: Map<string, VoteSlot>;
 }
 
 export function drawPart(part: BlockPart, shown: Shown, frame: BlockFrame, options: DrawOptions): Child {
@@ -45,6 +46,7 @@ export interface BlockViewProps {
   readonly onOutcome?: OutcomeHandler;
   readonly fieldsService?: FieldsService | null;
   readonly formSession?: FormSession;
+  readonly voteSlots?: Map<string, VoteSlot>;
 }
 
 export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcome, fieldsService, formSession, voteSlots }: BlockViewProps): Child {
