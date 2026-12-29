@@ -192,6 +192,46 @@ for (const scenario of ["preview a9fef3178", "move in", "move out", "make a fold
   });
 }
 
+test("A colleague renaming a formerly private note cannot strand the owner's private discussion", { tags: ["document.move-tracking"] }, async () => {
+  const world = new World(6759), owner = new CommentDevice(world);
+  const mine = "Private/Note.md", shared = "Work/Report.md", next = "Work/Archived report.md";
+  owner.vault.seed(mine, "report", 1000);
+  await owner.open();
+  const register = await owner.register();
+  const personal = await comment(owner, mine, "Only for me");
+  ok(owner.vault.rename(mine, shared));
+  await world.run();
+  const common = await comment(owner, shared, "For everyone");
+  deepStrictEqual(register.keysOf(shared), [common, personal]);
+  const colleague = copy(owner, "ben");
+  colleague.vault.seed(shared, "report", 1000);
+  await colleague.open();
+  ok(colleague.vault.rename(shared, next));
+  await world.run();
+  strictEqual((await colleague.register()).keyOf(next), common);
+  ok(owner.vault.rename(shared, next, { is: "carrier" }));
+  await world.run();
+  for (const name of colleague.disk.names("log/")) {
+    if (!owner.disk.peek(name)) owner.disk.put(name, colleague.disk.peek(name)!);
+  }
+  await world.run();
+  const check = (reg: typeof register) => {
+    deepStrictEqual(reg.keysOf(next), [common, personal]);
+    strictEqual(expectState(reg.about(personal), "here").path, next);
+    deepStrictEqual(words(owner, reg.keysOf(next)), ["For everyone", "Only for me"]);
+  };
+  check(register);
+  strictEqual(log(owner), log(colleague));
+  ok(!log(owner).includes(personal));
+  ok(log(owner, "private/log/").includes(common));
+  await owner.close();
+  await owner.open();
+  check(await owner.register());
+  strictEqual(owner.orbit.problems.length, 0);
+  await owner.close();
+  await colleague.close();
+});
+
 test("Repeated moves, even to different private paths, reuse the same two keys", { tags: ["document.move-tracking"] }, async () => {
   const world = new World(6403), d = new CommentDevice(world);
   d.vault.seed("Plan.md", "Plans");

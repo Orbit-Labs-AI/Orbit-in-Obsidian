@@ -189,12 +189,30 @@ export default implement(documentModule, context => {
     }
   };
 
+  const privateMoveFor = (file: FileKey): PrivateMove | undefined => {
+    const row = index.rowOf(file);
+    if (!row || row.$.private || row.gone || index.keyOf(row.path, false) !== file) return;
+    const scope = privacy(row.path);
+    if (scope === "unknown") return;
+    const personal = index.privateFor(file, context);
+    if (scope === "private") {
+      if (personal || !findFileInfo(vault, row.path)) return;
+    } else {
+      const twin = personal && index.rowOf(personal);
+      if (!twin || privacy(twin.path) !== "shared" || twin.gone) return;
+      if (samePath(twin.path, row.path) && twin.sharedKeys.includes(file)) return;
+    }
+    return { file, to: row.path };
+  };
+
+  const pendingTwins = new Set<FileKey>();
   const pendingRestores = new Set<FileKey>();
   const scheduleRepairs = (touched: ReadonlySet<FileKey>): void => {
     for (const key of touched) {
       if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) pendingRestores.add(key);
+      if (privateMoveFor(key)) pendingTwins.add(key);
     }
-    if (!pendingRestores.size && !index.pendingAliasSyncFor(context.device).length) return;
+    if (!pendingRestores.size && !pendingTwins.size && !index.pendingAliasSyncFor(context.device).length) return;
     context.work.once("repair", "soon", () =>
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
         syncIndexFromStore();
@@ -203,6 +221,9 @@ export default implement(documentModule, context => {
           if (index.rowOf(key)?.missingAt && canRestore(index, vault, key)) restored.push(index.rowOf(key)!.path);
         }
         pendingRestores.clear();
+        const twins = [...pendingTwins].flatMap(key => privateMoveFor(key) ?? []);
+        pendingTwins.clear();
+        if (twins.length) await applyBatch(emptyPlan, speaker, twins);
         if (restored.length) await applyPlan({ ...emptyPlan, restored }, speaker);
         syncIndexFromStore();
         const merged = index.pendingAliasSyncFor(context.device);
@@ -352,15 +373,15 @@ export default implement(documentModule, context => {
       context.work.run({ keys: [RECONCILE], lane: "now" }, async speaker => {
         syncIndexFromStore();
         let visited = 0;
-        const batch: PrivateMove[] = [];
+        let batch: PrivateMove[] = [];
         for (const row of context.all(registeredFiles, "shared")) {
           if (++visited % 256 === 0) await context.work.breathe(speaker);
-          if (row.gone || privacy(row.path) !== "private" || index.keyOf(row.path, false) !== row.file
-            || index.privateFor(row.file, context) || !findFileInfo(vault, row.path)) continue;
-          batch.push({ file: row.file, to: row.path });
+          const move = privateMoveFor(row.file);
+          if (!move) continue;
+          batch.push(move);
           if (batch.length === MAX_BATCH) {
             await applyBatch(emptyPlan, speaker, batch);
-            batch.length = 0;
+            batch = [];
           }
         }
         if (batch.length) await applyBatch(emptyPlan, speaker, batch);
@@ -705,7 +726,7 @@ export default implement(documentModule, context => {
         for (const { file, to } of input.privateMoves ?? []) {
           const source = tx.need(registeredFiles, file);
           const path = to === null ? source.path : assertValidPath(to);
-          if (!source.$.private && to === source.path && (source.gone || privacy(path) !== "private" || !findFileInfo(vault, path))) continue;
+          if (!source.$.private && to === source.path && !privateMoveFor(file)) continue;
           const existing = index.privateFor(file, tx);
           if (existing) writeGroupState(tx, existing, path, to === null, false, true);
           else requireScope(path, true);
