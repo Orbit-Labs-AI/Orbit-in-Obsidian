@@ -105,6 +105,16 @@ for (const edit of ["", "  - subitem revised\n"]) {
   })
 }
 
+for (const [what, child, sibling, parent, tail] of [
+  ["heading", "Intro paragraph.\n", "Details paragraph.\n", "# Section\n", "Outro.\n"],
+  ["list item", "  - child\n", "  - other\n", "- parent\n", "- tail\n"]
+] as const) {
+  test("moving a " + what + " above an unchanged child while moving the child under it keeps both once", () => {
+    joined(child + sibling + parent + tail, parent + child + sibling + tail, sibling + parent + child + tail,
+      parent + child + sibling + tail)
+  })
+}
+
 const first = "# Section 1\nSee details.", second = "# Section 2\nSee details."
 const repeated = first + "\n\n" + second + "\n"
 const annotateSecond = first + "\n\n" + second + "[^1]\n\n[^1]: note for section 2\n"
