@@ -31,7 +31,7 @@ export function formatEraseStatusSays(counts: EraseStatusCounts): Name | null {
         ? "1 restored backup file still holds erased records. Their words stay hidden."
         : `${restored} restored backup files still hold erased records. Their words stay hidden.`,
     );
-    zh.push(`检测到 ${restored} 个还原的旧备份文件仍含已抹除记录，其中的文字已保持隐藏。`);
+    zh.push(`检测到 ${restored} 个恢复的旧备份文件仍含已抹除记录，其中的文字已保持隐藏。`);
   }
   const own = counts.pendingOwnRemovals;
   if (own > 0) {

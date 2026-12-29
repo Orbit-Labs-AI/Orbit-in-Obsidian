@@ -303,7 +303,7 @@ export interface Files {
 
 export const files: Service<Files> = service<Files>("files", {
   en: "Vault files are not available on this device.",
-  zh: "当前设备无法访问笔记库文件。",
+  zh: "这台设备无法访问仓库文件。",
 });
 
 export const filesChanged: Signal<FileChange> = signal<FileChange>("host.filesChanged");

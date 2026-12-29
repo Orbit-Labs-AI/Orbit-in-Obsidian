@@ -4,6 +4,7 @@ import {
   contract,
   day,
   flag,
+  give,
   list,
   long,
   maybe,
@@ -20,6 +21,7 @@ import {
   writes,
 } from "../kernel/index.ts";
 import type { Name, Pane } from "../kernel/index.ts";
+import { eraseCopies } from "./erase.ts";
 import type { NoteMarksCode, NoteMarksData, NotePaneId, NoteViewMode } from "./editor-marks.ts";
 
 export type * from "./editor-marks.ts";
@@ -771,6 +773,11 @@ export const editorModule = contract({
   signals: [draftChanged],
   points: [draftPlaces, noteMarks, notePanels, triggers],
   gives: [
+    give(eraseCopies, {
+      id: "editor.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [drafts.id], label: { en: "Unsent drafts", zh: "未发送草稿" } },
+    }),
     command(focusPanel, { needs: "note" }),
     command(openDrafts, { icon: "file-pen-line" }),
   ],

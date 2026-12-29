@@ -164,7 +164,7 @@ export const actions: readonly Proof[] = [
       const tightRoot = document.querySelector<HTMLElement>("#row-tight")!;
       const tightLeft = tightRoot.querySelector(".orbit-action-row > .orbit-button")!.getBoundingClientRect().width;
       const tightEnd = tightRoot.querySelector(".orbit-action-row-end > .orbit-button")!.getBoundingClientRect().width;
-      tightRoot.style.width = `${Math.ceil(tightLeft + tightEnd + 12 - 20 + 40)}px`;
+      tightRoot.style.width = `${Math.ceil(tightLeft + tightEnd + 12 - 10 + 40)}px`;
       const check = (id: string) => {
         const row = document.querySelector(`#${id} .orbit-action-row`)!.getBoundingClientRect();
         const left = document.querySelector(`#${id} .orbit-action-row > .orbit-button`)!.getBoundingClientRect();
@@ -181,7 +181,28 @@ export const actions: readonly Proof[] = [
     assert.equal(measured.danger.overRight, 0, JSON.stringify(measured.danger));
     assert.equal(measured.tight.sameLine, true, JSON.stringify(measured.tight));
     assert.ok(measured.tight.gap >= 11, `tight quiet gap: ${JSON.stringify(measured.tight)}`);
-    assert.equal(measured.tight.overRight, 10, `quiet end button hangs its 10px padding: ${JSON.stringify(measured.tight)}`);
+    assert.equal(measured.tight.overRight, 0, JSON.stringify(measured.tight));
+  } },
+  { name: "an ActionRow at 360px keeps signs by the sentence but wraps an end group with a button", async run({ screen }) {
+    await screen.size(360, 780, true);
+    const rows = await screen.run(() => {
+      const { createElement: e, ActionRow, Button, UnfoldingAction, sentence } = orbit;
+      const onPress = () => {};
+      return [false, true].map(withButton => {
+        const id = withButton ? "with-button" : "signs";
+        const end = [
+          e(UnfoldingAction, { key: "more", icon: "chevron-down", words: "icon", label: ["更多", "More"], onPress }),
+          withButton && e(Button, { key: "ask", tone: "main", label: ["请 Agent 回复", "Ask the agent"], onPress }),
+        ];
+        orbit.stand(id, () => e(ActionRow, { label: ["请求", "Request"], end },
+          sentence(["接下来使用本机的订阅账号，请确认上面的内容。", "Use the local subscription account for the next reply."], {}, "side")), "width:360px");
+        const row = document.querySelector<HTMLElement>(`#${id} .orbit-action-row`)!;
+        const words = row.querySelector(".orbit-sentence-pattern")!.getBoundingClientRect();
+        const actions = row.querySelector(".orbit-action-row-end")!.getBoundingClientRect();
+        return { wrapped: actions.top >= words.bottom, squeezed: words.width < row.clientWidth / 2 };
+      });
+    });
+    assert.deepEqual(rows, [{ wrapped: false, squeezed: false }, { wrapped: true, squeezed: false }]);
   } },
   { name: "in an ActionRow every line begins with its sign at the left edge, and a sign alone ends at the right one", async run({ screen }) {
     for (const touch of [false, true]) {
