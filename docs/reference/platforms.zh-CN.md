@@ -38,7 +38,7 @@
 | [`inbox`](inbox.zh-CN.md) | 33 | 0 | 0 | 33 |
 | `jobs` | 4 | 0 | 0 | 4 |
 | [`layout`](layout.zh-CN.md) | 8 | 0 | 0 | 8 |
-| [`lifecycle`](lifecycle.zh-CN.md) | 11 | 0 | 0 | 11 |
+| [`lifecycle`](lifecycle.zh-CN.md) | 11 | 10 | 1 | 0 |
 | [`mention`](mention.zh-CN.md) | 17 | 0 | 0 | 17 |
 | [`message`](message.zh-CN.md) | 20 | 0 | 0 | 20 |
 | [`metrics`](metrics.zh-CN.md) | 40 | 37 | 3 | 0 |
@@ -56,7 +56,7 @@
 | [`telemetry`](telemetry.zh-CN.md) | 3 | 0 | 0 | 3 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 17 | 0 | 0 | 17 |
-| 合计 | 826 | 219 | 47 | 560 |
+| 合计 | 826 | 229 | 48 | 549 |
 
 ## 各模块平台差异
 
@@ -134,6 +134,12 @@
 | --- | --- | --- | --- | --- |
 | `graph.connect-by-line` | 拖线建立关联 | 手机 | 换一种方式 | — |
 | `graph.map` | 依赖图 | 手机 | 换一种方式 | — |
+
+### 归档与删除 (`lifecycle`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `lifecycle.restore` | 恢复笔记及关联内容 | 平板、手机 | 换一种方式 | — |
 
 ### 统计 (`metrics`)
 

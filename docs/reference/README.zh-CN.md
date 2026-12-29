@@ -55,7 +55,7 @@
 | `index` | 索引 | 随每次修改更新仓库的文字、属性、链接、结构和时间。 | [`docmodel`](docmodel.zh-CN.md)、`jobs`、[`store`](store.zh-CN.md) | — | — |
 | `jobs` | 调度 | 由事件、期限或请求启动后台工作，并限制 Git、网络、磁盘和模型的占用。 | [`runtime`](runtime.zh-CN.md) | — | 4 未声明 |
 | [`layout`](layout.zh-CN.md) | 窗口布局 | 设置正文宽度、默认标签页、团队推荐布置，并统一托管右键菜单、功能区与状态栏。 | [`ui`](ui.zh-CN.md) | 可开关 | 8 未声明 |
-| [`lifecycle`](lifecycle.zh-CN.md) | 归档与删除 | 归档、删除和恢复笔记，连同属于它的全部内容。 | [`document`](document.zh-CN.md)、`index`、[`store`](store.zh-CN.md) | — | 11 未声明 |
+| [`lifecycle`](lifecycle.zh-CN.md) | 归档与删除 | 归档、删除和恢复文件，连同属于它们的内容。 | [`document`](document.zh-CN.md) | 可开关 | 10 全平台，1 有差异 |
 | `lint` | 笔记检查 | 列出一篇笔记里的问题，并按要求修正。 | [`docmodel`](docmodel.zh-CN.md) | — | — |
 | `logs` | 日志与状态 | 由程序记录 Agent 和模块做过什么，以及每件工作进行到哪里。 | `events`、[`store`](store.zh-CN.md) | — | — |
 | `memory` | 记忆 | 保存关于人、项目、时间等值得记住的事，每条注明来源。 | [`docmodel`](docmodel.zh-CN.md)、`index` | — | — |

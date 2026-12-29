@@ -83,6 +83,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/comment.state` | Operation | [`comment.delete`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.thread` | Operation | [`comment.get`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.threads` | Operation | [`comment.list`](comment.md) | — |
+| `personal/orbit-personal/operation/document.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/document.delete` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/lifecycle.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
+| `personal/orbit-personal/operation/lifecycle.collect` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `personal/orbit-personal/operation/review.approve` | Operation | [`review.approve`](review.md) | — |
 | `personal/orbit-personal/operation/review.changes` | Operation | [`review.send-back`](review.md) | — |
@@ -227,7 +231,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/operation/comment.state` | Operation | [`comment.delete`](comment.md) | — |
 | `team/orbit-identity/operation/comment.thread` | Operation | [`comment.get`](comment.md) | — |
 | `team/orbit-identity/operation/comment.threads` | Operation | [`comment.list`](comment.md) | — |
+| `team/orbit-identity/operation/document.archive` | Operation | [`lifecycle.archive`](lifecycle.md) | — |
+| `team/orbit-identity/operation/document.delete` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
 | `team/orbit-identity/operation/identity.get` | Operation | [`identity.get`](identity.md) | — |
+| `team/orbit-identity/operation/lifecycle.collect` | Operation | [`lifecycle.delete`](lifecycle.md) | — |
+| `team/orbit-identity/operation/lifecycle.log` | Operation | [`lifecycle.result`](lifecycle.md) | — |
 | `team/orbit-identity/operation/reminders.ack` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-identity/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `team/orbit-identity/operation/review.list` | Operation | [`review.list`](review.md) | — |

@@ -83,6 +83,10 @@
 | `personal/orbit-personal/operation/comment.state` | 操作 | [`comment.delete`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.thread` | 操作 | [`comment.get`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.threads` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/operation/document.archive` | 操作 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
+| `personal/orbit-personal/operation/document.delete` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
+| `personal/orbit-personal/operation/lifecycle.archive` | 操作 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
+| `personal/orbit-personal/operation/lifecycle.collect` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.approve` | 操作 | [`review.approve`](review.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.changes` | 操作 | [`review.send-back`](review.zh-CN.md) | — |
@@ -227,7 +231,11 @@
 | `team/orbit-identity/operation/comment.state` | 操作 | [`comment.delete`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.thread` | 操作 | [`comment.get`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.threads` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.archive` | 操作 | [`lifecycle.archive`](lifecycle.zh-CN.md) | — |
+| `team/orbit-identity/operation/document.delete` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/identity.get` | 操作 | [`identity.get`](identity.zh-CN.md) | — |
+| `team/orbit-identity/operation/lifecycle.collect` | 操作 | [`lifecycle.delete`](lifecycle.zh-CN.md) | — |
+| `team/orbit-identity/operation/lifecycle.log` | 操作 | [`lifecycle.result`](lifecycle.zh-CN.md) | — |
 | `team/orbit-identity/operation/reminders.ack` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
 | `team/orbit-identity/operation/reminders.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
 | `team/orbit-identity/operation/review.list` | 操作 | [`review.list`](review.zh-CN.md) | — |

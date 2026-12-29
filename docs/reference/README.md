@@ -55,7 +55,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | `index` | Index | Keeps text, properties, links, structure and times of the vault in step with every change. | [`docmodel`](docmodel.md), `jobs`, [`store`](store.md) | — | — |
 | `jobs` | Scheduler | Runs background work on an event, a deadline or a request, within limits for Git, network, disk and models. | [`runtime`](runtime.md) | — | 4 not stated |
 | [`layout`](layout.md) | Window layout | Manages text width, default and cross-device tabs, non-destructive team sidebar offers, and unified menu, ribbon, and status bar hosts. | [`ui`](ui.md) | Optional | 8 not stated |
-| [`lifecycle`](lifecycle.md) | Archive and delete | Archives, deletes and restores notes with everything that belongs to them. | [`document`](document.md), `index`, [`store`](store.md) | — | 11 not stated |
+| [`lifecycle`](lifecycle.md) | Archive and delete | Archives, deletes and restores files together with what belongs to them. | [`document`](document.md) | Optional | 10 all, 1 different |
 | `lint` | Note checks | Lists what is wrong in a note and repairs it on request. | [`docmodel`](docmodel.md) | — | — |
 | `logs` | Logs and state | Records by program what agents and modules did and where each piece of work stands. | `events`, [`store`](store.md) | — | — |
 | `memory` | Memory | Keeps what is worth knowing about people, projects, times and further themes, each with its source. | [`docmodel`](docmodel.md), `index` | — | — |

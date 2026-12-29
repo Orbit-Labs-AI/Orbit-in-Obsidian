@@ -289,6 +289,9 @@ Refusal codes declared by the kernel and by module operations. Where a kernel co
 | `other-person` | [`mention.store-sending`](mention.md) | This belongs to another person; nothing was sent to the agent |
 | `other-thread` | [`comment.open`](comment.md) | That comment isn’t in this thread |
 | `other-thread` | [`comment.reply`](comment.md) | That comment isn’t in this thread |
+| `outdated` | [`lifecycle.archive`](lifecycle.md) | Something changed since the preview. Look at it again. |
+| `outdated` | [`lifecycle.delete`](lifecycle.md) | Something changed since the preview. Look at it again. |
+| `outdated` | [`lifecycle.impact`](lifecycle.md) | Something changed since the preview. Look at it again. |
 | `over` | [`agent.create-request`](agent.md) | The request was withdrawn or its time has passed |
 | `over` | [`agent.move-request`](agent.md) | The request was withdrawn or its time has passed |
 | `over` | [`agent.settle-request`](agent.md) | The request was withdrawn or its time has passed |

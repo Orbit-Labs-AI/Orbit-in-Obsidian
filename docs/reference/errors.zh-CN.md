@@ -289,6 +289,9 @@
 | `other-person` | [`mention.store-sending`](mention.zh-CN.md) | 这属于另一个人，没有发给 Agent |
 | `other-thread` | [`comment.open`](comment.zh-CN.md) | 这条评论不在这段讨论里 |
 | `other-thread` | [`comment.reply`](comment.zh-CN.md) | 这条评论不在这段讨论里 |
+| `outdated` | [`lifecycle.archive`](lifecycle.zh-CN.md) | 预览之后内容有变化，请重新查看。 |
+| `outdated` | [`lifecycle.delete`](lifecycle.zh-CN.md) | 预览之后内容有变化，请重新查看。 |
+| `outdated` | [`lifecycle.impact`](lifecycle.zh-CN.md) | 预览之后内容有变化，请重新查看。 |
 | `over` | [`agent.create-request`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`agent.move-request`](agent.zh-CN.md) | 请求已撤回或已过期 |
 | `over` | [`agent.settle-request`](agent.zh-CN.md) | 请求已撤回或已过期 |

@@ -38,7 +38,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`inbox`](inbox.md) | 33 | 0 | 0 | 33 |
 | `jobs` | 4 | 0 | 0 | 4 |
 | [`layout`](layout.md) | 8 | 0 | 0 | 8 |
-| [`lifecycle`](lifecycle.md) | 11 | 0 | 0 | 11 |
+| [`lifecycle`](lifecycle.md) | 11 | 10 | 1 | 0 |
 | [`mention`](mention.md) | 17 | 0 | 0 | 17 |
 | [`message`](message.md) | 20 | 0 | 0 | 20 |
 | [`metrics`](metrics.md) | 40 | 37 | 3 | 0 |
@@ -56,7 +56,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`telemetry`](telemetry.md) | 3 | 0 | 0 | 3 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 17 | 0 | 0 | 17 |
-| Total | 826 | 219 | 47 | 560 |
+| Total | 826 | 229 | 48 | 549 |
 
 ## Differences by module
 
@@ -134,6 +134,12 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `graph.connect-by-line` | Draw a line to relate | Phone | Another way | at a chosen task, Wait for… opens a list of tasks to choose from; there is no room to draw a line |
 | `graph.map` | Dependency graph | Phone | Another way | upright, the way to a goal stands as rows step by step; across, the map itself |
+
+### Archive and delete (`lifecycle`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `lifecycle.restore` | Restore a note with what went with it | Tablet, Phone | Another way | — |
 
 ### Statistics (`metrics`)
 
