@@ -51,16 +51,8 @@ async function verifyAdapterAndLeakFree(
       await plugins.disablePlugin("orbit");
     }
     await cur?.close?.();
-    await plugins.enablePlugin("orbit");
-    const warm = plugins.plugins.orbit;
-    await warm?.ready;
-    await plugins.disablePlugin("orbit");
-    await warm?.close?.();
   });
-  const before = await resources(host);
-
-  const turns = 4;
-  const lastSnapshot = await host.eval(async (count: number) => {
+  const cycle = (turns: number) => host.eval(async (count: number) => {
     const { plugins } = (window as any).app;
     let last: any = null;
     for (let turn = 0; turn < count; turn++) {
@@ -89,6 +81,9 @@ async function verifyAdapterAndLeakFree(
     return last;
   }, turns);
 
+  await cycle(2);
+  const before = await resources(host);
+  const turns = 4, lastSnapshot = await cycle(turns);
   const after = await resources(host);
   const leakedGlobals = after.globals.filter(name => name !== "__obsidianPluginScript" && !before.globals.includes(name));
   assert.deepEqual(leakedGlobals, [], `${mode}: leaked globals`);
@@ -223,6 +218,158 @@ async function verifyWarning(hand: Hand, mode: string, lang: string) {
   console.log(`${mode}/${lang}: synthetic switch, real notice, board list and trusted press`);
 }
 
+async function verifyFirstStart(hand: Hand, lang: "en" | "zh") {
+  for (const mode of ["default", "renamed", "wait", "early"] as const) {
+    const started = await hand.run(async mode => {
+      const app = (window as any).app, plugins = app.plugins, slots = app.internalPlugins.plugins;
+      const previous = plugins.plugins.orbit, original = slots.sync;
+      await plugins.disablePlugin("orbit");
+      await previous?.close();
+      await new Promise<void>((resolve, reject) => {
+        const deletion = indexedDB.deleteDatabase("orbit:profile");
+        deletion.onsuccess = () => resolve();
+        deletion.onerror = deletion.onblocked = () => reject(new Error("Could not reset the isolated profile"));
+      });
+      const waiting = mode === "wait" || mode === "early";
+      const types = new Set<string>(original.instance.filter.allowTypes);
+      if (mode !== "default") types.add("unsupported");
+      const instance = {
+        initialized: true, vaultId: "synthetic", getRemoteVaultId: () => "synthetic", version: 1,
+        getStatus: mode === "renamed" ? undefined : () => "synced", syncStatus: "Fully synced",
+        initial: false, ready: true, syncing: false, error: false, pause: false,
+        filter: { allowTypes: types, ignoreFolders: [], allowSyncFile: () => types.has("unsupported") },
+        setSyncType(type: string, on: boolean) { if (on) types.add(type); },
+        server: { isConnected: () => true, perFileMax: 5_000_000 },
+        localFiles: {}, serverFiles: {}, skippedFiles: {}, fileRetry: {}, newServerFiles: waiting ? [{}] : [],
+        on: original.instance.on.bind(original.instance), offref: original.instance.offref.bind(original.instance),
+        trigger: original.instance.trigger.bind(original.instance),
+      };
+      const later = window.setTimeout;
+      slots.sync = { enabled: true, instance };
+      (window as any).restoreFirstStart = () => { slots.sync = original; window.setTimeout = later; };
+      if (waiting) window.setTimeout = ((fn: TimerHandler, ms: number, ...args: unknown[]) =>
+        later.call(window, fn, ms === 60_000 ? 750 : ms, ...args)) as typeof window.setTimeout;
+      const begin = performance.now();
+      await plugins.enablePlugin("orbit");
+      return begin;
+    }, mode);
+    try {
+      if (mode === "early" || mode === "wait") {
+        await hand.until("a single question when the download stalls", text =>
+          [...document.querySelectorAll(".modal")].filter(one => one.textContent?.includes(text)).length === 1,
+          lang === "zh" ? "Orbit 尚未启动" : "Orbit has not started yet");
+        assert.equal(await hand.run(() => !!(window as any).app.plugins.plugins.orbit.running), false);
+        await hand.picture("stall-" + lang);
+        const start = mode === "early";
+        await hand.press("first download choice", lang === "zh" ? start ? "现在启动" : "继续等待" : start ? "Start now" : "Wait");
+        if (!start) await hand.run(() => {
+          const app = (window as any).app;
+          if (app.plugins.plugins.orbit.running) throw new Error("Wait started Orbit");
+          app.internalPlugins.plugins.sync.instance.newServerFiles.length = 0;
+          document.dispatchEvent(new Event("resume"));
+        });
+      }
+      await hand.until("Orbit started: " + mode, () => !!(window as any).app.plugins.plugins.orbit.running);
+      const result = await hand.run(begin => {
+        const plugin = (window as any).app.plugins.plugins.orbit;
+        return { ms: Math.round(performance.now() - begin), phase: plugin.services.obsidianSync.inspect().phase,
+          warning: !!plugin.shell.host.pageWarning.peek(), workspace: plugin.running.orbit.me.workspace.kind };
+      }, started);
+      console.log(lang, mode, JSON.stringify(result));
+      if (mode === "default" || mode === "renamed") {
+        const alone = lang === "zh" ? "只有我使用" : "Only I use it", shared = lang === "zh" ? "还有其他人使用" : "Others use it too";
+        const restart = () => hand.run(async () => {
+          const { plugins } = (window as any).app, previous = plugins.plugins.orbit;
+          await plugins.disablePlugin("orbit");
+          await previous.close();
+          await plugins.enablePlugin("orbit");
+          await plugins.plugins.orbit.ready;
+        });
+        const answer = mode === "default" ? alone : shared;
+        await hand.until("sharing question", word => document.body.innerText.includes(word), answer);
+        await hand.picture("sharing-" + lang);
+        if (mode === "default") {
+          assert.ok(result.warning);
+          await hand.run(word => [...document.querySelectorAll<HTMLElement>(".notice")].find(n => n.innerText.includes(word))!.click(), alone);
+          await hand.until("deferred", word => !document.body.innerText.includes(word), alone);
+          await restart();
+          await hand.until("asked again", word => document.body.innerText.includes(word), alone);
+        }
+        await hand.press("sharing choice", answer);
+        await hand.until("choice applied", (word, expected) => !document.body.innerText.includes(word) &&
+          (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === expected, answer, mode === "default" ? "solo" : "team");
+        await restart();
+        const checked = await hand.run(async (word, alone) => {
+          const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+          if (document.body.innerText.includes(word)) throw new Error("Already answered");
+          if (!alone) return orbit.me.workspace.kind;
+          const item = (await orbit.me.call(orbit.named("document.ensure-key"), { path: "Note.md" })).out.file;
+          await orbit.me.call(orbit.named("comment.create"), { on: { item }, text: "An ordinary discussion" });
+          await app.vault.createFolder("Collaboration/log");
+          return orbit.me.workspace.kind;
+        }, answer, mode === "default");
+        assert.equal(checked, mode === "default" ? "solo" : "team");
+        if (mode === "default") {
+          await hand.until("a new team sign still wins", () => (window as any).app.plugins.plugins.orbit?.running?.orbit.me.workspace.kind === "team");
+          await hand.run(async () => { const v = (window as any).app.vault; await v.delete(v.getAbstractFileByPath("Collaboration/log")); });
+        }
+        console.log(lang, mode, "sharing answer preserved", checked);
+      }
+      if (mode === "renamed") assert.equal(result.phase, "unknown");
+      if (mode === "wait") assert.equal(result.phase, "settled");
+      if (mode === "early") {
+        assert.equal(result.workspace, "team");
+        const privateWrite = await hand.run(async () => {
+          const app = (window as any).app, plugin = app.plugins.plugins.orbit, { orbit, host } = plugin.running;
+          const { vault } = app, path = "Private/Island.md";
+          if (!vault.getAbstractFileByPath("Private")) await vault.createFolder("Private");
+          if (!vault.getAbstractFileByPath(path)) await vault.create(path, "# Island");
+          const item = (await orbit.me.call(orbit.named("document.ensure-key"), { path })).out.file;
+          const text = "Private before Sync", parts = ["comment", orbit.me.me, "on", item], draft = JSON.stringify(parts);
+          await orbit.me.call(orbit.named("editor.set-draft"), { draft, module: "comment", parts, text, preview: text });
+          let refused = false;
+          try { await orbit.me.call(orbit.named("comment.create"), { on: { item }, text }); }
+          catch (error: any) {
+            if (error.reason !== "private") throw error;
+            refused = true;
+          }
+          const local = await host.local.keys("private/log/");
+          const saved = [...(await host.local.read(local)).values()].join("\n");
+          if (!saved.includes(path) || !refused && !saved.includes(text)) throw new Error("Missing private record on the device");
+          const marker = await vault.createFolder("Collaboration/log");
+          const client = app.internalPlugins.plugins.sync.instance;
+          client.newServerFiles.length = 0;
+          client.trigger("status-change");
+          await plugin.ready;
+          const next = plugin.running.orbit;
+          const { drafts } = (await next.me.call(next.named("editor.list-drafts"), { module: "comment" })).out;
+          const kept = drafts.some((row: any) => row.key === draft && row.preview === text && row.length === text.length);
+          for (const folder of (await vault.adapter.list("Orbit/log")).folders) {
+            for (const file of (await vault.adapter.list(folder)).files) {
+              const raw = await vault.adapter.read(file);
+              if (raw.includes(path) || raw.includes(text)) throw new Error("Private words in shared log");
+            }
+          }
+          await vault.delete(marker);
+          return { refused, kept, sent: await vault.adapter.exists("Orbit/private/log"), workspace: next.me.workspace.kind };
+        });
+        console.log(lang, "private before team arrival", JSON.stringify(privateWrite));
+        assert.ok(!privateWrite.refused || privateWrite.kept);
+        assert.equal(privateWrite.sent, false);
+        assert.equal(privateWrite.workspace, "team");
+      }
+    } finally {
+      await hand.run(async () => {
+        const { plugins } = (window as any).app, plugin = plugins.plugins.orbit;
+        await plugins.disablePlugin("orbit");
+        await plugin?.close();
+        (window as any).restoreFirstStart();
+        delete (window as any).restoreFirstStart;
+      });
+    }
+  }
+}
+
 const session = await openOrbitApp({
   name: "obsidian-sync-check",
   deadlineMs: 180_000,
@@ -236,7 +383,7 @@ try {
     shotsDir ? join(shotsDir, "sync-") : undefined,
   );
 
-  await verifyAdapterAndLeakFree(session.host, hand, "desktop");
+  if (!process.argv.includes("--startup")) await verifyAdapterAndLeakFree(session.host, hand, "desktop");
   await verifySettingsLine(session, hand, "desktop", "en");
 
   await hand.run(() => { localStorage.setItem("language", "zh"); });
@@ -265,8 +412,9 @@ try {
     (method, params) => session.host.cdp!.send(method, params),
     shotsDir ? join(shotsDir, "sync-") : undefined,
   );
-  await verifyAdapterAndLeakFree(session.host, handPhone, "phone");
+  if (!process.argv.includes("--startup")) await verifyAdapterAndLeakFree(session.host, handPhone, "phone");
   await verifySettingsLine(session, handPhone, "phone", "zh");
+  await verifyFirstStart(handPhone, "zh");
 
   await handPhone.run(() => { localStorage.setItem("language", "en"); });
   await session.relaunch({ enableOrbit: true });
@@ -278,6 +426,7 @@ try {
       [before], { timeout: 60_000, label: "English phone emulation" });
   }
   await verifySettingsLine(session, phoneEn, "phone", "en");
+  await verifyFirstStart(phoneEn, "en");
   assert.deepEqual(session.host.consoleErrors, [], "zero console errors across desktop and phone");
   console.log("PASS: obsidian-sync real Obsidian check (desktop + phone, zh + en, light + dark)");
 } finally {

@@ -11,7 +11,7 @@ export const features = [
     id: "obsidian-sync.first-start-wait",
     zh: "首次启动等待 Obsidian Sync 下载",
     en: "Wait for Obsidian Sync on first start",
-    what: "Wait only for an active first download. After one idle minute offer Start now or Wait once, and keep private work on the device until the workspace is known.",
+    what: "Wait only for an active first download. After one idle minute offer Start now or Wait once. Ask about sharing after an early start, keeping private work local until ownership is known.",
   },
   {
     id: "obsidian-sync.settings-status",

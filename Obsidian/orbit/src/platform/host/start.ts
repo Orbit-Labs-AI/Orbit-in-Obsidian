@@ -80,6 +80,30 @@ async function location(app: App, tell: Tell, desktop?: boolean) {
   return { folder, files: computer(folder, skip), mobile: false };
 }
 
+async function askSharing(language: Options["language"], signal: AbortSignal, tell: Tell, choose: (answer: "solo" | "team") => Promise<void>) {
+  const { Notice, ButtonComponent } = await import("obsidian");
+  if (signal.aborted) return;
+  const zh = language === "zh", fragment = document.createDocumentFragment();
+  fragment.createDiv({ text: zh
+    ? "本机的 Obsidian Sync 尚未完成同步，Orbit 还不知道是否有其他人使用此仓库。关闭提示可下次再选。"
+    : "Obsidian Sync has not finished on this device. Orbit cannot tell if others use this vault. Close to decide next time." });
+  const actions = fragment.createDiv({ cls: "modal-button-container" });
+  const notice = new Notice(fragment, 0);
+  const hide = () => notice.hide();
+  signal.addEventListener("abort", hide, { once: true });
+  let answering = false;
+  const button = (label: string, answer: "solo" | "team") => new ButtonComponent(actions).setButtonText(label).onClick(async event => {
+    if (!event.isTrusted || signal.aborted || answering) return;
+    answering = true;
+    signal.removeEventListener("abort", hide);
+    hide();
+    try { await choose(answer); }
+    catch { if (!signal.aborted) tell(failed); }
+  });
+  button(zh ? "只有我使用" : "Only I use it", "solo");
+  button(zh ? "还有其他人使用" : "Others use it too", "team");
+}
+
 async function askMove(offer: { from: string; samePath: boolean; device: string; accept(): Promise<boolean>; decline(): Promise<void> }, options: Options, signal: AbortSignal, tell: Tell) {
   const { Notice, ButtonComponent } = await import("obsidian");
   if (signal.aborted) return;
@@ -131,9 +155,12 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const { sync } = options;
     const pending = "sync/first-download";
     const saved = await memory.local.read(["device", pending]);
+    const answer = saved.get(pending);
+    const answered = answer === "solo" || answer === "team";
     let provisional = false;
     if (!saved.has("device") || saved.has(pending)) {
-      provisional = !await beforeFirstStore(sync, signal, until => askSync(app, options, until));
+      provisional = answered ? sync.inspect().phase !== "settled"
+        : !await beforeFirstStore(sync, signal, until => askSync(app, options, until));
       if (provisional && !saved.has(pending)) await memory.local.write(new Map([[pending, true]]));
       if (!provisional && saved.has(pending)) await memory.local.write(new Map(), [pending]);
     }
@@ -146,7 +173,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       options.restart();
     });
     const observe = watch(app, time, lifetime.signal, status.arrived);
-    const space = provisional ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
+    const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await status.open();
     signal.throwIfAborted();
     const storage = guarded(place.files, memory.writable, tell, status.paused);
     const vault = app.vault as { getConfig?(key: string): unknown };
@@ -199,14 +226,22 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       break;
     }
     if (provisional && !signal.aborted) {
+      const checking = new AbortController(), until = AbortSignal.any([signal, lifetime.signal, checking.signal]);
       const resume = ({ phase }: ReturnType<typeof sync.inspect>) => {
-        if (signal.aborted || phase !== "settled" && phase !== "not-set-up") return;
-        stop();
+        if (until.aborted || phase !== "settled") return;
+        checking.abort();
         options.restart();
       };
       const stop = sync.watch(resume);
-      lifetime.signal.addEventListener("abort", stop, { once: true });
+      until.addEventListener("abort", stop, { once: true });
       resume(sync.inspect());
+      if (!answered) await askSharing(options.language, until, tell, async choice => {
+        await memory.local.write(new Map([[pending, choice]]));
+        if (choice === "solo" && !until.aborted) {
+          checking.abort();
+          options.restart();
+        }
+      });
     }
     return { host, orbit, close };
   } catch (error) {
