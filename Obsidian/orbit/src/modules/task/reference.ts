@@ -1,5 +1,5 @@
 import { fileRegister, registeredFiles, type FileKey } from "../../contracts/document.ts";
-import { archiveTask, deleteTask, restoreTask, tasks, type Task, type TaskKey } from "../../contracts/task.ts";
+import { archiveTask, deleteTask, restoreTask, taskRights, tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Reference, References } from "../../contracts/reference.ts";
 
 import type { Context, Look } from "../../kernel/index.ts";
@@ -144,7 +144,10 @@ export function taskReferences(context: Context, work = new Work(context)): Refe
                 ? stay.shared
                 : null;
       const along = !stays && index && parentsWithChildren!.has(row.key)
-        ? goingWith(row, index, (one, act) => rights(context, look, look.by, one).may(act)).along
+        ? goingWith(row, index, (one, act) => {
+          if (act === "delete") return taskRights.delete.from.includes(one.status) && may(one).yes;
+          return index.children.has(one.key) && rights(context, look, look.by, one).may(act);
+        }).along
         : [];
       found.push({
         id: row.key,

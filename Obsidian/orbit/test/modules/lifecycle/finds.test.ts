@@ -14,9 +14,9 @@ import { createProject, projectModule, projects } from "../../../src/contracts/p
 import { reference, type Reference, type References } from "../../../src/contracts/reference.ts";
 import { reviewModule, submitReview } from "../../../src/contracts/review.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
-import { createTask, taskModule, tasks } from "../../../src/contracts/task.ts";
+import { archiveTask, createTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
 import {
-  agree, contract, files, give, implement, offer, Orbit, questions, Refusal, updateSettings, type Files, type Module, type Setup, type Stay,
+  agree, contract, files, give, implement, offer, Orbit, questions, Refusal, updateSettings, type Files, type Module, type Setup, type Stay, type Tx,
 } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { World } from "../../kit/world/world.ts";
@@ -673,6 +673,45 @@ test("stopped moves, twice notes, unused attachments with NoteLinks complete gat
   assert.ok(findsExpired.files.some(f => f.of === "expired" && f.ticket === expTicket));
 
   await device.close();
+});
+
+test("task deletion captures the original family and revisions without consulting the expired eye or reading unrelated leaf stamps", { tags: ["lifecycle.health-check"] }, async t => {
+  const { world, device, me } = await openFull();
+  t.after(() => device.close());
+  const { file } = (await world.finish(me.call(ensureFile, { path: "Plans/Launch.md" }))).out;
+  for (const title of ["First", "Second", "Archived"]) {
+    await world.finish(me.call(createTask, { title, files: [file], subtasks: [{ title: title + " child" }] }));
+  }
+  let read: References | undefined;
+  const stop = me.items(reference, items => { read = items.find(item => item.module === "task")?.code; });
+  await world.run();
+  stop();
+  assert.ok(read);
+  const checked = new Set<string>();
+  const look = Object.create(me, { wrote: { value: (...args: Parameters<typeof me.wrote>) => {
+    checked.add(args[1]);
+    return me.wrote(...args);
+  } } }) as typeof me;
+  const children = [...me.all(tasks)].filter(row => row.parent);
+  const first = children.find(row => row.title === "First child")!, second = children.find(row => row.title === "Second child")!;
+  const archived = children.find(row => row.title === "Archived child")!;
+  await world.finish(me.call(archiveTask, { tasks: [archived.key] }, { expect: archived.$.revision }));
+  const { proxy, revoke } = Proxy.revocable(look, {});
+  const rows = read([file], proxy, "delete");
+  revoke();
+  assert.equal(rows.length, 3);
+  const firstRow = rows.find(row => row.title.en === "First")!, secondRow = rows.find(row => row.title.en === "Second")!;
+  const deleted: string[] = [];
+  const tx = Object.create(me, { do: { value: (_op: unknown, input: { tasks: string[] }) => deleted.push(...input.tasks) } }) as Tx;
+  await world.finish(me.call(updateTask, { tasks: [first.key], set: { title: "Edited" } }, { expect: first.$.revision }));
+  assert.throws(() => firstRow.take(tx, "delete"), { code: "changed" });
+  assert.deepEqual(deleted, []);
+  secondRow.take(tx, "delete");
+  assert.deepEqual(deleted, [secondRow.id, second.key]);
+  assert.deepEqual(firstRow.along?.map(one => one.en), ["First child"]);
+  assert.ok(firstRow.revisions.includes(first.$.revision));
+  assert.equal(rows.find(row => row.title.en === "Archived")!.along, undefined);
+  assert.equal(checked.has(second.key), false);
 });
 
 async function checkTaskScale(t: TestContext, linked: number) {

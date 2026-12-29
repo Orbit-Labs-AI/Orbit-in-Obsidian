@@ -220,6 +220,7 @@ export const openHistory = operation({
 export const historyView = view({
   id: "history.note", feature: "history.note-timeline", name: { zh: "修改记录", en: "Note history" }, icon: "history", place: "side",
   input: openHistory.input, type: "orbit-changes",
+  replaces: ["team/orbit-identity/view/orbit-changes", "team/orbit-notify/view/orbit-changes", "personal/orbit-personal/view/orbit-changes"],
 });
 
 export const historyModule = contract({

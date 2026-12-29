@@ -49,7 +49,7 @@ const acts = {
   en: { split: "Split into 30 notes", join: "Join 5 notes", remove: "Remove" },
   zh: { split: "拆成 30 篇笔记", join: "合并 5 篇笔记", remove: "移出" },
 } as const;
-const shown = (name: "split" | "join") => hand.until("the " + name + " dialog", () => Boolean(document.querySelector(".orbit-dialog [data-tone=main]")));
+const shown = (name: "split" | "join") => hand.until("the " + name + " dialog", () => Boolean(document.querySelector(".orbit-dialog button[data-tone=main]")));
 const gone = () => hand.until("the dialog closes", () => !document.querySelector(".orbit-dialog"));
 /** What the dialog shows, in the words of the language it was opened in. */
 const facts = (remove: string) => hand.run(remove => {
@@ -58,7 +58,7 @@ const facts = (remove: string) => hand.run(remove => {
   const row = dialog.querySelector<HTMLElement>(".orbit-setting-sheet button"), search = dialog.querySelector<HTMLElement>(".orbit-setting-sheet input");
   return {
     act: dialog.querySelector<HTMLElement>(".orbit-setting-sheet-act [data-tone=main]")?.innerText.trim() ?? null,
-    filled: dialog.querySelectorAll("[data-tone=main]").length,
+    filled: [...dialog.querySelectorAll<HTMLElement>("button[data-tone=main]")].filter(one => one.getClientRects().length).length,
     paths: named.filter(text => text.endsWith(".md")).length,
     chosen: [...dialog.querySelectorAll<HTMLElement>(".orbit-action-row > .orbit-sentence-pattern")].filter(one => one.getClientRects().length).map(one => one.innerText.trim()),
     removes: named.filter(text => text === remove).length,
@@ -101,7 +101,7 @@ async function proves(language: "en" | "zh") {
     await settle();
     const seen = await facts(acts[language].remove);
     assert.equal(seen.act, acts[language][name], "the act names the count");
-    assert.equal(seen.filled, 1, "one filled button");
+    assert.equal(seen.filled, 1, "one visible filled button");
     assert.equal(seen.paths, 0, "no button is named by a path");
     assert.equal(seen.removes, name === "join" ? 5 : 0, "each chosen note is removed by its verb");
     if (name === "join") {
