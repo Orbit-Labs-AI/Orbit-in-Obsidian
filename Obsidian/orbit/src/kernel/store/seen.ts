@@ -92,7 +92,7 @@ export class Order {
   stamp = (stamp: Stamp): Stamp => this.first.get(this.name(stamp.act)) ?? stamp;
   absent = (id: ActId): boolean => !this.seen.has(id) && !this.skipped.has(id);
 
-  compare = (a: Stamp | Act, b: Stamp | Act): number => Number(this.personal.has(a.act)) - Number(this.personal.has(b.act)) || created(a, b);
+  compare = (a: Stamp | Act, b: Stamp | Act): number => this.privateIds.size && Number(this.personal.has(a.act)) - Number(this.personal.has(b.act)) || created(a, b);
 
   notePrivate(act: Act): void {
     this.personal.add(...splitId(act.act));

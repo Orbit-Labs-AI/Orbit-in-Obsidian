@@ -78,7 +78,7 @@ export default implement(documentModule, context => {
   const ensureBroadcast = (): Map<FileKey, FileRecord> => (broadcastRows ??= index.cloneRows());
 
   let snapshotDirty = false;
-  let lastIndexed = context.newest(registeredFiles);
+  let lastIndexedAct = context.newest(registeredFiles);
   let initialLiveSeen = false;
   let pendingBaseClean = false;
   const pendingKeys = new Set<FileKey>();
@@ -101,14 +101,14 @@ export default implement(documentModule, context => {
 
   const noteTxTouch = (key: FileKey): void => {
     if (pendingKeys.size === 0) {
-      pendingBaseClean = context.newest(registeredFiles) === lastIndexed;
+      pendingBaseClean = context.newest(registeredFiles) === lastIndexedAct;
     }
     pendingKeys.add(key);
   };
 
   const syncIndexFromStore = (): void => {
     const newest = context.newest(registeredFiles);
-    if (newest === lastIndexed) {
+    if (newest === lastIndexedAct) {
       if (pendingKeys.size > 0) {
         pendingKeys.clear();
         pendingBaseClean = false;
@@ -134,10 +134,10 @@ export default implement(documentModule, context => {
       }
       pendingKeys.clear();
       pendingBaseClean = false;
-      if (allValid && matchedNewest && newest?.read === (lastIndexed?.read ?? 0) + rowsToUpsert.length + keysToRemove.length) {
+      if (allValid && matchedNewest && newest?.read === (lastIndexedAct?.read ?? 0) + rowsToUpsert.length + keysToRemove.length) {
         ensureBroadcast();
         index.apply(rowsToUpsert, keysToRemove);
-        lastIndexed = newest;
+        lastIndexedAct = newest;
         return;
       }
     } else {
@@ -146,7 +146,7 @@ export default implement(documentModule, context => {
     }
     ensureBroadcast();
     index.rebuild(context.all(registeredFiles));
-    lastIndexed = newest;
+    lastIndexedAct = newest;
   };
 
   const refreshSnapshotFor = (key: FileKey): void => {
@@ -342,7 +342,7 @@ export default implement(documentModule, context => {
     const newest = context.newest(registeredFiles);
     if (!initialLiveSeen) {
       initialLiveSeen = true;
-      if ("all" in diff && newest === lastIndexed && rows.length === index.size) {
+      if ("all" in diff && newest === lastIndexedAct && rows.length === index.size) {
         return;
       }
     }
@@ -359,7 +359,7 @@ export default implement(documentModule, context => {
       removed = diff.went;
       index.apply(changed, removed);
     }
-    lastIndexed = newest;
+    lastIndexedAct = newest;
     pendingKeys.clear();
     pendingBaseClean = false;
     for (const key of removed) {
@@ -396,7 +396,7 @@ export default implement(documentModule, context => {
     context.work.run({ keys: [RECONCILE, "snapshot"], lane: "now", from }, flushSnapshot));
 
   const startupPlan = planStartupReconciliation(index, snapshot, vault, context.device);
-  const startupAtPlan = lastIndexed;
+  const startupActAtPlan = lastIndexedAct;
   const startupHasWrites =
     startupPlan.moved.length > 0
     || startupPlan.deleted.length > 0
@@ -407,7 +407,7 @@ export default implement(documentModule, context => {
   if (startupHasWrites) {
     void context.work.once(RECONCILE, "now", async speaker => {
       syncIndexFromStore();
-      const plan = context.newest(registeredFiles) === startupAtPlan
+      const plan = context.newest(registeredFiles) === startupActAtPlan
         ? startupPlan
         : planStartupReconciliation(index, snapshot, vault, context.device);
       await applyPlan(plan, speaker);
@@ -431,7 +431,7 @@ export default implement(documentModule, context => {
       const row = tx.get(registeredFiles, indexed);
       if (row && !row.gone && samePath(row.path, clean)) return indexed;
     }
-    if (context.newest(registeredFiles) !== lastIndexed) {
+    if (context.newest(registeredFiles) !== lastIndexedAct) {
       for (const row of tx.all(registeredFiles, privacy(clean) === "private" ? undefined : "shared")) {
         if (!row.gone && samePath(row.path, clean)) return index.canonical(row.file);
       }
@@ -445,7 +445,7 @@ export default implement(documentModule, context => {
       const row = tx.get(registeredFiles, indexed);
       if (row && row.gone && samePath(row.path, clean)) return indexed;
     }
-    if (context.newest(registeredFiles) !== lastIndexed) {
+    if (context.newest(registeredFiles) !== lastIndexedAct) {
       let best: FileRecord | undefined;
       for (const row of tx.all(registeredFiles, privacy(clean) === "private" ? undefined : "shared")) {
         if (row.gone && samePath(row.path, clean)) {

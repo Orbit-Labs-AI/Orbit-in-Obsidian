@@ -32,11 +32,8 @@ function undoInput(original: Operation, act: Act, mine: boolean): unknown {
   const inputs = Object.entries(original.input.fields ?? {}).flatMap(([name, type]) => {
     const value = type.prefix && ids.length === 1 ? ids[0] : type.of?.prefix ? ids : undefined;
     if (!ids.length || !value) return [];
-    const input = original.input.check({ ...(edits.length === 1 && edits[0]!.set), [name]: value });
-    if (!input.ok && edits.length === 1) {
-      const key = original.input.check({ [name]: value });
-      if (key.ok) return [key.value];
-    }
+    const key = original.input.check({ [name]: value });
+    const input = key.ok || edits.length !== 1 ? key : original.input.check({ ...edits[0]!.set, [name]: value });
     return input.ok ? [input.value] : [];
   });
   if (inputs.length !== 1 && mine) throw new Refusal("private", {
