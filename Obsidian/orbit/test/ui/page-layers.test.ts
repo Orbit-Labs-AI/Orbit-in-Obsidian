@@ -5,6 +5,8 @@ import { confirms } from "./proofs/confirm.ts";
 import { layers } from "./proofs/layers.ts";
 import { pages } from "./proofs/page.ts";
 import { sheets } from "./proofs/sheet.ts";
-import { windows } from "./proofs/window.ts";
+import { scrolling, windows } from "./proofs/window.ts";
+
+provePages({ scrolling }, { bars: true });
 
 provePages({ above, back: backProofs, confirms, windows, layers, pages, sheets });
