@@ -32,6 +32,10 @@
     .orbit-property-list-value:has(.orbit-editable-word, .orbit-item-link) {
       line-height: 45px;
     }
+
+    .orbit-property-list[data-along="row"] :is(.orbit-editable-word, .orbit-property-list-part) {
+      min-block-size: var(--orbit-target);
+    }
   }
 
   .orbit-property-list-part {
@@ -50,8 +54,45 @@
     color: var(--orbit-crit);
   }
 
+  .orbit-property-list[data-along="row"] .orbit-property-list-lines {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 4px;
+    margin-inline: -8px;
+  }
+
+  .orbit-property-list[data-along="row"] :is(.orbit-property-list-line, .orbit-editable-word-sign) {
+    display: inline-flex;
+    align-items: center;
+    padding-block: 0;
+    margin-inline-end: 0;
+  }
+
+  .orbit-property-list[data-along="row"] :is(.orbit-editable-word, .orbit-property-list-part) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-block-size: 28px;
+    margin-inline: 0;
+    padding: 0 8px;
+    border-radius: var(--orbit-round);
+    background-image: none;
+    white-space: nowrap;
+  }
+
+  .orbit-property-list[data-along="row"] :is(.orbit-editable-word:not([data-tone="crit"], [data-tone="warn"], [data-tone="ai"]) .orbit-editable-word-sign, .orbit-property-list-part[data-quiet], .orbit-property-list-part > .orbit-icon) {
+    color: var(--orbit-soft);
+  }
+
+  @container orbit-property-list (inline-size < 400px) {
+    .orbit-property-list[data-along="row"] :is(.orbit-editable-word, .orbit-property-list-part) {
+      min-block-size: 36px;
+    }
+  }
+
   @container orbit-property-list (inline-size < 24em) {
-    .orbit-property-list-line {
+    .orbit-property-list:not([data-along="row"]) .orbit-property-list-line {
       grid-template-columns: minmax(0, 1fr);
       row-gap: 4px;
       padding-block: 4px;
