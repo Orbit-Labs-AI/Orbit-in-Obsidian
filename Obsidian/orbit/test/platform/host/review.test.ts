@@ -35,6 +35,7 @@ function profile(t: TestContext) {
     getAll: (key: string) => request(rows.has(key) ? [structuredClone(rows.get(key))] : []),
     put: (value: unknown, key: string) => { rows.set(key, structuredClone(value)); },
     delete: (key: string) => { rows.delete(key); },
+    transaction: { commit() {} },
     openKeyCursor(start: string) {
       const keys = [...rows.keys()].filter(key => key >= start).sort();
       const one: { result: unknown; onsuccess?: () => void } = { result: null };
