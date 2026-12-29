@@ -22,7 +22,7 @@ test("a parent arriving from an agent is shown with its author and releases the 
     assert.deepEqual(health.aside, []);
     assert.equal(health.missing.length, 0);
     assert.equal(reader.task(id)?.title, "from agent");
-    assert.equal(reader.head(id, "title")?.by.agent?.id, "helper");
+    assert.equal(reader.head(id, "title")?.by?.agent?.id, "helper");
     assert.equal(reader.task(id)?.status, "doing");
   }
 });

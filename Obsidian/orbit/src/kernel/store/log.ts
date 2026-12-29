@@ -106,6 +106,10 @@ export class Log {
         const name = `log/${this.#device}/${this.writer}-${from}-${to}.${await this.#hash(text)}.jsonl`;
         this.#staging = name;
         await writeWhole(local, ORIGIN + sum, this.#device);
+        if (batch.some((_, i) => this.#queue[i]!.signal?.aborted)) {
+          await local.remove(ORIGIN + sum);
+          continue;
+        }
         try { await writeWhole(disk, name, text); } catch (error) {
           const found = await disk.read(name);
           if (found !== text) {

@@ -48,7 +48,7 @@ test("a stale concurrent approval does not hide a valid approval of the newer ve
     await decide(a, col, tx => tx.change(col, "rev:1", { approved: true }));
     await a.receive(b.files());
     const row = a.store.lookUp.get(col, "rev:1")!;
-    assert.ok(row.approved === true || row.$.open.some(o => o.is === "other-value" && o.field === "approved" && o.wrote.by.person === "ben"));
+    assert.ok(row.approved === true || row.$.open.some(o => o.is === "other-value" && o.field === "approved" && o.wrote.by?.person === "ben"));
   } finally {
     await a.close();
     await b.close();

@@ -4,12 +4,15 @@ import { boardModule, countWaiting, looks, moveCard, updateLook } from "../../..
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
-import { archiveTask, createTask, deletedPlaces, deleteTask, submitTask, tasks, updateTask, type DeletedPlace, type Task, type TaskKey } from "../../../src/contracts/task.ts"
-import { undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
+import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, submitTask, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { contract, implement, undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
-import type { Board } from "../../../src/modules/board/view/board.ts"
+import { Board } from "../../../src/modules/board/view/board.ts"
+import { actionsOf, stateWord, StepSlip } from "../../../src/modules/board/view/change.ts"
 import { lineOf } from "../../../src/modules/board/view/rows.ts"
+import { RestoreSlip } from "../../../src/modules/board/view/trash.ts"
 import { Tasks } from "../../../src/modules/board/tasks.ts"
+import { footShelf } from "../../../src/ui/parts/toast/toast.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module, project } from "../task/fixture.ts"
@@ -148,4 +151,165 @@ test("a task whose parent was deleted stands at the top level, says so and is re
   await world.finish(me.call(undo, { act: act! }, { press: orbit.press() }))
   await world.run()
   deepStrictEqual([all, items().get(page)!.parent, items().get(page)!.goneAbove, items().get(waits)!.ready], [0, book, null, false])
+})
+
+test("moveCard refuses a hidden task as missing without leaking archived state and keeps using tx.do for visible moves", async () => {
+  const world = new World(7), hidden = new Set<string>()
+  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
+  const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
+  const device = new Member(world, [project, module, ...beside, board, guard], "ada")
+  const orbit = await device.open(), bob = orbit.as({ person: "bob" }, "window")
+  await world.finish(orbit.part("board").start())
+  const secret = (await world.finish(orbit.me.call(createTask, { title: "Secret" }))).out.tasks[0]!
+  await world.finish(orbit.me.call(archiveTask, { tasks: [secret] }, { press: orbit.press() }))
+  hidden.add(secret)
+  await rejects(world.finish(bob.call(moveCard, { task: secret, to: { priority: "high" } }, { press: orbit.press() })), code("missing"))
+  const visible = (await world.finish(orbit.me.call(createTask, { title: "Open" }))).out.tasks[0]!
+  const { out: { project: proj } } = await world.finish(orbit.me.call(createProject, { name: "Board" }))
+  await world.finish(bob.call(moveCard, { task: visible, to: { status: "in-progress", project: proj, assignees: { add: [{ to: "person", person: "bob" }] } } }, { press: orbit.press() }))
+  const row = orbit.me.get(tasks, visible)!
+  deepStrictEqual([row.status, row.project, row.assignees.map(one => one.person)], ["in-progress", proj, ["bob"]])
+  await device.close()
+})
+
+test("#4371: an imported in-review task with unknown acceptor does not credit the viewer on a team board and stays quiet alone", async () => {
+  for (const mode of ["team", "solo"] as const) {
+    const { world, orbit, me } = await desk(mode === "team" ? Member : Alone), key = "task:old-review" as TaskKey
+    const set = { title: "Old review", status: "in-review", priority: "none", rank: "s", archived: false }
+    const sum = await orbit.store.hash(["book.md", null, null, null, set])
+    await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "task.import", do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "book.md", sum } }] }))
+    const { items } = new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: mode, today: "2026-12-29" })
+    const line = lineOf({ alone: mode === "solo", stay: me, today: { value: "2026-12-29" }, personOf: (id: string) => id } as unknown as Board, items[0]!)
+    strictEqual(line?.label[1], mode === "team" ? "Waits for acceptance; acceptor unknown" : "Waits for you to accept")
+  }
+})
+
+test("#4379 #4396 #4356: board actions match task steps and fields, offer give-back without full editing, hide actions on damaged rows, and respect stay.may", async () => {
+  let denyDelete = false
+  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
+  const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: {
+    sees: () => true,
+    may: ({ operation }) => denyDelete && operation === deleteTask ? { yes: false, code: "forbidden", says: { en: "Denied", zh: "禁止" } } : { yes: true },
+  } })) }) }
+  const world = new World(11), device = new Member(world, [project, module, ...beside, board, guard], "ada")
+  const orbit = await device.open(), ctrl = new AbortController(), stops: (() => void)[] = []
+  try {
+    await world.finish(orbit.part("board").start())
+    const { out: { tasks: [key] } } = await world.finish(orbit.me.call(createTask, { title: "Locked", editing: "asker", assignees: [{ to: "person", person: "bob" }, { to: "person", person: "chen" }] }))
+    const mkBoard = (who: Parameters<typeof orbit.stay>[0]) => {
+      const stay = orbit.stay(who, ctrl.signal)
+      return new Board({ stay, screen: { input: undefined, el: {}, pressed: () => orbit.press() }, life: { own: (f: () => void) => stops.push(f), effect() {}, seen() {}, after: () => () => {} }, ground: { host: { life: { ended: true }, keep: { read: () => null }, language: { value: "en" } }, clock: { now: () => Date.now() }, win: { value: { CSS: { escape: (s: string) => s } }, peek: () => ({ CSS: { escape: (s: string) => s } }) } } } as never, orbit.store.device)
+    }
+    const bobBoard = mkBoard(orbit.as({ person: "bob" }, "window")), adaBoard = mkBoard(orbit.me)
+    await world.run()
+    const menuOf = (b: Board, id: TaskKey) => actionsOf(b, { key: id, item: b.tasks.peek()!.byKey.get(id)! } as never)
+    deepStrictEqual(menuOf(bobBoard, key!).map(a => a.id), ["open", "state", "give-back"])
+    deepStrictEqual([bobBoard.mayField(bobBoard.tasks.peek()!.byKey.get(key!)!, "due"), bobBoard.mayField(bobBoard.tasks.peek()!.byKey.get(key!)!, "assignees")], [false, false])
+    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "who", "archive", "delete"])
+    denyDelete = true
+    orbit.rightsChanged()
+    await world.run()
+    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "who", "archive"])
+    denyDelete = false
+    orbit.rightsChanged()
+    await world.run()
+    await world.finish(orbit.me.call(finishTask, { tasks: [key!] }, { expect: orbit.me.get(tasks, key!)!.$.revision, press: orbit.press() }))
+    await world.run()
+    deepStrictEqual(menuOf(bobBoard, key!).map(a => a.id), ["open", "give-back"])
+    await world.finish(orbit.me.call(archiveTask, { tasks: [key!] }, { expect: orbit.me.get(tasks, key!)!.$.revision, press: orbit.press() }))
+    await world.run()
+    const bobArchived = menuOf(bobBoard, key!)
+    deepStrictEqual(bobArchived.map(a => a.id), ["open", "give-back"])
+    await world.finish(bobArchived.find(a => a.id === "give-back")!.onPress({ event: {} as Event } as never) as Promise<unknown>)
+    await world.run()
+    deepStrictEqual(orbit.me.get(tasks, key!)!.assignees.map(one => one.person), ["chen"])
+    deepStrictEqual(menuOf(bobBoard, key!).map(a => a.id), ["open"])
+    const { encode } = await import("../../kernel/store/adapter.ts")
+    const damagedKey = (await world.finish(orbit.me.call(createTask, { title: "Broken" }))).out.tasks[0]!
+    await world.finish(orbit.me.call(updateTask, { tasks: [damagedKey], set: { due: "2027-01-06" } }))
+    const lastAct = device.disk.names("log").flatMap(name => device.disk.peek(name)!.trim().split("\n").map(line => JSON.parse(line))).filter(one => one.do?.some((each: { id?: string; set?: object }) => each.id === damagedKey && each.set && "due" in each.set)).at(-1)
+    const [path, text] = encode([{ ...lastAct, act: "stranger0001.1", n: lastAct.n + 1, do: [{ ...lastAct.do[0], seen: [lastAct.act], set: { due: 7 } }] }], "log/import/stranger0001-1-1")
+    device.disk.put(path, text)
+    await world.run()
+    const damagedItem = adaBoard.tasks.peek()!.byKey.get(damagedKey)!
+    deepStrictEqual(menuOf(adaBoard, damagedKey).map(a => a.id), ["open"])
+    strictEqual(adaBoard.stepsOf(damagedItem).length, 0)
+    strictEqual((stateWord(adaBoard, damagedItem) as { props?: { change?: unknown } })?.props?.change, undefined)
+  } finally {
+    for (const f of stops.reverse()) f()
+    ctrl.abort()
+    await device.close()
+  }
+})
+
+function boardSurface(orbit: Orbit) {
+  const end = new AbortController(), cleanups: (() => void)[] = [], view = {}
+  const life = {
+    ended: false,
+    after() { return () => {} },
+    frame() { return () => {} },
+    seen() {},
+    own(stop: () => void) { cleanups.push(stop); return stop },
+    effect(run: () => void | (() => void)) { const stop = run(); if (stop) cleanups.push(stop); return () => stop?.() },
+    on() { return () => {} },
+  }
+  const host = { keep: { read: () => undefined, write() {} }, language: { value: "en" as const, peek: () => "en" as const }, life: { ended: false }, front: () => ({ dialog: false }) }
+  const ground = { host, view, clock: { now: () => 0, after: () => () => {} }, win: { value: {}, peek: () => ({}) }, report: (error: unknown) => { throw error } }
+  const shelf = footShelf(ground as never, life as never, () => true)
+  const stay = orbit.stay(orbit.me, end.signal)
+  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device)
+  return {
+    board: viewBoard, ground, shelf,
+    close() { host.life.ended = true; end.abort(); for (const stop of cleanups.splice(0).reverse()) stop() },
+  }
+}
+
+test("after a rename while Delete is open, the message beside Undo names the title that was confirmed", async () => {
+  const { world, meet, ada, bob, key } = await apart()
+  const { board, ground, shelf, close } = boardSurface(ada.orbit)
+  await world.run()
+  const item = board.tasks.peek()!.byKey.get(key)!, click = { type: "click" }
+  const slip = new (StepSlip as unknown as new (props: object, ground: object) => { render(): unknown[]; componentWillUnmount(): void })({ board, item, close() {}, first: "delete" }, ground)
+  await world.run()
+  const buttons = () => (slip.render().flat() as { props?: { exits?: { label: readonly string[]; onPress: (from: object) => unknown }[]; label?: readonly string[]; onPress?: (from: object) => unknown } }[])
+    .filter(one => one?.props).flatMap(one => one.props!.exits ?? [one.props!]).filter(one => one.label && one.onPress)
+  const press = (name: string) => world.finish(Promise.resolve(buttons().find(one => one.label![1] === name)!.onPress!({ event: click })))
+  await world.finish(bob.orbit.me.call(updateTask, { tasks: [key], set: { title: "Changed by Bob" } }))
+  await meet()
+  strictEqual(buttons().some(one => one.label![1] === "Delete"), false)
+  await press("I have seen it")
+  await press("Delete")
+  strictEqual(shelf.notes.peek().at(-1)!.spec.text[1], "Changed by Bob is in the trash")
+  slip.componentWillUnmount()
+  close()
+  for (const one of [ada, bob]) await one.device.close()
+})
+
+test("in the trash list, Restore brings back a grandchild below a live middle, and asks and reports by name when the live middle blocks it", async () => {
+  const { world, meet, ada, bob, key: root } = await apart()
+  const make = async (title: string, parent: TaskKey) => (await world.finish(ada.orbit.me.call(createTask, { title, parent }))).out.tasks[0] as TaskKey
+  const middle = await make("Middle", root), sibling = await make("Sibling", root)
+  await meet()
+  const leaf = await make("Alice leaf", middle)
+  await meet()
+  const { board, ground, shelf, close } = boardSurface(ada.orbit)
+  board.trash.value = 200
+  await world.run()
+  await world.finish(ada.orbit.me.call(deleteTask, { tasks: [root, middle, leaf, sibling] }, { expect: [root, middle, leaf, sibling].map(one => ada.orbit.me.get(tasks, one)!.$.revision), press: ada.orbit.press() }))
+  await world.finish(bob.orbit.me.call(cancelTask, { tasks: [middle] }, { expect: [bob.orbit.me.get(tasks, middle)!.$.revision] }))
+  await meet()
+  const top = (await world.finish(ada.orbit.me.call(listDeleted, {}))).out.tasks.find((one: InTrash) => one.key === root) as InTrash
+  deepStrictEqual([top.along.map(one => one.key), top.stays], [[sibling], [{ key: leaf, title: "Alice leaf" }]])
+  board.inTrash.value = (await world.finish(ada.orbit.me.call(listDeleted, {}))).out
+  const slip = new (RestoreSlip as unknown as new (props: object, ground: object) => { render(): unknown[]; componentWillUnmount(): void })({ board, row: top, close() {} }, ground)
+  const nodes = slip.render().flat() as { props?: { text?: readonly string[]; label?: readonly string[]; onPress?: (from: object) => unknown } }[]
+  ok(nodes.some(one => one?.props?.text?.[1] === "“Alice leaf” can’t come back with it and stays in the trash."))
+  const restoreBtn = nodes.find(one => one?.props?.label?.[1] === "Restore all 2")!
+  await world.finish(Promise.resolve(restoreBtn.props!.onPress!({ event: { type: "click" } })))
+  await meet()
+  deepStrictEqual([root, middle, sibling, leaf].map(one => ada.orbit.me.fate(tasks, one)), ["here", "here", "here", "deleted"])
+  strictEqual(shelf.notes.peek().at(-1)!.spec.text[1], "Print the book is back, with 1 of its subtasks; “Alice leaf” stayed in the trash")
+  slip.componentWillUnmount()
+  close()
+  for (const one of [ada, bob]) await one.device.close()
 })

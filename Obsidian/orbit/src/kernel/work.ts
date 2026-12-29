@@ -139,7 +139,7 @@ export class Work {
   }
 
   jobs(prefix: string, owner: AbortSignal, capture: (from?: Speaker) => (signal: AbortSignal) => Speaker,
-    ring: (at: number, key: string, run: () => Promise<void>, later: () => void) => Promise<void>): Jobs {
+    alarm: (from?: Speaker) => (at: number, key: string, run: () => Promise<void>, later: () => void) => Promise<void>): Jobs {
     const alarms = new Set<string>(), held = new Map<AbortSignal, { keys: readonly string[]; lane: Lane; last: number }>();
     owner.addEventListener("abort", () => { for (const key of alarms) this.forget(prefix + key); }, { once: true });
     const job = <T>(work: Run<T>, signal = owner, keys: readonly string[] = [], lane: Lane = "now", from?: Speaker) => {
@@ -177,8 +177,10 @@ export class Work {
         const at = Date.parse(moment);
         if (!Number.isFinite(at)) throw new Refusal("invalid", "an alarm needs a valid moment");
         const run = set(key, work, from);
+        if (on !== "one-of-mine") return this.at(at, prefix + key, run);
+        const ring = alarm(from);
         const wake = () => ring(at, prefix + key, run, () => { if (!owner.aborted) this.at(at + 600_000, prefix + key, wake); });
-        this.at(at, prefix + key, on === "one-of-mine" ? wake : run);
+        this.at(at, prefix + key, wake);
       },
       after: (ms, key, work, from) => this.after(ms, prefix + key, set(key, work, from)),
       forget: key => { alarms.delete(key); this.forget(prefix + key); },

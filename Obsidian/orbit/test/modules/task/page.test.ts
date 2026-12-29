@@ -2,7 +2,8 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { act, items, type Act, type ItemCode, type ItemNow, type Row, type Seen, type Step } from "../../../src/contracts/detail.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { archiveTask, createTask, deletedPlaces, deleteTask, listDeleted, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { archiveTask, assignTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, reopenTask, taskItem, taskRights, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { Page, type Note } from "../../../src/modules/detail/page.ts";
 import { contract, implement, type Module, type Orbit, type Refusal, type Stay } from "../../../src/kernel/index.ts";
 import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -106,7 +107,7 @@ test("only what the rights of the owner allow is offered, in every state, and wh
   const his = await open(key!, others);
   strictEqual(mine.here.next, undefined);
   strictEqual(his.here.next, "start");
-  deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit"]);
+  deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit", "give-back"]);
   deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "start", "subtasks", "tags", "title"]);
   deepStrictEqual(mine.here.mayNot, []);
   for (const step of ["start", "submit", "send-back", "finish", "reopen", "cancel"]) {
@@ -141,7 +142,11 @@ test("alone no word of the page speaks of a team, in any state and in both langu
 });
 
 test("a record of which this device can't read a field shows what it has and says which, and nothing on it can be changed", async () => {
-  const { device, make, me, open, world } = await desk(), [key] = await make({ title: "Tide map", due: "2027-01-05", description: "Six creeks" }), page = await open(key!);
+  const { device, make, me, open, world } = await desk();
+  const [prior] = await make({ title: "Proof" }), [linked] = await make({ title: "Peer" });
+  const [key] = await make({ title: "Tide map", due: "2027-01-05", description: "Six creeks", prerequisites: [prior!], related: [linked!], subtasks: [{ title: "Cover" }] });
+  await make({ title: "After", prerequisites: [key!] });
+  const page = await open(key!);
   strictEqual(page.here.fate, "here");
   await world.finish(me.call(updateTask, { tasks: [key!], set: { due: "2027-01-06" } }));
   const acts = device.disk.names("log").flatMap(name => device.disk.peek(name)!.trim().split("\n").map(line => JSON.parse(line))).filter(one => one.do?.some((each: { set?: object }) => each.set && "due" in each.set)), last = acts.at(-1);
@@ -151,6 +156,7 @@ test("a record of which this device can't read a field shows what it has and say
   const { now, parts } = page.seen;
   ok(now.fate === "damaged", now.fate);
   deepStrictEqual([now.item.title, now.lines.map(line => line.with!["fields"]), "steps" in now], ["Tide map", ["截止日期"], false]);
+  deepStrictEqual(Object.fromEntries(Object.entries(parts).map(([name, list]) => [name, list.length])), { subtasks: 1, prerequisites: 1, dependents: 1, related: 1 });
   ok(Object.values(parts).every(rows => rows.every(row => !row.remove && !row.tick)));
 });
 
@@ -297,4 +303,136 @@ test("open work below a finished task stays when that is deleted, because Restor
   deepStrictEqual([step.along, step.says![0]!.with!["name"]], [undefined, "Late"]);
   await on(answer(step));
   deepStrictEqual([me.fate(tasks, root), me.fate(tasks, late)], ["deleted", "here"]);
+});
+
+test("an imported deleted task without writer or time says unknown in a team and stays quiet alone", async () => {
+  for (const mode of ["solo", "team"] as const) {
+    const { open, orbit, world } = await desk("ada", mode === "team" ? Member : Alone);
+    const key = "task:old-gone" as TaskKey;
+    const set = { title: "Old gone", status: "todo", priority: "none", rank: "m", archived: false };
+    const sum1 = await orbit.store.hash(["old.md", null, null, null, set]);
+    const first = await world.finish(orbit.store.commit({
+      by: { person: "gh-bob" }, via: "window", op: "task.import",
+      do: [{ in: tasks.id, id: key, made: true, seen: [], set, old: { from: "dev23", place: "old.md", sum: sum1 } }],
+    }));
+    const sum2 = await orbit.store.hash(["old.md", null, null, null, null]);
+    await world.finish(orbit.store.commit({
+      by: { person: "gh-bob" }, via: "window", op: "task.import",
+      do: [{ in: tasks.id, id: key, seen: [first.act], set: { $gone: true }, for: { $gone: { "*": [first.act] } }, old: { from: "dev23", place: "old.md", sum: sum2 } }],
+    }));
+    await world.run();
+    const shown = (await open(key)).seen.now as unknown as { fate: string; lines: readonly { words: { en: string; zh: string } }[] };
+    strictEqual(shown.fate, "deleted");
+    strictEqual(shown.lines[0]!.words.en, mode === "team" ? "Deleted by unknown. This is what it said last." : "Deleted. This is what it said last.");
+    ok(!shown.lines[0]!.words.en.includes("gh-bob"));
+    const listed = (await world.finish(orbit.me.call(listDeleted, {}))).out.tasks.find(one => one.key === key)!;
+    deepStrictEqual([listed.at, listed.by], [null, null]);
+  }
+});
+
+test("#4356: an assignee on an asker-edited task gets a give-back step across todo, done and archived while assignees stays disabled", async () => {
+  let denyAssign = false;
+  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true });
+  const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: {
+    sees: () => true,
+    may: ({ operation }) => denyAssign && operation === assignTask ? { yes: false, code: "forbidden", says: { en: "Denied", zh: "禁止" } } : { yes: true },
+  } })) }) };
+  const world = new World(29), device = new Member(world, [...taskModules, guard], "gh-alice"), orbit = await device.open();
+  await world.finish(orbit.part("task").start());
+  const bob = orbit.stay(orbit.as({ person: "gh-bob" }, "window"), new AbortController().signal);
+  const alice = orbit.stay(orbit.me, new AbortController().signal);
+  const bobAs = { to: "person" as const, person: "gh-bob" }, chenAs = { to: "person" as const, person: "gh-chen" };
+  const key = (await world.finish(orbit.me.call(createTask, { title: "Locked", editing: "asker", assignees: [bobAs, chenAs] }))).out.tasks[0]!;
+  let code: ItemCode | undefined;
+  orbit.me.items(items, all => { code = all[0]?.code; });
+  await world.run();
+  const watch = async (who: Stay) => {
+    let now: Here | undefined;
+    const stop = code!.watch(key, who, next => { if (next.fate === "here") now = next; });
+    await world.run();
+    stop();
+    return now!;
+  };
+  const aliceTodo = await watch(alice);
+  strictEqual(aliceTodo.steps.some(one => one.id === "give-back"), false);
+  const bobTodo = await watch(bob);
+  ok(bobTodo.mayNot.includes("assignees"));
+  ok(bobTodo.steps.some(one => one.id === "give-back"));
+  denyAssign = true;
+  orbit.rightsChanged();
+  await world.run();
+  strictEqual((await watch(bob)).steps.some(one => one.id === "give-back"), false);
+  denyAssign = false;
+  orbit.rightsChanged();
+  await world.run();
+  await world.finish(orbit.me.call(finishTask, { tasks: [key] }, { expect: orbit.me.get(tasks, key)!.$.revision, press: orbit.press() }));
+  const bobDone = await watch(bob);
+  deepStrictEqual([bobDone.mayNot.includes("assignees"), bobDone.steps.map(one => one.id)], [true, ["give-back"]]);
+  await world.finish(orbit.me.call(archiveTask, { tasks: [key] }, { expect: orbit.me.get(tasks, key)!.$.revision, press: orbit.press() }));
+  const bobArchived = await watch(bob);
+  const step = bobArchived.steps.find(one => one.id === "give-back")!;
+  ok(step);
+  const spec = step.act({ words: "", along: [] });
+  await world.finish(bob.call(spec.by, spec.input, { expect: spec.expect }));
+  deepStrictEqual(orbit.me.get(tasks, key)!.assignees, [chenAs]);
+  strictEqual((await watch(bob)).steps.some(one => one.id === "give-back"), false);
+  await device.close();
+});
+
+test("#4429: an agent page omits Start while waiting and keeps Submit in solo while a human alone still hides Submit", async () => {
+  const { orbit, world, make, me } = await desk("ada", Alone);
+  const [blocker] = await make({ title: "First" }) as [TaskKey], [waiting] = await make({ title: "Second", prerequisites: [blocker] }) as [TaskKey];
+  const [active] = await make({ title: "Active", status: "in-progress" }) as [TaskKey];
+  const ctrl = new AbortController(), agent = orbit.stay(orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent"), ctrl.signal), human = orbit.stay(me, ctrl.signal);
+  let code: ItemCode | undefined;
+  me.items(items, all => { code = all[0]?.code; });
+  await world.run();
+  const stepsFor = (key: TaskKey, stay: Stay) => { const now = code!.now!(key, stay); return now.fate === "here" ? now.steps.map(s => s.id) : []; };
+  strictEqual(stepsFor(waiting, agent).includes("start"), false);
+  strictEqual(stepsFor(waiting, human).includes("start"), true);
+  strictEqual(stepsFor(active, agent).includes("submit"), true);
+  strictEqual(stepsFor(active, human).includes("submit"), false);
+  ctrl.abort();
+});
+
+test("in the dialog, Restore brings back a grandchild below a live edited middle, and asks with its name when the live middle blocks it", async () => {
+  const world = new World(19), hub = new Hub(world), devices = [new Member(world, [...taskModules], "ada"), new Member(world, [...taskModules], "bob")];
+  const [adaOrbit, bobOrbit] = await Promise.all(devices.map(one => one.open())) as [Orbit, Orbit];
+  for (const orbit of [adaOrbit, bobOrbit]) await world.finish(orbit.part("task").start());
+  const meet = async () => { for (let i = 0; i < 2; i++) for (const device of devices) { await world.finish(hub.meet(device, "sync")); await world.run(); } };
+  const make = async (orbit: Orbit, input: object) => (await world.finish(orbit.me.call(createTask, input as never))).out.tasks[0] as TaskKey;
+  const root = await make(adaOrbit, { title: "Book" }), middle = await make(adaOrbit, { title: "Part", parent: root }), leaf = await make(adaOrbit, { title: "Page", parent: middle }), other = await make(adaOrbit, { title: "Cover", parent: root });
+  await meet();
+  let code: ItemCode | undefined;
+  adaOrbit.me.items(items, all => { code = all[0]?.code; });
+  await world.run();
+  const told: Note[] = [], click = { isTrusted: true, type: "click" };
+  const page = new Page({
+    stay: adaOrbit.me, during: signal => adaOrbit.stay(adaOrbit.me, signal), pressed: ev => (ev as { isTrusted?: boolean })?.isTrusted ? adaOrbit.press() : undefined,
+    wait: (ms, run) => world.later(ms, run), report: error => { throw error; }, tell: note => { told.push(note); },
+  }, root, taskItem, code!, []);
+  await world.finish(page.ready());
+  const del = (page.now.peek() as Here).steps.find(one => one.id === "delete")!;
+  await world.finish(page.take(del, click));
+  await world.finish(page.confirm("", new Set(), click));
+  await world.finish(bobOrbit.me.call(updateTask, { tasks: [middle], set: { title: "Canceled part" } }));
+  await world.finish(bobOrbit.me.call(cancelTask, { tasks: [middle] }, { expect: [bobOrbit.me.get(tasks, middle)!.$.revision] }));
+  await meet();
+  const deleted = page.now.peek();
+  if (deleted?.fate !== "deleted") throw new Error(String(deleted?.fate));
+  const restore = deleted.steps[0]!;
+  ok(restore.says?.some(({ words, with: values }) => words.en.includes("stays in the trash") && Object.values(values ?? {}).includes("Page")));
+  ok(restore.after.en.includes("Page") && restore.after.en.includes("stayed in the trash"));
+  strictEqual(await world.finish(page.take(restore, click)), false);
+  ok(page.question.peek() && !page.question.peek()!.gone);
+  await world.finish(bobOrbit.me.call(reopenTask, { tasks: [middle] }, { expect: [bobOrbit.me.get(tasks, middle)!.$.revision] }));
+  await meet();
+  ok(page.question.peek() && !page.question.peek()!.gone && page.question.peek()!.again);
+  page.look();
+  strictEqual(await world.finish(page.confirm("", new Set(), click)), true);
+  await meet();
+  deepStrictEqual([root, middle, leaf, other].map(key => adaOrbit.me.fate(tasks, key)), ["here", "here", "here", "here"]);
+  strictEqual(adaOrbit.me.get(tasks, middle)!.title, "Canceled part");
+  await world.finish(page.leave());
+  for (const device of devices) await device.close();
 });
