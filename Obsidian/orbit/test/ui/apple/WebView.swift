@@ -34,6 +34,9 @@ struct WebView {
         if #available(macOS 14.0, *) { config.preferences.inactiveSchedulingPolicy = .none }
         config.userContentController.addUserScript(WKUserScript(source: """
         window.appleErrors = [];
+        const media = matchMedia.bind(window);
+        window.appleHover = media("(hover: hover)").matches;
+        window.matchMedia = query => media(query === "(hover: none)" ? "all" : query === "(hover: hover)" ? "not all" : query);
         addEventListener("error", e => appleErrors.push(e.message + " " + e.filename + ":" + e.lineno));
         addEventListener("unhandledrejection", e => appleErrors.push(String(e.reason)));
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))

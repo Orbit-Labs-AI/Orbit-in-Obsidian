@@ -44,12 +44,16 @@ async function prepare(page) {
     const raw = await (await fetch("/scripts/settings/register.jsonl")).text();
     const { modules } = harness.buildSettingsFromRows(raw.trim().split("\n").map(line => JSON.parse(line)));
     const parts = harness.createSampleParts();
-    const { stay } = harness.createBrowserStandin({ form: "phone", modules, parts });
-    const groups = harness.buildTabGroups({ host: orbit.host, stay, modules, parts });
+    const standin = harness.createBrowserStandin({ form: "phone", modules, parts });
+    const groups = harness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules, parts });
     const box = document.createElement("div");
     box.style.cssText = "max-width:680px;margin:0 auto;padding:16px";
     document.body.append(box);
-    harness.renderTabPageInto(box, groups[0].rows.find(item => item.id === "general"));
+    harness.renderTabPageInto(box, groups[0].rows.find(item => item.id === "notify"));
+    const toggle = '[data-row-id="notify.mentions"] .orbit-checkbox';
+    await until(() => document.querySelector(toggle), "mention setting");
+    document.querySelector(toggle).click();
+    await until(() => standin.values()["notify.mentions"] === false, "mention setting toggled");
   }
   await until(() => document.querySelector("button, input, textarea, [role=button], select"), page);
   await document.fonts.ready;
@@ -68,6 +72,11 @@ export async function check(row, page) {
   const errors = (window[global]?.errors ?? []).map(String);
   if (page === "document") {
     const input = document.querySelector(".orbit-dialog input[type=text]");
+    input.focus();
+    input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape", isComposing: true, keyCode: 229 }));
+    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "计划" }));
+    if (!input.isConnected) errors.push("The input method's Escape closed the dialog");
     input.value = row.theme === "light" ? "计划" : "计划表";
     input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: input.value }));
     await until(() => document.body.innerText.includes(input.value + ".md"), "file preview");
@@ -82,6 +91,6 @@ export async function check(row, page) {
     controls: controls.length, errors, findings, title: root.innerText.slice(0, 100), font: getComputedStyle(root).fontFamily,
     support: { has: CSS.supports("selector(:has(*))"), container: CSS.supports("container-type", "inline-size"),
       backdrop: CSS.supports("backdrop-filter", "blur(1px)"), dialog: typeof HTMLDialogElement === "function",
-      clipboard: !!navigator.clipboard, touch: navigator.maxTouchPoints, nativeHover: matchMedia("(hover:hover)").matches, simulatedCSSHover: "none" },
+      clipboard: !!navigator.clipboard, touch: navigator.maxTouchPoints, nativeHover: window.appleHover, simulatedCSSHover: "none" },
   };
 }
