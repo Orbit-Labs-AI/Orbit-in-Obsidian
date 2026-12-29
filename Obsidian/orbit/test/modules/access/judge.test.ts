@@ -44,7 +44,7 @@ test("people in charge add up along the path, and the nearest word on who can ed
   assert.deepEqual([about.owners, about.edits, about.editors], [[{ person: "dan", from: "Finance/Open/Tax" }, { person: "alice", from: "Finance" }], { is: "chosen", from: "Finance/Open/Tax" }, ["eve"]]);
 });
 
-test("a note's own rule goes before the folder's, for its owner, whoever is in charge of it and the chosen", { tags: ["access.check", "access.rules"] }, () => {
+test("a note's own rule goes before the folder's, for its owner, whoever is in charge of it and the chosen", { tags: ["access.check", "access.rules", "access.note-policy"] }, () => {
   const notes = { "Finance/Plan.md": { owner: "ann" }, "Notes/Plan.md": { owner: "ann" } };
   const at = (path: string, edits: Edits | undefined, who: string) => said(judge({ "Finance/": { owners: ["alice"], editors: [] }, [path]: { owners: ["dan"], editors: ["eve"], ...(edits && { edits }), by: member("ann") } }, { notes }).may(edit(path), as(who)));
   const people = ["ann", "dan", "eve", "bob", "alice"];

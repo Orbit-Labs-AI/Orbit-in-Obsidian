@@ -22,7 +22,7 @@ async function kit() {
   return { ...state, put, db, rows };
 }
 
-test("an earlier clock cannot undo a move, and a replacement at the old path gets only its own rule", { tags: ["access.policy-lines", "access.policy-moves"] }, async () => {
+test("an earlier clock cannot undo a move, and a replacement at the old path gets only its own rule", { tags: ["access.policy-lines", "access.policy-moves", "access.note-policy"] }, async () => {
   const { put, db, rows, run, device } = await kit();
   try {
     put(path, "New");
