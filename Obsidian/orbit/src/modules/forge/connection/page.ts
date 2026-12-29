@@ -1,0 +1,84 @@
+import { changed, connectGitHub, rotate, type Entry } from "../../../contracts/forge.ts";
+import { clearCopies, getAccount, signInWith } from "../../../contracts/forge-act.ts";
+import { processes, secrets, surroundings } from "../../../contracts/services.ts";
+import type { Context, Draw, Lines } from "../../../kernel/index.ts";
+import { AlertBar, Button, PlainField, fill, h, mount, sentence, state, type From, type Words } from "../../../ui/index.ts";
+import type { Session } from "../session.ts";
+import { defaultBase } from "./host.ts";
+
+const connect = { opens: connectGitHub, name: { zh: "连接", en: "Connect" }, icon: "log-in" };
+const disconnect = { by: rotate, input: {}, name: { zh: "断开连接", en: "Disconnect" }, icon: "log-out" };
+const phone = (ctx: Context) => ctx.has(surroundings) && ctx.use(surroundings).form !== "computer";
+const mobile = { zh: "GitHub 命令行和 Git 在电脑上运行，这里请用访问令牌连接。", en: "The GitHub CLI and Git run on your computer. Here, connect with an access token." };
+
+export const accountLines = (ctx: Context, session: Session): Lines => (stay, show) => {
+  const draw = () => {
+    const profile = session.info;
+    const method = session.method === "gh" ? "GitHub CLI" : session.method === "git" ? "Git" : "";
+    const who = profile ? "@" + profile.login + " · " + profile.host : "";
+    show([{
+      kind: "item", id: "forge.connection", icon: "github",
+      name: profile ? { zh: who, en: who } : { zh: "还没有连接 GitHub", en: "Not connected to GitHub" },
+      ...(profile ? { beside: { zh: method || "访问令牌", en: method || "Access token" } } : phone(ctx) ? { beside: mobile } : {}),
+      acts: [profile ? disconnect : connect],
+    }]);
+  };
+  stay.on(changed, draw);
+  stay.answer(getAccount, {}, draw);
+};
+export const clearLines: Lines = (_, show) => show([{ kind: "act", id: "forge.cache", act: { by: clearCopies, input: {}, icon: "eraser" } }]);
+
+export const connectDialog = (ctx: Context, session: Session): Draw => (screen, stay) => {
+  const base = session.base, host = session.host;
+  const token = state(""), shown = state(session.pending), error = state<Words | null>(null);
+  const discard = () => {
+    const pending = shown.peek();
+    shown.value = undefined;
+    error.value = null;
+    if (pending) session.discard(pending.ticket);
+  };
+  const send = (value: () => Parameters<Entry["change"]>[0]) => async ({ event }: From) => {
+    const input = value();
+    token.value = "";
+    if (!base || base !== session.base) { screen.close(); return; }
+    const reply = await session.change(input, stay, screen.pressed(event), base);
+    if ("login" in reply) { shown.value = undefined; screen.close(); return; }
+    if ("ticket" in reply) { shown.value = reply; error.value = null; return; }
+    shown.value = session.pending;
+    error.value = reply.problem === "rejected" ? ["GitHub 拒绝了令牌，请换一个。", "GitHub rejected this token. Use another."]
+      : reply.problem === "storage" ? ["无法访问本机钥匙串。", "Cannot use the device keychain."]
+      : reply.problem === "offline" || reply.problem === "failed" || reply.problem === "limited"
+        ? ["暂时无法连接，稍后会再试。", "Cannot connect yet. Orbit will retry."]
+        : ["没有找到可用的登录信息。", "No usable sign-in found."];
+  };
+  mount(screen, stay, surface => {
+    surface.life.own(() => {
+      token.value = "";
+      const pending = shown.peek();
+      if (pending) session.discard(pending.ticket);
+    });
+    stay.on(changed, () => { if (base !== session.base || session.login) screen.close(); });
+    return () => {
+      const pending = shown.value;
+      if (!base) return h(AlertBar, { tone: "warn", text: ["请先设置有效的 HTTPS 地址。", "Set a valid HTTPS address first."] });
+      return [
+        error.value && h(AlertBar, { tone: "warn", text: error.value }),
+        pending ? [
+          sentence(fill(["GitHub 确认了 {host} 上的账号 @{login}。", "GitHub verified @{login} on {host}."], { host, login: pending.name }), {}, "side"),
+          h(Button, { label: fill(["使用 @{login} 连接", "Connect as @{login}"], { login: pending.name }), tone: "main", onPress: send(() => ({ accept: pending.ticket })) }),
+          h(Button, { label: ["换一个账号", "Use another account"], onPress: discard }),
+        ] : [
+          sentence(fill(["令牌只会发送到 {base}。", "This token will go only to {base}."], { base }), {}, "side"),
+          phone(ctx) && sentence([mobile.zh, mobile.en], {}, "side"),
+          h(PlainField, { label: ["GitHub 个人访问令牌", "GitHub personal access token"], value: token, kind: "secret",
+            keychain: ctx.has(secrets) ? ["保存在本机的 Obsidian 钥匙串中。同一仓库的其他插件也能读取。", "Stored in this device’s Obsidian keychain. Other plugins in this vault can read it."]
+              : ["只用于本次会话。", "For this session only."] }),
+          h(Button, { label: fill(["连接 {host}", "Connect to {host}"], { host }), tone: "main", onPress: send(() => token.peek()), ...(!token.value.trim() && { blocked: ["请先填写访问令牌。", "Enter an access token first."] as Words }) }),
+          base === defaultBase && ctx.has(processes) && !phone(ctx) && ctx.setting(signInWith) !== "token" &&
+            h(Button, { label: ["使用电脑上已登录的账号", "Use a sign-in on this computer"], onPress: send(() => ({ discover: true })) }),
+          session.oldAvailable && h(Button, { label: ["核对旧版保存的账号", "Check the previous sign-in"], onPress: send(() => ({ old: true })) }),
+        ],
+      ];
+    };
+  });
+};

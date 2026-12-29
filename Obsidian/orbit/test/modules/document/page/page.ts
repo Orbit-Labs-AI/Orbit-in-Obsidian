@@ -1,6 +1,6 @@
 import { documentModule, newNoteDialog } from "../../../../src/contracts/document.ts";
 import { files, offer, Orbit, type Files } from "../../../../src/kernel/index.ts";
-import { h, Native, openDialog, screens, state } from "../../../../src/ui/index.ts";
+import { h, Native, openDialog, screens, state, type Child } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import { Pages } from "../../../ui/shell/pages.ts";
 import { kernel, wear } from "../../detail/page/page.ts";
@@ -21,11 +21,11 @@ export async function start() {
       open: unexpected, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again() {}, pressed: () => orbit.press(),
     })],
   });
-  const pages = new Pages(orbit, host);
+  const pages = new Pages(orbit, host), heading = state<(() => Child) | null>(null);
   let leave = () => {};
   const layer = openDialog(host.home, host.life, {
-    key: newNoteDialog.id, title: ["新建笔记", "New note"], width: "small", start: {},
-    draw: () => h(Native, { mount(el: HTMLElement) { leave = pages.open(el, documentModule, newNoteDialog, { input: { path }, close: () => layer?.close("done") }); } }),
-    onClose: () => leave(),
+    key: newNoteDialog.id, title: ["新建笔记", "New note"], width: "small", start: {}, heading: () => heading.value?.(),
+    draw: () => h(Native, { mount(el: HTMLElement) { leave = pages.open(el, documentModule, newNoteDialog, { input: { path }, heading: draw => { heading.value = draw as (() => Child) | null; }, close: () => layer?.close("done") }); } }),
+    onClose: () => { leave(); pages.end(); },
   });
 }

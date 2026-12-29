@@ -1,5 +1,5 @@
 import { changed, type Problem } from "../../contracts/forge.ts";
-import { getRepository, type Check } from "../../contracts/forge-act.ts";
+import { copiesCleared, getRepository, type Check } from "../../contracts/forge-act.ts";
 import { repository } from "../../contracts/project.ts";
 import type { Context, Of } from "../../kernel/index.ts";
 import { lifetime } from "./limits.ts";
@@ -46,6 +46,7 @@ export class RepositoryReader {
         else this.#cache.delete(repo.toLowerCase());
       }
     });
+    ctx.hear(copiesCleared, () => { this.#cache.clear(); });
   }
 
   clear() { this.#cache.clear(); }

@@ -49,17 +49,11 @@ const go = async (id: string, at = hand, modifiers = 0) => {
   for (const type of ["mousePressed", "mouseReleased"]) await session.host.cdp!.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1, modifiers });
 };
 const find = async (words: string, at = hand, whole = words) => {
-  const focusTitle = () => at.run(() => {
-    const app = (window as any).opener?.app ?? (window as any).app;
-    app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-title button").focus();
-  });
-  await focusTitle();
-  await at.key("/", "Slash", 191);
-  await at.until("search has focus", () => !!document.activeElement?.closest(".orbit-page-find"));
+  await at.searchPage();
   await at.run(() => { const field = document.activeElement as HTMLInputElement; field.setSelectionRange(field.value.length, field.value.length); });
   await at.type(words);
   await at.until("it is typed", (words: string) => { const app = (window as any).opener?.app ?? (window as any).app; return app.workspace.activeLeaf.view.contentEl.querySelector("input").value === words; }, whole);
-  await focusTitle();
+  await at.focusPageTitle();
 };
 const searched = (words: string, at = hand) => at.until(`the search says "${words}"`, (words: string) => { const app = (window as any).opener?.app ?? (window as any).app; return app.workspace.activeLeaf.view.contentEl.querySelector("input")?.value === words; }, words);
 const activate = (which: number) => hand.run(which => { const { workspace } = (window as any).app, all: any[] = []; workspace.iterateRootLeaves((leaf: any) => { all.push(leaf); }); workspace.setActiveLeaf(all[which], { focus: true }); }, which);

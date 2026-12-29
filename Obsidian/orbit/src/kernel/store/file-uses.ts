@@ -1,10 +1,11 @@
 import { slot } from "../slot.ts";
 import type { Work } from "../work.ts";
 import { splitId, type Change } from "./act.ts";
+import { targetKey } from "./erase.ts";
 import type { Log } from "./log.ts";
 import { PRIVATE_FILE_RETENTION_MS, type FileRemoval } from "./private.ts";
 import type { AnyCollection } from "./record.ts";
-import { collectPrivateFiles, hasPrivateFile, PRIVATE_FILE, type Fields, type Type } from "./schema.ts";
+import { collectPrivateFiles, PRIVATE_FILE, type Type } from "./schema.ts";
 import { Seen, type Order } from "./seen.ts";
 import { GONE, ORDER, Table, type Row } from "./table.ts";
 
@@ -22,7 +23,7 @@ function collectPath(fields: FileFields, path: string, value: unknown, out: Set<
   else if (type.of) collectPrivateFiles(type.of, value, out);
 }
 
-function collectRow(table: Table, row: Row, fields: FileFields, out: Set<string>): void {
+export function collectRowPrivateFiles(table: Table, row: Row, fields: FileFields, out: Set<string>): void {
   const shown = table.get(row.id) ?? table.deleted(row.id);
   if (shown) for (const [name, type] of fields) collectPrivateFiles(type, (shown as Record<string, unknown>)[name], out);
   for (const [path, heads] of row.heads) for (const head of heads) collectPath(fields, path, head.value, out);
@@ -40,6 +41,9 @@ export interface Shelf {
   readonly work: Work;
   readonly stop: AbortSignal;
   readonly tables: ReadonlyMap<string, Table>;
+  readonly schemas: ReadonlyMap<string, AnyCollection>;
+  readonly fileColumns: ReadonlyMap<string, { readonly of: AnyCollection; readonly fields: FileFields }>;
+  isHeld(name: string): boolean;
   order(): Order;
   now(): number;
   /** True while every private act that reached this device stands in the records. */
@@ -54,30 +58,16 @@ export interface Shelf {
 /** Which records name a private file. A file goes only when nobody has named it for a month and everything that could name it was read. */
 export class FileUses {
   readonly #shelf: Shelf;
-  readonly #all = new Map<string, AnyCollection>();
-  readonly #naming = new Map<string, FileFields>();
-  #isHeld: (name: string) => boolean = () => false;
 
   constructor(shelf: Shelf) { this.#shelf = shelf; }
 
-  watch(collections: readonly AnyCollection[], isHeld: (name: string) => boolean): void {
-    this.#isHeld = isHeld;
-    this.#all.clear();
-    this.#naming.clear();
-    for (const of of collections) {
-      this.#all.set(of.id, of);
-      const fields = new Map(Object.entries(of.fields as Fields).filter(([, type]) => hasPrivateFile(type)));
-      if (fields.size) this.#naming.set(of.id, fields);
-    }
-  }
-
   namedIn(change: Change): boolean {
-    const fields = this.#naming.get(change.in), found = new Set<string>();
+    const fields = this.#shelf.fileColumns.get(change.in)?.fields, found = new Set<string>();
     if (fields) for (const [path, value] of Object.entries(change.set)) collectPath(fields, path, value, found);
     return found.size > 0;
   }
   droppedBy(change: Change): boolean {
-    const fields = this.#naming.get(change.in);
+    const fields = this.#shelf.fileColumns.get(change.in)?.fields;
     return !!fields && (change.set[GONE] === true || Object.keys(change.over ?? {}).some(path => fields.has(fieldOf(path))));
   }
 
@@ -87,7 +77,7 @@ export class FileUses {
       for (const row of table?.rows.values() ?? []) {
         const at = trashedAt(table!, row), names = new Set<string>();
         if (at !== undefined && now - at >= PRIVATE_FILE_RETENTION_MS) continue;
-        collectRow(table!, row, fields, names);
+        collectRowPrivateFiles(table!, row, fields, names);
         if (names.has(name)) return true;
       }
       return undefined;
@@ -96,30 +86,30 @@ export class FileUses {
 
   sweepSoon(): void {
     const { stop, work } = this.#shelf;
-    if (this.#naming.size && !stop.aborted) void work.once("kernel:private-files", "idle", () => this.#sweep());
+    if (this.#shelf.fileColumns.size && !stop.aborted) void work.once("kernel:private-files", "idle", () => this.#sweep());
   }
 
   /** Looks at every table whose records can name a file, open ones first, until there is an answer, and puts away again what it had to load. */
   async #through<T>(look: (table: Table | undefined, fields: FileFields) => T | undefined): Promise<T | undefined> {
     const { tables, load, unload } = this.#shelf, loaded: AnyCollection[] = [];
-    const names = [...this.#naming.keys()].sort((a, b) => Number(tables.has(b)) - Number(tables.has(a)));
+    const names = [...this.#shelf.fileColumns.keys()].sort((a, b) => Number(tables.has(b)) - Number(tables.has(a)));
     try {
       for (const name of names) {
         if (!tables.has(name)) {
-          const of = this.#all.get(name)!;
+          const of = this.#shelf.fileColumns.get(name)!.of;
           await load(of);
           loaded.push(of);
         }
-        const answer = look(tables.get(name), this.#naming.get(name)!);
+        const answer = look(tables.get(name), this.#shelf.fileColumns.get(name)!.fields);
         if (answer !== undefined) return answer;
       }
       return undefined;
-    } finally { for (const of of loaded) await unload(of, () => this.#isHeld(of.id)); }
+    } finally { for (const of of loaded) await unload(of, () => this.#shelf.isHeld(of.id)); }
   }
 
   async #sweep(): Promise<void> {
     const shelf = this.#shelf, { log } = shelf;
-    if (!this.#naming.size || shelf.stop.aborted) return;
+    if (!this.#shelf.fileColumns.size || shelf.stop.aborted) return;
     await log.settle();
     if (!shelf.whole()) return;
     const files = await log.privacy.candidates();
@@ -135,7 +125,7 @@ export class FileUses {
       if (!table || shelf.unreadable(table.of.id)) return true;
       for (const row of table.rows.values()) {
         const at = trashedAt(table, row), names = at === undefined ? keep : new Set<string>();
-        collectRow(table, row, fields, names);
+        collectRowPrivateFiles(table, row, fields, names);
         if (at !== undefined) for (const name of names) drop(name, at, true);
       }
       return undefined;
@@ -155,9 +145,10 @@ export class FileUses {
         if (!order().personal.has(act.act) || !order().seen.has(act.act)) return false;
         checked.add(...splitId(act.act));
         for (const change of act.do) {
-          const of = this.#all.get(change.in);
+          if (change.redacted && order().erased.get(targetKey(change)) === change.redacted.by) continue;
+          const of = this.#shelf.schemas.get(change.in);
           if (!of) return false;
-          const table = tables.get(change.in) ?? slot(closed, change.in, () => new Table(of, order())), fields = this.#naming.get(change.in);
+          const table = tables.get(change.in) ?? slot(closed, change.in, () => new Table(of, order())), fields = this.#shelf.fileColumns.get(change.in)?.fields;
           for (const [path, value] of Object.entries(change.set)) {
             if (!table.accepts(path, value)) return false;
             if (!fields?.has(fieldOf(path))) continue;

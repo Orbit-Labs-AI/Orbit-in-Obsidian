@@ -60,7 +60,7 @@ type PrivateMove = { readonly file: FileKey; readonly to: string | null };
 const RECONCILE = "document:reconcile";
 
 function requireHost(tx: Tx): void {
-  if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有笔记库可以报告文件变更。" });
+  if (tx.by.agent) throw new Refusal("not-allowed", { en: "Only the vault can report file changes.", zh: "只有仓库可以报告文件修改。" });
 }
 
 function makeKey(tx: Tx, device: string, path: string): FileKey {
