@@ -138,18 +138,18 @@ export function writes(work: Work): Writes {
   async function resolvePassages(given: readonly PassageInput[], isPrivate: boolean, eye: Eye, findAsker: boolean): Promise<PassagePlan> {
     const needsAnchors = given.some(item => !("anchor" in item));
     const engine = needsAnchors ? await work.anchors() : undefined;
-    if (needsAnchors && !engine) throw new Refusal("anchors-off", createTask.refuses!["anchors-off"]!);
+    if (needsAnchors && !engine) refuse("anchors-off");
     const entries: ResolvedEntry[] = [];
     for (const item of given) {
       if ("anchor" in item) {
         const row = eye.get(anchorPassages, item.anchor);
         if (!row || (!isPrivate && row.$.private) || (row.file && !work.fileKnown(row.file, eye))) {
-          throw new Refusal("private", createTask.refuses!.private!);
+          refuse("private");
         }
         entries.push({ kind: "existing", anchor: item.anchor, words: item.words.slice(0, limits.passage) });
       } else {
         const found = await engine!.read(item.at, item.since, item.span);
-        if (!work.fileKnown(found.file, eye)) throw new Refusal("private", createTask.refuses!.private!);
+        if (!work.fileKnown(found.file, eye)) refuse("private");
         entries.push({ kind: "fresh", file: found.file, read: found.read });
       }
     }
@@ -249,16 +249,16 @@ export function writes(work: Work): Writes {
       direct: input => !input.passages?.length && input.mention === undefined,
       async look(input, eye) {
         if (!input.passages?.length) {
-          if (input.mention !== undefined) throw new Refusal("mention-missing", createTask.refuses!["mention-missing"]!);
+          if (input.mention !== undefined) refuse("mention-missing");
           return null;
         }
         if (input.mention !== undefined && !input.passages.some(one => "anchor" in one && one.anchor === input.mention)) {
-          throw new Refusal("mention-missing", createTask.refuses!["mention-missing"]!);
+          refuse("mention-missing");
         }
         const isPrivate = !!input.private || Boolean(input.parent && eye.get(tasks, input.parent)?.$.private);
         if (input.mention !== undefined) {
           const existing = eye.get(tasks, mentionTaskKey(input.mention));
-          if (existing && Boolean(existing.$.private) !== isPrivate) throw new Refusal("private", createTask.refuses!.private!);
+          if (existing && Boolean(existing.$.private) !== isPrivate) refuse("private");
         }
         return resolvePassages(input.passages, isPrivate, eye, true);
       },
@@ -275,7 +275,7 @@ export function writes(work: Work): Writes {
         const requestedPrivate = Boolean(draft.private || targetParent?.$.private);
         if (!requestedPrivate && plan) {
           for (const entry of plan.entries) {
-            if (entry.kind === "existing" && tx.get(anchorPassages, entry.anchor)?.$.private) throw new Refusal("private", createTask.refuses!.private!);
+            if (entry.kind === "existing" && tx.get(anchorPassages, entry.anchor)?.$.private) refuse("private");
           }
         }
         const file = draft.home?.file ?? draft.files?.[0];
@@ -286,28 +286,21 @@ export function writes(work: Work): Writes {
             if (home) draft.project = home;
           }
         }
-        if (mention !== undefined) {
-          const derived = mentionTaskKey(mention);
+        const derived = mention !== undefined ? mentionTaskKey(mention) : undefined;
+        if (derived) {
           const existing = tx.get(tasks, derived);
           if (existing) {
-            if (!tx.visible.get(tasks, derived)) throw new Refusal("taken", createTask.refuses!.taken!);
-            if (Boolean(existing.$.private) !== requestedPrivate) throw new Refusal("private", createTask.refuses!.private!);
+            if (!tx.visible.get(tasks, derived)) refuse("taken");
+            if (Boolean(existing.$.private) !== requestedPrivate) refuse("private");
             check(tx, existing, "update");
             const resolvedPassages = plan ? materializePassages(tx, plan.entries) : undefined;
             if (resolvedPassages?.length) tx.change(tasks, derived, { passages: { add: resolvedPassages } });
             return { tasks: [derived], due: existing.due };
           }
-          if (tx.fate(tasks, derived) !== "unknown") throw new Refusal("taken", createTask.refuses!.taken!);
-          const resolvedPassages = plan ? materializePassages(tx, plan.entries) : undefined;
-          const key = make(tx, draft, targetParent, undefined, { passages: resolvedPassages ?? [], askedBy: plan?.askedBy ?? null, key: derived });
-          const made = need(tx, key);
-          const next = append(tx, made);
-          const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
-          validateCreated(tx, keys);
-          return { tasks: keys, due: made.due };
+          if (tx.fate(tasks, derived) !== "unknown") refuse("taken");
         }
-        const resolvedPassages = plan ? materializePassages(tx, plan.entries) : undefined;
-        const key = make(tx, draft, targetParent, undefined, resolvedPassages ? { passages: resolvedPassages, askedBy: plan?.askedBy ?? null } : undefined, taskKeyForCreation(tx));
+        const attached = plan ? { passages: materializePassages(tx, plan.entries), askedBy: plan.askedBy ?? null, ...derived && { key: derived } } : undefined;
+        const key = make(tx, draft, targetParent, undefined, attached, taskKeyForCreation(tx));
         const made = need(tx, key);
         const next = append(tx, made);
         const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
@@ -451,7 +444,7 @@ export function writes(work: Work): Writes {
       checkRank(rank);
       const target = parent ? destination(tx, parent) : undefined;
       const rows = keys.map(key => needVisible(tx, key));
-      if (rows.some(row => Boolean(row.$.private) !== Boolean(rows[0]!.$.private))) throw new Refusal("private", createTask.refuses!.private!);
+      if (rows.some(row => Boolean(row.$.private) !== Boolean(rows[0]!.$.private))) refuse("private");
       if (target && rows.some(row => row.$.private && !target.$.private)) refuse("hidden");
       for (const row of rows) {
         check(tx, row, "move");

@@ -305,7 +305,7 @@ test("somebody who returns to a computer that another person used meanwhile is a
   assert.equal(await mayStart(mac, await phone.ask(mac)), "waiting");
 });
 
-test("a device of before that an earlier build had let in can be taken back, and stands nowhere as a device", { tags: ["identity.trust"] }, async t => {
+test("a device of before that an earlier build had let in can only be removed, and stands nowhere as a device", { tags: ["identity.trust"] }, async t => {
   const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
   await pair(mac, pad);
   const former = mac.host.key!;
@@ -316,10 +316,11 @@ test("a device of before that an earlier build had let in can be taken back, and
   let now = await page(mac);
   assert.deepEqual([now.bars, now.devices.map(({ row }) => row.name), now.earlier.map(({ linked }) => linked)], [[], ["iPad", "Mac"], [true]]);
   says(now.lead, /^你在这台设备上使用这个仓库。/, /^You use this vault on this device\./);
-  await mac.press(unlinkRecords, { source: former });
+  await assert.rejects(mac.press(unlinkRecords, { source: former }), { code: "trusted" });
+  await mac.press(removeDevice, { key: former });
   now = await page(mac);
-  assert.deepEqual(now.earlier.map(({ linked }) => linked), [false]);
-  assert.equal(mac.identity.owner(former), null);
+  assert.deepEqual(now.earlier, []);
+  assert.equal(mac.identity.owner(former)?.standing, "gone");
 });
 
 test("started anew by hand, the device of before stands among my devices only while another device still accepts its code", { tags: ["identity.trust", "identity.remove-device"] }, async t => {

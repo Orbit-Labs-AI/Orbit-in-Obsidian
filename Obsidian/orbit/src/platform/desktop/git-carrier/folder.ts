@@ -13,6 +13,7 @@ import { most, neverMoves } from "./left-out.ts";
 import type { Rename } from "./renames.ts";
 import { isKeptCopy, keptName } from "./aside.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
+import type { OldFile } from "../../services/obsolete.ts";
 
 interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
 interface Read { readonly seen: Seen; readonly bytes?: Buffer }
@@ -155,10 +156,9 @@ export class Folder {
     return changed;
   }
 
-  async eligible(path: string, create = false) {
-    if (neverMoves(path)) return false;
+  async #directories(parts: string[], create: boolean) {
     let dir = this.#root;
-    for (const name of path.split("/").slice(0, -1)) {
+    for (const name of parts) {
       const parent = dir;
       dir = join(dir, name);
       let entry = await stat(dir);
@@ -170,6 +170,11 @@ export class Folder {
       if (!entry) return !create;
       if (!entry.isDirectory() || await stat(join(dir, ".git"))) return false;
     }
+    return true;
+  }
+
+  async eligible(path: string, create = false) {
+    if (neverMoves(path) || !await this.#directories(path.split("/").slice(0, -1), create)) return false;
     const file = await stat(join(this.#root, path));
     return !file || file.isFile();
   }
@@ -178,6 +183,42 @@ export class Folder {
     if (!await this.eligible(path)) return false;
     const now = await this.#exactPath(path) ? await stat(join(this.#root, path)) : null, seen = this.files.get(path);
     return now ? seen?.stamp === stamp(now) : !seen;
+  }
+
+  async retired(signal: AbortSignal, tracked: ReadonlyMap<string, string>) {
+    const files: OldFile[] = [];
+    const cache = new Map<string, Promise<Set<string> | null>>();
+    let total = 0;
+    for (const [path, version] of tracked) {
+      signal.throwIfAborted();
+      if (!await this.#directories(path.split("/").slice(0, -1), false) || !await this.#exactPath(path, cache)) continue;
+      const file = join(this.#root, path), entry = await stat(file);
+      if (!entry?.isFile() || entry.nlink !== 1n) continue;
+      total += Number(entry.size);
+      if (files.length >= 2_000 || total > 32 * 1024 * 1024) throw busy();
+      const read = await this.#read(file, path);
+      if (!read?.bytes || read.seen.stamp !== stamp(entry) || read.seen.oid !== version) continue;
+      files.push({ path, version, identity: read.seen.stamp, bytes: read.seen.bytes, modified: Number(entry.mtimeMs),
+        linked: false, text: new TextDecoder("utf-8", { fatal: true }).decode(read.bytes) });
+    }
+    return files;
+  }
+
+  async stillRetired(files: readonly Pick<OldFile, "path" | "identity">[]) {
+    const inodes = new Map<string, string>();
+    for (const { path, identity } of files) {
+      const ino = identity.split(":")[1];
+      if (!ino) return false;
+      inodes.set(path, ino);
+    }
+    if ((await this.inUse([...inodes.keys()], false, inodes)).size) return false;
+    const cache = new Map<string, Promise<Set<string> | null>>();
+    for (const { path, identity } of files) {
+      if (!await this.#directories(path.split("/").slice(0, -1), false) || !await this.#exactPath(path, cache)) return false;
+      const entry = await stat(join(this.#root, path));
+      if (!entry?.isFile() || entry.nlink !== 1n || stamp(entry) !== identity) return false;
+    }
+    return true;
   }
 
   async frozen(path: string) {
@@ -278,7 +319,7 @@ export class Folder {
     return true;
   }
 
-  async inUse(paths: string[], displaced = false, inodes?: ReadonlyMap<string, number>) {
+  async inUse(paths: string[], displaced = false, inodes?: ReadonlyMap<string, number | string>) {
     const held = new Set<string>();
     for (let i = 0; i < paths.length; i += 96) {
       const batch = paths.slice(i, i + 96), files = batch.map(path => displaced ? join(path, "prior") : join(this.#root, path));
@@ -295,7 +336,7 @@ export class Folder {
       });
       const ids = new Set(result?.stdout.split(/\s+/));
       if (!result) for (const fd of await readdir("/proc/self/fd")) {
-        const info = await targetStat("/proc/self/fd/" + fd).catch(absent);
+        const info = await targetStat("/proc/self/fd/" + fd, { bigint: true }).catch(absent);
         if (info) ids.add("i" + info.ino);
       }
       batch.forEach(path => {

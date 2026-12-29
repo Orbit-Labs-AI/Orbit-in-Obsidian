@@ -85,6 +85,7 @@
 @import "../modules/diagram/styles.css";
 @import "../modules/card/draw/card.css";
 @import "../modules/cite/styles.css";
+@import "../modules/comment/styles.css";
 @import "../modules/mention/buttons.css";
 @import "../modules/system/reader/styles.css";
 @import "../modules/system/guide/styles.css";
