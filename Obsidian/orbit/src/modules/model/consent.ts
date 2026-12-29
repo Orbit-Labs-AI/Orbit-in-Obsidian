@@ -1,9 +1,11 @@
 import type { Blocked, consents, Terms } from "../../contracts/model.ts";
 import { digest, type Of, type Words } from "../../kernel/index.ts";
-import { blockedBy, dearestOf, type Plan } from "./selection.ts";
+import { isOwn } from "../../shared/model/server.ts";
+import { ownNotice, staysHere } from "./notice.ts";
+import { blockedBy, dearestOf, idOf, type Plan } from "./selection.ts";
 
 type Read = NonNullable<Of<typeof consents.fields.read>>;
-export interface Consent { readonly account: Terms["account"] | null; readonly model: string; readonly notice: string; readonly read?: Read | null }
+export interface Consent { readonly account: Terms["account"] | null; readonly work?: Terms["work"] | null; readonly model: string; readonly notice: string; readonly read?: Read | null }
 
 export const readOf = ({ destination, accountLabel: label, price, dearest, disclosure }: Terms): Read => ({ destination, label, price, dearest, disclosure });
 
@@ -11,8 +13,8 @@ const cares: Readonly<Record<string, Words>> = {
   google: { zh: "用免费额度时，Google 可能用这些内容改进产品；Orbit 看不出你的密钥属于哪一种。", en: " On the free tier Google may use them to improve its products; Orbit can't see which kind your key is." },
 };
 
-function disclosureOf({ handle, name, providerName, destination }: Plan, price: Terms["price"], dearest: Terms["price"]): Words {
-  const place = destination.replace("https://", ""), label = handle.accountLabel, care = cares[handle.providerId];
+function disclosureOf({ model: { name, provider }, payer: { label }, providerName, destination }: Plan, price: Terms["price"], dearest: Terms["price"]): Words {
+  const place = destination.replace("https://", ""), care = cares[provider];
   const dearer = dearest.read > price.read || dearest.written > price.written, known = dearest.read > 0 || dearest.written > 0;
   const zh = known
     ? `每个 Token 是一小段文字。每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元${dearer ? `，最高 ${dearest.read} 和 ${dearest.written} 美元` : ""}。`
@@ -27,12 +29,12 @@ function disclosureOf({ handle, name, providerName, destination }: Plan, price: 
 }
 
 export function termsOf(plan: Plan, month: Terms["month"]): Terms {
-  const { handle, payer, model, name, providerName, destination, pictures, bytes } = plan, { cost } = handle;
-  const price = { read: cost.input, written: cost.output }, dearest = dearestOf(cost), disclosure = disclosureOf(plan, price, dearest);
-  const answer = handle.answerLimit?.maxOutputTokens ?? null, level = handle.thinkingLevel;
-  const notice = digest(JSON.stringify([model, handle.api, destination, payer.account, payer.method, payer.revision, cost, disclosure]));
+  const { work, model: { name, provider, api, cost, contextWindow: window }, level, answer, payer, providerName, destination, pictures, bytes } = plan, model = idOf(plan.model);
+  const price = { read: cost.input, written: cost.output }, dearest = dearestOf(cost);
+  const disclosure = isOwn(provider) ? ownNotice(work, { server: providerName, model: name, destination }) : disclosureOf(plan, price, dearest);
+  const notice = digest(JSON.stringify([model, api, destination, payer.account, payer.method, payer.revision, cost, disclosure, ...work === "answers" ? [] : [work]]));
   return {
-    model, name, level, provider: handle.providerId, providerName, account: payer.account, accountLabel: payer.label, destination, price, dearest, answer, month, disclosure, notice,
+    work, model, name, level, provider, providerName, account: payer.account, accountLabel: payer.label, destination, here: isOwn(provider) && staysHere(destination, name), window, price, dearest, answer, month, disclosure, notice,
     seal: digest(JSON.stringify([notice, level, answer, pictures, bytes])),
   };
 }
@@ -53,11 +55,11 @@ export function withheld(terms: Terms, consents: readonly Consent[], seal?: stri
   if (seal !== undefined && seal !== terms.seal) return blockedBy("changed",
     "模型、账号、密钥、价格或上限在你看过之后变了，所以没有发送。请先查看新的条件，再重新开始。",
     "Model, account, key, price or limits changed since you looked, so nothing was sent. Review the new terms and start again.");
-  const given = consents.filter(({ account, model, notice }) => account === terms.account && model === terms.model && notice);
+  const given = consents.filter(({ account, work, model, notice }) => account === terms.account && (work ?? "answers") === terms.work && model === terms.model && notice);
   if (!given.some(({ notice }) => notice === terms.notice)) return given[0] ? { why: "consent", says: askedAgain(terms, given[0].read) } : blockedBy("consent",
     `内容会发给 ${terms.providerName}，需要你先同意。`, `Text would go to ${terms.providerName}. You have to agree first.`);
   const { limit, used } = terms.month;
-  if (limit === 0) return null;
+  if (limit === 0 || isOwn(terms.provider)) return null;
   if (used === null || !Number.isFinite(used) || used < 0) {
     return usageProblem === "absent"
       ? blockedBy("usage-off",

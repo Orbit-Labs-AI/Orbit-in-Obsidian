@@ -42,6 +42,7 @@ export const workerShims: readonly WorkerShimRule[] = Object.freeze([
     shim: "src/workers/alphaino/shims/provider-env.ts",
     allowedImporters: [
       "@earendil-works/pi-ai/dist/api/anthropic-messages.js",
+      "@earendil-works/pi-ai/dist/api/openai-completions.js",
       "@earendil-works/pi-ai/dist/api/openai-responses.js",
     ],
     expectedExports: ["getProviderEnvValue"],
@@ -103,9 +104,11 @@ export const workerShims: readonly WorkerShimRule[] = Object.freeze([
     version: "7.59.0",
     shim: "src/workers/alphaino/shims/openai-sdk.ts",
     allowedImporters: [
+      "@earendil-works/pi-ai/dist/api/openai-completions.js",
       "@earendil-works/pi-ai/dist/api/openai-responses.js",
     ],
     expectedImports: {
+      "@earendil-works/pi-ai/dist/api/openai-completions.js": ["default"],
       "@earendil-works/pi-ai/dist/api/openai-responses.js": ["default"],
     },
   },

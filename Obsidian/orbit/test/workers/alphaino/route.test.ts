@@ -9,10 +9,11 @@ import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.mode
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { createWorkerBundlePlugin } from "../../../scripts/build.ts";
-import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES, type HostRefusalReason, type ModelRoute } from "../../../src/shared/model/exchange.ts";
+import { STREAM_WINDOW_BYTES, type HostRefusalReason, type ModelRoute } from "../../../src/shared/model/exchange.ts";
+import { routes } from "../../../src/shared/model/routes.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
-import { evaluateUsageCounts, type ReportedCounts } from "../../../src/workers/alphaino/route.ts";
+import { evaluateUsageCounts, type ReportedCounts } from "../../../src/workers/alphaino/usage.ts";
 import { workerBundle } from "./probe.ts";
 
 const scope = { vaultId: "route-lab", agentId: "one" };
@@ -141,7 +142,7 @@ test("supported worker routes advertise google, anthropic and openai api-key hon
     ["anthropic", "anthropic-messages"],
     ["openai", "openai-responses"],
   ] as const) {
-    assert.ok(SUPPORTED_WORKER_ROUTES.some(route =>
+    assert.ok(routes.some(route =>
       route.provider === provider && route.api === api && route.methods.includes("api-key")), provider);
   }
 });
@@ -215,7 +216,7 @@ test("unpriced google model reports costMicrodollars null rather than zero", { t
   const { worker } = lab();
   const peer = worker();
   await peer.open();
-  const route = googleRoute({ model: gemma, level: "high", longest: 1000 });
+  const route = googleRoute({ model: gemma, level: "high" });
   peer.send({ kind: "submit", callId: "g-free", revision: "r1", model: route.model, text: "Hello", route });
   await peer.next("accepted");
   const req = await peer.next("send");

@@ -1,9 +1,9 @@
-import { collection, contract, dialog, flag, give, key, list, maybe, number, one, operation, orNull, setting, settingsPart, shape, text, whole, writes, type Of } from "../kernel/index.ts";
-import { keyUsers } from "./auth.ts";
-import { accountStates, modelDoor, supplies } from "./door.ts";
+import { collection, contract, dialog, flag, give, key, list, maybe, moment, number, one, operation, orNull, setting, settingsPart, shape, text, whole, writes, type Name, type Of } from "../kernel/index.ts";
+import { keyUsers, otherWays } from "./auth.ts";
+import { accountStates, modelDoor, supplies, type Work } from "./door.ts";
 import { net, surroundings, workers } from "./services.ts";
 
-export { accountFacts, accountStates, supplies, type AccountFacts, type Supply, type SupplyRole } from "./door.ts";
+export { accountFacts, accountStates, supplies, type AccountFacts, type Supply, type SupplyRole, type Work } from "./door.ts";
 
 const most = Number.MAX_SAFE_INTEGER;
 const modelName = text(200, { zh: "哪个模型，如 anthropic/claude-opus-5-6", en: "Which model, such as anthropic/claude-opus-5-6" });
@@ -11,13 +11,20 @@ const level = text(20, { zh: "思考档位，必须是这个模型提供的", en
 const account = key("account", { zh: "哪个账号", en: "Which account" });
 const provider = text(80, { zh: "哪家模型服务商", en: "Which model provider" });
 const words = shape({ zh: text(1_000), en: text(1_000) });
+export const works = {
+  answers: { zh: "回答", en: "Answering" },
+  vectors: { zh: "按意思查找", en: "Finding by meaning" },
+  ranking: { zh: "排列搜索结果", en: "Ordering what was found" },
+} as const satisfies Record<Work, Name>;
+const work = one(works, { zh: "用来做什么，不写就是回答", en: "For which work; without it answering" });
 const price = shape({ read: number(0, most), written: number(0, most) }, { zh: "每 100 万个 Token 的美元价格", en: "US dollars for a million tokens" });
 
 export const choices = collection({
   id: "model.choices", feature: "model.choose", name: { zh: "选定的模型", en: "Chosen model" }, key: { key: key("choice") }, place: "device", shownAs: "name",
-  fields: { model: maybe(modelName), name: text(120), level: maybe(level) },
+  fields: { model: maybe(modelName), name: text(200), level: maybe(level) },
 });
 export const theChoice = "choice:answers";
+export const choiceFor = (work: Work = "answers") => `choice:${work}` as const;
 
 export const payers = collection({
   id: "model.payers", feature: "model.account-in-use", name: { zh: "使用中的账号", en: "Account in use" }, key: { key: key("payer") }, place: "device", shownAs: "label",
@@ -27,9 +34,23 @@ export const payers = collection({
 export const consents = collection({
   id: "model.consents", feature: "model.disclosure", name: { zh: "同意发送", en: "Consent to send" }, key: { key: key("consent") }, place: "device",
   fields: {
-    account: maybe(account), model: modelName, notice: text(80),
+    account: maybe(account), work: maybe(work), model: modelName, notice: text(80),
     read: maybe(shape({ destination: text(600), label: text(60), price, dearest: price, disclosure: words })),
   },
+});
+
+const serverName = text(60, { zh: "自己认得的名字，不写就按地址取", en: "A name by which you know it; without it the address gives one" });
+const address = text(400, { zh: "地址，如 http://localhost:11434 或 https://models.example.org/v1", en: "Its address, such as http://localhost:11434 or https://models.example.org/v1" });
+const serverModel = shape({
+  id: text(160, { zh: "模型在这个服务里的名字", en: "The model as the server names it" }), work: one(works, { zh: "用来做什么", en: "For which work" }),
+  window: orNull(whole(1, 100_000_000, { zh: "一次最多能读多少 Token；不知道时为 null", en: "Tokens that it reads at once; null if nobody knows" })),
+});
+export type ServerModel = Of<typeof serverModel>;
+export const serverTroubles = ["unreachable", "refused", "no-list"] as const;
+export const servers = collection({
+  id: "model.servers", feature: "model.own-server", name: { zh: "自己的模型服务", en: "Model servers of my own" }, key: { key: key("server") }, place: "device", shownAs: "name",
+  fields: { name: serverName, address, keyed: flag(), revision: whole(1, most), models: list(serverModel, 200), checked: maybe(moment()), trouble: maybe(one(serverTroubles)) },
+  quiet: ["checked", "trouble"],
 });
 
 export const exchanges = collection({
@@ -79,8 +100,9 @@ const blocked = orNull(shape({ why: text(60), says: words }));
 export type Blocked = NonNullable<Of<typeof blocked>>;
 
 const terms = shape({
-  model: modelName, name: text(120), level: orNull(level), provider, providerName: text(80), account, accountLabel: text(60),
-  destination: text(600), price, dearest: price,
+  work: one(works), model: modelName, name: text(200), level: orNull(level), provider, providerName: text(80), account, accountLabel: text(60),
+  destination: text(600), here: flag({ zh: "是否由这台电脑上的程序处理", en: "Whether a program on this computer does it" }),
+  window: whole(0, most, { zh: "模型一次能读多少 Token", en: "Tokens that the model reads at once" }), price, dearest: price,
   answer: orNull(whole(1, most, { zh: "一次回答最多多少 Token，连同思考", en: "Most tokens in one answer, with its thinking" })),
   month: shape({
     limit: whole(0, 10_000, { zh: "每月上限，美元，0 为不限", en: "Limit of a month in US dollars, 0 for none" }),
@@ -91,12 +113,12 @@ const terms = shape({
 export type Terms = Of<typeof terms>;
 
 const wanted = {
-  model: maybe(modelName), level: maybe(level),
+  work: maybe(work), model: maybe(modelName), level: maybe(level),
   pictures: maybe(whole(0, 100_000, { zh: "一条消息带几张图片", en: "How many pictures one message carries" })),
   bytes: maybe(whole(0, most, { zh: "请求有多少字节", en: "How many bytes the request has" })),
 };
 const option = shape({
-  model: modelName, name: text(120), provider, providerName: text(80), levels: list(level, 20),
+  model: modelName, name: text(200), provider, providerName: text(80), levels: list(level, 20),
   seesPictures: flag(), window: whole(0, most), longest: whole(0, most), price, dearest: price, chosen: flag(), blocked,
 });
 const payer = shape({ account, provider, label: text(60), state: one(accountStates), inUse: flag(), blocked,
@@ -117,15 +139,15 @@ export const status = operation({
   what: { zh: "说明现在会用哪个模型和账号，内容发到哪里、多少钱；用不了时说明原因。不联网。", en: "Which model and account would be used now, where text would go and at which price, or why not. Doesn't use the network." },
   input: shape({ ...wanted, seal: maybe(text(80, { zh: "之前看过的条件，任何一项变了就不能用", en: "The terms seen before; if any of them changed, they no longer hold" })) }),
   output: shape({
-    choice: orNull(shape({ model: modelName, name: text(120), level: orNull(level) })), terms: orNull(terms), blocked,
+    choice: orNull(shape({ model: modelName, name: text(200), level: orNull(level) })), terms: orNull(terms), blocked,
   }),
   example: { input: {} },
 });
 export const listModels = operation({
   id: "model.list", feature: "model.choose", does: "read", agent: "may", uses: [workers, surroundings],
   name: { zh: "列出模型", en: "List models" },
-  what: { zh: "列出能回答问题的模型、各自的思考档位和价格，以及用不了的原因。", en: "The models that can answer, their thinking levels and prices, and why one can't be used." },
-  input: shape({ find: maybe(text(80, { zh: "名字里的字", en: "Words of its name" })) }),
+  what: { zh: "列出能做这项工作的模型、各自的思考档位和价格，以及用不了的原因。", en: "The models for this work, their thinking levels and prices, and why one can't be used." },
+  input: shape({ work: maybe(work), find: maybe(text(80, { zh: "名字里的字", en: "Words of its name" })) }),
   output: shape({ models: list(option, 2_000), blocked }),
   example: { input: { find: "opus" } },
 });
@@ -137,13 +159,17 @@ export const listAccounts = operation({
   output: shape({ accounts: list(payer, 100), blocked }),
   example: { input: { provider: "anthropic" } },
 });
-const selection = shape({ model: orNull(modelName), level: maybe(level) });
+const selection = shape({ work: maybe(work), model: orNull(modelName), level: maybe(level) });
 export const choose = operation({
   id: "model.choose", feature: "model.choose", does: "write", agent: "may", uses: [workers, surroundings],
   name: { zh: "选择模型", en: "Choose a model" },
-  what: { zh: "选定这台设备回答时用的模型和思考档位。内容要等你同意后才会发送。", en: "Sets the model and thinking level that answer on this device. Text is sent only after you agree." },
+  what: { zh: "选定这台设备回答、按意思查找或排列搜索结果时用的模型。内容要等你同意后才会发送。", en: "Sets the model that answers, finds by meaning or orders what was found on this device. Text is sent only after you agree." },
   input: selection, output: shape({ back: selection }),
-  says: ({ model }, language) => model === null ? (language === "zh" ? "取消模型选择" : "Clear the model choice") : language === "zh" ? `选择模型 ${model}` : `Choose ${model}`,
+  says: ({ work = "answers", model }, language) => {
+    const what = works[work ?? "answers"][language];
+    if (work && work !== "answers") return model === null ? (language === "zh" ? `不再用模型${what}` : `Use no model for this: ${what}`) : language === "zh" ? `用 ${model} ${what}` : `Choose ${model} for this: ${what}`;
+    return model === null ? (language === "zh" ? "取消模型选择" : "Clear the model choice") : language === "zh" ? `选择模型 ${model}` : `Choose ${model}`;
+  },
   writes: [writes(choices, { create: true, fields: ["model", "name", "level"] })],
   refuses: {
     unready, gone: { zh: "这个模型不在目录里。", en: "This model isn't in the list." },
@@ -161,8 +187,8 @@ export const chooseAccount = operation({
 export const createConsent = operation({
   id: "model.create-consent", feature: "model.disclosure", does: "write", silent: true, shown: true, agent: "never", uses: [workers, surroundings],
   name: { zh: "同意把内容发给服务商", en: "Agree to send text to a provider" },
-  what: { zh: "在这台设备上同意：经这个账号把内容发给这个模型，去向和价格如所读。", en: "Agrees, on this device, that text goes to this model through this account, to the place and at the price that were read." },
-  input: shape({ account, model: modelName, notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
+  what: { zh: "在这台设备上同意：为这项工作经这个账号把内容发给这个模型，去向和价格如所读。", en: "Agrees, on this device, that text for this work goes to this model through this account, to the place and at the price that were read." },
+  input: shape({ work: maybe(work), account, model: modelName, notice: text(80, { zh: "所读说明的编号", en: "Number of the notice that was read" }) }),
   writes: [writes(consents, { create: true, fields: ["notice", "read"] })],
   refuses: { unready, changed: { zh: "去向、账号、密钥或价格刚刚变了，请再看一遍。", en: "The recipient, account, key or price has just changed. Please read it again." } },
 });
@@ -190,11 +216,11 @@ export const reserveRequest = operation({
   name: { zh: "为一次请求预留额度", en: "Reserve what a request can cost" },
   what: { zh: "发送之前再核对一遍条件，并按最高可能的长度和费用记下这次请求。", en: "Checks the terms once more before a request is sent, and records it at the most it can write and cost." },
   input: shape({
-    request: key("request"), exchange, model: modelName, level: maybe(level), seal: text(80),
+    request: key("request"), exchange, work: maybe(work), model: modelName, level: maybe(level), seal: text(80),
     bytes: whole(1, most, { zh: "请求有多少字节", en: "How many bytes the request has" }),
-    asked: whole(1, most, { zh: "请求最多想写多少 Token", en: "Most tokens the request wants written" }),
+    asked: whole(0, most, { zh: "请求最多想写多少 Token；0 表示不写文字", en: "Most tokens the request wants written; 0 if it writes no text" }),
   }),
-  output: shape({ longest: whole(1, most) }),
+  output: shape({ longest: whole(0, most) }),
   writes: [writes(exchanges, { create: true })],
   refuses: {
     "not-allowed": onlyOrbit,
@@ -217,6 +243,48 @@ export const settleRequest = operation({
   refuses: { "not-allowed": onlyOrbit },
 });
 
+const server = key("server", { zh: "哪个模型服务", en: "Which model server" });
+const goneServer = { zh: "这台设备上没有这个模型服务了。", en: "This model server is no longer on this device." };
+const wrongAddress = {
+  address: { zh: "这不是一个能用的地址。请写成 http://localhost:11434 或 https://models.example.org/v1。", en: "This address can't be used. Write it like http://localhost:11434 or https://models.example.org/v1." },
+  http: { zh: "互联网上的地址必须以 https 开头；http 只能用于这台电脑或自己的网络。", en: "An address on the internet must begin with https; http is only for this computer or your own network." },
+};
+export const createServer = operation({
+  id: "model.create-server", feature: "model.own-server", does: "write", silent: true, agent: "never", uses: [surroundings],
+  name: { zh: "添加自己的模型服务", en: "Add a model server of my own" },
+  what: { zh: "添加一个自己填写地址的模型服务，如这台电脑上的 Ollama。", en: "Adds a model server by its address, such as Ollama on this computer." },
+  input: shape({ address, name: maybe(serverName), keyed: maybe(flag({ zh: "是否需要 API 密钥", en: "Whether it needs an API key" })) }), output: shape({ server }),
+  writes: [writes(servers, { create: true })],
+  refuses: {
+    ...wrongAddress,
+    "not-on-phone": { zh: "请在电脑上添加自己的模型服务。", en: "Add a model server of your own on a computer." },
+    "too-many": { zh: "模型服务太多了，请先移除不用的。", en: "There are too many model servers. Remove one that you don't use first." },
+  },
+});
+export const updateServer = operation({
+  id: "model.update-server", feature: "model.own-server", does: "write", silent: true, agent: "never",
+  name: { zh: "修改自己的模型服务", en: "Change a model server of my own" },
+  what: { zh: "修改名字、地址、是否需要密钥或里面的模型。换了地址就要重新同意。", en: "Changes its name, its address, whether it needs a key, or its models. Another address needs a new yes." },
+  input: shape({ server, name: maybe(serverName), address: maybe(address), keyed: maybe(flag()), models: maybe(list(serverModel, 200)) }),
+  writes: [writes(servers, { fields: ["name", "address", "keyed", "models", "revision", "checked", "trouble"] })],
+  refuses: { ...wrongAddress, gone: goneServer },
+});
+export const deleteServer = operation({
+  id: "model.delete-server", feature: "model.own-server", does: "write", silent: true, agent: "never",
+  name: { zh: "移除自己的模型服务", en: "Remove a model server of my own" },
+  what: { zh: "只从 Orbit 移除，那个程序照常运行。", en: "Removes it from Orbit only; the program itself goes on running." },
+  input: shape({ server }), writes: [writes(servers, { delete: true })],
+  refuses: { gone: goneServer, "has-key": { zh: "请先移除它的密钥，再移除这个服务。", en: "Remove its key first, then the server." } },
+});
+export const checkServer = operation({
+  id: "model.check-server", feature: "model.own-server", does: "write", silent: true, agent: "may", uses: [net],
+  name: { zh: "检查自己的模型服务", en: "Check a model server of my own" },
+  what: { zh: "问这个服务有哪些模型并记下来，不发送任何笔记内容，也不产生费用。", en: "Asks the server which models it has and notes them. Nothing of your notes is sent, and it costs nothing." },
+  input: shape({ server }), output: shape({ models: whole(0, 200), trouble: orNull(one(serverTroubles)) }),
+  writes: [writes(servers, { fields: ["models", "checked", "trouble"] })],
+  refuses: { gone: goneServer, "no-key": { zh: "请先为这个服务填写密钥。", en: "Enter the key of this server first." } },
+});
+
 export const accountsPart = settingsPart({ id: "model.accounts", feature: "model.choose", name: { zh: "模型和账号", en: "Model and accounts" }, icon: "sparkles" });
 export const choosing = dialog({
   id: "model.pick", feature: "model.choose", name: { zh: "选择模型", en: "Choose a model" }, icon: "sparkles", size: "medium", input: shape({}),
@@ -232,14 +300,18 @@ export const modelModule = contract({
   id: "model",
   name: { zh: "模型", en: "Models" },
   what: { zh: "规定用哪个模型、哪个账号、多少限额。", en: "Says which model is used, through which account and within which limits." },
-  collections: [choices, consents, exchanges, payers],
-  operations: { choose, chooseAccount, createConsent, deleteConsent, listModels, listAccounts, listUsage, reserveRequest, settleRequest, status },
+  collections: [choices, consents, exchanges, payers, servers],
+  operations: {
+    checkServer, choose, chooseAccount, createConsent, createServer, deleteConsent, deleteServer, listModels, listAccounts, listUsage, reserveRequest, settleRequest, status, updateServer,
+  },
   settings: [longestAnswer, monthLimit],
   points: [modelDoor, supplies],
   gives: [
     accountsPart,
     give(modelDoor, { id: "model.here", feature: "model.disclosure", data: {} }),
-    spending, choosing,
+    spending,
+    give(otherWays, { id: "model.own-servers", feature: "model.own-server", data: {} }),
+    choosing,
     give(keyUsers, { id: "model.sends", feature: "model.disclosure", data: {} }),
     reading,
     give(supplies, { id: "model.used", feature: "model.cost-limit", data: { used: true } }),

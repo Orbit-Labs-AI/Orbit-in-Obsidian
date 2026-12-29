@@ -361,7 +361,7 @@ test("a list that the operation itself couldn't return isn't kept, and the next 
   let starts = 0;
   const { world, orbit } = await open({ worker: api => listsModels({ ...api, post(message) {
     const copy = structuredClone(message) as { snapshot: { providers: { models: { name: string }[] }[] } };
-    if (++starts === 1) copy.snapshot.providers[0]!.models[0]!.name = "L".repeat(121);
+    if (++starts === 1) copy.snapshot.providers[0]!.models[0]!.name = "L".repeat(201);
     api.post(copy);
   } }) });
   const all = async () => (await world.finish(orbit.me.call(listModels, {}))).out;
