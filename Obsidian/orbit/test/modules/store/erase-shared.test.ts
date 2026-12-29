@@ -1,6 +1,8 @@
 import { equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { decode, encode } from "../../kernel/store/adapter.ts";
+import { comments } from "../../../src/contracts/comment.ts";
+import { hash } from "../../kernel/store/disk.ts";
 import { team } from "./erase-team.ts";
 
 test("the author's shared erase wins on a peer and a cold rebuild; an unsigned twin or marker cannot replace a signed act", { tags: ["store.erase-shared"] }, async t => {
@@ -13,6 +15,12 @@ test("the author's shared erase wins on a peer and a cold rebuild; an unsigned t
   equal(author.title(id), undefined);
   const masked = author.piece(id), marker = author.files().find(f => decode(f).some(a => a.erase))!;
   ok(decode(masked)[0]?.redacted);
+  const signed = decode(marker)[0]!;
+  const falseClaim = JSON.stringify({ ...signed, by: { person: "bob" }, device: peer.store.device }) + "\n";
+  const raw = falseClaim + JSON.stringify({ seal: peer.keys.id, of: 1, sum: hash(falseClaim).slice(0, 20),
+    sig: await peer.keys.sign("orbit/log/1\n" + falseClaim) }) + "\n";
+  await peer.receive([["log/" + peer.store.device + "/joined." + hash(raw).slice(0, 20) + ".jsonl", raw]]);
+  equal(peer.title(id), "shared words");
   const forged = [masked, marker].map(file => encode(decode(file), "log/" + author.store.device + "/joined"));
   const missingErase = decode(marker).map(({ erase, ...rest }) => rest);
   await peer.receive([encode(missingErase, "log/" + author.store.device + "/joined")]);
@@ -49,4 +57,11 @@ test("a shared task requires its author or a verified maintainer, on both press 
   ok(!author.piece(id)[1].includes("belongs to Ann"));
   await unknown.receive(admin.files());
   equal(unknown.title(id), "belongs to Ann");
+  const comment = await author.comment("a shared reply");
+  await admin.receive(author.files());
+  ok(admin.store.table(comments).get(comment));
+  await admin.erase(comment, comments.id);
+  await author.receive(admin.files());
+  equal(author.store.table(comments).fate(comment), "erased");
+  equal(author.files().some(([, body]) => body.includes("a shared reply")), false);
 });

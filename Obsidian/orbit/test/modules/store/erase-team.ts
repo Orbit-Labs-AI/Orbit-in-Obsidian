@@ -53,6 +53,7 @@ export function team(t: TestContext) {
     await orbit.part("guard").start();
     await orbit.still();
     await store.load(tasks);
+    await store.load(comments);
     ok(guard);
     const files = () => [...disk.data].filter(([name]) => name.startsWith("log/") && name.endsWith(".jsonl"));
     const receive = async (batch: readonly File[], remove: string[] = []) => {
@@ -62,8 +63,8 @@ export function team(t: TestContext) {
       await orbit.still();
     };
     const preview = async (key: string) => (await orbit.me.call(previewErase, { targets: [{ of: tasks.id, key }] })).out;
-    const erase = async (key: string) => orbit.me.call(eraseNow, {
-      scope: "shared", targets: [{ of: tasks.id, key, revision: store.table(tasks).revision(key) }],
+    const erase = async (key: string, of = tasks.id) => orbit.me.call(eraseNow, {
+      scope: "shared", targets: [{ of, key, revision: store.table(of === tasks.id ? tasks : comments).revision(key) }],
     }, { press: orbit.press(), key: "erase-" + key });
     return {
       orbit, store, disk, keys, guard, files, receive, preview, erase,
@@ -73,6 +74,13 @@ export function team(t: TestContext) {
         await store.commit({ by: { person }, op: "tasks.create", via: "window", words: title, do: [
           table.change(id, { title, ...fields }, true),
           table.change(id + "-sibling", { title: "still here", ...fields }, true),
+        ] });
+        return id;
+      },
+      comment: async (text: string) => {
+        const id = "comment:" + person;
+        await store.commit({ by: { person }, op: "comment.create", via: "window", do: [
+          store.table(comments).change(id, { said: { text, names: [] } }, true),
         ] });
         return id;
       },
