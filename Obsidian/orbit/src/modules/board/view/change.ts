@@ -1,7 +1,7 @@
 import type { ItemNow, Seen, Step } from "../../../contracts/detail.ts"
 import { priorities, statuses, taskFields, type Task } from "../../../contracts/task.ts"
 import { asking, compared, looked, newsOf, questionWords, unsure, type Question } from "../../../shared/question.ts"
-import { AlertBar, asWritten, Button, component, dateSlip, derived, EditableWord, fill, h, ItemLink, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
+import { AlertBar, asWritten, Button, component, confirm, dateSlip, derived, EditableWord, fill, h, ItemLink, PickerList, PlainField, popover, s, Segmented, sentence, state, StateMark, type State, Toolbar, type Child, type From, type Opens, type PickerOption, type ToolbarAction, type Words } from "../../../ui/index.ts"
 import { refusals, taskKind } from "../../../contracts/board.ts"
 import { archived, type Item } from "../tasks.ts"
 import { pair, type Board, type EditField, type Row } from "./board.ts"
@@ -11,8 +11,7 @@ const words = {
   state: ["改变状态", "Change the state"], due: ["设置截止日期", "Set the due date"], priority: ["设置优先级", "Set the priority"], project: ["移到项目", "Move to a project"], assignees: ["交给谁做", "Give it to somebody"], agent: ["交给 Agent", "Give it to an agent"],
   estimate: ["预计用时（天）", "Estimate (days)"], whoChanged: ["{who}刚改为：{now}", "{who} has just changed it to: {now}"], changed: ["刚在别处改为：{now}", "Just changed elsewhere to: {now}"], keep: ["保留：{now}", "Keep: {now}"], put: ["改为：{mine}", "Change to: {mine}"],
   open: ["打开任务", "Open the task"], archive: ["归档", "Archive"], unarchive: ["取回", "Take it out of the archive"],
-  cancel: ["取消", "Cancel"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"], deleteAll: ["全部删除（{n} 项）", "Delete all {n}"],
-  notYours: ["只有提出或创建它的人可以删除", "Only who asked for it or made it can delete it"],
+  cancel: ["取消", "Cancel"], finishAll: ["全部完成（{n} 项）", "Finish all {n}"], acceptAll: ["全部验收通过（{n} 项）", "Accept all {n}"], archiveAll: ["全部归档（{n} 项）", "Archive all {n}"], delete: ["删除", "Delete"], deleteTitle: ["删除“{title}”？", "Delete {title}?"], deleteAll: ["全部删除（{n} 项）", "Delete all {n}"],
 } as const satisfies Record<string, Words>
 
 export const StepSlip = component({
@@ -42,7 +41,6 @@ export const StepSlip = component({
     const asked = question.value, steps = stepsNow().filter(step => !step.destroys)
     if (asked?.gone) return [h(AlertBar, { tone: "warn", text: pair(questionWords.gone), exits: [{ label: pair(questionWords.close), onPress: close }] })]
     if (now.value && now.value.fate !== "here") return sentence(pair(refusals[now.value.fate === "deleted" ? "missing-id" : "read-only"]), {})
-    if (!asked && first === "delete") return now.value && sentence(words.notYours, {})
     if (!asked) return steps.length ? h(Toolbar, { label: words.state, along: "column", edge: "start", words: "shown", actions: steps.map((step): ToolbarAction => ({
       id: step.id, icon: step.icon, label: pair(step.name), onPress: from => { if (step.along?.items.length || step.words?.needed || step.says) question.value = asking(step); else return go(step, [], from.event) },
     })) }) : now.value && sentence(pair(refusals["read-only"]), {})
@@ -53,11 +51,40 @@ export const StepSlip = component({
       along.map(one => h(ItemLink, { key: one.key, title: one.title, to: "task", onOpen: () => { const found = board.tasks.peek()?.byKey.get(one.key); if (found) void board.open(found) } })),
       (step.says ?? []).map(({ words, with: values }) => sentence(fill(pair(words), values ?? {}), {})),
       step.words && h(PlainField, { label: pair(step.words.name), value: typed }),
-      !again && h(Button, { label: along.length ? fill(step.id === "accept" ? words.acceptAll : step.id === "archive" ? words.archiveAll : step.destroys ? words.deleteAll : words.finishAll, { n: along.length + 1 }) : pair(step.name), tone: step.destroys ? "danger" : "main", blocked, onPress: (from: From) => go(step, along, from.event) }),
+      !again && h(Button, { label: along.length ? fill(step.id === "accept" ? words.acceptAll : step.id === "archive" ? words.archiveAll : words.finishAll, { n: along.length + 1 }) : pair(step.name), tone: "main", blocked, onPress: (from: From) => go(step, along, from.event) }),
       !again && h(Button, { label: words.cancel, onPress: close }),
     ]
   }
 })
+
+const DeleteNews = component({
+  id: "board-delete-news", name: ["删除前的变化", "Changes before deleting"], purpose: ["确认删除时，任务或子任务又变了，就写出来，看过才能删除。", "Names what has changed in the task or its subtasks while the question stands; it can be deleted only after a look."],
+  props: { board: s.own<Board>(), item: s.own<Item>(), question: s.own<State<Question>>(), sending: s.own<() => boolean>() }, words, role: "none", keys: [], states: { rest: ["没有变化", "Nothing has changed"], changed: ["有变化", "Something has changed"] },
+}, ui => {
+  const { board, item, question, sending } = ui.props.peek(), code = board.code.peek()
+  if (code) ui.life.own(code.watch(item.key, board.stay, now => { if (!sending()) question.value = compared(question.peek(), now.fate === "here" ? now.steps.find(step => step.id === "delete") : undefined) }))
+  return () => question.value.gone ? h(AlertBar, { tone: "warn", text: pair(questionWords.gone), exits: [] })
+    : question.value.again && h(AlertBar, { tone: "warn", text: pair(newsOf(question.value)), exits: [{ label: pair(questionWords.seen), onPress: () => { question.value = looked(question.peek()) } }] })
+})
+/** What is deleted is what the question showed, also when it changes while it stands there. */
+const deleting = (board: Board, item: Item, step: Step): Opens => Object.assign((from: From) => {
+  const question = state(asking(step))
+  let sending = false
+  return confirm(() => {
+    const { step, again, gone } = question.value, along = step.along?.items ?? [], said = [...(step.says ?? []).map(one => fill(pair(one.words), one.with ?? {})), ...along.length ? [pair(step.along!.name)] : []]
+    return {
+      title: fill(words.deleteTitle, { title: step.item.title }), says: [said.map(one => one[0]).join(""), said.map(one => one[1]).join(" ")], items: along.map(one => one.title), also: h(DeleteNews, { board, item, question, sending: () => sending }),
+      act: { label: along.length ? fill(words.deleteAll, { n: along.length + 1 }) : pair(step.name), blocked: gone ? pair(questionWords.gone) : again ? pair(questionWords.unsure) : undefined, onPress: async ({ event }: From) => {
+        const confirmed = { ...item, title: step.item.title }
+        sending = true
+        const came = await board.act(confirmed, () => step.act({ words: "", along }), event, board.isNow(confirmed), { asks: true })
+        sending = false
+        if (came === "changed") question.value = unsure(question.peek())
+        return came !== "changed"
+      } },
+    }
+  })(from)
+}, { opens: "dialog" } as const)
 
 type Single = "due" | "start" | "estimate" | "priority"
 type PickField = Exclude<EditField, Single>
@@ -149,6 +176,6 @@ export function actionsOf(board: Board, { key, item }: Row): readonly ToolbarAct
     ...(["due", "priority", "assignees", "project"] as const).filter(field => (field !== "assignees" || board.people) && (field !== "project" || board.projects.peek().length) && board.mayField(item, field)).map((field): ToolbarAction => ({ id: field, icon: SIGNS[field], label: field === "assignees" && board.alone ? words.agent : words[field], onPress: at(edit(board, item, field)) })),
     ...giveBack ? [{ id: "give-back", icon: giveBack.icon, label: pair(giveBack.name), onPress: run(giveBack, () => pair(giveBack.after)) }] : [],
     ...archive ? [{ id: "archive", icon: "archive", label: words.archive, onPress: archive.along?.items.length ? at(steps(board, item, "archive")) : run(archive) }] : [],
-    ...del ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: at(steps(board, item, "delete")) }] : [],
+    ...del ? [{ id: "delete", icon: "trash-2", label: words.delete, tone: "danger" as const, onPress: at(deleting(board, item, del)) }] : [],
   ]
 }

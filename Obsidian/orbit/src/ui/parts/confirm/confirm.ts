@@ -20,8 +20,8 @@ export type ConfirmSpec = {
   readonly items?: readonly string[] | undefined;
   /** One more thing to decide, such as a Checkbox for what goes along with it. */
   readonly also?: Child;
-  /** The act by its verb, never "OK". The question stays until it has ended, and longer if it fails. */
-  readonly act: { readonly label: Words; readonly onPress: (from: From) => unknown };
+  /** The act by its verb, never "OK". The question stays until it has ended, and longer if it fails or answers with false. `blocked` says why it can't be done now. */
+  readonly act: { readonly label: Words; readonly onPress: (from: From) => unknown; readonly blocked?: Words | undefined };
   /** "main" for what destroys nothing, such as a request to somebody else's agent. */
   readonly tone?: "danger" | "main" | undefined;
 };
@@ -30,7 +30,7 @@ export const Confirm = component({
   id: "confirm",
   name: ["确认", "Confirm"],
   purpose: ["做撤销不能完全收回的事之前问一次：说清会发生什么，按钮就是那个动作。能撤销的直接做，再用短提示给出“撤销”。", "Asks once before something that Undo cannot bring back in full: it says what happens, and its button is that act. What can be undone is done at once, with a Toast that has the Undo."],
-  props: { spec: s.own<ConfirmSpec>(), layer: s.own<Layer>(), from: s.own<From>() },
+  props: { spec: s.own<() => ConfirmSpec>(), layer: s.own<Layer>(), from: s.own<From>() },
   words: { cancel: ["取消", "Cancel"], doing: ["正在进行，不能取消", "Under way, too late to cancel"], more: ["还有 {count} 项", "{count} more"], failed: ["没有完成：{reason}。", "It did not work: {reason}."] },
   role: "alertdialog",
   keys: [{ press: "Escape", does: ["取消", "Cancels"] }, { press: "Tab", does: ["在按钮之间移动", "Moves between the buttons"] }],
@@ -50,20 +50,20 @@ export const Confirm = component({
     element.setAttribute("role", "alertdialog");
     element.setAttribute("aria-labelledby", ui.id("title"));
     element.setAttribute("aria-describedby", ui.id("says"));
-    buttons[spec.tone === "main" ? 1 : 0]!.focus({ preventScroll: true });
+    buttons[spec().tone === "main" ? 1 : 0]!.focus({ preventScroll: true });
   });
   claimKeys(ui.ground, ui.life, event => event.key === "Escape" && busy.peek());
   const act = async ({ event }: From) => {
     busy.value = true;
     failure.value = null;
-    try { await spec.act.onPress({ ...from, event }); layer.close("done"); } catch (error) {
+    try { if (await spec().act.onPress({ ...from, event }) !== false) layer.close("done"); } catch (error) {
       ui.host.report(error);
       const text = fill(ui.words("failed"), { reason: error instanceof Error ? error.message : String(error) });
       if (layer.open) failure.value = text; else toast(ui.host.home, { tone: "crit", text });
     } finally { busy.value = false; }
   };
   return () => {
-    const { title, says, items = [], also, tone = "danger" } = spec, shown = all.value ? items : items.slice(0, NAMED), rest = items.length - shown.length;
+    const { title, says, items = [], also, tone = "danger", act: { label, blocked } } = spec(), shown = all.value ? items : items.slice(0, NAMED), rest = items.length - shown.length;
     return [
       createElement("div", { ...ui.at("cover"), onClick: () => { if (!busy.peek()) layer.close("outside"); } }),
       createElement("section", { ...ui.at(), ref: slip },
@@ -75,13 +75,13 @@ export const Confirm = component({
         failure.value && h(AlertBar, { tone: "crit", text: failure.value }),
         createElement("footer", ui.at("foot"),
           h(Button, { label: ui.words("cancel"), blocked: busy.value ? ui.words("doing") : undefined, onPress: () => layer.close("closed") }),
-          h(Button, { label: spec.act.label, tone, onPress: act }))),
+          h(Button, { label, tone, blocked, onPress: act }))),
     ];
   };
 });
 
-/** What an action or a line of a menu does that needs a yes first. */
-export function confirm(spec: ConfirmSpec): Opens {
-  const open = (from: From) => openLayer(from.ground, from.ground.view, { kind: "dialog", draw: layer => createElement(Confirm, { spec, layer, from }) });
+/** What an action or a line of a menu does that needs a yes first. A function is asked again when a signal that it read has changed, for a question whose matter may change while it stands. */
+export function confirm(spec: ConfirmSpec | (() => ConfirmSpec)): Opens {
+  const now = typeof spec === "function" ? spec : () => spec, open = (from: From) => openLayer(from.ground, from.ground.view, { kind: "dialog", draw: layer => createElement(Confirm, { spec: now, layer, from }) });
   return Object.assign(open, { opens: "dialog" } as const);
 }
