@@ -1,55 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, getDecision, objectToDecision, reopenDecision, reword,
-  startVote, turned, updateDecision, vote, withdraw, type DecisionKey,
+  applyDecision, archiveDecision, conclude, correctWording, decisions, objectToDecision, reopenDecision, reword,
+  startVote, turned, updateDecision, vote, withdraw,
 } from "../../../src/contracts/decision.ts";
 import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
-import type { Of, Operation, Options } from "../../../src/kernel/index.ts";
-import { modules } from "../../../src/modules/index.ts";
 import { ballotWriter } from "../../../src/modules/decision/team.ts";
 import { mayChangeDecision } from "../../../src/modules/decision/write.ts";
-import { Hub } from "../../kit/world/carriers.ts";
-import { Device, World } from "../../kit/world/world.ts";
 import { only } from "../task/fixture.ts";
-
-class Clock extends World {
-  override run(until = this.now + 25) { return super.run(until); }
-}
-class Team extends Device {
-  override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Press" } }; }
-}
-async function desk(settings: Partial<Of<typeof createDecision.input>> = {}) {
-  const world = new Clock(77), hub = new Hub(world);
-  let decision: DecisionKey;
-  const open = async (person: string, device = new Team(world, modules, person)) => {
-    const orbit = await device.open(), { me } = orbit;
-    await world.finish(orbit.part("decision").start());
-    const call = <I, O>(op: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
-      world.finish(me.call(op, input, { press: orbit.press(), ...options }));
-    const get = async () => (await call(getDecision, { decision })).out;
-    const cast = async (n: number, seen?: Awaited<ReturnType<typeof get>>) => {
-      const shown = seen ?? await get();
-      return call(vote, { decision, wording: shown.wording, options: [shown.options[n]!.id] }, { expect: shown.revision });
-    };
-    const end = async (n?: number, seen?: Awaited<ReturnType<typeof get>>) => {
-      const shown = seen ?? await get();
-      return call(conclude, { decision, wording: shown.wording, review: shown.revision,
-        ...n !== undefined && { outcome: [shown.options[n]!.id], reason: "Faster", again: "2027-12-31" } }, { expect: shown.revision });
-    };
-    return { device, orbit, me, call, get, cast, end };
-  };
-  const a = await open("ann"), b = await open("bob");
-  const meet = async (left = a, right = b) => {
-    for (const { device } of [left, right, left, right]) await world.finish(hub.meet(device, "git"));
-  };
-  decision = (await a.call(createDecision, { question: "Which press?", options: [{ words: "A" }, { words: "B" }],
-    voters: ["ann", "bob"], ...settings })).out.decisions[0]!;
-  await meet();
-  const start = async () => { await a.call(startVote, { decision }); await meet(); };
-  return { a, b, decision, world, meet, open, start };
-}
+import { desk } from "./fixture.ts";
 
 test("offline votes merge once under their own names, survive restart, and only the named voter breaks a tie", { tags: ["decision.vote","decision.state","decision.tie","decision.tie-breaker","decision.start-end"] }, async () => {
   const { a, b, decision, world, meet, open, start } = await desk({ tieBreaker: "bob", quorum: 2 });

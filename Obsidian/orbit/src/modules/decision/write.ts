@@ -1,5 +1,5 @@
 import {
-  CASTS_KEPT, decisionModule, decisionRefusals, decisions, plain, standing, updateDecision, wordingOf,
+  CASTS_KEPT, decisionModule, decisionRefusals, decisions, getDecision, plain, standing, updateDecision, wordingOf,
   type Decision, type DecisionKey, type Option, type Point,
 } from "../../contracts/decision.ts";
 import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
@@ -13,6 +13,12 @@ type Writes = Omit<Implementation<typeof decisionModule>["operations"], "getDeci
 const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refusal(code, decisionRefusals[code]); };
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
+
+/** What the caller may not see doesn't exist for him: no other refusal comes before this one. */
+function read(tx: Tx, key: DecisionKey): Decision {
+  if (!tx.visible.get(decisions, key)) throw new Refusal("missing", getDecision.refuses!.missing!);
+  return tx.need(decisions, key);
+}
 
 type Earlier = (of: typeof decisions, key: DecisionKey) => { before: Decision } | "new" | null;
 type DecisionChange =
@@ -81,7 +87,7 @@ function clean(tx: Tx, row: Decision) {
 }
 
 function editable(tx: Tx, key: DecisionKey, team = false) {
-  const row = tx.need(decisions, key);
+  const row = read(tx, key);
   if (row.archived) refuse("archived");
   if (team && blocked(row)) refuse("competing");
   if (row.$.open.some(one => !("field" in one) || ["question", "options", "outcome", "same"].includes(one.field.split("/")[0]!))) refuse("competing");
@@ -141,12 +147,12 @@ function ready(row: Decision, now: string) {
 }
 
 function active(tx: Tx, key: DecisionKey, wording?: string) {
-  const row = tx.need(decisions, key);
+  const row = read(tx, key);
   if (!tx.by.person.trim() || tx.by.person === "unknown") refuse("unknown-person");
   if (row.archived) refuse("archived");
   if (blocked(row)) refuse("competing");
   if (wording !== undefined && wordingOf(row) !== wording) refuse("reworded");
-  for (const other of tx.all(decisions)) if (other.replaces.includes(key)) refuse("replaced");
+  for (const other of tx.visible.all(decisions)) if (other.replaces.includes(key)) refuse("replaced");
   return row;
 }
 
@@ -218,6 +224,7 @@ export function writes(device: string, team: boolean): Writes {
       return said(decision);
     },
     createDecision(tx, { question, options, waiting, closes, priority, ...rest }) {
+      for (const earlier of rest.replaces ?? []) read(tx, earlier);
       const added = alternatives(device, options ? { options: { add: options } } : {});
       const key = tx.create(decisions, { several: false, own: false, majority: false, ...rest, question: question.trim(), options: added.options.add, points: added.points.add, archived: false, priority: priority ?? "none", closes: until(closes) });
       const row = tx.need(decisions, key);
@@ -229,6 +236,7 @@ export function writes(device: string, team: boolean): Writes {
     },
     updateDecision(tx, { decision: key, set, closes, options, points, rules }) {
       const row = owned(tx, editable(tx, key, team));
+      for (const earlier of set?.replaces?.add ?? []) read(tx, earlier);
       if (team && row.asked && (set?.question !== undefined || set?.reason !== undefined || options || rules || closes !== undefined)) refuse("not-voting");
       const change = alternatives(device, { ...options && { options }, ...points && { points } }, row);
       const patch = { ...set, ...ruleChanges(row, rules), ...change, ...set?.question !== undefined && { question: set.question.trim() }, ...closes !== undefined && { closes: until(closes) } };
@@ -241,7 +249,7 @@ export function writes(device: string, team: boolean): Writes {
         const seen = new Set(next.replaces);
         for (const id of seen) {
           if (id === key) refuse("circle");
-          for (const earlier of tx.get(decisions, id)?.replaces ?? []) seen.add(earlier);
+          for (const earlier of tx.visible.get(decisions, id)?.replaces ?? []) seen.add(earlier);
         }
       }
       if (row.outcome && (options || set?.question !== undefined)) {
@@ -323,23 +331,23 @@ export function writes(device: string, team: boolean): Writes {
     },
     archiveDecision(tx, input) {
       for (const key of input.decisions) {
-        clean(tx, owned(tx, tx.need(decisions, key)));
+        clean(tx, owned(tx, read(tx, key)));
         tx.change(decisions, key, { archived: true });
       }
       return input;
     },
     deleteDecision(tx, input) {
-      for (const key of input.decisions) tx.delete(decisions, owned(tx, tx.need(decisions, key)).key);
+      for (const key of input.decisions) tx.delete(decisions, owned(tx, read(tx, key)).key);
       return input;
     },
     restoreDecision(tx, input) {
       for (const key of input.decisions) {
-        if (tx.fate(decisions, key) === "deleted") {
-          if (team) owned(tx, tx.deleted(decisions, key) ?? refuse("not-owner"));
+        if (tx.visible.fate(decisions, key) === "deleted") {
+          if (team) owned(tx, tx.visible.deleted(decisions, key) ?? refuse("not-owner"));
           tx.restore(decisions, key);
         }
         else {
-          clean(tx, owned(tx, tx.need(decisions, key)));
+          clean(tx, owned(tx, read(tx, key)));
           tx.change(decisions, key, { archived: false });
         }
       }
