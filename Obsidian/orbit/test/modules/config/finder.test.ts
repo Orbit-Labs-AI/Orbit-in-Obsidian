@@ -103,7 +103,7 @@ test("Obsidian can look up an alias by full pinyin or initials, including common
   assert.ok(aliases("card.show-in").includes("ljkp"));
   assert.ok(aliases("document.watched-folders").some(a => a.includes("wenjianjia")), "夹 -> jia");
   assert.ok(aliases("split.hidden-section").some(a => a.includes("fenqu")), "区 -> qu");
-  assert.ok(aliases("git.runner").some(a => a.includes("zhixing")), "行 -> xing");
+  assert.ok(aliases("git.runner").some(a => a.includes("yunxing")), "行 -> xing");
   assert.ok(aliases("card.fetch-online").some(a => a.includes("wangluo")), "络 -> luo");
 });
 

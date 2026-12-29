@@ -160,17 +160,21 @@ export class ShareGate {
     },
   };
 
-  blockedChange({ in: name, id, set }: Change): boolean {
-    const col = collections.find(c => c.id === name);
-    if (!col) return false;
-    const ctx = this.#engine.context;
-    if (set.$gone === null) return this.#unsafeRecord(col, id, ctx.get(col, id) ?? ctx.deleted(col, id));
-    if (set.$gone === true || Object.values(set).every(v => v === null)) return false;
+  blockedRecord(col: Shared, id: string, row: object | undefined): boolean {
+    return this.#unsafeRecord(col, id, row);
+  }
+
+  blockedField(col: Shared, id: string, before: object, field: string, value: unknown): boolean {
+    if (value == null) return false;
     if (col === places) {
-      const path = set.file ?? ctx.get(places, id)?.file;
-      if (typeof path !== "string" || !this.isShared(path) || sharedKey(path) !== id) return true;
+      if (field === "file") {
+        if (typeof value !== "string" || !this.isShared(value) || sharedKey(value) !== id) return true;
+      } else {
+        const current = (before as Place).file;
+        if (current != null && (typeof current !== "string" || !this.isShared(current) || sharedKey(current) !== id)) return true;
+      }
     }
-    return Object.entries(set).some(([key, value]) => this.#blocked(name, key, value));
+    return this.#blocked(col.id, field, value);
   }
 
   overlay(base: Rules) { return this.#pending.reduce((value, apply) => apply(value), base); }

@@ -999,7 +999,6 @@ const legacyTab = (pane: "agent" | "middle") => view({
 
 export const splitModule = contract({
   id: "split",
-  guards: true,
   alarms: true,
   name: { zh: "分栏视图", en: "Split view" },
   what: { zh: "把文件分栏列出，人和 Agent 的分开。", en: "Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk." },
