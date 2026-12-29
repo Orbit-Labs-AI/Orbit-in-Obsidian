@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, link, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
@@ -18,6 +18,12 @@ export { GitError } from "./process.ts";
 export type { FailureKind } from "./process.ts";
 export type { ObjectSpec, Page } from "./objects.ts";
 export type { Change } from "./format.ts";
+
+async function twins(a: string, b: string) {
+  const look = (file: string) => stat(file, { bigint: true }).catch(error => { if (error.code !== "ENOENT") throw error; return null; });
+  const [left, right] = await Promise.all([look(a), look(b)]);
+  return !!left && !!right && left.ino !== 0n && left.ino === right.ino && left.dev === right.dev;
+}
 
 async function binary(root: string, preferred?: string, signal?: AbortSignal) {
   const name = process.platform === "win32" ? "git.exe" : "git";
@@ -63,7 +69,8 @@ export async function openGit(folder: string, signal?: AbortSignal, options: { d
   const info = await git.text(["rev-parse", "--show-object-format", "--show-ref-format", "--is-shallow-repository",
     "--is-inside-work-tree", "--show-prefix", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"], { signal, profile: true });
   const [format, storage, shallow, inside, prefix, gitDir, commonDir, extra] = info.split("\n");
-  if (inside !== "true" || prefix) throw new GitError("not-repository");
+  if (inside !== "true") throw new GitError("not-repository");
+  if (prefix) throw new GitError("subfolder");
   if (shallow === "true") throw new GitError("shallow");
   if ((format !== "sha1" && format !== "sha256") || (storage !== "files" && storage !== "reftable")
     || shallow !== "false" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");
@@ -113,6 +120,36 @@ class Repository extends Recorder {
 
   get folder() { return this.#gitDir; }
   get common() { return this.#commonDir; }
+
+  async clearIndexLock() {
+    const lock = join(this.folder, "index.lock");
+    if (await twins(lock, join(this.folder, ".orbit-index"))) await rm(lock);
+  }
+
+  async follow(branch: string, from: string, to: string, verify: () => Promise<void>, signal: AbortSignal) {
+    if (from === to || await this.mergeBase(from, to, signal) !== from) return;
+    const ref = refName("refs/heads/" + branch), index = join(this.folder, "index"), lock = index + ".lock";
+    const next = join(this.folder, ".orbit-index"), staged = next + ".new";
+    const installed = await twins(next, index);
+    let moved = false;
+    if (!installed) await this.#git.read(["read-tree", to], { env: { GIT_INDEX_FILE: next }, signal });
+    await link(next, lock).catch(error => { if (error.code === "EEXIST") throw new GitError("locked"); throw error; });
+    try {
+      if (await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", installed ? to : from, "--"], { signal })) return;
+      await verify();
+      if (await this.head(signal) !== from || await this.#git.text(["symbolic-ref", "HEAD"], { signal }) !== ref) return;
+      if (!installed) {
+        if (await twins(staged, next)) await rm(staged);
+        await link(next, staged);
+        await rename(staged, index);
+      }
+      await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", ref, to, from], { signal });
+      moved = true;
+    } finally {
+      if (await twins(next, lock)) await rm(lock);
+      if (moved || !await twins(next, index)) await rm(next, { force: true });
+    }
+  }
 
   async unresolved(signal?: AbortSignal) {
     return !!(await this.#git.read(["ls-files", "-u", "-z"], { signal })).length;
