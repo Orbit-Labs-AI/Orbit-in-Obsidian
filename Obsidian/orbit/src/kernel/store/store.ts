@@ -329,8 +329,7 @@ export class Store {
     const ids = new Set([...this.#unconfirmedRestore.keys()].filter(id => !this.#unconfirmed.has(id) && !this.#order.seen.has(id) && !this.#order.blocked.has(id)));
     this.#unconfirmedRestore.clear();
     if (!ids.size) return;
-    const found = await this.log.findAll(ids, this.#admitsAct);
-    for (const act of found.values()) this.#receive(act, false);
+    for (const act of await this.log.findEvery(ids)) this.#receive(act, false);
   }
 
   acceptedErases(): ReadonlyMap<ActId, string> {

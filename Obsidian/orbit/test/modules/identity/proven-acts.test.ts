@@ -316,6 +316,41 @@ test("a forged file with the ID of Bob's true act arriving first does not hide i
   assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:dup2")?.ballots?.bob?.[0]?.options, ["o1"], "true act stays when a forged copy arrives after it");
 });
 
+test("an unsigned twin in an earlier file does not hide a waiting signed vote across a restart, nor a confirmed vote on image reload", async t => {
+  const { net, admin, bob, carol } = await team(t, 6209);
+  await bob.commit(orbit.decision.decisions, "d:find-all-wait", { question: "Which?", options: [{ id: "o1", words: "A" }, { id: "o2", words: "B" }], asked: AT });
+  const bob2 = await net.open(t, "bob", "Bob-2");
+  await bob2.load();
+  await net.syncAll(admin, bob, carol, bob2);
+  const waiting = await bob2.commit(orbit.decision.decisions, "d:find-all-wait", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  const [waitingFile] = bob2.files().filter(([, raw]) => raw.includes(waiting.act) && raw.includes('"sig"'));
+  const forgedWaiting = forgedFile(bob2, { v: 1, act: waiting.act, n: waiting.n, at: AT, device: bob2.id(), by: { person: "bob" }, via: "window", op: "decision.vote" },
+    { in: orbit.decision.decisions.id, id: "d:find-all-wait", seen: waiting.do[0]!.seen, set: { "ballots/bob": [{ at: AT, wording: "w1", options: ["o2"], labels: [] }] } });
+  await carol.receive([forgedWaiting]);
+  await carol.receive([waitingFile!]);
+  await carol.close(); await carol.open(); await carol.load();
+  await carol.trust(bob2);
+  for (let turn = 0; turn < 40; turn += 1) {
+    if (carol.inst.me.get(orbit.decision.decisions, "d:find-all-wait")?.ballots?.bob?.[0]?.options?.[0] === "o1") break;
+    await carol.rest();
+  }
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:find-all-wait")?.ballots?.bob?.[0]?.options, ["o1"], "the waiting signed vote survives a forged earlier file and a restart");
+
+  await bob.commit(orbit.decision.decisions, "d:find-all-tail", { question: "Which?", options: [{ id: "o1", words: "A" }, { id: "o2", words: "B" }], asked: AT });
+  await net.syncAll(bob, carol);
+  await carol.inst.store.saveNow();
+  await carol.inst.store.unload(orbit.decision.decisions);
+  const vote = await bob.commit(orbit.decision.decisions, "d:find-all-tail", { "ballots/bob": [{ at: AT, wording: "w1", options: ["o1"], labels: [] }] });
+  const [voteFile] = bob.files().filter(([, raw]) => raw.includes(vote.act) && raw.includes('"sig"'));
+  const forgedVote = forgedFile(bob, { v: 1, act: vote.act, n: vote.n, at: AT, device: bob.id(), by: { person: "bob" }, via: "window", op: "decision.vote" },
+    { in: orbit.decision.decisions.id, id: "d:find-all-tail", seen: vote.do[0]!.seen, set: { "ballots/bob": [{ at: AT, wording: "w1", options: ["o2"], labels: [] }] } });
+  await carol.receive([forgedVote]);
+  await carol.receive([voteFile!]);
+  await carol.inst.store.load(orbit.decision.decisions);
+  await carol.rest();
+  assert.deepEqual(carol.inst.me.get(orbit.decision.decisions, "d:find-all-tail")?.ballots?.bob?.[0]?.options, ["o1"], "the confirmed vote survives a forged earlier file on image-tail reload");
+});
+
 test("an unsigned decision act with a task change leaves the task and activity alone until proven once; a task change in the same act waits", async t => {
   const { net, bob, carol } = await team(t, 6205);
   const decision = await bob.commit(orbit.decision.decisions, "d:steps", { question: "Which?", options: [{ id: "o1", words: "A" }], asked: AT });
