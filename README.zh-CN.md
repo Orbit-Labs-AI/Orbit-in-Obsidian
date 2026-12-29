@@ -30,14 +30,14 @@
 
 ## 在测试仓库中安装
 
-请在电脑上使用 [Obsidian](https://obsidian.md/) 1.15.0 或更新版本。[当前构建版本](Obsidian/orbit/manifest.json)的一键离线安装包尚未发布。
+请在电脑上使用 [Obsidian](https://obsidian.md/) 1.15.0 或更新版本。安装前请查看[发布说明](docs/release-notes/0.1.0-dev.24.zh-CN.md)，了解已知问题和这个安装包在哪些系统上做过测试。
 
 1. 在 Obsidian 的“管理仓库”中，选一个位于其他仓库之外的位置，新建空仓库 `Orbit Test`，打开一次后退出 Obsidian。
-2. 发布后，从[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载 `orbit-installer.zip`，对照同一版本的 `SHA256SUMS` [核对 SHA-256 校验值](docs/install.zh-CN.md#环境要求)。将安装包完整解压到同一目录，里面的插件压缩包不要解压。
+2. 在[发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)找到并下载 `orbit-installer.zip`，对照同一版本的 `SHA256SUMS` [核对 SHA-256 校验值](docs/install.zh-CN.md#环境要求)。将安装包完整解压到同一目录，里面的插件压缩包不要解压。
 3. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`。Linux 上在解压后的目录中运行 `bash ./install.sh`。核对完整路径，确认选择 `Orbit Test` 或输入它的编号。安装程序只会安装并启用一个插件 `orbit`。
-4. 重新打开仓库。如有提示，请在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件，确认 Orbit in Obsidian 已开启。关闭设置，在“Orbit 可以用了”窗口中选择外观，点“开始使用”。
+4. 重新打开仓库。如有提示，请在“设置 → 第三方插件”中允许这个测试仓库使用第三方插件，确认 Orbit in Obsidian 已开启。关闭设置。如果出现“Orbit 可以用了”窗口，请核对设置，再点“开始使用”。
 
-如果只有预览版插件压缩包，或是自己从源码构建的插件，请改用[手动安装](docs/install.zh-CN.md#手动安装)。如果要更新已有的测试仓库，请先阅读[更新与迁移](docs/update.zh-CN.md)。
+如果只有插件压缩包，或是自己从源码构建的插件，请改用[手动安装](docs/install.zh-CN.md#手动安装)。如果要更新已有的测试仓库，请先阅读[更新与迁移](docs/update.zh-CN.md)。
 
 <details>
 <summary>使用 Git 和 Node.js 22.19.0 或更新版本从源码构建</summary>
@@ -106,7 +106,7 @@ Orbit 会保存审阅时的全文。以后再修改笔记，可以点**有什么
 
 ### 4. 导出副本
 
-重新打开笔记，运行**导出这篇笔记**。需要固定版式时选 PDF，需要继续编辑时选 Word。预览会随所选格式更新。
+重新打开笔记，运行**导出这篇笔记**。需要固定版式时选 PDF，需要可编辑的文档时选 Word，要转到其他编辑器时选 Markdown。
 
 <p align="center">
   <picture>
@@ -122,7 +122,7 @@ Orbit 会保存审阅时的全文。以后再修改笔记，可以点**有什么
 
 ## 同步与隐私
 
-[预览包](docs/release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)尚未包含团队协作和 Git 同步。以下选项对应 `next` 分支。在“设置”中选择 Orbit in Obsidian，进入**同步与备份**，查看这台设备如何收发修改。
+在“设置”中选择 Orbit in Obsidian，进入**同步与备份**。邀请别人加入测试仓库前，请先选择这台设备如何收发修改。
 
 - 个人仓库：可以不开启同步，也可以使用 Obsidian Sync，或在电脑上使用 Git。如果已经通过 Obsidian Sync 在设备间同步，可以用 Git 保留历史或备份，避免同时开启两套双向同步。详见[设备设置](docs/guide/devices.zh-CN.md)。
 - 团队空间：必须在电脑上使用 Git。Obsidian Sync 只用于个人仓库。共享仓库前，请阅读[团队设置指南](docs/guide/lead-start.zh-CN.md)。
@@ -131,7 +131,7 @@ Orbit 在团队 Git 同步时会排除私密记录，但这不等于加密。复
 
 ## 就一段原文向 AlphainO 提问
 
-测试仓库中的所有笔记都应使用虚构内容。预览包可能把私人笔记的文字带入共享笔记的提示词中。`next` 分支已修复这一问题，仍需在打包后的版本中验证。向模型发送请求可能产生费用。
+即使是私人笔记，也请只用虚构的内容。尝试协作前先查看[已知问题](docs/release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)。向模型发送请求可能产生费用。
 
 1. 在 Orbit 设置中打开 **Agent**。在**模型和账号**下点**连接账号**，按[账号设置指南](docs/guide/models.zh-CN.md)操作。接着选一个可用模型。如果列表没有自动打开，点**选择模型**。
 2. 如果没有自动弹出说明窗口，点**查看并决定**。核对服务商、发送地址、付费账号和价格，再决定是否点**同意发送**。服务商可能收到你的问题、附近的原文，以及 AlphainO 为回答而读取的其他笔记和图片。

@@ -30,14 +30,14 @@ Orbit brings tasks and reviews into your Obsidian vault. You can [organize a pro
 
 ## Install in a test vault
 
-Use [Obsidian](https://obsidian.md/) 1.15.0 or later on a computer. The one-click offline installer for the [current build](Obsidian/orbit/manifest.json) has not been published yet.
+Use [Obsidian](https://obsidian.md/) 1.15.0 or later on a computer. Check the [release notes](docs/release-notes/0.1.0-dev.24.md) for known issues and the systems tested with this package.
 
 1. In Obsidian, choose “Manage vaults”, create an empty `Orbit Test` outside your other vaults, open it once and quit Obsidian.
-2. Once available, download `orbit-installer.zip` from [Releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). [Verify its SHA-256](docs/install.md#what-you-need) against that release’s `SHA256SUMS`. Extract the whole package together and leave the plugin ZIP inside it unopened.
+2. Look for `orbit-installer.zip` on [Releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). [Verify its SHA-256](docs/install.md#what-you-need) against that release’s `SHA256SUMS`. Extract the whole package together and leave the plugin ZIP inside it unopened.
 3. Double-click `Install-Orbit.command` on macOS or `Install-Orbit.cmd` on Windows. On Linux, run `bash ./install.sh` in the extracted folder. Check the full path and confirm `Orbit Test` or enter its number. This adds and enables just one plugin, `orbit`.
-4. Reopen the vault. Under “Settings → Community plugins”, allow community plugins for this test vault if prompted and check that Orbit in Obsidian is on. Close Settings. In **Orbit is ready**, choose an appearance and select **Start**.
+4. Reopen the vault. Under “Settings → Community plugins”, allow community plugins for this test vault if prompted and check that Orbit in Obsidian is on. Close Settings. If **Orbit is ready** appears, review the settings and select **Start**.
 
-If you have a plugin-only preview or a source build, use [manual installation](docs/install.md#manual-installation) instead. For an existing test vault, read [Update and migrate](docs/update.md) first.
+If you have a plugin-only ZIP or a source build, use [manual installation](docs/install.md#manual-installation) instead. For an existing test vault, read [Update and migrate](docs/update.md) first.
 
 <details>
 <summary>Build from source with Git and Node.js 22.19.0 or later</summary>
@@ -106,7 +106,7 @@ Orbit saves the reviewed text. If you edit the note later, **What changed** lets
 
 ### 4. Export a copy
 
-Reopen the note and run **Export this note**. Choose PDF for a fixed layout or Word for an editable copy. The preview shows how the note will look in the selected format.
+Reopen the note and run **Export this note**. Choose PDF for a fixed layout, Word for an editable document or Markdown for another editor.
 
 <p align="center">
   <picture>
@@ -122,7 +122,7 @@ Check the preview, select **Export**, and choose where to save the file. Your Ma
 
 ## Sync and privacy
 
-The [preview archive](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) does not include team collaboration or Git sync. The options below describe the `next` branch. In “Settings”, select Orbit in Obsidian and open **Sync and backup** to see how this device sends and receives changes.
+In Settings, select Orbit in Obsidian and open **Sync and backup**. Choose how this device sends and receives changes before inviting others to the test vault.
 
 - Personal vault: Leave sync off, use Obsidian Sync, or use Git on a computer. If Obsidian Sync transfers changes between devices, use Git for history or backup rather than running a second two-way sync. See [Set up your devices](docs/guide/devices.md).
 - Team space: Git is required on a computer. Obsidian Sync is for personal vaults only. Read the [team setup guide](docs/guide/lead-start.md) before sharing a vault.
@@ -131,7 +131,7 @@ Orbit excludes private records from team Git sync but does not encrypt them. Cop
 
 ## Ask AlphainO about a passage
 
-Use only synthetic notes throughout the test vault. In the preview archive, text from private notes can enter prompts for shared notes. The fix on `next` still needs verification in a packaged build. Model requests may incur charges.
+Use only made-up examples, even in private notes. Read the [known issues](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before trying shared work. Model requests may incur charges.
 
 1. In Orbit settings, open **Agents**. Under **Model and accounts**, select **Connect an account** and follow the [account setup guide](docs/guide/models.md). Pick an available model. If the list does not open automatically, select **Choose a model**.
 2. If the disclosure does not appear, select **Read and decide**. Check the provider, destination, paying account, and price before selecting **Agree**. The provider may receive your question, surrounding text, and other notes or images AlphainO reads to answer it.
