@@ -1,0 +1,278 @@
+import type { Anchors, Evidence } from "../../../contracts/anchor.ts";
+import { comments, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
+import type { FileKey } from "../../../contracts/document.ts";
+import type { FieldsService } from "../../../contracts/editor.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
+import type { Asker, TermsShown } from "../../../contracts/mention.ts";
+import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
+import { Refusal, type Gesture, type Key, type Name, type Stamp, type Stay } from "../../../kernel/index.ts";
+import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
+import type { TargetPrivacy } from "../../../shared/privacy.ts";
+import {
+  AlertBar, derived, fill, h, state,
+  type Child, type Ground, type Host, type Life, type Live, type Surface, type ThreadAuthor, type Words,
+} from "../../../ui/index.ts";
+import { matchesScope } from "../privacy.ts";
+import {
+  canRestoreComment, creditFor, resolveIdentity, taskBarrier,
+  type AuthorCredit, type IdentitySource,
+} from "../rules.ts";
+import { firstWords } from "../window/preview.ts";
+import type { Asks, Writes } from "../window/sending.ts";
+import { unaskedIn, type Unasked } from "../window/unasked.ts";
+import { reasonOf, words } from "../window/words.ts";
+import type { ThreadGround, TrashReads } from "./part.ts";
+
+export type Meant = { readonly on: Key } & ({ readonly selection: SelectionKey } | { readonly thread: ThreadKey; readonly anchor?: import("../../../contracts/anchor.ts").AnchorKey });
+
+export interface Around {
+  readonly passages: CommentPassages;
+  choose(meant: Meant): Promise<void>;
+  show(on: Key, span: Evidence["span"], version?: string | null): Promise<void>;
+  release(selection: SelectionKey): void;
+  snapshot(file: FileKey): Promise<{ version: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
+  versionOf(file: FileKey): Promise<string | null>;
+  readonly host: Host;
+  readonly fields: FieldsService;
+  readonly asker: Live<Asker | null>;
+  fileOf(path: string): Promise<Key<"file">>;
+  about(on: Key): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
+  privacy(on: Key): TargetPrivacy;
+  same(one: Key, other: Key): boolean;
+  readonly device?: string | null;
+  readonly trash?: TrashReads;
+  readonly identity?: IdentitySource;
+  readonly agentName?: (wrote: Stamp) => string | null;
+}
+
+export const both = ({ zh, en }: Name): Words => [zh, en];
+export const writeKey = (about: Around["about"], on: Key): Key => about(on)?.key ?? on;
+
+export interface WhoNamed {
+  readonly author: ThreadAuthor;
+  readonly label: string;
+  readonly you: boolean;
+}
+
+export interface CommentEnv {
+  readonly around: Around;
+  readonly stay: Stay;
+  readonly life: Life;
+  readonly host: Host;
+  readonly ground: Ground;
+  readonly fields: FieldsService;
+  readonly embedded: boolean;
+  readonly on: { value: Key | null; peek(): Key | null };
+  readonly taskKey: Live<TaskKey | null>;
+  readonly taskRow: Live<Task | undefined>;
+  readonly barrier: Live<Name | null>;
+  readonly credit: Live<AuthorCredit>;
+  readonly name: Live<string>;
+  readonly problem: { value: Words | null; peek(): Words | null };
+  readonly trashTick: { value: number; peek(): number };
+  readonly unasked: Unasked;
+  say(text: Words): string;
+  path(): string;
+  previewOf(text: string): string;
+  readOnly(): boolean;
+  canWrite(row: Thread): boolean;
+  canRestore(row: Comment): boolean;
+  closedReason(row: Thread): Words | null;
+  whoOf(made: Stamp): WhoNamed;
+  pressed(event: unknown): Gesture | undefined;
+  markPressed(): void;
+  clearPressed(): void;
+  report(text: Words | null): void;
+  fail(error: unknown, deleting?: boolean): Words;
+  attempt(work: () => PromiseLike<unknown>, options?: { readonly deleting?: boolean }): Promise<boolean>;
+  away(work: () => Promise<void>): Promise<boolean>;
+  trouble(): Child;
+  bumpTrash(): void;
+  writer(writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number): (element: HTMLElement, own: Life) => () => void;
+  threadGround(thread: Live<Thread>): ThreadGround;
+}
+
+export function createCommentEnv(
+  around: Around,
+  surface: Surface<any, Stay>,
+  on: { value: Key | null; peek(): Key | null },
+  embedded: boolean,
+): CommentEnv {
+  const { host, fields, about, device, privacy, identity, agentName, release, asker, fileOf, trash } = around;
+  const { stay, life, ground, screen } = surface;
+  const problem = state<Words | null>(null);
+  const trashTick = state(0);
+  const say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
+
+  const taskKey = derived(() => on.value?.startsWith("task:") ? on.value as TaskKey : null);
+  const taskRow = state<Task | undefined>(undefined);
+  life.effect(() => {
+    const key = taskKey.value;
+    if (!key) { taskRow.value = undefined; return; }
+    taskRow.value = stay.get(tasks, key);
+    return stay.live(tasks, { where: (row: Task) => row.key === key }, rows => { taskRow.value = rows[0]; });
+  });
+  const barrier = derived(() => {
+    const key = taskKey.value;
+    return key ? taskBarrier(stay.workspace, key, taskRow.value) : null;
+  });
+  const readOnly = () => Boolean(barrier.value);
+
+  const identityNow = state<IdentityReads | undefined>(undefined);
+  const identityTick = state(0);
+  life.own(stay.items(identityReads, items => {
+    const item = items[0];
+    if (!item) { identityNow.value = undefined; return; }
+    if (item.code) { identityNow.value = item.code; return; }
+    void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
+  }));
+  stay.on(identityChanged, () => { identityTick.value += 1; });
+
+  const credit = derived(() => {
+    void identityTick.value;
+    return creditFor(device, resolveIdentity(identity) ?? identityNow.value);
+  });
+
+  const canWrite = (row: Thread) =>
+    !barrier.value && matchesScope(privacy(writeKey(about, row.on)), row) && matchesScope(privacy(row.on), row);
+
+  const canRestore = (row: Comment) => {
+    const parent = row.thread && stay.get(threads, row.thread);
+    return Boolean(parent && row.$.private === parent.$.private && canWrite(parent) && canRestoreComment(row, stay.by, credit.value));
+  };
+
+  const closedReason = (row: Thread): Words | null => {
+    if (barrier.value) return both(barrier.value);
+    if (canWrite(row)) return null;
+    const scope = privacy(writeKey(about, row.on));
+    return scope === "unknown" ? words.unknown : row.$.private ? words.formerlyPrivate : words.formerlyShared;
+  };
+
+  const note = derived(() => on.value && about(on.value));
+  const name = derived(() => note.value?.name ?? taskRow.value?.title ?? "");
+
+  const whoOf = (made: Stamp): WhoNamed => {
+    void identityTick.value;
+    const resolvedIdentity = resolveIdentity(identity);
+    const reads: AuthorIdentity | undefined = resolvedIdentity?.byline ? {
+      byline: wrote => {
+        const found = resolvedIdentity.byline!(wrote);
+        const sure = "sure" in found && typeof found.sure === "string"
+          ? found.sure as ReturnType<IdentityReads["byline"]>["sure"]
+          : (found.you || found.person !== null ? "known" : "open");
+        return { ...found, sure };
+      },
+      ...(resolvedIdentity.mine ? { mine: () => resolvedIdentity.mine!() } : {}),
+    } : identityNow.value;
+    const named = nameAuthor(made, {
+      me: stay.me,
+      workspace: stay.workspace.kind,
+      device,
+      identity: reads,
+      nameOf: id => stay.nameOf(id),
+      agentName: agentName ? () => agentName(made) : undefined,
+    });
+    const displayName = say(named.name);
+    const behalf = named.behalf ? say(named.behalf) : undefined;
+    const author: ThreadAuthor = named.kind === "agent"
+      ? { kind: "agent", name: displayName, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
+      : { kind: named.kind, name: displayName };
+    return { author, label: say(authorLabel(named)), you: named.you };
+  };
+
+  let pressedFlag = false;
+  const fail = (error: unknown, deleting = false): Words => {
+    pressedFlag = false;
+    if (error instanceof Refusal && error.code === "too-large") { problem.value = words.tooLarge; return words.tooLarge; }
+    if (error instanceof Refusal && error.code === "changed") {
+      const next = deleting ? words.changedMeanwhile : words.changedLookFirst;
+      problem.value = next;
+      return next;
+    }
+    const { zh, en } = reasonOf(error);
+    const next = fill(words.failed, { reason: [zh, en] });
+    problem.value = next;
+    return next;
+  };
+
+  const attempt = async (work: () => PromiseLike<unknown>, options?: { readonly deleting?: boolean }): Promise<boolean> => {
+    problem.value = null;
+    if (options?.deleting) pressedFlag = true;
+    try {
+      await work();
+      return true;
+    } catch (error) {
+      fail(error, options?.deleting);
+      return false;
+    }
+  };
+
+  const away = (work: () => Promise<void>) => attempt(async () => { await work(); screen.close(); });
+  const trouble = (): Child => problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value });
+  const path = () => note.peek()?.path ?? "";
+  const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
+  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined;
+  const unasked = unaskedIn(stay, life, asker, byPerson);
+
+  const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
+    let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
+    const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
+    own.on(element, "click", keep, { capture: true });
+    own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
+    const writes = writesOf({
+      get asker() { return asker.peek(); },
+      fileOf,
+      now: () => host.clock.now(),
+      press: () => {
+        const { event, terms } = last ?? { event: null, terms: new Map() };
+        last = null;
+        return { press: byPerson(event), terms };
+      },
+    });
+    const box = fields(own).composer(element, {
+      ...writes,
+      send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } },
+      shape: "short",
+      label: say(hint),
+      hint: say(hint),
+      sendLabel: say(send),
+      note: path,
+    });
+    const focus = () => box.field.focus("end");
+    const [, , kind, id] = writes.draft;
+    if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
+    if (!embedded && !pressedFlag && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
+    pressedFlag = false;
+    return focus;
+  };
+
+  const bumpTrash = () => { trashTick.value += 1; };
+
+  const threadGround = (thread: Live<Thread>): ThreadGround => ({
+    stay,
+    life,
+    host,
+    ground,
+    fields,
+    thread,
+    closed: derived(() => closedReason(thread.value)),
+    credit,
+    ...(trash ? { trash } : {}),
+    notePath: path,
+    author: wrote => whoOf(wrote).author,
+    pressed: byPerson,
+    attempt,
+    report: text => { problem.value = text; },
+    trashChanged: bumpTrash,
+  });
+
+  return {
+    around, stay, life, host, ground, fields, embedded, on, taskKey, taskRow, barrier, credit, name, problem, trashTick, unasked,
+    say, path, previewOf, readOnly, canWrite, canRestore, closedReason, whoOf,
+    pressed: byPerson,
+    markPressed: () => { pressedFlag = true; },
+    clearPressed: () => { pressedFlag = false; },
+    report: text => { problem.value = text; },
+    fail, attempt, away, trouble, bumpTrash, writer, threadGround,
+  };
+}
