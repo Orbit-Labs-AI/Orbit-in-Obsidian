@@ -9,7 +9,7 @@ Manages text width, default and cross-device tabs, non-destructive team sidebar 
 | Module | `layout` |
 | Needs | [`ui`](ui.md) |
 | Availability | Can be switched off |
-| Platforms | 8 not stated |
+| Platforms | 4 all, 4 different ([details](platforms.md)) |
 
 ## Commands
 

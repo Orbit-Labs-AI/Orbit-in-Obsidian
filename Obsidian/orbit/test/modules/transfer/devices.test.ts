@@ -14,7 +14,7 @@ const day = 86_400_000;
 
 async function open(t: TestContext, team = true) {
   const world = new World();
-  const device = new Device(world, modules.filter(m => m.of.id === "transfer"), "gh-ada");
+  const device = new Device(world, modules.filter(m => ["access", "transfer"].includes(m.of.id)), "gh-ada");
   const files = new Map<string, unknown>(), looked: string[] = [];
   const versions: DeviceFiles = {
     build: "0.1.0-dev.24",
@@ -122,7 +122,7 @@ test("a new device with no old ID uses a confirmed member identity, never an amb
   const of = contract({ id: "roster", gives: [give(identityReads, { id: "roster.reads", feature: "identity.me", data: {} })] });
   const world = new World(), person = "person-1";
   const reads = { byline: () => ({ person, sure: "known" }) } as unknown as IdentityReads;
-  const device = new Device(world, [...modules.filter(m => m.of.id === "transfer"),
+  const device = new Device(world, [...modules.filter(m => ["access", "transfer"].includes(m.of.id)),
     { of, load: async () => ({ default: implement(of, () => ({ gives: { "roster.reads": reads } })) }) }], person);
   const members = [{ id: "ada" }];
   const versions: DeviceFiles = {

@@ -29,7 +29,7 @@ export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: 
   return { solo, maintains: solo || local && here.role() === "maintainer" };
 }
 
-export { recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
+export { recordAccess, recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
 
 declare const readsOf: unique symbol;
 

@@ -543,7 +543,7 @@ No output.
 | --- | --- |
 | `not-prepared` | Verify both changes before recording the move. |
 
-### Take a piece of work back (`compose.undo`)
+### Undo a rearrangement (`compose.undo`)
 
 Undoes a move, split or join, restoring text, threads, tasks and links. Preserves and lists later edits.
 

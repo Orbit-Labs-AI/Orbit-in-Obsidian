@@ -9,6 +9,7 @@ import {
   files, Refusal,
   type Context, type Day, type Draw, type Files, type Key, type Of, type Reach, type Stay,
 } from "../../kernel/index.ts";
+import { Bindings } from "../../shared/points.ts";
 import { addDays, type Weekday } from "../../shared/day.ts";
 import type { RecurrenceRule } from "../../shared/days/recurrence.ts";
 import { parseDayParts, type Moment } from "../../shared/days/time.ts";
@@ -31,7 +32,7 @@ interface HostEntry {
   readonly canExport: () => boolean;
 }
 
-const activeHosts = new WeakMap<Host, HostEntry>();
+const activeHosts = new Bindings<Host, HostEntry>();
 
 const words = {
   scope: ["导出范围", "Include"],
@@ -175,13 +176,7 @@ export function calendarExporter(context: Context, dates: Dates) {
 
   if (context.has(screens)) {
     const ui = context.use(screens);
-    if (ui?.host) {
-      const entry: HostEntry = { ui, canExport };
-      activeHosts.set(ui.host, entry);
-      context.defer(() => {
-        if (activeHosts.get(ui.host) === entry) activeHosts.delete(ui.host);
-      });
-    }
+    if (ui?.host) context.defer(activeHosts.bind(ui.host, { ui, canExport }));
   }
 
   const operation: Reach<ExportInput, ExportOutput, never> = {

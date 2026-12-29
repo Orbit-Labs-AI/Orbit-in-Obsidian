@@ -1,5 +1,6 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
+import { recordRules } from "../../../src/contracts/access.ts";
 import {
   documentModule,
   ensureFile,
@@ -44,8 +45,10 @@ const asDocmodel = (k: FileKey): DocmodelFileKey => k;
 const asTask = (k: FileKey): TaskFileKey => k;
 const fromTask = (k: TaskFileKey): FileKey => k;
 
-test("module document is registered in src/modules/index.ts", () => {
-  ok(appModules.some(entry => entry.of === documentModule));
+test("the registered document module keeps its operations and guards the file register", () => {
+  const owner = appModules.find(entry => entry.of.id === documentModule.id)?.of;
+  ok(owner && owner.operations === documentModule.operations && owner.collections === documentModule.collections);
+  ok(owner.gives?.some(gift => gift.to === recordRules && gift.id === registeredFiles.id));
 });
 
 test("keys are opaque ten-character file: keys, assignable to docmodel and task without casts, for notes, canvas, pdf and pictures, and never write into the file", async () => {
