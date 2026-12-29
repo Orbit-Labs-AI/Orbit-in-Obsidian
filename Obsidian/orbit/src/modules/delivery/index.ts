@@ -204,9 +204,12 @@ export default implement(deliveryModule, context => {
     schedule();
   });
   const reconsider = () => { if (active.size || outbox.size) schedule(); };
+  const discussionChanged = (_rows: unknown, _change: unknown, caller: Speaker) => {
+    if (!caller.by.agent) reconsider();
+  };
   context.live(choices, {}, reconsider);
-  context.live(comments, {}, reconsider);
-  context.live(threads, {}, reconsider);
+  context.live(comments, {}, discussionChanged);
+  context.live(threads, {}, discussionChanged);
   context.live(requests, { where: row => isActive(row.state) }, (rows, _change, caller) => {
     working = rows;
     if (caller.via !== "module") reconsider();

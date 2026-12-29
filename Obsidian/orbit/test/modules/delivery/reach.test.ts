@@ -46,6 +46,51 @@ test("Bob hears only signed progress; one reply is Alice’s agent’s, in Bob�
   assert.equal((await state(bob)).state, "answered");
 });
 
+test("a reply and completion in one frame earn a receipt before the next input, on first and remembered approval", { tags: ["delivery.reach", "delivery.proof", "delivery.once"] }, async t => {
+  const { alice, bob } = await pair(t);
+  const expected: string[] = [];
+  for (const name of ["first", "remembered"]) {
+    const { request } = await bob.send(alice, name);
+    const next = Promise.withResolvers<void>(), frame = alice.clock.frame;
+    const write = Promise.withResolvers<void>();
+    let held = false;
+    alice.disk.hook = async kind => {
+      if (kind === "write" && alice.orbit.me.get(requests, request)?.state === "publishing") {
+        held = true;
+        alice.clock.frame = () => next.promise;
+      }
+    };
+    alice.program.work = async handoff => {
+      await write.promise;
+      try {
+        return await alice.reply(handoff);
+      } finally {
+        delete alice.disk.hook;
+        alice.clock.frame = frame;
+        next.resolve();
+      }
+    };
+    await alice.copy(bob);
+    if (name === "first") {
+      assert.equal((await alice.state(request)).state, "arrived");
+      await alice.permit(bob);
+    }
+    await bob.copy(alice);
+    assert.equal((await bob.state(request)).state, "started");
+    write.resolve();
+    await next.promise;
+    await alice.rest();
+    assert.equal(held, true);
+    assert.equal(alice.orbit.me.get(requests, request)?.state, "answered");
+    assert.equal((await alice.state(request)).state, "answered");
+    await bob.copy(alice);
+    assert.deepEqual((await bob.state(request)).events.map(event => event.state), ["sent", "arrived", "started", "answered"]);
+    await alice.copy(bob);
+    expected.push(request);
+    assert.deepEqual(alice.program.runs.map(run => run.request), expected);
+  }
+});
+
 test("a damaged file then a whole request before the comment and a second copy start only once", { tags: ["delivery.once", "delivery.proof"] }, async t => {
   const { alice, bob } = await pair(t);
   await alice.permit(bob);
