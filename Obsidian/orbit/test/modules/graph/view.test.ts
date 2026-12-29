@@ -6,7 +6,7 @@ import { graphModule, openGraph } from "../../../src/contracts/graph.ts";
 import { createTask, tasks as taskRecords, updateTask, type Assignee, type Task, type TaskKey } from "../../../src/contracts/task.ts";
 import { switchModule, type Module } from "../../../src/kernel/index.ts";
 import { arrangeMap, goalsOf } from "../../../src/modules/graph/map/arrange.ts";
-import { describeTask } from "../../../src/modules/graph/map/explain.ts";
+import { describeTask, impactWords } from "../../../src/modules/graph/map/explain.ts";
 import { looseCount, readKept, resolveOpen, stepBack, stepIntoGoal, writeKept } from "../../../src/modules/graph/map/open.ts";
 import { emptyGraph } from "../../../src/modules/graph/map/sentence.ts";
 import { wayOf } from "../../../src/shared/graph/way.ts";
@@ -175,6 +175,9 @@ test("describeTask reports three hold-up counts for U-006, separates parent vs p
   assert.ok(parentDesc);
   assert.deepEqual(parentDesc.dependents.map(d => d.key), ["task:WAIT-PARENT"]);
   assert.deepEqual(parentDesc.partDependents.map(d => d.key), ["task:WAIT-PART"]);
+  assert.deepEqual(impactWords(1, 0, 1), ["1 项直接等它。", "1 waiting directly."]);
+  assert.deepEqual(impactWords(2, 1, 5), ["2 项直接等它，完成后立刻可开始 1 项，最终影响 5 项。", "2 waiting directly, 1 free at once, 5 affected in the end."]);
+  assert.equal(impactWords(0, 0, 0), null);
 });
 
 test("graphModule registers graph.map on boardLayouts, graph.open targets layout graph, and disabling graph falls back to list", { tags: ["graph.map", "graph.walk"] }, async () => {

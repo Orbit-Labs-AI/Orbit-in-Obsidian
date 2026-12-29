@@ -1,4 +1,3 @@
-// Isolated real Obsidian walk for the dependency graph view: node test/modules/graph/graph.app.check.ts [folder for pictures]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";

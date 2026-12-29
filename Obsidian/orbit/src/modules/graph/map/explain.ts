@@ -5,8 +5,8 @@ import type { Tie } from "../../../shared/graph/map.ts";
 import type { Issue } from "../../../shared/graph/read.ts";
 import { closed } from "../../../shared/tasks.ts";
 import {
-  ActionRow, Button, component, counted, fill, h, ItemLink, PropertyList, s, sentence, StateMark, Time,
-  type Child, type Property, type Ties, type Words,
+  ActionRow, Button, component, Disclosure, fill, h, ItemLink, s, sentence, StateMark, Time,
+  type Child, type Ties, type Words,
 } from "../../../ui/index.ts";
 import { explain } from "../answers.ts";
 import { faultOf, goneTitles, sayIssue } from "../says.ts";
@@ -56,27 +56,22 @@ export interface TaskDescription {
 const BOARD_BAR_ISSUES = new Set<Issue["code"]>(["duplicate", "missingParent"]);
 
 const WORDS = {
-  summary: ["说明", "Explanation"],
   actions: ["任务操作", "Task actions"],
   step: ["第 {n} 步", "Step {n}"],
   stepsRange: ["第 {from}–{to} 步", "Steps {from}–{to}"],
   now: ["现在可以开始", "Can be done now"],
   until: ["需等到 {day}", "Waits until {day}"],
-  deciding: ["决定完成时间", "Decides when the goal finishes"],
-  position: ["位置", "Step"],
-  belongs: ["属于", "Belongs to"],
-  parentDue: ["父任务截止 {day}", "Parent due {day}"],
+  deciding: ["它决定终点的完成时间。", "Decides when the goal finishes."],
+  belongs: ["属于 {parent}", "Belongs to {parent}"],
+  parentDue: ["属于 {parent}（父任务截止 {day}）", "Belongs to {parent} (parent due {day})"],
   waits: ["在等", "Waits for"],
   through: ["随“{parent}”等待", "via “{parent}”"],
   roots: ["源头", "Begins at"],
-  holdsUp: ["影响", "Holds up"],
-  holdsUpLine: ["直接等它 {direct}，完成后可开始 {frees}，最终影响 {affects}", "{direct} waiting directly, {frees} free at once, {affects} affected in the end"],
-  direct: ["直接等它", "Waiting directly"],
-  partDirect: ["等它子任务的", "Waiting for its subtasks"],
-  frees: ["完成后立刻可开始", "Free at once"],
+  waitsForIt: ["等它的", "Waits for it"],
+  partDirect: ["等它子任务的", "Waits for its subtasks"],
   goals: ["通向终点", "Leads to"],
   goalDiffers: ["终点 {goal}，父任务 {parent}", "Goal {goal}, parent {parent}"],
-  contradictions: ["矛盾", "Contradictions"],
+  moreDetails: ["步骤、影响与去向", "Step, impact and goal"],
   open: ["打开任务", "Open task"],
   openParts: ["进入子任务", "Open subtasks"],
   waitFor: ["等待…", "Wait for…"],
@@ -89,6 +84,25 @@ const WORDS = {
 } as const satisfies Record<string, Words>;
 
 const pair = (name: Name): Words => [name.zh, name.en];
+
+export function impactWords(direct: number, frees: number, affects: number): Words | null {
+  const zh: string[] = [];
+  const en: string[] = [];
+  if (direct > 0) {
+    zh.push(`${direct} 项直接等它`);
+    en.push(`${direct} waiting directly`);
+  }
+  if (frees > 0) {
+    zh.push(frees === direct && direct === 1 ? "完成后立刻可开始" : `完成后立刻可开始 ${frees} 项`);
+    en.push(frees === direct && direct === 1 ? "free at once" : `${frees} free at once`);
+  }
+  if (affects > direct) {
+    zh.push(`最终影响 ${affects} 项`);
+    en.push(`${affects} affected in the end`);
+  }
+  if (!zh.length) return null;
+  return [`${zh.join("，")}。`, `${en.join(", ")}.`];
+}
 
 function collectSubtree(read: Read, root: TaskKey): { readonly subtree: Set<string>; readonly hasChild: Uint8Array } {
   const { tasks, index, parents } = read.graph.relations;
@@ -203,7 +217,7 @@ const linkKindOf = (key: string): "task" | "decision" | "note" =>
 export const TaskExplanation = component({
   id: "graph-task-explanation",
   name: ["任务前因后果说明", "Task cause explanation"],
-  purpose: ["说明选中任务在等什么、源头在哪里、影响哪些任务、通向哪个终点，以及如何处理矛盾。", "Explains what the chosen task waits for, where it begins, what it holds up, which goal it leads to, and how to settle contradictions."],
+  purpose: ["用简洁的话说明选中任务的矛盾、在等什么、等它的任务、是否决定终点，以及折叠的步骤与去向。", "Explains in words the chosen task's contradictions, waits, dependents, deciding role, and folded step and goal details."],
   props: {
     id: s.text(),
     read: s.own<Read>(),
@@ -235,126 +249,84 @@ export const TaskExplanation = component({
     });
   };
 
-  const properties: Property[] = [];
+  const parts: Child[] = [];
 
-  const statusParts: Child[] = [];
-  if (desc.step) {
-    statusParts.push(sentence(desc.step.from === desc.step.to
-      ? fill(WORDS.step, { n: desc.step.from })
-      : fill(WORDS.stepsRange, { from: desc.step.from, to: desc.step.to }), {}));
-  }
-  if (desc.ready) statusParts.push(sentence(WORDS.now, {}));
-  else if (desc.until) statusParts.push(sentence(WORDS.until, { day: h(Time, { at: desc.until, as: "due" }) }));
-  if (desc.chain) statusParts.push(sentence(WORDS.deciding, {}));
-  if (statusParts.length) {
-    properties.push({ id: "position", name: WORDS.position, draw: statusParts });
-  }
-
-  if (desc.parent) {
-    const parts: Child[] = [linkOf(desc.parent)];
-    if (desc.parent.due && desc.parent.due !== desc.ownDue) {
-      parts.push(sentence(WORDS.parentDue, { day: h(Time, { at: desc.parent.due, as: "due" }) }));
+  if (desc.faults.length) {
+    for (let idx = 0; idx < desc.faults.length; idx += 1) {
+      const entry = desc.faults[idx]!;
+      const cut = entry.fault.cut;
+      const line = entry.first
+        ? h(StateMark, { key: `fault-mark-${idx}`, state: "failed", label: entry.text })
+        : sentence(entry.text, {}, "side");
+      if (cut && holds(cut, read) && mayCut(cut)) {
+        const fromTitle = read.title(cut.from) ?? cut.from;
+        const label = cut.kind === "blocks"
+          ? fill(WORDS.cutBlocks, { from: fromTitle })
+          : cut.kind === "parent"
+            ? fill(WORDS.cutParent, { from: fromTitle })
+            : WORDS.cutRelated;
+        const says: Name = cut.kind === "blocks"
+          ? { zh: WORDS.cutDoneBlocks[0], en: WORDS.cutDoneBlocks[1] }
+          : cut.kind === "parent"
+            ? { zh: WORDS.cutDoneParent[0], en: WORDS.cutDoneParent[1] }
+            : { zh: WORDS.cutDoneRelated[0], en: WORDS.cutDoneRelated[1] };
+        parts.push(h(ActionRow, { key: `fault-${idx}`, label: pair(faultLabels[entry.fault.is]) }, [
+          line,
+          h(Button, {
+            key: "cut",
+            icon: "x",
+            tone: "quiet",
+            label,
+            onPress: ({ event }) => onCut(cut, says, event),
+          }),
+        ]));
+      } else {
+        parts.push(line);
+      }
     }
-    properties.push({ id: "belongs", name: WORDS.belongs, draw: parts });
   }
 
-  if (desc.waits.length) {
-    const items: Child[] = desc.waits.map(wait => {
+  if (desc.waits.length || (!desc.ready && desc.until)) {
+    parts.push(sentence(WORDS.waits, {}, "side"));
+    for (const wait of desc.waits) {
       const link = linkOf(wait);
-      if (!wait.through) return link;
-      return sentence(["{item}（{via}）", "{item} ({via})"], {
-        item: link,
-        via: fill(WORDS.through, { parent: wait.through.title }),
-      });
-    });
-    properties.push({ id: "waits", name: WORDS.waits, draw: items });
-  }
-
-  const directWaitKeys = new Set(desc.waits.map(w => w.key));
-  const distinctRoots = desc.roots.filter(r => r.key !== desc.key && !(desc.waits.length === 1 && directWaitKeys.has(r.key)));
-  if (distinctRoots.length) {
-    properties.push({ id: "roots", name: WORDS.roots, draw: distinctRoots.map(linkOf) });
-  }
-
-  if (desc.dependents.length > 0 || desc.frees.length > 0 || desc.affects > 0) {
-    properties.push({
-      id: "holds-up",
-      name: WORDS.holdsUp,
-      draw: fill(WORDS.holdsUpLine, {
-        direct: counted(desc.dependents.length, "项", "task", "tasks"),
-        frees: counted(desc.frees.length, "项", "task", "tasks"),
-        affects: counted(desc.affects, "项", "task", "tasks"),
-      }),
-    });
+      parts.push(wait.through
+        ? sentence(["{item}（{via}）", "{item} ({via})"], {
+            item: link,
+            via: fill(WORDS.through, { parent: wait.through.title }),
+          })
+        : sentence(["{item}", "{item}"], { item: link }));
+    }
+    if (!desc.ready && desc.until) {
+      parts.push(sentence(WORDS.until, { day: h(Time, { at: desc.until, as: "due" }) }, "side"));
+    }
   }
 
   if (desc.dependents.length) {
-    properties.push({ id: "direct", name: WORDS.direct, draw: desc.dependents.map(linkOf) });
+    parts.push(sentence(WORDS.waitsForIt, {}, "side"));
+    for (const dep of desc.dependents) {
+      parts.push(sentence(["{item}", "{item}"], { item: linkOf(dep) }));
+    }
   }
 
   if (desc.partDependents.length) {
-    properties.push({ id: "part-direct", name: WORDS.partDirect, draw: desc.partDependents.map(linkOf) });
+    parts.push(sentence(WORDS.partDirect, {}, "side"));
+    for (const dep of desc.partDependents) {
+      parts.push(sentence(["{item}", "{item}"], { item: linkOf(dep) }));
+    }
   }
 
-  if (desc.frees.length) {
-    properties.push({ id: "frees", name: WORDS.frees, draw: desc.frees.map(linkOf) });
-  }
-
-  if (desc.goals.length) {
-    const goalCells: Child[] = desc.goals.map(g => {
-      const link = linkOf(g);
-      if (!g.due) return link;
-      if (desc.parent?.due && desc.parent.due !== g.due && g.key !== desc.parent.key) {
-        return sentence(["{goal} · {dates}", "{goal} · {dates}"], {
-          goal: link,
-          dates: sentence(WORDS.goalDiffers, {
-            goal: h(Time, { at: g.due, as: "due" }),
-            parent: h(Time, { at: desc.parent.due, as: "due" }),
-          }),
-        });
-      }
-      return sentence(["{goal} · {day}", "{goal} · {day}"], {
-        goal: link,
-        day: h(Time, { at: g.due, as: "due" }),
-      });
-    });
-    properties.push({ id: "goals", name: WORDS.goals, draw: goalCells });
-  }
-
-  if (desc.faults.length) {
-    const faultCells: Child[] = desc.faults.map((entry, idx) => {
-      const cut = entry.fault.cut;
-      const line = entry.first
-        ? h(StateMark, { state: "failed", label: entry.text })
-        : sentence(entry.text, {}, "side");
-      if (!cut || !holds(cut, read) || !mayCut(cut)) return line;
-      const fromTitle = read.title(cut.from) ?? cut.from;
-      const label = cut.kind === "blocks"
-        ? fill(WORDS.cutBlocks, { from: fromTitle })
-        : cut.kind === "parent"
-          ? fill(WORDS.cutParent, { from: fromTitle })
-          : WORDS.cutRelated;
-      const says: Name = cut.kind === "blocks"
-        ? { zh: WORDS.cutDoneBlocks[0], en: WORDS.cutDoneBlocks[1] }
-        : cut.kind === "parent"
-          ? { zh: WORDS.cutDoneParent[0], en: WORDS.cutDoneParent[1] }
-          : { zh: WORDS.cutDoneRelated[0], en: WORDS.cutDoneRelated[1] };
-      return h(ActionRow, { key: `fault-${idx}`, label: pair(faultLabels[entry.fault.is]) }, [
-        line,
-        h(Button, {
-          key: "cut",
-          icon: "x",
-          tone: "quiet",
-          label,
-          onPress: ({ event }) => onCut(cut, says, event),
-        }),
-      ]);
-    });
-    properties.push({ id: "faults", name: WORDS.contradictions, draw: faultCells });
+  if (desc.chain) {
+    parts.push(sentence(WORDS.deciding, {}, "side"));
   }
 
   const actions: Child[] = [
-    h(Button, { key: "open", icon: "external-link", label: WORDS.open, onPress: ({ event }) => onOpen(desc.key, Boolean((event as MouseEvent).metaKey || (event as MouseEvent).ctrlKey)) }),
+    h(Button, {
+      key: "open",
+      icon: "external-link",
+      label: WORDS.open,
+      onPress: ({ event }) => onOpen(desc.key, Boolean((event as MouseEvent).metaKey || (event as MouseEvent).ctrlKey)),
+    }),
   ];
   if (canOpenParts && desc.isParent && desc.key !== currentGoal) {
     actions.push(h(Button, { key: "into", icon: "arrow-right", label: WORDS.openParts, onPress: () => onInto(desc.key) }));
@@ -362,11 +334,78 @@ export const TaskExplanation = component({
   if (ties) {
     actions.push(h(Button, { key: "wait", icon: "link", label: WORDS.waitFor, onPress: ties.choose(desc.key) }));
   }
+  parts.push(h(ActionRow, { key: "actions", label: WORDS.actions }, actions));
 
-  return [
-    properties.length > 0 && h(PropertyList, { key: "props", label: WORDS.summary, properties }),
-    h(ActionRow, { key: "actions", label: WORDS.actions }, actions),
-  ];
+  const folded: Child[] = [];
+  const stepLabel: Words | undefined = desc.step
+    ? (desc.step.from === desc.step.to
+        ? fill(WORDS.step, { n: desc.step.from })
+        : fill(WORDS.stepsRange, { from: desc.step.from, to: desc.step.to }))
+    : undefined;
+  if (stepLabel && desc.ready) {
+    folded.push(sentence(["{step}，{now}。", "{step}, {now}."], { step: stepLabel, now: WORDS.now }, "side"));
+  } else if (stepLabel) {
+    folded.push(sentence(stepLabel, {}, "side"));
+  } else if (desc.ready) {
+    folded.push(sentence(WORDS.now, {}, "side"));
+  }
+
+  const counts = impactWords(desc.dependents.length, desc.frees.length, desc.affects);
+  if (counts) folded.push(sentence(counts, {}, "side"));
+
+  const directWaitKeys = new Set(desc.waits.map(w => w.key));
+  const distinctRoots = desc.roots.filter(r => r.key !== desc.key && !(desc.waits.length === 1 && directWaitKeys.has(r.key)));
+  if (distinctRoots.length) {
+    folded.push(sentence(WORDS.roots, {}, "side"));
+    for (const root of distinctRoots) {
+      folded.push(sentence(["{item}", "{item}"], { item: linkOf(root) }));
+    }
+  }
+
+  if (desc.parent) {
+    if (desc.parent.due && desc.parent.due !== desc.ownDue) {
+      folded.push(sentence(WORDS.parentDue, {
+        parent: linkOf(desc.parent),
+        day: h(Time, { at: desc.parent.due, as: "due" }),
+      }, "side"));
+    } else {
+      folded.push(sentence(WORDS.belongs, { parent: linkOf(desc.parent) }, "side"));
+    }
+  }
+
+  if (desc.goals.length) {
+    folded.push(sentence(WORDS.goals, {}, "side"));
+    for (const g of desc.goals) {
+      const link = linkOf(g);
+      if (!g.due) {
+        folded.push(sentence(["{item}", "{item}"], { item: link }));
+      } else if (desc.parent?.due && desc.parent.due !== g.due && g.key !== desc.parent.key) {
+        folded.push(sentence(["{goal} · {dates}", "{goal} · {dates}"], {
+          goal: link,
+          dates: sentence(WORDS.goalDiffers, {
+            goal: h(Time, { at: g.due, as: "due" }),
+            parent: h(Time, { at: desc.parent.due, as: "due" }),
+          }),
+        }));
+      } else {
+        folded.push(sentence(["{goal} · {day}", "{goal} · {day}"], {
+          goal: link,
+          day: h(Time, { at: g.due, as: "due" }),
+        }));
+      }
+    }
+  }
+
+  if (folded.length) {
+    parts.push(h(Disclosure, {
+      key: "details",
+      title: WORDS.moreDetails,
+      ...stepLabel && { summary: stepLabel },
+      place: "graph/explain/details",
+    }, folded));
+  }
+
+  return parts;
 });
 
 export function cutAction(tie: Tie, read: Read, may: (what: ReturnType<typeof untied>) => boolean) {

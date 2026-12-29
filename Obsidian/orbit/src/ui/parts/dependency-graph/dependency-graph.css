@@ -359,6 +359,10 @@
     white-space: normal;
   }
 
+  .orbit-dependency-graph-fact > .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]) {
+    background-image: none;
+  }
+
   .orbit-dependency-graph-fact[data-first],
   .orbit-dependency-graph-word[data-first] .orbit-dependency-graph-word-name > .orbit-icon {
     color: var(--orbit-crit);

@@ -125,13 +125,27 @@ const GraphView = component({
 
   ui.life.effect(() => {
     const place = seat.rows.value.place;
+    const desired = open.value;
     const current = resolved.value;
-    const selected = chosen.value;
-    writeKept(keep, place, { goal: current.goal, trail: current.trail, chosen: selected });
+    const graph = seat.read.value.graph;
+    const keepOpen = current.goal === desired.goal
+      ? current
+      : desired.goal !== null && graph.steps(desired.goal) !== undefined
+        ? desired
+        : current;
+    if (keepOpen.goal !== null) {
+      writeKept(keep, place, { goal: keepOpen.goal, trail: keepOpen.trail, chosen: chosen.value });
+    }
   });
 
-  const openTask = (key: string, _beside: boolean) => {
+  const openTask = (key: string, beside: boolean) => {
     if (!key.includes(":")) return;
+    const entries = seat.rows.peek();
+    const row = entries.rows.find(one => entries.id(one) === key);
+    if (row !== undefined && entries.onOpen) {
+      entries.onOpen(row, beside);
+      return;
+    }
     void stay.call(openItem, { item: key as Key });
   };
 

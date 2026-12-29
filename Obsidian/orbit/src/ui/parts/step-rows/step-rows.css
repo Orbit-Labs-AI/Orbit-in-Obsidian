@@ -6,47 +6,38 @@
   }
 
   .orbit-step-rows-list {
-    display: flex;
-    flex-direction: column;
-    gap: 1.15em;
+    display: grid;
+    row-gap: 0.9em;
     list-style: none;
   }
 
   .orbit-step-rows-step {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45em;
+    display: grid;
+    grid-template-columns: 2.75em minmax(0, 1fr);
+    column-gap: 0.5em;
+    row-gap: 0.25em;
+    align-items: start;
     min-inline-size: 0;
   }
 
   .orbit-step-rows-step-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    column-gap: 0.65em;
-    row-gap: 0.15em;
-    font-size: max(13px, var(--orbit-side));
+    grid-column: 1;
+    padding-block-start: 0.25em;
+    font-size: max(13px, var(--orbit-small));
     color: var(--orbit-soft);
   }
 
   .orbit-step-rows-number {
-    font-weight: 600;
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
     color: var(--orbit-soft);
   }
 
-  .orbit-step-rows-step[data-side="here"] > .orbit-step-rows-step-head > .orbit-step-rows-number {
-    color: var(--orbit-here);
-  }
-
-  .orbit-step-rows-parallel {
-    color: var(--orbit-soft);
-  }
-
   .orbit-step-rows-items {
+    grid-column: 2;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    gap: 0.55em;
+    gap: 0.3em;
     list-style: none;
     min-inline-size: 0;
   }
@@ -58,9 +49,9 @@
   .orbit-step-rows-item {
     display: flex;
     flex-direction: column;
-    gap: 0.3em;
+    gap: 0.15em;
     min-inline-size: 0;
-    padding: 0.55em 0.75em;
+    padding: 0.25em 0.45em;
     border-radius: var(--orbit-round);
     background: var(--orbit-ground);
     cursor: pointer;
@@ -147,10 +138,15 @@
     flex-wrap: wrap;
     align-items: center;
     column-gap: 0.9em;
-    row-gap: 0.25em;
-    font-size: max(13px, var(--orbit-side));
+    row-gap: 0.2em;
+    padding-inline-start: 1.5em;
+    font-size: max(13px, var(--orbit-small));
     color: var(--orbit-soft);
     min-inline-size: 0;
+  }
+
+  .orbit-step-rows-fact > .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]) {
+    background-image: none;
   }
 
   .orbit-step-rows-fact {
@@ -174,11 +170,13 @@
   }
 
   .orbit-step-rows-overflow {
+    grid-column: 2;
     display: flex;
     align-items: center;
   }
 
   .orbit-step-rows-meets {
+    grid-column: 2;
     display: flex;
     align-items: center;
     gap: 0.4em;

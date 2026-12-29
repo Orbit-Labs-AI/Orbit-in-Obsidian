@@ -16,6 +16,7 @@ export type { StepRowsProps };
 const MAX_SIBLINGS = 4;
 
 const WORDS = {
+  now: ["现在", "Now"],
   step: ["第 {n} 步", "Step {n}"],
   sameTime: ["可同时进行", "At the same time"],
   meetsTwo: ["这两项都要先完成", "Both have to be finished first"],
@@ -373,9 +374,8 @@ export const StepRows = component({
             "aria-labelledby": stepHeadId,
           },
           createElement("div", { ...ui.at("step-head"), id: stepHeadId },
-            createElement("span", ui.at("number"), say(fill(WORDS.step, { n: row.step }))),
-            parallel && createElement("span", ui.at("parallel"), say(WORDS.sameTime)),
-            createElement("span", { class: "orbit", "data-unseen": "" }, " ", say(WORDS[row.side]))),
+            createElement("span", ui.at("number"), row.step === 1 ? say(WORDS.now) : String(row.step)),
+            createElement("span", { class: "orbit", "data-unseen": "" }, " ", say(fill(WORDS.step, { n: row.step })), parallel ? ` ${say(WORDS.sameTime)}` : "", " ", say(WORDS[row.side]))),
           createElement("ul", { ...ui.at("items", { parallel }), "aria-labelledby": stepHeadId },
             visible.map(id => drawItem(id, row, rowIndex))),
           (hiddenCount > 0 || (isExpanded && row.tasks.length > MAX_SIBLINGS)) && createElement("div", ui.at("overflow"),
