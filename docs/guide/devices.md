@@ -2,9 +2,6 @@
 
 English | [简体中文](devices.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 For a personal vault, start with the device you write on. A phone or tablet can use Obsidian Sync. Computers can also use Git. If you keep the vault on just one device, you can leave both off.
 
 ## Choose what carries your vault

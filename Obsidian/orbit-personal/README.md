@@ -2,6 +2,9 @@
 
 English | [简体中文](./README.zh-CN.md)
 
+> Archived — Superseded by [`Obsidian/orbit/`](../orbit/README.md) (0.1.0-dev.24).
+> This retired multi-plugin package is kept for historical reference only. Active documentation: [Obsidian/orbit/README.md](../orbit/README.md), the documentation wiki `docs/wiki/`, and the [documentation index](../../docs/README.md).
+
 Orbit Personal is five Obsidian plugins for one person's vault: tasks, reviews of pages that your agents wrote, to-dos with due-date banners, a view of what changed in the vault, a file explorer split into your own notes and your agents' files, and an export to PDF that looks like the note on screen.
 
 Every task, review and notification in it is yours. So nothing names a person: there are no accounts, no assignees or authors, and an `@name` in a note is plain text. The vault does not have to be a Git repository, and syncing stays with whatever you already use, such as Obsidian Sync.

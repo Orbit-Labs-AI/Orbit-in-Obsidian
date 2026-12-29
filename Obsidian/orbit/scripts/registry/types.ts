@@ -145,7 +145,24 @@ export type Module = Name & {
   readonly implFile?: string;
 };
 
-export type Old = { readonly old: string; readonly to?: FeatureId | readonly FeatureId[]; readonly why?: string };
+export type SuccessorRef = Ref | `feature:${FeatureId}`;
+export type SuccessorValue = SuccessorRef | readonly SuccessorRef[];
+export type Old = {
+  readonly old: string;
+  readonly to?: FeatureId | readonly FeatureId[];
+  readonly why?: string;
+  readonly reader?: string;
+  readonly test?: string;
+  readonly successor?: SuccessorValue;
+  readonly source?: string;
+  readonly fromContract?: true;
+};
+export type RenamedLivesOn = {
+  readonly old: OldKey;
+  readonly successor: SuccessorValue;
+  readonly reader: string;
+  readonly test: string;
+};
 export type ToolEntry = Name & {
   readonly id: string;
   readonly feature: FeatureId;
@@ -153,7 +170,11 @@ export type ToolEntry = Name & {
   readonly replaces?: readonly OldKey[];
 };
 
-export type Takeover = { readonly from: OldKey } & ({ readonly to: Ref | `feature:${FeatureId}` | readonly `feature:${FeatureId}`[] } | { readonly why: string });
+export type Takeover = { readonly from: OldKey } & (
+  | { readonly to: Ref | `feature:${FeatureId}` | readonly `feature:${FeatureId}`[] }
+  | { readonly reader: string; readonly test: string; readonly successor?: SuccessorValue }
+  | { readonly why: string; readonly source?: string }
+);
 export type TestState = "named" | "passed";
 export type FeatureState = "open" | "tested" | "proven";
 export type ItemView = { readonly kind: Kind; readonly id: string; readonly name: Name; readonly at: string; readonly handler?: string };
@@ -170,4 +191,5 @@ export type RegistryInput = {
   readonly tools?: readonly ToolEntry[];
   readonly tests: ReadonlyMap<FeatureId, TestState>;
   readonly partial?: boolean;
+  readonly readFile?: (repoRelPath: string) => string | null;
 };

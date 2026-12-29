@@ -1,5 +1,6 @@
 import type { Daily, DeviceDay, DeviceReading, Inventory, Observation, PastDay } from "../../contracts/metrics.ts";
 import type { Day } from "../../kernel/index.ts";
+import { addDays } from "../../shared/day.ts";
 import { changeOf, linesOf, wordsIn } from "../../shared/writing/change.ts";
 import { termsOfDay } from "../../shared/writing/terms.ts";
 import { agentNote, edited, writer, type Detail } from "./words.ts";
@@ -9,6 +10,7 @@ interface Baseline { bytes: number; changed: number; words: number; agent: boole
 interface Vault {
   ready: boolean; notes: number; words: number; mark: number;
   began?: { day: Day; apart: boolean; at: string };
+  sharing?: boolean; resumeAt?: number; cutoff?: number;
 }
 interface Tally {
   day: Day;
@@ -22,6 +24,15 @@ interface Tally {
 interface Rhythm { day: Day; hours: number[]; details: Detail[] }
 const bucket = (day: Day, apart: boolean) => day + (apart ? "/p" : "/s");
 const empty = (day: Day, apart: boolean): Tally => ({ day, apart, hours: Array<number>(24).fill(0) });
+const wordKeys = ["own", "ownCut", "agent", "agentCut", "outside", "outsideCut", "bulk", "bulkCut"] as const;
+
+function joinDetail(a: Detail | undefined, b: Detail): Detail {
+  if (!a) return b;
+  const numbers = { ...a.numbers };
+  for (const key of wordKeys) if (b.numbers[key] !== undefined) numbers[key] = (numbers[key] ?? 0) + b.numbers[key]!;
+  if (b.numbers.is) numbers.is = numbers.is && numbers.is !== b.numbers.is ? "passing" : b.numbers.is;
+  return { note: b.note, title: a.title || b.title, terms: new Set([...a.terms, ...b.terms]), numbers, hours: (a.hours ?? 0) | (b.hours ?? 0) };
+}
 
 export class Live {
   readonly #store: Store;
@@ -52,11 +63,70 @@ export class Live {
     let tally = batch.get(key) as Tally | undefined;
     if (!tally) {
       tally = structuredClone(await this.#store.get<Tally>(key) ?? empty(day, apart));
-      if (vault.began?.day === day && vault.began.apart === apart) tally.since ??= vault.began.at;
+      if (!apart && vault.resumeAt !== undefined) {
+        const base = vault.cutoff !== undefined && Number.isFinite(vault.cutoff) ? vault.cutoff : vault.resumeAt;
+        if (day <= addDays(new Date(base).toISOString().slice(0, 10) as Day, 1)) tally.since ??= new Date(vault.resumeAt).toISOString();
+        else if (vault.began?.day === day && vault.began.apart === apart) tally.since ??= vault.began.at;
+      } else if (vault.began?.day === day && vault.began.apart === apart) tally.since ??= vault.began.at;
       batch.set(key, tally);
       batch.set("dirty/" + id, ++vault.mark);
     }
     return tally;
+  }
+
+  async sharing(shared: boolean, at: number, cutoff?: number) {
+    const vault = await this.#vault();
+    const finiteCut = cutoff !== undefined && Number.isFinite(cutoff) ? cutoff : undefined;
+    const cutoffAdvanced = finiteCut !== undefined && (vault.cutoff === undefined || !Number.isFinite(vault.cutoff) || finiteCut > vault.cutoff);
+    if (vault.sharing === shared && !cutoffAdvanced) return false;
+    const batch: Batch = new Map([["vault", vault]]);
+    vault.sharing = shared;
+    if (cutoff !== undefined) vault.cutoff = cutoff;
+    if (shared) {
+      const resume = cutoff === undefined ? at : finiteCut, base = vault.cutoff !== undefined && Number.isFinite(vault.cutoff) ? vault.cutoff : resume;
+      if (resume === undefined) delete vault.resumeAt;
+      else vault.resumeAt = resume;
+      const through = base !== undefined ? addDays(new Date(base).toISOString().slice(0, 10) as Day, 1) : undefined;
+      const moved = await this.#privatize(vault, batch, through);
+      await this.#store.write(batch);
+      return moved;
+    }
+    delete vault.resumeAt;
+    await this.#privatize(vault, batch);
+    await this.#store.write(batch);
+    return true;
+  }
+
+  async #privatize(vault: Vault, batch: Batch, throughDay?: string): Promise<boolean> {
+    let moved = false;
+    for (const [key, tally] of await this.#store.range<Tally>("day/")) {
+      if (!key.endsWith("/s") || (throughDay !== undefined && tally.day > throughDay)) continue;
+      moved = true;
+      const id = key.slice(4), pid = bucket(tally.day, true), pkey = "day/" + pid;
+      const priorP = batch.get(pkey) as Tally | undefined ?? await this.#store.get<Tally>(pkey);
+      const sum = (a?: number, b?: number) => (a ?? 0) + (b ?? 0) || undefined;
+      const merged: Tally = {
+        day: tally.day, apart: true, hours: (priorP?.hours ?? Array<number>(24).fill(0)).map((n, i) => n + (tally.hours[i] ?? 0)),
+        ...sum(priorP?.changes, tally.changes) !== undefined && { changes: (priorP?.changes ?? 0) + (tally.changes ?? 0) },
+        ...sum(priorP?.attachments, tally.attachments) !== undefined && { attachments: (priorP?.attachments ?? 0) + (tally.attachments ?? 0) },
+        ...(priorP?.arrived || tally.arrived) && { arrived: {
+          notes: (priorP?.arrived?.notes ?? 0) + (tally.arrived?.notes ?? 0),
+          words: (priorP?.arrived?.words ?? 0) + (tally.arrived?.words ?? 0),
+          cut: (priorP?.arrived?.cut ?? 0) + (tally.arrived?.cut ?? 0),
+        } },
+        ...(priorP?.since || tally.since) && { since: priorP?.since && tally.since ? (priorP.since < tally.since ? priorP.since : tally.since) : priorP?.since ?? tally.since },
+      };
+      batch.set(pkey, merged);
+      batch.set("dirty/" + pid, ++vault.mark);
+      batch.set(key, undefined);
+      batch.set("dirty/" + id, undefined);
+      for (const [dkey, detail] of await this.#store.range<Detail>("detail/" + id + "/")) {
+        const pk = "detail/" + pid + "/" + detail.note, existing = batch.get(pk) as Detail | undefined ?? await this.#store.get<Detail>(pk);
+        batch.set(pk, joinDetail(existing, detail));
+        batch.set(dkey, undefined);
+      }
+    }
+    return moved;
   }
 
   async begin(day: Day, at: string, apart: boolean) {

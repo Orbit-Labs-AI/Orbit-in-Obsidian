@@ -40,7 +40,7 @@ step("a note that can't be tidied says what is in the way, and one press opens i
 step("Obsidian is killed in the middle of 300 notes: each is on one of its two sides, and the next start finishes the run", async () => {
   await hand.run(() => (window as any).app.vault.setConfig("settingsPopoutWindow", false));
   await call("config.open", { page: "maintenance" });
-  await hand.reach("tidying in Maintenance", () => [...document.querySelectorAll("button")].find(one => one.innerText.includes("Tidy the properties of notes")));
+  await hand.pressRow("Tidy the properties of notes");
   await hand.until("the preview", () => document.body.innerText.includes("Tidy 300 notes"));
   assert.ok(await hand.run(() => {
     const button = [...document.querySelectorAll("button")].find(one => one.innerText.trim() === "Tidy 300 notes")!;

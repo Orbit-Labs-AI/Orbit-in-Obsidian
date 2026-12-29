@@ -15,7 +15,7 @@ Sums up errors and use on this device and sends the sums in the background, neve
 
 ### Send usage data (`telemetry.send`)
 
-Helps us find what fails and what is slow; switching it off stops it at once.
+Sends Orbit's makers how often things are used and what failed, to find what breaks and what is slow. It never contains note text, titles, paths or names; switching it off stops it at once.
 
 | Property | Value |
 | --- | --- |
