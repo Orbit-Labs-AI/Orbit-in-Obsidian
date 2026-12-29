@@ -1,4 +1,4 @@
-import { kinds, layouts, type BoardView, type KindData } from "../../../contracts/board.ts"
+import { kinds, layouts, refreshBoard, type BoardView, type KindData } from "../../../contracts/board.ts"
 import { createTask } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
@@ -6,7 +6,10 @@ import {
 } from "../../../ui/index.ts"
 import type { BoardCache } from "../cache.ts"
 import { KindBoard, kindSwitchLines, scopedStay, type KindInitial } from "../kind.ts"
+import { placeLines } from "./belongs.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
+import { fieldsOfPlace } from "../belongs.ts"
+import { BoxFold, BoxReading } from "./boxes.ts"
 import { edit, steps } from "./change.ts"
 import { ChosenBar } from "./chosen.ts"
 import { closedLines, displayTool } from "./display.ts"
@@ -22,7 +25,7 @@ import { phoneInboxLine, viewBeside, viewsLines, ViewNews } from "./views.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
-  first: ["写下第一项任务，按回车", "Write the first task and press Enter"], firstLabel: ["第一项任务", "The first task"], nothing: ["今天没有要处理的事", "Nothing for today"], fits: ["没有符合的任务", "No task fits"], closed: ["没有未完成的任务", "No task is open"], clear: ["全部清除", "Clear all"],
+  first: ["写下第一项任务，按回车", "Write the first task and press Enter"], firstLabel: ["第一项任务", "The first task"], nothing: ["今天没有要处理的事", "Nothing for today"], fits: ["没有符合的任务", "No task fits"], closed: ["没有未完成的任务", "No task is open"], none: ["这里还没有任务", "No task here yet"], clear: ["全部清除", "Clear all"],
   open: ["看全部任务", "See all tasks"], retry: ["重试", "Try again"],
   showDone: ["显示已完成的", "Show finished ones"], showCanceled: ["显示已取消的", "Show canceled ones"], showArchived: ["显示已归档的", "Show archived ones"],
 } as const satisfies Record<string, Words>
@@ -30,15 +33,13 @@ const words = {
 const SIGNS: Readonly<Record<string, string>> = { today: "sun", list: "list", table: "table", columns: "square-kanban" }
 const KEYS: Readonly<Record<string, "due" | "assignees" | "project">> = { d: "due", a: "assignees", p: "project" }
 
-const narrowed = ({ view }: Board) => view.value.search !== undefined || view.value.filters !== undefined
-
 const First = component({
   id: "board-first", name: ["第一项任务", "The first task"], purpose: ["还没有任务时，写一行就能新建。", "Where there are no tasks yet, one line makes the first."],
   props: { board: s.own<Board>() }, words, role: "group", keys: [{ press: "Enter", does: ["新建", "Makes it"] }], states: { rest: ["空着", "Empty"] },
 }, ui => {
   const title = state("")
   return ({ board }) => h(PlainField, { label: words.firstLabel, placeholder: words.first, value: title, kind: "words", clears: true, onCommit: async (typed: string) => {
-    if (typed.trim()) await board.stay.call(createTask, { title: typed.trim() })
+    if (typed.trim()) await board.stay.call(createTask, { title: typed.trim(), ...await board.here() })
   } })
 })
 
@@ -51,7 +52,8 @@ const Shown = component({
   const lanes = new Lanes(rows)
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, exits: [{ label: words.open, onPress: () => board.show("list") }] })
-    : narrowed(board) ? h(EmptyState, { reason: words.fits, kind: "filtered", exits: [{ label: words.clear, onPress: () => board.clear() }] })
+    : board.view.value.search || Object.keys(board.view.value.filters ?? {}).some(field => !fieldsOfPlace(board.at.value).includes(field)) ? h(EmptyState, { reason: words.fits, kind: "filtered", exits: [{ label: words.clear, onPress: () => board.clear() }] })
+    : !Object.values(board.shown.value!.hidden).some(n => typeof n === "number" && n > 0) ? h(EmptyState, { reason: words.none })
     : h(EmptyState, { reason: words.closed, exits: [board.shown.value!.hidden.done ? { label: words.showDone, onPress: () => board.set({ done: "all" }) } : board.shown.value!.hidden.canceled ? { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) } : { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }] })
   return () => {
     const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value, failed = board.loadFailed.value
@@ -88,7 +90,7 @@ const BoardPage = component({
   const { surface, device, around, cache, keepInput, onSelectKind } = ui.props.peek(), life = ui.life
   const stay = scopedStay(surface, life, around)
   const board = new Board({ ...surface, stay, life }, device, around, cache, keepInput ? undefined : null)
-  const { ground } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek()), timedOut = state(false)
+  const { ground } = board.surface, rows = new Rows(board), boxes = new BoxReading(board, life), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek()), timedOut = state(false)
   const otherKinds = state<readonly KindData[]>([])
   life.effect(() => { if (board.shown.value && board.code.value && board.guests.value && timedOut.peek()) timedOut.value = false })
   life.own(board.stay.items(kinds, all => { otherKinds.value = all.map(one => one.data) }))
@@ -131,8 +133,9 @@ const BoardPage = component({
         more.push(...today ? [{ ...filter, section: "change" as const }] : closedLines(board))
         const extra = (board.phone.value || board.layout.value === "table") && additionally(board)
         if (extra) more.push({ id: "board.extra", ...extra })
-        more.push(...board.menu().map((line): Line => ({ ...line, section: "share" })))
+        more.push(...board.menu().filter(line => line.id !== "board.refresh-menu").map((line): Line => ({ ...line, section: "share" })))
       }
+      more.push(...placeLines(board), { id: refreshBoard.id, label: pair(refreshBoard.name), icon: "refresh-cw", section: "other", onPress: () => board.stay.call(refreshBoard, {}) })
       if (all) more.push({ id: "board.trash", label: fill(trashWords.deleted, { n: all }), icon: "trash-2", onPress: () => { board.trash.value = TRASH_STEP } })
       return more
     }
@@ -147,9 +150,9 @@ const BoardPage = component({
       wide: !today && (board.layout.value === "columns" || board.guest.value != null),
       ...some && { tools: today ? [] : [filter, ...display ? [display] : []], find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
       ...!board.loadFailed.value && !timedOut.value && { act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() } },
-      ...some && !today && { counts: counts() }, ...(some || all || phoneInbox) && { more },
+      ...some && !today && { counts: counts() }, more,
       foot: board.chosen.value.size > 0 ? h(ChosenBar, { board, rows }) : h(Foot, { board }),
-    }, h(Faults, { board }), h(Shown, { board, rows, timedOut }))
+    }, h(Faults, { board }), h(Shown, { board, rows, timedOut }), h(BoxFold, { reading: boxes }))
   }
 })
 

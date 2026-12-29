@@ -50,6 +50,8 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review. Shared answers can use relevant lent sentences without exposing private sources, details or state errors.
 - Private chat summaries now cite the selected memories instead of relying on automatic matches. Shared questions exclude those selections.
 - When a colleague’s device reaches its daily request limit, the receipt names the colleague and tells you to try again after local midnight.
+- Undoing a checkbox on the board now leaves similar lines and later edits untouched.
+- Copied board links no longer include private note or folder names or keys. Orbit tells you when it leaves out a filter.
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
 - After local storage is cleared, Orbit waits for you to choose an identity even if the vault has only one author. It warns about missing local drafts and no longer opens that author’s private records automatically.
 

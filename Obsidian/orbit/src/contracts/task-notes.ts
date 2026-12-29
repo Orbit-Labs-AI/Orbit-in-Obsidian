@@ -10,8 +10,9 @@ export const writePage = operation({
 
 export const file = key("file", { zh: "笔记编号", en: "The lasting key of the note" });
 export const at = text(40, { zh: "读取时这一行的指纹", en: "Fingerprint of the line as read" });
+const position = whole(0, 1_000_000_000, { en: "Start of the line in the note", zh: "这一行在笔记中的起始位置" });
 const checkbox = {
-  at, title: text(2_000), ticked: flag(), repeats: flag(), priority: one(["none", "low", "medium", "high", "urgent"]),
+  at, position, flipped: text(40, { en: "Fingerprint after toggling only the checkbox", zh: "只切换勾选状态后的行指纹" }), title: text(2_000), ticked: flag(), repeats: flag(), priority: one(["none", "low", "medium", "high", "urgent"]),
   due: orNull(day()), names: list(text(80), 100), parent: orNull(key("task")),
 } as const;
 const box = shape(checkbox);
@@ -20,7 +21,10 @@ export const listCheckboxes = operation({
   name: { zh: "列出已登记笔记中的复选框", en: "List checkboxes in registered notes" },
   what: { zh: "按需读取一页。即使这一页为空，只要 more 不为空就还有笔记可查。", en: "Read one bounded page. Even on an empty page, a non-null more means there are notes left to read." },
   input: shape({ marked: maybe(flag()), after: maybe(text(300)) }),
-  output: shape({ rows: list(shape({ file, ...checkbox }), 100), more: orNull(text(300)) }),
+  output: shape({
+    rows: list(shape({ file, ...checkbox }), 100), more: orNull(text(300)),
+    read: whole(0, 1_000_000, { zh: "到这一页为止读过几篇笔记", en: "How many notes have been read up to this page" }), notes: whole(0, 1_000_000, { zh: "一共几篇", en: "How many there are" }),
+  }),
   says: (_, language) => language === "zh" ? "列出笔记中的复选框" : "List checkboxes in notes",
 });
 export const checkboxes = operation({
@@ -35,7 +39,7 @@ export const updateCheckbox = operation({
   id: "task.update-checkbox", feature: "task.checkbox", does: "reach", agent: "may", resumes: true,
   name: { zh: "修改复选框", en: "Change a checkbox" },
   what: { zh: "只改一个普通复选框的勾选或文字。重复项交给 Tasks 插件。", en: "Tick or reword one plain checkbox. The Tasks plugin alone handles repetition." },
-  input: shape({ file, at, ticked: maybe(flag()), words: maybe(text(2_000)) }),
+  input: shape({ file, at, position: maybe(position), ticked: maybe(flag()), words: maybe(text(2_000)) }),
   says: ({ file, words }, language, name) => (language === "zh" ? "修改复选框：" : "Change a checkbox in ") + name(file) + (words ? ": " + words : ""),
 });
 const task = key("task");

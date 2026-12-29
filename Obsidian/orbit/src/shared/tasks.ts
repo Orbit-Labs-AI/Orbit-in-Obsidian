@@ -2,6 +2,7 @@ import type { DeletedPlace, Prerequisite, Related, Remainder as Place, Task, Tas
 import type { ProjectKey as Project } from "../contracts/project.ts";
 import type { Day as CalendarDay } from "./day.ts";
 import { workingDayStepper } from "./days/index.ts";
+import { fileOfPlace } from "./passage/rules.ts";
 import { rankKey } from "./rank.ts";
 import { readGraph, type GraphRead, type GraphTask, type MissingYears, type WorkingDay } from "./graph/read.ts";
 
@@ -36,6 +37,16 @@ function add<K>(map: Map<K, Key[]>, at: K, key: Key) {
 }
 
 export const closed = (row: Pick<Row, "status">) => row.status === "done" || row.status === "canceled";
+
+/** The notes that a task has to do with, each once: the one it lives in, those it is about, and those that its words point to. */
+export function notesOf({ home, files, names }: Pick<Task, "home" | "files" | "names">): readonly Task["files"][number][] {
+  const found = new Set(home ? [home.file, ...files] : files);
+  for (const on of Object.values(names)) {
+    if (on.to === "file") found.add(on.file);
+    if (on.to === "place" && on.place.startsWith("file:")) found.add(fileOfPlace(on.place));
+  }
+  return [...found];
+}
 
 const SHOWN_LEFT = 5;
 
