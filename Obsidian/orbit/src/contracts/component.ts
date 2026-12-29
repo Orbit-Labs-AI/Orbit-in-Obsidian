@@ -36,6 +36,8 @@ export interface BlockLine<T = unknown> {
   readonly needed?: true;
   readonly without?: Words;
   readonly teamOnly?: true;
+  /** Changes only how the block looks. A mistake here is named, and the block is drawn as if the line were missing. */
+  readonly look?: true;
 }
 export type BlockLines = Readonly<Record<string, BlockLine<any>>>;
 export type Values = Readonly<Record<string, unknown>>;
@@ -48,8 +50,8 @@ export interface Finding {
   readonly from: number;
   readonly to: number;
   readonly code: FindingCode;
-  /** `wrong`: the block is not drawn. `loose`: understood for certain, written differently. */
-  readonly level: "wrong" | "loose";
+  /** `wrong`: the block is not drawn. `skipped`: it is drawn without this line. `loose`: understood for certain, written differently. */
+  readonly level: "wrong" | "skipped" | "loose";
   readonly says: Words;
   readonly repair?: Repair;
 }
@@ -281,7 +283,7 @@ const findingCodes = [
 ] as const satisfies readonly [FindingCode, ...FindingCode[]];
 const finding = shape({
   line,
-  level: one({ wrong: { zh: "看不懂，块不会画出来", en: "Not understood; the block isn't drawn" }, loose: { zh: "看得懂，建议换个写法", en: "Understood, better written otherwise" } }),
+  level: one({ wrong: { zh: "看不懂，块不会画出来", en: "Not understood; the block isn't drawn" }, skipped: { zh: "看不懂，画的时候没有算上这一行", en: "Not understood; the block is drawn without this line" }, loose: { zh: "看得懂，建议换个写法", en: "Understood, better written otherwise" } }),
   code: one(findingCodes),
   says: text(1_000, { zh: "哪里不对，该怎么写", en: "What is wrong and what to write" }),
   to: maybe(orNull(text(limits.characters)), { zh: "建议换成的整行；null 是删去这一行", en: "The whole line to write instead; null takes it out" }),
