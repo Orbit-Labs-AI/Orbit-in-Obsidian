@@ -1,16 +1,10 @@
 @layer orbit.parts {
   .orbit-thread {
     position: relative;
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-block-size: 0;
+    flex: none;
     inline-size: 100%;
+    overflow-anchor: none;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-thread:only-child {
-    block-size: 100%;
   }
 
   .orbit-thread-head {
@@ -24,17 +18,59 @@
     border-bottom: 1px solid var(--orbit-line);
   }
 
-  .orbit-thread-passage {
+  .orbit-thread-passages {
     flex: 1 1 200px;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 8px;
+    flex-direction: column;
+    gap: 4px;
     min-inline-size: 0;
+    max-block-size: 40vh;
+    overflow-y: auto;
+    padding: 0 0 0 6px;
+    list-style: none;
   }
 
-  .orbit-thread-passage[data-state="detached"] {
-    flex: 1 1 100%;
+  .orbit-thread-passage-line,
+  .orbit-thread-passage-note {
+    display: flex;
+    align-items: start;
+    justify-content: space-between;
+    gap: 4px 8px;
+  }
+
+  @media (hover: none) {
+    .orbit-thread-passage-line {
+      flex-wrap: wrap;
+    }
+
+    .orbit-thread-passage-line > .orbit-unfolding-action {
+      flex: none;
+      margin-inline-start: auto;
+    }
+  }
+
+  .orbit-thread-passage-note {
+    flex-wrap: wrap;
+    align-items: center;
+    padding-inline-start: 22px;
+  }
+
+  .orbit-thread-passage-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    text-align: start;
+    white-space: pre-line;
+  }
+
+  .orbit-thread-passage-says {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-thread-passage-btn[data-still] {
+    cursor: auto;
   }
 
   .orbit-thread-passage-btn,
@@ -52,7 +88,7 @@
     cursor: pointer;
   }
 
-  .orbit-thread-passage-btn:hover,
+  .orbit-thread-passage-btn:not([data-still]):hover,
   .orbit-thread-quote:hover {
     background: var(--orbit-near);
     color: var(--orbit-ink);
@@ -68,21 +104,15 @@
   }
 
   .orbit-thread-stream {
-    flex: 1 1 auto;
-    min-block-size: 0;
-    overflow-y: auto;
-    overflow-anchor: none;
-    padding-block: 4px;
-    display: flex;
-    flex-direction: column;
+    position: relative;
   }
 
-  .orbit-thread-spacer {
-    flex: none;
+  .orbit-thread-item[data-away] {
+    position: absolute;
+    inset-inline: 0;
   }
 
   .orbit-thread-item {
-    flex: none;
     display: grid;
     gap: 8px;
     padding-block: 7px;
@@ -105,7 +135,6 @@
   }
 
   .orbit-thread-entry {
-    flex: none;
     display: grid;
     gap: 6px;
     padding: 4px 0;
@@ -115,9 +144,28 @@
   .orbit-thread-entry-head {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     gap: 4px 10px;
     font-size: var(--orbit-side);
+  }
+
+  @media (hover: none) {
+    .orbit-thread-entry-head:has(.orbit-thread-entry-actions) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .orbit-thread-entry-actions {
+      grid-column: 2;
+      grid-row: 1 / 3;
+      flex-wrap: nowrap;
+    }
+  }
+
+  .orbit-thread-entry[data-author="status"] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    color: var(--orbit-soft);
   }
 
   .orbit-thread-time {
@@ -128,6 +176,27 @@
   .orbit-thread-entry-actions {
     align-self: center;
     margin-inline-start: auto;
+    margin-block: -6px;
+    gap: 2px;
+  }
+
+  .orbit-thread-entry-action {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  @media (hover: hover) {
+    .orbit-thread-entry-action[data-quiet] {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--orbit-quick);
+    }
+
+    .orbit-thread-entry:is(:hover, :focus-within) .orbit-thread-entry-action[data-quiet],
+    .orbit-thread-entry-action[data-quiet]:has(:is([aria-expanded="true"], [aria-pressed="true"], [aria-busy="true"])) {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
 
   .orbit-thread-writing {
@@ -271,7 +340,13 @@
   }
 
   .orbit-thread-foot {
-    flex: none;
+    position: sticky;
+    --orbit-thread-inset: 0px;
+    inset-block-end: calc(-1 * var(--orbit-thread-inset));
+    margin-block-end: calc(-1 * var(--orbit-thread-inset));
+    padding-block-end: var(--orbit-thread-inset);
+    z-index: 1;
+    background: var(--orbit-ground);
     display: grid;
     gap: 6px;
     padding-block-start: 8px;
