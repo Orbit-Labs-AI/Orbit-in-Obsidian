@@ -44,7 +44,7 @@ export function poll(row: Decision, look: Evidence, now: number, who?: Who) {
   const options = row.options.map(({ id, words }) => ({ id, label: words }));
   const mode = row.several ? "multiple" : "single", quorum = row.quorum ?? 1;
   const ballots: BallotEvent[] = [], extensions: ExtensionAct[] = [];
-  let incomplete = blocked(row) || !owner;
+  let incomplete = blocked(row) || !owner || Boolean(row.missingPack);
   for (const [voter, casts] of Object.entries(row.ballots)) {
     const by = authorOf(look.wrote(decisions, row.key, "ballots", voter));
     if (!by || by.agent || by.person !== voter) { incomplete = true; continue; }
