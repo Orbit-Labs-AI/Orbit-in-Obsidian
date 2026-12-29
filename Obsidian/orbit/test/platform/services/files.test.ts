@@ -147,7 +147,7 @@ test("page creation and replacement are reserved for docmodel, including mixed-c
   const mem = new MemoryFiles({
     clock: new Device(new World(9), []).clock, emit() {}, signal: new AbortController().signal,
   });
-  for (const path of ["note.md", "folder/note.Md", "page.markdown"]) {
+  for (const path of ["note.md", "folder/note.Md", "page.markdown", "note.md.", "note.md ", "note.md\u200c"]) {
     await assert.rejects(mem.service.write(path, null, "new"), { code: "forbidden" });
     assert.equal(mem.service.get(path), undefined);
     mem.seed(path, "draft");
@@ -226,5 +226,46 @@ test("a note is made only by the document model, and only where none is; nobody 
   await assert.rejects(as("docmodel").write("Orbit/Tasks.md", "first", "second"), { code: "forbidden" });
   await assert.rejects(as("docmodel").write("../Tasks.md", null, "x"), { code: "invalid" });
   assert.equal(await mem.service.read("Orbit/Tasks.md"), "first");
+  for (const target of ["Orbit/log/1.md", "Orbit/private/Tasks.md", "ORBIT/Tasks.md", ".obsidian/Tasks.md"]) {
+    await assert.rejects(as("docmodel").write(target, null, "x"), { code: "forbidden" });
+  }
   stop.abort();
+});
+
+test("file access rejects absolute, UNC, drive, traversal, control and protected paths across read, bytes, write, move and trash", { tags: ["host.safe-path"] }, async () => {
+  const mem = new MemoryFiles({
+    clock: new Device(new World(34), []).clock,
+    emit: () => {},
+    signal: new AbortController().signal,
+  });
+  mem.seed("Notes/ok.txt", "ok");
+  mem.seed("Notes/Why?.md", "local-punctuation");
+  mem.seed("Private/diary.md", "local-private");
+  mem.seed(".obsidian/app.json", "{}");
+  mem.seed(".git/config", "[core]");
+  mem.seed("Orbit/log/1.jsonl", "{}");
+
+  assert.equal(await mem.service.read("Notes/Why?.md"), "local-punctuation");
+  assert.equal(await mem.service.read("Private/diary.md"), "local-private");
+  assert.equal(mem.service.get(".obsidian/app.json"), undefined);
+  assert.equal(mem.service.get(".git/config"), undefined);
+  assert.equal(mem.service.get("Orbit/log/1.jsonl"), undefined);
+  assert.equal([...mem.service.all()].some(item => item.path.startsWith(".obsidian") || item.path.startsWith(".git") || item.path.startsWith("Orbit")), false);
+
+  for (const invalid of ["/etc/passwd", "\\Windows\\win.ini", "\\\\server\\share\\a.txt", "//server/share/a.txt", "C:a.txt", "C:\\a.txt", "../outside.txt", "Notes/a\0b.txt", "Notes/a:stream"]) {
+    await assert.rejects(mem.service.read(invalid), { code: "invalid" }, invalid);
+    await assert.rejects(mem.service.bytes(invalid), { code: "invalid" }, invalid);
+    await assert.rejects(mem.service.write(invalid, null, "x"), { code: "invalid" }, invalid);
+    await assert.rejects(mem.service.move("Notes/ok.txt", invalid), { code: "invalid" }, invalid);
+    await assert.rejects(mem.service.move(invalid, "Notes/dest.txt"), { code: "invalid" }, invalid);
+    await assert.rejects(mem.service.trash(invalid), { code: "invalid" }, invalid);
+  }
+  for (const hidden of [".obsidian/app.json", ".OBSIDIAN./app.json", ".git/config", "sub/.git/HEAD", "Orbit/log/1.jsonl", "ORBIT /Tasks.md"]) {
+    await assert.rejects(mem.service.read(hidden), { code: "forbidden" }, hidden);
+    await assert.rejects(mem.service.bytes(hidden), { code: "forbidden" }, hidden);
+    await assert.rejects(mem.service.write(hidden, null, "x"), { code: "forbidden" }, hidden);
+    await assert.rejects(mem.service.move("Notes/ok.txt", hidden), { code: "forbidden" }, hidden);
+    await assert.rejects(mem.service.move(hidden, "Notes/dest.txt"), { code: "forbidden" }, hidden);
+    await assert.rejects(mem.service.trash(hidden), { code: "forbidden" }, hidden);
+  }
 });

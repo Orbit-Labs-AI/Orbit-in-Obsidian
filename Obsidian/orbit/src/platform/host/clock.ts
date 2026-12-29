@@ -14,19 +14,35 @@ export function lacks(): Name | null {
 
 export function clock(win: EventTarget, page: EventTarget & { hidden?: boolean }, life: AbortSignal, mobile = false): Clock {
   const listeners = new Set<() => void>();
+  const frames = new Set<() => void>();
   const offset = () => Date.now() - performance.now();
   let last = offset(), zone = new Date().getTimezoneOffset();
-  function wake() {
+  let hidden = Boolean(page.hidden), wokeAt = -Infinity;
+
+  function wake(event: Event) {
+    if (life.aborted) return;
+    if (page.hidden) {
+      hidden = true;
+      for (const finish of frames) finish();
+      return;
+    }
+    const now = Date.now(), nextZone = new Date().getTimezoneOffset();
+    const changed = event.type === "timechange" || event.type === "timezonechange"
+      || nextZone !== zone || Math.abs(offset() - last) > 1000;
+    if (!hidden && !changed) {
+      if (event.type === "visibilitychange" && !mobile) return;
+      if (now >= wokeAt && now - wokeAt < 250) return;
+    }
+    hidden = false;
+    wokeAt = now;
     last = offset();
-    zone = new Date().getTimezoneOffset();
-    for (const tell of [...listeners]) tell();
+    zone = nextZone;
+    for (const tell of [...listeners]) if (listeners.has(tell) && !life.aborted) tell();
   }
+
   const options = { signal: life };
-  for (const event of ["pageshow", "timechange", "timezonechange"]) win.addEventListener(event, wake, options);
-  page.addEventListener("resume", wake, options);
-  const check = () => { if (Math.abs(offset() - last) > 1000 || new Date().getTimezoneOffset() !== zone) wake(); };
-  page.addEventListener("visibilitychange", () => { if (!page.hidden) mobile ? wake() : check(); }, options);
-  win.addEventListener("focus", check, options);
+  for (const event of ["pageshow", "timechange", "timezonechange", "focus", "online"]) win.addEventListener(event, wake, options);
+  for (const event of ["resume", "visibilitychange"]) page.addEventListener(event, wake, options);
 
   function schedule(signal: AbortSignal, start: (done: () => void) => () => void) {
     return new Promise<void>(resolve => {
@@ -56,10 +72,13 @@ export function clock(win: EventTarget, page: EventTarget & { hidden?: boolean }
       AbortSignal.any([life, signal]).addEventListener("abort", () => listeners.delete(tell), { once: true });
     },
     frame: () => schedule(life, page.hidden ? timeout(0) : done => {
-      const id = requestAnimationFrame(done);
-      return () => cancelAnimationFrame(id);
+      const finish = () => { frames.delete(cancel); done(); };
+      const id = requestAnimationFrame(finish);
+      const cancel = () => { cancelAnimationFrame(id); finish(); };
+      frames.add(cancel);
+      return cancel;
     }),
-    idle: () => schedule(life, typeof requestIdleCallback === "undefined" ? timeout(0) : done => {
+    idle: () => schedule(life, page.hidden || typeof requestIdleCallback === "undefined" ? timeout(0) : done => {
       const id = requestIdleCallback(done, { timeout: 1000 });
       return () => cancelIdleCallback(id);
     }),

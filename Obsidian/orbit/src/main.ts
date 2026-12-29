@@ -182,6 +182,7 @@ export default class OrbitPlugin extends Plugin {
       }
       const pages = createObsidianPages({
         app: this.app,
+        clock: services.clock,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
         protection: services.protection,
@@ -232,7 +233,7 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);

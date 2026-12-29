@@ -195,14 +195,22 @@ async function testSurroundings(host, desktop) {
       }
       window.app.changeTheme(beforeDark ? "obsidian" : "moonstone");
       await new Promise(r => setTimeout(r, 100));
-      return { beforeDark, afterDark, changesCount: changes.length, popoutChecked };
+      const { form, platform, macKeys } = surroundings.service;
+      return { beforeDark, afterDark, changesCount: changes.length, popoutChecked, form, platform, macKeys };
     } finally {
       plugin.services.bridge.emit = orig;
     }
   }, desktop);
   assert.notEqual(result.beforeDark, result.afterDark);
   assert.ok(result.changesCount >= 1);
-  if (desktop) assert.equal(result.popoutChecked, true);
+  if (desktop) {
+    assert.equal(result.popoutChecked, true);
+    assert.equal(result.form, "computer");
+    assert.equal(result.macKeys, result.platform === "mac");
+  } else {
+    assert.ok(["tablet", "phone"].includes(result.form));
+    assert.equal(result.platform, result.form);
+  }
 }
 
 async function testOpenAnswer(host, serverBase, desktop) {
@@ -336,7 +344,7 @@ async function testNetSecretsClipboardLeaving(host, serverBase, desktop) {
 }
 
 async function testDesktopProcessesAndPrinting(host) {
-  const result = await host.eval(async () => {
+  const result = await host.eval(async ({ program, fixture }) => {
     const plugin = window.app.plugins.plugins.orbit;
     const { processes, printing } = plugin.services;
     const runRes = await processes.service.run({
@@ -346,8 +354,7 @@ async function testDesktopProcessesAndPrinting(host) {
     const outText = new TextDecoder().decode(runRes.out).trim();
 
     const sleeper = processes.service.open({
-      program: "/bin/sh",
-      args: ["-c", "echo $$; exec sleep 60"],
+      program, args: [fixture, "stubborn"],
     }, new AbortController().signal);
     const first = await sleeper.out[Symbol.asyncIterator]().next();
     const spawnedPid = Number(new TextDecoder().decode(first.value).trim());
@@ -371,7 +378,7 @@ async function testDesktopProcessesAndPrinting(host) {
       pdfHeader,
       printingActive: printing?.activeCount ?? 0,
     };
-  });
+  }, { program: process.execPath, fixture: join(import.meta.dirname, "../desktop/program.mjs") });
 
   assert.equal(result.code, 0);
   assert.equal(result.outText, "orbit-process-ok");

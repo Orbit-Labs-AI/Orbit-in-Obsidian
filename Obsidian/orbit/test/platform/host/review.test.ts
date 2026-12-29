@@ -534,7 +534,8 @@ test("restoring a second profile neither lists nor opens the first person's kept
   const { keepVersion, listVersions, readVersion } = await import("../../../src/platform/host/versions.ts");
   const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
   const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
-  const sync = createObsidianSyncAdapter({ app, clock: createFakeClock() });
+  const time = createFakeClock();
+  const sync = createObsidianSyncAdapter({ app, clock: time });
   t.after(() => sync.dispose());
   const now = new World(3).now;
   let first = "";
@@ -544,7 +545,7 @@ test("restoring a second profile neither lists nor opens the first person's kept
       assert.equal(active.length, 1);
       rows.set(active[0]!, person);
     }
-    const session = start(app, [], first ? {} : { person }, () => {}, { language: "en", sync, restart: () => assert.fail("unexpected restart") });
+    const session = start(app, [], first ? {} : { person }, () => {}, { language: "en", sync, clock: time, device: { platform: "phone", form: "phone", system: "ios", macKeys: true }, restart: () => assert.fail("unexpected restart") });
     try {
       const { host } = await session.ready;
       assert.equal(host.person.id, person);
