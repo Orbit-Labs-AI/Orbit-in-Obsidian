@@ -77,6 +77,7 @@
 @import "../modules/review/ask-dialog.css";
 @import "../modules/review/panes.css";
 @import "../modules/diagram/styles.css";
+@import "../modules/cite/styles.css";
 @import "../modules/mention/buttons.css";
 @import "../modules/lint/styles.css";
 @import "../modules/embed/link.css";
