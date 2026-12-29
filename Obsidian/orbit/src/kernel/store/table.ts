@@ -205,16 +205,20 @@ export class Table {
       new Set(then.map(one => this.name(one === "this" ? head.stamp.act : one))))).map(([key]) => key).sort();
   }
   compare(path: string, a: Head, b: Head): number {
-    const field = first(path), far = this.of.furthest?.[field], member = field !== path && this.#fields.get(field)?.merges !== "persons";
+    const field = first(path), far = this.of.furthest?.[field];
+    const person = this.#fields.get(field)?.merges === "persons", member = field !== path && !person;
     if (a.stamp.old || b.stamp.old) {
       if (!a.stamp.old || !b.stamp.old) return a.stamp.old ? 1 : -1;
       const order = this.of.oldRights?.[field];
       if (Array.isArray(order)) return order.indexOf(b.value) - order.indexOf(a.value) || this.#order.compare(a.stamp, b.stamp);
       if (order === "remove" && member) return Number(b.value === null) - Number(a.value === null);
     }
+    const left = a.stamp.at ?? "", right = b.stamp.at ?? "";
     return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
       || (member ? Number(a.value === null) - Number(b.value === null) : 0)
-      || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent) || this.#order.compare(b.stamp, a.stamp);
+      || Number(!!a.stamp.by?.agent) - Number(!!b.stamp.by?.agent)
+      || (person && left !== right ? left > right ? -1 : 1 : 0)
+      || this.#order.compare(b.stamp, a.stamp);
   }
   #stands(id: string, head: Head): boolean { return !head.unreadable && !this.#since(id, head).length; }
   standing(id: string, path: string): Head | undefined { return this.heads(id, path).find(head => this.#stands(id, head)); }
