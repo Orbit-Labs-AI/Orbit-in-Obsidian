@@ -157,12 +157,25 @@ try {
     { host: "here", items: here, work: () => desktop(stage, "here", 2, here) },
     { host: "pair", items: [...ALL_JOURNEYS, "day-of-work"].map(part => ({ ...pair, part })), work: () => twoHosts(stage) },
   ];
-  const jobs = lanes.map(async lane => {
-    try { return await lane.work(); }
-    catch (error) { return lane.items.map(item => missing(item, String(error), lane.host)); }
+  const partial = lanes.map(lane => lane.items.map(item => missing(item, "Still running", lane.host)));
+  let rejected = false;
+  const snapshot = (pending: boolean) => publish({
+    output, dir, checks: partial.flat(), commit, base, start, times, changed, unchanged: plan.unchanged, pending,
   });
-  const checks = (await Promise.all(jobs)).flat();
-  const ready = publish({ output, dir, checks, commit, base, start, times, changed, unchanged: plan.unchanged });
+  const settled = await Promise.allSettled(lanes.map(async (lane, index) => {
+    try {
+      partial[index] = await lane.work();
+    } catch (error) {
+      partial[index] = lane.items.map(item => missing(item, String(error), lane.host));
+    }
+    if (!rejected && partial[index]!.some(item => item.state === "failed")) {
+      rejected = true;
+      snapshot(true);
+    }
+  }));
+  const error = settled.find(one => one.status === "rejected");
+  if (error) throw error.reason;
+  const ready = snapshot(false);
   process.exitCode = ready ? 0 : 1;
 } finally {
   off();

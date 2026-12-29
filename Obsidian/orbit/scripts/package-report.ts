@@ -6,7 +6,7 @@ import { summarize, type Evidence, type Result } from "./package-plan.ts";
 
 type Run = {
   output: string; dir: string; checks: Result[]; commit: string; base: string; start: number;
-  changed: string[]; unchanged: AppCase[];
+  changed: string[]; unchanged: AppCase[]; pending?: boolean;
   times: { lane: string; start: number; end: number; activeMs: number }[];
 };
 
@@ -41,7 +41,7 @@ function explain(run: Run, row: Result): Evidence {
     attempt?.pictures.find(one => one.includes("wrong-")) ?? attempt?.pictures.at(-1);
   const check = /^IMPROVED /m.test(log) && !/^REGRESSION/m.test(log) ||
     /^\s*(?:SyntaxError|Error \[ERR_MODULE_NOT_FOUND\])/m.test(log);
-  const kind = check ? "check" : /lost|is now undefined|clipped|lies over it|overlap|beyond the window|unreachable/i.test(expected + " " + actual)
+  const kind = check ? "check" : /lost|is now undefined|clipped|lies over it|overlap|beyond the window|unreachable|\+\s+selection:\s+['"][^'"]+/i.test(expected + " " + actual)
     ? "person" : "unclassified";
   return { expected, actual, at: line ?? row.file, page: scope, lastChange, kind, ...(picture ? { picture } : {}) };
 }
@@ -86,11 +86,11 @@ export function publish(run: Run) {
   ].join(" · ");
   writeFileSync(join(output, "round.json"), JSON.stringify({ ...meta, durationMs, activeMs, ...summary, checks, skipped, deferred }, null, 2) + "\n");
   writeFileSync(join(output, "round.md"), [
-    "# " + line, "", "Compared with `" + run.base + "`. [Machine-readable result](round.json)", "", ...details,
+    "# " + line, "", ...(run.pending ? ["The package is blocked. Checks marked as still running will update this page.", ""] : []), "Compared with `" + run.base + "`. [Machine-readable result](round.json)", "", ...details,
     "## Deferred", "", ...deferred.map(item => "- " + item), "",
     "## Skipped steps", "", ...skipped.map(step => "- " + inline(step)), "",
     "## Not selected: unchanged", "", ...run.unchanged.map(item => "- `" + inline(label(item)) + "`"), "",
   ].join("\n"));
-  console.log(line + " · " + join(output, "round.md"));
+  if (!run.pending) console.log(line + " · " + join(output, "round.md"));
   return summary.ready;
 }
