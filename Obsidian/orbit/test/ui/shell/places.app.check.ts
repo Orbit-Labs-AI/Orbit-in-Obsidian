@@ -73,6 +73,21 @@ if (scenario === "real") {
     assert.deepEqual([line.includes("board"), line.includes("decision"), line.filter(one => one === "inbox").length, here, stops], [false, true, 1, "board.main", 1], "the page that is open has no line, and the inbox stands once");
     await hand.picture("board");
   });
+  step("with the ribbon in sight the inbox stands there with its number and no longer on the page", async () => {
+    await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      app.vault.setConfig("showRibbon", true);
+      app.workspace.trigger("layout-change");
+      await orbit.me.call(orbit.named("review.submit"), { path: "Lookup.md", note: "Check" }, { press: orbit.press() });
+    });
+    const sign = '.side-dock-ribbon-action[data-orbit-way="inbox.ribbon"]';
+    await hand.until("the number in the ribbon", (sign: string) => Number(document.querySelector<HTMLElement>(sign)?.dataset.orbitCount) > 0, sign);
+    await hand.until("no inbox on the page", () => !document.querySelector('.orbit-page-tool[data-tool="places.inbox.main"]'));
+    assert.equal(await hand.run(() => document.querySelectorAll(".side-dock-ribbon-action[data-orbit-way]").length), 3);
+    await hand.picture("ribbon");
+    await hand.run(() => { const { app } = window as any; app.vault.setConfig("showRibbon", false); app.workspace.trigger("layout-change"); });
+    await hand.until("the inbox on the page again", () => document.querySelector('.orbit-page-tool[data-tool="places.inbox.main"] .orbit-page-count'));
+  });
   step("Board and Decisions give way to each other in one tab, and Back brings each as it was", async () => {
     await go("decision.list");
     await comes("decision.list");
