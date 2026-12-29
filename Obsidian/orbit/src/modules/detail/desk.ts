@@ -189,7 +189,7 @@ export class Desk {
       others.push({ name: other.id, data: other.data, code: other.code ?? await other.load().catch((error: unknown) => { this.ports.report(error); return undefined; }) });
     }
     if (this.#turn !== turn) return false;
-    const page = new Page(this.ports, item, kind.data, code, others, this.#homes.get(kind.data.kind));
+    const page = new Page(this.ports, item, kind.data, code, others, this.#homes);
     await page.ready();
     if (this.#turn !== turn) { await page.leave(); return false; }
     this.at.value = at;
