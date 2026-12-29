@@ -65,11 +65,19 @@ export const stays = [
   { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
   { kind: "operation", id: "agent.drop-answer", gate: "asks", zone: "agent", rule: "irreversible", why: "Device kept-answer deletion has no Undo receipt and permanently discards unwritten answer text." },
   { kind: "operation", id: "agent.place-answer", gate: "never", zone: "agent", rule: "private-to-shared", why: "Places a kept answer that drew on private records or targets a changed passage only after the person decides." },
+  { kind: "operation", id: "anchor.import-passages", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
+  { kind: "operation", id: "anchor.import-passages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "auth.create-account", gate: "never", zone: "talk", rule: "only-person-knows", why: "Connects a billing account with an API key entered by the person in the window." },
   { kind: "operation", id: "auth.delete-account", gate: "never", zone: "talk", rule: "irreversible", why: "Permanently deletes the API key from the system keychain." },
   { kind: "operation", id: "auth.update-account", gate: "never", zone: "talk", rule: "irreversible", why: "Replacing a key permanently overwrites the active key in the system keychain." },
+  { kind: "operation", id: "comment.import-comments", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
+  { kind: "operation", id: "comment.import-comments-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
+  { kind: "operation", id: "comment.import-threads", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
+  { kind: "operation", id: "comment.import-threads-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "decision.conclude", gate: "never", zone: "work", rule: "final-acts", why: "Concludes a decision; one press by a person with Undo." },
   { kind: "operation", id: "decision.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens a concluded decision; opening a final act again stays with a person." },
+  { kind: "operation", id: "decision.vote", gate: "never", zone: "work", rule: "final-acts", why: "Casts or changes the person’s own vote." },
+  { kind: "operation", id: "decision.withdraw-vote", gate: "never", zone: "work", rule: "final-acts", why: "Takes back the person’s own vote." },
   { kind: "operation", id: "editor.age-drafts", gate: "never", zone: "content", rule: "irreversible", why: "Permanently deletes 90-day-old closed device drafts without an Undo receipt." },
   { kind: "operation", id: "editor.delete-draft", gate: "asks", zone: "content", rule: "irreversible", why: "Device draft deletion has no Undo receipt and permanently erases unsent words." },
   { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
@@ -99,8 +107,8 @@ export const stays = [
   { kind: "operation", id: "transfer.keep-both", gate: "never", zone: "core", rule: "only-person-knows", why: "Resolves an ambiguous legacy duplicate-ID collision by importing the second record under a new ID." },
   { kind: "operation", id: "transfer.start", gate: "never", zone: "core", rule: "irreversible", why: "One-time vault takeover importing legacy records and historical authors into the shared store." },
   { kind: "confirm", id: "src/modules/detail/screen.ts#Screen.asked", zone: "work", rule: "irreversible", why: "Closing an unsaved draft when the device cannot store it permanently discards unwritten words." },
-  { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.openRemove", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
-  { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.openRenew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
+  { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.removing", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
+  { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.startingAnew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
 ] as const satisfies readonly StaysAsk[];
 
@@ -113,6 +121,11 @@ export const goes = [
   { kind: "operation", id: "decision.archive", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "decision.delete", gate: "asks", zone: "work", instead: "Change to agent may with Undo; moves to trash." },
   { kind: "operation", id: "decision.restore", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "decision.apply", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
+  { kind: "operation", id: "decision.correct", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
+  { kind: "operation", id: "decision.object", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
+  { kind: "operation", id: "decision.reword", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
+  { kind: "operation", id: "decision.start", gate: "asks", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
   { kind: "operation", id: "detail.copy-link", gate: "never", zone: "work", instead: "Change to agent may; copying a link is not on the person-only list." },
   { kind: "operation", id: "metrics.update-days", gate: "asks", zone: "work", instead: "Change to agent may; routine numeric counts." },
   { kind: "operation", id: "project.archive", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
@@ -129,9 +142,8 @@ export const goes = [
   { kind: "operation", id: "task.delete", gate: "asks", zone: "work", instead: "Change to agent may with Undo; moves to trash." },
   { kind: "operation", id: "task.restore", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "task.set-repeat", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
-  { kind: "confirm", id: "src/modules/board/view/change.ts#deleting", zone: "work", instead: "Delete to trash at once with a quiet Toast naming subtasks and Undo." },
   { kind: "confirm", id: "src/modules/board/view/views.ts#viewsMenu", zone: "work", instead: "Delete view at once with Toast and Undo." },
-  { kind: "confirm", id: "src/modules/detail/view.ts#PageView.destroying", zone: "work", instead: "Delete to trash at once with a quiet Toast naming subtasks and Undo." },
+  { kind: "confirm", id: "src/modules/review/line.ts#attachReviewLine.drawLine.pressOf", zone: "work", instead: "Show the effect on requested changes next to Approve, without a second press." },
 
   { kind: "operation", id: "auth.finish-removal", gate: "asks", zone: "talk", instead: "Change to agent may; cleanup after key is already gone." },
   { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
@@ -160,7 +172,7 @@ export const goes = [
   { kind: "operation", id: "layout.restore-previous-sidebars", gate: "asks", zone: "ui", instead: "Change to agent may; this is the Undo action." },
   { kind: "operation", id: "layout.set-startup-views", gate: "asks", zone: "ui", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", instead: "Change to agent may with Undo; reversible theme switch preserving user files." },
-  { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.mounted.actions", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
+  { kind: "confirm", id: "src/modules/layout/offers.ts#drawLayoutOffers.offerDrawn.remove", zone: "ui", instead: "Delete layout offer at once with Toast and Undo." },
 
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", instead: "Drop shown: true and per-call dry-run confirmation; start own agent on Send while model.create-consent and limits gate once." },
   { kind: "operation", id: "agent.keep-answer", gate: "asks", zone: "agent", instead: "Change to agent may or keep internal; Orbit bookkeeping." },
@@ -181,6 +193,7 @@ export const goes = [
 
   { kind: "operation", id: "docmodel.drop-intent", gate: "never", zone: "content", instead: "Keep as internal device bookkeeping or agent may; not a person-only act." },
   { kind: "operation", id: "docmodel.set-intent", gate: "never", zone: "content", instead: "Keep as internal device bookkeeping or agent may; not a person-only act." },
+  { kind: "operation", id: "editor.focus-panel", gate: "never", zone: "content", instead: "Keep keyboard focus inside the window instead of exposing it as a public operation." },
 ] as const satisfies readonly GoesAsk[];
 
 export function countByZone(rows: readonly { readonly zone: AskZone }[]): Record<AskZone, number> {
