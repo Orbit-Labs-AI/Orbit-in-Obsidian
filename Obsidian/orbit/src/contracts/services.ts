@@ -257,6 +257,19 @@ export const printing: Service<Printing> = service<Printing>("printing", {
   zh: "仅桌面端支持 PDF 打印。",
 }, "named");
 
+/** Where the links of notes lead, by Obsidian's own rules. */
+export interface NoteLinks {
+  /** `link` as it stands in the note `from`, such as `Harbour#Tides`, `Harbour#^k3f9` or `assets/map.png`. Null: there is no such file. `found` is false if the file is there, and the heading or block isn't. */
+  follow(link: string, from: string): { readonly path: string; readonly found: boolean } | null;
+  /** How Obsidian would write a link to this file in the note `from`, by the person's own choice of short names or paths. */
+  write(path: string, from: string): string;
+}
+
+export const noteLinks: Service<NoteLinks> = service<NoteLinks>("host.links", {
+  en: "Links between notes cannot be followed here.",
+  zh: "当前无法查找笔记之间的链接。",
+});
+
 export interface VaultCommit {
   readonly id: string;
   /** When its author wrote it, in milliseconds. */

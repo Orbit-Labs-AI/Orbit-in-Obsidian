@@ -255,3 +255,14 @@ test("nonportable names get live Git ignore answers without being sent", { tags:
   assert.equal(await s.at(s.server, "ls-tree", "-r", "--name-only", "main"), ".gitignore");
   assert.equal(a.carrier.place("Why?.md")?.why, "name");
 });
+
+test("whoever hears that the rules have changed may set the carrier again at once, also while it is switched off", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
+  let told = 0, again = () => {};
+  const s = await shared(t, { "Plan.md": "plan" }), a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged() { told += 1; again(); } } });
+  await a.now();
+  told = 0;
+  again = () => a.carrier.use(false, null);
+  a.carrier.use(false, null);
+  assert.equal(told, 1);
+  assert.equal(a.carrier.state.phase, "not-set-up");
+});

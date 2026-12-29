@@ -1,29 +1,30 @@
 import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
-import { gitCarries, heldActions, heldPage, syncChoose, syncHeld, syncNow, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
-import { Refusal, updateSettings, type Draw, type Name, type Of } from "../../kernel/index.ts";
+import { followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
+import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, sentence, state, StateMark, type From, type Words,
+  ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
 } from "../../ui/index.ts";
 import { follow } from "./follow.ts";
-import { calm, said, stillHere, together, troubled, turns, type Status } from "./said.ts";
+import { calm, said, stillHere, together, troubled, turns, type Said, type Status } from "./said.ts";
 import { steps, type Step } from "./ways-out.ts";
 
 type Held = Of<typeof syncHeld.output>;
 type Waiting = Of<typeof guardStatus.output>["waiting"][number];
-const pair = ({ zh, en }: Name): Words => [zh, en];
-const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["没有完成，请再试一次。", "That didn't work. Try again."];
+type Rows = readonly HeldBack[];
+const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["操作没有完成，请重试。", "That didn't work. Try again."];
 const title: Words = ["同步", "Sync"];
 const settings: Words = ["同步设置", "Sync settings"];
 const carriers = {
-  git: ["这台设备用 Git 同步。", "This device syncs through Git."],
-  "obsidian-sync": ["这台设备用 Obsidian Sync 同步，进度见 Obsidian 自己的同步图标。", "This device uses Obsidian Sync. Obsidian's own sync icon shows how far it is."],
-  both: ["这台设备同时开着 Obsidian Sync 和 Git。", "Obsidian Sync and Git are both on here."],
+  git: ["这台设备通过 Git 同步。", "This device syncs through Git."],
+  "obsidian-sync": ["这台设备通过 Obsidian Sync 同步，进度见 Obsidian 的同步图标。", "This device uses Obsidian Sync. Obsidian's own sync icon shows how far it is."],
+  both: ["这台设备同时启用了 Obsidian Sync 和 Git。", "Obsidian Sync and Git are both on here."],
 } as const satisfies Record<string, Words>;
-const groups = [
-  { id: "you", name: ["等你决定", "For you to decide"] }, { id: "orbit", name: ["正在等待", "Waiting"] }, { id: "rule", name: ["只留在这台设备上", "Stays on this device"] },
-] as const;
+const files = (n: number) => counted(n, "个文件", "file", "files");
+const folded = {
+  orbit: ["{files}正在等待", "{files} waiting"], rule: ["{files}只留在这台设备上", "{files} only on this device"],
+} as const satisfies Record<string, Words>;
 
 export const page: Draw = (screen, stay) => {
   mount(screen, stay, surface => {
@@ -48,88 +49,112 @@ export const page: Draw = (screen, stay) => {
     const button = (step: Step) => ({ label: steps[step], onPress: attempt(take[step]) });
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
-      told.value = !accepted ? ["文件刚刚又变了，请再看一次后选择。", "The file has just changed. Look at it again, then choose."]
-        : action === "take" ? fill(["“{path}”已采用另一个版本。这里原来的内容会在本机保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) : null;
+      if (!accepted) told.value = ["文件刚刚有变化，请重新查看后再选择。", "The file has just changed. Look at it again, then choose."];
+      else if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在本机保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
       again();
     });
     const decide = ({ batch }: Waiting, action: "confirm" | "restore") => attempt(({ event }) => {
       const press = screen.pressed(event);
       return stay.call(decideDeletions, { batch, action }, press ? { press } : {});
     });
+    const answer = (operation: typeof followAgain | typeof keepBranch, head: string) => attempt(async () => {
+      const { out: { accepted } } = await stay.call(operation, { head });
+      if (!accepted) told.value = ["分支刚刚有变化，请重新查看后再选择。", "The branch has just changed. Look at it again, then choose."];
+    });
     const openSetting = attempt(() => stay.call(openSettings, { page: "sync" }));
 
-    const deletions = (one: Waiting) => {
-      const label: Words = one.earlier ? ["这里退回旧版或删除的文件", "Files set back or deleted here"]
-        : one.direction === "going" ? ["这里删除的文件", "Files deleted here"] : ["别处删除的文件", "Files deleted elsewhere"];
-      return h(Disclosure, {
-        key: one.batch, place: "sync:" + one.batch, label,
-        folds: [{
-          id: one.batch,
-          says: fill(["{label}（{count} 个）：{why}", "{label} ({count}): {why}"], { label, count: one.count, why: one.says }),
-          draw: () => list({
-            label: ["涉及的文件", "The files concerned"], place: "sync.deletions." + one.direction, rows: one.files, id: ({ path }) => path, name: ({ path }) => path, facts: [],
-            more: ({ record, earlier }) => earlier ? ["退回到了以前的版本", "Set back to an earlier version"] : record ? ["Orbit 的记录，例如评论或任务", "A record of Orbit, such as a comment or a task"] : null, empty: null,
-          }),
-        }],
-      });
-    };
-    const answers = (one: Waiting) => one.decided
-      ? h(StateMark, { state: "waiting", label: ["已选择，正在处理", "Chosen, under way"] })
-      : h(ActionRow, { label: ["怎样处理这些文件", "What to do about these files"] },
-        h(Button, { label: one.earlier ? ["采用服务器上的版本", "Use the server's version"] : ["恢复文件", "Restore the files"], tone: "main", onPress: decide(one, "restore") }),
-        h(Button, { label: one.earlier ? ["发出这些改动", "Send these changes"] : ["确认删除", "Confirm the deletion"], onPress: decide(one, "confirm") }));
-
-    const files = ({ total, files: all }: Held) => {
-      const files = waiting.value.length ? all.filter(({ why }) => !together(why)) : all, more = files.length === all.length && offset.value + heldPage < total;
-      return [files.length > 0 && list({
-        label: ["没有同步的文件", "Files that aren't in step"], place: "sync.held", rows: files, id: ({ path }) => path, name: ({ path }) => path,
-        group: ({ why }) => turns[why], groups, more: ({ says }) => pair(says), empty: null,
-        facts: files.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 330, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
-          row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))) : null }] : [],
-      }),
-      (more || offset.value > 0) && h(ActionRow, { label: ["翻页", "Pages"] },
-        offset.value > 0 && h(Button, { label: ["上一页", "Previous page"], onPress: () => turn(Math.max(0, offset.peek() - heldPage)) }),
-        more && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) })),
+    /** One batch is one question: what has happened and why it waits, two answers, and the files behind a word. */
+    const question = (one: Waiting) => {
+      const { count, earlier, direction, batch } = one, n = files(count);
+      const asks: Words = fill(earlier ? ["这台设备上有 {n}被删除或恢复成旧版本。{why}", "{n} deleted or set back here. {why}"] : direction === "going" ? ["这台设备上删除了 {n}。{why}", "{n} deleted here. {why}"] : ["其他设备上删除了 {n}。{why}", "{n} deleted elsewhere. {why}"], { n, why: pair(one.says) });
+      return [
+        h(AlertBar, { key: batch, tone: "warn", text: asks }),
+        one.decided
+          ? h(StateMark, { key: "decided", state: "waiting", label: ["已选择，正在处理", "Chosen, under way"] })
+          : h(ActionRow, { key: "answers", label: ["怎样处理这些文件", "What to do about these files"] },
+            h(Button, { label: earlier ? ["采用服务器上的版本", "Use the server's version"] : ["恢复文件", "Restore the files"], tone: "main", onPress: decide(one, "restore") }),
+            h(Button, { label: earlier ? ["同步这些修改", "Send these changes"] : ["确认删除", "Confirm the deletion"], onPress: decide(one, "confirm") })),
+        h(Disclosure, {
+          key: "files", place: "sync.deletions", label: ["涉及的文件", "The files concerned"],
+          folds: [{ id: batch, says: fill(["查看这 {n}", "Show the {n}"], { n }), draw: () => list({
+            label: ["涉及的文件", "The files concerned"], place: "sync.deletions." + direction, rows: one.files, id: ({ path }) => path, name: ({ path }) => path, facts: [],
+            more: ({ record, earlier }) => earlier ? ["已恢复成以前的版本", "Set back to an earlier version"] : record ? ["Orbit 的记录，例如评论或任务", "A record of Orbit, such as a comment or a task"] : null, empty: null,
+          }) }],
+        }),
       ];
+    };
+
+    /** Commits of one's own that can't be shared: following again keeps them on a branch and touches no file, staying asks no more. */
+    const branch = ({ ownCommits, says }: Status) => {
+      if (!ownCommits) return null;
+      const { head, kept } = ownCommits, label: Words = ["怎样处理你自己的提交", "What to do about your own commits"];
+      const again = h(Button, { key: "follow", label: pair(followAgain.name), tone: kept || waiting.value.length ? "quiet" : "main", onPress: answer(followAgain, head) });
+      return [
+        kept ? sentence(["这个分支保留着你自己的提交，暂不跟随共享版本。", "This branch keeps your own commits and doesn't follow the shared version."], {}) : says && h(AlertBar, { key: "branch", tone: "warn", text: pair(says) }),
+        sentence(pair(followAgain.what), {}, "side"),
+        h(ActionRow, { key: "branch-answers", label }, again, !kept && h(Button, { key: "keep", label: pair(keepBranch.name), onPress: answer(keepBranch, head) })),
+      ];
+    };
+
+    const rowsOf = (label: Words, place: string, rows: Rows): Child => list({
+      label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, more: ({ says }) => pair(says), empty: null,
+      facts: rows.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 330, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
+        row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))) : null }] : [],
+    });
+    const pages = (total: number, shown: number) => (offset.value > 0 || offset.value + shown < total) && h(ActionRow, { label: ["翻页", "Pages"] },
+      offset.value > 0 && h(Button, { label: ["上一页", "Previous page"], onPress: () => turn(Math.max(0, offset.peek() - heldPage)) }),
+      offset.value + shown < total && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) }));
+    /** What a person decides stands open; what waits by itself or stays here on purpose is a word each. */
+    const apart = ({ total, files: all }: Held) => {
+      const of = (whose: "you" | "orbit" | "rule") => all.filter(row => turns[row.why] === whose && !together(row.why)), you = of("you");
+      const folds = (["orbit", "rule"] as const).flatMap(whose => {
+        const rows = of(whose), says: Words = fill(folded[whose], { files: total > all.length ? fill(["{n} 多个文件", "More than {n} files"], { n: rows.length }) : files(rows.length) });
+        return rows.length ? [{ id: whose, says, draw: () => [rowsOf(says, whose, rows), pages(total, all.length)] }] : [];
+      });
+      return [you.length > 0 && rowsOf(["等你决定的文件", "Files for you to decide"], "you", you), folds.length > 0 && h(Disclosure, { label: ["没有同步的文件", "Files that aren't in step"], place: "sync.held", folds })];
     };
 
     const none = (computer: boolean) => h(EmptyState, {
-      kind: "off", icon: "refresh-cw", reason: ["这台设备上的修改只留在这里。", "Changes stay on this device."],
+      kind: "off", icon: "refresh-cw", reason: ["这台设备上的修改不会同步到其他设备。", "Changes stay on this device."],
       detail: computer
-        ? ["想在多台设备上使用，可以用 Git 同步，也可以在 Obsidian 设置的“核心插件”里开启“同步”。", "To use several devices, sync through Git, or switch on Sync under Core plugins in Obsidian's settings."]
-        : ["手机和平板上没有 Git。想与其他设备同步，请在 Obsidian 设置的“核心插件”里开启“同步”。", "Phones and tablets have no Git. To sync with other devices, switch on Sync under Core plugins in Obsidian's settings."],
+        ? ["如需在多台设备上使用，可以通过 Git 同步，或在 Obsidian 设置的“核心插件”中开启“同步”。", "To use several devices, sync through Git, or switch on Sync under Core plugins in Obsidian's settings."]
+        : ["手机和平板不支持 Git。如需与其他设备同步，请在 Obsidian 设置的“核心插件”中开启“同步”。", "Phones and tablets have no Git. To sync with other devices, switch on Sync under Core plugins in Obsidian's settings."],
       ...computer && { primary: button("on") }, exits: [{ label: settings, onPress: openSetting }],
     });
-    const stands = (status: Status) => {
-      const out = troubled(status);
-      if (!out) return [
-        h(StateMark, { key: "state", state: said(status).mark, label: said(status).long }),
-        status.says && h(AlertBar, { key: "says", text: pair(status.says) }),
-      ];
+    const stands = ({ mark, long, asks }: Said) => asks ? h(AlertBar, { key: "state", tone: "warn", text: long }) : mark ? h(StateMark, { key: "state", state: mark, label: long }) : sentence(long, {});
+    /** What goes on by itself is one quiet sentence. What somebody has to do is a stop, with the way out and what he can pass on. */
+    const stopped = (status: Status, { by, does, step }: NonNullable<ReturnType<typeof troubled>>) => {
+      const short = said(status).short, cause = fill(["{says}。{does}", "{says}. {does}"], { says: pair(status.says ?? { zh: short[0], en: short[1] }), does }), waits = status.waiting > 0 && stillHere(status.waiting);
+      if (by === "nobody" && status.cause !== "unknown") return h(AlertBar, { key: "stop", text: waits ? fill(["{cause}{waits}", "{cause} {waits}"], { cause, waits }) : cause, exits: step ? [button(step)] : [] });
       return [h(FailedState, {
-        key: "stop", density: "inline", tone: out.by === "nobody" ? "warn" : "crit", live: out.by === "nobody" ? "region" : "alert",
-        cause: fill(["{says}。{does}", "{says}. {does}"], { says: pair(status.says ?? { zh: said(status).short[0], en: said(status).short[1] }), does: out.does }),
-        ...out.step && { retry: button(out.step) }, exits: out.by === "helper" ? [button("off")] : [],
+        key: "stop", density: "inline", tone: by === "nobody" ? "warn" : "crit", live: by === "nobody" ? "region" : "alert", cause,
+        ...step && { retry: button(step) }, exits: by === "helper" ? [button("off")] : [],
         details: { raw: status.says?.en ?? "", code: status.cause!, module: "sync", ...status.since && { at: status.since } },
-      }), status.waiting > 0 && h(StateMark, { key: "waiting", state: "waiting", label: stillHere(status.waiting) })];
+      }), waits && sentence(waits, {})];
     };
 
     return () => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
+      const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
       return h(Page, {
-        title, ...status.by.length && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
+        title, ...status.by.length && !out && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
         tools: [!!status.conflicts && h(Button, {
           key: "conflicts", icon: "git-compare", tone: "main",
           label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
           onPress: attempt(() => stay.call(showConflicts, {})),
-        }), through && !troubled(status)?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting })],
+        }), through && !out?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", icon: "settings", label: settings, onPress: openSetting })],
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
       !status.by.length && none(computer),
-      through && stands(status),
-      through && waiting.value.map(one => [deletions(one), answers(one)]),
-      through && held.value && held.value.total > 0 && files(held.value));
+      out && stopped(status, out),
+      settled && [
+        stands(said(status)),
+        status.says && held.value?.total === 0 && !own && h(AlertBar, { key: "says", text: pair(status.says) }),
+      ],
+      through && waiting.value.map(question),
+      own && branch(status),
+      through && held.value && held.value.total > 0 && apart(held.value));
     };
   });
 };

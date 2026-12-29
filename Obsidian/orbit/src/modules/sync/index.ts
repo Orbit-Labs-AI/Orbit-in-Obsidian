@@ -8,7 +8,7 @@ import { screens, toast } from "../../ui/index.ts";
 import { comparisons } from "./conflict/index.ts";
 import { questions } from "./conflict/waiting.ts";
 import { page } from "./page.ts";
-import { together, turns } from "./said.ts";
+import { meant, together, turns } from "./said.ts";
 import { statusItem } from "./status-item.ts";
 
 const absent: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
@@ -29,7 +29,7 @@ export default implement(syncModule, context => {
   };
   const look = (now: Transport) => {
     const { phase, waiting, says } = now.state;
-    return { phase, waiting, says, held: [...now.held()].length };
+    return { phase, waiting, says, held: [...now.held()].filter(([, why]) => !meant(why)).length };
   };
   const review = comparisons(context, tell, () => guard ?? undefined);
   context.items(transferGuard, items => {
@@ -82,7 +82,7 @@ export default implement(syncModule, context => {
           phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
           file: place && { at: place.at, says: place.why && heldReasons[place.why] },
           ownCommits: state.ownCommits ?? null,
-          held: held.length, conflicts: total, asks: total + decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
+          held: held.filter(([, why]) => !meant(why)).length, conflicts: total, asks: total + decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
         };
       },
     },

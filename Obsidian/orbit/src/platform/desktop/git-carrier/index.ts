@@ -141,12 +141,14 @@ export class GitCarrier implements Carrier, Transport {
   use(on: boolean, guard: Guard | null, receive?: (paths: readonly string[]) => Promise<void>): void {
     this.#requested = on;
     this.#receive = receive;
-    if (this.#guard !== guard && this.#run) {
-      this.#guard?.ignoresChanged();
+    const before = this.#guard;
+    /* Remembered before anybody is told: who hears of it sets the carrier again at once. */
+    this.#guard = guard;
+    if (before !== guard && this.#run) {
+      before?.ignoresChanged();
       if (on) guard?.ignoresChanged(this.#ignored);
       this.#arm(0, { all: true });
     }
-    this.#guard = guard;
     this.#apply();
   }
 
