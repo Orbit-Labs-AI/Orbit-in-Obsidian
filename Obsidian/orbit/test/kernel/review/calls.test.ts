@@ -1,7 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { contract, implement, leaving, offer, operation, Orbit, service, shape, signal, switchModule, text, updateSettings, type Caller } from "../../../src/kernel/index.ts";
+import { contract, implement, leaving, offer, operation, Orbit, service, shape, signal, switchModule, text, updateSettings, type Caller, type Eye } from "../../../src/kernel/index.ts";
 import { add, added, count, counted, desk, drive, fetchTitle, hang, notes, rename, send, settle, size, start, title, words } from "./desk.ts";
+
+test("a write inspects frozen input and loses its reading eye before committing", { tags: ["ops.dispatch"] }, async () => {
+  const check = operation({ id: "inspect.note", name: words("inspect"), what: words("inspect"), feature: "inspect.note", agent: "may", does: "write", says: () => "inspect", input: shape({ id: text(100) }), writes: [] });
+  const of = contract({ id: "inspect", reads: [notes], operations: { check } });
+  let held: Eye;
+  const { world, device, me, make } = await start([drive(of, () => ({ operations: { check: {
+    async look(input: { id: string }, eye: Eye) {
+      held = eye;
+      assert.ok(eye.get(notes, input.id));
+      assert.throws(() => { input.id = "changed"; }, TypeError);
+    },
+    do(_: unknown, { id }: { id: string }) {
+      assert.equal(held.signal.aborted, true);
+      assert.equal(held.get(notes, id), undefined);
+    },
+  } } }))]);
+  await world.finish(me.call(check, { id: await make() }));
+  await device.close();
+});
 
 test("on leaving, a listener can finish a save beside one that stalls, within the same three seconds", { tags: ["runtime.quit-flush"] }, async () => {
   const of = contract({ id: "window" }), missing = service("net", { en: "No network", zh: "没有网络" });
