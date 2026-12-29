@@ -11,6 +11,7 @@ test("a tablet has the phone's routes, while Windows runs Git but cannot promise
   for (const device of ["tablet", "phone"] as const) {
     assert.equal(platformException("cli", device)?.kind, "no");
     assert.equal(platformException("banners", device)?.kind, "another way");
+    assert.match(platformException("localEmbeddings", device)!.says.en, /words, names and pinyin/);
     assert.equal(platformException("link", device), undefined);
     assert.equal(platformException("themes", device), undefined);
     assert.match(platformException("git", device)!.says.en, /Obsidian Sync/);
