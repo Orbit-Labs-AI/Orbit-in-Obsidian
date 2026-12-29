@@ -13,9 +13,9 @@ Opens any item in one dialog, the same from everywhere.
 
 ## Settings
 
-### Open notes from items (`detail.open-notes`)
+### How notes open from items (`detail.open-notes`)
 
-With Ctrl or ⌘ held, always in a new tab.
+Sets which tab opens a note when clicked from a task, comment, or notification on this device. Holding Ctrl or ⌘ always opens the note in a new tab.
 
 | Property | Value |
 | --- | --- |

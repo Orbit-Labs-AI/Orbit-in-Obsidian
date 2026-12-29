@@ -2,7 +2,7 @@
 
 English | [简体中文](layout.zh-CN.md) | [Reference index](README.md)
 
-Manages text width, default and cross-device tabs, non-destructive team sidebar offers, and unified menu, ribbon, and status bar hosts.
+Sets text width, default tabs and team layouts, and customizes the ribbon and status bar.
 
 | Property | Value |
 | --- | --- |
@@ -16,14 +16,15 @@ Manages text width, default and cross-device tabs, non-destructive team sidebar 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `layout.narrow-text` | Make text narrower | — | `layout.set-text-width` | A note is open |
+| `layout.open-offers` | Open window layout and tabs | — | `layout.open-offers` | — |
 | `layout.reset-text-width` | Reset text width | — | `layout.reset-text-width` | A note is open |
 | `layout.widen-text` | Make text wider | — | `layout.set-text-width` | A note is open |
 
 ## Settings
 
-### Left out of the status bar (`layout.status-bar-entries`)
+### Status bar items (`layout.status-bar-entries`)
 
-Entries named here, such as Text width, don't show in the status bar at the bottom.
+Choose which items of Orbit the status bar at the bottom of the window shows. It affects this device only; what is hidden remains available from the command palette.
 
 | Property | Value |
 | --- | --- |
@@ -41,12 +42,12 @@ Entries named here, such as Text width, don't show in the status bar at the bott
 
 ### Default text width (`layout.text-width-default`)
 
-A single note can have a width of its own, which then counts for it.
+Sets the maximum width of note text on this device, from 700 to 1700 px. In a narrower window the text narrows with it, and notes with a width of their own keep it.
 
 | Property | Value |
 | --- | --- |
-| Normal | `700` px |
-| Type and limits | `integer (700..1700), step 10` px |
+| Normal | `700` |
+| Type and limits | `integer (700..1700)` |
 | Who may set it | This device only |
 | Level | Main |
 
@@ -63,7 +64,7 @@ Saves editors and snapshots current sidebars for exact restore, then applies the
 | Property | Value |
 | --- | --- |
 | Kind | External action |
-| Rights | Person, or agent after confirmation; Team space; Computer only |
+| Rights | Person or agent; Team space; Computer only |
 | Feature | `layout.team-sidebars` |
 
 #### Input
@@ -89,9 +90,9 @@ Saves editors and snapshots current sidebars for exact restore, then applies the
 | Code | Meaning |
 | --- | --- |
 | `drag-in-progress` | A drag is in progress; change layout when it ends. |
-| `multiple-offers` | Multiple team layout offers are available; choose which one to apply. |
 | `no-template` | No team sidebar layout offer has been published yet. |
 | `phone-unsupported` | Desktop sidebar templates do not apply on phones. |
+| `save-failed` | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `unsaved-draft` | Unsaved text is open outside a note; save or close it first. |
 
 ### Delete a team layout offer (`layout.delete-team-layout`)
@@ -101,7 +102,7 @@ Verifies the expected digest of a team layout offer before deleting it.
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation; Team space; Maintainer |
+| Rights | Person or agent; Team space; Maintainer |
 | Feature | `layout.team-sidebars` |
 
 #### Input
@@ -148,7 +149,7 @@ Dismisses a team layout offer without touching local sidebars.
 
 ### List open tabs from other devices (`layout.list-device-tabs`)
 
-Lists newer non-private tab handoff records saved when leaving your other devices.
+Lists newer tabs privately saved on your other devices.
 
 | Property | Value |
 | --- | --- |
@@ -195,7 +196,7 @@ Opens non-private existing notes from another device (append by default; replace
 | Property | Value |
 | --- | --- |
 | Kind | External action |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent; Personal space |
 | Feature | `layout.account-tabs` |
 
 #### Input
@@ -218,6 +219,8 @@ Opens non-private existing notes from another device (append by default; replace
 | --- | --- |
 | `drag-in-progress` | A drag is in progress; change layout when it ends. |
 | `missing-snapshot` | No tab handoff record found for that device. |
+| `open-failed` | Could not open the selected notes; try again later. |
+| `save-failed` | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `unsaved-draft` | Unsaved text is open outside a note; save or close it first. |
 
 ### Open window layout and tabs (`layout.open-offers`)
@@ -269,7 +272,7 @@ Explicitly publishes a team sidebar offer with its own ID so concurrent publishe
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation; Team space; Computer only; Maintainer |
+| Rights | Person or agent; Team space; Computer only; Maintainer |
 | Feature | `layout.team-sidebars` |
 
 #### Input
@@ -303,7 +306,7 @@ Resets seededRightTabs and keptCoreTabs and re-applies default enabled Orbit rig
 | Property | Value |
 | --- | --- |
 | Kind | External action |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `layout.sidebar-defaults` |
 
 #### Input
@@ -351,7 +354,7 @@ Undoes a team layout apply by restoring the exact sidebar arrangement snapshotte
 | Property | Value |
 | --- | --- |
 | Kind | External action |
-| Rights | Person, or agent after confirmation; Computer only |
+| Rights | Person or agent; Computer only |
 | Feature | `layout.team-sidebars` |
 
 #### Input
@@ -370,6 +373,7 @@ No input.
 | --- | --- |
 | `drag-in-progress` | A drag is in progress; change layout when it ends. |
 | `no-backup` | No previous sidebar backup is stored on this device. |
+| `save-failed` | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `unsaved-draft` | Unsaved text is open outside a note; save or close it first. |
 
 ### Update device window layout state (`layout.save-device-state`)
@@ -400,6 +404,7 @@ Silently updates this device's sidebar, open tab, or restore snapshot state.
 | `ribbonHidden` | `record<string, boolean>` | No | — |
 | `statusBarOrder` | `array<string (<= 120)> (<= 64)` | No | — |
 | `migratedLegacyWidth` | `boolean` | No | — |
+| `lastOfferShown` | `string (<= 200)` | No | — |
 
 #### Answer
 
@@ -409,7 +414,7 @@ Silently updates this device's sidebar, open tab, or restore snapshot state.
 
 ### Save tab handoff on leave (`layout.save-tab-handoff`)
 
-Saves this device's non-private open tab paths on leave for other devices; never in a team vault, where every member would get them.
+Saves open tabs to your private log for your other devices when you work alone. In a team vault, tabs stay on this device.
 
 | Property | Value |
 | --- | --- |
@@ -462,7 +467,7 @@ Saves the person's own startup list (opened at every start; in a team vault it s
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `layout.startup-views` |
 
 #### Input
@@ -519,7 +524,7 @@ Sets exact text width (700-1700 px or 0-100 scale) or step (±5) via config.upda
 
 ### Get window layout status (`layout.status`)
 
-Returns resolved text width, pending team layout offers, cross-device tabs, ribbon count, and status bar state.
+Returns resolved text width, available team layouts, cross-device tabs, ribbon count, and status bar state.
 
 | Property | Value |
 | --- | --- |

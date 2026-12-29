@@ -43,7 +43,7 @@ export function meaningNote({ model, ready, all, waits }: Meaning): Words {
   return waits ? fill(["{base} · {why}", "{base} · {why}"], { base, why: pair(waits) }) : base;
 }
 
-export function foot(answer: Answer, exit: () => void, next: () => void, back?: () => void, status?: Status) {
+export function foot(answer: Answer, next: () => void, back?: () => void, status?: Status) {
   const known = status ? meaningLabel(status.form, status.meaning) : null;
   const details = popover({
     title: ["搜索范围", "What was searched"],
@@ -56,10 +56,8 @@ export function foot(answer: Answer, exit: () => void, next: () => void, back?: 
     ? ["{notes}/{of} 篇 · 有遗漏", "{notes}/{of} · Left out"]
     : ["已查找 {notes}/{of} 篇", answer.looked.of === 1 ? "{notes}/{of} note" : "{notes}/{of} notes"], answer.looked);
   return h(FootLine, {}, [
-    known && h(Button, { label: known, onPress: details }),
-    h(Button, { label, onPress: details }),
+    h(Button, { label: known ? fill(["{label} · {known}", "{label} · {known}"], { label, known }) : label, onPress: details }),
     back && h(UnfoldingAction, { label: ["上一页", "Previous page"], icon: "chevron-left", words: "icon", onPress: back }),
     answer.next && h(UnfoldingAction, { label: ["下一页", "Next page"], icon: "chevron-right", words: "icon", onPress: next }),
-    h(UnfoldingAction, { label: exitLabel, icon: "search", words: "icon", onPress: exit }),
   ]);
 }

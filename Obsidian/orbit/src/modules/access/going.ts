@@ -9,7 +9,7 @@ import type { Places } from "./places.ts";
 
 const waiting: Why = { code: "not-ready", says: refusals["not-ready"], ask: [], from: null };
 const denied = (answer: PlaceMay) => answer.yes ? undefined : answer;
-const reserved = /^(?:Orbit-Ob\/(?:log|state|data)\/|\.obsidian\/)/i;
+const reserved = /^(?:Orbit-Ob\/(?:log|state|data|migration)\/|\.obsidian\/)/i;
 
 export function paired(files: readonly Moving[], moved: ReadonlyMap<string, string>) {
   const older = new Map<string, string[]>(), pairs = new Map<string, string>();

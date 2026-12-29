@@ -115,7 +115,7 @@ try {
   assert.ok(await hand.run(() => !!document.querySelector('a[href="https://example.org/sample.png"]')));
   assert.ok(await hand.run(() => {
     const detail = document.querySelector(".orbit-dialog");
-    return !!detail?.querySelector("time") && !detail.querySelector(".orbit-alert-bar");
+    return !!detail?.querySelector("time") && !detail.querySelector('.orbit-alert-bar:not([data-tone="ink"]), .orbit-alert-bar[role="alert"]');
   }));
   await hand.press("open item actions", "全部操作");
   await hand.until("the verified item offers its GitHub actions", () =>
@@ -130,6 +130,7 @@ try {
   assert.equal(facts?.pull?.base, "main");
   assert.equal(facts?.mine, true);
   await capture("item");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false });
   await hand.press("show related tasks", "关联任务");
   await hand.press("turn a GitHub item into a task", "新建任务");
   await hand.until("the task points back to the numbered item", async () => {

@@ -1,8 +1,7 @@
 import type { Asked, BlockDraft, BlockFrame, FormPart } from "../../../contracts/component.ts";
-import type { FieldHandle, FieldsService } from "../../../contracts/editor.ts";
 import { say } from "../../../shared/block/say.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Checkbox, DateField, h, Native, Picker, PlainField, state,
+  ActionRow, AlertBar, asWritten, Button, Checkbox, DateField, h, Native, Picker, PlainField, state, WritingField,
   type Child, type From, type Life, type PickerOption, type State, type Words,
 } from "../../../ui/index.ts";
 import { wireActionDescribedBy, type OutcomeHandler } from "./button.ts";
@@ -38,6 +37,8 @@ export interface FormSession {
   frame: BlockFrame | null;
   part: FormPart | null;
   formRoot: HTMLElement | null;
+  /** Runs once the form is drawn again. */
+  drawn: ((run: () => void) => void) | null;
   composing: number;
   syncing: boolean;
   syncedDraftId: string | null | undefined;
@@ -60,12 +61,12 @@ export function createFormSession(reserve = 16): FormSession {
   const says = state("");
   return {
     strings, checks, problems, pool, submitting, locked, says,
-    frame: null, part: null, formRoot: null, composing: 0, syncing: false,
+    frame: null, part: null, formRoot: null, drawn: null, composing: 0, syncing: false,
     syncedDraftId: undefined, syncedDraftValues: null, lastKept: null,
     dispose() {
       strings.clear(); checks.clear(); problems.clear();
       submitting.value = false; locked.value = false; says.value = "";
-      this.frame = null; this.part = null; this.formRoot = null;
+      this.frame = null; this.part = null; this.formRoot = null; this.drawn = null;
       this.composing = 0; this.syncedDraftId = undefined; this.syncedDraftValues = null; this.lastKept = null;
     },
   };
@@ -144,7 +145,6 @@ function validateField(field: Asked, raw: string): Words | undefined {
 
 export interface FormDrawOptions {
   readonly onOutcome?: OutcomeHandler;
-  readonly fieldsService?: FieldsService | null;
   readonly formSession?: FormSession;
 }
 
@@ -200,7 +200,7 @@ export function drawForm(
       if (err) firstWrong = true;
     }
     if (firstWrong) {
-      session.formRoot?.querySelector<HTMLElement>("[aria-invalid='true']")?.focus();
+      session.drawn?.(() => { session.formRoot?.querySelector<HTMLElement>("[aria-invalid='true']")?.focus(); });
       return;
     }
 
@@ -316,57 +316,7 @@ export function drawForm(
         },
       });
     }
-    if (field.as === "long" && options.fieldsService) {
-      const fieldsService = options.fieldsService;
-      return h(Native, {
-        key: `field:long:${field.name}`,
-        mount(root: HTMLElement, life: Life) {
-          const doc = root.ownerDocument;
-          root.className = "orbit orbit-block-long";
-          const labelEl = doc.createElement("span");
-          labelEl.className = "orbit orbit-field-frame-label";
-          labelEl.textContent = field.label;
-          const controlWrap = doc.createElement("div");
-          controlWrap.className = "orbit orbit-block-long-control";
-          const problemEl = doc.createElement("p");
-          problemEl.className = "orbit orbit-field-frame-problem";
-          problemEl.id = `orbit-block-long-problem-${crypto.randomUUID()}`;
-          problemEl.hidden = true;
-          root.replaceChildren(labelEl, controlWrap, problemEl);
-
-          const syncProse = () => {
-            const next = handle.text;
-            if (strSig.peek() !== next) strSig.value = next;
-            probSig.value = undefined;
-            flushSessionKeep(session);
-          };
-          const handle: FieldHandle = fieldsService(life).field(controlWrap, {
-            text: strSig.peek(), label: field.label, shape: "short", enter: "line",
-            onInput: () => { if (!handle.composing && session.composing === 0) syncProse(); },
-          });
-          life.effect(() => { const v = strSig.value; if (!handle.composing && handle.text !== v) handle.text = v; });
-          life.effect(() => { handle.locked = session.locked.value; controlWrap.toggleAttribute("data-locked", handle.locked); });
-          life.effect(() => {
-            const err = probSig.value;
-            problemEl.hidden = !err;
-            problemEl.textContent = err ? ((session.frame?.here.language ?? frame.here.language) === "zh" ? err[0] : err[1]) : "";
-            controlWrap.toggleAttribute("data-wrong", Boolean(err));
-            const textbox = handle.el.querySelector<HTMLElement>("[role='textbox'], [contenteditable='true'], textarea") ?? handle.el;
-            const described = (textbox.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(id => Boolean(id) && id !== problemEl.id);
-            if (err) {
-              textbox.setAttribute("aria-invalid", "true");
-              textbox.setAttribute("aria-describedby", [...described, problemEl.id].join(" "));
-            } else {
-              textbox.removeAttribute("aria-invalid");
-              if (described.length) textbox.setAttribute("aria-describedby", described.join(" "));
-              else textbox.removeAttribute("aria-describedby");
-            }
-          });
-          life.on(handle.el, "compositionend", syncProse);
-          life.on(handle.el, "focusout", () => { if (!handle.composing && session.composing === 0) syncProse(); });
-        },
-      });
-    }
+    if (field.as === "long") return h(WritingField, { key: `field:long:${field.name}`, label: labelWords, value: strSig, ...shared });
     return h(PlainField, {
       key: `field:${field.name}`, label: labelWords, kind: field.as === "number" ? "number" : "words",
       value: strSig, validate: (raw: string) => validateField(field, raw), ...shared,
@@ -395,6 +345,7 @@ export function drawForm(
         const row = root.closest<HTMLElement>(".orbit-action-row");
         const hostBlock = root.closest<HTMLElement>(".orbit-block") ?? root.closest<HTMLElement>(".orbit-root");
         session.formRoot = hostBlock;
+        session.drawn = run => { life.frame(run); };
         if (row) {
           row.setAttribute("data-orbit-form-submit", "");
           life.own(() => {
@@ -407,7 +358,7 @@ export function drawForm(
           life.own(() => {
             hostBlock.removeAttribute("data-orbit-form");
             hostBlock.style.removeProperty("--orbit-kb");
-            if (session.formRoot === hostBlock) session.formRoot = null;
+            if (session.formRoot === hostBlock) session.formRoot = session.drawn = null;
           });
         }
 
@@ -430,7 +381,7 @@ export function drawForm(
           if (hostBlock) hostBlock.style.setProperty("--orbit-kb", `${kb}px`);
           row.toggleAttribute("data-kb-open", kb > 0);
           if (kb > 0 && lastKb === 0 && hostBlock && doc.activeElement instanceof win.HTMLElement && hostBlock.contains(doc.activeElement)) {
-            const target = doc.activeElement.closest<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox, .orbit-block-long") ?? doc.activeElement;
+            const target = doc.activeElement.closest<HTMLElement>(".orbit-plain-field, .orbit-date-field, .orbit-picker, .orbit-checkbox") ?? doc.activeElement;
             target.scrollIntoView({ block: "nearest" });
           }
           lastKb = kb;
@@ -464,9 +415,12 @@ export function drawForm(
         }
 
         let firstEffect = true;
+        const before = new Map<string, string | undefined>();
         life.effect(() => {
           for (const f of session.part?.fields ?? part.fields) {
-            session.strings.get(f.name)?.value;
+            const now = session.strings.get(f.name)?.value, problem = session.problems.get(f.name);
+            if (problem && before.has(f.name) && before.get(f.name) !== now) problem.value = undefined;
+            before.set(f.name, now);
             if (f.as === "yes") session.checks.get(f.name)?.value;
           }
           if (firstEffect) { firstEffect = false; return; }

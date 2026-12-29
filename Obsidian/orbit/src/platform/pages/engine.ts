@@ -999,7 +999,7 @@ export class PagesEngine {
         const was = item.text();
         if (was !== target) {
           const spans = this.#typed.get(item.pane);
-          const changes = spans?.length ? editorChanges(was, target, spans) : undefined;
+          const changes = spans?.length ? editorChanges(item.pane.state.doc.toString(), target, spans) : undefined;
           if (!item.apply(target, { addToHistory: false, userEvent, ...(changes ? { changes } : {}) }) || item.text() !== target) {
             for (const done of changed.reverse()) {
               done.item.apply(done.was, { addToHistory: false, userEvent: "orbit.rollback" });
