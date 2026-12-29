@@ -1,9 +1,12 @@
 import assert from "node:assert/strict"
+import { StateEffect } from "@codemirror/state"
 import { docmodelModule, getBlocks, growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswers } from "../../../src/contracts/docmodel.ts"
 import { documentModule } from "../../../src/contracts/document.ts"
 import { agentEntry, contract, files, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts"
 import type { AgentEntry, Call, Context, FileInfo, Files, Module, Of, Operation, Setup } from "../../../src/kernel/index.ts"
+import { noteLayer } from "../../../src/ui/note-layer/index.ts"
+import { MemoryPages as EnginePages } from "../../kit/pages/index.ts"
 import { Device, World } from "../../kit/world/world.ts"
 import { MemoryPages } from "./pages.ts"
 
@@ -43,6 +46,19 @@ export async function desk(texts: Readonly<Record<string, string>> = { [DELTA]: 
   for (const [path, text] of Object.entries(texts)) one.pages.files.set(path, text)
   await one.open()
   return one
+}
+
+/** The same desk on the page engine of the product: there somebody can end between the last question and the file. */
+export function onEngine(one: Desk) {
+  const host = new EnginePages({ clock: one.clock, restMs: 10 })
+  for (const [path, text] of one.pages.files) host.seed(path, text)
+  Object.assign(one.pages, { files: host.files, panes: host.service.panes, turn: host.service.turn })
+  const open = (path: string, window: string) => {
+    const pane = host.openPane(path, window)
+    pane.state = pane.state.update({ effects: StateEffect.appendConfig.of(noteLayer) }).state
+    return pane
+  }
+  return { host, open, beforeFile(run: () => void) { host.beforeProcess = () => { host.beforeProcess = null; run() } } }
 }
 
 const agentModule = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, what: { en: "Runs agents.", zh: "运行智能体。" }, uses: [agentEntry] })

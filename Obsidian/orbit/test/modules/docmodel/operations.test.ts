@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getBlocks, getOutline, growingAnswers, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
+import { getBlocks, getOutline, growingAnswers, intents, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswer, GrowingAnswers, NoteRefusal } from "../../../src/contracts/docmodel.ts"
 import { ensureFile } from "../../../src/contracts/document.ts"
 import { contract, give, implement, Refusal } from "../../../src/kernel/index.ts"
@@ -229,15 +229,17 @@ for (const isOpen of [true, false]) for (const moment of ["at once", "read", "ke
   await one.close()
 })
 
-for (const moment of ["read", "decided", "replaced"]) test("a call with a key is stopped, " + moment + ": " + (moment === "read" ? "it writes nothing, and the same call writes once" : "what it wrote stands once, and the same call is told so"), { tags: ["docmodel.patch"] }, async () => {
+for (const moment of ["read", "decided", "replaced"]) test("a call with a key is stopped, " + moment + ": " + (moment === "replaced" ? "what it wrote stands once, its receipt is finished, and the same call is told so" : "it writes nothing and leaves no receipt, and the same call writes once"), { tags: ["docmodel.patch"] }, async () => {
   const one = await desk(), { version, blocks } = await one.read({ file: DELTA, words: "tonnes" }), stop = new AbortController()
   const input = { file: DELTA, since: version, edits: [{ do: "insert" as const, at: blocks[0]!.at, text: "The answer." }], key: "k" }
   one.pages.meanwhile = now => { if (now === moment) stop.abort() }
   await assert.rejects(one.finish(one.agent.call(patchNote, input, { signal: stop.signal })))
   await one.world.run()
   one.pages.meanwhile = () => {}
-  const isWritten = one.pages.files.get(DELTA) !== TEXT, done = await one.patch(input)
-  assert.equal(isWritten, moment !== "read")
+  const isWritten = one.pages.files.get(DELTA) !== TEXT
+  assert.equal(isWritten, moment === "replaced")
+  assert.deepEqual([...one.orbit.me.all(intents)].map(({ state }) => state), isWritten ? ["saved"] : [])
+  const done = await one.patch(input)
   assert.ok(done.already === isWritten && done.saved && (done.wrote ?? done.version) === done.version && done.back.length === 1, JSON.stringify(done))
   assert.equal(one.pages.files.get(DELTA), TEXT.replace("tonnes.", "tonnes.\n\nThe answer."))
   await one.close()

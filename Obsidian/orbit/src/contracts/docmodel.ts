@@ -199,6 +199,18 @@ export const keepIntent = operation({
   writes: [writes(intents, { create: true, fields: ["path", "file", "request", "was", "version", "back", "state"] })],
 });
 
+export const dropIntent = operation({
+  id: "docmodel.drop-intent",
+  feature: "docmodel.patch",
+  does: "write",
+  silent: true,
+  agent: "may",
+  name: { en: "Forget a write that never happened", zh: "清除没有发生的写入记录" },
+  what: { en: "Takes back what was noted about a write into a note once it is certain that nothing was written.", zh: "确定没有写入笔记后，清除为这次写入留下的记录。" },
+  input: shape({ key: text(80, { en: "Whose key for which work", zh: "谁的哪项工作" }) }),
+  writes: [writes(intents, { delete: true })],
+});
+
 export type NoteWhy =
   | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
   | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "exists" | "homeless" | "closed";
@@ -318,7 +330,7 @@ export const docmodelModule = contract({
   name: { en: "Document model", zh: "文档模型" },
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
-  operations: { getBlocks, getOutline, patchNote, keepIntent },
+  operations: { dropIntent, getBlocks, getOutline, patchNote, keepIntent },
   points: [growingAnswers, managedNotes, noteRegions],
   gives: [give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} })],
   skill: {
