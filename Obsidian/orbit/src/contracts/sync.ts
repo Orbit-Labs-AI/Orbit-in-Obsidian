@@ -37,6 +37,8 @@ export const heldReasons = {
   "too-large": { zh: "超过 50 MB，无法随仓库同步", en: "It is larger than 50 MB, more than this carrier takes" },
   hidden: { zh: "隐藏文件不同步", en: "Hidden files stay on this device" },
   name: { zh: "磁盘上已有仅大小写或写法不同的同名文件，或系统不支持这个名称", en: "The disk already has this name spelled differently, or can't use the name" },
+  emptied: { zh: "文件内容被清空或替换为零，远端仍保留原文", en: "This file is empty or filled with zeros. The server still has the previous contents" },
+  restored: { zh: "文件与旧检出版本相同，请确认未从备份还原后再同步", en: "This matches the old checkout. Check whether a backup was restored before sending it" },
   "type-off": { zh: "它由 Git LFS 等工具转换，Orbit 暂不同步", en: "A tool such as Git LFS converts it, which Orbit can't do yet" },
   full: { zh: "空间不足", en: "There is no room for it" },
   later: { zh: "这个版本的 Orbit 还不能把别处的修改写进笔记，对方的版本先保留着", en: "This version of Orbit can't put changes from elsewhere into notes yet; the other version waits" },

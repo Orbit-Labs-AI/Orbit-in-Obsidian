@@ -1,26 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, renameSync, unlinkSync } from "node:fs";
-import { lstat, mkdir, open, readdir, rm } from "node:fs/promises";
+import { constants, type BigIntStats } from "node:fs";
+import { link, lstat, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { blobId } from "../git/index.ts";
 import { most, neverMoves } from "./left-out.ts";
+import { Trouble } from "./trouble.ts";
 
-export interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
-export interface Read { readonly seen: Seen; readonly bytes: Uint8Array }
+interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
+interface Read { readonly seen: Seen; readonly bytes?: Buffer }
+const absent = (error: unknown) => { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; };
+const stat = (file: string) => lstat(file, { bigint: true }).catch(absent);
+const stamp = (s: BigIntStats) => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(":");
+const busy = () => Object.assign(new Error("File changed"), { code: "EBUSY" });
 
-const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
-const orNone = (error: unknown) => { if (absent(error)) return null; throw error; };
-const spelled = (name: string) => process.platform === "darwin" ? name.normalize("NFC") : name;
-const settles = 2_000, unfinished = /^\.orbit-git-[\da-f-]{36}\.part$/;
-
-async function each<T>(items: Iterable<T>, work: (item: T) => Promise<void>): Promise<void> {
-  const queue = items[Symbol.iterator]();
-  await Promise.all(Array.from({ length: 16 }, async () => {
-    for (let next = queue.next(); !next.done; next = queue.next()) await work(next.value);
-  }));
-}
-
-async function flush(path: string): Promise<void> {
+async function flush(path: string) {
   if (process.platform === "win32") return;
   const handle = await open(path, "r");
   try { await handle.sync(); } finally { await handle.close(); }
@@ -30,102 +23,113 @@ export class Folder {
   readonly files = new Map<string, Seen>();
   readonly #root: string;
   readonly #format: string;
+  readonly #landing: string;
+  readonly #frozen = new Map<string, Buffer>();
+  #staged = false;
 
-  constructor(root: string, format: string) { this.#root = root; this.#format = format; }
+  constructor(root: string, format: string, gitDir: string) {
+    this.#root = root;
+    this.#format = format;
+    this.#landing = join(gitDir, ".orbit-landing");
+  }
 
-  async look(paths: Iterable<string> | "all", signal: AbortSignal): Promise<string[]> {
+  get pending() { return this.#staged; }
+
+  async look(paths: Iterable<string> | "all", signal: AbortSignal, failed?: (path: string) => void): Promise<string[]> {
+    const all = paths === "all", found = all ? await this.#walk(signal) : new Set(paths);
+    const pending = new Map<string, Seen | null>(), queue = found.values();
+    this.#frozen.clear();
+    let room = 64 * 1024 * 1024;
+    const workers = await Promise.allSettled(Array.from({ length: 16 }, async () => {
+      for (const path of queue) {
+        signal.throwIfAborted();
+        const old = this.files.get(path);
+        let read;
+        try { read = all || await this.eligible(path) ? await this.#read(join(this.#root, path), path, old) : null; }
+        catch (error) { failed?.(path); throw error; }
+        if (read?.bytes && read.seen.oid !== old?.oid && read.bytes.length <= room) {
+          room -= read.bytes.length;
+          this.#frozen.set(path, read.bytes);
+        }
+        if (old !== read?.seen) pending.set(path, read?.seen ?? null);
+      }
+    }));
+    for (const worker of workers) if (worker.status === "rejected") throw worker.reason;
+    if (all) for (const path of this.files.keys()) if (!found.has(path)) pending.set(path, null);
     const changed: string[] = [];
-    const compare = async (path: string) => {
-      signal.throwIfAborted();
-      const old = this.files.get(path), now = await this.#seen(path, old);
+    for (const [path, now] of pending) {
+      if (now?.oid !== this.files.get(path)?.oid) changed.push(path);
       if (now) this.files.set(path, now); else this.files.delete(path);
-      if (old?.oid !== now?.oid) changed.push(path);
-    };
-    if (paths !== "all") {
-      await each(new Set([...paths].filter(path => !neverMoves(path))), compare);
-      return changed;
     }
-    const found = await this.#walk(signal);
-    await each(found, compare);
-    await lstat(join(this.#root, ".git"));
-    for (const path of this.files.keys()) if (!found.has(path)) { this.files.delete(path); changed.push(path); }
     return changed;
   }
 
-  async read(path: string): Promise<Read | null> {
-    const file = join(this.#root, path);
-    for (let tries = 0; tries < 3; tries++) {
-      const before = await lstat(file, { bigint: true }).catch(orNone);
-      if (!before?.isFile()) return null;
-      const stamp = [before.size, before.mtimeNs, before.ctimeNs, before.ino].join(":");
-      if (before.size > most) return { seen: { oid: "too-large", bytes: Number(before.size), sum: "", stamp }, bytes: new Uint8Array() };
-      const handle = await open(file, "r").catch(orNone);
-      if (!handle) continue;
-      let bytes;
-      try { bytes = await handle.readFile(); } finally { await handle.close(); }
-      const after = await lstat(file, { bigint: true }).catch(orNone);
-      if (!after || [after.size, after.mtimeNs, after.ctimeNs, after.ino].join(":") !== stamp || BigInt(bytes.length) !== after.size) continue;
-      const young = Date.now() - Number(after.ctimeMs) < settles;
-      return { bytes, seen: { ...this.#sums(path, bytes), stamp: young ? "" : stamp } };
+  async eligible(path: string, create = false) {
+    if (neverMoves(path)) return false;
+    let dir = this.#root;
+    for (const name of path.split("/").slice(0, -1)) {
+      const parent = dir;
+      dir = join(dir, name);
+      let entry = await stat(dir);
+      if (!entry && create) {
+        await mkdir(dir).catch(error => { if (error.code !== "EEXIST") throw error; });
+        await flush(parent);
+        entry = await stat(dir);
+      }
+      if (!entry) return !create;
+      if (!entry.isDirectory() || await stat(join(dir, ".git"))) return false;
     }
-    throw Object.assign(new Error("The file is being written"), { code: "EBUSY" });
+    const file = await stat(join(this.#root, path));
+    return !file || file.isFile();
   }
 
-  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => unknown = () => {}): Promise<boolean> {
-    const file = join(this.#root, path), dir = dirname(file);
-    if (bytes === null) {
-      if (!this.#holds(file, seen)) return false;
-      if (seen !== null) { unlinkSync(file); await flush(dir); }
-      this.files.delete(path);
-      return true;
-    }
-    await this.#folders(path);
-    const part = join(dir, ".orbit-git-" + randomUUID() + ".part");
+  async unchanged(path: string) {
+    if (!await this.eligible(path)) return false;
+    const now = await stat(join(this.#root, path)), seen = this.files.get(path);
+    return now ? seen?.stamp === stamp(now) : !seen;
+  }
+
+  async frozen(path: string) {
+    const bytes = this.#frozen.get(path);
+    if (bytes) return bytes;
+    if (!this.files.has(path)) return null;
+    if (!await this.eligible(path)) throw busy();
+    const read = await this.#read(join(this.#root, path), path);
+    if (!read?.bytes || read.seen.oid !== this.files.get(path)?.oid) throw busy();
+    return read.bytes;
+  }
+
+  release() { this.#frozen.clear(); }
+
+  async #read(file: string, path: string, old?: Seen): Promise<Read | null> {
+    const before = await stat(file);
+    if (!before) return null;
+    if (!before.isFile()) throw busy();
+    const id = stamp(before);
+    if (old?.stamp === id) return { seen: old };
+    if (before.size > most) return { seen: { oid: "too-large", bytes: Number(before.size), sum: "", stamp: id } };
+    const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    let bytes;
     try {
-      const handle = await open(part, "wx");
-      try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
-      await written();
-      if (!this.#holds(file, seen)) return false;
-      renameSync(part, file);
-    } finally { await rm(part, { force: true }); }
-    await flush(dir);
-    this.files.set(path, { ...this.#sums(path, bytes), stamp: "" });
-    return true;
-  }
-
-  #sums(path: string, bytes: Uint8Array) {
+      if (stamp(await handle.stat({ bigint: true })) !== id) throw busy();
+      bytes = await handle.readFile();
+    } finally { await handle.close(); }
+    const after = await stat(file);
+    if (!after || stamp(after) !== id || BigInt(bytes.length) !== after.size) throw busy();
     const sum = path.startsWith("Orbit/") ? createHash("sha256").update(bytes).digest("hex").slice(0, 20) : "";
-    return { oid: blobId(this.#format, bytes), bytes: bytes.length, sum };
+    return { bytes, seen: { oid: blobId(this.#format, bytes), bytes: bytes.length, sum, stamp: id } };
   }
 
-  #holds(file: string, seen: string | null): boolean {
-    try {
-      if (!lstatSync(file).isFile()) return false;
-      return seen !== null && blobId(this.#format, readFileSync(file)) === seen;
-    } catch (error) {
-      if (absent(error)) return seen === null;
-      throw error;
-    }
-  }
-
-  async #seen(path: string, old: Seen | undefined): Promise<Seen | null> {
-    if (old?.stamp) {
-      const now = await lstat(join(this.#root, path), { bigint: true }).catch(orNone);
-      if (now?.isFile() && [now.size, now.mtimeNs, now.ctimeNs, now.ino].join(":") === old.stamp) return old;
-    }
-    return (await this.read(path))?.seen ?? null;
-  }
-
-  async #walk(signal: AbortSignal): Promise<Set<string>> {
+  async #walk(signal: AbortSignal) {
     const found = new Set<string>(), folders = [""];
     for (let folder; (folder = folders.pop()) !== undefined;) {
       signal.throwIfAborted();
-      const entries = await readdir(join(this.#root, folder), { withFileTypes: true }).catch(folder ? orNone : error => { throw error; });
-      if (!entries || (folder && entries.some(entry => entry.name === ".git"))) continue;
+      const entries = await readdir(join(this.#root, folder), { withFileTypes: true });
+      if (folder && entries.some(entry => entry.name === ".git")) continue;
       for (const entry of entries) {
-        const path = (folder && folder + "/") + spelled(entry.name);
-        if (unfinished.test(entry.name)) await rm(join(this.#root, path), { force: true });
-        if (neverMoves(entry.isDirectory() ? path + "/x" : path)) continue;
+        const name = process.platform === "darwin" ? entry.name.normalize("NFC") : entry.name;
+        const path = (folder && folder + "/") + name;
+        if (neverMoves(path)) continue;
         if (entry.isDirectory()) folders.push(path);
         else if (entry.isFile()) found.add(path);
       }
@@ -133,16 +137,67 @@ export class Folder {
     return found;
   }
 
-  async #folders(path: string): Promise<void> {
-    let at = this.#root;
-    for (const name of path.split("/").slice(0, -1)) {
-      const parent = at;
-      at = join(at, name);
-      const now = await lstat(at).catch(orNone);
-      if (now && !now.isDirectory()) throw Object.assign(new Error("Not a folder"), { code: "ENOTDIR" });
-      if (now) continue;
-      await mkdir(at).catch(error => { if (error.code !== "EEXIST") throw error; });
-      await flush(parent);
+  async put(path: string, seen: string | null, bytes: Uint8Array | null, written: () => unknown) {
+    if (!await this.eligible(path, !!bytes)) return false;
+    const file = join(this.#root, path), dir = join(this.#landing, randomUUID());
+    await mkdir(dir, { recursive: true });
+    this.#staged = true;
+    const part = join(dir, ".orbit-git-next.part"), prior = join(dir, "prior"), intent = join(dir, "intent");
+    if (bytes) {
+      const handle = await open(part, "wx");
+      try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
     }
+    await written();
+    if (!await this.unchanged(path)) return false;
+    const plan = await open(intent, "wx");
+    try { await plan.writeFile(JSON.stringify({ path, seen })); await plan.sync(); } finally { await plan.close(); }
+    await flush(dir);
+    if (seen) {
+      await rename(file, prior);
+      if ((await this.#read(prior, path))?.seen.oid !== seen) {
+        await link(prior, file);
+        throw new Trouble("recovery");
+      }
+    }
+    if (bytes) await link(part, file).catch(error => {
+      if (error.code === "EEXIST") throw new Trouble("recovery");
+      throw error;
+    });
+    await flush(dirname(file));
+    await rename(intent, join(dir, "done"));
+    await flush(dir);
+    return true;
+  }
+
+  async recover() {
+    const landed: string[] = [];
+    const entries = await readdir(this.#landing).catch(absent);
+    if (!entries) return landed;
+    this.#staged = true;
+    for (const name of entries) {
+      const dir = join(this.#landing, name), prior = join(dir, "prior");
+      if (!/^[a-f0-9-]{36}$/.test(name) || !(await stat(dir))?.isDirectory()) throw new Trouble("recovery");
+      const done = await readFile(join(dir, "done"), "utf8").catch(absent);
+      const plan = done ?? await readFile(join(dir, "intent"), "utf8").catch(absent);
+      const moved = await stat(prior);
+      if (!plan && !moved) continue;
+      if (!plan) throw new Trouble("recovery");
+      const { path, seen } = JSON.parse(plan);
+      if (!await this.eligible(path)) throw new Trouble("recovery");
+      if (!done) {
+        if (moved && !await stat(join(this.#root, path))) await link(prior, join(this.#root, path));
+        throw new Trouble("recovery");
+      }
+      if (moved && (await this.#read(prior, path))?.seen.oid !== seen) throw new Trouble("recovery");
+      landed.push(path);
+    }
+    return landed;
+  }
+
+  async finish() {
+    if (!this.#staged) return;
+    await this.recover();
+    await rm(this.#landing, { recursive: true, force: true });
+    this.#staged = false;
   }
 }

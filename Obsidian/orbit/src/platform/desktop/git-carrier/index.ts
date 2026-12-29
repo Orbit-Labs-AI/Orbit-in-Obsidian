@@ -1,14 +1,14 @@
-import { access, readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Guard } from "../../../contracts/guard.ts";
 import { heldReasons, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
-import { GitError, openGit, type GitRepository, type Settings } from "../git/index.ts";
+import { GitError, openGit, type GitRepository } from "../git/index.ts";
 import { Exchange, type Step } from "./exchange.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
-import { PositionFile } from "./position.ts";
+import { WorkingCopy } from "./working-copy.ts";
 import { explained, Trouble } from "./trouble.ts";
 
 export type { Step } from "./exchange.ts";
@@ -26,9 +26,7 @@ export interface GitCarrierOptions {
 }
 
 const pauses = { record: 400, page: 3_000, pages: 15_000, shortest: 10_000, longest: 300_000, retry: 30_000, retries: 600_000, hold: 120_000 } as const;
-const harmless = /^# orbit-sync managed pre-commit hook|\bgit[ -]lfs\b/m;
-
-interface Opened { readonly repo: GitRepository; readonly exchange: Exchange; readonly mark: string }
+interface Opened { readonly repo: GitRepository; readonly exchange: Exchange; readonly release: () => Promise<void> }
 
 export class GitCarrier implements Carrier, Transport {
   readonly most = most;
@@ -66,7 +64,8 @@ export class GitCarrier implements Carrier, Transport {
 
   get state(): CarrierState {
     const now = this.#state, waiting = this.#run ? this.#opened?.exchange.waiting ?? this.#touched.size : 0;
-    return waiting === now.waiting ? now : { ...now, waiting, phase: waiting && now.phase === "settled" ? "working" : now.phase };
+    if (waiting && now.phase === "settled") return { ...now, waiting, phase: "working" };
+    return waiting === now.waiting ? now : { ...now, waiting };
   }
 
   async start(port: CarrierPort, signal: AbortSignal): Promise<void> {
@@ -81,7 +80,7 @@ export class GitCarrier implements Carrier, Transport {
 
   use(on: boolean, guard: Guard | null): void {
     if (this.#guard !== guard) { this.#guard = guard; this.#arm(0, { all: true }); }
-    if (!on) this.#wasOff = true;
+    if (!on && this.#run) this.#wasOff = true;
     if (on === !!this.#run) return;
     if (!on) {
       this.#run!.abort();
@@ -108,7 +107,11 @@ export class GitCarrier implements Carrier, Transport {
 
   touched(path: string, { folder = false, byOrbit = false } = {}): void {
     if (!this.#run || neverMoves(path)) return;
-    if (folder) return this.#arm(pauses.page, { all: true });
+    if (folder) {
+      this.#opened?.exchange.invalidate(path);
+      this.#port?.state(this.state);
+      return this.#arm(pauses.page, { all: true });
+    }
     if (this.#opened) this.#opened.exchange.touch(path, byOrbit); else this.#touched.add(path);
     this.#port?.state(this.state);
     if (path.startsWith("Orbit/")) return this.nudge();
@@ -143,7 +146,7 @@ export class GitCarrier implements Carrier, Transport {
   place(path: string): FilePlace | null { return this.#run && this.#opened ? this.#opened.exchange.place(path) : { at: "here", why: null }; }
 
   *held(): Generator<readonly [string, HeldWhy]> {
-    if (this.#run && this.#opened) for (const [path, { why }] of this.#opened.exchange.held) yield [path, why];
+    if (this.#run && this.#opened) yield* this.#opened.exchange.held;
   }
 
   #arm(ms: number, { ask = false, all = false } = {}): void {
@@ -189,20 +192,20 @@ export class GitCarrier implements Carrier, Transport {
     this.#show({ ...this.#state, phase: "working", says: null });
     try {
       await this.#alone();
-      await this.#same();
       const { repo, exchange } = this.#opened ??= await this.#open(signal);
       unlock = await takeLock(repo.folder, clock, signal);
-      if (!unlock || await access(join(repo.folder, "index.lock")).then(() => true, () => false)) throw new Trouble("locked");
+      if (!unlock) throw new Trouble("locked");
       before = exchange.tip;
-      await exchange.round(ask || this.#failures > 0, all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
+      await exchange.round(all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
       this.#failures = 0;
       const news = exchange.tip !== before;
       if (news || ask) this.#asked = clock.now();
       this.#pause = news ? pauses.shortest : ask ? Math.min(this.#pause * 2, pauses.longest) : this.#pause;
-      if ([...this.held()].some(([, why]) => why === "busy")) this.#arm(pauses.retry);
+      if (exchange.waiting && this.#soon === Infinity && this.#calm === Infinity) this.#arm(pauses.record);
       this.#show(this.#says(null));
     } catch (error) {
       if (signal.aborted) return;
+      if ((error as NodeJS.ErrnoException).code === "ENOSPC") error = new GitError("no-space");
       const [phase] = explained(error);
       this.#asked = clock.now();
       if (all) this.#all = true;
@@ -217,49 +220,43 @@ export class GitCarrier implements Carrier, Transport {
   async #open(signal: AbortSignal): Promise<Opened> {
     const { root, clock, waits = () => null, passed = () => {} } = this.#is;
     const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir });
+    let release;
     try {
-      const mark = await this.#mark(repo.folder), { remote, author } = await this.#agreed(await repo.settings(signal));
-      const position = new PositionFile(deviceDir, root, remote.fetch, remote.branch, this.#wasOff);
+      release = await takeLock(repo.folder, clock, signal, ".orbit-owner");
+      if (!release) throw new Trouble("locked");
+      const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
+      const settings = await copy.bind(this.#wasOff, signal);
+      this.#wasOff = false;
       const exchange = new Exchange({
-        repo, remote, author, position, waits, passed, note: this.#is.note, port: this.#port!, guard: { going: (...all) => this.#guard!.going(...all), coming: (...all) => this.#guard!.coming(...all) }, now: () => clock.now(), folder: new Folder(root, repo.objectFormat),
+        repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
+        guard: { going: (...all) => this.#guard!.going(...all), coming: (...all) => this.#guard!.coming(...all) },
+        now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder),
       });
       for (const path of this.#touched) exchange.touch(path);
       this.#touched.clear();
-      return { repo, exchange, mark };
-    } catch (error) { await repo.dispose(); throw error; }
-  }
-
-  async #agreed({ branch, remote, author, signs, hooks }: Settings) {
-    if (!branch) throw new Trouble("detached");
-    if (!remote) throw new Trouble("no-remote");
-    if (remote.fetch !== remote.push) throw new Trouble("addresses");
-    if (!author) throw new Trouble("no-author");
-    if (signs) throw new Trouble("signs");
-    for (const { file } of hooks) if (!file || !harmless.test(await readFile(file, "utf8").catch(() => ""))) throw new Trouble("hooks");
-    return { remote, author };
+      return { repo, exchange, release };
+    } catch (error) {
+      try { await release?.(); } finally { await repo.dispose(); }
+      throw error;
+    }
   }
 
   async #alone(): Promise<void> {
     const { root, configDir, obsidianSync } = this.#is;
-    const plugins = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse).catch(() => []);
-    if (Array.isArray(plugins) && plugins.includes("orbit-sync")) throw new Trouble("old-sync");
+    const plugins: unknown = await readFile(join(root, configDir, "community-plugins.json"), "utf8").then(JSON.parse)
+      .catch(error => { if (error.code === "ENOENT") return []; throw new Trouble("plugins"); });
+    if (!Array.isArray(plugins) || !plugins.every(value => typeof value === "string")) throw new Trouble("plugins");
+    if (plugins.includes("orbit-sync")) throw new Trouble("old-sync");
     if (obsidianSync?.()) throw new Trouble("second");
     if (!this.#guard) throw new Trouble("unguarded");
-  }
-
-  async #mark(gitDir: string): Promise<string> {
-    const head = await readFile(join(gitDir, "HEAD"), "utf8"), config = await stat(join(gitDir, "config")).catch(() => null);
-    return head + (config?.mtimeMs ?? "");
-  }
-
-  async #same(): Promise<void> {
-    if (this.#opened && await this.#mark(this.#opened.repo.folder) !== this.#opened.mark) await this.#close();
   }
 
   async #close(): Promise<void> {
     const old = this.#opened;
     this.#opened = undefined;
-    try { await old?.exchange.leave(); } finally { await old?.repo.dispose(); }
+    if (!old) return;
+    try { await old.exchange.leave(); }
+    finally { try { await old.release(); } finally { await old.repo.dispose(); } }
   }
 
   #says(error: unknown): CarrierState {
@@ -269,6 +266,7 @@ export class GitCarrier implements Carrier, Transport {
       return { phase, waiting, since, says };
     };
     if (error) return at(...explained(error));
+    if (waiting) return at("working", null);
     const held = [...this.held()].length;
     return at("settled", held ? { zh: held + " 个文件暂未同步", en: held === 1 ? "1 file is held back" : held + " files are held back" } : null);
   }

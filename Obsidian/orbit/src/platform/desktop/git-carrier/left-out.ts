@@ -8,7 +8,8 @@ const same = (name: string) => name.normalize("NFC").toLowerCase();
 export function neverMoves(path: string): LeftOut | null {
   const names = path.split("/");
   if (names.some(name => name.startsWith("."))) return "hidden";
-  if (process.platform === "darwin" && path !== path.normalize("NFC")) return "name";
+  if (path !== path.normalize("NFC") || Buffer.from(path).toString() !== path || names.some(name =>
+    !name || /[\x00-\x1f<>:"\\|?*]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))) return "name";
   return null;
 }
 
