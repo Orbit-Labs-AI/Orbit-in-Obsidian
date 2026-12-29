@@ -1,3 +1,5 @@
+import { Refusal } from "../kernel/index.ts";
+import { privateVaultFolder } from "../contracts/document.ts";
 import { cleanName } from "../shared/export-name.ts";
 import { folderKey } from "../shared/home.ts";
 
@@ -34,10 +36,22 @@ export interface VaultTarget {
     exists(path: string): Promise<boolean>;
   };
   createBinary(path: string, data: ArrayBuffer): Promise<unknown>;
+  createFolder?(path: string): Promise<unknown>;
 }
 
-export async function saveVaultExport(vault: VaultTarget, title: string, format: "docx" | "zip", bytes: Uint8Array, folderPath?: string, signal?: AbortSignal, check?: () => void) {
-  const dir = folderPath?.replace(/\/+$/, "") || "/";
+const sharedPlaceWords = {
+  zh: "仓库里的这个保存位置是共享的或会被备份的，私有笔记不能默认写到这里。请改选私有文件夹，或在系统保存窗口中选择仓库外的位置。",
+  en: "This place in the vault is shared or backed up, so a private note is not saved here by default. Choose a private folder, or pick a place outside the vault in the save dialog.",
+};
+
+export async function saveVaultExport(vault: VaultTarget, title: string, format: "docx" | "zip", bytes: Uint8Array, folderPath?: string, signal?: AbortSignal, check?: () => void, privateCopy?: boolean) {
+  const clean = folderPath?.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "") ?? "";
+  let dir = clean || "/";
+  if (privateCopy && !privateVaultFolder(clean)) {
+    if (clean) throw new Refusal("shared-destination", sharedPlaceWords);
+    dir = "Private";
+  }
+  if (privateCopy && !(await vault.adapter.exists(dir))) await vault.createFolder?.(dir);
   const { files, folders } = await vault.adapter.list(dir);
   const names = [...files, ...folders].map(path => path.slice(path.lastIndexOf("/") + 1));
   const folder = exportFolder(dir, names, (parent, name) => parent === "/" ? name : parent + "/" + name);

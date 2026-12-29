@@ -114,7 +114,7 @@ AlphainO 是内置的 Agent。你可以在侧边栏里和它对话，也可以�
 2. macOS 上双击 `Install-Orbit.command`，Windows 上双击 `Install-Orbit.cmd`，Linux 上在终端运行 `bash ./install.sh`。核对窗口里显示的仓库路径，再确认安装。
 3. 重新打开这个仓库，在第三方插件里确认 Orbit in Obsidian 已经启用，然后从命令面板运行**打开看板**。
 
-只有插件压缩包时，请按[手动安装](docs/install.zh-CN.md#手动安装)操作，手机和平板见[在 iPhone 与 iPad 上安装](docs/install.zh-CN.md#在-iphone-与-ipad-上安装)。用过早期的多插件版本，请先读[更新与迁移](docs/update.zh-CN.md)：先停用旧插件，再启用 Orbit；旧记录会复制一份过来，原来的文件保持不变。
+只有插件压缩包时，请按[手动安装](docs/install.zh-CN.md#手动安装)操作，手机和平板见[在 iPhone 与 iPad 上安装](docs/install.zh-CN.md#在-iphone-与-ipad-上安装)。用过早期的多插件版本，请先读[更新与迁移](docs/update.zh-CN.md)：保持旧插件启用，运行安装程序，再点状态栏的**新版 Orbit 已暂停，查看切换方式**完成切换；旧记录会复制一份过来，原来的文件保持不变。
 
 <!-- markdownlint-disable MD033 -->
 <details>

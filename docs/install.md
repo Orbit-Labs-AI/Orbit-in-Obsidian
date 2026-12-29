@@ -5,7 +5,7 @@ English | [简体中文](install.zh-CN.md)
 This internal development build is for isolated tests. If you have a plugin-only ZIP or built from source, use [manual installation](#manual-installation). The offline installer instructions apply only if you have a matching `orbit-installer.zip`.
 
 > [!CAUTION]
-> Use a new, empty test vault, never a vault with real notes. For a test vault that already has Orbit, follow [Update and migrate](update.md) first. Never enable the old and new plugins together.
+> Use a new, empty test vault, never a vault with real notes. For a test vault that already has earlier Orbit plugins, follow [Update and migrate](update.md) first so Orbit stays asleep until you switch cleanly.
 
 ## What you need
 

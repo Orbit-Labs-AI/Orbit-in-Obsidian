@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
-import { shared, type Side } from "./two.ts";
+import { GitCarrier } from "../../../../src/platform/desktop/git-carrier/index.ts";
+import { simpleGuard } from "./simple-guard.ts";
+import { clock, shared, type Side } from "./two.ts";
 
 const line = (n: number) => `Orbit-Ob/log/device-a/abcdefghijkl-${n}-${n}.${"0".repeat(20)}.jsonl`;
 const sum = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 20);
@@ -169,6 +171,34 @@ test("private folders, hidden and ignored files and the old records never go out
   assert.deepEqual(names, [".gitignore", "Collaboration/a.json", "Fine.md", "Plan.md"]);
   assert.equal(await ann.git("--git-dir", server, "show", "main:Collaboration/a.json"), "{}");
   assert.deepEqual(["Orbit-Ob/private/secret.json", "x.tmp", "Collaboration/b.json"].map(path => ann.carrier.place(path)?.why), ["private", "excluded", "excluded"]);
+});
+
+test("a private file present while Git starts stays on this device even when carries answers yes", { tags: ["sync.skipped-files"] }, async t => {
+  const { folder, at, server } = await shared(t);
+  const { root, device } = await folder("Ann");
+  const carrier = new GitCarrier({ root, configDir: ".obsidian", deviceDir: async () => device, clock: clock() });
+  const stop = new AbortController();
+  const ended = carrier.start({ brought() {}, proven() {}, state() {} }, stop.signal);
+  const path = "Orbit-Ob/private/log/device-a/abcdefghijkl-1-1." + "0".repeat(20) + ".jsonl";
+  const other = "Orbit-Ob/private/files/" + "a".repeat(64) + ".bin";
+  for (const [file, words] of [[path, "private log\n"], [other, "private bytes\n"]] as const) {
+    await mkdir(dirname(join(root, file)), { recursive: true });
+    await writeFile(join(root, file), words);
+  }
+  assert.equal(carrier.kind, "folder");
+  assert.deepEqual(carrier.carries(path, 12), { yes: true });
+  carrier.touched(path);
+  carrier.nudge();
+  carrier.use(true, simpleGuard);
+  assert.equal(carrier.kind, "git");
+  await carrier.now(AbortSignal.timeout(15_000));
+  const names = (await at(root, "-c", "core.quotePath=false", "--git-dir", server, "ls-tree", "-r", "--name-only", "main")).split("\n");
+  assert.deepEqual(names, ["Plan.md"]);
+  const history = await at(root, "--git-dir", server, "log", "--all", "--name-only", "--format=");
+  assert.equal(history.includes("Orbit-Ob/private"), false);
+  assert.deepEqual(carrier.place(path), { at: "held-back", why: "private" });
+  stop.abort();
+  await ended;
 });
 
 test("nothing starts beside the old Orbit Sync, without somebody who says what may leave, or past the repository's own checks", { tags: ["sync.second-window-lock"] }, async t => {

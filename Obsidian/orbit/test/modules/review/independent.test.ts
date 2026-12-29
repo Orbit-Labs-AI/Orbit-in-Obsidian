@@ -22,7 +22,7 @@ import { VaultDevice } from "../document/harness.ts";
 import { unconfirmedList } from "../guard/unconfirmed.ts";
 
 const path = "Plans/Fees.md", first = "Fee: 325\n", second = "Fee: 425\n";
-const alice = "gh-alice", bob = "gh-bob", due = "2027-01-08" as const;
+const alice = "gh-alice", bob = "gh-bob", carol = "gh-carol", dan = "gh-dan", due = "2027-01-08" as const;
 const review = modules.find(m => m.of.id === "review")!;
 const host = contract({ id: "tool", name: { en: "Review desk", zh: "审阅台" }, uses: [agentEntry] });
 
@@ -36,7 +36,7 @@ function desk(t: TestContext, text = first) {
     }) }) };
     const { when: _when, ...both } = review.of;
     let context!: Context;
-    const members = [alice, bob].map(key => ({ key, name: key, ids: [key], also: [], left: false }));
+    const members = [alice, bob, carol, dan].map(key => ({ key, name: key, ids: [key], also: [], left: false }));
     const pane: { text: string | null } = { text: null };
     const parts = modules.filter(m => m.of.id !== "document" && m.of.id !== "tool")
       .map((m): Module => m !== review || mode === "solo" ? m : {
@@ -87,7 +87,10 @@ function desk(t: TestContext, text = first) {
   const meet = async (a: Desk, b: Desk) => {
     for (const { device } of [a, b, a, b]) await world.finish(hub.meet(device, "git"));
   };
-  return { world, open, meet };
+  const meetAll = async (...all: Desk[]) => {
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) await meet(all[i]!, all[j]!);
+  };
+  return { world, open, meet, meetAll };
 }
 
 test("a colleague cannot join a running review, vote or undo another person's decision; neither agent can vote", { tags: ["review.people-decide"] }, async t => {
@@ -97,7 +100,7 @@ test("a colleague cannot join a running review, vote or undo another person's de
   await assert.rejects(b.ask([bob, alice]), { code: "already-asked" });
   const input = { path, version, reason: "Check the fee" };
   for (const op of [approveReview, sendBackReview]) {
-    await assert.rejects(a.call(op, input), { code: "not-asked" });
+    await assert.rejects(a.call(op, input), { code: "self-review" });
     await assert.rejects(world.finish(b.orbit.me.call(op, input)), { code: "person-only" });
     for (const d of [a, b]) await assert.rejects(world.finish(d.run().call(op, input, { press: d.orbit.press() })), { code: "person-only" });
   }
@@ -131,8 +134,9 @@ test("a colleague cannot join a running review, vote or undo another person's de
 });
 
 test("undoing the first of two approvals leaves the other reader's entire megabyte intact after sync and restart", { tags: ["review.approve", "review.two-devices"] }, async t => {
-  const text = "a".repeat(1_048_575) + "z", { open, meet } = desk(t, text), a = await open(alice), b = await open(bob);
-  const { out: { version, review } } = await a.ask([alice, bob]);
+  const text = "a".repeat(1_048_575) + "z", { open, meet, meetAll } = desk(t, text), a = await open(alice), b = await open(bob), c = await open(carol);
+  const { out: { version, review } } = await c.ask([alice, bob]);
+  await meetAll(a, b, c);
   const { act } = await a.call(approveReview, { path, version });
   await meet(a, b);
   await b.call(approveReview, { path, version });
@@ -150,9 +154,9 @@ test("undoing the first of two approvals leaves the other reader's entire megaby
 });
 
 test("a list cannot silently approve an unseen or changed note; a press waits only for the exact pending save", { tags: ["review.in-order"] }, async t => {
-  const { world, open, meet } = desk(t), a = await open(alice), b = await open(bob);
-  const { out: { file, version } } = await a.ask([alice, bob]);
-  await meet(a, b);
+  const { world, open, meet, meetAll } = desk(t), a = await open(alice), b = await open(bob), c = await open(carol);
+  const { out: { file, version } } = await c.ask([alice, bob]);
+  await meetAll(a, b, c);
   await assert.rejects(b.call(approveReview, { path }), { code: "unseen" });
   await assert.rejects(world.finish(b.run().call(keepSeen, { file, version })));
   await assert.rejects(a.call(keepSeen, { file, version }), { code: "unseen" });
@@ -175,8 +179,9 @@ test("a list cannot silently approve an unseen or changed note; a press waits on
 });
 
 test("the publishing check fails closed for mismatched archived words, unreadable files and an old answer with no version", { tags: ["review.check"] }, async t => {
-  const { open, meet, world } = desk(t), a = await open(alice), b = await open(bob);
-  const { out: { version, review } } = await a.ask([alice, bob], "every");
+  const { open, meet, meetAll, world } = desk(t), a = await open(alice), b = await open(bob), c = await open(carol);
+  const { out: { version, review } } = await c.ask([alice, bob], "every");
+  await meetAll(a, b, c);
   await a.call(approveReview, { path, version });
   await meet(a, b);
   await b.call(approveReview, { path, version });
@@ -209,7 +214,7 @@ test("the publishing check fails closed for mismatched archived words, unreadabl
 });
 
 test("a change of sharing policy covers paths, registered files and kept answers before reading; only a private run may see the text", { tags: ["review.check"] }, async t => {
-  const { open, world } = desk(t), a = await open(alice, "unconfigured");
+  const { open, meet, world } = desk(t), a = await open(alice, "unconfigured"), b = await open(bob);
   await unconfirmedList(world, a.orbit);
   const { vault } = a.device;
   const other = a.orbit.as({ person: bob }, "window");
@@ -222,8 +227,10 @@ test("a change of sharing policy covers paths, registered files and kept answers
   assert.deepEqual(await check(other, { path }), await check(other, { path: "Plans/Missing.md" }));
   assert.equal(vault.counts.reads, before, "no policy yet");
   await a.policy("");
-  const { out: { file, review, version } } = await a.ask([alice]);
-  await a.call(approveReview, { path, version });
+  const { out: { file, review, version } } = await a.ask([bob]);
+  await meet(a, b);
+  await b.call(approveReview, { path, version });
+  await meet(b, a);
   assert.equal((await a.check(true)).answeredText, first);
   await a.policy("Plans");
   const blocked = vault.counts.reads;
@@ -269,35 +276,54 @@ test("only remarks by this reviewer in this round replace a reason, and revising
 
 test("independent asks converge; a late approval cannot reinstate a withdrawn round or satisfy a fresh request", { tags: ["review.two-devices", "review.give-back", "review.withdraw"] }, async t => {
   for (const concurrent of [false, true]) {
-    const { open, meet } = desk(t), a = await open(alice), b = await open(bob);
-    const { out: { version } } = await a.ask(concurrent ? [bob] : [alice, bob], "every");
-    if (concurrent) await b.ask([alice]);
-    await meet(a, b);
-    for (const d of [a, b]) {
-      const row = await d.check();
+    const { open, meetAll } = desk(t), a = await open(alice), b = await open(bob), c = await open(carol), d = await open(dan);
+    if (concurrent) { await c.ask([alice, bob], "every"); await d.ask([alice, bob], "every"); }
+    else await c.ask([alice, bob], "every");
+    await meetAll(a, b, c, d);
+    const { currentVersion: version } = await a.check();
+    for (const one of [a, b, c, d]) {
+      const row = await one.check();
       assert.deepEqual([...row.turn].sort(), [alice, bob]);
       assert.equal(row.enough, "every");
     }
-    const asker = (await a.check()).askedBy!.person === alice ? a : b;
-    const reader = asker === a ? b : a;
+    const roundAskerId = (await a.check()).askedBy!.person, asker = concurrent ? (roundAskerId === carol ? c : d) : c;
     const step = async (action: string, work: Promise<unknown>) => {
       try { await work; }
       catch (cause) { throw new Error(action + (concurrent ? " after concurrent requests" : " after a single request"), { cause }); }
     };
-    await step("give back", asker.call(giveBackReview, { path, note: "I wrote the draft." }));
-    await meet(asker, reader);
+    if (concurrent) {
+      const reader = b;
+      await step("approve", reader.call(approveReview, { path, version: version! }));
+      await meetAll(a, b, c, d);
+      assert.equal((await reader.check()).state, "waiting");
+      await step("withdraw", asker.call(withdrawReview, { path }));
+      await meetAll(a, b, c, d);
+      for (const one of [a, b, c, d]) {
+        await one.restart();
+        const row = await one.check();
+        assert.deepEqual([row.state, row.approved, row.turn], ["withdrawn", false, []]);
+      }
+      await step("ask again", asker.ask([reader.device.person]));
+      await meetAll(a, b, c, d);
+      const fresh = await reader.check();
+      assert.deepEqual([fresh.round, fresh.approved, fresh.turn], [3, false, [reader.device.person]]);
+      continue;
+    }
+    const giver = a, reader = b;
+    await step("give back", giver.call(giveBackReview, { path, note: "I wrote the draft." }));
+    await meetAll(a, b, c);
     const waiting = await reader.check();
     assert.deepEqual([waiting.round, waiting.turn], [1, [reader.device.person]]);
-    await step("approve", reader.call(approveReview, { path, version }));
+    await step("approve", reader.call(approveReview, { path, version: version! }));
     await step("withdraw", asker.call(withdrawReview, { path }));
-    await meet(asker, reader);
-    for (const d of [a, b]) {
-      await d.restart();
-      const row = await d.check();
+    await meetAll(a, b, c);
+    for (const one of [a, b]) {
+      await one.restart();
+      const row = await one.check();
       assert.deepEqual([row.state, row.approved, row.turn], ["withdrawn", false, []]);
     }
     await step("ask again", asker.ask([reader.device.person]));
-    await meet(asker, reader);
+    await meetAll(a, b, c);
     const fresh = await reader.check();
     assert.deepEqual([fresh.round, fresh.approved, fresh.turn], [3, false, [reader.device.person]]);
   }

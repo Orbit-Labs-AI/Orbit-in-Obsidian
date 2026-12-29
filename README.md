@@ -114,7 +114,7 @@ You need Obsidian `1.15.0` or later. Create an empty vault first, for example `O
 2. On macOS, double-click `Install-Orbit.command`. On Windows, double-click `Install-Orbit.cmd`. On Linux, run `bash ./install.sh` in a terminal. Check the path of the vault in the window before you confirm.
 3. Open the vault again, make sure that Orbit in Obsidian is enabled among the community plugins, and run **Open the board** from the command palette.
 
-If you only have the plugin archive, follow [Manual installation](docs/install.md#manual-installation); for phones and tablets, see [Install on iPhone and iPad](docs/install.md#install-on-iphone-and-ipad). If you used an earlier Orbit made of several plugins, read [Update and migrate](docs/update.md) first: disable the old plugins, then enable Orbit. The old records are copied, and the original files stay as they are.
+If you only have the plugin archive, follow [Manual installation](docs/install.md#manual-installation); for phones and tablets, see [Install on iPhone and iPad](docs/install.md#install-on-iphone-and-ipad). If you used an earlier Orbit made of several plugins, read [Update and migrate](docs/update.md) first: leave the old plugins enabled, run the installer, and click **Orbit is asleep. Check the switch** in the status bar to switch over. The old records are copied, and the original files stay as they are.
 
 <!-- markdownlint-disable MD033 -->
 <details>

@@ -269,7 +269,7 @@ export async function runExportOperation(
         onProgress: (done, total) => onProgress?.({ done, total, current: notes[done - 1]?.path ?? "", stage: "write" }),
       });
       if (input.openAfter && res.count > 0) desktop.openPath(dir);
-      return { written: res.count > 0 ? [dir] : [], bytes: 0, omissions: [], warnings: [] };
+      return { written: res.count > 0 ? [dir] : [], bytes: 0, omissions: res.omissions ?? [], warnings: [] };
     }
     onProgress?.({ done: 0, total: notes.length, current: notes[0]!.path, stage: "render" });
     const target = input.destination ?? (await desktop.pickSavePath(title, deps.lastDir || undefined));
@@ -279,7 +279,7 @@ export async function runExportOperation(
     await deps.rememberDir?.(desktop.dirnamePath(written.path));
     onProgress?.({ done: notes.length, total: notes.length, current: notes.at(-1)!.path, stage: "write" });
     if (input.openAfter) desktop.openPath(written.path);
-    return { written: [written.path], bytes: written.size, omissions: [], warnings: [] };
+    return { written: [written.path], bytes: written.size, omissions: written.omissions ?? [], warnings: [] };
   }
 
   const desktop = wordAdapter.isMobile ? null : await adapter.desktop();
@@ -332,7 +332,7 @@ export async function runExportOperation(
     inspected.check();
     const saved = desktop && target
       ? await writeWord(desktop, target, exported.bytes, deps, input.destination === undefined, zh, inspected.check)
-      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination, inspected.check);
+      : await wordAdapter.saveWordToVault(name, exported.bytes, input.destination, inspected.check, notes.some(item => adapter.privateNote?.(item.path)));
     if (!saved) {
       if (separate) throw new ExportRefusalError("cancelled", REFUSALS.cancelled, zh);
       return { written: [], bytes: 0, omissions: inspected.omissions, warnings: [] };

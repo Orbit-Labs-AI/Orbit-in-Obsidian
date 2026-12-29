@@ -47,7 +47,7 @@ Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向
 
 ## 该用 Obsidian Sync 还是 Git，能不能两个一起用？
 
-在**个人空间**中，双向文件同步只选一种载体：Obsidian Sync、Git 同步（`sync.git`）或者完全不同步。如果 Obsidian Sync 负责仓库同步，请关闭 Git 同步；你可以同时启用 **使用 Git 实时备份**（`git.backup`，桌面端默认关闭），让 Git 只做单向快照并提供笔记历史，而不与 Obsidian Sync 争抢双向同步。
+在**个人空间**中，双向文件同步只选一种载体：Obsidian Sync、Git 同步（`sync.git`）或者完全不同步。如果 Obsidian Sync 负责仓库同步，请关闭 Git 同步；你可以同时启用 **Git 实时备份**（`git.backup`，桌面端默认关闭），让 Git 只做单向快照并提供笔记历史，而不与 Obsidian Sync 争抢双向同步。
 
 使用 Obsidian Sync 时，Orbit 会检查两项 Obsidian 原生设置，并且只在征得你同意后提供启用按钮：“同步所有其他文件类型”（操作 `obsidian-sync.enable-other-types`，让 `.jsonl` 事件日志随笔记一起到达）和 **冲突时另存一份**（操作 `obsidian-sync.enable-conflict-copies`，避免冲突时自动合并记录日志）。这两个操作都拒绝由 Agent 调用。同时请在每台设备上检查 Obsidian Sync 的排除文件夹列表。
 

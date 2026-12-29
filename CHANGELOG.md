@@ -15,10 +15,14 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- **Private notes when alone**: Your own notes in private folders (`Private/`, `私有/` or `私人/`) can now be exported to Markdown, Word and PDF when you are alone in your vault, while choosing a private note to export in a team vault is still refused.
+- **Private vault destinations**: A private note exported into the vault on a phone or tablet goes into a private folder such as `Private/`, and choosing a shared or backed-up folder in the vault tells you before anything is written.
+- **Private and missing links and embeds**: A link, embed or picture to a private or missing target is left out with an omission entry instead of stopping the export, without leaving a private title, text or path in the file, while a source turning private before saving still stops it.
 - **Link cards behind a proxy and fake-IP TUN networks**: card fetches now verify the site's addresses as public with a trusted resolver (through a proxy by resolver name, then by number), connect through a proxy by the site's name, dial a TUN fake address only with explicit permission from the system lookup, refuse any private or reserved answer from any source, keep IPv4 answers when IPv6 fails, and check the site's TLS certificate on every path.
 
 ### Changed
 
+- **Installer takeover**: The unified installer now installs and enables `orbit` beside enabled old Team or Personal plugins, leaving every old plugin folder, `data.json` and `community-plugins.json` entry byte for byte, and tells the person to choose **Orbit is asleep. Check the switch** in Obsidian's status bar. In a team vault that shares its plugin list through Orbit Sync or Git, it leaves the shared list unchanged and says how to proceed. Unsupported Personal 0.0.1 stores, including its `Orbit Personal` manifest and `Collaboration/store.json`, stay refused; `main.js` is written last among program files and `community-plugins.json` after it.
 - **Search by meaning and ranking**: A ranking model you chose keeps working beside the local EmbeddingGemma 2. Switching the local model on binds the ranking terms to that choice: an agreement from before the switch does not count, and the text of a new agreement says that the finds come from the local model and where they go. Removing or turning off the local model does not bring an older agreement back.
 - **Local search by meaning**: The model stays loaded in one llama.cpp process for all batches instead of starting one for every four texts. It runs on a free port on this computer only, with a key of its own, and ends after a few idle minutes, when the model is removed or when Orbit closes.
 
@@ -55,6 +59,7 @@ Internal development build for isolated tests. [Read the limitations](docs/relea
 - After migration, team maintainers can review obsolete indexes and silent device markers in Maintenance and remove the approved files in one Git commit. A changed preview stops cleanup.
 
 ### Changed
+
 
 - Board, calendar, dependency graph and statistics are set on one grid. Cards in Columns keep project and parent on one line; subtasks show as a sign with 4/8; the calendar puts its views at the left and the period at the right, with weeks of even height; the dependency graph names what is ready now and the goal; the statistics page says a Git problem once. Beside the views stand the counts that press (overdue, mine to accept, waiting, with my agents); ready, repeats and no project are in the filter.
 - **Minimum Obsidian version**: Requires Obsidian `1.15.0` or later (`minAppVersion: "1.15.0"`), removing the Obsidian `1.14` fallback.

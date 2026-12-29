@@ -208,6 +208,7 @@ export interface MetricsRequests {
   move: [{ from: string; to: string; title: string; day: Day; apart: boolean }, boolean];
   attach: [{ day: Day; apart: boolean; count: number }, boolean];
   begin: [{ day: Day; at: Moment; apart: boolean }, void];
+  sharing: [{ shared: boolean; at: number; cutoff?: number }, boolean];
   pending: [{}, { rows: Daily[]; mark: number }];
   kept: [{ mark: number; shared: boolean }, void];
   read: [{ from: Day; to: Day }, DeviceReading];

@@ -113,10 +113,12 @@ export class Reviews {
   of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null, holds?: (key: string) => boolean): ReviewNow {
     const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!, look), about = visibleNote(file, look, register);
     const { held, team, evaluation } = this.standing(look, rows, version, holds), request = askerOf(held), path = about?.path ?? null;
-    const owned = !solo && rows.length > 1 && this.recordFor(look, rows, "asker");
-    const asker = owned && owned.requests.some(step => step.round === evaluation.round && step.kind !== "give-back" && step.by === look.by.person) ? look.by.person : team?.asker ?? null;
     const local = localRights(this.#context, look.by);
-    const can = mayDo({ person: look.by.person, solo: local.solo, maintains: local.maintains, writes: !solo || local.solo, ...look.by.agent && { agent: look.by.agent } }, evaluation, asker);
+    const actor = { person: look.by.person, solo: local.solo, maintains: local.maintains, writes: !solo || local.solo, ...look.by.agent && { agent: look.by.agent } };
+    const base = mayDo(actor, evaluation, team?.author ?? team?.asker ?? null);
+    const owned = !solo && rows.length > 1 && this.recordFor(look, rows, "asker");
+    const ownRow = owned && owned.requests.some(step => step.round === evaluation.round && step.kind !== "give-back" && step.by === look.by.person);
+    const can = ownRow ? [...new Set([...base, ...mayDo(actor, evaluation, look.by.person).filter(action => action === "withdraw" || action === "update")])] : base;
     const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
     const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
     return {
