@@ -23,7 +23,7 @@ export default implement(syncModule, context => {
   const tell = () => {
     if (telling) return;
     telling = true;
-    queueMicrotask(() => { telling = false; if (!context.signal.aborted) context.emit(syncChanged, null); });
+    void Promise.resolve().then(() => { telling = false; if (!context.signal.aborted) context.emit(syncChanged, null); });
   };
   const look = (now: Transport) => {
     const { phase, waiting, says } = now.state;
