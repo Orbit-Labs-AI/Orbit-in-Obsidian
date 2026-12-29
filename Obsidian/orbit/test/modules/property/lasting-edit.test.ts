@@ -56,7 +56,7 @@ async function writer(t: TestContext, source = original, kind: "solo" | "team" =
     signal(before, { is: "typed", history: true });
   };
   const rest = async () => {
-    await desk.world.run();
+    await desk.world.run(desk.world.now + 2500);
     assert.deepEqual(desk.orbit.problems.map(issue => String(issue.error)), []);
   };
   return { desk, pane, text, about, write, undo, rest, ada, state };
