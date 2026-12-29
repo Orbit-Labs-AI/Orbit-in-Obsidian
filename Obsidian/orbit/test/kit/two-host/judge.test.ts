@@ -342,6 +342,12 @@ const failedSameSentence: Record<string, [RegExp, (run: ReturnType<typeof goodSa
       p.words.includes(run.plan.words.here.note!) ? { ...p, uiShown: false } : p
     );
   }],
+  "correct conflict card does not excuse the wrong author on the note itself": [/bob.*(maint|author)|attribut/i, run => {
+    const after = run.mini.looks.after!;
+    const wording = run.plan.words.mini.note!;
+    after.blame = after.blame.map(b => b.line === wording ? { ...b, author: "maint" } : b);
+    after.places = after.places.map(p => p.place === `note:${TARGET_NOTE}` ? { ...p, author: "maint" } : p);
+  }],
   "wrong author on the preserved wording": [/attributed maint's wording to bob instead of maint/, run => {
     run.here.looks.after!.places = run.here.looks.after!.places.map(p =>
       p.words.includes(run.plan.words.here.note!) ? { ...p, author: "bob" } : p
@@ -427,6 +433,16 @@ test("unproven (offline): missing proof that here was cut off", () => {
 });
 
 const failedOffline: Record<string, [RegExp, (run: ReturnType<typeof goodOfflineRun>) => void]> = {
+  "the first local write says synced even though the later send attempt reports offline": [/said synced.*only on its own Mac/, run => {
+    run.here.looks.edited = makeLook({
+      note: run.here.looks.whileCutOff!.note,
+      blame: [{ line: run.plan.words.here.note!, author: "Not Committed Yet" }],
+      sync: synced({ onlyLocal: true, dirty: true, dirtyFiles: [TARGET_NOTE] }),
+    });
+  }],
+  "the comments on separate headings collapse into one thread on just one device": [/thread/i, run => {
+    run.mini.looks.after!.threads = 1;
+  }],
   "cut-off app lies and says synced while changes are only local": [/said synced while changes were still only on its own Mac/, run => {
     run.here.looks.whileCutOff!.sync = synced({ onlyLocal: true, ahead: 1 });
   }],
