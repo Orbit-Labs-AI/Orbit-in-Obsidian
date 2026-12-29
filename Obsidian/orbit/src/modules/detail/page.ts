@@ -354,7 +354,7 @@ export class Page {
     const { step } = question, steps = now.fate === "here" || now.fate === "deleted" ? now.steps : [];
     const fresh = step.item.key === this.key ? steps.find(one => one.id === step.id)
       : Object.values(this.rows).flatMap(rows => rows.peek() ?? []).find(row => row.item?.key === step.item.key && row.tick?.step?.id === step.id)?.tick?.step;
-    const reads = (key: Key) => key === this.key ? shownOf(now) !== null : readable(this.stay, this.#homes.get(key.split(":", 1)[0]!)?.of)(key);
+    const reads = (key: Key) => { const of = this.#homes.get(key.split(":", 1)[0]!)?.of; return readable(key === this.key ? now.fate : of ? this.stay.fate(of, key) : "unknown"); };
     const next = compared(question, fresh, reads, revision => this.#newest(revision));
     this.question.value = { ...next, fields: next.again ? this.news.peek() : question.fields };
   }

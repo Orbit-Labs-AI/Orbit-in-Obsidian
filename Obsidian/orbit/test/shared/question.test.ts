@@ -67,8 +67,6 @@ test("what may no longer be read is never named: no subtask that went, none that
   strictEqual(deletionOf(compared(lost, deleting(["Cover"]), reads)).title.en, "Delete Book?");
 });
 
-test("a record may be named while it is here or deleted, and not while it is hidden, on its way or of an unknown kind", () => {
-  const collection = {} as never, look = { fate: (_of: unknown, key: string) => key.slice(5) } as never;
-  deepStrictEqual(["here", "deleted", "unknown", "on-its-way"].map(fate => readable(look, collection)(`task:${fate}`)), [true, true, false, false]);
-  strictEqual(readable(look, undefined)("task:here"), false);
+test("something may be named while it is here, damaged or deleted, and not while it is hidden or on its way", () => {
+  deepStrictEqual((["here", "damaged", "deleted", "unknown", "on-its-way"] as const).map(readable), [true, true, true, false, false]);
 });
