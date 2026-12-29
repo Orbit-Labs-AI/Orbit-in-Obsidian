@@ -588,9 +588,9 @@ export const askAgents = operation({
   id: "mention.ask",
   feature: "mention.ask",
   does: "reach",
-  agent: "asks",
+  agent: "never",
   name: { zh: "向 Agent 发起请求", en: "Ask an agent" },
-  what: { zh: "针对笔记段落、评论、任务或消息向指定 Agent 发起请求，或重发尚未发出的请求；试运行返回将使用的模型、账号与拒绝原因。", en: "Sends a request to the chosen agents about a passage or item, or retries an unfinished sending; dry run shows terms and refusals." },
+  what: { zh: "仅本人可在窗口中查看请求或重试的内容、接收方和当前运行条件，确认后才发送。", en: "Only the person in the window can review a request or retry. Nothing is sent until they confirm the words, recipients and current terms." },
   input: either(
     shape({
       sending: sendingKey,
@@ -608,8 +608,13 @@ export const askAgents = operation({
     asked: list(key("request"), 20),
     open: list(shape({ request: key("request"), to: toAgent, why: text(80) }), 20),
   }),
-  refuses: { ...refusals, unavailable: { zh: "无法请求该 Agent", en: "This agent can’t be asked" } },
-  says: (_, language) => language === "zh" ? "向 Agent 发起请求" : "Ask an agent",
+  refuses: {
+    ...refusals, terms: stops.terms, changed: stops.changed,
+    "person-only": { zh: "只有本人可以确认请求", en: "Only the person in the window can confirm a request." },
+    no: { zh: "已取消请求", en: "The request was cancelled." },
+    unavailable: { zh: "无法请求该 Agent", en: "This agent can’t be asked" },
+  },
+  says: (_, language) => language === "zh" ? "打开请求预览，核对接收方、内容和运行条件后再发送" : "Open the request preview to check recipients, words and terms before sending",
 });
 
 export const openAskBox = operation({

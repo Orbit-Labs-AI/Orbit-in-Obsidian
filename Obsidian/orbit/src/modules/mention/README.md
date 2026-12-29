@@ -14,7 +14,7 @@ Nobody asks on terms that he hasn't seen. The line above Send and the one below 
 | --- | --- |
 | `list.ts`, `notes.ts`, `sources.ts` | The @ list and `mention.list-targets` use team names, matching tasks and projects, installed skills and contributions to `mention.source`. The editor can follow a note down to one sentence. |
 | `unclear.ts` | The `mention.unclear` rule shows ambiguous or missing targets and broken links. A repair affects only the marked text. |
-| `note-box.ts`, `ops.ts` | `mention.open` asks about a selection or the paragraph at the cursor. `mention.ask`, `mention.list-sendings` and `mention.delete-sending` send, list or discard requests. |
+| `note-box.ts`, `ops.ts` | `mention.open` asks about a selection or the paragraph at the cursor. `mention.ask` is for a person in the window only. A request or retry shows the actual offer and waits for **Send request**. `mention.list-sendings` and `mention.delete-sending` list or discard unfinished requests. |
 | `strip.ts` | The line above Send: who is asked, on which model and account, who is only named, and which name was lost |
 | `offers.ts` | The terms that these lines show, read from the `agent` offer, and whether a Send still has the same |
 | `names.ts` | Reads and writes names in a text |

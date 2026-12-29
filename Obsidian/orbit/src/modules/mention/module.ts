@@ -1,6 +1,6 @@
 import { canonical, isWhole, mentionModule, openMention, showPlace, putAway, refusals, requestKey, sendings, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
-import { implement, Refusal, type Draw, type Gesture, type Of } from "../../kernel/index.ts";
+import { implement, Refusal, type Draw, type Of } from "../../kernel/index.ts";
 import { state, type Live } from "../../ui/index.ts";
 import { NoteInbox } from "./inbox.ts";
 import { drawConversion } from "./convert/dialog.ts";
@@ -15,7 +15,7 @@ import { reader } from "./reads.ts";
 import { resend } from "./resend.ts";
 import type { Team } from "./team.ts";
 import { skills, type SourceBook } from "./sources.ts";
-import { Asking, type Around } from "./ask.ts";
+import { Asking, type Around, type Review } from "./ask.ts";
 import { gone, keptBy, sendingOf, standing } from "./sendings.ts";
 import { unclearLintCode } from "./unclear.ts";
 
@@ -25,7 +25,7 @@ const shut: TriggerCode = { find: () => [], show: () => undefined, text: () => u
 const noPanels: NotePanelsCode = { watch: () => () => undefined };
 const emptyDraw: Draw = () => undefined;
 
-export interface Front {
+export interface Front extends Review {
   readonly list: TriggerCode<any>;
   readonly card: MentionReads["open"];
   readonly askBox?: Draw;
@@ -34,7 +34,6 @@ export interface Front {
   readonly panels: NotePanelsCode;
   by(asker: Asker): void;
   readonly line: Asker["line"];
-  paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
 
 export const createMentionModule = (
@@ -47,19 +46,20 @@ export const createMentionModule = (
 ) => implement(mentionModule, context => {
   const only = new Asking(around, keptBy(work => context.work.run({ lane: "now", from: context.own }, work), context.own));
   const paying: Front["paying"] = front?.paying ?? ((_key, _press, work) => work());
-  const asker: Asker = {
+  const asAsker = (review?: Review): Asker => ({
     terms: () => only.terms(),
     line: (asks, place) => front?.line(asks, place) ?? (() => undefined),
-    send: from => paying(from.key, from.press, () => only.send(from)),
-    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal)),
+    send: from => paying(from.key, from.press, () => only.send(from, review)),
+    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal, review)),
     discard: key => only.discard(key),
     unfinished: () => only.unfinished(),
-  };
+  });
+  const asker = asAsker();
   front?.by(asker);
   const reads = reader(() => names.peek(), front?.card, places?.look(context));
   const inbox = new NoteInbox(context, team, names);
   const lint = unclearLintCode(() => names.peek(), eye => places ? places.look(eye) : nowhere, tell => names.subscribe(() => tell(null)));
-  const fieldOps = mentionFieldOps(context, only, around);
+  const fieldOps = mentionFieldOps(context, asAsker(front), around);
   return {
     gives: {
       "mention.convert-dialog": drawConversion(context), "mention.on-task": mentionPart,

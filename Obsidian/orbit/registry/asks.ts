@@ -159,7 +159,7 @@ export const stays = [
   { kind: "operation", id: "logs.clear-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's traces of agent runs; they have no Undo receipt." },
   { kind: "operation", id: "logs.record-incident", gate: "never", zone: "agent", rule: "internal", why: "Keeps errors and refusals in this device's bounded log." },
   { kind: "operation", id: "logs.record-run", gate: "never", zone: "agent", rule: "internal", why: "Keeps the trace of an agent run in this device's bounded log." },
-  { kind: "operation", id: "mention.ask", gate: "asks", zone: "talk", rule: "rights", why: "Waking a chosen agent requires a real press on the recipients and terms the person saw." },
+  { kind: "operation", id: "mention.ask", gate: "never", zone: "talk", rule: "rights", why: "Waking a chosen agent requires a real press on the recipients and terms the person saw." },
   { kind: "operation", id: "mention.delete-sending", gate: "never", zone: "talk", rule: "irreversible", why: "Only the sender can discard a pending request and remove the local record needed to retry it." },
   { kind: "operation", id: "mention.resend", gate: "asks", zone: "talk", rule: "irreversible", why: "Resending posts a page comment and alerts the named people again; a delivered notification cannot be recalled." },
   { kind: "operation", id: "model.choose-account", gate: "never", zone: "agent", rule: "money", why: "Chooses which billing account pays; no other account steps in silently." },

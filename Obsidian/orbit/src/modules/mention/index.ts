@@ -143,6 +143,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     register: () => register.peek(),
     everyone: everyoneLabel,
   });
+  const confirmRequest: Front["confirm"] = async (shown, signal) => ui
+    ? askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent), key => payers.peek().find(one => one.account === key)?.label || key)
+    : undefined;
   const around: Around = {
     offer,
     create(request, seal) {
@@ -176,7 +179,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       if (reads && shown.terms.every(term => "remote" in term && !term.tools.length && earlier.some(({ from, to }) =>
         reads.isHere(from) && from.person === context.me && to.person === term.person && to.agent === term.agent &&
         to.device === term.remote.device && to.key === term.remote.key))) return true;
-      return ui !== null && askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent));
+      return !!await confirmRequest(shown, signal);
     },
   };
   const places = context.has(files) ? new Places(context.use(files), () => names.peek(), () => register.peek(), () => context.work.breathe(), ui?.notes) : undefined;
@@ -311,6 +314,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
       const box = mount(ui.host, place, () => lines(asks.map(({ to, wish }) => ({ agent: to, how: "asked", choice: { target: to, wish, ask: true }, picks: [] })), null, { label: words.asked }));
       return () => box.end();
     },
+    confirm: confirmRequest,
     async paying(key, gesture, work) {
       if (!gesture || paying.has(key)) return await work();
       paying.set(key, gesture);

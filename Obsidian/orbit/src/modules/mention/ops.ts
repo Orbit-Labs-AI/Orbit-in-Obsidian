@@ -1,9 +1,9 @@
 import {
-  askAgents, deleteSending, listSendings, noWish, refusals, sendings, type Ask, type Handle, type Recipient, type Sending, type Stopped,
+  askAgents, deleteSending, listSendings, noWish, refusals, sendings, type Asker, type Handle, type Outcome, type Recipient, type Sending, type Stopped,
 } from "../../contracts/mention.ts";
 import { whyNot } from "../../contracts/agent.ts";
 import { Refusal, type Context, type Eye, type Of, type Tx } from "../../kernel/index.ts";
-import type { Asking, Around } from "./ask.ts";
+import type { Around } from "./ask.ts";
 import { sendingOf, standing } from "./sendings.ts";
 
 type AskInput = Of<typeof askAgents.input>;
@@ -18,10 +18,18 @@ function stopRefusal(stopped: Stopped): Refusal {
   return new Refusal(code, whyNot(stopped.stopped, stopped));
 }
 
-export function mentionFieldOps(context: Context, only: Asking, around: Around) {
+function resultOf(out: Outcome | Stopped): AskOutput {
+  if ("stopped" in out) throw stopRefusal(out);
+  return {
+    asked: [...out.asked],
+    open: out.open.map(({ ask, why }) => ({ request: ask.request, to: ask.to, why })),
+  };
+}
+
+export function mentionFieldOps(context: Context, asker: Asker, around: Around) {
   return {
     async listSendings({ source }: ListInput, eye: Eye): Promise<ListOutput> {
-      const unfinished = await only.unfinished();
+      const unfinished = await asker.unfinished();
       const me = eye.by.person;
       const rows = unfinished.filter(({ sending }) =>
         sending.asks[0]?.asker === me && (!source || sending.source === source),
@@ -63,14 +71,8 @@ export function mentionFieldOps(context: Context, only: Asking, around: Around) 
     },
     askAgents: {
       async run(input: AskInput, turn: Eye): Promise<AskOutput> {
-        if ("sending" in input) {
-          const out = await only.again(input.sending, only.terms(), turn.signal);
-          if ("stopped" in out) throw stopRefusal(out);
-          return {
-            asked: [...out.asked],
-            open: out.open.map(({ ask, why }) => ({ request: ask.request, to: ask.to, why })),
-          };
-        }
+        if (turn.by.agent || turn.by.person !== context.me) throw new Refusal("person-only", askAgents.refuses["person-only"]);
+        if ("sending" in input) return resultOf(await asker.again(input.sending, asker.terms(), turn.signal));
         const [first, ...rest] = input.about;
         if (!first || !input.to.length) throw new Refusal("invalid", refusals.invalid);
         const about: [Handle, ...Handle[]] = [first, ...rest];
@@ -78,9 +80,9 @@ export function mentionFieldOps(context: Context, only: Asking, around: Around) 
           agent,
           wish: wish ? { ...noWish, model: wish.model ?? null, thinking: wish.thinking ?? null } : null,
         }));
-        const out = await only.send({
+        return resultOf(await asker.send({
           key: input.key,
-          asker: turn.by.person,
+          asker: context.me,
           words: input.words,
           names: [],
           to,
@@ -90,14 +92,9 @@ export function mentionFieldOps(context: Context, only: Asking, around: Around) 
           source: input.source ?? null,
           at: new Date(context.now()).toISOString(),
           signal: turn.signal,
-          terms: only.terms(),
+          terms: asker.terms(),
           leave: async () => undefined,
-        });
-        if ("stopped" in out) throw stopRefusal(out);
-        return {
-          asked: [...out.asked],
-          open: out.open.map(({ ask, why }) => ({ request: ask.request, to: ask.to, why })),
-        };
+        }));
       },
     },
   };

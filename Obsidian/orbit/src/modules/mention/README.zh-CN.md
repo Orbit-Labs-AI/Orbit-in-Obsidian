@@ -14,7 +14,7 @@
 | --- | --- |
 | `list.ts`、`notes.ts`、`sources.ts` | @ 列表和 `mention.list-targets` 使用团队成员名、匹配的任务和项目、已安装的技能和各模块通过 `mention.source` 提供的候选项。在编辑器里可以从整篇笔记逐级选到一句话。 |
 | `unclear.ts` | `mention.unclear` 规则标出指向不明、目标缺失的名字和损坏的链接。修正只影响标出的文字。 |
-| `note-box.ts`、`ops.ts` | `mention.open` 可就选中文字或光标所在段落提问。`mention.ask`、`mention.list-sendings` 和 `mention.delete-sending` 分别用于发送、列出和放弃请求。 |
+| `note-box.ts`、`ops.ts` | `mention.open` 可就选中文字或光标所在段落提问。只有本人能在窗口内使用 `mention.ask`。发送或重试前会显示实际运行条件，点击**发送请求**后才会发送。`mention.list-sendings` 和 `mention.delete-sending` 可列出或放弃未完成的请求。 |
 | `strip.ts` | 发送按钮上方的那一行：会请求谁、用哪个模型和账号，谁只是被提到，哪个名字已失效 |
 | `offers.ts` | 这些行所显示的条件，取自 `agent` 模块，并判断发送时是否仍然相同 |
 | `names.ts` | 读取和写出文中的名字 |
