@@ -115,13 +115,10 @@ function layers(items: Item[]) {
     }
     columns.reverse();
   }
-  let breadth = 0;
-  for (const column of columns) {
-    const total = column.reduce((n, t) => n + t.breadth + gap, -gap);
-    breadth = Math.max(breadth, total);
-  }
-  for (const column of columns) {
-    let cursor = (breadth - column.reduce((n, t) => n + t.breadth + gap, -gap)) / 2;
+  const breadths = columns.map(column => column.reduce((n, t) => n + t.breadth + gap, -gap));
+  let breadth = breadths.reduce((max, value) => Math.max(max, value), 0);
+  for (const [i, column] of columns.entries()) {
+    let cursor = (breadth - breadths[i]!) / 2;
     for (const t of column) {
       t.v = cursor;
       cursor += t.breadth + gap;

@@ -10,7 +10,7 @@ const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 const OPEN_HEADERS = new Set(["accept", "accept-language", "content-type"]);
 export const REDIRECT_CODES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
-export type NetTransport = (request: NetRequest, signal: AbortSignal, follow: boolean) => Promise<NetAnswer>;
+export type NetTransport = (request: NetRequest, signal: AbortSignal, follow: boolean, model?: true) => Promise<NetAnswer>;
 
 export interface NetStats {
   starts: number;
@@ -22,6 +22,7 @@ export interface NetStats {
 
 export interface NetController {
   readonly service: Net;
+  downloadModel(url: string, offset: number, most: number, signal: AbortSignal): Promise<NetAnswer>;
   readonly stats: Readonly<NetStats>;
   readonly enabled: boolean;
   readonly switchedOff: AbortSignal;
@@ -148,7 +149,7 @@ export function createNetController(options: {
     if (next) next();
   };
 
-  const start = async ({ body: given, ...request }: NetOpening, stop: AbortSignal, follow: boolean): Promise<NetAnswer & { readonly bare: boolean }> => {
+  const start = async ({ body: given, ...request }: NetOpening, stop: AbortSignal, follow: boolean, model?: true): Promise<NetAnswer & { readonly bare: boolean }> => {
     const off = AbortSignal.any([options.signal, switchStop.signal]);
     const limit = new AbortController();
     const scope = AbortSignal.any([off, stop, limit.signal]);
@@ -178,7 +179,7 @@ export function createNetController(options: {
         throw new Refusal("invalid", { en: "Response size limit must be positive.", zh: "响应大小上限必须为正数。" });
       }
       if (!isOnline()) throw new Refusal("failed", { en: "This device is offline.", zh: "当前设备处于离线状态。" });
-      const most = Math.min(Math.floor(request.most), maxBytes);
+      const most = Math.min(Math.floor(request.most), model ? 400_000_000 : maxBytes);
       await acquire(scope);
       entered = true;
       scope.throwIfAborted();
@@ -191,7 +192,7 @@ export function createNetController(options: {
       whole = setTimeout(() => limit.abort(endlessRefusal()), WHOLE_MS);
       listen();
       begun = true;
-      const { status, headers, out } = await options.transport({ ...request, ...(body !== undefined && { body }), most }, scope, follow);
+      const { status, headers, out } = await options.transport({ ...request, ...(body !== undefined && { body }), most }, scope, follow, model);
       scope.throwIfAborted();
       const declared = Number(headers["content-length"] || NaN);
       const bare = BARE_CODES.has(status) || request.method?.toUpperCase() === "HEAD" || declared === 0;
@@ -256,6 +257,10 @@ export function createNetController(options: {
 
   return {
     service,
+    downloadModel(url, offset, most, signal) {
+      const headers = offset ? { range: `bytes=${offset}-` } : undefined;
+      return start({ url, why: "model.manage-local", most, ...(headers && { headers }) }, signal, true, true);
+    },
     stats,
     get enabled() { return !switchStop.signal.aborted; },
     get switchedOff() { return switchStop.signal; },
