@@ -6,6 +6,7 @@ import { permission, receiveRequest } from "../../../src/contracts/agent.ts";
 import { comments, createComment } from "../../../src/contracts/comment.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, fileRegister, getFile, type FileRegister } from "../../../src/contracts/document.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { contract, give, implement, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { questionFor } from "../../../src/modules/alphaino/question.ts";
@@ -108,6 +109,7 @@ for (const change of ["shared", "private", "unknown", getFile.id, getBlocks.id, 
     equal(lab.door.sent.length, 1, JSON.stringify(lab.state(request)));
     const sent = lab.door.sent[0]!;
     match(sent.event.body, /Nine of the boats pay/);
+    if (change === "unknown") await unconfirmedList(lab.device.world, lab.orbit);
     if (change === "unknown" || change === "private") await scope(change === "unknown" ? null : "Notes");
     equal(register?.privacy(NOTE, me), change === "unknown" || change === "private" ? change : "shared");
     denied = id => id === change || change === "publishing" && id === getBlocks.id && lab.row(request.ask.request)?.state === "publishing";

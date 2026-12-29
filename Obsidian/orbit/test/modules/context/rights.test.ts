@@ -4,6 +4,7 @@ import { comments, createComment, deleteComment, deleteThread, replyTo, restoreC
 import { readDiscussion, recordPrivacy } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { getFile } from "../../../src/contracts/document.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { createProject, getProject } from "../../../src/contracts/project.ts";
@@ -209,6 +210,7 @@ test("a colleague’s question follows the live file scope, even when a shared n
     assert.equal(before.hasPrivate, false);
     assert.match(before.sources[0]!.text, /Keep this wording/);
     assert.equal(env.isCurrent(before), true);
+    if (scope === null) await unconfirmedList(env.world, env.orbit);
     await choose(scope);
     assert.equal(env.isCurrent(before), false);
     const after = await env.pack(ask);

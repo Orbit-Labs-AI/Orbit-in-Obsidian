@@ -4,7 +4,7 @@ import { command, contract, dialog, flag, implement, maybe, offer, operation, Or
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { arrange } from "../../../src/ui/parts/menu/lines.ts";
 import { presses } from "../../../src/ui/shell/press.ts";
-import { isUnsaid } from "../../../src/ui/shell/refusal.ts";
+import { isQuiet, isUnsaid } from "../../../src/ui/shell/refusal.ts";
 import { taken } from "../../../src/ui/shell/stage.ts";
 import { ask, frontOf, goes, hotkeysOf, linesOf, oldCommand, Ways, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -131,6 +131,7 @@ test("input from a layout is taken only if the view still takes it", () => {
 
 test("words for developers are never shown, and an old command is found by its key", () => {
   assert.deepEqual([new Error("x"), new Refusal("failed", "raw"), new Refusal("name-taken", { zh: "重名", en: "Taken" })].map(isUnsaid), [true, true, false]);
+  assert.deepEqual([new Refusal("cancelled", "the job was stopped"), new Refusal("stopped", "stopped"), new Refusal("over", "over"), new Refusal("failed", "raw")].map(isQuiet), [true, true, true, false]);
   assert.deepEqual(["team/orbit-board/command/new-task", "x"].map(oldCommand), ["orbit-board:new-task", undefined]);
 });
 
