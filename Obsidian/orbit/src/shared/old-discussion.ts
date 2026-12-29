@@ -10,7 +10,23 @@ export const purges = /\/(?:log\/)?purged\/[^/]+\.json$/;
 export const acceptsPost = (path: string, event?: string) => event === "comment" || personal.test(path);
 export const earlier = (a: OldEvent, b: OldEvent) => timeOf(a.at) - timeOf(b.at) || compare(b.id, a.id);
 export const validId = (id: unknown): id is string => typeof id === "string" && UUID.test(id);
-export const login = (name: unknown): name is string => typeof name === "string" && /^[a-z0-9][a-z0-9-]{0,38}$/i.test(name);
+export const login = (name: unknown): name is string => typeof name === "string" && /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/.test(name);
+
+export function timeline(events: OldEvent[]) {
+  if (events.length < 2) return events;
+  const ordered: OldEvent[] = [], left = new Map(events.map(e => [e.id, e]));
+  const pending = events.slice().sort(earlier).reverse();
+  while (pending.length) {
+    const next = pending.at(-1)!;
+    if (!left.has(next.id)) { pending.pop(); continue; }
+    const parent = next.parents.find(id => left.has(id));
+    if (parent) { pending.push(left.get(parent)!); continue; }
+    ordered.push(next);
+    left.delete(next.id);
+    pending.pop();
+  }
+  return ordered;
+}
 
 export function unread(file: OldFile, words = file.text): OldRemark {
   return { is: "damaged", words, path: file.path, says: {
@@ -78,7 +94,7 @@ function postOf(id: string, events: OldEvent[], team: boolean): Post | undefined
     if (["resolved", "deleted"].some(k => k in p && typeof p[k] !== "boolean") || (parentId && (p.anchor || p.resolved))) return;
   }
   const target = documentId ? "file:" + documentId : taskId ? "task:" + taskId : "decision:" + decisionId;
-  return { id, events, first, state, target, parent: parentId };
+  return { id, events: timeline(events), first, state, target, parent: parentId };
 }
 
 export async function discussions(source: OldSource, remarks: OldRemark[], extra?: Extra) {

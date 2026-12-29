@@ -2,7 +2,7 @@ import { oldAnchor } from "../../contracts/comment.ts";
 import { oldPassage, oldPassagesWriter, type passages, type OldPassage } from "../../contracts/anchor.ts";
 import type { OldFile, OldKind, OldRemark } from "../../contracts/old-records.ts";
 import { digest, type Key } from "../../kernel/index.ts";
-import { acceptsPost, discussions, earlier, hints, login, signed, unread, validId, withHistory } from "../../shared/old-discussion.ts";
+import { acceptsPost, discussions, hints, login, signed, unread, validId, withHistory } from "../../shared/old-discussion.ts";
 import { canonical, plain, sha256 } from "../../shared/old.ts";
 
 type Hint = { file: OldFile; value: Record<string, unknown> };
@@ -36,7 +36,7 @@ export const oldPassages: OldKind<typeof passages> = {
       if (!plain(current) || current.kind !== "range") continue;
       const key = oldAnchor(root.id), file = on as Key<"file">, made = signed(root.first);
       const base = { from: source.edition + ":anchors", place, made, marks: { file: digest(place) } };
-      const events = root.events.filter(e => plain(e.patch.anchor)).sort(earlier);
+      const events = root.events.filter(e => plain(e.patch.anchor));
       let first: OldPassage | undefined;
       for (const e of events) {
         const read = evidence(e.patch.anchor as Record<string, unknown>, e.patch.origin, e.patch.range);

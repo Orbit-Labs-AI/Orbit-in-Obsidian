@@ -215,3 +215,85 @@ test("10,000 old comments yield between batches and a person can write before th
   t.diagnostic(`${size} comments, ${Math.round(performance.now() - start)} ms, ${turns} pauses, longest ${Math.round(longest)} ms, wrote at ${edited}`);
   await device.close();
 });
+
+test("a late reopen follows the old resolution; a forged edit cannot replace the writer's words", { tags: ["comment.legacy-records"] }, async () => {
+  const { run, files, expected, device, reports, orbit: { me } } = await setup("team-dev23");
+  const root = expected.collections.comments.find(r => r.state === "resolved" && !r.packed)!;
+  const keyOfThread = threadOf(key(root.oldId));
+  const parent = [...files.entries()].filter(([p]) => p.includes("/log/events/"))
+    .map(([, b]) => JSON.parse(b.toString())).find(e => e.entityId === root.oldId && e.patch.resolved);
+  const update = { ...parent, parents: [parent.id], at: "2026-10-01T00:00:00.000Z", patch: { resolved: false } };
+  const path = root.oldFile.replace(/[^/]+\.json$/, "89999999-1111-4000-8000-000000000002.json");
+  update.id = path.split("/").at(-1)!.slice(0, -5);
+  await run();
+  assert.equal(me.get(threads, keyOfThread)?.resolved, true);
+  files.set(path, Buffer.from(JSON.stringify(update)));
+  await run();
+  assert.equal(me.get(threads, keyOfThread)?.resolved, null);
+  const forged = JSON.stringify({ ...update, actor: "stranger", patch: { text: "Not the writer" } });
+  files.set(path, Buffer.from(forged));
+  await run();
+  assert.equal(me.get(comments, key(root.oldId))?.said.text, root.text);
+  assert.ok(reports.at(-1)!.remarks.some(r => r.words?.includes(forged)));
+  await device.close();
+});
+
+test("only a selection bound to the latest anchor is kept, with its own writer and date", { tags: ["anchor.legacy-records"] }, async () => {
+  const { run, files, expected, device, orbit: { me } } = await setup("team-dev23");
+  const root = expected.collections.comments[0]!, path = root.hintFiles[0];
+  const selected = JSON.parse(files.get(path)!.toString());
+  selected.source = "selected";
+  files.set(path, Buffer.from(JSON.stringify(selected)));
+  await run();
+  const anchor = me.get(threads, threadOf(key(root.oldId)))!.anchors[0]!;
+  const row = me.get(passages, anchor)!;
+  assert.equal(row.old?.last?.from, selected.from);
+  assert.equal(row.old?.last?.before, selected.prefix);
+  assert.equal(row.$.last.by?.person, selected.writer);
+  assert.equal(row.$.last.at, selected.at);
+  selected.anchorHash = "0".repeat(64);
+  selected.from++;
+  selected.to++;
+  files.set(path, Buffer.from(JSON.stringify(selected)));
+  assert.deepEqual((await run()).added, []);
+  assert.equal(me.get(passages, anchor)?.old?.last?.from, selected.from - 1);
+  await device.close();
+});
+
+test("clock skew does not reverse edits or turn a later deletion into a missing comment", { tags: ["comment.legacy-records"] }, async () => {
+  const { run, files, expected, device, orbit: { me } } = await setup("personal-0.0.12");
+  const root = expected.collections.comments[0]!, path = root.oldFile;
+  const event = JSON.parse(files.get(path)!.toString());
+  const add = (suffix: number, patch: object) => {
+    const id = "79899999-1111-4000-8000-00000000000" + suffix;
+    const at = "2026-09-0" + (9 - suffix) + "T13:00:00.000Z";
+    const next = { ...event, id, parents: [event.id], at, patch: { authors: event.patch.authors, ...patch } };
+    files.set(path.replace(/[^/]+\.json$/, id + ".json"), Buffer.from(JSON.stringify(next)));
+    event.id = id;
+  };
+  add(1, { text: "First edit" });
+  add(2, { text: "Second edit, earlier clock" });
+  await run();
+  assert.equal(me.get(comments, key(root.oldId))?.said.text, "Second edit, earlier clock");
+  add(3, { deleted: true });
+  await run();
+  assert.equal(me.fate(comments, key(root.oldId)), "deleted");
+  add(4, { text: "Later words" });
+  const result = await run();
+  assert.ok(result.warnings.includes("deleted-here"));
+  assert.equal(me.fate(comments, key(root.oldId)), "deleted");
+  await device.close();
+});
+
+test("a decision owner's closing post keeps its words and resolves earlier roots", { tags: ["comment.legacy-records"] }, async () => {
+  const { run, files, expected, device, orbit: { me } } = await setup("team-dev23");
+  const [path, bytes] = [...files.entries()].find(([p, b]) => p.includes("/log/events/") && b.includes('"comment"') && b.includes('"decisionId"'))!;
+  const post = JSON.parse(bytes.toString()), decision = (expected.collections as unknown as { decisions: { oldId: string; who: string }[] }).decisions.find(d => d.oldId === post.patch.decisionId)!;
+  const closing = { ...post, id: "99899999-1111-4000-8000-000000000001", entityId: "99899999-1111-4000-8000-000000000002",
+    at: "2026-12-01T20:00:00.000Z", actor: decision.who, patch: { ...post.patch, text: "The decision is final.", owner: decision.who, authors: [decision.who], resolved: true } };
+  files.set(path.replace(post.id, closing.id), Buffer.from(JSON.stringify(closing)));
+  await run();
+  assert.equal(me.get(comments, key(closing.entityId))?.said.text, closing.patch.text);
+  assert.equal(me.get(threads, threadOf(key(post.entityId)))?.resolved, true);
+  await device.close();
+});
