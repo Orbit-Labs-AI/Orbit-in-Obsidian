@@ -5,6 +5,7 @@ import { personChangeUnavailable } from "../../contracts/identity.ts";
 import { conflictFiles } from "../../contracts/conflict.ts";
 import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
 import { transport } from "../../contracts/sync.ts";
+import { guardGit } from "../../contracts/guard-team.ts";
 import { anonymous, offer as offerService, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { syncVault } from "../obsidian-sync/borrowed.ts";
 import type { PagesRuntime } from "../pages/obsidian.ts";
@@ -245,16 +246,18 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const { form } = options.device, name = deviceName(options.device);
     const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
+    const method = options.carrier ?? setup.environment?.carrier;
     const proof = backupProof(() => syncVault(app), identity);
     const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
     if (git) configured.push(offerService(transport, git));
+    if (git && method === "git" && space.kind === "team") configured.push(offerService(guardGit, git.team));
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles
       ? configured
       : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
-      environment: { ...setup.environment, device: host.form },
+      environment: { ...setup.environment, device: host.form, ...(method && { carrier: method }) },
       services: [...supplied, ...services,
         ...(options.pages?.conflicts ? [offerService(conflictFiles, options.pages.conflicts)] : [])],
     });

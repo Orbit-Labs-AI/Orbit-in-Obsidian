@@ -6,6 +6,7 @@ import { automation, preferredGit, type RunningGit } from "../git-backup/automat
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
+import { DesktopGuard } from "../guard-git.ts";
 import { Exchange, type NoteHost, type Step } from "./exchange.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
@@ -21,6 +22,7 @@ export interface GitCarrierOptions extends NoteHost {
   readonly configDir: string;
   readonly runningGit?: () => RunningGit | null;
   readonly reloadGit?: () => Promise<void>;
+  readonly openPaths?: () => readonly string[];
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
@@ -95,7 +97,10 @@ export class GitCarrier implements Carrier, Transport {
   #backup: BackupLoop | undefined;
   #recording = false;
 
+  readonly team: DesktopGuard;
+
   constructor(options: GitCarrierOptions) {
+    this.team = new DesktopGuard(options.root, options.clock, () => this.#opened?.repo, options.openPaths);
     this.#is = options;
     this.#state = this.#says(new Trouble("off"));
   }
@@ -382,6 +387,7 @@ export class GitCarrier implements Carrier, Transport {
         this.#show(this.#says(null));
         return;
       }
+      if (all) await this.team.beforePass(signal);
       const before = exchange.tip;
       await exchange.round(all, signal, tries => clock.wait(Math.random() * 200 * 2 ** tries + 50, signal));
       if (signal.aborted) return;
@@ -424,7 +430,7 @@ export class GitCarrier implements Carrier, Transport {
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({
-        repo, ...settings, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
+        repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });

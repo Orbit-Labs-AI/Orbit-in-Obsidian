@@ -121,6 +121,7 @@ export const stays = [
   { kind: "operation", id: "guard.import-signers-solo", gate: "never", zone: "core", rule: "rights", why: "Only a person can import trusted signing keys into a personal vault." },
   { kind: "operation", id: "guard.list-versions", gate: "never", zone: "core", rule: "rights", why: "Lists paths from local backups that may now belong to private notes." },
   { kind: "operation", id: "guard.pin-signers", gate: "never", zone: "core", rule: "rights", why: "Changes which signing keys this device trusts for team changes." },
+  { kind: "operation", id: "guard.remember-git", gate: "never", zone: "core", rule: "internal", why: "Saves a verified signer choice or completed private move on this device, never supplied by a caller." },
   { kind: "operation", id: "guard.restore-version", gate: "never", zone: "core", rule: "rights", why: "Restores raw local copies outside the normal checks for private notes and protected files." },
   { kind: "operation", id: "guard.show-version", gate: "never", zone: "core", rule: "rights", why: "Reads raw backup contents outside the access checks for private notes." },
   { kind: "operation", id: "guard.update-protection", gate: "never", zone: "core", rule: "rights", why: "Changes the team’s protected paths and exceptions." },

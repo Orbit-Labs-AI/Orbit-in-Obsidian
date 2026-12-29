@@ -16,6 +16,7 @@ type First = { expected: null; include?: never; create: "empty" | "backup" };
 type Offer = {
   remote: string;
   branch: string;
+  sign?: ((draft: string, env: NodeJS.ProcessEnv) => Promise<string | null>) | undefined;
   approve(commit: string): Promise<boolean>;
   prepare?(commit: string): Promise<boolean>;
 }
@@ -251,14 +252,22 @@ export abstract class Recorder {
     const dir = await mkdtemp(join(this.#git.commonView, "outgoing-"));
     try {
       const env = { GIT_OBJECT_DIRECTORY: dir, GIT_ALTERNATE_OBJECT_DIRECTORIES: JSON.stringify(this.#objects) };
-      const candidate = await write(env);
-      if (!await offer.approve(candidate)) return null;
+      const draft = await write(env);
+      const candidate = offer.sign ? await offer.sign(draft, env) : draft;
+      if (!candidate || !await offer.approve(candidate)) return null;
+      const publish = async () => {
+        if (await write({}) !== draft) throw new GitError("damaged");
+        if (candidate !== draft) {
+          const input = await this.#git.read(["cat-file", "commit", oid(candidate, this.objectFormat)], { env, signal });
+          if (await this.#git.text(["hash-object", "-w", "-t", "commit", "--stdin"], { input, signal }) !== candidate) throw new GitError("damaged");
+        }
+      };
       if (offer.prepare) {
-        if (await write({}) !== candidate) throw new GitError("damaged");
+        await publish();
         if (!await offer.prepare(candidate)) return null;
       }
       await this.#push(offer.remote, offer.branch, candidate, { ...offer, ...signal && { signal } }, env);
-      if (!offer.prepare && await write({}) !== candidate) throw new GitError("damaged");
+      if (!offer.prepare) await publish();
       return candidate;
     } finally { await rm(dir, { recursive: true, force: true }); }
   }

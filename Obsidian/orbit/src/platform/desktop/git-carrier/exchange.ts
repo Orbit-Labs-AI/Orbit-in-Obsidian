@@ -9,6 +9,7 @@ import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { caseRenames, differences, noteRenames, type Rename } from "./renames.ts";
 import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
+import type { DesktopGuard } from "../guard-git.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
@@ -25,6 +26,8 @@ interface Parts {
   readonly ignoreCase: boolean | undefined;
   readonly folder: Folder;
   readonly copy: WorkingCopy;
+  readonly team: DesktopGuard;
+  readonly signing: Pick<Settings, "signs" | "sshKey">;
   readonly guard: Guard;
   readonly receive: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly port: CarrierPort;
@@ -587,16 +590,31 @@ export class Exchange {
       const { pages } = batch;
       offset = batch.offset;
       if (!pages.length && !history) continue;
-      const checked = history;
+      const plan = await this.#is.team.prepare(repo, this.#is.signing, [...pages.map(page => page.path), ...history ?? []], signal);
+      const selected = plan.sign ? pages : pages.filter(({ path }) => {
+        if (!plan.required.has(path)) return true;
+        this.held.set(path, "unsigned");
+        return false;
+      });
+      const checked = !plan.sign && history?.some(path => plan.required.has(path)) ? undefined : history;
       history = undefined;
-      const names = pages.map(page => page.path);
+      if (!selected.length && !checked) continue;
+      const names = selected.map(page => page.path);
       await copy.verify(signal);
       if (!await this.#approved(names, signal, checked)) continue;
       this.#authorized();
       const at = now(), message = commitTitle("sync", at, names);
       let commit;
       try {
-        commit = await repo.build(this.#tip, pages, { author, message, at }, signal, {
+        commit = await repo.build(this.#tip, selected, { author, message, at }, signal, {
+          sign: plan.sign && (async (draft, env) => {
+            const signed = await plan.sign!(draft, env);
+            if (!signed) {
+              for (const path of plan.required) this.held.set(path, "unsigned");
+              paths.splice(offset, 0, ...names.filter(name => !plan.required.has(name)));
+            }
+            return signed;
+          }),
           remote: remote.push, branch: remote.branch, expected: this.#tip, ...checked && { include: copy.head }, approve: async to => {
             await passed("built");
             if (!await this.#approved(names, signal, checked)) return false;

@@ -296,13 +296,15 @@ const teamComputerGit = { workspace: "team", device: "computer", carrier: "git" 
 /* Trusted maintainer keys come from the team's own signed records (guard.signers + guard.signer-pin), never pasted by hand (#8496). */
 
 export const autoSortPrivate = setting({
-  id: "guard.private-sort", feature: "guard.private-sort", for: "device", level: "advanced",
+  id: "guard.private-sort", feature: "guard.private-sort", for: "device", level: "advanced", agent: "may",
   at: "sync/method", order: 40, when: teamComputerGit,
   type: flag(), normal: true,
-  name: { zh: "自动将忽略文件移入私有文件夹", en: "Move Git-ignored files into the private folder" },
+  name: { zh: "整理 Git 忽略文件", en: "Sort Git-ignored files" },
+  short: { zh: "整理私有文件", en: "Sort private files" },
+  words: [{ zh: "忽略文件 私有文件夹 自动整理", en: "Git ignored files private folder automatic sorting" }],
   what: {
-    zh: "同步时把留在外面的 Git 忽略文件按原路径移入私有文件夹；跳过打开中的文件、密钥文件和环境目录。",
-    en: "During sync, moves stray Git-ignored files into the private folder under the same relative path; skips open files, secret files and environment folders.",
+    zh: "同步时把留在外面的 Git 忽略文件按原路径移入私有文件夹，跳过打开中的文件、密钥文件和环境目录。",
+    en: "During sync, move stray Git-ignored files into the private folder under the same relative path, skipping open files, keys and environment folders.",
   },
   says: {
     on: { zh: "同步时{自动整理}外部的 Git 忽略文件到私有文件夹。", en: "Sync {automatically moves} stray Git-ignored files into the private folder." },
@@ -381,7 +383,42 @@ export interface GitTeamFileVerdict {
   readonly headBlob: string;
 }
 
+export interface SigningCommit {
+  readonly id: string;
+  readonly parents: readonly string[];
+  readonly email: string;
+  readonly at: string;
+}
+
+export interface SignerLedger {
+  readonly head: string;
+  readonly order: readonly SigningCommit[];
+  readonly signers: ReadonlyMap<string, string | null>;
+  readonly rosters: ReadonlyMap<string, string | null>;
+  verify(ids: readonly string[], keys: string): Promise<ReadonlyMap<string, { principal: string; fingerprint: string }>>;
+}
+
+export interface TrustedTeam {
+  readonly status: Omit<GitSignerStatus, "signing">;
+  readonly roster: GitMaintainerSnapshot;
+  readonly keys: string;
+  allows(id: string): boolean | null;
+}
+
+export interface TeamChecks {
+  inspect(ledger: SignerLedger): Promise<TrustedTeam>;
+  covers(path: string): boolean;
+  readonly revision: number;
+  readonly active?: boolean;
+}
+
+export function gitLogin(mail: string): string {
+  return /^(?:[0-9]+\+)?([a-z0-9][a-z0-9-]{0,38})@users\.noreply\.github\.com$/i.exec(mail.trim())?.[1]?.toLowerCase() ?? "";
+}
+
 export interface GuardGit {
+  bind?(checks: TeamChecks, signal: AbortSignal): void;
+  onPass?(run: (signal: AbortSignal) => Promise<void>, signal: AbortSignal): void;
   /**
    * Replays historical maintainer authority in Git (used once at switch for legacy sync.json and for verifying Git-tracked
    * .obsidian/*, .gitattributes and allowed_signers commits; never watches legacy sync.json or protection.json after switch).
@@ -541,6 +578,17 @@ export const updateProtectedPaths = operation({
     unverified: { zh: "此设备尚未验证维护者身份，无法修改保护规则。", en: "This device has not verified maintainer authority yet." },
   },
   says: (_, language) => language === "zh" ? "更新受保护路径规则" : "Update protected path rules",
+});
+
+export const rememberGit = operation({
+  id: "guard.remember-git", feature: "guard.maintainer-signatures", does: "write", silent: true, agent: "never",
+  name: { en: "Keep a local protection result", zh: "保存本机保护结果" },
+  what: { en: "Remember a verified key or a completed private move on this device.", zh: "在本机记录已验证的密钥或已完成的私有文件移动。" },
+  input: shape({ receipt: text(64) }),
+  writes: [
+    writes(signerPin, { create: true, fields: ["root", "commit", "fingerprints", "how", "at"] }),
+    writes(privateMoves, { create: true, fields: ["at", "folder", "moved", "removed", "secrets", "waiting", "failed"] }),
+  ],
 });
 
 export const signerStatusOp = operation({
@@ -712,16 +760,12 @@ export const guardOldOperations = {
 /* ---- Staged additions that G3-G8 move into guardModule as each piece lands (G1+G2 are already wired in guard.ts) ---- */
 
 export const guardTeamToBuild = {
-  collections: [heldConfig, privateMoves],
-  settings: [autoSortPrivate],
-  signals: [signersChanged, heldConfigChanged],
+  collections: [heldConfig],
+  signals: [heldConfigChanged],
   points: [],
   operations: {
     teamGuardStatus,
     updateProtectedPaths,
-    signerStatusOp,
-    pinSignersOp,
-    sortPrivateNow,
     approvePluginBuild,
     runInstallPreflight,
   },

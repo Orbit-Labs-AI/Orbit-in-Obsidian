@@ -7,6 +7,8 @@ import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
+import { createSignerPart } from "./signers.ts";
+import { privateSorting } from "./private-sort.ts";
 import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
 
 type Direction = "going" | "coming";
@@ -158,6 +160,7 @@ function sameBatch(old: Review, files: ReadonlyMap<string, Loss>): boolean {
 }
 
 export default implement(guardModule, (context, caller) => {
+  const signing = createSignerPart(context, () => maintainersPart.maintainers);
   const maintainersPart = createMaintainersPart(context, caller);
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[]; counts: Map<GuardReason, number> }>();
@@ -310,6 +313,8 @@ export default implement(guardModule, (context, caller) => {
     } },
     operations: {
       handOverMaintainers: (tx, input) => maintainersPart.handOver(tx, input),
+      ...signing.operations,
+      sortPrivateNow: privateSorting(context, maintainersPart.maintainers, signing.remember),
       ...guardOldTakeHandlers,
       listKept: ({ offset = 0 }) => context.use(keptVersions).list(offset),
       showKept: ({ id, offset = 0 }) => context.use(keptVersions).show(id, offset),

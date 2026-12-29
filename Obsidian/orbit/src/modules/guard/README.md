@@ -21,6 +21,14 @@ Only verified maintainers can change team settings, protection rules, the signer
 
 When you switch from Team dev.23, Orbit reads the team roster, protection list, allowed signers and plugin lists once. It keeps the additional private folder from the protection list across restarts, dropping a trailing slash. No list means no additional folder. Orbit reports damaged files instead of treating them as missing.
 
+## Signed team files on Git
+
+On a computer, `guard.signer-status` shows which maintainer keys this device trusts. Orbit pins a single verified root automatically. If histories disagree, only a person can choose a published version with `guard.pin-signers`. Git must verify an SSH signature whose principal belongs to the author. A web signature does not qualify. If the key is unavailable, protected files wait on the computer while ordinary notes continue. A signing attempt has 30 seconds; the next waits one to five minutes.
+
+The optional pre-commit hook checks staged file names, including both Unicode spellings of accented names. Orbit leaves a separate hooks path and any custom or edited hook alone. Git attributes that would convert a binary file keep that file out of the upload.
+
+On a team computer, `guard.sort-private` with `dryRun: true` previews moves. Automatic sorting uses the confirmed private folder. Both source and destination must be ignored by Git. Open files, keys, environment folders and files on another volume stay put. If the destination exists, the incoming file gets another name. The move history stays on this device.
+
 ## Review deletions
 
 More than 100 missing files in ten minutes, even in smaller batches, pauses deletions in that direction. One unexplained loss of a shared record also pauses deletions. Other edits continue. Set “Deletion limit” (`guard.deletion-limit`) between 0 and 100. The lowest applicable limit wins. Moving a file unchanged to a new shared path does not count as deleting it. If you move a shared note into a private or Git-ignored folder, the old shared copy counts as a deletion. The new copy stays here. If a colleague moves a note somewhere you cannot receive it, your old copy stays put. When sharing is uncertain, Orbit holds both paths. A batch of earlier versions going out is counted separately against the same limit.

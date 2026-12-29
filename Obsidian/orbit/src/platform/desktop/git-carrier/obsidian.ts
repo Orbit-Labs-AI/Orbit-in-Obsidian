@@ -88,6 +88,14 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
         await plugins.enablePlugin!("obsidian-git");
       },
     }),
+    openPaths: () => {
+      const paths: string[] = [];
+      workspace.iterateAllLeaves(({ view }) => {
+        const path = (view as { file?: { path?: string } }).file?.path;
+        if (path) paths.push(path);
+      });
+      return paths;
+    },
     ...incomingNotes(pages, blocked),
     ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
       pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,

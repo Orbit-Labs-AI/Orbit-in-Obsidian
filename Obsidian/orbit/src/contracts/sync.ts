@@ -10,6 +10,7 @@ import {
 import { docmodelModule } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
 import { guardReasons, type Guard } from "./guard.ts";
+import { guardTeamReasons } from "./guard-team.ts";
 import { surroundings } from "./services.ts";
 
 export interface Piece { readonly path: string; readonly bytes: number; readonly sum: string }
@@ -55,6 +56,7 @@ export interface CarrierPort {
 
 export const heldReasons = {
   ...guardReasons,
+  unsigned: guardTeamReasons.unsigned,
   "too-large": { zh: "超过 50 MB，无法随仓库同步", en: "It is larger than 50 MB, more than this carrier takes" },
   hidden: { zh: "隐藏文件不同步", en: "Hidden files stay on this device" },
   name: { zh: "磁盘上已有仅大小写或写法不同的同名文件，或系统不支持这个名称", en: "The disk already has this name spelled differently, or can't use the name" },
