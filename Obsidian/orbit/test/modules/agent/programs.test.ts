@@ -205,6 +205,12 @@ test("the places in the settings are read by the name of the program or by the o
   });
 });
 
+test("Pi RPC cannot inherit a default login or accept an arbitrary agent directory", { tags: ["agent.programs"] }, () => {
+  const input = { kind: "pi", executable: "pi", model: null, thinking: null } as const;
+  assert.throws(() => rpc.command(input), refusedAs("not-connected"));
+  assert.throws(() => rpc.command({ ...input, folder: "./vault" }), refusedAs("not-connected"));
+});
+
 test("somebody else's request and a phone start no program and say why", { tags: ["agent.programs"] }, async t => {
   const at = await ready(t), phone = await desk(t, { onComputer: false });
   const foreign = await at.real(at.port().offer(await at.ask("claude", "bob", { asker: "bob" })));
@@ -219,7 +225,7 @@ test("somebody else's request and a phone start no program and say why", { tags:
 
 test("no harness puts a flag that skips a program's own questions into its command", { tags: ["agent.programs"] }, () => {
   for (const [kind, harness] of [["claude", once], ["codex", once], ["agy", acp], ["pi", rpc]] as const) {
-    const { args } = harness.command({ kind, executable: `/bin/${kind}`, model: null, thinking: null });
+    const { args } = harness.command({ kind, executable: `/bin/${kind}`, model: null, thinking: null, ...kind === "pi" && { folder: "~/.orbit-pi-12345678901234567890" } });
     assert.deepEqual(args.filter(arg => /dangerous|yolo|bypass|full-access|approve-for-me|^-y$|^--trust$/i.test(arg)), []);
   }
 });
