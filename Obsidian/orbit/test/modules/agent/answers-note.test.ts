@@ -23,6 +23,16 @@ test("the answer stands once below the passage, as one step of undo that leaves 
   assert.deepEqual(origin?.is === "orbit" && origin.by.agent?.id, "alphaino");
 });
 
+test("Stop places a safe partial answer under its paragraph, once, with Undo", { tags: ["agent.answer-in-note", "alphaino.keep-unfinished"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  await desk.soon(desk.port().stop(sent.ask.request));
+  await desk.go();
+  assert.deepEqual([pane.text, desk.became(sent)?.whole, desk.state(sent)[0]], [DONE, false, "stopped"]);
+  const remove = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+  await desk.soon(remove!(desk.orbit.press()));
+  assert.equal(pane.text, NOW);
+});
+
 test("a note finds the request about a paragraph by its file, while it works and when its answer is kept because the paragraph is gone", { tags: ["agent.progress", "agent.answer-in-note"] }, async () => {
   const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
   const { out: { file } } = await desk.soon(desk.orbit.me.call(ensureFile, { path: NOTE })), found: unknown[] = [];

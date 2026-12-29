@@ -9,7 +9,7 @@ import { ensureFile } from "../../../src/contracts/document.ts";
 import { tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import type { Handle, NewRequest } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
-import { chats, createQuestion, deleteChat, getChat, readingOf, readings } from "../../../src/contracts/alphaino.ts";
+import { answerOf, chats, createQuestion, deleteChat, getChat, readingOf, readings } from "../../../src/contracts/alphaino.ts";
 import { piece } from "./door.ts";
 import { about, aboutLine, harbour, here, LINE, NOTE, taskIn, type Harbour } from "./harbour.ts";
 
@@ -453,6 +453,24 @@ for (const who of ["agent", "person"] as const) test(`a rule against the ${who} 
   const next = await lab.send(lab.request({ key: "next", about: [about(task)] }));
   await lab.ends(next, 9_000);
   deepStrictEqual([lab.state(next), lab.door.sent.length], [["answered", null], 1]);
+});
+
+test("a private note can answer its owner's chat, never a comment, and Undo removes just that turn", { tags: ["alphaino.live-answer", "context.privacy"] }, async t => {
+  const of = contract({ id: "ownnote", gives: [give(privacy, { id: "ownnote.privacy", feature: "context.privacy", data: {} })] });
+  const lab = await harbour([{ of, load: async () => ({ default: implement(of, () => ({ gives: { "ownnote.privacy": { classify: () => "private" as const } } })) }) }]);
+  t.after(() => lab.device.close());
+  const { me } = lab.orbit, { handle } = await wholeNote(lab), chosen = { ...handle, why: "chosen" as const };
+  const { turn, chat } = (await lab.soon(me.call(createQuestion, { words: WORDS, about: [chosen] }))).out;
+  const sent = await lab.send(lab.request({ key: turn, words: WORDS, about: [about(turn), chosen] }));
+  await lab.ends(sent);
+  await lab.pass();
+  const read = async () => (await lab.soon(me.call(getChat, { chat }))).out.turns.map(item => item.turn);
+  match(lab.door.sent[0]!.event.body, /Nine of the boats pay/);
+  deepStrictEqual(await read(), [turn, answerOf(sent.ask.request)]);
+  deepStrictEqual(lab.said(), []);
+  const undo = await lab.soon(lab.answering.undoing(sent.ask.request, me));
+  await lab.soon(undo!(lab.orbit.press()));
+  deepStrictEqual(await read(), [turn]);
 });
 
 for (const reason of ["changed source", "withdrawn permission", "deleted chat", "cited source"]) {

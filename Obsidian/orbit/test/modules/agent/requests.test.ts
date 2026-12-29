@@ -361,7 +361,7 @@ test("a view of the task follows the request and stops saying Working when the m
   start.resolve();
   await bench.pass();
   const states = shown.map(one => one.state).filter((state, i, all) => state !== all[i - 1]);
-  assert.deepEqual(states, ["working", "publishing", "answered"]);
+  assert.deepEqual(states, ["waiting", "working", "publishing", "answered"]);
   assert.deepEqual([shown.at(-1)!.request, shown.at(-1)!.model, shown.at(-1)!.answer], [ask.request, "small-1", bench.replies()[0]!.reply]);
   bench.program.work = never;
   for (const [i, [module, why]] of ([["sample", "unavailable"], [agentModule.id, "interrupted"]] as const).entries()) {

@@ -1,23 +1,24 @@
-import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
+import { belowAnswer, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
 import { answerRefusals, answers, answerStates, canRetryUndo, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
-import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
+import { Refusal, type Draw, type Gesture, type Item, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Surface, type Words,
+  ActionRow, Button, Contribution, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Screens, type Surface, type Words,
 } from "../../ui/index.ts";
 import { checkNote, isNote } from "./note.ts";
 import { compare, drawPieces, type Compared, type Piece } from "./compare.ts";
 
 type Shown = Compared | { readonly alike: "empty"; readonly goes: null; readonly comes: readonly [Piece] };
 type Looked = Of<typeof viewAnswer.output> & { readonly compared?: Shown | undefined };
-export interface Around { readonly host: Host; readonly fields: FieldsService }
+export interface Around { readonly host: Host; readonly fields: FieldsService; readonly screens?: Pick<Screens, "again" | "pressed" | "stay"> }
 
 const both = ({ zh, en }: Name): Words => [zh, en];
 const words = {
   is: ["AlphainO · {state}", "AlphainO · {state}"],
   about: ["AlphainO 的请求", "Request to AlphainO"],
+  noBelow: ["回答下方的内容未能显示，回答已保留。", "What belongs below the answer could not be shown. The answer is still here."],
   stop: ["停止", "Stop"],
   undo: ["撤销回答", "Undo the answer"],
   copy: ["复制回答", "Copy the answer"],
@@ -59,10 +60,11 @@ const presses = {
   reviewed: [["替换现在的文字", "Replace what stands there now"], ["用未完成的回答替换现在的文字", "Replace what stands there with partial answer"]],
   below: [["插入段落下方", "Insert below the paragraph"], ["把未完成的回答插入段落下方", "Insert partial answer below the paragraph"]],
   end: [["加到笔记末尾", "Add at the end of the note"], ["把未完成的回答加到笔记末尾", "Add partial answer at the end of the note"]],
+  turn: [["写入对话", "Add to chat"], ["把未完成的回答写入对话", "Add partial answer to chat"]],
   reply: [["发送回复", "Post reply"], ["发送未完成的回复", "Post partial reply"]],
   comment: [["发表为评论", "Post as a comment"], ["把未完成的回答发表为评论", "Post partial answer as a comment"]],
 } as const satisfies Record<string, readonly [whole: Words, partial: Words]>;
-const MARKS = { working: "running", publishing: "running", answered: "done", failed: "failed", stopped: "canceled" } as const;
+const MARKS = { waiting: "waiting", working: "running", publishing: "running", answered: "done", failed: "failed", stopped: "canceled" } as const;
 
 export function comparedOf({ how, now, text }: Pick<Looked, "how" | "now" | "text">): Shown | undefined {
   if (how !== "instead" || now === null) return undefined;
@@ -103,8 +105,11 @@ const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay
 };
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
-function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
+function requestsView({ fields, screens }: Around, answering: Answering, { screen, stay, life, watch, live, ground, items }: Surface<any, Stay>): () => Child {
   const { on, done, stops, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
+  const contributions = items<Item<{ readonly order: number }, { readonly draw: Draw }>>(belowAnswer);
+  const below = (request: RequestKey): Child[] => !screens ? [] : contributions.value.toSorted((a, b) => a.data.order - b.data.order).map(item =>
+    h(Contribution, { key: `${item.id} ${request}`, of: { module: item.module, load: async () => (await item.load()).draw }, ui: screens, input: { request }, cause: words.noBelow, density: "inline" }));
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
   const became = live<KeptAnswer>(answers, () => {
     const mine = new Map(found.value.map(({ request, state }) => [request, state]));
@@ -219,6 +224,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const one = (row: RequestSeen): Child[] => {
     const { request, state: is, why, unread } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
     const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.has(request), said = trouble.value?.request === request && trouble.value.says;
+    if (row.answer === on && on.startsWith("comment:")) return answer?.state === "placed" ? below(request) : [];
     if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
     const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
     const reason = said || (!pending && (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
@@ -228,7 +234,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
         reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
         missed && sentence(missed, {}, "side"),
-        is === "working" && !stops && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
+        (is === "waiting" || is === "working" && !stops) && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
         undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay, () => {
           const remaining = new Set(undos.peek());
           remaining.delete(request);
@@ -236,8 +242,9 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         })) }),
         canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } }),
         end && h(Button, { key: "end", label: both(end.name), onPress: ({ event }: From) => { end.run(event); } })),
-      isActive(is) && !pending && growing(request),
+      is === "working" && !pending && growing(request),
       ...answer && (waits || pending) ? keptPart(answer) : [],
+      ...done && answer?.state === "placed" && !row.answer?.startsWith("turn:") && !row.answer?.startsWith("comment:") ? below(request) : [],
     ];
   };
   return () => found.value.toSorted((a, b) => a.at < b.at ? -1 : 1).flatMap(one);

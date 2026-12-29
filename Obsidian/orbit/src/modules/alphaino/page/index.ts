@@ -91,7 +91,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     const by = Map.groupBy(asked.value, row => row.on[0]), texts = new Map(kept.value.map(row => [row.request, row])), now = session.value;
     return now === undefined ? new Map() : new Map(exchanges.value.map(({ question, answers }) => [question.turn, askedOf(question, answers, by.get(question.turn) ?? [], texts, now, context.device)]));
   });
-  const working = derived(() => [...askedOn.value.values()].flatMap(one => one.working));
+  const working = derived(() => asked.value.flatMap(row => row.state === "working" && row.session === session.value ? [row.request] : []));
 
   const texts = wordsOf(stay, life), ready = state<Shown | null>(null);
   life.effect(() => {

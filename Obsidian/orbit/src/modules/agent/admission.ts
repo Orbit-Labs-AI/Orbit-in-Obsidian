@@ -1,4 +1,5 @@
 import { BUILT_IN, cannot, isActive, requests, standsAs, type Terms } from "../../contracts/agent.ts";
+import { limits } from "../../contracts/alphaino.ts";
 import { comments } from "../../contracts/comment.ts";
 import { isWhole, type Ask, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Look, type Tx } from "../../kernel/index.ts";
@@ -15,7 +16,8 @@ export function admit(request: NewRequest, me: string, session: string, now: num
   if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
-  for (const row of look.all(requests)) if (row.session === session && isActive(row.state)) throw cannot("limit");
+  let active = 0;
+  for (const row of look.all(requests)) if (row.session === session && isActive(row.state) && ++active > limits.waiting) throw cannot("limit");
 }
 
 /** Which requests have lost their details by this. */
@@ -37,7 +39,8 @@ function itemOf({ on }: Handle): Key | undefined {
 }
 export const itemsOf = ({ ask }: NewRequest): readonly Key[] => [...new Set(ask.about.flatMap(handle => itemOf(handle) ?? []))];
 /** Where the answer will stand: only at a private place may the run see what is private. A comment that isn't posted yet will stand where the next handle says. */
-export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">): Key | undefined {
+export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">): Key | "own-chat" | undefined {
   const at = itemOf(first);
+  if (at?.startsWith("turn:")) return "own-chat";
   return second && at?.startsWith("comment:") && !look.get(comments, at as Key<"comment">) ? itemOf(second) : at;
 }
