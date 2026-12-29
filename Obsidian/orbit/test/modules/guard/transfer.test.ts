@@ -5,7 +5,8 @@ import { explained } from "../../../src/modules/config/stay.ts";
 import { problemOf } from "../../../src/modules/config/value.ts";
 import { splitSentence } from "../../../src/modules/config/sentence.ts";
 import { updateSettings, type Json } from "../../../src/kernel/index.ts";
-import { Hub } from "../../kit/world/carriers.ts";
+import { decode, encode } from "../../kernel/store/adapter.ts";
+import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { DeviceFolder } from "../../kit/transfer/delivery.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -14,8 +15,8 @@ const signal = new AbortController().signal;
 const file = (path: string, more: Partial<Moving> = {}): Moving =>
   ({ path, tracked: false, ignored: false, gone: false, ...more });
 
-async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World()) {
-  const device = new Device(world, modules.filter(m => m.of.id === "guard"));
+async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean) {
+  const device = new Device(world, modules.filter(m => m.of.id === "guard"), "me", sent ? { carrier: carrier(sent) } : {});
   device.setup = () => ({ person: kind === "solo" ? "me" : "ada", workspace: { kind, name: "Vault" } });
   const orbit = await device.open();
   t.after(() => device.close());
@@ -163,11 +164,47 @@ test("one unexplained loss from any shared store holds the deletion batch, never
   const { guard } = await open(t);
   for (const path of ["Orbit/log/b/one.jsonl", "Collaboration/state/a.json", "Agent/collaboration/log/a.json"]) {
     const lost = gone(path);
-    strictEqual((await guard.going([{ ...lost, byOrbit: true }], signal)).size, 0);
+    strictEqual((await guard.going([{ ...lost, byOrbit: true }], signal)).size, path.startsWith("Orbit/") ? 1 : 0);
     const held = await guard.going([lost, gone("x.md"), file("y.md")], signal);
     deepStrictEqual([...held], [[path, "unexpected"], ["x.md", "unexpected"]]);
     await guard.going([], signal);
   }
+});
+
+test("the store proves a compacted log survives in both directions before a piece can disappear", { tags: ["guard.mass-deletion"] }, async t => {
+  let delivered = false;
+  const { guard, orbit, world, device, set, status } = await open(t, "solo", new World(), () => delivered);
+  for (let i = 1; i <= 16; i++) await set({ [deletionLimit.id]: 70 + i }, "person");
+  const pieces = async () => new Map(await Promise.all(device.disk.names("log").map(async path =>
+    ["Orbit/" + path, (await world.finish(device.disk.read(path)))!] as const)));
+  const removed = new Map([...(await pieces())].filter(([name]) => !name.includes("/joined.")));
+  delivered = true;
+  await world.finish(orbit.store.log.tidy());
+  const kept = await pieces();
+  strictEqual(removed.size, 16);
+  strictEqual(kept.size, 1);
+  const [path, text] = [...kept][0]!;
+  ok(path.includes("/joined."));
+  const changed = encode(decode([path, text]).map(act => ({ ...act, words: "same act ID but different content" })), path.split(".")[0]!);
+  const goneFiles = [...removed.keys()].map(name => gone(name));
+  const files = [...goneFiles, gone("Note.md")];
+  for (const inspect of [guard.going, guard.coming]) {
+    const broken = { removed, kept: new Map([[path, text.slice(0, -3)]]) };
+    strictEqual((await inspect(files, signal, broken)).size, files.length);
+    strictEqual((await inspect(files, signal, { removed, kept: removed })).size, files.length);
+    strictEqual((await inspect(files, signal, { removed, kept: new Map([changed]) })).size, files.length);
+    const foreign = new Map([[path.replace(/log\/[^/]+\//, "log/other/"), text]]);
+    strictEqual((await inspect(files, signal, { removed, kept: foreign })).size, files.length);
+    strictEqual((await inspect(files, signal, { removed, kept })).size, 0);
+  }
+  strictEqual((await status()).waiting.length, 0);
+});
+
+test("record losses recognize Windows separators and filename case", { tags: ["guard.mass-deletion"] }, async t => {
+  const { guard } = await open(t);
+  const record = "ORBIT\\Log\\mac\\a.jsonl";
+  strictEqual((await guard.going([gone(record)], signal)).get(record), "unexpected");
+  strictEqual((await guard.going([gone("Agent\\Collaboration\\x.TMP")], signal)).size, 0);
 });
 
 test("a person can review both directions, confirm only one batch and restore the other; an agent cannot", { tags: ["guard.mass-deletion"] }, async t => {

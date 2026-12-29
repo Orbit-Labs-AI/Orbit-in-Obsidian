@@ -143,6 +143,25 @@ export class Log {
     let raw: string | undefined;
     try { raw = await this.#host.disk.read(name); } catch (error) { return `cannot be read: ${error instanceof Error ? error.message : String(error)}`; }
     if (raw === undefined) return "missing file";
+    return this.#decode(name, raw, true);
+  }
+
+  async covered(removed: ReadonlyMap<string, string>, kept: ReadonlyMap<string, string>, signal: AbortSignal) {
+    const covered = new Set<string>(), acts = new Set<string>();
+    for (const files of [kept, removed]) for (const [path, raw] of files) {
+      signal.throwIfAborted();
+      if (!path.startsWith("Orbit/log/") || files === kept && removed.has(path)) continue;
+      const content = await this.#decode(path.slice(6), raw, false);
+      if (content.warning || !content.acts.length) continue;
+      const device = path.split("/")[2]!;
+      const keys = content.acts.map(act => device + ":" + JSON.stringify(act));
+      if (files === kept) for (const key of keys) acts.add(key);
+      else if (keys.every(key => acts.has(key))) covered.add(path);
+    }
+    return covered;
+  }
+
+  async #decode(name: string, raw: string, learn: boolean): Promise<Content> {
     const text = raw.replaceAll("\r\n", "\n"), sum = NAME.exec(name)?.[5];
     const damaged = !sum || await this.#hash(text) !== sum;
     const acts: Act[] = [], lines = text.split("\n"), broken = new Set<number>();
@@ -158,7 +177,7 @@ export class Log {
         const entry = decoded[j]!;
         if (typeof entry !== "object" || !("act" in entry)) { if (entry !== "newer") broken.add(j + 1); continue; }
         acts.push(entry);
-        if (seal.sum && this.#markers.has(seal.sum)) {
+        if (learn && seal.sum && this.#markers.has(seal.sum)) {
           if (!this.owns(entry) && entry.n > this.#recoveredN) { this.mine = entry.act; this.#recoveredN = entry.n; }
           this.origins.add(...splitId(entry.act));
           this.captured.add(seal.sum);

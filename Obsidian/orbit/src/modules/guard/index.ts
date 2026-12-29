@@ -18,8 +18,8 @@ interface Review {
   decided: Decision | null;
 }
 
-const sharedRecord = (path: string) => /^Orbit\/log\//i.test(path) ||
-  (/^(?:Agent\/)?Collaboration\//i.test(path) && !path.endsWith(".tmp"));
+const log = /^Orbit\/log\//i;
+const legacy = /^(?:Agent\/)?Collaboration\//i;
 
 function policy(context: Context) {
   const team = context.workspace.kind === "team", me = personSettings("guard", !team, context.me);
@@ -65,12 +65,13 @@ export default implement(guardModule, context => {
     return [...reviews.values()].filter(one => one.policy === key);
   };
 
-  const check = (direction: Direction): Guard["going"] => async (files: readonly Moving[], signal) => {
+  const check = (direction: Direction): Guard["going"] => async (files: readonly Moving[], signal, logs) => {
     signal.throwIfAborted();
     context.signal.throwIfAborted();
     const held = new Map<string, GuardReason>(), missing = new Map<string, Loss>();
     const outgoing = direction === "going", old = reviews.get(direction);
     const key = JSON.stringify(rules), before = generation;
+    const covered = logs && await context.logCoverage(logs.removed, logs.kept, signal);
     let unexpected = false, overlapping = false, same = old?.policy === key;
     for (const [i, file] of files.entries()) {
       if (i && i % 512 === 0) {
@@ -83,15 +84,17 @@ export default implement(guardModule, context => {
       if (scope === "private") held.set(path, tracked ? "shared-before" : ignored && privacy(path, false) !== "private" ? "excluded" : "private");
       else if (scope === "unknown" && (outgoing || ignored === null)) held.set(path, "unknown");
       else if (gone) {
-        const record = sharedRecord(path);
-        if (record && file.byOrbit && version) continue;
+        const name = path.replaceAll("\\", "/"), piece = log.test(name), record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
+        if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
         const device = file.device ?? (outgoing ? context.device : null), previous = old?.files.get(path);
         missing.set(path, { path, device, version, record });
         unexpected ||= record;
-        overlapping ||= !!previous;
+        overlapping ||= !!previous && old?.why === "many";
         same &&= !!version && previous?.version === version && previous.device === device;
       }
     }
+    signal.throwIfAborted();
+    context.signal.throwIfAborted();
     if (old !== reviews.get(direction) || before !== generation)
       throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
     same &&= old?.files.size === missing.size;
