@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parse } from "../../../src/shared/markdown/parser.ts";
-import { drawnFrom } from "../../../src/shared/markdown/shown.ts";
+import { drawnFrom, FORMULA, lettersIn, wordsOf } from "../../../src/shared/markdown/shown.ts";
 
 /** What stands in the note for these words of the drawing; `nth` counts them where they are drawn more than once. */
 function chosen(source: string, drawing: string, words: string, nth = 0): string | null {
@@ -47,7 +47,15 @@ test("a span of the note leads back to where it is drawn, and a formula to nothi
   assert.equal(found.toDrawn(16, 19), null);
 });
 
-test("a section of 60 kB that differs in every paragraph is mapped within a frame or two", { tags: ["comment.marks"] }, () => {
+test("the words of each block are told letter by letter with their places, a formula as one, and without what isn't drawn as these words", { tags: ["comment.marks"] }, () => {
+  const source = "- The **fee** is $a^2$ &amp; [[Tide#Low|low]][^1] ![[Map]]\n- <u>two</u>\n\n> ```js\n> a < b\n> ```", all = wordsOf(parse(source));
+  assert.deepEqual(all.map(({ text }) => text), ["Thefeeis" + FORMULA + "low", "two", "ab"]);
+  for (const { text, from, to } of all) assert.deepEqual([...text].map((letter, at) => letter === FORMULA ? "$a^2$" : letter), from.map((start, at) => source.slice(start, to[at])));
+  const [first] = all, fee = source.indexOf("fee**"), formula = source.indexOf("^2");
+  assert.deepEqual([lettersIn(first!, { from: fee, to: fee + 5 }), lettersIn(first!, { from: formula, to: formula + 1 })], [{ from: 3, to: 6 }, { from: 8, to: 9 }]);
+});
+
+test("a section of 60 kB that differs in every paragraph is mapped within a frame or two", { tags: ["comment.exact-selection"] }, () => {
   const line = "The **fee** is `40` crowns and $x^2$ more, see [[Tide|the table]].\n", text = line.repeat(900), drawing = "The fee is 40 crowns and  more, see the table.\n".repeat(900), tree = parse(text);
   const before = process.cpuUsage();
   const found = drawnFrom(tree, { from: 0, to: text.length }, drawing);

@@ -1,5 +1,6 @@
 import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+import { reference } from "./reference.ts";
 import { waiting } from "./inbox.ts";
 import { ensureFile, fileKey, registeredFiles } from "./document.ts";
 import { managedNotes } from "./docmodel.ts";
@@ -735,6 +736,7 @@ export const decisionModule = contract({
     decisionList,
     give(managedNotes, { id: "decision.notes", feature: "decision.place", data: {} }),
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
+    give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
     way("menu", requestDecision, { at: "editor", group: "open", icon: "scale" }),
     give(triggers, { id: "decision.slash", feature: "decision.quick", data: { opens: "/", where: ["note"], order: 160 } }),
     give(ties, { id: "decision.ties", feature: "decision.waits", data: { kind: "decision" } }),

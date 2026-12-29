@@ -7,6 +7,7 @@ import { listView } from "./list.ts";
 import { page } from "./page.ts";
 import { ProposalReads } from "./proposal.ts";
 import { reads, source } from "./read.ts";
+import { decisionReferences } from "./reference.ts";
 import { alarms } from "./poll.ts";
 import { waitingDecisions } from "./waiting.ts";
 import { writes } from "./write.ts";
@@ -32,7 +33,7 @@ export default implement(decisionModule, context => {
     gives: {
       "decision.notes": door => notes.attach(door), "decision.slash": slash(context, notes),
       "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context, receipts, notes), "decision.list": listView,
-      "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
+      "decision.reference": decisionReferences(context), "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
     },
   };
 });
