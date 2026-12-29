@@ -24,7 +24,7 @@ const words = {
   details: ["详细信息", "Details"], shortcuts: ["{count}需要重新设置", "{count} to set again"],
   edition: ["旧版类型", "Legacy edition"], settings: ["设置与草稿", "Settings and drafts"],
   asleep: ["新版首次运行时会读取旧版的设置和草稿，暂不支持的设置保留在原处。", "On its first start Orbit reads the old settings and drafts. Settings it does not support yet stay where they are."],
-  awake: ["PDF 导出可读取旧设置，其他未使用的设置和草稿保留在原处。", "PDF export can read its old settings. Other unused settings and drafts stay in place."],
+  awake: ["首次启动时会读取旧版设置与草稿，未接管的项保留在旧文件中。", "Legacy settings and drafts are read on first start. Anything not taken over stays in its old files."],
   travels: ["可能同步插件列表的方式", "Ways the plugin list may sync"], noChannel: ["尚未确认", "Not confirmed"],
   list: [
     "{ways}。请勿将插件列表提交到团队仓库。在 Obsidian Sync 中关闭“已启用的社区插件列表”，并检查“已安装的社区插件”。",
@@ -207,13 +207,21 @@ export function openSwitch(
     return [
       h(SettingIntro, { text }),
       status.waits && h(AlertBar, { tone: "warn", text: [status.waits.zh, status.waits.en] }),
+      !working && !status.waits && (status.is === "stopped" || report && !report.whole) && h(AlertBar, {
+        tone: "warn",
+        text: report && !report.run
+          ? ["检查发现有记录需要核对，尚未导入。旧文件保持不变，核对后可选择导入。", "The check found records to review before importing. Old files are unchanged; review them, then import."]
+          : ["本次接管未全部完成（中断或有记录待核对）。旧文件保持不变，处理下方需要核对的内容后可重新导入。",
+            "This takeover did not finish completely (interrupted or records left to review). Old files are unchanged; resolve the items below and import again."],
+      }),
       !status.waits && h(ActionRow, { label: ["导入旧记录", "Import previous records"] },
         working ? h(Button, { label: ["停止导入", "Stop import"], onPress: invoke(async () => {
           await session.stay.call(stop, {});
           await loadHistory();
         }) }) : [
           h(Button, { label: ["只检查", "Check only"], onPress: bring(true) }),
-          report && !report.run && h(Button, { label: ["导入旧记录", "Import records"], tone: sleeping && (offered.value || needsReload.value) ? "quiet" : "main", onPress: bring(false) }),
+          (report && (!report.run || !report.whole) || !report && status.is === "stopped")
+            && h(Button, { label: ["导入旧记录", "Import records"], tone: sleeping && (offered.value || needsReload.value) ? "quiet" : "main", onPress: bring(false) }),
         ]),
       notes && notes.remarks.length > 0 && h(Disclosure, { label: ["需要核对", "Needs review"], place: "transfer.review", folds: [{
         id: "issues", says: fill(["需要核对（{n}）", "Needs review ({n})"], { n: status.looks }),
