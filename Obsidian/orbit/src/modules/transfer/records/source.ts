@@ -72,7 +72,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
   const add = async (entry: Entry, inStore: boolean) => {
     files.push(entry);
     const placePath = entry.path.replace(/^(?:agent\/)?collaboration\//i, "Collaboration/");
-    if (!inStore || kinds.some(kind => kind.accepts(entry.path, entry.event) || kind.accepts(placePath, entry.event))
+    if (!inStore || kinds.some(kind => kind.accepts(entry.path, entry.event))
       || !entry.event && handledOutsideKinds(placePath)) return;
     const words = entry.text ?? await load(entry.path);
     if (words !== undefined) note({ is: "unknown", says: unknown, path: entry.path, words, ...(entry.event && { field: entry.event }) });

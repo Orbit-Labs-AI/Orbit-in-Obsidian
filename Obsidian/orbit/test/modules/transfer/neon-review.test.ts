@@ -357,7 +357,7 @@ test("R2 rule 3: unknown events in .orbit-collab are not hidden, and Agent/colla
 
   const agentSource = new Map([
     ["Agent/collaboration/store.json", JSON.stringify({ schema: 1, layout: 1 })],
-    ["Agent/collaboration/team/members.json", JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }] })],
+    ["Agent/collaboration/members.json", JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }] })],
     ["Agent/collaboration/team/scope.json", JSON.stringify({ version: 1, rosterSource: "", watchedFolders: [""], excludedFolders: ["Templates"] })],
     ["Agent/collaboration/team/team.json", JSON.stringify({ schema: 1, tieBreaker: "", decisionFormat: 2 })],
     ["Agent/collaboration/state/devices/dev1.json", JSON.stringify({ schema: 1, device: "dev1", login: "ada", build: "0.1.0-dev.22", decisionFormat: 2 })],
@@ -368,4 +368,42 @@ test("R2 rule 3: unknown events in .orbit-collab are not hidden, and Agent/colla
   assert.equal(agent.res.whole, true);
   assert.equal(agent.st.is, "done");
   assert.equal(agent.rem.filter(r => r.is === "unknown").length, 0);
+});
+
+test("R3: unclaimed files are named and stop takeover; team lastLogin never names an account", { tags: ["transfer.import-records", "transfer.plugin-takeover"] }, async t => {
+  const conflictId = "73000000-0000-4000-8000-000000000001", pubId = "71000000-0000-4000-8000-000000000001";
+  const source = new Map([
+    ["Agent/collaboration/store.json", JSON.stringify({ schema: 1, layout: 1 })],
+    ["Agent/collaboration/team/members.json", JSON.stringify({ schema: 1, members: [{ id: "ada", label: "Ada" }] })],
+    ["Agent/collaboration/state/conflicts/" + conflictId + ".json", JSON.stringify({ schema: 1, id: conflictId })],
+    ["collaboration/records/publications/" + pubId + ".json", JSON.stringify({ schema: 1, id: pubId })],
+  ]);
+  const r = await runTeamScan(t, source);
+  assert.equal(r.res.whole, false);
+  assert.equal(r.st.is, "stopped");
+  const unknownPaths = r.rem.filter(row => row.is === "unknown").map(row => row.path);
+  for (const p of [
+    "Agent/collaboration/team/members.json",
+    "Agent/collaboration/state/conflicts/" + conflictId + ".json",
+    "collaboration/records/publications/" + pubId + ".json",
+  ]) assert.ok(unknownPaths.includes(p), "expected unknown remark for " + p + ", got " + JSON.stringify(unknownPaths));
+
+  const teamUnknown = planLegacySettings({
+    data: new Map(), sync: new Map(),
+    local: obsidianLocal({
+      "orbit-projects-last-login": "alice",
+      "orbit-projects:device:alice": JSON.stringify({ source: "token" }),
+      "orbit-comments-show-resolved:alice": true,
+    }),
+    ids: ["orbit-projects", "orbit-comments"], team: true, line: "team",
+  });
+  assert.equal(teamUnknown.settings.some(s => s.option.id === "forge.auth-source"), false);
+  assert.equal(teamUnknown.settings.some(s => s.option.id === "comment.show-resolved"), false);
+
+  const soloUnknown = planLegacySettings({
+    data: new Map(), sync: new Map(),
+    local: obsidianLocal({ "orbit-projects-last-login": "alice", "orbit-projects:device:alice": JSON.stringify({ source: "token" }) }),
+    ids: ["orbit-projects"], team: false, line: "personal",
+  });
+  assert.equal(soloUnknown.settings.find(s => s.option.id === "forge.auth-source")?.value, "token");
 });
