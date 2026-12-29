@@ -101,7 +101,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const now = (): List => {
       const act = context.newest(known)?.act;
       if (!cached || cached.act !== act) cached = { act, list: listOf(context) };
-      return over() ? new Map() : cached.list;
+      const own = cached.list.get(me.key);
+      return !over() ? cached.list : new Map(own && [[me.key, { ...own, gone: true }]]);
     };
 
     const verified = new WeakMap<Device, Proven | undefined>();
