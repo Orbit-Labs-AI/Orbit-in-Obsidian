@@ -1,7 +1,7 @@
 import {
   collection, command, contract, digest, either, flag, key, list, maybe, moment, one, operation, orNull, point, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, Key, Name, Of, Rec, Revision, Stay } from "../kernel/index.ts";
+import type { Eye, Key, Name, Of, Revision, Stay } from "../kernel/index.ts";
 import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
 
@@ -112,48 +112,15 @@ export const marks = collection({
   quiet: ["person", "round", "read", "away", "until", "readMark", "awayMark"],
   replaces: ["team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json", "personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json"],
 });
-export type MarkKey = Key<"mark">;
-export type MarkRecord = Rec<typeof marks>;
-export const markOf = (person: string, agent: string | null, entry: string, alone = false, personal = false): MarkKey =>
-  `mark:${digest(JSON.stringify(personal ? [alone ? "" : person, agent, entry, "private"] : [alone ? "" : person, agent, entry]))}`;
-
-const readValue = (record: MarkRecord | undefined, round: string): boolean | undefined =>
-  record?.readMark ? (record.readMark.round === round ? record.readMark.on : undefined)
-    : record && record.round === round && record.read !== null ? record.read : undefined;
-const awayValue = (record: MarkRecord | undefined, round: string): { readonly away: boolean; readonly until: string | null } | undefined =>
-  record?.awayMark ? (record.awayMark.round === round ? { away: record.awayMark.away, until: record.awayMark.until } : undefined)
-    : record && record.round === round && (record.away !== null || record.until !== null) ? { away: Boolean(record.away), until: record.until ?? null } : undefined;
-
-export function readMarkState(
-  look: Pick<Eye, "get">,
-  entry: string,
-  round: string,
-  by: By,
-  alone: boolean,
-  personal = false,
-): { readonly read: boolean; readonly away: boolean; readonly until: string | null } {
-  const get = (agent: string | null, asAlone: boolean) => {
-    const found = look.get(marks, markOf(by.person, agent, entry, asAlone, personal));
-    return found && (!personal || found.$.private) ? found : undefined;
-  };
-  const personNow = get(null, alone);
-  const personOld = alone && !personal && by.person ? get(null, false) : undefined;
-  const state = awayValue(personNow, round) ?? awayValue(personOld, round) ?? { away: false, until: null };
-  const ownNow = by.agent ? get(by.agent.id, alone) : personNow;
-  const ownOld = by.agent ? (alone && !personal && by.person ? get(by.agent.id, false) : undefined) : personOld;
-  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? false;
-  return { read, away: state.away, until: state.until };
-}
-
 export const clock = collection({
   id: "inbox.clock", feature: "inbox.snooze", name: { zh: "收件箱的时钟", en: "Clock of the inbox" }, place: "device",
   key: { clock: key("clock") }, fields: { rang: maybe(moment()) },
 });
-export const theClock = "clock:inbox" satisfies Key<"clock">;
 
 export const SNAPSHOT_VERSION = 1;
 const snapshotCounts = shape({ waiting: whole(0, 10_000_000), unread: whole(0, 10_000_000), away: whole(0, 10_000_000) });
-const listOf = one({ waiting: { zh: "正在等的", en: "What waits now" }, away: { zh: "推迟和收起的", en: "What was put off or put away" } });
+const listKinds = { waiting: { zh: "正在等的", en: "What waits now" }, away: { zh: "推迟和收起的", en: "What was put off or put away" } } as const;
+const listOf = one(listKinds);
 export const snapshots = collection({
   id: "inbox.snapshots", feature: "inbox.cached-view", name: { zh: "收件箱的缓存视图", en: "Cached inbox view" }, place: "device",
   key: { snapshot: key("snapshot") },
@@ -167,9 +134,7 @@ export const snapshots = collection({
     counts: snapshotCounts,
   },
 });
-export type SnapshotKey = Key<"snapshot">;
-export type SnapshotRecord = Rec<typeof snapshots>;
-export const snapshotOf = (workspace: "solo" | "team", person: string, of: "waiting" | "away"): SnapshotKey =>
+export const snapshotOf = (workspace: "solo" | "team", person: string, of: "waiting" | "away"): Key<"snapshot"> =>
   `snapshot:${digest(JSON.stringify([SNAPSHOT_VERSION, workspace, workspace === "solo" ? "" : person, of]))}`;
 
 export const saveSnapshot = operation({
@@ -198,7 +163,7 @@ export const listWaiting = operation({
   name: { zh: "查看收件箱", en: "List what waits" },
   what: { zh: "列出等使用者处理的事；已收起和推迟的另外列出。", en: "Lists what waits for the person. What was put away or put off is a list of its own." },
   input: shape({
-    of: maybe(one({ waiting: { zh: "正在等的", en: "What waits now" }, away: { zh: "推迟和收起的", en: "What was put off or put away" } }, { zh: "不写就是正在等的", en: "Without it: what waits now" })),
+    of: maybe(one(listKinds, { zh: "不写就是正在等的", en: "Without it: what waits now" })),
     search: maybe(text(200, { zh: "标题、内容、位置或名字里的文字", en: "Words in the title, the line, the place or the name" })),
     limit: maybe(whole(1, limits.most, { zh: "最多几条", en: "How many at most" })),
   }),

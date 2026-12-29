@@ -37,7 +37,7 @@ test("a used plan cannot recreate a device record after deletion", { tags: ["ops
   await device.close();
 });
 
-test("a watched answer follows writes, updates and deletions in a device collection once per act and preserves the local caller", async () => {
+test("a watched answer follows writes, updates and deletions in a device collection once per act and preserves the local caller", { tags: ["events.workspace-stream"] }, async () => {
   for (const place of ["space", "device"] as const) {
     const rows = collection({
       id: "acct.rows", feature: "acct.manage", key: { key: key("row") },
@@ -147,7 +147,7 @@ test("a watched answer that did not read a device collection or record is not re
   await world.finish(orbit.close());
 });
 
-test("a watched answer follows device and person settings exactly once per act", async () => {
+test("a watched answer follows device and person settings exactly once per act", { tags: ["events.workspace-stream"] }, async () => {
   const limit = setting({
     id: "pref.limit", feature: "pref.f", name: words("limit"), what: words("limit"),
     type: whole(0, 99), normal: 1, for: "person", level: "main",
@@ -289,7 +289,7 @@ test("nothing of a device record or device setting enters the common log, everyw
   await mini.close();
 });
 
-test("switching a prerequisite off and on updates modules that name it in when.module regardless of registration order", async () => {
+test("switching a prerequisite off and on updates modules that name it in when.module regardless of registration order", { tags: ["runtime.switch-modules"] }, async () => {
   const slotPoint = point<{ label: string }>({ id: "dep.slot", feature: "dep.f" });
   const makeOp = (id: string) => operation({ id, feature: "dep.f", does: "read", agent: "may", name: words(id), what: words(id), input: shape({}), output: text(20) });
 
