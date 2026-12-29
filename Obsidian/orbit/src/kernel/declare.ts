@@ -68,7 +68,7 @@ export type Spec<I, O, P> = ReadSpec<I, O, P> | WriteSpec<I, O, P> | SilentWrite
 type Token = { readonly kind: "operation" };
 export type Operation<I = any, O = any, P = any> = Spec<I, O, P> & Token;
 export type AnyOperation = Operation;
-export type When = { readonly workspace?: "solo" | "team"; readonly device?: "computer" | "phone"; readonly carrier?: "git" | "obsidian-sync"; readonly role?: "maintainer"; readonly module?: { readonly id: string } };
+export type When = { readonly workspace?: "solo" | "team"; readonly device?: "computer" | "phone"; readonly carrier?: "git" | "obsidian-sync"; readonly role?: "maintainer"; readonly module?: { readonly id: string }; readonly alone?: { readonly id: string } };
 const empty = checked<void>({ type: "null" }, value => {
   if (value != null) throw new Refusal("invalid", "this operation has no output");
 });
@@ -109,7 +109,7 @@ export interface Event<C extends AnyCollection = AnyCollection> {
 export const event = <C extends AnyCollection>(spec: Omit<Event<C>, "kind">): Event<C> => ({ ...spec, kind: "event" });
 export type Happened<C = any> = Changed<C> & Pick<Act, "by" | "at" | "device" | "n"> & {
   readonly act: Act; readonly record: KeyOf<C>; readonly operation: string; readonly via: string;
-  readonly here: boolean; readonly undoes?: ActId; readonly key: string;
+  readonly here: boolean; readonly private: boolean; readonly undoes?: ActId; readonly key: string;
   was(path: string): Promise<unknown>;
   asOf(): Promise<Rec<C> | undefined>;
   now(): Rec<C> | undefined;
@@ -155,13 +155,13 @@ declare const personal: unique symbol;
 export interface Gesture { readonly [personal]: true }
 export interface Screen {
   readonly el: HTMLElement; readonly signal: AbortSignal; readonly input: unknown;
-  title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined;
+  title(words: string): void; close(): void; pressed(event: unknown): Gesture | undefined; readonly look?: unknown; keep?(look: Json): void;
 }
 export type Draw = (screen: Screen, stay: Stay) => void | Promise<void>;
 export type Fence = (text: string, screen: Screen, stay: Stay) => void | Promise<void>;
 interface Surface extends Meta { readonly name: Words; readonly icon: string; readonly when?: When; readonly replaces?: readonly string[] }
 export interface ViewData extends Surface {
-  readonly place: "main" | "side"; readonly input?: Type<unknown>; readonly type?: string;
+  readonly place: "main" | "side"; readonly rank?: number; readonly input?: Type<unknown>; readonly type?: string;
   /** While Orbit starts, its last picture may stand here. Only for a view that shows nothing but what lies in this vault on this device. */
   readonly picture?: true;
 }
