@@ -3,6 +3,7 @@ import type { Extension, StateField, Text } from "@codemirror/state";
 import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
+import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
@@ -36,6 +37,7 @@ import {
   type Workers,
 } from "../../contracts/services.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
+import { createObsidianIgnores } from "./ignores.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
@@ -257,10 +259,12 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     });
   });
 
+  const ignoresSvc = createObsidianIgnores(app, signal);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer<NoteLinks>(noteLinks, linksCtrl.service),
     offer(keptVersions, protectedFiles),
+    offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
     offer<Net>(net, netCtrl.service),

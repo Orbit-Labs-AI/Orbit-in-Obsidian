@@ -117,11 +117,12 @@ export const noteChanged = operation({
   writes: [writes(noteDays, { create: true, fields: ["date", "notes"] }), writes(here, { create: true, fields: ["noted"] })],
 });
 export const markSeen = operation({
-  id: "activity.mark-seen", feature: "activity.visit", does: "write", silent: true, agent: "never",
+  id: "activity.mark-seen", feature: "activity.visit", does: "write", silent: true, agent: "may",
   name: { zh: "全部标为已看", en: "Mark everything as seen" },
   what: { zh: "记住这台设备上看到了哪里；之后到达的才算新的。", en: "Remembers on this device what has been seen. Only what comes later counts as new." },
   input: shape({ arrived: text(limits.arrived, { zh: "activity.list 给出的位置", en: "The position that activity.list gave" }) }),
   writes: [writes(here, { create: true, fields: ["arrived", "visited"] })],
+  refuses: { "not-looked": { zh: "只有本人看过的才算已看", en: "Only what the person has looked at himself counts as seen" } },
 });
 
 // Reading it

@@ -63,6 +63,7 @@ export interface AskList {
 }
 
 export const stays = [
+  { kind: "operation", id: "activity.note-changes", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device which notes have changed; only the module itself calls it." },
   { kind: "operation", id: "agent.confirm-answer", gate: "never", zone: "agent", rule: "only-person-knows", why: "Only the person who checked the note can settle an uncertain post-crash write or removal." },
   { kind: "operation", id: "agent.create-request", gate: "never", zone: "agent", rule: "rights", why: "Send binds the displayed terms to a real press before a request can leave." },
   { kind: "operation", id: "agent.drop-answer", gate: "asks", zone: "agent", rule: "irreversible", why: "Device kept-answer deletion has no Undo receipt and permanently discards unwritten answer text." },
@@ -107,11 +108,17 @@ export const stays = [
   { kind: "operation", id: "lifecycle.settle", gate: "asks", zone: "core", rule: "only-person-knows", why: "Archives, deletes, keeps, or reattaches records whose note is missing; only the person knows how to settle orphaned items." },
   { kind: "operation", id: "model.choose-account", gate: "never", zone: "agent", rule: "money", why: "Chooses which billing account pays; no other account steps in silently." },
   { kind: "operation", id: "model.create-consent", gate: "never", zone: "agent", rule: "money", why: "Authorizes sending vault text to a paid provider under published terms, remembered until terms change." },
+  { kind: "operation", id: "notify.confirm-test", gate: "never", zone: "talk", rule: "only-person-knows", why: "Only the person at the screen can say whether the test banner appeared; the system doesn’t tell." },
+  { kind: "operation", id: "notify.keep-told", gate: "never", zone: "talk", rule: "internal", why: "Keeps on this device what has been told, so nothing is told twice; only the module itself calls it." },
+  { kind: "operation", id: "notify.open-system-settings", gate: "never", zone: "talk", rule: "rights", why: "Leads to the page of the system where only the person can allow Obsidian to send banners." },
+  { kind: "operation", id: "notify.send-test", gate: "never", zone: "talk", rule: "rights", why: "Asks the system for the permission to send banners, which needs a press by the person." },
+  { kind: "operation", id: "notify.withdraw-told", gate: "never", zone: "talk", rule: "internal", why: "Takes back on this device what the system refused to show; only the module itself calls it." },
   { kind: "operation", id: "obsidian-sync.enable-other-types", gate: "never", zone: "core", rule: "irreversible", why: "Turns on uploading non-Markdown vault files to Obsidian Sync remote storage." },
   { kind: "operation", id: "ops.agree", gate: "never", zone: "core", rule: "rights", why: "Kernel approval primitive for allowed gated plans; an agent never approves its own ask." },
   { kind: "operation", id: "ops.resolve-conflict", gate: "asks", zone: "core", rule: "only-person-knows", why: "Chooses between competing concurrent versions when automatic merge cannot reconcile them." },
   { kind: "operation", id: "project.import-projects", gate: "never", zone: "work", rule: "rights", why: "Legacy team takeover writer carrying historical authors and oldRights; kernel requires agent never." },
   { kind: "operation", id: "project.import-projects-solo", gate: "never", zone: "work", rule: "rights", why: "Legacy personal-vault takeover writer carrying historical records; kernel requires agent never." },
+  { kind: "operation", id: "property.hand-over", gate: "asks", zone: "content", rule: "rights", why: "Grants the recipient ownership and the right to hand the note on." },
   { kind: "operation", id: "review.approve", gate: "never", zone: "work", rule: "final-acts", why: "Approves a note version; one press by a person." },
   { kind: "operation", id: "review.keep-seen", gate: "never", zone: "work", rule: "internal", why: "Remembers the note version shown in the review window on this device." },
   { kind: "operation", id: "review.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens an approved review; opening a final act again stays with a person." },
