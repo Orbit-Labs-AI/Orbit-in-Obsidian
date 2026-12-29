@@ -6,6 +6,7 @@ import {
   type CommentEvent, type Discussion, type Post,
 } from "../../shared/old-discussion.ts";
 import { oldVersions, type OldEvent } from "../../shared/old-journal.ts";
+import { readYaml } from "../../shared/markdown/yaml.ts";
 import { canonical, plain, timeOf } from "../../shared/old.ts";
 
 function attached(root: Post) {
@@ -321,29 +322,8 @@ function addTopicPeople(map: Map<string, TopicMeta>, key: string, owner: unknown
 function parseFrontmatter(text: string): Record<string, unknown> {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
   if (!match) return {};
-  const out: Record<string, unknown> = Object.create(null);
-  const lines = match[1]!.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const kv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
-    if (!kv) continue;
-    const k = kv[1]!, raw = kv[2]!.trim();
-    if (raw) {
-      if (raw.startsWith("[") && raw.endsWith("]")) {
-        out[k] = raw.slice(1, -1).split(",").map(s => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
-      } else {
-        out[k] = raw.replace(/^["']|["']$/g, "");
-      }
-    } else {
-      const list: string[] = [];
-      while (i + 1 < lines.length && /^\s*-\s+(.+)$/.test(lines[i + 1]!)) {
-        i++;
-        list.push(/^\s*-\s+(.+)$/.exec(lines[i]!)![1]!.trim().replace(/^["']|["']$/g, ""));
-      }
-      if (list.length) out[k] = list;
-    }
-  }
-  return out;
+  const parsed = readYaml(match[1]!);
+  return parsed.ok && parsed.values ? parsed.values : {};
 }
 
 function readTaskPagePeople(path: string, text: string, meta: Map<string, TopicMeta>) {
@@ -468,51 +448,40 @@ export function oldThreads(look: Look): OldKind<typeof threads> {
         const resolvedStamp = existing ? look.wrote(threads, destKey, "resolved") : null;
         const orbitTouchedResolved = !!resolvedStamp && !resolvedStamp.old;
         const resMark = digest(canonical([resolved, resolveEvent?.id ?? null]));
-        const base = { from, place, made };
+        const onMark = digest(place);
+        const buildThreadRec = (
+          ev: CommentEvent,
+          resolvedValue: boolean | null,
+          last: ReturnType<typeof oldKey>,
+          mark = resMark,
+          recordRev = rev,
+        ): OldRecord<typeof threads> => ({
+          from, place, made, ...signed(ev), bound: mark, rev: recordRev,
+          marks: { on: onMark, resolved: mark },
+          values: { on, anchors, resolved: resolvedValue, last, covered: {} },
+        });
         if (orbitTouchedResolved && existing) {
           const prevMark = existing.$.made.old?.bound ?? resMark;
-          const record: OldRecord<typeof threads> = {
-            ...base, ...signed(latestPost.first), bound: prevMark, rev,
-            marks: { on: digest(place), resolved: prevMark },
-            values: { on, anchors, resolved: existing.resolved, last: finalLast, covered: {} },
-          };
-          yield { key, record, private: hidden };
+          yield { key, record: buildThreadRec(latestPost.first, existing.resolved, finalLast, prevMark), private: hidden };
           continue;
         }
         if (resolved && resolveEvent) {
           const resolveMs = timeOf(resolveEvent.at);
-          const unseenReplies = livePosts.filter(p => timeOf(p.first.at) > resolveMs);
-          if (unseenReplies.length) {
+          if (livePosts.some(p => timeOf(p.first.at) > resolveMs)) {
             const seenPosts = livePosts.filter(p => timeOf(p.first.at) <= resolveMs);
             const seenLast = oldKey((seenPosts.length ? seenPosts : [root]).reduce((a, b) => earlier(a.first, b.first) > 0 ? a : b).id);
-            const rec1: OldRecord<typeof threads> = {
-              ...base, ...signed(resolveEvent), bound: resMark, rev,
-              marks: { on: digest(place), resolved: resMark },
-              values: { on, anchors, resolved: true, last: seenLast, covered: {} },
+            yield {
+              key,
+              record: buildThreadRec(resolveEvent, true, seenLast),
+              also: [buildThreadRec(latestPost.first, true, finalLast, resMark, rev + 1)],
+              private: hidden,
             };
-            const rec2: OldRecord<typeof threads> = {
-              ...base, ...signed(latestPost.first), bound: resMark, rev: rev + 1,
-              marks: { on: digest(place), resolved: resMark },
-              values: { on, anchors, resolved: true, last: finalLast, covered: {} },
-            };
-            yield { key, record: rec1, also: [rec2], private: hidden };
             continue;
           }
-          const record: OldRecord<typeof threads> = {
-            ...base, ...signed(resolveEvent), bound: resMark, rev,
-            marks: { on: digest(place), resolved: resMark },
-            values: { on, anchors, resolved: true, last: finalLast, covered: {} },
-          };
-          yield { key, record, private: hidden };
+          yield { key, record: buildThreadRec(resolveEvent, true, finalLast), private: hidden };
           continue;
         }
-        const stamp = resolveEvent ?? latestPost.first;
-        const record: OldRecord<typeof threads> = {
-          ...base, ...signed(stamp), bound: resMark, rev,
-          marks: { on: digest(place), resolved: resMark },
-          values: { on, anchors, resolved: null, last: finalLast, covered: {} },
-        };
-        yield { key, record, private: hidden };
+        yield { key, record: buildThreadRec(resolveEvent ?? latestPost.first, null, finalLast), private: hidden };
       }
     },
   };

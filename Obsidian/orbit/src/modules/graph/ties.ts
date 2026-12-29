@@ -3,7 +3,7 @@ import { tieRefusals, tieSteps } from "../../contracts/graph.ts";
 import { moveTask, updateTask, type Prerequisite, type Related, type TaskKey } from "../../contracts/task.ts";
 import type { Name } from "../../kernel/index.ts";
 import type { Tie } from "../../shared/graph/map.ts";
-import type { Refusal } from "../../shared/graph/read.ts";
+import type { Refusal, RelationStep } from "../../shared/graph/read.ts";
 import type { Read } from "./seat.ts";
 
 type May = (what: Act) => boolean;
@@ -21,6 +21,14 @@ export function whyNot({ kind, from, to }: Tie, read: Read): Name | undefined {
   if (!refusal) return;
   const words = tieRefusals[refusal.code], way = words.zh.includes("{path}") ? wayOf(refusal, read) : null;
   return way ? { zh: words.zh.replace("{path}", () => way.zh), en: words.en.replace("{path}", () => way.en) } : words;
+}
+
+export function stepToTie(step: RelationStep, a: string, b: string, includeRelated = false): Tie | null {
+  if (step === "waitsFor") return { kind: "blocks", from: b, to: a };
+  if (step === "partOf") return { kind: "parent", from: b, to: a };
+  if (step === "contains") return { kind: "parent", from: a, to: b };
+  if (includeRelated && step === "related") return { kind: "related", from: a < b ? a : b, to: a < b ? b : a };
+  return null;
 }
 
 export function holds({ kind, from, to }: Tie, read: Read): boolean {
