@@ -140,7 +140,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
     }
   });
 
-  it("names what is left out before anything is written, and says what Word shows differently afterwards", async () => {
+  it("names what is left out before anything is written, and says what Word shows differently afterwards", { tags: ["export.word"] }, async () => {
     const world = await createMockPdfWorld({ files: { "Report.md": RICH_ZH }, word: { assets: { "chart.png": tinyPng() }, savePath: "/exports/FromDialog.docx" } });
     try {
       const { session } = await world.open(["Report.md"], { format: "docx" });
@@ -165,7 +165,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
     } finally { other.dispose(); }
   });
 
-  it("goes into the vault on a phone, without a desktop, and a cancelled file dialog on a computer writes nothing", async () => {
+  it("goes into the vault on a phone, without a desktop, and a cancelled file dialog on a computer writes nothing", { tags: ["export.word"] }, async () => {
     const phone = await createMockPdfWorld({ files: { "MobileNote.md": RICH_ZH }, available: { available: false, reason: { zh: "手机端不支持", en: "Not here" } }, word: { isMobile: true, assets: { "chart.png": tinyPng() } } });
     try {
       assert.equal(phone.exports.canPrint, false);
@@ -184,7 +184,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
     } finally { world.dispose(); }
   });
 
-  it("remembers one file or several and opening afterwards, for both formats", async () => {
+  it("remembers one file or several and opening afterwards, for both formats", { tags: ["export.word"] }, async () => {
     const world = await createMockPdfWorld({ files: { "A.md": "a", "B.md": "b" }, word: {} });
     try {
       const { session } = await world.open(["A.md", "B.md"], { format: "docx" });

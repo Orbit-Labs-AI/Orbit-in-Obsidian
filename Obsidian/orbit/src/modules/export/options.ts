@@ -93,8 +93,8 @@ export class Options {
   flag(key: Of<boolean>) { return this.#fields[key] as State<boolean>; }
   reset() { together(() => { for (const key of folded) this.#fields[key].value = typeof DEFAULT_SETTINGS[key] === "number" ? String(DEFAULT_SETTINGS[key]) : DEFAULT_SETTINGS[key] as string | boolean; }); }
 
-  draw({ id, title, says, lines }: Group): Child {
-    const shown = lines.filter(({ when }) => !when || when(this.now.value)), words = shown.flatMap(line => this.#word(line) ?? []);
+  draw({ id, title, says, lines }: Group, first: readonly Property[] = []): Child {
+    const shown = lines.filter(({ when }) => !when || when(this.now.value)), words = [...first, ...shown.flatMap(line => this.#word(line) ?? [])];
     return [
       words.length > 0 && h(PropertyList, { key: id, label: title, properties: words }),
       ...shown.map(line => "choices" in line || "unit" in line || "turns" in line ? null : h(Switch, { key: line.key, label: line.name, on: this.flag(line.key), ...(line.note && { note: line.note }) })),

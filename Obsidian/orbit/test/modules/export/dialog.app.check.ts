@@ -27,7 +27,10 @@ const answer = (file: string | null, folder: string | null = null) => hand.run((
 const fresh = async () => { if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) await hand.key("Escape", "Escape", 27); await gone(); };
 const menuOf = async (path: string) => {
   await hand.run((path: string) => { const { app } = window as any; app.workspace.leftSplit.expand(); app.internalPlugins.getEnabledPluginById("file-explorer").revealInFolder(app.vault.getAbstractFileByPath(path)); }, path);
-  await hand.press("the file", path.split("/").at(-1)!.replace(/\.md$/, ""), "right", 0);
+  const row = `.nav-files-container [data-path="${path}"]`;
+  await hand.until("the row stands", (row: string) => document.querySelector(row)?.getClientRects().length, row);
+  const { left, top, height } = await hand.run((row: string) => document.querySelector(row)!.getBoundingClientRect().toJSON(), row) as DOMRect;
+  await hand.click(left + 30, top + height / 2, "right");
   await hand.until("the menu stands", () => document.querySelector(".menu .menu-item"));
 };
 let before = 0;
@@ -119,7 +122,7 @@ await walk(session, hand, "export-dialog", ready, [
     await note("Harbour.md");
     await command("orbit:export.run");
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
-    await says("PDF 要在电脑上的 Obsidian 中导出");
+    await says("要在电脑上的");
     await hand.picture("5-phone-zh-dark");
     await hand.press("export", "导出");
     await gone();

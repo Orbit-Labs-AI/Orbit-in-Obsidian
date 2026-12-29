@@ -80,6 +80,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await until(() => document.querySelector(".orbit-export-page canvas") !== null);
     await press("Export");
     await until(() => !document.querySelector(".orbit-dialog"));
+    deepStrictEqual(await screen.run(() => bench.errors.splice(0)), ["Printing took too long"]);
   }));
 
   test("by keyboard alone: arrows and Enter change the format, and Tab reaches every choice and Export", t => use(t, "", async ({ screen, until }) => {

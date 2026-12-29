@@ -19,4 +19,5 @@ export const features = [
   {"id":"export.publish-resume","zh":"发布中断后从断点继续","en":"Resume an interrupted publication","what":"Reuse the already-created branch, file and pull request on the next attempt after a publishing interruption.","level":"advanced"},
   {"id":"export.published-list","zh":"查看已发布笔记并一键重新发布","en":"List published notes and republish changes","what":"Show published notes with their pull request, flag whether each note changed since publication, and offer to publish again."},
   {"id":"export.redact","zh":"发布前脱敏并列出移除内容","en":"Redact private content before publishing","what":"Strip Orbit properties, comments, vault links, local addresses and link-card marks before a note leaves the vault, and show a list of everything removed."},
+  {"id":"export.word","zh":"导出为 Word 文档","en":"Export to Word","what":"Write one or several notes as Word documents on a computer or into the vault on a phone, show the document and what is left out before writing, and name afterwards what Word shows differently."},
 ] as const satisfies readonly Feature<"export">[];

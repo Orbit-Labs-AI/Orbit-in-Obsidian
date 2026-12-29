@@ -1,5 +1,5 @@
 import type { ExportNoteRef } from "../../platform/export-adapter.ts";
-import { Advanced, AlertBar, asWritten, counted, Disclosure, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, PropertyList, Segmented, sentence, Switch, type Child, type Life, type Words } from "../../ui/index.ts";
+import { Advanced, AlertBar, asWritten, counted, Disclosure, FailedState, fill, h, LoadingState, Native, openDialog, PlainField, Segmented, sentence, Switch, type Child, type Life, type Words } from "../../ui/index.ts";
 import type { ExportModule } from "./module.ts";
 import { more, paper } from "./options.ts";
 import { ExportSession, type Format } from "./session.ts";
@@ -84,9 +84,8 @@ function choices(session: ExportSession, module: ExportModule): Child {
   return [
     module.canPrint && h(Segmented, { key: "format", label: words.format, value: session.format, options: [{ id: "pdf", label: asWritten("PDF") }, { id: "docx", label: asWritten("Word") }] }),
     session.files.length > 1 && h(Segmented, { key: "several", label: words.several, along: "column", value: options.text("multiMode"), options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }] }),
-    !isWord && !separate && h(PropertyList, { key: "pages", label: words.pages, properties: [{ id: "pages", name: words.pages, change: { options: [{ id: "all", label: words.all }, { id: "some", label: words.some }], value: session.pages } }] }),
+    !isWord && options.draw(paper, separate ? [] : [{ id: "pages", name: words.pages, change: { options: [{ id: "all", label: words.all }, { id: "some", label: words.some }], value: session.pages } }]),
     !isWord && !separate && session.pages.value === "some" && h(PlainField, { key: "range", label: words.range, value: session.range, note: words.how, placeholder: asWritten("2-5, 8"), problem: session.refuse() ?? undefined }),
-    !isWord && options.draw(paper),
     module.wordAdapter.isMobile ? sentence(words.vault, {}, "side") : h(Switch, { key: "open", label: words.open, on: options.flag("openAfterExport") }),
     isWord ? leftOut(session) : h(Advanced, { key: "more", holds: words.holds, changed: options.changed.value, onReset: () => { options.reset(); }, place: "export" },
       more.map(group => h(Disclosure, { key: group.id, title: group.title, place: `export.${group.id}` }, options.draw(group)))),

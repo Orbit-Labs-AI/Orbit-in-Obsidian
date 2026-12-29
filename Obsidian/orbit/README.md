@@ -38,7 +38,7 @@ Pass test files or parts of filenames after `npm test --`; omit filters for all 
 
 `node Obsidian/orbit/test/modules/config/connected.app.check.ts` checks the settings, the first page and the search in Obsidian; its parts are `kept`, `off`, `first`, `again`, `find`, `looks-en`, `looks-zh`, `ways-one`, `ways-six` and `ways-ribbon`. With `-own` after `kept`, `off` or `find` the settings stand in a window of their own, as Obsidian does by default.
 
-`node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: what `orbit-pdf` had stored is taken over, and a change counts at once for “Export to PDF”.
+`node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: what `orbit-pdf` had stored is taken over, and a change counts at once for “Export to PDF”. `node Obsidian/orbit/test/modules/export/dialog.app.check.ts` exports by real clicks: a PDF with chosen paper and pages, a Word document, each note of a folder, and Word on a phone.
 
 The last two commands need Obsidian Desktop. The second one takes one of the parts `ways`, `states`, `offered`, `lost`, `team`, `restart`, `note` and `phone`, and shows a sample module in an isolated vault. Use `detail` instead to check that a task page still receives changes and can start the task after `detail.open` returns. For the first, the [isolated harness](../orbit-collab-core/docs/testing.md) checks desktop imports and looks for leftover nodes, listeners and globals after repeated reloads alone, in phone emulation and beside the existing plugins.
 
