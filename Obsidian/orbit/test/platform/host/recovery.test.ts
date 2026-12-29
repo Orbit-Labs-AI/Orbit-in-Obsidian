@@ -205,3 +205,27 @@ test("a verification interruption keeps its proof for a later start without publ
   assert.equal(writes, 1);
   assert.deepEqual(await local.keys("recover/"), []);
 });
+
+test("a power-capable disk keeps its pre-write proof when folder flush or proof cleanup fails", { tags: ["host.atomic-write"] }, async () => {
+  const files = new Map<string, string>(), local = projection(), storage = phoneFiles(files);
+  const path = "log/me/one.jsonl", key = "recover/" + path, notices: string[] = [];
+  let flush = false, cleanup = false;
+  const disk = await recover({ ...storage, keeps: "power", async write(name, text) {
+    assert.equal((await local.read([key])).get(key), text);
+    files.set(name, text);
+    if (!flush) throw new Error("folder not flushed");
+  } }, { ...local, async write(put, remove) {
+    if (remove?.length && !cleanup) throw new Error("device storage closed");
+    return local.write(put, remove);
+  } }, () => assert.fail(), "team", words => notices.push(words.en));
+  await disk.write(path, "confirmed bytes");
+  assert.deepEqual(await local.keys("recover/"), [key]);
+  flush = true;
+  await disk.write(path, "confirmed bytes");
+  assert.equal(notices.length, 1);
+  assert.deepEqual(await local.keys("recover/"), [key]);
+  cleanup = true;
+  await disk.write(path, "confirmed bytes");
+  assert.deepEqual(await local.keys("recover/"), []);
+  assert.equal(files.get(path), "confirmed bytes");
+});

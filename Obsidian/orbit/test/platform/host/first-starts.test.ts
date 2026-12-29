@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { owner, type Owner } from "../../../src/platform/host/owner.ts";
+import { collection } from "../../../src/kernel/store/record.ts";
+import { text } from "../../../src/kernel/store/schema.ts";
+import { open as openStore } from "../../kernel/store/adapter.ts";
 import { turn } from "../../kernel/store/disk.ts";
 import { register } from "../../../src/platform/host/location.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
@@ -76,4 +79,26 @@ for (const blocked of [true, false]) test((blocked ? "a blocked local database" 
   await turn();
   const locks = await navigator.locks.query();
   assert.deepEqual([...locks.pending ?? [], ...locks.held ?? []].filter(lock => lock.name === "orbit:image:held-image"), []);
+});
+
+test("a bounded device cache evicts its oldest row and can be repopulated after losing the local image without sharing it", { tags: ["store.device-caches"] }, async () => {
+  const cache = collection({ id: "notes.cache", feature: "notes.preview", key: { id: text(80) }, fields: { title: text(80) }, place: "device", most: 2 });
+  const fill = async (device: Awaited<ReturnType<typeof openStore>>) => {
+    await device.store.load(cache);
+    for (const task of device.tasks()) {
+      const change = device.store.table(cache).change(task.id, { title: task.title }, true);
+      await device.store.commit({ by: { person: device.person }, op: "notes.preview", via: "window", do: [change] });
+    }
+    return [...device.store.lookUp.all(cache)].map(row => row.title);
+  };
+  const first = await openStore(5);
+  for (const title of ["one", "two", "three"]) await first.create(title);
+  const logs = first.files();
+  assert.deepEqual(await fill(first), ["two", "three"]);
+  assert.deepEqual(first.files(), logs);
+  const next = await openStore(6, { disk: first.disk.fork() });
+  await next.store.load(cache);
+  assert.equal([...next.store.lookUp.all(cache)].length, 0);
+  assert.deepEqual(await fill(next), ["two", "three"]);
+  assert.deepEqual(next.files(), logs);
 });
