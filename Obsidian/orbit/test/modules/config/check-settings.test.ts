@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { FINDS } from "../../../src/modules/config/finds.ts";
 import { test } from "node:test";
 import { checkSettings, type RegisterSetting } from "../../../scripts/check-settings.ts";
 
@@ -8,9 +9,7 @@ const dataDir = path.resolve(import.meta.dirname, "../../../scripts/settings");
 const loadRegister = (): { data: RegisterSetting; num: number }[] =>
   fs.readFileSync(path.join(dataDir, "register.jsonl"), "utf8")
     .trim().split(/\r?\n/).map((line, i) => ({ data: JSON.parse(line) as RegisterSetting, num: i + 1 }));
-const loadFinds = () =>
-  fs.readFileSync(path.join(dataDir, "finds.jsonl"), "utf8")
-    .trim().split(/\r?\n/).map(line => JSON.parse(line));
+const loadFinds = (): any[] => structuredClone([...FINDS]);
 
 test("the settings register passes every rule with zero errors", () => {
   assert.deepEqual(checkSettings().errors, []);

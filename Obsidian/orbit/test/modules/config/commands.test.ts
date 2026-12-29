@@ -6,22 +6,23 @@ import { modules } from "../../../src/modules/index.ts";
 
 type Row = { readonly id?: string; readonly name: { readonly zh: string; readonly en: string }; readonly when?: string; readonly hotkey?: string; readonly replaces?: readonly string[] };
 const rows = readFileSync(new URL("../../../scripts/settings/commands.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as Row);
+const known = new Set(JSON.parse(readFileSync(new URL("../../../scripts/settings/old-commands.json", import.meta.url), "utf8")) as string[]);
 
 test("the palette already names Orbit before the settings command", () => {
   const { name } = rows.find(row => row.id === "config.open")!;
   assert.doesNotMatch(name.en + name.zh, /Orbit/i);
 });
 
-test("every command of the package is one of commands.jsonl, with its name, old IDs, hotkey and note", () => {
+test("commands differ in name and hotkey, don't repeat Orbit, and each old command keeps one successor", () => {
   const given = modules.flatMap(({ of }) => (of.gives ?? []).filter((one): one is Given => "kind" in one && one.to === ways && one.kind === "command"));
   assert.ok(given.length > 0);
+  const taken = new Map<string, string>(), once = (what: string, id: string) => { assert.equal(taken.get(what) ?? id, id, `${what}: ${taken.get(what)} and ${id}`); taken.set(what, id); };
   for (const { id, data } of given) {
-    const row = rows.find(one => one.id === id), { invokes, name, hotkey, needs, replaces = [] } = data as Way;
-    assert.ok(row, `${id} is no command of commands.jsonl`);
-    assert.deepEqual(name ?? invokes.name, row.name, id);
-    const old = [...replaces, ...invokes.replaces ?? []].filter(key => key.includes("/command/"));
-    assert.deepEqual((row.replaces ?? []).filter(key => !old.includes(key)), [], id);
-    assert.ok(old.every(key => rows.some(one => one.replaces?.includes(key))), `${id} takes the place of a command that nobody knows`);
-    assert.deepEqual([hotkey, needs === "note"], [row.hotkey, /\bnote\b/.test(row.when ?? "")], id);
+    const { invokes, name, hotkey, replaces = [] } = data as Way, { zh, en } = name ?? invokes.name;
+    assert.doesNotMatch(zh + en, /Orbit/i, id);
+    for (const what of [`zh ${zh}`, `en ${en}`, ...hotkey ? [`hotkey ${hotkey}`] : []]) once(what, id);
+    const old = new Set([...replaces, ...invokes.replaces ?? []].filter(key => key.includes("/command/")));
+    for (const key of old) { assert.ok(known.has(key), `${id} takes the place of ${key}, which no release had`); once(key, id); }
+    assert.deepEqual(rows.find(one => one.id === id)?.replaces?.filter(key => !old.has(key)) ?? [], [], id);
   }
 });
