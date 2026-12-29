@@ -1,27 +1,15 @@
-import { digest, files, implement, Refusal, type Eye, type Files, type Item, type Tx } from "../../kernel/index.ts";
+import { digest, files, implement, Refusal, type Eye, type Files, type Item, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
-import {
-  archiveFolder,
-  archiveNote,
-  archiveOf,
-  attachmentLists,
-  deleteNote,
-  inArchive,
-  lifecycleModule,
-  moves,
-  noteLinks,
-  outcomes,
-  receipt,
-  type Away,
-  type Confirmation,
-  type MoveState,
-} from "../../contracts/lifecycle.ts";
+import { archiveFolder, archiveNote, archiveOf, attachmentLists, deleteNote, inArchive, lifecycleModule, listFinds, moves, noteLinks, outcomes, receipt, retryMove, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
+import { historyPage, report, type Check } from "./finds.ts";
+import { retry, settleItems } from "./settle.ts";
+import { waitingForItems, wakeInbox } from "./waiting.ts";
 import { isAttachmentExclusiveNow, pathKey, planAttachments, uniqueArchivePath } from "./attachments.ts";
 import { createAttachmentListsController } from "./lists.ts";
 import { createLinkMarks } from "./marks.ts";
 
-const expected = ["task", "comment", "decision", "review", "message", "card", "citation", "attachments"];
+const expected = ["task", "comment", "decision", "review", "project", "message", "attachments"];
 const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
 
 async function proof(vault: Files, path: string) {
@@ -61,7 +49,7 @@ export default implement(lifecycleModule, async context => {
   let sources: readonly Item<Record<never, never>, References>[] = [];
   await new Promise<void>(ready => context.items(reference, items => { sources = items; ready(); }));
 
-  createAttachmentListsController(context, register);
+  const lists = createAttachmentListsController(context, register);
 
   const single = ({ path, paths, to }: Pick<Confirmation, "path" | "paths" | "to">) => {
     const [one, ...more] = paths ?? (path ? [path] : []);
@@ -142,13 +130,114 @@ export default implement(lifecycleModule, async context => {
   });
 
   const results = new Map<string, { state: MoveState; destination: string; left: readonly string[] }>();
+  let ready = false;
+  const check: Check = { context, register, sources: () => sources, ready: () => ready, listIssues: lists.listIssues };
+  async function perform(row: Rec<typeof moves>, caller: Speaker) {
+    if (row.$.made.device !== context.device || row.$.made.by?.person !== context.me || row.$.open.length) throw changed();
+    const before = context.get(outcomes, row.ticket), state = before?.state ?? "pending", planned = before?.destination ?? row.destination;
+    if (state !== "pending" && state !== "retrying") return;
+    const where = () => context.get(outcomes, row.ticket)?.destination ?? planned;
+    const { path, ticket, evidence, action, along } = row;
+    const vault = context.use(files, caller);
+    const links = context.has(noteLinks) ? context.use(noteLinks) : undefined;
+    const archive = archiveOf(context.setting(archiveFolder));
+    const save = async (nextState: MoveState, destination: string, left: readonly string[] = []) => {
+      results.set(ticket, { state: nextState, destination, left });
+      try { await caller.call(receipt, { ticket }, { key: JSON.stringify([nextState, destination, left]) }); }
+      finally { results.delete(ticket); }
+    };
+    const leftAttachments: string[] = [];
+    const attempt = async (): Promise<MoveState> => {
+      let noteDone = false;
+      if (!vault.get(path)) {
+        if (action === "delete") noteDone = true;
+        else if (vault.get(planned) && await proof(vault, planned) === evidence) noteDone = true;
+        else return "changed";
+      } else {
+        if (await proof(vault, path) !== evidence) return "changed";
+        if (action === "delete") {
+          await vault.trash(path);
+          if (!vault.get(path)) noteDone = true;
+        } else {
+          const destination = target(vault, path, action, archive);
+          if (destination !== planned) {
+            await save(state, destination);
+            if (await proof(vault, path) !== evidence) return "changed";
+          }
+          if (await vault.move(path, destination)) noteDone = true;
+        }
+      }
+      if (!noteDone) return "blocked";
+      const takenDest = new Set<string>();
+      for (const att of along) {
+        if (!vault.get(att.path)) continue;
+        const exclusive = isAttachmentExclusiveNow({
+          path: att.path,
+          movingNotePaths: [path],
+          archive,
+          vault,
+          links,
+        });
+        if (!exclusive) {
+          leftAttachments.push(att.path);
+          continue;
+        }
+        try {
+          if (action === "delete") {
+            await vault.trash(att.path);
+            if (vault.get(att.path)) leftAttachments.push(att.path);
+          } else {
+            const dest = att.to && !vault.get(att.to) && !takenDest.has(pathKey(att.to))
+              ? att.to
+              : uniqueArchivePath(att.path, archive, vault, takenDest);
+            takenDest.add(pathKey(dest));
+            const moved = await vault.move(att.path, dest);
+            if (!moved) leftAttachments.push(att.path);
+          }
+        } catch {
+          leftAttachments.push(att.path);
+        }
+      }
+      return "applied";
+    };
+    let outcome: MoveState;
+    try { outcome = await attempt(); }
+    catch (error) {
+      if (caller.signal.aborted) throw error;
+      if (error instanceof Refusal && error.code === "outdated") outcome = "changed";
+      else if (state === "retrying") outcome = "blocked";
+      else {
+        await save("retrying", where());
+        throw error;
+      }
+    }
+    if (outcome === "blocked" && state === "pending") {
+      await save("retrying", where());
+      throw new Refusal("busy", { en: "The note could not be moved. Retrying.", zh: "无法移动笔记，正在重试。" });
+    }
+    await save(outcome, where(), leftAttachments);
+  }
   return {
+    alarms() {
+      if (ready) return;
+      context.work.once("start", "idle", async caller => {
+        ready = true;
+        if (!context.has(files)) return;
+        const { out } = await caller.call(listFinds, { of: "loose", limit: 1 });
+        if (out.counts.some(row => row.count)) wakeInbox(check);
+      });
+    },
     gives: {
+      "lifecycle.waiting": waitingForItems(check),
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
       "lifecycle.delete-dialog": async (screen, stay) => (await import("./dialog.ts")).show("delete", screen, stay),
       "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {
+      listFinds: (input, eye) => report(check, input, eye),
+      listMoves: historyPage,
+      retryMove: retry,
+      settle: settleItems(check),
       impact: async (input, eye) => (await preview(single(input), input.action, eye)).answer,
       archiveNote: confirm("archive"),
       deleteNote: confirm("delete"),
@@ -169,89 +258,17 @@ export default implement(lifecycleModule, async context => {
       async move(event, caller) {
         if (event.by.person !== context.me || (event.operation !== archiveNote.id && event.operation !== deleteNote.id)) return;
         const row = event.now();
-        const before = context.get(outcomes, event.record), state = before?.state ?? "pending", planned = before?.destination ?? row?.destination ?? "";
-        const where = () => context.get(outcomes, event.record)?.destination ?? planned;
-        if (!row || row.$.made.act !== event.act.act || !["pending", "retrying"].includes(state)) return;
-        const { path, ticket, evidence, action, along } = row;
-        if (row.$.open.length || path !== event.set.path || evidence !== event.set.evidence || action !== event.set.action) throw changed();
-        const vault = context.use(files, caller);
-        const links = context.has(noteLinks) ? context.use(noteLinks) : undefined;
-        const archive = archiveOf(context.setting(archiveFolder));
-        const save = async (nextState: MoveState, destination: string, left: readonly string[] = []) => {
-          results.set(ticket, { state: nextState, destination, left });
-          try { await caller.call(receipt, { ticket }, { key: JSON.stringify([nextState, destination, left]) }); }
-          finally { results.delete(ticket); }
-        };
-        const leftAttachments: string[] = [];
-        const attempt = async (): Promise<MoveState> => {
-          let noteDone = false;
-          if (!vault.get(path)) {
-            if (action === "delete") noteDone = true;
-            else if (vault.get(planned) && await proof(vault, planned) === evidence) noteDone = true;
-            else return "changed";
-          } else {
-            if (await proof(vault, path) !== evidence) return "changed";
-            if (action === "delete") {
-              await vault.trash(path);
-              if (!vault.get(path)) noteDone = true;
-            } else {
-              const destination = target(vault, path, action, archive);
-              if (destination !== planned) {
-                await save(state, destination);
-                if (await proof(vault, path) !== evidence) return "changed";
-              }
-              if (await vault.move(path, destination)) noteDone = true;
-            }
-          }
-          if (!noteDone) return "blocked";
-          const takenDest = new Set<string>();
-          for (const att of along) {
-            if (!vault.get(att.path)) continue;
-            const exclusive = isAttachmentExclusiveNow({
-              path: att.path,
-              movingNotePaths: [path],
-              archive,
-              vault,
-              links,
-            });
-            if (!exclusive) {
-              leftAttachments.push(att.path);
-              continue;
-            }
-            try {
-              if (action === "delete") {
-                await vault.trash(att.path);
-                if (vault.get(att.path)) leftAttachments.push(att.path);
-              } else {
-                const dest = att.to && !vault.get(att.to) && !takenDest.has(pathKey(att.to))
-                  ? att.to
-                  : uniqueArchivePath(att.path, archive, vault, takenDest);
-                takenDest.add(pathKey(dest));
-                const moved = await vault.move(att.path, dest);
-                if (!moved) leftAttachments.push(att.path);
-              }
-            } catch {
-              leftAttachments.push(att.path);
-            }
-          }
-          return "applied";
-        };
-        let outcome: MoveState;
-        try { outcome = await attempt(); }
-        catch (error) {
-          if (caller.signal.aborted) throw error;
-          if (error instanceof Refusal && error.code === "outdated") outcome = "changed";
-          else if (state === "retrying") outcome = "blocked";
-          else {
-            await save("retrying", where());
-            throw error;
-          }
-        }
-        if (outcome === "blocked" && state === "pending") {
-          await save("retrying", where());
-          throw new Refusal("busy", { en: "The note could not be moved. Retrying.", zh: "无法移动笔记，正在重试。" });
-        }
-        await save(outcome, where(), leftAttachments);
+        if (!row || row.$.made.act !== event.act.act) return;
+        if (row.path !== event.set.path || row.evidence !== event.set.evidence || row.action !== event.set.action) throw changed();
+        await perform(row, caller);
+      },
+      async again(event, caller) {
+        if (event.operation !== retryMove.id || event.now()?.state !== "retrying") return;
+        const row = context.get(moves, event.record);
+        if (row?.$.made.device === context.device && row.$.made.by?.person === event.by.person) await perform(row, caller);
+      },
+      noticed() {
+        wakeInbox(check);
       },
     },
   };
