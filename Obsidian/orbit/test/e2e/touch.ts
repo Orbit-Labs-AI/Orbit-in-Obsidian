@@ -36,7 +36,7 @@ function visualProbeBundle(): Promise<string> {
   return visualProbePromise;
 }
 
-export async function ensureVisualProbe(hand: Hand, app: OrbitAppSession) {
+export async function ensureVisualProbe(hand: Hand, app: WalkSession) {
   if (await hand.run(() => "__orbitVisual" in window)) return;
   const source = await visualProbeBundle();
   const res = (await app.host.cdp!.send("Runtime.evaluate", { expression: source, returnByValue: true })) as {
