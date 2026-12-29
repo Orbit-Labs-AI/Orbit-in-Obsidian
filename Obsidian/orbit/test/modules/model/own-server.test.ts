@@ -220,9 +220,9 @@ test("a check says what is wrong, keeps what the person entered, and never sends
   ok(it.server.asked.every(({ path, body }) => path === "/models" && body === undefined));
 });
 
-async function hostGrant(t: TestContext, keyed = false) {
+async function hostGrant(t: TestContext, keyed = false, purpose: "answers" | "vectors" = "answers") {
   const it = await openOwn(t), { server } = await it.add(undefined, { keyed });
-  const terms = await it.use(`${server}/${LLAMA}`), { account, work, model, notice } = terms;
+  const terms = await it.use(`${server}/${purpose === "vectors" ? "embeddinggemma-2:270m" : LLAMA}`, purpose), { account, work, model, notice } = terms;
   const signal = new AbortController().signal;
   const client = it.access.net(it.web.service).for({ module: "model", by: it.here.orbit.me.by, signal });
   const streams: AbortSignal[] = [];
@@ -256,6 +256,17 @@ for (const change of ["address", "key requirement", "key"] as const) test(`the h
   await rejects(open(), code("off"));
   strictEqual(it.web.requests.length, before);
   strictEqual(streams.length, 0);
+});
+
+test("a keyed search server needs new consent after its original address is restored", { tags: ["model.search-models", "model.disclosure", "host.offline-default"] }, async t => {
+  const { it, server, streams, open } = await hostGrant(t, true, "vectors");
+  await open();
+  await it.press(updateServer, { server, address: "http://nas:11434" });
+  strictEqual(streams[0]?.aborted, true);
+  await it.press(updateServer, { server, address: it.server.origin });
+  strictEqual((await it.ask({ work: "vectors" })).blocked?.why, "consent");
+  await rejects(open(), code("off"));
+  strictEqual(streams.length, 1);
 });
 
 for (const change of ["withdrawal", "address change", "account rotation"] as const) test(`host streams close on ${change} even without the model worker`, { tags: ["model.own-server", "host.offline-default"] }, async t => {
