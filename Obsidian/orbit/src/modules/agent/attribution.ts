@@ -165,27 +165,11 @@ export function creditActivityHandler(context: Context) {
       return { source: "agent", assisted: true, person, agent, model, reason, says };
     }
 
-    if (input.fromOutside) {
-      return {
-        source: "outside",
-        assisted: false,
-        person: null,
-        agent: null,
-        model: null,
-        reason: "outside",
-        says: { zh: "来自 Orbit 之外的修改", en: "Changed from outside Orbit" },
-      };
-    }
-
-    return {
-      source: "own",
-      assisted: false,
-      person,
-      agent: null,
-      model: null,
-      reason: "person",
-      says: { zh: solo ? "本人手动修改" : "成员手动修改", en: solo ? "Written by you" : "Written by a member" },
-    };
+    const plain = (source: "outside" | "own", reason: "outside" | "person", p: string | null, zh: string, en: string) =>
+      ({ source, assisted: false, person: p, agent: null, model: null, reason, says: { zh, en } });
+    return input.fromOutside
+      ? plain("outside", "outside", null, "来自 Orbit 之外的修改", "Changed from outside Orbit")
+      : plain("own", "person", person, solo ? "本人手动修改" : "成员手动修改", solo ? "Written by you" : "Written by a member");
   };
 }
 

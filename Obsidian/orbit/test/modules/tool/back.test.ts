@@ -171,7 +171,8 @@ test("tool.undo-steps for a request only reverses finished plans and leaves a wa
       }, device.orbit.stay(device.orbit.me, ui.life.signal));
       await world.run(world.now + 200);
       ui.flushFrames();
-      for (const toggle of el.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')) { toggle.click(); ui.flushFrames(); }
+      for (const toggle of el.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')) { toggle.click(); await Promise.resolve(); ui.flushFrames(); }
+      await Promise.resolve(); ui.flushFrames();
       const undoBtn = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Take back this change");
       assert.ok(undoBtn, `expected 'Take back this change' button for 1 finished edit, got: ${el.textContent}`);
       undoBtn.click();
