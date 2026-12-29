@@ -315,11 +315,7 @@
           "from": [
             "transfer"
           ],
-          "owns": [
-            "transfer.legacy-task-fields",
-            "component.old-blocks",
-            "config.project-root"
-          ],
+          "owns": ["transfer.legacy-task-fields","component.old-blocks","config.project-root","task.legacy-records","project.legacy-records"],
           "says": "What one finds again and where; that notes and old blocks are not rewritten."
         },
         {
@@ -1240,7 +1236,7 @@
           "zh": "选择格式",
           "for": "everybody",
           "from": [],
-          "owns": [],
+          "owns": ["export.word"],
           "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
           "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
         },
@@ -1338,13 +1334,7 @@
           "zh": "写下一项任务",
           "for": "everybody",
           "from": [],
-          "owns": [
-            "board.open",
-            "task.create",
-            "task.description",
-            "detail.new",
-            "detail.draft"
-          ],
+          "owns": ["board.open","task.create","task.description","detail.new","detail.draft","task.default-due"],
           "says": "Say each press that creates something: typed words alone create nothing."
         },
         {
@@ -2024,12 +2014,7 @@
           "from": [
             "mention"
           ],
-          "owns": [
-            "mention.choose",
-            "mention.reference",
-            "mention.tool",
-            "mention.wish"
-          ],
+          "owns": ["mention.choose","mention.reference","mention.tool","mention.wish","alphaino.kept-passage"],
           "says": "A passage, a note, a tool; model and thinking level for this request."
         },
         {
@@ -2714,14 +2699,7 @@
           "zh": "里面有什么，什么时候消失",
           "for": "everybody",
           "from": [],
-          "owns": [
-            "inbox.task-card",
-            "inbox.comment-relevance",
-            "inbox.agent-report",
-            "inbox.mentions-view",
-            "inbox.auto-settle",
-            "inbox.progress"
-          ]
+          "owns": ["inbox.task-card","inbox.comment-relevance","inbox.agent-report","inbox.mentions-view","inbox.auto-settle","inbox.progress","inbox.board-counts"]
         },
         {
           "id": "act",
@@ -2729,10 +2707,7 @@
           "zh": "直接在那里处理",
           "for": "everybody",
           "from": [],
-          "owns": [
-            "inbox.reply",
-            "inbox.review-actions"
-          ],
+          "owns": ["inbox.reply","inbox.review-actions","inbox.task-deadline"],
           "see": [
             "tasks#next",
             "agent-notes#answer",

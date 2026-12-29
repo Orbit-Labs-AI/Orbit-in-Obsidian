@@ -5,7 +5,17 @@ English | [简体中文](team.zh-CN.md)
 Guides for members who share a vault with a team. Pages that explain what a team space adds stand first, followed by the common guide pages. What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
 
 <!-- guide:start -->
-Guide pages for what a team space adds will appear here as their modules land.
+## Start here
+
+| Page | Question |
+| --- | --- |
+| [See what waits for you](guide/waiting.md) | What do I have to look at? |
+
+## In a team space
+
+| Page | Question |
+| --- | --- |
+| [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 
 ## Common guide pages
 
@@ -20,7 +30,9 @@ Guide pages for what a team space adds will appear here as their modules land.
 
 | Page | Question |
 | --- | --- |
+| [Write and rearrange](guide/write.md) | How do I insert, paste, move and reuse things while I write? |
 | [Comment on a note](guide/comment.md) | How do I write something beside a text without changing it? |
+| [Draw diagrams and maps](guide/diagrams.md) | How do I draw a diagram, a heatmap or a map of my folders? |
 | [Make a PDF or Word document](guide/export.md) | How do I turn a note into a good-looking file? |
 
 ### Tasks and decisions
@@ -29,6 +41,18 @@ Guide pages for what a team space adds will appear here as their modules land.
 | --- | --- |
 | [Keep track of tasks](guide/tasks.md) | How do I write down what has to be done, and see what comes next? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |
+
+### Agents
+
+| Page | Question |
+| --- | --- |
+| [Review what an agent wrote](guide/agent-notes.md) | An agent has finished a note: how do I approve it or send it back? |
+
+### Find and look back
+
+| Page | Question |
+| --- | --- |
+| [See what waits for you](guide/waiting.md) | What do I have to look at? |
 <!-- guide:end -->
 
 ## For members
