@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { openItem, sends, type Act } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
@@ -51,12 +52,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
     const search = state(""), limit = state<number>(limits.page), problem = state<Words | null>(null), replying = state<Listed | null>(null), turn = state(0);
     const identityNow = state<IdentityReads | undefined>(undefined), identityTick = state(0);
     if (typeof stay.items === "function") {
-      life.own(stay.items(identityReads, items => {
-        const item = items[0];
-        if (!item) { identityNow.value = undefined; return; }
-        if (item.code) { identityNow.value = item.code; return; }
-        void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
-      }));
+      life.own(watchPoint(stay, identityReads, code => { identityNow.value = code; }).dispose);
     }
     if (typeof stay.on === "function") stay.on(identityChanged, () => { identityTick.value += 1; });
     const send = sends(stay, screen.pressed), sources = surface.items<Item<Record<never, never>, WaitingSource>>(waiting);
