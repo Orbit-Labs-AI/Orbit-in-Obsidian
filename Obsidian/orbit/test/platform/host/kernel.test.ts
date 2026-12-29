@@ -10,7 +10,7 @@ import { phone, watched, type Disk } from "../../../src/platform/host/disk.ts";
 import { clock } from "../../../src/platform/host/clock.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
 import { deviceServices, kernel, type Host } from "../../../src/platform/host/kernel.ts";
-import { device, hash, person, random } from "../../../src/platform/host/device.ts";
+import { device, hash, person, random, type HostRenewal } from "../../../src/platform/host/device.ts";
 import { offline } from "../../../src/platform/host/storage.ts";
 import { memoryProfile } from "./profile.ts";
 import { Time } from "../../kernel/store/disk.ts";
@@ -95,13 +95,9 @@ test("only identity and delivery can sign for themselves, not for the log or bey
     }
   }
   await assert.rejects(send.renew("person"), { code: "forbidden" });
-  await assert.rejects(mine.renew("person"), {
-    code: "forbidden",
-    says: { en: "You can’t switch people on this device yet.", zh: "这台设备暂时不能换人使用。" },
-  });
+  await assert.rejects(mine.renew("copied" as never), { code: "forbidden" });
+  await assert.rejects(mine.renew("team" as never), { code: "forbidden" });
   assert.equal(mine.key, host.device.key);
-  await assert.rejects(mine.renew("copied"), { code: "forbidden" });
-  await assert.rejects(mine.renew("team"), { code: "forbidden" });
   const stop = new AbortController(), scoped = delivery.use(thisDevice, orbit.as({ person: "me" }, "window", stop.signal));
   const pending = scoped.sign("delivery", "leaving");
   stop.abort();
@@ -153,9 +149,13 @@ test("two profiles over one folder have distinct people, signed cards and compar
   let two = await open(pad, "iPad");
   assert.notEqual(one.out.person, two.out.person);
   assert.notEqual(one.out.code, two.out.code);
-  await assert.rejects(Promise.resolve(two.orbit.me.call(renewDevice, { before: "other" }, { press: two.orbit.press() })), { code: "forbidden" });
+  const beforeSwitch = two.out;
+  await two.orbit.me.call(renewDevice, { before: "other" }, { press: two.orbit.press() });
   await two.orbit.still();
-  assert.equal((await two.orbit.me.call(getIdentity, {})).out.key, two.out.key);
+  await two.orbit.close();
+  two = await open(pad, "iPad");
+  assert.notEqual(two.out.key, beforeSwitch.key);
+  assert.notEqual(two.out.person, beforeSwitch.person);
   for (let round = 0; round < 2; round++) {
     await one.orbit.caughtUp();
     await one.orbit.still();
@@ -203,7 +203,7 @@ test("a copied profile sees an unfamiliar writer, renews its key and reopens und
   await writer.settled;
   await writer.me.call(switchModule, { module: "profile", on: false, for: "person" }, { press: writer.press() });
   await writer.close();
-  const reasons: string[] = [];
+  const reasons: HostRenewal[] = [];
   const copied = await device(copy.local, async (_, why) => { reasons.push(why); });
   assert.equal(copied.id, first.device.id);
   const detected = await Orbit.open(kernel({ ...copy, device: copied }), [], solo);

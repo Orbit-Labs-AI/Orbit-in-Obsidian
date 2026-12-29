@@ -36,7 +36,7 @@ export interface Carrier {
   nudge(): void;
 }
 
-export interface Profile { readonly prefix: string; readonly author?: string; readonly groups?: string[]; readonly other?: true }
+export interface Profile { readonly prefix: string; readonly author?: string; readonly groups?: readonly string[]; readonly other?: true; readonly others?: { readonly persons: readonly string[]; readonly groups: readonly string[] } }
 
 export const anonymous = (id: string) => id === "me" || /^[a-f0-9]{32}$/.test(id);
 export function decoded(raw?: string) {

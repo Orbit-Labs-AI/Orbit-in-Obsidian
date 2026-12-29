@@ -34,6 +34,7 @@ import {
   PlainField,
   popover,
   s,
+  Segmented,
   SettingIntro,
   SettingItemRow,
   state,
@@ -41,9 +42,11 @@ import {
   UnfoldingAction,
   type Child,
   type From,
+  type Option,
   type Surface,
   type Words,
 } from "../../ui/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { pageSays, type Line, type PageSays } from "./page.ts";
 import { deviceLabel, W } from "./words.ts";
 
@@ -58,6 +61,20 @@ const nameProblem = (raw: string): Words | undefined => {
 
 const deviceIcon = (form: DeviceRow["form"]): string =>
   form === "phone" ? "smartphone" : form === "tablet" ? "tablet" : "laptop";
+
+const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+const dayLabel = (day: string, nowMs: number): Words => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!match) return [day, day];
+  const year = Number(match[1]), month = Number(match[2]), date = Number(match[3]);
+  if (month < 1 || month > 12 || date < 1 || date > 31) return [day, day];
+  const currentYear = new Date(nowMs).getUTCFullYear();
+  return [
+    year !== currentYear ? `${year}年${month}月${date}日` : `${month}月${date}日`,
+    year !== currentYear ? `${date} ${MONTHS_EN[month - 1]} ${year}` : `${date} ${MONTHS_EN[month - 1]}`,
+  ];
+};
 
 const sourceOf = (input: unknown): Source | null =>
   typeof input === "object" && input !== null && "source" in input && typeof input.source === "string" ? input.source : null;
@@ -173,29 +190,82 @@ const IdentityPage = component(
         ),
       });
 
-    const removing = (row: DeviceRow) =>
-      Object.assign(
+    const removing = (row: DeviceRow) => {
+      const label = deviceLabel(row.name);
+      return Object.assign(
         (from: From) => confirm({
-          title: fill(W.removeTitle, { name: deviceLabel(row.name) }),
+          title: fill(W.removeTitle, { name: label }),
           says: W.removeSays,
           tone: "danger",
           act: {
             label: W.removeConfirm,
             onPress: async ({ event }) => {
               await answer(row.source, by => stay.call(removeDevice, { key: row.source }, by))({ ...from, event });
-              toast(ground, { text: fill(W.removedToast, { name: deviceLabel(row.name) }) });
+              toast(ground, { text: fill(W.removedToast, { name: label }) });
             },
           },
         })(from),
         { opens: "dialog" as const },
       );
+    };
 
-    const startingAnew = () => confirm({
-      title: W.renewTitle,
-      says: W.renewSays,
-      tone: "danger",
-      act: { label: W.renewConfirm, onPress: async ({ event }) => { await stay.call(renewDevice, { before: "me" }, pressed(event)); } },
-    });
+    const startingAnew = () =>
+      Object.assign(
+        (from: From) => {
+          const choice = state<string>("me");
+          const others = read.peek()?.info.others ?? [];
+          const nowMs = ground.clock.now();
+          const unnamedByDay = new Map<string, number>();
+          const options: Option[] = [
+            { id: "me", label: W.renewMe, note: W.renewMeNote },
+            { id: "other", label: W.renewOther, note: W.renewOtherNote },
+            ...others.map((entry): Option => {
+              const [zhDay, enDay] = dayLabel(entry.lastDay, nowMs);
+              const named = entry.name?.trim() && !isOpaqueId(entry.name.trim()) ? entry.name.trim() : null;
+              if (named) {
+                return {
+                  id: `person:${entry.id}`,
+                  label: [`${named}（写到${zhDay}）`, `${named} (wrote here until ${enDay})`],
+                  note: W.renewReturnNote,
+                };
+              }
+              const count = (unnamedByDay.get(entry.lastDay) ?? 0) + 1;
+              unnamedByDay.set(entry.lastDay, count);
+              const suffixZh = count > 1 ? `（${count}）` : "";
+              const suffixEn = count > 1 ? ` (${count})` : "";
+              return {
+                id: `person:${entry.id}`,
+                label: [`写到${zhDay}的那位作者${suffixZh}`, `Whoever wrote here until ${enDay}${suffixEn}`],
+                note: W.renewReturnNote,
+              };
+            }),
+          ];
+          return confirm({
+            title: W.renewTitle,
+            says: W.renewSays,
+            tone: "danger",
+            also: h(Segmented, {
+              label: W.renewChoiceLabel,
+              along: "column",
+              value: choice,
+              options,
+            }),
+            act: {
+              label: W.renewConfirm,
+              onPress: async ({ event }) => {
+                const picked = choice.peek();
+                const input = picked === "me"
+                  ? { before: "me" as const }
+                  : picked === "other"
+                    ? { before: "other" as const }
+                    : { before: "other" as const, person: picked.slice(7) };
+                await stay.call(renewDevice, input, pressed(event));
+              },
+            },
+          })(from);
+        },
+        { opens: "dialog" as const },
+      );
 
     const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
       h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });

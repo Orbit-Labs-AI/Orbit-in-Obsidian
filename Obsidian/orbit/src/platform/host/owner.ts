@@ -33,10 +33,22 @@ export interface Owner {
   close(): void | Promise<void>;
 }
 
+export function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      error => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 export async function owner(place: Place, signal: AbortSignal, tell: Tell, appId?: string): Promise<Owner> {
   const { folder, files } = place;
-  const spot = files.number ? { folder, number: await files.number() } : { folder };
-  const devices = files.devices ? await files.devices() : [];
+  const spot = files.number ? { folder, number: await abortable(files.number(), signal) } : { folder };
+  const devices = files.devices ? await abortable(files.devices(), signal) : [];
   const deadline = new AbortController(), opening = AbortSignal.any([signal, deadline.signal]);
   const timer = setTimeout(() => deadline.abort(), 3_000);
   let db: IDBDatabase | undefined, active = true;
@@ -50,7 +62,7 @@ export async function owner(place: Place, signal: AbortSignal, tell: Tell, appId
     try {
       if (!await registration.current()) throw new Error("This vault has moved");
       opening.throwIfAborted();
-      if (movedTo) tell({ en: "Your drafts and device moved to " + movedTo + ". This copy has a new device.", zh: "草稿和设备身份已移至 " + movedTo + "。此副本使用新的设备身份。" });
+      if (movedTo) tell({ en: "Your drafts and device moved to another copy of this vault. This copy has a new device.", zh: "草稿和设备身份已移至这个仓库的另一份副本。此副本使用新的设备身份。" });
     } catch (error) { await release(); throw error; }
     return {
       registration, checkDevice: !movedTo && !registration.offer && !!devices.length, local: local(db, image, fail), area: name => local(db!, image + "/" + name, fail),

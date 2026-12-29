@@ -17,6 +17,7 @@ export interface Declared { readonly module: string; readonly what: Given & { re
 /** What the shell knows of the kernel: none yet, a running one, or why there is none. */
 export interface Kernel {
   readonly orbit: Live<Orbit | Words | null>;
+  readonly sessionHost?: () => Host;
   /** What the modules that are on give now; null until the kernel has said it once. */
   readonly given: Live<ReadonlySet<string> | null>;
   readonly broken: Live<ReadonlySet<string>>;
@@ -115,7 +116,8 @@ export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLE
     const signal = AbortSignal.any([seat.signal, turn.signal, alive.signal]);
     turn.on(alive.signal as EventTarget, "abort", () => { again.value += 1; });
     clear();
-    await seat.draw(code as (...all: any[]) => unknown, { el: place, signal, input: seat.input, host, pressed, title: seat.title, close: seat.close }, orbit.stay(orbit.me, signal));
+    const activeHost = kernel.sessionHost ? kernel.sessionHost() : host;
+    await seat.draw(code as (...all: any[]) => unknown, { el: place, signal, input: seat.input, host: activeHost, pressed, title: seat.title, close: seat.close }, orbit.stay(orbit.me, signal));
   };
   life.own(clear);
   life.on(seat.signal as EventTarget, "abort", () => life.end());

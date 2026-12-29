@@ -511,7 +511,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
   const registrations: string[] = [];
   const plugins = { manifests: {}, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
   const app = { registrations, plugins, appId: "vault", internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
-  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; setup: { person?: string }; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: { orbit: Orbit } })(app);
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; changePerson(target: import("../../../src/platform/host/people.ts").PersonChange): Promise<void>; setup: Record<string, unknown>; shell?: { host: import("../../../src/ui/host.ts").Host; say(words: readonly string[]): void }; running?: { orbit: Orbit } })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
@@ -705,10 +705,10 @@ test("when Obsidian quits, words that are not saved yet are kept before Orbit cl
 test("the phone host signs on first open and restarts after each renewal with its drafts intact", { tags: ["identity.trust"] }, async t => {
   profile(t);
   const adapter = obsidian(), { orbit: instance } = await plugin(t, adapter);
-  instance.setup.person = "alice";
   try {
     await instance.onload();
     await instance.ready;
+    await instance.changePerson({ kind: "signIn", name: "alice" });
     const notices: string[] = [];
     t.mock.method(instance.shell!, "say", (words: readonly [string, string]) => { notices.push(words[1]); });
     const here = async () => {
@@ -741,59 +741,38 @@ test("the phone host signs on first open and restarts after each renewal with it
   } finally { await instance.close(); }
 });
 
-test("a phone accepts a first name but refuses a second without moving its area, key or drafts", { tags: ["identity.trust"] }, async t => {
-  const { rows, store } = profile(t);
-  const adapter = obsidian(), { orbit: unnamed } = await plugin(t, adapter);
-  let key: string | null;
+test("a phone lets a first sign-in claim the present area, isolates a second person with a fresh key, and returns to the first with her drafts", { tags: ["identity.trust", "identity.devices"] }, async t => {
+  const { rows } = profile(t);
+  const adapter = obsidian(), { orbit: instance } = await plugin(t, adapter);
   try {
-    await unnamed.onload();
-    await unnamed.ready;
-    const { orbit } = unnamed.running!;
-    key = (await orbit.me.call(getIdentity, {})).out.key;
-    assert.ok(key);
-    await orbit.host.local.write("draft/note", "Alice’s draft");
-  } finally { await unnamed.close(); }
-  const { orbit: first } = await plugin(t, adapter);
-  first.setup.person = "alice";
-  try {
-    await first.onload();
-    await first.ready;
-    const { orbit } = first.running!;
-    const { out } = await orbit.me.call(getIdentity, {});
-    assert.equal(out.person, "alice");
-    assert.equal(out.key, key);
-    assert.equal(await orbit.host.local.read("draft/note"), "Alice’s draft");
-  } finally { await first.close(); }
-  const keys = [...rows.keys()];
-  const writes = t.mock.method(store, "put");
-  const { Shell } = await import("../../../src/ui/shell/shell.ts");
-  t.mock.method(Shell.prototype, "say", () => {});
-  const errors = t.mock.method(console, "error", () => {});
-  const { orbit: second } = await plugin(t, adapter);
-  second.setup.person = "bob";
-  try {
-    await second.onload();
-    await second.ready;
-    assert.ok(!second.running);
-    assert.equal(errors.mock.calls.length, 1);
-    assert.match(String(errors.mock.calls[0]!.arguments[0]), /can’t switch people/);
-  } finally {
-    errors.mock.restore();
-    writes.mock.restore();
-    await second.close();
-  }
-  assert.deepEqual(writes.mock.calls.map(call => call.arguments[1]).filter(key => !key.startsWith("folders/")), []);
-  assert.deepEqual([...rows.keys()], keys);
-  const { orbit: back } = await plugin(t, adapter);
-  try {
-    await back.onload();
-    await back.ready;
-    const { orbit } = back.running!;
-    const { out } = await orbit.me.call(getIdentity, {});
-    assert.equal(out.person, "alice");
-    assert.equal(out.key, key);
-    assert.equal(await orbit.host.local.read("draft/note"), "Alice’s draft");
-  } finally { await back.close(); }
+    await instance.onload();
+    await instance.ready;
+    const firstKey = (await instance.running!.orbit.me.call(getIdentity, {})).out.key;
+    assert.ok(firstKey);
+    await instance.running!.orbit.host.local.write("draft/note", "Alice’s draft");
+
+    await instance.changePerson({ kind: "signIn", name: "alice" });
+    const aliceIdentity = (await instance.running!.orbit.me.call(getIdentity, {})).out;
+    assert.equal(aliceIdentity.person, "alice");
+    assert.notEqual(aliceIdentity.key, firstKey);
+    assert.equal(await instance.running!.orbit.host.local.read("draft/note"), "Alice’s draft");
+
+    await instance.changePerson({ kind: "signIn", name: "bob" });
+    const bobIdentity = (await instance.running!.orbit.me.call(getIdentity, {})).out;
+    assert.equal(bobIdentity.person, "bob");
+    assert.notEqual(bobIdentity.key, aliceIdentity.key);
+    assert.equal(await instance.running!.orbit.host.local.read("draft/note"), undefined);
+    await instance.running!.orbit.host.local.write("draft/note", "Bob’s draft");
+    const retiredAlice = [...rows.values()].find((v): v is { key?: string; privateKey?: unknown; retired?: boolean } => typeof v === "object" && v !== null && (v as { key?: string }).key === aliceIdentity.key);
+    assert.equal(retiredAlice?.retired, true);
+    assert.equal(retiredAlice?.privateKey, undefined);
+
+    await instance.changePerson({ kind: "signIn", name: "alice" });
+    const backIdentity = (await instance.running!.orbit.me.call(getIdentity, {})).out;
+    assert.equal(backIdentity.person, "alice");
+    assert.notEqual(backIdentity.key, aliceIdentity.key);
+    assert.equal(await instance.running!.orbit.host.local.read("draft/note"), "Alice’s draft");
+  } finally { await instance.close(); }
 });
 
 test("a disk that does not answer keeps neither Obsidian from opening nor from quitting", async t => {
