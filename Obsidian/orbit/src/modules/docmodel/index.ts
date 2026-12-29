@@ -1,10 +1,10 @@
-import { docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import { docmodelModule, dropIntent, getBlocks, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
-import type { Caller, Item, Look, Pane, Point } from "../../kernel/index.ts"
-import { placeOf, read, spanOf } from "../../shared/markdown/place.ts"
+import type { Caller, Eye, Item, Look, Pane, Point } from "../../kernel/index.ts"
+import { limitOf, placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
 import { onNoteEditor } from "../../ui/note-layer/index.ts"
@@ -119,6 +119,11 @@ export default implement(docmodelModule, context => {
     if (!now.ok) throw refuse(now.refused, now.version, "read")
     return now
   }
+  async function currentNote(file: string, eye: Eye) {
+    if (!notes) throw new Refusal("off", pages.missing)
+    const note = await noteAt(file, eye)
+    return { note, now: reading(note, await notes.now(note.path, eye.by, note.check)) }
+  }
   const house: House = {
     notes, writable: (file, turn, isNew) => writable(file, turn, undefined, isNew), noteAt: (file, turn) => noteAt(file, context.look(turn)),
     keyFor: (turn, module, key) => (key === undefined ? undefined : keyOfWork(turn, JSON.stringify([module, key]))),
@@ -147,11 +152,18 @@ export default implement(docmodelModule, context => {
           return moments.get(doc)
         },
         read: doorFor(docmodelModule.id, house, () => true).read,
+        async readAs({ file }, eye) {
+          mustBeAllowed(eye.may(getBlocks), eye)
+          const { note, now } = await currentNote(file, eye)
+          mustBeAllowed(eye.may(getBlocks), eye)
+          return { path: note.path, version: now.version, text: now.tree.text }
+        },
       },
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
           const note = await writable(file, caller, lasting(caller))
+          if (where === "instead" && limitOf(at as Place)) return { version: since ?? null, refused: [{ edit: 0, why: "cut" }] }
           const begun = await notes.begin({ path: note.path, check: note.mayWrite, known: note.check, at: isWhole(at) ? HERE as string as Place : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
@@ -160,27 +172,28 @@ export default implement(docmodelModule, context => {
     },
     operations: {
       async getOutline({ file }, eye) {
-        const note = await noteAt(file, eye), { path } = note
-        const { tree, version } = reading(note, await notes!.now(path, eye.by, note.check))
+        const { note: { path }, now: { tree, version } } = await currentNote(file, eye)
         return { path, version, characters: tree.text.length, headings: outlineOf(tree) }
       },
       async getBlocks({ file, at, since, words, budget, after }, eye) {
-        const note = await noteAt(file, eye), { path } = note
-        const now = reading(note, await notes!.now(path, eye.by, note.check)), [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
+        const { note, now } = await currentNote(file, eye), { path } = note
+        const [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
         const tree = from === undefined ? now.tree : notes!.told(path, from as Version)
         if (!tree || (after !== undefined && from === undefined)) throw stale()
         const version = from ?? now.version, asked = from === undefined ? isWhole(at) ? "" : placeIn(note, at!, 0) : rest!
-        let part: Parameters<typeof readPage>[1] = {}, place = ""
+        let part: Parameters<typeof readPage>[1] = {}, place = "", section = false
         if (asked) {
           const found = from === undefined ? notes!.where(path, asked as Place, (since ?? version) as Version) : proveInSource(tree, asked as Place)
           if ("refused" in found) throw refuse([found.refused], version, "read")
           if ("candidates" in found || "near" in found) throw stale()
           const spot = "at" in found ? found.at : found
           place = placeOf(tree, HERE, spot)
+          section = spot.section
           part = spot.section || spot.blocks.length > 1 ? { within: spanOf(tree, spot) } : { only: spot.blocks[0] }
         }
         const { blocks, left, next } = readPage(tree, { ...part, words, budget, after: offset === undefined ? null : parseInt(offset, 36) })
-        return { path, version, blocks: blocks.map(({ at, kind, text, cut }) => ({ at, kind, text, ...(cut && { cut }) })), left, next: next === null ? null : [version, next.toString(36), place].join(".") }
+        const whole = section && after === undefined && words === undefined && next === null && !blocks.some(block => block.cut)
+        return { path, version, ...(whole && { section: place }), blocks: blocks.map(({ at, kind, text, cut }) => ({ at, kind, text, ...(cut && { cut }) })), left, next: next === null ? null : [version, next.toString(36), place].join(".") }
       },
       patchNote: {
         async run(input, turn) {

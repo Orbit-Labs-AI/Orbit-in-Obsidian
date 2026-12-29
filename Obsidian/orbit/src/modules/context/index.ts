@@ -7,7 +7,7 @@ import { discussions, recordOf } from "./format.ts";
 import { isCurrent, pack, type Moments } from "./pack.ts";
 import { checkStanding } from "./standing.ts";
 
-export default implement(contextModule, async (context, caller) => {
+export default implement(contextModule, async context => {
   const given = <Data, T>(point: Point<Data, T>): Promise<() => readonly Item<Data, T>[]> => new Promise(ready => {
     let all: readonly Item<Data, T>[] = [];
     context.items(point, now => { all = now; ready(() => all); });
@@ -53,7 +53,6 @@ export default implement(contextModule, async (context, caller) => {
 
   const standingDeps = {
     context,
-    caller,
     classify: classified,
     register: () => optional(registers),
     moments: () => optional(moments),

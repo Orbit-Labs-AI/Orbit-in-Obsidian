@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
+import { Hand, installWith, otherWindow, walk } from "../../e2e/hand.ts";
 
 const [shots] = process.argv.slice(2), NOTE = "Notes/Harbour.md";
 const INITIAL = "# Harbour fees\n\nThe fee rises with the **tide**, but nobody has said by how much.\n\nTwelve boats lie here.\n";
@@ -49,6 +49,11 @@ await walk(session, hand, "chat passage", async () => {
       return vault.read(vault.getFileByPath(path)) as Promise<string>;
     }, NOTE);
     assert.equal(noteText, INITIAL, "note file text is untouched");
+    await hand.until("the drawer and Send fit the window", () => {
+      const send = document.querySelector<HTMLElement>(".orbit-chat-writing .orbit-composer-foot button.mod-cta");
+      const drawer = send?.closest(".workspace-leaf");
+      return !!send && !!drawer && send.getBoundingClientRect().right <= innerWidth && drawer.getBoundingClientRect().right <= innerWidth + 1;
+    });
     await hand.picture("1-live");
   }],
   ["mark moves with typing above, vanishes on delete, returns on undo, and stands in Source mode and split pane", async () => {
@@ -88,6 +93,22 @@ await walk(session, hand, "chat passage", async () => {
       return withMark.length >= 2;
     });
     await hand.picture("2-split-source-and-live");
+  }],
+  ["a later window shares the mark; folding and reopening the chat hides and restores it", async () => {
+    const popout = await otherWindow(session, () => hand.run(async (path: string) => {
+      const { workspace, vault } = (window as any).app;
+      const leaf = workspace.getLeaf("window");
+      await leaf.openFile(vault.getFileByPath(path), { state: { mode: "source", source: false } });
+    }, NOTE));
+    await popout.until("the marked words in the second window", () => [...document.querySelectorAll(".orbit-note-mark.orbit-asked-passage")].map(el => el.textContent).join("").includes("The fee rises with the"));
+    await hand.run(() => (window as any).app.workspace.rightSplit.collapse());
+    await popout.until("no mark while the chat is hidden", () => !document.querySelector(".orbit-note-mark.orbit-asked-passage"));
+    await hand.run(() => (window as any).app.workspace.rightSplit.expand());
+    await popout.until("marks back in the second window", () => !!document.querySelector(".orbit-note-mark.orbit-asked-passage"));
+    await hand.run(() => {
+      const { workspace } = (window as any).app;
+      workspace.getLeavesOfType("markdown").find((leaf: any) => leaf.view.containerEl.ownerDocument !== document).detach();
+    });
   }],
   ["Reading view marks via CSS.highlights and switching to All chats clears all marks", async () => {
     await hand.run(async () => {
