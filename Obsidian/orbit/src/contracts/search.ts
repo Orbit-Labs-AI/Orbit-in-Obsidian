@@ -63,7 +63,7 @@ const asked = {
   }, { zh: "怎样排列，不写就是最相关的在前", en: "The order; without it the best match first" })),
   reverse: maybe(flag({ zh: "倒过来排", en: "The other way round" })),
   hops: maybe(whole(0, 2, {
-    zh: "从找到的笔记再往外走几步：0 不走（不写也一样），1 走一步，2 走两步。走出来的笔记与问题没有相同的词，但与找到的笔记相连：两者之间有链接、有相同的标签、一方的标题出现在另一方的标题里，或者意思相近。走出来的笔记最多 30 篇，排在直接找到的之后，不计入 limit",
+    zh: "从找到的笔记再往外走几步：0 不走（不写也一样），1 走一步，2 走两步。走出来的笔记与问题没有相同的词，但与找到的笔记相连：两者之间有链接、有相同的标签、一方的标题出现在另一方的标题里，或者意思相近。走出来的笔记最多 30 篇，排在直接找到的之后，不计入 `limit`",
     en: "How many steps to go on from the notes that were found: 0 for none (the same when it is not given), 1 or 2. What is reached shares no word with the question, but is bound to a note that was found: by a link between them, a tag they share, a heading of one that names the other, or by nearness in meaning. At most 30 notes are reached; they stand behind what was found directly and don't count toward limit",
   })),
 };
@@ -90,7 +90,7 @@ const found = shape({
   version: orNull(text(80, { zh: "找到时笔记的版本，作为 docmodel.get 的 `since` 传入", en: "The version of the note in which it was found; pass it to docmodel.get as `since`" })),
   changed: orNull(moment({ zh: "最后修改时间", en: "When it was last changed" })),
   matches: count({ zh: "文字一共匹配几处；0 表示是按意思找到的", en: "How many places match by their words; 0: it was found by its meaning" }),
-  reached: orNull(shape({ zh: text(200), en: text(200) }), { zh: "是怎么找到的，如“由「Delta」链接而来”；问题本身找到的为 null", en: "How it was reached, such as “Linked from Delta”; null when the question found it itself" }),
+  reached: orNull(shape({ zh: text(200), en: text(200) }), { zh: "是怎么找到的，如“由「三角洲」链接而来”；问题本身找到的为 null", en: "How it was reached, such as “Linked from Delta”; null when the question found it itself" }),
   places: list(place, limits.places, { zh: "其中的几处", en: "Some of these places" }),
 });
 export type Found = Of<typeof found>;
