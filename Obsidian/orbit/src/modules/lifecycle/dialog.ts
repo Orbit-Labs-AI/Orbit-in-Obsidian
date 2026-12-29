@@ -108,7 +108,7 @@ export async function show(action: Action, screen: Screen, stay: Stay) {
           const text: Words = error instanceof Refusal
             ? [error.says.zh, error.says.en]
             : ["操作失败，请重试。", "Could not complete this action. Please try again."];
-          toast(ui.host.home, { text, tone: "crit" });
+          toast(ui.ground, { text, tone: "crit" });
         }
       }
     };

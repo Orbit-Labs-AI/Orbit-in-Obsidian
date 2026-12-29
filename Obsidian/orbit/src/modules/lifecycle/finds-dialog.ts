@@ -35,7 +35,7 @@ export async function showFinds(screen: Screen, stay: Stay) {
         });
         await reload();
       } catch {
-        toast(ui.host.home, { text: ["处理失败，请刷新重试。", "Could not settle this item. Reload and try again."], tone: "crit" });
+        toast(ui.ground, { text: ["处理失败，请刷新重试。", "Could not settle this item. Reload and try again."], tone: "crit" });
       }
     };
 
@@ -45,7 +45,7 @@ export async function showFinds(screen: Screen, stay: Stay) {
         await stay.call(retryMove, { ticket: issue.ticket }, { press: screen.pressed(event) });
         await reload();
       } catch {
-        toast(ui.host.home, { text: ["重试失败。", "Could not retry this move."], tone: "crit" });
+        toast(ui.ground, { text: ["重试失败。", "Could not retry this move."], tone: "crit" });
       }
     };
 

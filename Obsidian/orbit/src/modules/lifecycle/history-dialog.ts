@@ -49,7 +49,7 @@ export async function showMoves(screen: Screen, stay: Stay) {
                     await stay.call(retryMove, { ticket: row.ticket }, { press: screen.pressed(from.event) });
                     await reload();
                   } catch {
-                    toast(ui.host.home, { text: ["无法重试。", "Could not retry."], tone: "crit" });
+                    toast(ui.ground, { text: ["无法重试。", "Could not retry."], tone: "crit" });
                   }
                 },
               }];

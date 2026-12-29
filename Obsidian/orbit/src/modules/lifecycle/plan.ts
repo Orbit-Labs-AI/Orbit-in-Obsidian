@@ -22,9 +22,12 @@ const teamRulesMissing = () => new Refusal("not-allowed", {
   zh: "Orbit 无法在此检查谁可以移动这些文件。",
 });
 
+export type ProofFn = (vault: Files, path: string, kind?: "auto" | "note" | "attachment") => Promise<string>;
+
 export interface PlanDeps {
   readonly context: Context;
   readonly register: FileRegister;
+  readonly proof: ProofFn;
   readonly referenceSources: () => readonly Item<Record<never, never>, References>[];
   readonly pathRuleSources: () => readonly Item<Record<never, never>, PathRule>[];
 }
@@ -88,15 +91,7 @@ export function isSystemProtected(path: string): boolean {
   return /^orbit$/i.test(parts[0]!);
 }
 
-export async function proof(vault: Files, path: string, kind: "auto" | "note" | "attachment" = "auto"): Promise<string> {
-  const before = vault.get(path);
-  if (!before || before.folder || before.path !== path) throw changed();
-  const isNote = kind === "note" || (kind === "auto" && /\.md$/i.test(path));
-  const hash = digest(isNote ? await vault.read(path) : await vault.bytes(path));
-  const after = vault.get(path);
-  if (before.changed !== after?.changed || before.bytes !== after.bytes) throw changed();
-  return `${hash}:${before.bytes}:${before.changed}`;
-}
+
 
 export function indexVaultByKey(vault: Files): Map<string, FileInfo> {
   const map = new Map<string, FileInfo>();
@@ -319,7 +314,7 @@ async function planRestore(
       for (const child of children) {
         const orig = memberMap.get(pathKey(child.path))
           ?? (inArchive(child.path, archive) ? child.path.slice(archive.length + 1) : child.path);
-        const ev = await proof(vault, child.path);
+        const ev = await deps.proof(vault, child.path);
         for (const k of deps.register.keysOf(child.path, eye)) allKeys.add(k);
         for (const k of deps.register.keysOf(orig, eye)) allKeys.add(k);
         privacyPaths.push(child.path, orig);
@@ -346,7 +341,7 @@ async function planRestore(
       const orig = returnedInPlace
         ? existing.path
         : (match?.member?.path ?? (match && !match.partial ? match.move.path : existing.path.slice(archive.length + 1)));
-      const ev = await proof(vault, existing.path);
+      const ev = await deps.proof(vault, existing.path);
       const key = deps.register.keyOf(existing.path, eye) ?? deps.register.keyOf(orig, eye) ?? match?.move.file ?? undefined;
       for (const k of deps.register.keysOf(existing.path, eye)) allKeys.add(k);
       for (const k of deps.register.keysOf(orig, eye)) allKeys.add(k);
@@ -537,7 +532,7 @@ export async function planAction(
         const dest = action === "archive"
           ? datedArchivePath(`${folderDest}/${rel}`, existingByKey, takenKeys, day, vault)
           : "";
-        const ev = await proof(vault, child.path);
+        const ev = await deps.proof(vault, child.path);
         const key = deps.register.keyOf(child.path, eye);
         memberFiles.push({ path: child.path, destination: dest, evidence: ev, key });
         allFilePaths.push(child.path);
@@ -568,7 +563,7 @@ export async function planAction(
       const dest = action === "archive"
         ? datedArchivePath(desired, existingByKey, takenKeys, day, vault)
         : "";
-      const ev = await proof(vault, root.path);
+      const ev = await deps.proof(vault, root.path);
       const key = deps.register.keyOf(root.path, eye);
       plannedRoots.push({
         path: root.path,
@@ -615,7 +610,7 @@ export async function planAction(
   const along: PlannedAlong[] = [];
   for (const att of filteredAttachments ?? []) {
     if (att.stays) continue;
-    along.push({ path: att.path, to: att.destination, evidence: await proof(vault, att.path, "attachment") });
+    along.push({ path: att.path, to: att.destination, evidence: await deps.proof(vault, att.path, "attachment") });
   }
   const adjustedAttachments = filteredAttachments;
 

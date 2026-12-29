@@ -1,4 +1,4 @@
-import { files, filesChanged, implement, Refusal, type Eye, type Item, type Origin, type Tx } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, Refusal, type Eye, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveDialog, archiveNote, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
@@ -18,6 +18,16 @@ import { bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore
 import type { ActionPlan } from "./plan.ts";
 import { watchOwnWays } from "./ask.ts";
 import { drawCare } from "./care.ts";
+
+async function proof(vault: Files, path: string, kind: "auto" | "note" | "attachment" = "auto"): Promise<string> {
+  const before = vault.get(path);
+  if (!before || before.folder || before.path !== path) throw changed();
+  const isNote = kind === "note" || (kind === "auto" && /\.md$/i.test(path));
+  const hash = digest(isNote ? await vault.read(path) : await vault.bytes(path));
+  const after = vault.get(path);
+  if (before.changed !== after?.changed || before.bytes !== after.bytes) throw changed();
+  return `${hash}:${before.bytes}:${before.changed}`;
+}
 
 export default implement(lifecycleModule, async context => {
   const register = await new Promise<FileRegister>((resolve, reject) => {
@@ -57,6 +67,7 @@ export default implement(lifecycleModule, async context => {
   const planDeps: PlanDeps = {
     context,
     register,
+    proof,
     referenceSources: () => sources,
     pathRuleSources: () => ruleSources,
   };
@@ -202,7 +213,7 @@ export default implement(lifecycleModule, async context => {
         const row = event.now();
         if (!row || row.$.made.act !== event.act.act) return;
         if (row.path !== event.set.path || row.evidence !== event.set.evidence || row.action !== event.set.action) throw changed();
-        await performMove({ context, register, results }, row, caller);
+        await performMove({ context, register, proof, results }, row, caller);
       },
       async again(event, caller) {
         if (event.now()?.state !== "retrying") return;
@@ -210,7 +221,7 @@ export default implement(lifecycleModule, async context => {
         if (event.operation !== retryMove.id) return;
         const row = context.get(moves, event.record);
         if (row?.$.made.device === context.device && row.$.made.by?.person === event.by.person) {
-          await performMove({ context, register, results }, row, caller);
+          await performMove({ context, register, proof, results }, row, caller);
         }
       },
       async bringBack(event, caller) {

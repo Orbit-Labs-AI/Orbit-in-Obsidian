@@ -11,6 +11,7 @@ export const drawCare: Lines = (stay: Stay, show) => {
         says: total > 0
           ? { zh: `当前有 ${total} 项需要核对的条目或文件。`, en: `${total} items or files currently need review.` }
           : { zh: "目前没有需要核对的条目或文件。", en: "No items or files need review right now." },
+        places: {},
       },
       {
         kind: "act",

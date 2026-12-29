@@ -6,7 +6,7 @@ import {
 import { files, Refusal, type Context, type Files, type Rec, type Speaker } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { isAttachmentExclusiveNow, pathKey, uniqueArchivePath } from "./attachments.ts";
-import { datedArchivePath, indexVaultByKey, nextDatedCandidate, proof } from "./plan.ts";
+import { datedArchivePath, indexVaultByKey, nextDatedCandidate, type ProofFn } from "./plan.ts";
 
 export interface OutcomeEntry {
   readonly state: MoveState;
@@ -18,6 +18,7 @@ export interface OutcomeEntry {
 export interface MoveDeps {
   readonly context: Context;
   readonly register: FileRegister;
+  readonly proof: ProofFn;
   readonly results: Map<string, OutcomeEntry>;
 }
 
@@ -39,6 +40,7 @@ function wasRenamedElsewhere(
 
 async function moveFileWithRetry(
   vault: Files,
+  proof: ProofFn,
   src: string,
   plannedDest: string,
   evidence: string,
@@ -68,7 +70,7 @@ async function moveFileWithRetry(
 }
 
 export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller: Speaker): Promise<void> {
-  const { context, register, results } = deps;
+  const { context, register, proof, results } = deps;
   if (row.$.made.device !== context.device || row.$.made.by?.person !== context.me || row.$.open.length) return;
   if (!isStillApproved(context, row)) return;
 
@@ -120,7 +122,7 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
       let actualDest = planned;
       if (!isStillApproved(context, row)) return "applied";
       if (!vault.get(path)) {
-        if (wasRenamedElsewhere(register, context, row.file, path)) {
+        if (wasRenamedElsewhere(register, context, row.file ?? undefined, path)) {
           if (action === "archive" && vault.get(planned) && await proof(vault, planned) === evidence) {
             noteDone = true;
           } else {
@@ -146,7 +148,7 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
             ? nextDatedCandidate(planned, existingByKey, takenKeys, day, vault)
             : planned;
           if (initialDest !== planned) await save(state, initialDest);
-          const res = await moveFileWithRetry(vault, path, initialDest, evidence, day, takenKeys, async next => {
+          const res = await moveFileWithRetry(vault, proof, path, initialDest, evidence, day, takenKeys, async next => {
             actualDest = next;
             await save(state, next);
           });
@@ -247,7 +249,7 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
           const initialDest = memberDest && !vault.get(memberDest) && !takenKeys.has(pathKey(memberDest))
             ? memberDest
             : datedArchivePath(memberDest || `${archive}/${memberPath}`, existingByKey, takenKeys, day, vault);
-          const res = await moveFileWithRetry(vault, memberPath, initialDest, currentEv, day, takenKeys);
+          const res = await moveFileWithRetry(vault, proof, memberPath, initialDest, currentEv, day, takenKeys);
           if (res.changed) {
             leftFiles.push(memberPath);
             if (!isAttachment) hadChanged = true;
@@ -297,7 +299,7 @@ export async function performMove(deps: MoveDeps, row: Rec<typeof moves>, caller
   if (!isStillApproved(context, row)) return;
 
   if (keptCopies.length) {
-    await caller.call(noteCopies, { ticket, files: keptCopies }, { key: `copies:${ticket}:${keptCopies.length}` }).catch(() => {});
+    try { await caller.call(noteCopies, { ticket, files: keptCopies }, { key: `copies:${ticket}:${keptCopies.length}` }); } catch {}
   }
 
   if (remembered !== undefined && movedLinks.length && movedNotes.length && links?.repair) {
