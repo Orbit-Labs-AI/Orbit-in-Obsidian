@@ -6,6 +6,7 @@ import {
 import type { Caller, Done, Gesture, Json, JsonSchema, Language, Of, Operation, Plan, Revision, Signal, Stay, Stop, Words } from "../kernel/index.ts";
 
 export type { Filter };
+export type { JsonSchema, Language, Type, Words } from "../kernel/index.ts";
 /** `fields` and `typed` are one measure for what a form asks for, a draft keeps and a row takes: nothing can be typed that can't be kept and sent. */
 export const blockLimits = { characters: 8_192, lines: 60, values: 50, rows: 50, numbers: 6, places: 120, series: 5, blocks: 500, answer: 200_000, fields: 100, typed: 5_000 } as const;
 const limits = blockLimits;
@@ -120,9 +121,11 @@ type Needed<I> = { [K in keyof I]-?: Record<never, never> extends Pick<I, K> ? n
 type Taking<I, V> = { [K in keyof I]-?: NonNullable<I[K]> extends V ? K : never }[keyof I] & string;
 type Single<T> = NonNullable<T> extends readonly (infer M)[] ? M : NonNullable<T>;
 type LineFor<T> = [Single<T>] extends [string | number | boolean]
-  ? InputLine & { readonly names?: NameSpace; as?(name: string): Single<T> }
+  ? NonNullable<T> extends readonly unknown[] | `${string}:${string}`
+    ? InputLine & { readonly names: NameSpace; as?(name: string): Single<T> }
+    : InputLine & { readonly names?: NameSpace; as?(name: string): Single<T> }
   : InputLine & { readonly names: NameSpace; as(name: string): Single<T> };
-/** Opens an operation to notes. It doesn't compile without `inNotes`, when something needed is left out, or when a name isn't what the operation takes. */
+/** Opens an operation to notes. It doesn't compile without `inNotes`, when something needed is left out, when a list or a key has no names to be written by, or when a name isn't what the operation takes. */
 export const noteAct = <I, const N extends { readonly [K in keyof I]?: LineFor<I[K]> }, const T extends Taking<I, TableAt> = never, const R extends Taking<I, Readonly<Record<string, string>>> = never>(act: {
   readonly operation: Operation<I, any, any> & { readonly inNotes: true };
   readonly inputs: N & Readonly<Record<Exclude<keyof N, keyof I>, never>>;

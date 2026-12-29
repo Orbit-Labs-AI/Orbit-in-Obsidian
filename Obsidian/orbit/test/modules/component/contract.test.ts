@@ -26,6 +26,13 @@ test("an operation is opened to notes only with everything it needs, and a name 
   noteAct({ operation: open, inputs: { due: { words } } });
   // @ts-expect-error a name is no assignee
   noteAct({ operation: open, inputs: { title: { words }, assignees: { words, names: "person" } } });
+  noteAct({ operation: open, inputs: { title: { words }, tags: { words, names: "label" }, files: { words, names: "note" } } });
+  // @ts-expect-error a list is written by its names
+  noteAct({ operation: open, inputs: { title: { words }, tags: { words } } });
+  // @ts-expect-error a list of keys as well
+  noteAct({ operation: open, inputs: { title: { words }, prerequisites: { words } } });
+  // @ts-expect-error nobody writes the key of a task by hand
+  noteAct({ operation: open, inputs: { title: { words }, parent: { words } } });
   // @ts-expect-error a task has no such input
   noteAct({ operation: open, inputs: { title: { words }, colour: { words } } });
 });
