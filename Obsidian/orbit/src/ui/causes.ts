@@ -23,7 +23,7 @@ export interface Beside { readonly name: string; readonly sign?: Child; readonly
 
 interface Pictured<T> extends Entries<T> {
   readonly other: (id: string) => Beside;
-  /** The one that is explained. A click on a card chooses it, a click on its name opens it. */
+  /** The one that is explained. A click on a card chooses it, a click on its name opens it; by finger the first tap chooses. */
   readonly chosen: State<string | null>;
   /** Without it no port, no button and no key is there. */
   readonly ties?: Ties | undefined;

@@ -481,8 +481,25 @@
 
   @media (hover: none) {
     .orbit-dependency-graph-leads,
-    .orbit-dependency-graph-into {
+    .orbit-dependency-graph-into,
+    .orbit-dependency-graph-goals > .orbit-dependency-graph-leads {
       min-block-size: 44px;
+    }
+
+    .orbit-dependency-graph-whole {
+      line-height: 44px;
+    }
+
+    .orbit-dependency-graph-change {
+      padding-block: 0.375em;
+    }
+
+    .orbit-dependency-graph-explains .orbit-dependency-graph-name {
+      padding-block: 0.8125em;
+    }
+
+    .orbit-dependency-graph-fault > p {
+      padding-block: 0.625em;
     }
 
     .orbit-dependency-graph-port {
