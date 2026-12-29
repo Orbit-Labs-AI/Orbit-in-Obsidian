@@ -1,3 +1,4 @@
+import { physicalKeyboard } from "../contracts/ui.ts";
 import { Refusal, type Words } from "../kernel/index.ts";
 
 export interface CustomCssApi {
@@ -33,6 +34,7 @@ export interface BorrowedMap {
   readonly syncPlugin: SyncPluginApi;
   readonly secretStorageDelete: SecretDeleteApi;
   readonly appMobileFlag: boolean;
+  readonly physicalKeyboard: () => boolean | undefined;
   readonly electronDialog: unknown;
   readonly electronPrint: unknown;
 }
@@ -45,7 +47,7 @@ export interface BorrowedEntry<K extends BorrowedId = BorrowedId> {
   readonly feature: string;
   readonly desktopOnly: boolean;
   readonly missing: Words;
-  readonly read: (app: unknown, desktop: DesktopProbes) => BorrowedMap[K] | undefined;
+  readonly read: (app: unknown, desktop: DesktopProbes, platform?: object) => BorrowedMap[K] | undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
@@ -115,6 +117,20 @@ export const BORROWED: readonly BorrowedEntry[] = [
     },
   },
   {
+    id: "physicalKeyboard",
+    path: "Platform.hasPhysicalKeyboard",
+    feature: "ui.owner-overlays",
+    desktopOnly: false,
+    missing: {
+      en: "Without a keyboard report, Orbit watches for keys pressed while the screen keyboard is closed.",
+      zh: "设备未报告键盘状态时，Orbit 会在屏幕键盘收起时识别实体按键。",
+    },
+    read(_app, _desktop, platform) {
+      if (platform && physicalKeyboard(platform) !== undefined) return () => physicalKeyboard(platform);
+      return undefined;
+    },
+  },
+  {
     id: "appMobileFlag",
     path: "app.isMobile",
     feature: "host.surroundings",
@@ -168,7 +184,7 @@ export interface BorrowedReport {
   explain(id: BorrowedId): Words;
 }
 
-export function probeBorrowed(app: unknown, options: { readonly desktop: boolean; readonly probes?: DesktopProbes }): BorrowedReport {
+export function probeBorrowed(app: unknown, options: { readonly desktop: boolean; readonly probes?: DesktopProbes; readonly platform?: object }): BorrowedReport {
   const found = new Map<BorrowedId, unknown>();
   const checked: BorrowedId[] = [];
   const check = (desktop: boolean, probes: DesktopProbes) => {
@@ -176,7 +192,7 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
       if (entry.desktopOnly !== desktop || checked.includes(entry.id)) continue;
       checked.push(entry.id);
       try {
-        const value = entry.read(app, probes);
+        const value = entry.read(app, probes, options.platform);
         if (value !== undefined) found.set(entry.id, value);
       } catch {
         found.delete(entry.id);

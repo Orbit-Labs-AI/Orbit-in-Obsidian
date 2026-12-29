@@ -24,8 +24,8 @@ export const PicturedChoice = component({
     choose: s.own<(act: Press) => Promise<boolean>>(),
   },
   words: {
-    here: ["点一下即可预览效果，以后也能在设置里更换。", "Select one to apply it right away. You can change it in Settings later."],
-    offered: ["点击“开始使用”会应用“{name}”，也可以先点选预览，以后还能在设置里更换。", "Select Start to apply “{name}”, or choose either option to preview it first. You can change it in Settings later."],
+    here: ["按一下，窗口就换上。以后可以在设置里改。", "Press one to put it on the window. You can change it in the settings later."],
+    offered: ["按“开始使用”会换上“{name}”。也可以先按一下看看，以后还能在设置里改。", "Start puts on “{name}”. You can press either to see it first, and change it in the settings later."],
   },
   role: "group",
   keys: [],

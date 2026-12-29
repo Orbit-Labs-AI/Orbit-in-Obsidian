@@ -15,8 +15,10 @@ export const validFolder = (name: unknown): name is string => typeof name === "s
 export const ambiguousPart = (part: string) => !part || /^\.|[:\p{Cc}]|[.\s]$/u.test(part);
 const folded = (name: string) => name.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
 
+export const vaultParts = (path: string) => path.split(/[\\/]/);
+
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
-  const parts = path.replaceAll("\\", "/").split("/");
+  const parts = vaultParts(path);
   if (ignored || parts.slice(0, -1).some(part => {
     const name = folded(part);
     return name === "私有" || name === "私人" || name === "private" ||
@@ -86,12 +88,12 @@ export const guardReasons = {
 
 export type GuardReason = keyof typeof guardReasons;
 export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
-type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces) => Promise<ReadonlyMap<string, GuardReason>>;
+type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces, scope?: "history") => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
   readonly generation: number;
   readonly limit: number;
   excluded(path: string): boolean;
-  beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover"): Promise<void>;
+  beforeWrite(path: string, previous: Uint8Array, reason: "carrier" | "takeover" | "merge"): Promise<void>;
   privacy(path: string, ignored?: boolean | null): ReturnType<typeof pathPrivacy>;
   ignoresChanged(lookup?: (path: string) => boolean | null): void;
   delivered(direction: "going" | "coming"): void;
@@ -117,7 +119,7 @@ export type Version = Of<typeof version>;
 const keptList = shape({ versions: list(version, 100), count, used: count, limit: count });
 const keptCopy = shape({ info: version, offset: count, base64: text(65536), text: orNull(text(49152)) });
 export interface KeptVersions {
-  keep(path: string, previous: Uint8Array, reason: Version["reason"]): Promise<void>;
+  keep(path: string, previous: Uint8Array, reason: Version["reason"]): Promise<string | void>;
   list(offset: number): Promise<Of<typeof keptList>>;
   show(id: string, offset: number): Promise<Of<typeof keptCopy>>;
   restore(id: string, signal: AbortSignal): Promise<Version>;

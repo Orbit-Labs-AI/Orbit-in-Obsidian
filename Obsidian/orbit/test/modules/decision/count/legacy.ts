@@ -1,9 +1,12 @@
-import { countDecision } from "./count.ts";
-import { compareMoments, formatMoment, laterMoment, parseMoment, wakeDelay } from "./time.ts";
 import {
   DEFAULT_WAKE_CAP_MS,
-  LEGACY_DECISION_FORMAT,
   VOTE_GRACE_MS,
+  compareMoments,
+  countDecision,
+  formatMoment,
+  laterMoment,
+  parseMoment,
+  wakeDelay,
   type BallotEvent,
   type CountedDecision,
   type DecisionInput,
@@ -12,7 +15,9 @@ import {
   type LifecycleEvent,
   type TiebreakAct,
   type VoteMode,
-} from "./types.ts";
+} from "../../../../src/modules/decision/count/index.ts";
+
+export const LEGACY_DECISION_FORMAT = 2;
 
 export const HELD_VOTE_TEXT = "One vote cannot be read on this device; the result waits for it.";
 export const TIEBREAK_IGNORED = "A tie-break record from someone other than the tie-breaker was ignored.";

@@ -34,6 +34,7 @@ const troubles = {
 export type TroubleKind = keyof typeof troubles;
 
 const git: Partial<Record<FailureKind, readonly [Phase, Name]>> = {
+  "checked-out": ["stopped", { zh: "另一个工作树也检出了这个分支，当前分支和暂存区保持原样", en: "Another worktree has this branch checked out. The branch and index have not moved" }],
   "no-git": ["not-set-up", { zh: "这台电脑没有安装 Git", en: "Git isn't installed on this computer" }],
   "too-old": ["not-set-up", { zh: "Git 版本太旧，需要 2.46 或更高版本", en: "Git is too old; version 2.46 or newer is needed" }],
   subfolder: ["not-set-up", { zh: "这个仓库位于更大的 Git 仓库内。请打开根目录，不要在里面另建 Git 仓库", en: "This vault is inside a larger Git repository. Open its root instead of creating another repository inside it" }],

@@ -77,26 +77,11 @@
 
   .orbit-toast-actions > .orbit-button {
     padding-inline: 10px;
-    border: 1px solid var(--orbit-line);
-    background: var(--orbit-near);
     font-weight: 600;
   }
 
   .orbit-toast-actions > .orbit-button[data-tone="quiet"]:first-child {
     margin-inline-start: 0;
-  }
-
-  .orbit-toast-actions > .orbit-button:not([data-blocked]):not([aria-busy]):hover {
-    border-color: var(--orbit-edge);
-  }
-
-  .orbit-toast-waiting {
-    padding: 2px 10px;
-    border-radius: var(--orbit-round);
-    background: var(--orbit-ground);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-    pointer-events: auto;
   }
 
   .orbit-toast[data-place="foot"] {
@@ -114,10 +99,6 @@
     border: 0;
     background: none;
     box-shadow: none;
-  }
-
-  .orbit-toast[data-place="foot"] > .orbit-toast-waiting {
-    grid-area: 1 / 2;
   }
 
   @media (hover: none) {
