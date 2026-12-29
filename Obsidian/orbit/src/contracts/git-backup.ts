@@ -72,6 +72,20 @@ export const askGitHubFirst = setting({
   replaces: [{ key: "team/orbit-sync/setting/remoteHeadProbe" }],
 });
 
+export const gitTeamDestination = setting({
+  ...advanced, id: "git.team-destination", agent: "asks", feature: "git.live-backup", type: text(64), normal: "", for: "team", order: 25,
+  when: { ...computer, workspace: "team", role: "maintainer" },
+  name: { en: "Team Git destination", zh: "团队 Git 备份位置" },
+  says: {
+    none: { en: "The team has not yet {approved a backup repository}.", zh: "团队尚未{批准备份仓库}。" },
+    some: { en: "The team backup repository fingerprint is {<text>}.", zh: "团队备份仓库的指纹是 {<text>}。" },
+  },
+  what: {
+    en: "Review Git setup to approve the team repository. Only its fingerprint is shared; an empty value stops team backup.",
+    zh: "请在 Git 设置中核对并批准团队仓库。只共享仓库指纹；清空后暂停团队备份。",
+  },
+});
+
 export const gitBranch = setting({
   ...advanced, id: "git.branch", agent: "asks", feature: "git.fixed-branch", type: text(120), normal: "", for: "device", when: gitSync, order: 30,
   name: { en: "Synced Git branch", zh: "指定同步分支" },
@@ -183,6 +197,7 @@ export interface GitChoice {
   readonly interval: number;
   readonly probe: ((repository: string, branch: string, signal: AbortSignal) => Promise<string | null>) | null;
   readonly runner: keyof typeof runners;
+  readonly team?: string;
 }
 
 export interface GitDesk {
@@ -190,8 +205,8 @@ export interface GitDesk {
   status(): Recording;
   now(signal: AbortSignal): Promise<Recording>;
   latest(): SignedReceipt | null;
-  review(signal: AbortSignal): Promise<Of<typeof checks>>;
-  confirm(action: keyof Of<typeof checks>, version: string, signal: AbortSignal): Promise<boolean>;
+  review(signal: AbortSignal, maintainer?: boolean): Promise<Of<typeof checks>>;
+  confirm(action: keyof Of<typeof checks>, version: string, signal: AbortSignal, authorize?: (team: string) => Promise<void>): Promise<boolean>;
   worktrees(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof worktrees>>;
   saves(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof saves>>;
   excluded(cursor: string | undefined, signal: AbortSignal): Promise<Of<typeof excluded>>;
@@ -286,7 +301,7 @@ export const gitParts = {
   name: { en: "Git", zh: "Git" },
   what: { en: "Uses Git to sync or to keep a separate backup and shows saved states and worktrees.", zh: "用 Git 同步或单独备份，查看保存的版本与工作树。" },
   collections: [backupReceipts],
-  settings: [askGitHubFirst, gitBackup, gitBranch, gitInterval, gitProgram, gitRunner],
+  settings: [askGitHubFirst, gitBackup, gitBranch, gitInterval, gitProgram, gitRunner, gitTeamDestination],
   operations: {
     backUpNow, backupStatus, clearGitLock, confirmBackup, listBackupHolds, listSavedStates, listWorktrees, openBackups,
     recordReceipt, restoreGitTimers, reviewGit, updateIgnoreBlock,
