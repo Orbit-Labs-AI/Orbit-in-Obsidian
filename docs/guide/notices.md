@@ -17,7 +17,7 @@ On a phone or tablet, the operating system shows no banners for Obsidian. **Try 
 
 ## Choose what may disturb you
 
-Under **Tell me when** in **Notifications**, turn off any kind you do not want to hear about: **One of your tasks changes**, **There is a new comment**, **A note waits for your review**, or **An agent is done or needs you**. Items that have two versions waiting for your choice always notify you.
+Under **Notification events** in **Notifications**, turn off any kind you do not want to hear about: **One of your tasks changes**, **There is a new comment**, **A note waits for your review**, or **An agent is done or needs you**. Items that have two versions waiting for your choice always notify you.
 
 Choose how much appears on a locked screen with **System banners** on this device: **No banners**, **Banners without the text**, or **Banners with the text**. With **Banners without the text**, a banner names the item and who acted without showing written text. Private items show only that something private waits for you, even when **Banners with the text** is selected.
 

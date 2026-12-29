@@ -18,7 +18,7 @@ After a backup is restored, Orbit checks the signed versions of this device's ca
 
 ## Say what an agent may do alone
 
-Open **Find in settings** from the command palette, go to **Agents**, and look under **Starting and changing** for **What agents may do**.
+Open **Find in settings** from the command palette, go to **Agents**, and look under **Permissions** for **What agents may do**.
 
 Orbit enforces these boundaries for every request on this device:
 

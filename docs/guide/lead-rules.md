@@ -10,7 +10,7 @@ Git sync and backup check files in both directions. Any folder named `private` (
 
 In **Sync and backup**, a maintainer can name one extra folder under **Additional private folder** or confirm that there are no additional private folders. Resetting that setting to undecided pauses team uploads until a maintainer sets it again; incoming changes still arrive. Personal and device settings can add more names, never remove protection set by another layer.
 
-Git sync also pauses deletions in a direction when more than 100 missing files accumulate within ten minutes, or when one shared record disappears unexpectedly. Set **Deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. A person in the window must review the batch and choose **Confirm deletion** or **Restore files** before Git proceeds; agents cannot approve a batch.
+Git sync also pauses deletions in a direction when more than 100 missing files accumulate within ten minutes, or when one shared record disappears unexpectedly. Set **Mass-deletion limit** between 0 and 100 in **Sync and backup**; the lowest applicable limit wins. A person in the window must review the batch and choose **Confirm deletion** or **Restore files** before Git proceeds; agents cannot approve a batch.
 
 ## What rules can't prevent
 
