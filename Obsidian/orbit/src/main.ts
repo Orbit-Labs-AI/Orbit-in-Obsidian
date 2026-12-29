@@ -212,8 +212,9 @@ export default class OrbitPlugin extends Plugin {
       diagrams.start();
       return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
-    const restart = () => {
+    const restart = (newAuthor = false) => {
       const previous = this.#window;
+      if (previous) shown.clear();
       this.running = undefined;
       this.services = undefined;
       this.pages = undefined;
@@ -226,6 +227,10 @@ export default class OrbitPlugin extends Plugin {
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
+        if (newAuthor) {
+          const { person, ...automatic } = runtime.setup;
+          runtime.setup = automatic;
+        }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
