@@ -130,6 +130,7 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           changed: standing.is !== "here" || standing.words !== "same",
         };
       },
+      report: (list, eye) => resolveBatch(list, eye),
     };
 
     context.defer(() => {

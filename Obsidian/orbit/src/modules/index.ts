@@ -15,6 +15,7 @@ import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { layoutModule } from "../contracts/layout.ts";
+import { messageModule } from "../contracts/message.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
@@ -39,6 +40,7 @@ export const modules: readonly Module[] = [
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
+  { of: messageModule, load: () => import("./message/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
