@@ -26,7 +26,7 @@ export function said(now: Status): Said {
   const asks = now.asks > 0;
   const base = ((): Omit<Said, "asks"> => {
     switch (now.phase) {
-      case "settled": return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clock(now.since) }) : ["已同步", "Synced"], long: ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
+      case "settled": return { mark: "synced", short: now.since ? fill(["{at} 已同步", "Synced {at}"], { at: clock(now.since) }) : ["已同步", "Synced"], long: now.held ? ["其余内容都已同步。", "Everything else is in step."] : ["这里的修改都已发出，别处的修改也已收到。", "Your changes are out, and those of others are here."] };
       case "working": return now.waiting
         ? { mark: "running", short: waits(now.waiting), long: fill(["{files}正等着发出。", "{files} waiting to be sent."], { files: files(now.waiting) }) }
         : { mark: "running", short: ["正在同步", "Syncing"], long: ["正在查看有没有新的修改。", "Looking for changes."] };

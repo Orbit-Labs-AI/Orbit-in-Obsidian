@@ -49,7 +49,7 @@ export function createSurroundingsController(options: {
     get timeZone() { return current.timeZone; },
     get reducedMotion() { return current.reducedMotion; },
     get online() { return current.online; },
-    get carrier() { return current.carrier; },
+    get carrier() { refresh(); return current.carrier; },
   };
 
   return {

@@ -51,6 +51,11 @@ test("Obsidian Sync carries a vault only when it is connected to one, not becaus
   };
   assert.deepEqual([undefined, { dataLoaded: false, vaultId: null }, { dataLoaded: true, vaultId: "remote" }, { dataLoaded: true, vaultId: null }].map(carrier),
     ["obsidian-sync", "obsidian-sync", "obsidian-sync", "git"]);
+  const instance: { dataLoaded: boolean; vaultId: string | null } = { dataLoaded: false, vaultId: null };
+  const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
+  const { service } = createObsidianSurroundings({ app, clock, borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal });
+  instance.dataLoaded = true;
+  assert.equal(service.carrier, null, "Obsidian says nothing when it has loaded this; whoever asks gets what holds now");
   stop.abort();
 });
 

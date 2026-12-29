@@ -16,8 +16,8 @@ const why = (error: unknown): Words => error instanceof Refusal ? pair(error.say
 const title: Words = ["同步", "Sync"];
 const settings: Words = ["同步设置", "Sync settings"];
 const carriers = {
-  git: ["这个仓库通过 Git 同步。", "Git keeps this vault in step."],
-  "obsidian-sync": ["这个仓库通过 Obsidian Sync 同步，进度见 Obsidian 自己的同步图标。", "Obsidian Sync keeps this vault in step. Obsidian's own sync icon shows how far it is."],
+  git: ["这台设备用 Git 同步。", "This device syncs through Git."],
+  "obsidian-sync": ["这台设备用 Obsidian Sync 同步，进度见 Obsidian 自己的同步图标。", "This device uses Obsidian Sync. Obsidian's own sync icon shows how far it is."],
   both: ["这台设备同时开着 Obsidian Sync 和 Git。", "Obsidian Sync and Git are both on here."],
 } as const satisfies Record<string, Words>;
 const groups = [
@@ -47,7 +47,8 @@ export const page: Draw = (screen, stay) => {
     const button = (step: Step) => ({ label: steps[step], onPress: attempt(take[step]) });
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
-      if (!accepted) told.value = ["文件刚刚又变了，请再看一次后选择。", "The file has just changed. Look at it again, then choose."];
+      told.value = !accepted ? ["文件刚刚又变了，请再看一次后选择。", "The file has just changed. Look at it again, then choose."]
+        : action === "take" ? fill(["“{path}”已采用另一个版本。这里原来的内容会在本机保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) : null;
       again();
     });
     const decide = ({ batch }: Waiting, action: "confirm" | "restore") => attempt(({ event }) => {
@@ -104,7 +105,7 @@ export const page: Draw = (screen, stay) => {
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       return h(Page, {
         title, ...status.by.length && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        tools: [through && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting })],
+        tools: [through && !troubled(status)?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting })],
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
       !status.by.length && none(computer),
