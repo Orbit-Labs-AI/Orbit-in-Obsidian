@@ -9,15 +9,13 @@ English | [简体中文](ROADMAP.zh-CN.md)
 
 This roadmap lists planned outcomes for people using Orbit in Obsidian. It intentionally avoids unpromised delivery dates. Active tracking runs in [Milestone 0.1.0-dev.24](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) on GitHub.
 
-Status snapshot from the module coverage report on 2026-12-29 (`a512d0133`): of 65 modules, 36 have been walked in Obsidian, 11 more are in the package, 16 are built on branches, 0 are in design only, and 2 have not started. Of 1,270 earlier functions, 752 are declared in the package, 692 are named by tests, 300 were tried in a walk, 35 are confirmed for removal, and 483 remain open.
-
 ## Now
 
 - Use one plugin for solo and team vaults with full migration of earlier tasks, comments, and settings ([#24](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/24)).
 - Require Git for team spaces, and support Obsidian Sync, optional Git sync and live backup, both, or neither in personal vaults ([#25](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/25)).
 - Run every feature as a pluggable module on one shared kernel, with a complete feature and term registry ([#26](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/26), [#27](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/27), [#28](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/28), [#29](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/29)).
 - Finish the unified settings pages, shared component library, rich text editors, board views, dependency graph, and multi-size layout checks ([#33](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/33), [#34](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/34), [#35](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/35), [#36](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/36), [#40](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/40), [#41](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/41)).
-- Verify AlphainO against real provider APIs, verify the private-prompt fix landed on `next` (`dcbbe5a208`) before the next preview package, and fix open high-priority bugs ([#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42), [#47](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/47)).
+- Test AlphainO with live provider APIs and fix high-priority bugs. Before the next preview ships, confirm that the fix on `next` keeps private note text out of prompts for shared notes ([#42](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/42), [#47](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/47)).
 - Complete public-facing documentation, contributor rules, CI checks, and release readiness ([#39](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/39), [#49](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/49)).
 
 ## Next
