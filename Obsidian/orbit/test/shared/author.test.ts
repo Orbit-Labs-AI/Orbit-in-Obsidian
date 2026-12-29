@@ -262,5 +262,9 @@ test("nameAuthor and authorLabel name agents safely, forbid raw IDs and 智能�
       })),
     },
   );
-  assert.deepEqual(authorLabel(humanIdMatchesCalled), ["Alice的 Alice’s helper", "Alice’s Alice’s helper"]);
+  assert.deepEqual(authorLabel(humanIdMatchesCalled), ["Alice’s helper", "Alice’s helper"]);
+  for (const text of ["Alice's helper", "ALICE’S helper", "Alice的助手", "Alice 的 助手"]) {
+    assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: [text, text] }), [text, text]);
+  }
+  assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: ["Alicea", "Alicea"] }), ["Alice的 Alicea", "Alice’s Alicea"]);
 });
