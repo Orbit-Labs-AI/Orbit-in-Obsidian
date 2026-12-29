@@ -2,12 +2,10 @@ import type { Stamp } from "../declare.ts";
 import type { Act, By } from "./act.ts";
 import { targetKey, type Target } from "./erase.ts";
 import type { Log } from "./log.ts";
-import { stampOf } from "./seen.ts";
 
 export interface EraseRights {
   allows(collection: string): boolean;
   maintains(person: string): boolean | null;
-  maintained(wrote: Stamp): boolean | null;
   vouches(key: string, device: string, person: string): boolean;
 }
 
@@ -50,7 +48,7 @@ export function confirmed(change: Act["do"][number], proof: Evidence, person: st
 export async function reviewShared(log: Log, markers: readonly Act[], rights: EraseRights): Promise<Set<Act>> {
   const found = await evidenceFor(log, markers.flatMap(act => act.do));
   return new Set(markers.filter(marker => {
-    const admin = rights.maintained(stampOf(marker)) === true;
+    const admin = rights.maintains(marker.by.person) === true;
     return marker.do.every(change => confirmed(change, found.get(targetKey(change))!, marker.by.person, admin));
   }));
 }

@@ -2,7 +2,9 @@ import { ok } from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { eraseNow, previewErase } from "../../../src/contracts/erase.ts";
 import { guardModule, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
-import { guardGit, type GuardGit } from "../../../src/contracts/guard-team.ts";
+import { guardGit, handOverMaintainers, type GuardGit } from "../../../src/contracts/guard-team.ts";
+import { attachRole } from "../../../src/platform/host/role.ts";
+import type { MaintainerTermChange } from "../../../src/modules/guard/replay.ts";
 import { storeModule } from "../../../src/contracts/store.ts";
 import { Orbit, contract, implement, offer, type Host, type Module } from "../../../src/kernel/index.ts";
 import { orbitFolder } from "../../../src/shared/orbit-root.ts";
@@ -25,14 +27,33 @@ const parts: Module[] = [
 export function team(t: TestContext) {
   const trusted = new Map<string, { person: string; device: string; open: string }>();
   let seed = 0;
-  return async (person: string, options: { admin?: string; carrier?: Host["carrier"]; disk?: Disk } = {}) => {
-    const disk = options.disk ?? new Disk(), pair = await newKeys(), pick = random(++seed);
+  return async (
+    person: string,
+    options: {
+      admin?: string;
+      maintainers?: readonly string[];
+      terms?: readonly MaintainerTermChange[];
+      carrier?: Host["carrier"];
+      disk?: Disk;
+      local?: Disk;
+      clock?: Time;
+    } = {},
+  ) => {
+    const disk = options.disk ?? new Disk(), local = options.local ?? new Disk(), clock = options.clock ?? new Time();
+    const pair = await newKeys(), pick = random(++seed);
     const keys = keysOf(pair, (id, act) => {
       const known = trusted.get(id);
       return known?.person === act.by.person && known.device === act.device ? known : undefined;
     });
+    const gitMaintainers = options.maintainers ?? (options.admin ? [options.admin] : undefined);
     const git: GuardGit = {
-      replayMaintainers: async () => ({ verified: true, genesis: "a".repeat(40), maintainers: [options.admin!], diverged: false, terms: [] }),
+      replayMaintainers: async () => ({
+        verified: true,
+        genesis: "a".repeat(40),
+        maintainers: [...(gitMaintainers ?? [])],
+        diverged: false,
+        terms: [...(options.terms ?? [])],
+      }),
       signerStatus: async () => { throw new Error("unused"); },
       verifyTeamFile: async () => { throw new Error("unused"); },
       syncPreCommitHook: async () => { throw new Error("unused"); },
@@ -40,11 +61,14 @@ export function team(t: TestContext) {
       sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
     };
     const orbit = await Orbit.open({
-      disk, local: new Disk(), clock: new Time(), keys, hash: async s => hash(s),
+      disk, local, clock, keys, hash: async s => hash(s),
+      privacy: { tell: () => {} },
       random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
       ...(options.carrier && { carrier: options.carrier }),
-    }, parts, { workspace: { kind: "team", name: "Test" }, person, services: options.admin ? [offer(guardGit, git)] : [] });
-    t.after(() => orbit.close());
+    }, parts, { workspace: { kind: "team", name: "Test" }, person, services: gitMaintainers ? [offer(guardGit, git)] : [] });
+    const roleStop = new AbortController();
+    attachRole(orbit, roleStop.signal);
+    t.after(async () => { roleStop.abort(); await orbit.close(); });
     const store = orbit.store;
     trusted.set(pair.id, { person, device: store.device, open: pair.open });
     let guard: Guard | undefined;
@@ -56,25 +80,40 @@ export function team(t: TestContext) {
     await store.load(comments);
     ok(guard);
     const files = () => [...disk.data].filter(([name]) => name.startsWith("log/") && name.endsWith(".jsonl"));
+    const privateFiles = () => [...local.data].filter(([name]) => name.startsWith("private/log/") && name.endsWith(".jsonl"));
     const receive = async (batch: readonly File[], remove: string[] = []) => {
       for (const name of remove) disk.data.delete(name);
       for (const [name, raw] of batch) disk.data.set(name, raw);
       disk.notify();
       await orbit.still();
     };
+    const receivePrivate = async (batch: readonly File[]) => {
+      for (const [name, raw] of batch) local.data.set(name, raw);
+      await store.look();
+      await orbit.still();
+    };
     const preview = async (key: string) => (await orbit.me.call(previewErase, { targets: [{ of: tasks.id, key }] })).out;
-    const erase = async (key: string, of = tasks.id) => orbit.me.call(eraseNow, {
-      scope: "shared", targets: [{ of, key, revision: store.table(of === tasks.id ? tasks : comments).revision(key) }],
-    }, { press: orbit.press(), key: "erase-" + key });
+    const erase = async (key: string, of = tasks.id, scope: "shared" | "private" = "shared") => orbit.me.call(eraseNow, {
+      scope, targets: [{ of, key, revision: store.table(of === tasks.id ? tasks : comments).revision(key) }],
+    }, { press: orbit.press(), key: "erase-" + scope + "-" + key });
+    const handOver = async (input: { add?: string[]; remove?: string[]; successor?: string }) =>
+      orbit.me.call(handOverMaintainers, input, { press: orbit.press() });
+    const fields = { status: "todo", priority: "none", rank: "", archived: false };
     return {
-      orbit, store, disk, keys, guard, files, receive, preview, erase,
-      create: async (title: string) => {
-        const id = "task:" + person, table = store.table(tasks);
-        const fields = { status: "todo", priority: "none", rank: "", archived: false };
+      orbit, store, disk, local, clock, keys, guard, files, privateFiles, receive, receivePrivate, preview, erase, handOver,
+      create: async (title: string, id = "task:" + person) => {
+        const table = store.table(tasks);
         await store.commit({ by: { person }, op: "tasks.create", via: "window", words: title, do: [
           table.change(id, { title, ...fields }, true),
           table.change(id + "-sibling", { title: "still here", ...fields }, true),
         ] });
+        return id;
+      },
+      createPrivate: async (title: string, id: string) => {
+        const table = store.table(tasks);
+        await store.commit({ by: { person }, op: "tasks.create", via: "window", words: title, do: [
+          table.change(id, { title, ...fields }, true),
+        ] }, undefined, undefined, true);
         return id;
       },
       comment: async (text: string) => {

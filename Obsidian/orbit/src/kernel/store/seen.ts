@@ -80,7 +80,20 @@ export interface Receipt { act: ActId; sum: string; out: unknown; jobs: [string,
 export interface Ready { act: Act; past: boolean; twin: boolean }
 
 export class Order {
-  readonly erased = new Map<string, ActId>();
+  readonly erasedPrivate = new Map<string, Set<ActId>>();
+  readonly erasedShared = new Map<string, Set<ActId>>();
+  erasedScope = (mine: boolean): Map<string, Set<ActId>> => mine ? this.erasedPrivate : this.erasedShared;
+  hasErased = (): boolean => this.erasedPrivate.size > 0 || this.erasedShared.size > 0;
+  isErased = (key: string, mine?: boolean): boolean => mine === undefined
+    ? this.erasedPrivate.has(key) || this.erasedShared.has(key)
+    : this.erasedScope(mine).has(key);
+  erasedBy = (key: string, id: ActId, mine: boolean): boolean => this.erasedScope(mine).get(key)?.has(id) === true;
+  markErased = (key: string, id: ActId, mine: boolean): boolean => {
+    const map = this.erasedScope(mine), existing = map.get(key);
+    if (existing) { existing.add(id); return false; }
+    map.set(key, new Set([id]));
+    return true;
+  };
   seen = new Seen();
   personal = new Seen();
   privateIds = new Set<string>();

@@ -488,12 +488,18 @@ export class Log {
     return !missing.size;
   }
 
-  async redactOwn(redactAct: (act: Act) => Act, shared: boolean, signal?: AbortSignal): Promise<RedactResult> {
+  async redactOwn(
+    redactAct: (act: Act, mine: boolean) => Act,
+    scopes: { readonly private: boolean; readonly shared: boolean },
+    signal?: AbortSignal,
+  ): Promise<RedactResult> {
     for (const pending of [...this.pendingRemovals]) if (!this.files.has(pending)) this.pendingRemovals.delete(pending);
     if (this.copied) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: this.pendingRemovals.size };
     let rewrittenFiles = 0, removedFiles = 0;
-    for (const writer of shared ? [this.personal, this.shared] : [this.personal]) for (const [oldName] of this.#ownAll(writer)) {
+    const writers = [...(scopes.private ? [this.personal] : []), ...(scopes.shared ? [this.shared] : [])];
+    for (const writer of writers) for (const [oldName] of this.#ownAll(writer)) {
       if (signal?.aborted || this.#stop.aborted) break;
+      const mine = writer === this.personal;
       const content = await this.#read(oldName, writer === this.shared ? true : undefined);
       if (typeof content === "string" || content.warning) { this.#keep(oldName, content); continue; }
       if (!content.acts.length || !content.acts.every(act => this.owns(act) && (writer === this.personal || this.signed.has(act)))) continue;
@@ -519,7 +525,7 @@ export class Log {
         if (invalid) break;
         let groupChanged = false;
         const nextActs = groupActs.map(act => {
-          const next = redactAct(act);
+          const next = redactAct(act, mine);
           if (next !== act) {
             groupChanged = true;
             for (const id of next.redacted?.by ?? []) markers.add(id);
@@ -561,7 +567,7 @@ export class Log {
       if (!newName || newName === oldName) continue;
       const isLocal = this.#local.has(oldName);
       const targetDisk = isLocal ? this.#host.local : this.#host.disk;
-      let replacement = await this.#findReplacement(oldName, newName, newText, content.acts, isLocal, redactAct);
+      let replacement = await this.#findReplacement(oldName, newName, newText, content.acts, isLocal, act => redactAct(act, mine));
       if (!replacement) {
         if (signal?.aborted || this.#stop.aborted) break;
         const writtenMarkers: string[] = [];
@@ -622,8 +628,8 @@ export class Log {
   }
 
   async eraseStatus(
-    needsRedact: (act: Act) => boolean,
-    eraseAtOf: (act: Act) => string,
+    needsRedact: (act: Act, mine: boolean) => boolean,
+    eraseAtOf: (act: Act, mine: boolean) => string,
   ): Promise<{ readonly pendingOwnRemovals: number; readonly pendingDevices: readonly PendingEraseDeviceInfo[]; readonly restoredBackupFiles: number }> {
     let pendingOwnRemovals = 0;
     let restoredBackupFiles = 0;
@@ -634,7 +640,8 @@ export class Log {
       if (!device) continue;
       const content = await this.#read(name);
       if (typeof content === "string" || content.warning) continue;
-      const dirty = content.acts.filter(needsRedact);
+      const mine = this.#writer(name) === this.personal;
+      const dirty = content.acts.filter(act => needsRedact(act, mine));
       if (device === this.#device) {
         if (dirty.length) pendingOwnRemovals++;
         continue;
@@ -647,7 +654,7 @@ export class Log {
       } else {
         let since = "";
         for (const act of dirty) {
-          const at = eraseAtOf(act);
+          const at = eraseAtOf(act, mine);
           if (!since || at < since) since = at;
         }
         const list = peerDirty.get(peer) ?? [];

@@ -12,7 +12,6 @@ export function sharedErase(context: Context, kernel: KernelErase): void {
   const changed = kernel.share({
     allows: of => content.has(of),
     maintains: person => roster?.maintains(person) ?? null,
-    maintained: stamp => roster?.maintained(stamp) ?? null,
     vouches: (key, device, person) => identity?.vouches(key, device, person) === true,
   }, context.signal);
   context.defer(context.items(maintainers, ([item]) => {
