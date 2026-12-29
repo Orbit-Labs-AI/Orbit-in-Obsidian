@@ -1,6 +1,6 @@
 import { archivedPath, localNotes, type Birth, type NoteBirth } from "../../contracts/document.ts";
 import { auto, ownScheme, teamScheme } from "../../contracts/property.ts";
-import type { Context, Contract, Speaker } from "../../kernel/index.ts";
+import { Refusal, type Context, type Contract, type Speaker } from "../../kernel/index.ts";
 import { editYaml } from "../../shared/markdown/yaml.ts";
 import type { ScopeController } from "./scope.ts";
 
@@ -31,10 +31,18 @@ export function localAttribution(context: Context, scope: Pick<ScopeController, 
     try {
       await turn.call(credit, { path });
       return true;
+    } catch (error) {
+      if (error instanceof Refusal) return false;
+      throw error;
     } finally {
       pending.delete(path);
     }
   }
-  if (host && credit) context.defer(host.watch(async path => { await record(path, "", context.own); }));
+  if (host && credit) context.defer(host.watch(async path => {
+    const current = host.current(path);
+    if (current) await context.work.run({ lane: "now" }, async turn => {
+      if (!turn.by.agent && current()) await record(path, "", turn);
+    });
+  }));
   return { birth, record };
 }

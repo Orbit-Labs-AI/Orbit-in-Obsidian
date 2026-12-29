@@ -20,7 +20,7 @@ export function localNoteHost(vault: Vault, manager: NewMarkdown | undefined, te
         const ref = vault.on("create", file => added.add(file));
         try {
           const file = await original.apply(this, args);
-          if (live && added.has(file) && file.stat.size === 0 && vault.getFileByPath(file.path) === file)
+          if (live && added.has(file) && file?.stat?.size === 0 && vault.getFileByPath(file.path) === file)
             void created(file.path).catch(report);
           return file;
         } finally {
