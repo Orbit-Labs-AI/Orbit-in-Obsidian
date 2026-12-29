@@ -34,7 +34,7 @@ async function boot({ own = "", language = "en", seed }: { readonly own?: string
 
   const open = async (runSeed?: (orbit: Orbit, world: World) => Promise<void>) => {
     const env = domHost(), life = new AbortController();
-    env.host.language.value = language;
+    (env.host.language as { value: "zh" | "en" }).value = language;
     let orbit!: Orbit;
     await world.finish(obsidian.start());
     const ui = {
