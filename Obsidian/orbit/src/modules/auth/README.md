@@ -8,6 +8,7 @@ Keeps the model accounts of this device. The [contract](../../contracts/auth.ts)
 
 ## What it does
 
+- The account belongs to its creator on this device. Switching members hides the account and prevents checks, use, replacement and removal. Recognizable OAuth tokens and exported sign-ins are not API keys.
 - An account is a record on this device: provider, name, state, the number of its present key, and when the provider last answered. It never holds the key, a part of it or anything worked out from it.
 - The key lies in the keychain, through the service `secrets`. Other plugins of the same vault can read Obsidian's keychain, so don't promise that only Orbit can. On a phone or tablet enter a separate key on the device itself. Keys do not sync. For Anthropic the key guard adds the required direct-browser header on phones and tablets, for both the key check and messages, never at the worker’s request. Without secure storage even a previously connected account cannot send requests.
 - An account is `ready` only after its provider has said so. The check requests the model list, or OpenRouter’s current key record, and waits at most 20 seconds. It requests no generated text. Without a clear answer a new key stays `unchecked` with the reason, and a key that worked keeps its last answer.
@@ -18,7 +19,7 @@ Keeps the model accounts of this device. The [contract](../../contracts/auth.ts)
 
 ## Using a program’s own sign-in
 
-`auth.list-ways` shows API keys, your own servers, installed programs and blocked sign-ins separately. Only the [agent module](../agent/README.md) reports program status. Listing starts nothing. The installation check looks for the program on this computer, not whether you are signed in. Choosing a program shows where your question will go and whose account pays. After you agree, name the program when asking. A phone or tablet does not run it.
+`auth.list-ways` shows API keys, your own servers, installed programs and blocked sign-ins separately. Only the [agent module](../agent/README.md) reports program status. Listing starts nothing. For a selected Pi subscription the desktop check asks Pi for its local sign-in status without reading a credential. For other programs it checks installation only. Choosing a program shows where your question will go and whose account pays. After you agree, name the program when asking. A phone or tablet does not run it.
 
 Orbit never imports the program’s sign-in or switches to a paid API key if the program fails. If the program reports that you are signed out, sign in there before asking again. A program without a supported way to answer has no action.
 

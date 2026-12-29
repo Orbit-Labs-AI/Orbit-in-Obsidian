@@ -5,8 +5,8 @@ import { projects, repository, updateProject, type Project } from "../../contrac
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Revision, Screen, Stay } from "../../kernel/index.ts";
 import {
-  AlertBar, Button, EmptyState, ItemLink, LoadingState, Native, Page, Picker, PlainField, StateMark, Thread, Time,
-  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Line, type Surface, type Words,
+  AlertBar, Button, EmptyState, FilterChip, FootLine, ItemLink, LoadingState, Native, Page, Picker, PlainField, StateMark, Thread, Time,
+  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Line, type Surface, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { empty, lifetime, withoutItem } from "./client.ts";
 import { address, bound, foreign, itemKey, linked, select, urlOf } from "./display.ts";
@@ -17,7 +17,7 @@ const words = {
   add: ["添加仓库", "Add repository"], format: ["请输入 owner/name。", "Enter owner/name."],
   projectFirst: ["先新建项目，再为它添加 GitHub 仓库。", "Create a project first, then add its GitHub repository."],
   token: ["GitHub 个人访问令牌", "GitHub personal access token"], connect: ["连接 GitHub", "Connect to GitHub"],
-  keychain: ["只保存在本机的 Obsidian 钥匙串中。同一库的其他插件也能读取。", "Stored only in this device’s Obsidian keychain. Other plugins in this vault can read it."],
+  keychain: ["只保存在这台设备的 Obsidian 钥匙串中。同一仓库的其他插件也能读取。", "Stored only in this device’s Obsidian keychain. Other plugins in this vault can read it."],
   disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
   search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], clear: ["清除筛选", "Clear filters"],
   all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"],
@@ -26,8 +26,8 @@ const words = {
   unknown: ["未知", "Unknown"], pending: ["检查中", "Pending"], success: ["检查通过", "Checks passed"], failure: ["检查失败", "Checks failed"],
   none: ["无检查", "No checks"], noItems: ["这个仓库还没有议题或拉取请求。", "No issues or pull requests in this repository."],
   noMatch: ["没有符合条件的条目。", "No matching items."], count: ["显示 {n} 条", "{n} shown"],
-  unknownAge: ["本机副本，无法确定核对时间", "Device copy, age unknown"],
-  fresh: ["刚刚核对过", "Just checked"], recent: ["本机副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["本机副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
+  unknownAge: ["这台设备的副本，无法确定核对时间", "Device copy, age unknown"],
+  fresh: ["刚刚核对过", "Just checked"], recent: ["这台设备的副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["这台设备的副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
   partial: ["只显示已读到的部分。", "Only part of the result is shown."], waitUntil: ["请等到 {at}。", "Wait until {at}."],
   openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copied: ["已复制链接", "Link copied"],
   related: ["关联任务", "Related tasks"], make: ["新建任务", "Create task"], attach: ["关联已有任务", "Connect an existing task"],
@@ -192,40 +192,35 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       typed.value = "";
       repo.value = name;
     };
-    const kinds = (["all", "issue", "pull"] as const).map(id => ({ id, label: words[id] }));
-    const states = (["all", "open", "closed", "merged"] as const).map(id => ({ id, label: words[id] }));
-    const turns = (): Line[] => [
-      ...all.value.map((row, order): Line => ({
-        id: "forge.project." + order, label: asWritten(row.name), note: words.project, section: "open", order,
-        icon: selected.value === row.key ? "check" : "folder", onPress: () => { selected.value = row.key; },
-      })),
-      ...(project.value?.repositories ?? []).map((id, order): Line => ({
-        id: "forge.repository." + order, label: asWritten(id), note: words.repository, section: "change", order,
-        icon: repo.value === id ? "check" : "github", onPress: () => { repo.value = id; },
-      })),
-    ];
+    const kinds = [{ id: "all", label: words.all, icon: "list" }, { id: "issue", label: words.issue, icon: "circle-dot" }, { id: "pull", label: words.pull, icon: "git-pull-request" }];
+    const scopes = (["open", "closed", "merged"] as const).map(id => {
+      const on = state(false);
+      life.effect(() => { on.value = scope.value === id; });
+      life.effect(() => { if (on.value !== (scope.peek() === id)) scope.value = on.value ? id : "all"; });
+      return { id, on };
+    });
+    /** Each repository of each project is a place under the title. */
+    const places = (): Line[] => all.value.flatMap(row => (row.repositories.length ? row.repositories : [""]).map((id, order): Line => ({
+      id: `forge.${row.key}.${id}`, label: asWritten(id || row.name), ...id && { note: asWritten(row.name) }, icon: row.key === project.value?.key && id === repo.value ? "check" : id ? "book-marked" : "folder", section: "open", order,
+      onPress: () => { selected.value = row.key; repo.value = id; },
+    })));
     return () => {
       const current = project.value, reading = read.value, name = repo.value, login = session.login;
       const rows = select(reading?.items ?? [], search.value, kind.value, scope.value);
       const listed = !!reading && reading.source !== "none";
-      const more: Line[] = [];
-      if (listed) {
-        for (const { id, label } of states) more.push({
-          id: "forge.state." + id, label, note: words.status, section: "change",
-          icon: scope.value === id ? "check" : undefined, onPress: () => { scope.value = id; },
-        });
-      }
-      if (current) more.push({ id: "forge.add", label: words.add, icon: "folder-plus", onPress: () => { adding.value = !adding.peek(); } });
-      if (login) more.push({ id: "forge.disconnect", label: words.disconnect, note: asWritten("@" + login), icon: "log-out", onPress: connect(true) });
-      const active = states.find(one => one.id === scope.value && one.id !== "all");
-      const filter = (at: 0 | 1) => [active?.label[at], search.value.trim()].filter(Boolean).join(" · ");
+      const more: Line[] = [
+        ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
+        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: connect(true) }] : []),
+      ];
+      const told = reading && status(reading, ctx.now(), reader.refresh), calm = !!reading && !reading.problem && !reading.partial && !(reading.until && reading.until > ctx.now());
       return h(Page, {
-        title: current ? asWritten(["GitHub", current.name, name].filter(Boolean).join(" · ")) : words.github,
-        ...current && { turns },
-        ...name && login && { act: { label: words.refresh, icon: "refresh-cw", onPress: reader.refresh } },
-        ...listed && { views: { label: words.kind, value: kind, options: kinds }, find: { label: words.search, value: search } },
-        ...listed && filter(0) && { narrowed: { text: [filter(0), filter(1)], clear: { label: words.clear, onPress: () => { search.value = ""; scope.value = "all"; } } } },
-        more, news: reading && status(reading, ctx.now(), reader.refresh),
+        title: name ? asWritten(name) : words.github, turns: places, ...(login && { beside: asWritten("@" + login) }), more,
+        ...name && login && { tools: [{ id: "forge.refresh", icon: "refresh-cw", label: words.refresh, onPress: reader.refresh }] },
+        ...listed && {
+          find: { label: words.search, value: search }, views: { label: words.kind, value: kind, options: kinds },
+          counts: scopes.map(({ id, on }) => h(FilterChip, { key: id, label: words[id], count: select(reading.items, search.value, kind.value, id).length, on })),
+        },
+        news: !calm && told, foot: calm && h(FootLine, {}, told),
       },
       error.value && h(AlertBar, { text: error.value, tone: "warn" }),
       !current ? h(EmptyState, { reason: words.projectFirst }) : [

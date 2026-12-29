@@ -141,7 +141,7 @@ export const createRequest = operation({
     pays: text(200),
     stays: one(["device"]),
     starts: one(["at-once"]),
-    change: one({ suggest: { zh: "只回答，不改动其他内容", en: "Only answers; changes nothing else" } }),
+    change: one({ suggest: { zh: "只回答，不修改其他内容", en: "Only answers; changes nothing else" } }),
     ...terms.fields,
   }),
   writes: [writes(requests, { create: true })],
@@ -233,7 +233,20 @@ export const requestEnded = signal<null>({
   id: "agent.request-ended", feature: "agent.progress", name: { zh: "请求处理已结束", en: "Request finished" },
 });
 
-export const desk = point<Record<never, never>, { readonly session: string }>({
+export interface RecordedRun {
+  readonly run: RunKey;
+  readonly request: RequestKey;
+  readonly started: number;
+  readonly ended?: number;
+  readonly question: string;
+  readonly model: string;
+}
+export const runJournal = point<Record<never, never>, (event: RecordedRun) => void>({
+  id: "agent.run-journal", feature: "agent.progress", eager: true,
+  name: { en: "Local agent run journal", zh: "本机 Agent 运行日志" },
+});
+
+export const desk = point<Record<never, never>, { readonly session: string; askedByOwner(by: By): boolean }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
@@ -341,7 +354,7 @@ export const agentModule = contract({
     askProgram, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, receiveRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, updatePart, viewAnswer,
   },
   signals: [requestEnded],
-  points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView],
+  points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView, runJournal],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),

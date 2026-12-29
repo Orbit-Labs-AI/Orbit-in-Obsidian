@@ -48,6 +48,7 @@ export class Packet {
 
   /** Where the next source will stand. */
   get end() { return this.#sources.length; }
+  get addresses() { return this.#sources.map(one => one.address); }
 
   omit(kind: ContextOmitted["kind"], address: string, why: OmissionReason, detail = why === "not-allowed" ? "not allowed" : why, seen: string | null = null, title: string | null = null) {
     this.#omitted.push({ ...omission(kind, address, why, detail, seen), title });

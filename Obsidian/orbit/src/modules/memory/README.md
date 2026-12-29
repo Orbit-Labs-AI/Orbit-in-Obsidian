@@ -8,7 +8,7 @@ Lin writes in a comment that she is away until Monday. The agent keeps that as o
 
 The [memory contract](../../contracts/memory.ts) declares three collections. `memory.entries` holds what is remembered, and `memory.forgotten` holds digests of what no agent may write again. Only this device keeps `memory.looks`: a verdict and a file timestamp per quote, never the text. `toBuild` in the same file lists what the other pieces of the module still bring: each one moves its own block into `memoryModule` and adds one line to [index.ts](index.ts).
 
-- Every entry is created as a private record, also for somebody who works alone. Only `memory.share` writes one that everybody can read.
+- Entries are private by default, even before joining a team. Only a person can opt into a shared entry; an agent always writes privately.
 - A source is an address together with the words that were quoted there. The same comment can be quoted twice in one entry.
 - An entry that rests on another one names it as a source (`restsOn`). After a merge the remaining entry lists the others in `merged`; `keysOf` gives every key that means it.
 - `person:me` is the owner of a private entry, `project:ID` a project, `people/NAME` somebody without an account and `time/2026-12`, `time/2026-W52` or `time/2026-12-29` a stretch of time. Any other text is a dimension of one’s own.
@@ -23,6 +23,12 @@ The [memory contract](../../contracts/memory.ts) declares three collections. `me
 - `memory.replace` ends the old entry on the day before and begins the new one. If the new sentence is remembered already, that entry follows the old one.
 - `memory.merge` keeps the first entry with all subjects, sources and details. It refuses with `too-much` instead of cutting anything, and one Undo brings every entry back.
 - Two versions of a field from two devices stay both until a person chooses one. Until then that field can’t be written, and the entry can’t be merged or replaced.
+
+## Forgetting, sharing and answering
+
+- [forget.ts](forget.ts) follows dependent summaries, including those that still name an entry absorbed by a merge. Give `memory.forget` the revisions from `memory.check-forget` and handle private and shared records separately. A new dependency in that group requires another preview. Forgetting removes the entry from use, not from existing backups or historical records.
+- [team.ts](team.ts) writes a reviewed copy before removing its predecessor. Sharing drops private or unverified sources. Lending an entry to shared answers is a separate choice that only the owner can make.
+- [automatic.ts](automatic.ts) checks the active request, the owner's setting and each quoted source as the caller. [along.ts](along.ts) selects current, unambiguous entries by subject, source and words. The default is 12 entries, with a total limit of 3,000 characters. The [context packer](../context/README.md) checks that each selected revision is still readable.
 
 ## Checking a source
 

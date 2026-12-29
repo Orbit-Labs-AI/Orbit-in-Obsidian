@@ -6,6 +6,8 @@ Says which model answers on this device, through which account and within which 
 
 ## Terms
 
+Each member chooses a payer for each provider on this device. Only the member who added a local server can list it, change it, check it or use it, even if it needs no key.
+
 `model.status` works out the terms: model, thinking level, account, address, prices and limits, with the reason if nothing can be sent. `seal` stands for all of them. A yes of the person (`model.create-consent`) belongs to one account, `revision`, model, address, price and wording of the notice. Only another of these or `model.delete-consent` ends it, and nothing brings it back.
 
 That works because whoever gives accounts to the point `model.supplies` promises: an account and its `revision` together stand for one key for ever. A list that is empty for a moment is therefore no removal: nothing is sent then, and the yes stays.

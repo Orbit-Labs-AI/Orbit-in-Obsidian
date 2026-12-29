@@ -25,7 +25,7 @@ export default implement(agentModule, async context => {
   const runs = new Runs(context, crypto.randomUUID());
   await runs.open();
   let allowed: ((request: NewRequest) => Permit | undefined) | undefined;
-  context.items(permission, items => { allowed = items.find(item => item.module === "delivery")?.code; });
+  context.defer(context.items(permission, items => { allowed = items.find(item => item.module === "delivery")?.code; }));
   type Input = Of<typeof createRequest.input>;
   const accept = (remote: boolean) => ({
     async look(input: Input, eye: Eye) {
@@ -66,13 +66,13 @@ export default implement(agentModule, async context => {
   const known = new Programs(context), starts = new Starts(), parts = { programs: known, answers, starts };
   return {
     gives: {
-      "agent.programs": drawPrograms,
+      "agent.programs": drawPrograms(known),
       "agent.rules": drawBounds,
       "agent.swarm": drawSwarm(() => context.use(screens).host),
       "agent.counted": agentCounted(context),
       "agent.happened": agentHappened(context),
       "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
-      "agent.here": { session: runs.session },
+      "agent.here": { session: runs.session, askedByOwner: by => runs.askedByOwner(by) },
       "agent.answers-here": answers,
       "agent.below-comment": { draw, acts: undoBeside(answers) },
       "agent.requests-here": { draw },
@@ -94,7 +94,7 @@ export default implement(agentModule, async context => {
         else if (row?.state === "failed" || row?.state === "publishing") tx.change(requests, request, { state: "answered", why: null, answer });
       },
       listPrograms: (_input, eye) => ({ canRunHere: known.canRunHere, note: known.canRunHere ? null : crewRefusals["desktop-only"], programs: [...known.list(eye)] }),
-      scanPrograms: { look: ({ kinds }, eye) => known.check(kinds, eye), do: (tx, _input, found) => ({ programs: [...known.keep(tx, found)] }) },
+      scanPrograms: { look: ({ kinds, pi }, eye) => known.check(kinds, eye, pi), do: (tx, _input, found) => ({ programs: [...known.keep(tx, found)] }) },
       connectProgram(tx, input) { known.connect(tx, input); },
       disconnectProgram(tx, { kind }) { known.disconnect(tx, kind); },
       askProgram: { run: ({ run }) => starts.begin(run) },

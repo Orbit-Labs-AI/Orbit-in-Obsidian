@@ -206,6 +206,36 @@ test("a key that is not whole or plainly another provider's is refused before an
   strictEqual((await it.list())[0]!.state, "ready");
 });
 
+test("a different member on the same device cannot list, spend, replace or delete another member's key", { tags: ["auth.api-key"] }, async () => {
+  const it = await open(), { account } = await it.connect(), setup = it.here.setup.bind(it.here);
+  const host = it.here.host.bind(it.here);
+  it.here.host = () => ({ ...host(), profile: { prefix: "" } });
+  it.here.setup = () => ({ ...setup(), person: "another" });
+  await it.restart();
+  deepStrictEqual(await it.list(), []);
+  deepStrictEqual(await it.facts(), []);
+  const keys = await it.keys();
+  await rejects(it.world.finish(keys.use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, async () => 0, new AbortController().signal)), code("gone"));
+  await rejects(it.replace(account, other), code("gone"));
+  await rejects(it.remove(account), code("gone"));
+  ok((await it.connect(other)).account !== account);
+  it.here.setup = setup;
+  await it.restart();
+  deepStrictEqual((await it.list()).map(one => one.account), [account]);
+  strictEqual(it.vault.raw.size, 2);
+  await it.here.close();
+});
+
+test("a Pi credential, OAuth bearer or session export is not an API key or an account name", { tags: ["auth.api-key"] }, async () => {
+  const it = await open();
+  for (const token of ["sk-ant-oat01-test-only", "gho_exampleonly", "ya29.exampleonly", "eyJabc.eyJabc.signature", '{"type":"oauth","access":"example"}']) {
+    await rejects(it.connect(token), code("bad-key"));
+    await rejects(it.connect(other, token), code("name-is-key"));
+  }
+  deepStrictEqual([await it.list(), it.vault.raw.size, it.providers.asked.length], [[], 0, 0]);
+  await it.here.close();
+});
+
 test("names tell accounts apart and never hold a key", { tags: ["auth.api-key"] }, async () => {
   const it = await open();
   const { account } = await it.connect();

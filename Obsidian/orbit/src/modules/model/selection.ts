@@ -37,9 +37,9 @@ export interface Plan {
 
 export const blockedBy = (why: string, zh: string, en: string): Blocked => ({ why, says: { zh, en } });
 export const accountsOff = blockedBy("accounts-off", "这个版本还不能连接模型账号。", "This version can't connect model accounts yet.");
-export const accountsFailed = blockedBy("accounts-off", "现在读不到模型账号，暂时不会发送。请稍后再试。", "Model accounts can't be read right now, so nothing is sent. Try again in a moment.");
+export const accountsFailed = blockedBy("accounts-off", "暂时无法读取模型账号，暂不发送。请稍后再试。", "Unable to load model accounts right now, so nothing was sent. Try again in a moment.");
+export const accountsUnreadable = blockedBy("accounts-unreadable", "暂时无法读取模型账号信息，暂不发送。请检查账号后再试。", "Unable to read model account details right now, so nothing was sent. Check your accounts and try again.");
 export const onlyOnComputer = blockedBy("not-on-phone", "自己的模型服务要在电脑上使用，手机和平板上请换一个模型。", "A model server of your own is used on a computer. On a phone or tablet, choose another model.");
-export const accountsUnreadable = blockedBy("accounts-unreadable", "模型账号信息现在读不出来，暂时不会发送。请检查账号后再试。", "Model account details couldn't be read right now, so nothing is sent. Check your accounts and try again.");
 
 const MAX_ACCOUNTS = 100;
 const unsafeText = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
@@ -67,7 +67,7 @@ export function readAccounts(raw: unknown): readonly AccountFacts[] | Blocked {
 const states: Readonly<Record<Exclude<AccountFacts["state"], "ready">, (label: string) => Words>> = {
   missing: label => ({ zh: `钥匙串里没有“${label}”的密钥。`, en: `The keychain has no key for “${label}”.` }),
   unchecked: label => ({ zh: `还没有检查过“${label}”能不能用。`, en: `“${label}” hasn't been checked yet.` }),
-  refused: label => ({ zh: `服务商不接受“${label}”的密钥，它可能已被删除或过期。`, en: `The provider refuses the key of “${label}”. It may have been deleted or have expired.` }),
+  refused: label => ({ zh: `服务商拒绝了“${label}”的密钥，该密钥可能已被删除或过期。`, en: `The provider rejected the key for “${label}”. It may have been deleted or expired.` }),
 };
 
 const beyond = {

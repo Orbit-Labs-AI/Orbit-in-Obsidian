@@ -8,9 +8,13 @@ Orbit works with your notes before any model is connected. When you want Alphain
 
 Use this section when adding a model account for the first time or replacing a key.
 
-Press **Connect an account**, choose a **Provider** (Anthropic, OpenAI, or Google), enter a **Name of the account**, paste your **API key**, and press **Connect**. Subscriptions are shown in the same window but cannot be used: Claude subscription is blocked by Anthropic's terms, and ChatGPT subscription and Google AI Ultra subscription are not registered for Orbit.
+Press **Connect an account**, choose a **Provider**, enter an **Account name**, paste your **API key**, and press **Connect**. You can add several accounts at one provider and choose which one pays. Only the member who added an account or local model server can use it on this device. Never paste a sign-in code, token or subscription login into a key field.
 
 Orbit stores the key in this device's keychain, never in the vault, and never syncs it. The key goes only to its own provider. Right after saving, Orbit checks it by asking the provider to list models, which costs nothing but cannot show remaining credit. On a phone or tablet, Anthropic requests also send the required direct-browser header. Until the provider accepts the key, the row stays **Not checked yet**, **No key in the keychain**, or **The provider refuses this key** with the reason beside it; press **Check again** to retry, **Rename** and **Save** to rename it, or **Enter another key** and **Save and check** to replace it. Replacing a key ends the old key and any earlier permission to send through it.
+
+**Use a Pi subscription on a computer.** Install Pi 1.12 or later. Under **Other agent programs**, press **Check again**. Under **Add a Pi subscription**, choose **ChatGPT (Codex)**, **GitHub Copilot** or **Google AI Ultra**. Run the command shown for your profile in a terminal. Sign in with Pi, then press **Check sign-in** in Orbit. Read the notice, press **Connect**, and choose a model when asking `@Pi`. This does not sign AlphainO in or pass it a token.
+
+Each profile uses its own Pi directory outside the vault, separate from your usual Pi settings. You can add a second profile at the same provider. **Select and check** switches profiles and requires a new agreement. To sign out, run the logout command shown for that profile and check again. **Disconnect** stops Orbit from using Pi without signing you out. A missing sign-in never triggers a switch to an API key.
 
 ## Choose model and thinking level
 
@@ -40,10 +44,10 @@ When you have several accounts at one provider, press Pay with on the row you wa
 
 ## When a model can't be used
 
-Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change the limit**, **Choose a model**, or Pay with.
+Before anything leaves, the top of **Model and accounts** explains what stops AlphainO from answering in one sentence, with its way out beside it: **Connect an account**, **Check again**, **Enter another key**, **Read and decide**, **Change limit**, **Choose a model**, or Pay with.
 
 ## Remove an account and its key
 
 Remove an account when you no longer want this device to keep its key.
 
-Press **Remove** on the account row, read the warning, and confirm with the Remove button naming that account. The account stops immediately, ongoing requests stop, and the key is deleted from this device's keychain. No other account steps in by itself. If the keychain refuses to delete the key, the row stays **Being removed** and offers **Remove it once more** until it is gone. An agent can finish removal only after the key is gone. The key remains valid at the provider, so delete it on the provider's website if you no longer need it.
+Press **Remove** on the account row, read the warning, and confirm with the Remove button naming that account. The account stops immediately, ongoing requests stop, and the key is deleted from this device's keychain. No other account steps in by itself. If the keychain refuses to delete the key, the row stays **Being removed** and offers **Try removing again** until it is gone. An agent can finish removal only after the key is gone. The key remains valid at the provider, so delete it on the provider's website if you no longer need it.

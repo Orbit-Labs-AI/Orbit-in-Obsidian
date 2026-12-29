@@ -32,7 +32,7 @@ const words = {
   excerpt: ["这里只显示部分内容。请先在笔记中核对原处。", "Only part of the note is shown. Check the original place in the note before deciding."],
   found: ["回答在这里", "It is there"],
   absent: ["回答不在这里", "It isn’t there"],
-  confirm: ["确认只会更新这里的记录，不会改动笔记。", "Confirming changes this record only, not the note."],
+  confirm: ["确认只会更新这里的记录，不会修改笔记。", "Confirming changes this record only, not the note."],
   undone: ["回答已撤销", "The answer was taken back"],
   dropped: ["回答已丢弃", "The answer was thrown away"],
   asks: ["等你决定", "Waits for your decision"],
@@ -45,8 +45,8 @@ const words = {
   busy: ["笔记正忙，请稍后重试。", "The note is busy. Try again."],
   reopen: ["暂时无法访问笔记。请重新打开笔记后重试。", "The note is unavailable. Reopen it and try again."],
   retry: ["暂时无法撤销这份回答。请稍后重试。", "Undo is unavailable right now. Try again."],
-  over: ["位置在“{over}”下方；这部分不会改动", "The place is below “{over}”, which stays as it is"],
-  beside: ["回答会放在这段文字下方；这段文字不会改动", "The answer goes below this passage, which stays as it is"],
+  over: ["位置在“{over}”下方；这部分不会修改", "The place is below “{over}”, which stays as it is"],
+  beside: ["回答会放在这段文字下方；这段文字不会修改", "The answer goes below this passage, which stays as it is"],
   goes: ["将删去的文字", "This will be removed"],
   comes: ["将写入的文字", "This will stand there instead"],
   writes: ["将写入的文字", "This will be written there"],
@@ -59,7 +59,7 @@ const words = {
 } as const satisfies Record<string, Words>;
 const presses = {
   replace: [["替换原文", "Replace the passage"], ["用未完成的回答替换原文", "Replace the passage with partial answer"]],
-  review: [["核对后替换", "Review replacement"], ["核对后用未完成的回答替换", "Review partial replacement"]],
+  review: [["核对后替换", "Compare and replace"], ["核对后用未完成的回答替换", "Compare and replace with partial answer"]],
   reviewed: [["替换现在的文字", "Replace what stands there now"], ["用未完成的回答替换现在的文字", "Replace what stands there with partial answer"]],
   below: [["插入段落下方", "Insert below the paragraph"], ["把未完成的回答插入段落下方", "Insert partial answer below the paragraph"]],
   end: [["加到笔记末尾", "Add at the end of the note"], ["把未完成的回答加到笔记末尾", "Add partial answer at the end of the note"]],

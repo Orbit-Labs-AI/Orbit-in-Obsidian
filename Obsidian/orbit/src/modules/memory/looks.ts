@@ -133,7 +133,7 @@ export function sourceLooks(context: Context) {
       else if (old.read !== value.read || old.is !== value.is) tx.change(looks, look, value);
     }
   }
-  return { check, setLook: set };
+  return { check, setLook: set, placeNow: places.placeNow };
 }
 
 export type CheckSources = ReturnType<typeof sourceLooks>["check"];

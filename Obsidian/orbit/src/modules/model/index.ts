@@ -5,6 +5,7 @@ import { connected, connecting } from "../../contracts/auth.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { surroundings } from "../../contracts/services.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Words } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
 import { spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
@@ -35,6 +36,7 @@ interface LoadedSupply {
 }
 
 export default implement(modelModule, async context => {
+  const mine = belongsTo(context), paying = (look: Look) => [...look.all(payers)].filter(mine), ownServers = (look: Look) => [...look.all(servers)].filter(mine);
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
   let person: Stay | undefined;
@@ -83,7 +85,7 @@ export default implement(modelModule, async context => {
   const factsFrom = (look: Look, accounts: readonly AccountFacts[] | Blocked, catalogue: Catalogue, work: Work): Facts => {
     for (const row of ["model", personSettings("model", context.workspace.kind === "solo", context.me)]) if (row) look.get(settings, row);
     look.get(deviceSettings, "model");
-    return { ...catalogueFacts(catalogue), accounts, choice: choiceOf(look.get(choices, choiceFor(work))) ?? undefined, payers: [...look.all(payers)], servers: [...look.all(servers)], longest: context.setting(longestAnswer) };
+    return { ...catalogueFacts(catalogue), accounts, choice: choiceOf(look.get(choices, choiceFor(work))) ?? undefined, payers: paying(look), servers: ownServers(look), longest: context.setting(longestAnswer) };
   };
   const monthFrom = (look: Look, all: readonly LoadedSupply[]): { readonly limit: number; readonly used: number | null; readonly problem: "absent" | "failed" } => {
     const here = look.get(deviceSettings, "model")?.values[monthLimit.id], said = context.setting(monthLimit), { normal } = monthLimit;
@@ -155,13 +157,13 @@ export default implement(modelModule, async context => {
       async listAccounts({ provider }, eye) {
         const accounts = accountsFrom(await sources(), eye);
         if ("why" in accounts) return { accounts: [], blocked: accounts };
-        const all = accountsOf(accounts, [...eye.all(payers)]).filter(one => provider === undefined || one.provider === provider);
+        const all = accountsOf(accounts, paying(eye)).filter(one => provider === undefined || one.provider === provider);
         return { accounts: all.map(one => ({ ...one, usedUp: isUsedUp(eye, one.account) })), blocked: null };
       },
       async listUsage(_, eye) {
         const [all, catalogue] = await Promise.all([sources(), catalogueOr()]), accounts = accountsFrom(all, eye), { month, lines } = spent(eye);
         const names = new Map<string, string>("why" in catalogue ? [] : catalogue.providers.flatMap(({ id, models }) => models.map(one => [`${id}/${one.id}`, one.name] as const)));
-        const own = [...eye.all(servers)], labels = new Map(["why" in accounts ? [] : accounts, own.map(ownAccount)].flat().map(one => [one.account, one.label] as const));
+        const own = ownServers(eye), labels = new Map(["why" in accounts ? [] : accounts, own.map(ownAccount)].flat().map(one => [one.account, one.label] as const));
         for (const { key, models } of own) for (const { id } of models) names.set(`${key}/${id}`, id);
         return {
           month, limit: monthFrom(eye, all).limit, cost: lines.reduce((sum, { cost }) => sum + cost, 0),
@@ -193,9 +195,9 @@ export default implement(modelModule, async context => {
           const accounts = accountsFrom(all, tx);
           if ("why" in accounts) return refuse(accounts.why, accounts.says);
           const found = accounts.find(one => one.account === account) ?? refuse("gone", chooseAccount.refuses.gone);
-          const key = `payer:${found.provider}` as const, { provider, label } = found;
-          if (tx.get(payers, key)) tx.change(payers, key, { account, label });
-          else tx.create(payers, { provider, account, label }, { key });
+          const { provider, label } = found, payer = paying(tx).find(one => one.provider === provider);
+          if (payer) tx.change(payers, payer.key, { account, label });
+          else tx.create(payers, { provider, account, label });
         },
       },
       createConsent: {
@@ -222,7 +224,7 @@ export default implement(modelModule, async context => {
     },
     gives: { "model.accounts": drawAccounts, "model.pick": picker(goOn), "model.terms": reader, "model.month": spendingView, "model.here": door,
       "model.sends": given => { keys = given; },
-      "model.own-servers": look => [...look.all(servers)].map(server => serverWay(server)),
+      "model.own-servers": look => ownServers(look).map(server => serverWay(server)),
       "model.ranker": ranker(() => door), "model.vectors": vectorMaker(() => door),
       "model.used": { used },
     },

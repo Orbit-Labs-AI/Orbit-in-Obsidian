@@ -6,7 +6,7 @@ import { filling } from "../../filling.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { composing, tabbable } from "../../layers.ts";
-import { needing } from "../../needs.ts";
+import { needing, TEXT_PX } from "../../needs.ts";
 import type { Line } from "../../outline.ts";
 import { moveKeys } from "../../rowkeys.ts";
 import { rowset, type RowStay } from "../../rowset.ts";
@@ -25,7 +25,7 @@ export type Sort = { readonly id: string; readonly down: boolean } | null;
 type Look = { readonly widths: Readonly<Record<string, number>>; readonly order: readonly string[] };
 const isLook = (value: unknown): value is Look => typeof value === "object" && value !== null && "widths" in value && typeof value.widths === "object" && "order" in value && Array.isArray(value.order);
 
-const TEXT_PX = 16, NARROW = 34, HIGH = 2.25, LEAST_HIGH = 16, LEAST = 4, READABLE = 6.5, MOST = 80, FIT_MOST = 40, STEP = 1, TITLE = "";
+const NARROW = 37, HIGH = 2.2857, GUTTER_PX = 18, LEAST_HIGH = 18, LEAST = 4.5714, READABLE = 7.4286, MOST = 90, FIT_MOST = 45, STEP = 1.1429, TITLE = "";
 const WORDS = {
   title: ["标题", "Title"], count: ["{count} 项", "{count}"], counts: ["{count} 项，已完成 {done} 项", "{count}, {done} finished"], rest: ["已完成 {count} 项", "{count} finished"], more: ["更多", "More"], unread: ["未读", "Unread"],
 } as const satisfies Record<string, Words>;
@@ -90,7 +90,7 @@ const DenseTable = component({
   const dense = createRef<HTMLElement>(), view = createRef<HTMLElement>(), head = createRef<HTMLElement>();
   const column = state(0), place = state<number | null>(null), held = state(0);
   const facts = steady(() => { const { facts, order: bound } = outer.value, order = bound?.value ?? look.value.order, orderOf = (fact: Fact<Row>) => { const found = order.indexOf(fact.id); return found < 0 ? order.length : found; }; return order.length ? [...facts].sort((a, b) => orderOf(a) - orderOf(b)) : facts; });
-  const needs = needing(ui, dense, em, () => facts.peek(), 1);
+  const needs = needing(ui, dense, em, () => facts.peek(), 1.2);
   const space = derived(() => room.value - (outer.value.actions ? HIGH : 0));
   /** Until a person sets a width, the columns share the place; from then on each keeps its own. */
   const shared = derived(() => shares(facts.value.map(fact => {
@@ -100,7 +100,7 @@ const DenseTable = component({
   const widthOf = (fact: Fact<Row>) => shared.value.facts[facts.value.indexOf(fact)] ?? fact.width / TEXT_PX, titleWidth = derived(() => shared.value.title);
   const up = () => name(column.peek())?.focus();
   const set = rowset({ life, ground, host, props: outer }, {
-    guess: derived(() => Math.round(em.value * (outer.value.dense ? 1.875 : HIGH))), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
+    guess: derived(() => Math.round(em.value * (outer.value.dense ? 2 : HIGH))), lid: () => (head.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", up, stay,
     key(event, line) { if (event.key !== "F2") return false; tabbable(set.rows.element(line.id)!)[0]?.focus(); return true; },
   }), { rows, steps } = set;
   const how = steady<How>(() => { const { name, title, sign, after, belongs, unread, actions, chosen } = outer.value; return { name, title, sign, after, belongs, unread, actions, facts: facts.value, picks: chosen !== undefined }; });
@@ -126,7 +126,7 @@ const DenseTable = component({
       range.selectNodeContents(cell.querySelector(".orbit-table-words") ?? cell);
       let right = range.getBoundingClientRect().right;
       if (belongs) { range.selectNodeContents(belongs); right = Math.max(right, range.getBoundingClientRect().right); }
-      return [right - cell.getBoundingClientRect().left];
+      return [right - cell.getBoundingClientRect().left - (index ? 0 : GUTTER_PX)];
     });
     if (id === undefined || !measured.length) return;
     pull(id, Math.min(FIT_MOST, Math.max(...measured) / em.peek() + 0.75));
@@ -147,7 +147,7 @@ const DenseTable = component({
     column.value = target + 1;
   };
   const order = (index: number) => { const { sort } = outer.peek(), id = idOf(index); if (!sort || id === undefined) return fit(index); const was = sort.peek(); sort.value = was?.id !== id ? { id, down: false } : was.down ? null : { id, down: true }; };
-  const show = (index: number) => { const col = name(index), box = col?.getBoundingClientRect(), frame = view.current!.getBoundingClientRect(), pinned = titleWidth.peek() * em.peek(); if (!box || index === 0) return; if (box.left < frame.left + pinned) view.current!.scrollLeft -= frame.left + pinned - box.left; else if (box.right > frame.right) view.current!.scrollLeft += box.right - frame.right; };
+  const show = (index: number) => { const col = name(index), box = col?.getBoundingClientRect(), frame = view.current!.getBoundingClientRect(), pinned = name(0)!.offsetWidth; if (!box || index === 0) return; if (box.left < frame.left + pinned) view.current!.scrollLeft -= frame.left + pinned - box.left; else if (box.right > frame.right) view.current!.scrollLeft += box.right - frame.right; };
   const onName = (event: KeyboardEvent, index: number) => {
     const way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0, id = idOf(index);
     if (event.metaKey || event.ctrlKey || id === undefined) return;
@@ -210,12 +210,12 @@ const DenseTable = component({
     const { above, below } = rows.span.value, here = steps.here(), width = titleWidth.value, line = place.value === null ? null : width + own.slice(0, place.value - 1).reduce((sum, fact) => sum + widthOf(fact), 0);
     const guard = (ref: typeof steps.before) => createElement("i", { ...at("guard"), ref, tabIndex: list_.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
     const names = [{ id: TITLE, name: WORDS.title as Words, end: false }, ...own];
-    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }), ref: dense },
+    return createElement("div", { ...stemming(at("dense"), "orbit-stems"), ...stems({ folds: set.foldable.value, picks: chosen !== undefined, signs: how.value.sign !== undefined, slim: false }), ref: dense, style: { "--orbit-gutter": `${GUTTER_PX}px` } },
       createElement("span", { class: "orbit", id: idOfUi("label"), hidden: true }, say(label)),
       guard(steps.before),
       createElement("div", {
         ...at("view"), ref: view, role: "treegrid", "aria-labelledby": idOfUi("label"), "aria-rowcount": list_.length + 1, "aria-colcount": names.length, "aria-multiselectable": chosen ? true : undefined,
-        style: { maxBlockSize: high.value ? `${high.value}px` : null, "--orbit-columns": [width, ...own.map(widthOf), ...actions ? [HIGH] : []].map(one => `${one}em`).join(" ") },
+        style: { maxBlockSize: high.value ? `${high.value}px` : null, "--orbit-columns": [`calc(${width}em + var(--orbit-gutter))`, ...[...own.map(widthOf), ...actions ? [HIGH] : []].map(one => `${one}em`)].join(" ") },
         ...set.on, onKeyDown, onScroll: sides,
       },
       createElement("div", { ...at("head"), ref: head, role: "row", "aria-rowindex": 1 },
@@ -224,7 +224,7 @@ const DenseTable = component({
         },
         createElement("span", { ...at("words"), ...index > 0 ? { "data-fact": one.id } : {} }, say(one.name), sort?.value?.id === one.id && createElement(Icon, { name: sort.value.down ? "arrow-down" : "arrow-up" })),
         createElement("i", { ...at("edge"), onClick: (event: Event) => event.stopPropagation(), onDblClick: () => fit(index) }))),
-        line !== null && createElement("i", { ...at("place"), key: "\nplace", style: { insetInlineStart: `${line}em` } })),
+        line !== null && createElement("i", { ...at("place"), key: "\nplace", style: { insetInlineStart: `calc(${line}em + var(--orbit-gutter))` } })),
       createElement("div", { ...at("body"), ref: rows.body, role: "rowgroup" },
         createElement("i", { ...at("fill"), key: "\nabove", ref: rows.above, "aria-hidden": "true", style: { blockSize: `${above}px` } }),
         set.drawn().map(({ index, away }) => { const line = list_[index]!; return createElement(LineView, { key: line.id, line, index, away, stop: index === here, chosen: chosen && line.row !== null ? chosen.value.has(line.id) : null, asked: set.asked.value === line.id, how: how.value, doing }); }),
@@ -271,7 +271,8 @@ export const Table = component({
     const narrow = room.value > 0 && room.value < NARROW;
     return createElement("div", { ...ui.at(undefined, { narrow, edges: narrow ? undefined : edges.value, opens: props.onOpen !== undefined, dense: props.dense }), ref: root },
       narrow
-        ? list({ ...props, sort: undefined, order: undefined, stay } as unknown as ListProps<Row>)
+        /* A narrow row shows its last facts, and of a table a day or a number tells more than a word. */
+        ? list({ ...props, facts: props.facts.toSorted((a, b) => Number(a.end ?? false) - Number(b.end ?? false)), sort: undefined, order: undefined, stay } as unknown as ListProps<Row>)
         : [
             createElement(DenseTable, { key: "dense", outer: ui.props as Live<DenseGiven>, at: ui.at, idOfUi: ui.id, say: ui.say, em, room, high, look, edges, stay, keep }),
             createElement("i", { ...ui.at("more"), key: "more", "aria-hidden": "true" }),

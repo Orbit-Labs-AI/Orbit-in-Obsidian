@@ -139,7 +139,7 @@ test("mermaid stays for GitHub and becomes the drawn picture for plain, else cod
   const drawn = travel(source, { ...plain, drawn: () => "assets/chart-1.svg" });
   assert.equal(drawn.text, "Before\n\n![Diagram](assets/chart-1.svg)\n\nAfter\n");
   assert.deepEqual(drawn.diagrams, []);
-  assert.equal(travel(source, { ...plain, language: "zh", drawn: () => "assets/chart-1.svg" }).text, "Before\n\n![图表](assets/chart-1.svg)\n\nAfter\n");
+  assert.equal(travel(source, { ...plain, language: "zh", drawn: () => "assets/chart-1.svg" }).text, "Before\n\n![示意图](assets/chart-1.svg)\n\nAfter\n");
   const kept = travel(source, { ...plain, drawn: () => null });
   assert.equal(kept.text, source);
   assert.equal(kept.diagrams.length, 1);

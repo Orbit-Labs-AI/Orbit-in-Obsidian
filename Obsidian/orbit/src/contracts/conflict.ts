@@ -45,7 +45,7 @@ function keepIdentity<const F extends Fields>(fields: F) {
 }
 
 const choice = keepIdentity({ take, selected: sum });
-const review = text(256, { en: "Review token from sync.read-conflict, for these exact versions", zh: "由 sync.read-conflict 返回、只适用于所见版本的核对凭据" });
+const review = text(256, { en: "Review token from sync.read-conflict, for these exact versions", zh: "由 sync.read-conflict 返回、只适用于所见版本的核对令牌" });
 export type ConflictKey = Of<typeof conflict>;
 export type ConflictIssue = Of<typeof issue>;
 export type ConflictChoice = Of<typeof choice>;
@@ -56,8 +56,8 @@ export const conflicts = collection({
 });
 export const conflictReceipts = collection({
   id: "sync.conflict-receipts", feature: "sync.conflict-safe-choice", place: "device",
-  name: { en: "Choices on this device", zh: "本机的冲突选择" },
-  key: { key: key("conflict-receipt", { en: "Local receipt", zh: "本机保存进度" }) }, fields: {
+  name: { en: "Choices on this device", zh: "这台设备的冲突选择" },
+  key: { key: key("conflict-receipt", { en: "Device receipt", zh: "这台设备的保存进度" }) }, fields: {
     intent: shape({ review, choice, before: orNull(sum), after: orNull(sum), request: maybe(sum) }), stage: one("prepared", "saved"), binding: maybe(sum), actor: maybe(sum), guarded: maybe(flag()),
   },
 });
@@ -107,7 +107,7 @@ export const readConflict = operation({
 export const resolveFileConflict = operation({
   id: "sync.resolve-conflict", feature: "sync.conflict-safe-choice", does: "reach", agent: "asks", resumes: true,
   name: { en: "Resolve a file conflict", zh: "解决文件冲突" },
-  what: { en: "Changes only the reviewed part. Records the choice even when the file stays the same.", zh: "只改动已核对的部分。即使文件内容不变，也会记下选择。" },
+  what: { en: "Changes only the reviewed part. Records the choice even when the file stays the same.", zh: "只修改已核对的部分。即使文件内容不变，也会记下选择。" },
   input: shape({ conflict, review, take }),
   output: shape({ conflict, changed: flag(), state: one("chosen", "competing") }),
   refuses: { stale: conflictHelp.changed, denied: conflictHelp.denied, waiting: conflictHelp.waiting, busy: conflictHelp.busy, full: conflictHelp.full },
@@ -119,7 +119,7 @@ const saveName = { en: "Keep both versions or their reviewed choice", zh: "保�
 export const recordConflict = operation({
   id: "sync.record-conflict", feature: "sync.conflict-records", does: "write", agent: "may",
   name: saveName,
-  what: { en: "Records only a pending comparison or a confirmed save from this device.", zh: "只登记本机正在核对的两版内容或已确认写入的选择。" },
+  what: { en: "Records only a pending comparison or a confirmed save from this device.", zh: "只登记这台设备正在核对的两版内容或已确认写入的选择。" },
   input: keepIdentity({ conflict: shared, step: one("open", "choose") }), writes: [writes(conflicts, { create: true, fields: ["choice"] })],
   example: { input: { conflict: "conflict:plan", step: "open" } },
   says: (_, language) => saveName[language],
@@ -127,7 +127,7 @@ export const recordConflict = operation({
 export const keepConflictReceipt = operation({
   id: "sync.keep-conflict-receipt", feature: "sync.conflict-safe-choice", does: "write", silent: true, agent: "never",
   name: { en: "Remember where a choice stopped", zh: "记下选择进行到哪一步" },
-  what: { en: "Keeps the pending write on this device so a retry cannot apply it twice.", zh: "在本机记下待完成的写入，避免重试时重复应用。" },
+  what: { en: "Keeps the pending write on this device so a retry cannot apply it twice.", zh: "在这台设备上记下待完成的写入，避免重试时重复应用。" },
   input: keepIdentity({ conflict, step: one("prepared", "saved") }),
   writes: [writes(conflictReceipts, { create: true, fields: ["intent", "stage", "binding", "actor", "guarded"] })],
   example: { input: { conflict: "local-conflict:draft", step: "prepared" } },

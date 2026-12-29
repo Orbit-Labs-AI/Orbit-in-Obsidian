@@ -4,10 +4,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { requests } from "../../../src/contracts/agent.ts";
-import { probes } from "../../../src/contracts/crew.ts";
+import { probes, scanPrograms, type PiSelection } from "../../../src/contracts/crew.ts";
 import { createTask, listTasks } from "../../../src/contracts/task.ts";
 import { outside } from "../../../src/contracts/tool.ts";
 import { contract, give, implement, type Module, type Speaker } from "../../../src/kernel/index.ts";
+import { folderFor, piOwner, selectPi } from "../../../src/modules/agent/pi-profile.ts";
+import { programLines } from "../../../src/modules/agent/programs-view.ts";
 import { LINE } from "../alphaino/harbour.ts";
 import { begun, desk, gone, type Desk } from "./program-lab.ts";
 
@@ -46,9 +48,93 @@ async function doorway(t: TestContext) {
   return { calls, opened, part };
 }
 
+const select = (at: Desk, pi: PiSelection) => at.real(at.orbit.me.call(scanPrograms, { kinds: ["pi"], pi }, { press: at.orbit.press() }));
+const checks = (at: Desk) => at.seen().flatMap(one => one.checked?.includes("auth") ? [one.checked] : []);
+
+test("Pi checks a subscription locally, asks only its own model and stops on sign-out without falling back", { tags: ["agent.programs"] }, async t => {
+  const at = await desk(t, { isTeam: true });
+  await at.install("pi");
+  at.acts("plan");
+  await select(at, { slot: 1, add: "openai-codex" });
+  const profile = await at.about("pi"), dir = checks(at)[0]?.[1];
+  assert.match(dir ?? "", /^~\/\.orbit-pi-[a-z0-9]{20}$/);
+  assert.deepEqual(checks(at)[0], ["--agent-dir", dir, "auth", "check", "--provider", "openai-codex", "--json", "--no-refresh"]);
+  assert.deepEqual(profile.models.map(one => one.model), ["openai-codex/pro"]);
+  assert.equal(profile.signIn, "in");
+  await at.connect("pi");
+  const wish = { model: "openai-codex/pro", thinking: "high" };
+  const request = await at.ask("pi", "scoped", { wish });
+  assert.equal(await at.sends(request), null);
+  assert.deepEqual(await at.over(request), ["answered", null]);
+  assert.deepEqual(last(at).args?.slice(0, 2), ["--agent-dir", dir]);
+  assert.equal(JSON.stringify(found(at, "input")).includes(dir!), false);
+  at.acts("key");
+  const start = at.starts(), after = await at.ask("pi", "signedout", { wish });
+  assert.equal(await at.sends(after), null);
+  assert.equal((await at.over(after))[1], "signed-out");
+  assert.equal(at.starts(), start);
+  assert.equal((await at.about("pi")).signIn, "out");
+  assert.equal((await at.about("pi")).connected, false);
+});
+
+test("a Pi slot never selects the same folder for a different member or device, and a colleague cannot spend it", { tags: ["agent.programs"] }, async t => {
+  const profile = selectPi(null, { slot: 1, add: "openai-codex" });
+  const home = (me: string, device: string) => folderFor(piOwner({ me, device }), profile);
+  assert.equal(new Set([home("ada", "desk"), home("bob", "desk"), home("ada", "other")]).size, 3);
+  const at = await desk(t, { isTeam: true });
+  await at.install("pi");
+  at.acts("plan");
+  await select(at, { slot: 1, add: "openai-codex" });
+  await at.connect("pi");
+  const before = at.seen().length;
+  const denied = await at.real(at.port().offer(await at.ask("pi", "other-member", { asker: "bob", wish: { model: "openai-codex/pro", thinking: "high" } })));
+  assert.equal("cannot" in denied && denied.cannot, "not-trusted");
+  assert.equal(at.seen().length, before);
+});
+
+test("two Pi profiles at one provider keep separate sign-ins and switching voids the old consent", { tags: ["agent.programs"] }, async t => {
+  const at = await desk(t);
+  await at.install("pi");
+  at.acts("plan");
+  await select(at, { slot: 1, add: "openai-codex" });
+  await at.connect("pi");
+  const first = await at.about("pi");
+  await select(at, { slot: 2, add: "openai-codex" });
+  const second = await at.about("pi");
+  assert.notEqual(first.notice.id, second.notice.id);
+  assert.equal(second.connected, false);
+  await select(at, { slot: 1 });
+  const dirs = checks(at).map(args => args[1]);
+  assert.notEqual(dirs[0], dirs[1]);
+  assert.equal(dirs[2], dirs[0]);
+  assert.equal((await at.about("pi")).connected, false);
+});
+
+test("Pi status containing credentials is rejected without forwarding or recording them", { tags: ["agent.programs"] }, async t => {
+  const at = await desk(t);
+  await at.install("pi");
+  at.acts("leak");
+  await select(at, { slot: 1, add: "openai-codex" });
+  const profile = await at.about("pi");
+  assert.equal(profile.signIn, "out");
+  assert.equal(profile.act, "check");
+  const folder = checks(at)[0]![1]!;
+  const rows = programLines({ canRunHere: true, note: null, programs: [profile] }, { folder, profile: selectPi(null, { slot: 1, add: "openai-codex" }) });
+  const current = rows.find(row => row.id === "agent.pi-current");
+  assert.ok(current?.kind === "item" && current.beside?.en.includes(`pi --agent-dir "${folder}" auth login openai-codex`));
+  assert.ok(!JSON.stringify(profile).includes(folder));
+  await assert.rejects(at.connect("pi"), { code: "not-connected" });
+  assert.equal(checks(at).length, 1);
+  const saved: unknown[] = [at.seen(), profile, at.orbit.problems];
+  for (const disk of [at.device.disk, at.device.local]) for (const file of disk.names()) saved.push(disk.peek(file));
+  assert.equal(JSON.stringify(saved).includes("synthetic-private-value"), false);
+});
+
 test("Pi answers over RPC without any tool, on the model that was chosen from its own list", { tags: ["agent.programs"] }, async t => {
   const at = await pi(t), about = await at.about("pi");
-  assert.deepEqual(at.seen().map(({ checked }) => checked), [[...probes.version], [...probes.models]]);
+  const folder = at.seen()[1]!.checked![1]!;
+  assert.match(folder, /^~\/\.orbit-pi-[a-z0-9]{20}$/);
+  assert.deepEqual(at.seen().map(({ checked }) => checked), [[...probes.version], ["--agent-dir", folder, ...probes.models]]);
   assert.equal(about.bounds, "read-only");
   assert.match(about.notice.says.en, /the provider of the model that Pi uses/);
   assert.deepEqual(about.models.map(({ model, levels }) => [model, levels.length]), [["default", 7], ["anthropic/claude-opus-5-6", 7], ["local/small", 1]]);
@@ -58,7 +144,7 @@ test("Pi answers over RPC without any tool, on the model that was chosen from it
   assert.deepEqual(await at.over(request), ["answered", null]);
   assert.match(at.note, /Nine boats pay\./);
   const { args, beside, cwd, pid } = last(at), input = String(found(at, "input"));
-  assert.deepEqual(args, [...ALONE, "--no-tools", "--model", "anthropic/claude-opus-5-6", "--thinking", "high"]);
+  assert.deepEqual(args, ["--agent-dir", folder, ...ALONE, "--no-tools", "--model", "anthropic/claude-opus-5-6", "--thinking", "high"]);
   assert.deepEqual(beside, []);
   assert.ok(input.includes(LINE) && input.includes(request.ask.words));
   const { cost } = at.orbit.me.get(requests, request.ask.request)!;
@@ -78,7 +164,7 @@ test("while Orbit has a door, Pi gets the tools of Orbit and no others, as the r
   assert.equal(await at.sends(request), null);
   assert.deepEqual(await at.over(request), ["answered", null]);
   const start = last(at);
-  assert.deepEqual(start.args, [...ALONE, "--extension", "orbit.mjs", "--tools", "orbit_help,orbit_read,orbit_change"]);
+  assert.deepEqual(start.args, ["--agent-dir", at.seen()[1]!.checked![1], ...ALONE, "--extension", "orbit.mjs", "--tools", "orbit_help,orbit_read,orbit_change"]);
   assert.deepEqual(start.beside, ["orbit.mjs"]);
   if (process.platform !== "win32") assert.deepEqual(found(at, "modes"), ["600"]);
   assert.deepEqual(found(at, "tools"), ["orbit_help", "orbit_read", "orbit_change"]);

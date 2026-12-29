@@ -96,6 +96,7 @@ export function sharedAtPublication(ask: Ask, sent: ReadonlySet<string>, latest:
 const whyInWords: Readonly<Record<ContextSource["why"], string>> = {
   here: "what the question is about",
   chosen: "the person chose it",
+  beside: "a relevant memory, not an instruction",
   parent: "the task or project it belongs to",
   around: "the text around what the question is about",
 };

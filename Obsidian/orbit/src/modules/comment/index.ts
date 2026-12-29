@@ -2,7 +2,7 @@ import { foundComments } from "./found.ts";
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  projectThread, addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
@@ -356,22 +356,6 @@ export function createCommentModule(options: CommentOptions = {}) {
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
       "comment.window": draw,
       comments: {
-        says(item, stay, show) {
-          let last = -1;
-          const update = () => {
-            const ids = new Set<ThreadKey>();
-            for (const row of stay.all(threads)) if (row.on === item && visibleThread(stay, row.thread)) ids.add(row.thread);
-            let n = 0;
-            if (ids.size) for (const one of stay.all(comments)) if (one.thread && ids.has(one.thread)) n += 1;
-            if (n === last) return;
-            last = n;
-            show(n === 0 ? { zh: "评论", en: "Comments" } : n === 1 ? { zh: "1 条评论", en: "1 comment" } : { zh: `${n} 条评论`, en: `${n} comments` });
-          };
-          const stopThreads = stay.live(threads, {}, update);
-          const stopComments = stay.live(comments, {}, update);
-          update();
-          return () => { stopThreads(); stopComments(); };
-        },
         counts(stay, show) {
           let last = "";
           const update = () => {
@@ -399,6 +383,15 @@ export function createCommentModule(options: CommentOptions = {}) {
           const found = thread && stay.get(threads, thread)?.on === item;
           const here = found ? { thread, comment } : comment ? { missingComment: true as const } : {};
           return draw({ ...screen, input: { on: item, embedded: true, ...here } }, stay);
+        },
+        says(item, stay, show) {
+          const tell = () => {
+            const mine = new Map([...stay.all(threads)].filter(row => row.on === item).map(row => [row.thread, row])), said = Map.groupBy([...stay.all(comments)].filter(row => row.thread !== null && mine.has(row.thread)), row => row.thread);
+            const here = [...mine.values()].map(row => projectThread(stay, row, said.get(row.thread) ?? [])).filter(({ thread }) => thread), n = here.reduce((sum, { visible }) => sum + visible.length, 0), over = n > 0 && here.every(({ thread }) => thread!.resolved);
+            show(!n ? { zh: "写评论", en: "Write a comment" } : { zh: `${n} 条评论${over ? "，已解决" : ""}`, en: `${n} ${n === 1 ? "comment" : "comments"}${over ? ", resolved" : ""}` });
+          };
+          const stops = [stay.live(threads, {}, tell), stay.live(comments, {}, tell), stay.rights(tell)];
+          return () => { for (const stop of stops) stop(); };
         },
       },
     },

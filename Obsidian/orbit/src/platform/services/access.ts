@@ -1,6 +1,6 @@
 import { deviceAccess, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { start } from "../../contracts/config.ts";
-import { probes } from "../../contracts/crew.ts";
+import { isPiCheck, piFolder, probes } from "../../contracts/crew.ts";
 import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting } from "../../kernel/index.ts";
 
 type Rule = { net?: string; web?: string; processes?: string };
@@ -169,8 +169,10 @@ export class DeviceAccess {
       };
       return {
         run: async (command, stop) => {
-          const probe = Object.values(probes).some(args => args.length === command.args.length && args.every((arg, i) => arg === command.args[i]))
-            && !command.env && !command.input && !command.cwd;
+          const { args } = command, scoped = args[0] === "--agent-dir" && piFolder(args[1] ?? "");
+          const matches = (expected: readonly string[], at = 0) => args.length === expected.length + at && expected.every((word, i) => args[i + at] === word);
+          const probe = !command.env && !command.input && !command.cwd && (Object.values(probes).some(words => matches(words))
+            || scoped && matches(probes.models, 2) || isPiCheck(args));
           return service.run(command, scope(command.program, stop, probe));
         },
         open: (command, stop) => service.open(command, scope(command.program, stop, false)),
