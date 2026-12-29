@@ -35,6 +35,8 @@ export class DeviceWords implements Unsent {
   readonly #clock: Clock;
   readonly #latest = new Map<string, DraftRecord>();
   readonly #writing = new Map<string, Promise<void>>();
+  readonly #pending = new Set<string>();
+  #refresh: Set<string> | undefined;
   #loaded = false;
 
   constructor(port: EditorDraftPort, clock: Clock) {
@@ -43,7 +45,7 @@ export class DeviceWords implements Unsent {
     this.ready = port.list().then(rows => {
       for (const row of rows) {
         const id = JSON.stringify(row.key);
-        if (!this.#writing.has(id)) this.#latest.set(id, row);
+        if (!this.#pending.has(id)) this.#latest.set(id, row);
       }
       this.#loaded = true;
     });
@@ -58,25 +60,30 @@ export class DeviceWords implements Unsent {
 
   forget(key: DraftKey) {
     const id = JSON.stringify(key);
-    if (!this.#writing.has(id)) this.#latest.delete(id);
+    this.#refresh?.add(id);
+    if (!this.#pending.has(id)) this.#latest.delete(id);
   }
 
   async sync() {
     if (!this.#loaded) await this.ready;
-    const rows = await this.#port.list();
-    const present = new Set<string>();
-    for (const row of rows) {
-      const id = JSON.stringify(row.key);
-      present.add(id);
-      if (!this.#writing.has(id)) this.#latest.set(id, row);
-    }
-    for (const id of [...this.#latest.keys()]) {
-      if (!present.has(id) && !this.#writing.has(id)) this.#latest.delete(id);
+    const local = this.#refresh = new Set(this.#pending);
+    try {
+      const rows = await this.#port.list();
+      if (this.#refresh !== local) return;
+      for (const id of this.#latest.keys()) if (!local.has(id)) this.#latest.delete(id);
+      for (const row of rows) {
+        const id = JSON.stringify(row.key);
+        if (!local.has(id)) this.#latest.set(id, row);
+      }
+    } finally {
+      if (this.#refresh === local) this.#refresh = undefined;
     }
   }
 
   write(key: DraftKey, words: Content | null): Promise<void> {
     const id = JSON.stringify(key);
+    this.#pending.add(id);
+    this.#refresh?.add(id);
     if (words) this.#latest.set(id, { ...words, key, at: new Date(this.#clock.now()).toISOString() });
     else this.#latest.delete(id);
     const busy = this.#writing.get(id);
@@ -97,7 +104,10 @@ export class DeviceWords implements Unsent {
         } catch (error) {
           if (this.#latest.get(id) === sent) throw error;
         }
-        if (this.#latest.get(id) === sent) return;
+        if (this.#latest.get(id) === sent) {
+          this.#pending.delete(id);
+          return;
+        }
       }
     } finally { this.#writing.delete(id); }
   }
@@ -111,6 +121,7 @@ export class DeviceWords implements Unsent {
 
 type Receipt = {
   readonly state: Signal<"waiting" | "failed" | "kept">;
+  pending: Content | null;
   flight?: Promise<void>;
   waiting: Promise<void>;
   wait(): Promise<void>;
@@ -174,22 +185,29 @@ export function keepWords(
   }
   const states = registry.receiptsOf(unsent);
   const receipt: Receipt = states.get(id) ?? {
-    state: signal("kept"), waiting: Promise.resolve(), wait() { return this.waiting; },
-    retry() { if (this.state.peek() === "failed") send(unsent!.read(key) ?? null); },
+    state: signal("kept"), pending: null, waiting: Promise.resolve(), wait() { return this.waiting; },
+    retry() { if (!this.flight && this.state.peek() === "failed") send(this.pending); },
   };
   let old = legacy && keep.read(legacy);
   const send = (words: Content | null) => {
-    receipt.state.value = "waiting";
+    receipt.pending = words;
+    if (receipt.state.peek() !== "failed") receipt.state.value = "waiting";
     states.set(id, receipt);
     const work = unsent.write(key, words);
     if (receipt.flight === work) return true;
     receipt.flight = work;
     const done = work.then(() => {
       if (receipt.waiting !== done) return;
+      delete receipt.flight;
+      receipt.pending = null;
       if (old && legacy && keep.write(legacy, null)) old = undefined;
       receipt.state.value = "kept";
       if (states.get(id) === receipt) states.delete(id);
-    }, () => { if (receipt.waiting === done) receipt.state.value = "failed"; });
+    }, () => {
+      if (receipt.waiting !== done) return;
+      delete receipt.flight;
+      receipt.state.value = "failed";
+    });
     receipt.waiting = done;
     return true;
   };
