@@ -99,6 +99,7 @@ export function moves(pieces: Piece[], note: boolean, work: Work) {
     }
   }
   const edits = new Map<Row, string>(), removed = new Set<Row>()
+  const unchanged = new Map<Row, Row[]>()
   const remove = (rows: Row[]) => { for (const r of rows) removed.add(r) }
   const render = (r: Row) => removed.has(r) ? "" : edits.get(r) ?? r.text
   const moved = new Set([...a.moved.keys(), ...b.moved.keys()])
@@ -110,9 +111,17 @@ export function moves(pieces: Piece[], note: boolean, work: Work) {
     } else {
       const target = (left ?? right)!.row, rows = (left ? b : a).peer.get(r)
       if (!rows || removed.has(target) || edits.has(target) || rows.some(q => q.literal)) continue
-      if (join(rows) === join(block(r))) continue
+      const original = block(r)
+      if (join(rows) === join(original)) {
+        unchanged.set(target, [...original, ...rows])
+        continue
+      }
       if (!rows.length) remove(block(target))
       else edits.set(target, rows.slice(0, rows.findLastIndex(q => q.text.trim()) + 1).map(render).join(""))
+      for (const row of rows) {
+        const copies = unchanged.get(row)
+        if (copies) remove(copies)
+      }
       remove(rows)
     }
     remove(block(r))
