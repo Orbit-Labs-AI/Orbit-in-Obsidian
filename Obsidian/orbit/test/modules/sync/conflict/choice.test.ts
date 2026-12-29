@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { accessModule } from "../../../../src/contracts/access.ts";
 import {
-  conflictCollections, conflictNotes, conflictReceipts, conflicts, keepConflictReceipt, listConflicts, oldConflictWriter,
+  conflictAuthority, conflictCollections, conflictNotes, conflictReceipts, conflicts, keepConflictReceipt, listConflicts, oldConflictWriter,
   readConflict, recordConflict, resolveFileConflict, type ConflictFiles, type ConflictIssue, type ConflictKey, type ConflictLedger,
 } from "../../../../src/contracts/conflict.ts";
 import { type ManagedNotes } from "../../../../src/contracts/docmodel.ts";
@@ -25,7 +25,7 @@ const issue: ConflictIssue = {
 };
 const spec = contract({
   id: "sync", name: { en: "Sync", zh: "同步" }, needs: [accessModule, guardModule], collections: conflictCollections,
-  gives: [conflictRule, conflictNotes], operations: {
+  gives: [conflictAuthority, conflictNotes], operations: {
     readConflict, resolveFileConflict, listConflicts, recordConflict, keepConflictReceipt,
     importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
   },
@@ -118,7 +118,7 @@ async function setup(t: TestContext, options: { draft?: boolean; issue?: Conflic
         },
       }, files);
       review.gives["sync.conflict-notes"](notes);
-      return { operations: { ...part.operations, ...review.operations }, gives: review.gives };
+      return { operations: { ...part.operations, ...review.operations }, gives: { ...review.gives, "sync.conflicts": conflictRule } };
     }) }) },
   ];
   const device = new VaultDevice(world, modules);

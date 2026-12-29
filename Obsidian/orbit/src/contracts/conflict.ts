@@ -2,6 +2,7 @@ import {
   checked, collection, command, dialog, either, event, flag, give, key, list, maybe, moment, one, operation, orNull, service, shape, text, way, whole, writes,
   type By, type Eye, type Fields, type Key, type Name, type Of, type Revision, type Speaker, type Values,
 } from "../kernel/index.ts";
+import { recordRule } from "./access.ts";
 import type { Guard } from "./guard.ts";
 import { managedNotes } from "./docmodel.ts";
 import { fileKey } from "./document.ts";
@@ -66,6 +67,7 @@ export const conflictReceipts = collection({
     intent: shape({ review, choice, before: orNull(sum), after: orNull(sum), request: maybe(sum) }), stage: one("prepared", "saved"), binding: maybe(sum), actor: maybe(sum), guarded: maybe(flag()),
   },
 });
+export const conflictAuthority = { ...recordRule(conflicts, "owner"), id: "sync.conflicts" } as const;
 export const conflictCollections = [conflictReceipts, conflicts] as const;
 export const conflictEvents = [
   event({ id: "sync.conflict-chosen", feature: "sync.conflict-safe-choice", name: { en: "A version was chosen", zh: "已作出选择" }, of: conflicts, is: "changed", fields: ["choice"] }),

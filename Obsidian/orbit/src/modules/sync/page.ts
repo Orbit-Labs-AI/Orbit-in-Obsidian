@@ -1,3 +1,4 @@
+import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
 import { gitCarries, heldActions, heldPage, syncChoose, syncHeld, syncNow, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
@@ -118,7 +119,11 @@ export const page: Draw = (screen, stay) => {
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       return h(Page, {
         title, ...status.by.length && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        tools: [through && !troubled(status)?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting })],
+        tools: [!!status.conflicts && h(Button, {
+          key: "conflicts", icon: "git-compare", tone: "main",
+          label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
+          onPress: attempt(() => stay.call(showConflicts, {})),
+        }), through && !troubled(status)?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting })],
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
       !status.by.length && none(computer),

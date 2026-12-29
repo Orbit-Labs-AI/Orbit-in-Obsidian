@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { canvasTurn, watchCanvases } from "../../../src/platform/pages/canvas.ts";
 
-const tags = ["sync.open-canvas-merge"];
 const path = "Workshop.canvas";
 const card = (id: string, text = id) => ({ id, type: "text", text });
 const scene = (...nodes: ReturnType<typeof card>[]) => ({ nodes, edges: [] });
@@ -29,7 +28,7 @@ function board() {
   return { view, node, canvas, base, now, remote, history, workspace, events: () => events };
 }
 
-test("a card still in its editor joins the incoming nodes, and undo and redo only change the local drawing", { tags }, () => {
+test("a card still in its editor joins the incoming nodes, and undo and redo only change the local drawing", { tags: ["sync.open-canvas-merge"] }, () => {
   const b = board();
   b.node.isEditing = true;
   const next = canvasTurn(b.workspace, path, JSON.stringify(b.base));
@@ -45,7 +44,7 @@ test("a card still in its editor joins the incoming nodes, and undo and redo onl
   assert.equal(b.events(), 1);
 });
 
-test("a colleague's change of the same card stays in every undo step and a deleted card stays out", { tags }, () => {
+test("a colleague's change of the same card stays in every undo step and a deleted card stays out", { tags: ["sync.open-canvas-merge"] }, () => {
   const b = board();
   b.now.nodes[0]!.text = "my revision";
   const turn = canvasTurn(b.workspace, path, JSON.stringify(b.base));
@@ -56,7 +55,7 @@ test("a colleague's change of the same card stays in every undo step and a delet
   }
 });
 
-test("a drag, composition, unsupported editor or changed snapshot cannot be replaced", { tags }, () => {
+test("a drag, composition, unsupported editor or changed snapshot cannot be replaced", { tags: ["sync.open-canvas-merge"] }, () => {
   const b = board();
   const turn = () => canvasTurn(b.workspace, path, JSON.stringify(b.base));
   b.canvas.isDragging = true;
@@ -74,7 +73,7 @@ test("a drag, composition, unsupported editor or changed snapshot cannot be repl
   assert.throws(turn, { code: "busy" });
 });
 
-test("an incoming canvas carries late words through native reload and uninstall restores the view", { tags }, () => {
+test("an incoming canvas carries late words through native reload and uninstall restores the view", { tags: ["sync.open-canvas-merge"] }, () => {
   const b = board(), old = b.view.setViewData;
   const stop = watchCanvases(b.workspace);
   b.node.isEditing = true;

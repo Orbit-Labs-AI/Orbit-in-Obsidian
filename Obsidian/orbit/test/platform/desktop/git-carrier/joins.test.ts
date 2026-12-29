@@ -4,11 +4,10 @@ import { checksum, type JoinConflicts } from "../../../../src/contracts/conflict
 import { shared } from "./two.ts";
 import { simpleGuard } from "./simple-guard.ts";
 
-const tags = ["sync.conflict-records", "sync.merge-text"];
 const path = "Plan.md";
 const text = (b: Uint8Array | null) => b && Buffer.from(b).toString();
 
-test("if recording fails after a landing, the old common version and both sides survive restart until the record exists", { tags }, async t => {
+test("if recording fails after a landing, the old common version and both sides survive restart until the record exists", { tags: ["sync.conflict-records", "sync.merge-text"] }, async t => {
   const space = await shared(t);
   const events: string[] = [];
   let ready = false;
@@ -40,7 +39,7 @@ test("if recording fails after a landing, the old common version and both sides 
 });
 
 for (const deleted of ["here", "there"]) {
-  test("editing a note deleted " + deleted + " goes through both policies and the join, never one-sided delivery", { tags }, async t => {
+  test("editing a note deleted " + deleted + " goes through both policies and the join, never one-sided delivery", { tags: ["sync.conflict-records", "sync.merge-text"] }, async t => {
     const space = await shared(t), events: string[] = [];
     const a = await space.add("A", {
       guard: { ...simpleGuard,
@@ -69,7 +68,7 @@ for (const deleted of ["here", "there"]) {
   });
 }
 
-test("a late edit at the landing point is never overwritten or sent as a completed join", { tags }, async t => {
+test("a late edit at the landing point is never overwritten or sent as a completed join", { tags: ["sync.conflict-records", "sync.merge-text"] }, async t => {
   const space = await shared(t);
   const a = await space.add("A", {
     async join(_, __, turn) {

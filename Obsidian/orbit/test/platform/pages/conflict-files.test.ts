@@ -7,7 +7,6 @@ import { digest, type Pages } from "../../../src/kernel/index.ts";
 import { conflictAccess } from "../../../src/platform/pages/conflict-files.ts";
 import { watchCopies } from "../../../src/platform/obsidian-sync/borrowed.ts";
 
-const tags = ["sync.conflict-copies"];
 const draft = "01234567-89ab-4def-8123-456789abcdef";
 const by = { person: "ada" };
 const encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -49,7 +48,7 @@ function setup(path: string, text = "a") {
   return { signal, stop, service, disk, edited, drafts, inspect, replace };
 }
 
-test("the native Sync log, not a lookalike name or an old entry, attests a conflict copy", { tags }, () => {
+test("the native Sync log, not a lookalike name or an old entry, attests a conflict copy", { tags: ["sync.conflict-copies"] }, () => {
   let tell = () => {}, now = 100, released = 0;
   const note = "Plan.md", record = { info: "Conflicted copy stored", type: "merge", file: note, ts: now };
   const native = {
@@ -72,7 +71,7 @@ test("the native Sync log, not a lookalike name or an old entry, attests a confl
   assert.equal(watchCopies({}, () => now).has(note), false);
 });
 
-test("a preserved binary uses a portable, bounded name and verifies bytes without overwriting another copy", { tags }, async () => {
+test("a preserved binary uses a portable, bounded name and verifies bytes without overwriting another copy", { tags: ["sync.conflict-copies"] }, async () => {
   const path = "Notes/" + "海".repeat(72) + ".bin";
   const s = setup(path);
   const data = new Uint8Array([0, 255, 4, 7]); s.disk.set(path, data);
@@ -90,7 +89,7 @@ test("a preserved binary uses a portable, bounded name and verifies bytes withou
   s.stop();
 });
 
-test("the live note, composition and a late edit decide what can be replaced; a failed backup changes nothing", { tags }, async () => {
+test("the live note, composition and a late edit decide what can be replaced; a failed backup changes nothing", { tags: ["sync.conflict-copies"] }, async () => {
   const s = setup("Meeting.md", "today\r\n");
   s.edited.typed = "typed";
   const now = await s.inspect();
@@ -110,7 +109,7 @@ test("the live note, composition and a late edit decide what can be replaced; a 
   s.stop();
 });
 
-test("only a bound local record can be dismissed, and a disconnected join cannot manufacture a landing", { tags }, async () => {
+test("only a bound local record can be dismissed, and a disconnected join cannot manufacture a landing", { tags: ["sync.conflict-copies"] }, async () => {
   const s = setup("Note.md");
   const raw = s.drafts.get(draft)!;
   await assert.rejects(s.service.dismissLocal!(draft, digest(raw + " "), s.signal));

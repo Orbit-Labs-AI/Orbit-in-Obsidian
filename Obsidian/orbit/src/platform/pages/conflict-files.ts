@@ -3,6 +3,7 @@ import { checksum, conflictHelp, type ConflictFiles, type ConflictVersion, type 
 import { portable, type Guard } from "../../contracts/guard.ts";
 import { digest, Refusal, type Pages } from "../../kernel/index.ts";
 import type { Protection } from "../host/protection.ts";
+import { readVaultBytes } from "../services/files.ts";
 import { watchCopies } from "../obsidian-sync/borrowed.ts";
 import { canvasTurn, watchCanvases } from "./canvas.ts";
 import type { ClashStore } from "./clash.ts";
@@ -102,7 +103,7 @@ export function conflictAccess(host: Host): ConflictAccess {
       if (await vault.adapter.exists(path)) throw busy();
       return { by: source, sum: null, bytes: null };
     }
-    let bytes = new Uint8Array(await vault.readBinary(file));
+    let bytes = await readVaultBytes(vault, file);
     if (note.test(path)) {
       if (pages.panes(path).some(pane => pane.composing)) throw busy();
       const raw = await pages.turn(path, { is: "orbit", by, module: "sync" }, now => ({ write: null, then: () => now.raw }), signal);
@@ -131,7 +132,7 @@ export function conflictAccess(host: Host): ConflictAccess {
       if (allowed().privacy(path) !== check().privacy(name)) throw denied();
       if (await vault.adapter.exists(name, false)) {
         const existing = vault.getFileByPath(name);
-        if (existing?.path === name && same(bytes, new Uint8Array(await vault.readBinary(existing)))) {
+        if (existing?.path === name && same(bytes, await readVaultBytes(vault, existing))) {
           check(); allowed();
           return { path: name, sum: version.sum };
         }
@@ -141,7 +142,7 @@ export function conflictAccess(host: Host): ConflictAccess {
       try { await vault.createBinary(name, bytes.buffer); }
       catch (error) { if (await vault.adapter.exists(name)) continue; throw error; }
       const saved = vault.getFileByPath(name);
-      if (!saved || !same(bytes, new Uint8Array(await vault.readBinary(saved)))) throw changed();
+      if (!saved || !same(bytes, await readVaultBytes(vault, saved))) throw changed();
       check(); allowed();
       return { path: name, sum: version.sum };
     }
@@ -179,7 +180,7 @@ export function conflictAccess(host: Host): ConflictAccess {
             if (!saved) return false;
           } finally { release?.(); }
         } else {
-          const disk = new Uint8Array(await vault.readBinary(file));
+          const disk = await readVaultBytes(vault, file);
           const turn = board.test(path) ? canvasTurn(workspace, path, decode.decode(disk)) : undefined;
           if (!same(before, turn ? encode.encode(turn.live) : disk) || file.path !== path) return false;
           check();
