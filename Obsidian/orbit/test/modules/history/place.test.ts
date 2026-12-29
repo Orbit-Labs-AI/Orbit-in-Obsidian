@@ -17,8 +17,10 @@ test("highlights a historical change at its shifted position in the current note
   const shown: { path: string; span: { from: number; to: number } | undefined; verified: boolean }[] = [];
   const res = await highlightChange(
     {
-      async show(path, span, current) {
-        shown.push({ path, span, verified: current ? current(now) : false });
+      async show(path, place, how) {
+        const span = place && "from" in place && "to" in place ? place : place && "span" in place ? place.span : undefined;
+        const check = typeof how === "function" ? how : how?.current;
+        shown.push({ path, span, verified: check ? check(now) : false });
       },
     },
     "Projects/Plan.md",

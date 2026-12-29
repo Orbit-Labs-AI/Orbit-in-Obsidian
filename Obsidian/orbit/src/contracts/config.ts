@@ -133,7 +133,7 @@ export const list = <Item = string>(of: SettingType<Item>, max: number): ListTyp
 });
 
 export const places = {
-  general: ["basics", "window"],
+  general: ["basics", "window", "work"],
   features: [],
   sync: ["method", "git"],
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],

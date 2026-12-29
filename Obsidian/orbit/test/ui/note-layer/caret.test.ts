@@ -134,7 +134,7 @@ function makeApp() {
   };
   const clock = fakeClock();
   const life = new Life({ win: signal({} as never), clock, report: err => { throw err; } });
-  const { notes } = openNote({ workspace, vault } as never, life, new Sections());
+  const { notes } = openNote({ workspace, vault } as never, { life, clock: { now: () => 0, after: () => () => undefined }, tab: () => "known" }, new Sections());
   return { workspace, vault, life, notes };
 }
 
