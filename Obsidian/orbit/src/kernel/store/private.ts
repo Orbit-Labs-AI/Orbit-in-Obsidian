@@ -34,8 +34,8 @@ function isDiskFull(error: unknown): boolean {
 }
 
 const writeFailure = (error: unknown): Refusal => error instanceof Refusal ? error : isDiskFull(error)
-  ? new Refusal("full", { en: "There is not enough storage space on this device to save this file. Free space and try again.", zh: "这台设备的存储空间不足，无法保存此文件。请腾出空间后重试。" })
-  : new Refusal("failed", { en: "Orbit could not save this private file.", zh: "Orbit 无法保存此私密文件。" });
+  ? new Refusal("full", { en: "There is not enough storage space on this device to save this file. Free space and try again.", zh: "这台设备的存储空间不足，无法保存这个文件。请腾出空间后重试。" })
+  : new Refusal("failed", { en: "Orbit could not save this private file.", zh: "Orbit 无法保存这个私密文件。" });
 
 export function refers(value: unknown, hidden?: (id: string) => boolean): boolean {
   if (typeof value === "string") {
@@ -60,7 +60,7 @@ export const beforeSharing = {
 };
 const here = { en: "This vault is shared. Private work stays on this device only.", zh: "这个仓库由团队共享。私密内容仅保存在这台设备上。" };
 const excluded = { en: "Private files are not shared.", zh: "私密文件不会共享。" };
-const syncLimit = { en: "This file is larger than 5 MB. Obsidian Sync’s Standard plan does not carry files above 5 MB, so it may stay on this device.", zh: "此文件超过 5 MB。Obsidian Sync 标准版不同步超过 5 MB 的文件，因此它可能仅留在这台设备上。" };
+const syncLimit = { en: "This file is larger than 5 MB. Obsidian Sync’s Standard plan does not carry files above 5 MB, so it may stay on this device.", zh: "这个文件超过 5 MB。Obsidian Sync 标准版不同步超过 5 MB 的文件，因此它可能仅留在这台设备上。" };
 const damagedSays = { en: "A private file on this device is damaged and cannot be read.", zh: "这台设备上的一个私密文件已损坏，无法读取。" };
 export function privatePath(path: string): boolean { return isPrivateVaultPath(path) || /^private(?:[\\/]|$)/i.test(path); }
 
@@ -92,7 +92,7 @@ export class PrivateFolder {
     if (!sync() && (this.#host.carrier?.kind === "git" || privacy?.git)) {
       if (!privacy?.git) throw new Refusal("private", {
         en: `Private work is not available in this Git team yet. Orbit cannot verify that ${privateFolder} and ${legacyPrivateFolder} are excluded.`,
-        zh: `此 Git 团队暂不支持私密内容。Orbit 无法确认已排除 ${privateFolder} 和 ${legacyPrivateFolder}。`,
+        zh: `这个 Git 团队暂不支持私密内容。Orbit 无法确认已排除 ${privateFolder} 和 ${legacyPrivateFolder}。`,
       });
       const proof = await Promise.resolve().then(privacy.git).catch(() => "unknown");
       if (!sync()) {
@@ -134,10 +134,10 @@ export class PrivateFolder {
 
   async putBytes(bytes: Uint8Array): Promise<string> {
     if (!(bytes instanceof Uint8Array)) throw new Refusal("invalid", { en: "Expected file bytes.", zh: "需要文件字节数据。" });
-    if (bytes.byteLength > MAX_PRIVATE_FILE_BYTES) throw new Refusal("too-large", { en: "This file is larger than 20 MB and cannot be attached.", zh: "此文件超过 20 MB，无法附加。" }, { bytes: bytes.byteLength, max: MAX_PRIVATE_FILE_BYTES });
+    if (bytes.byteLength > MAX_PRIVATE_FILE_BYTES) throw new Refusal("too-large", { en: "This file is larger than 20 MB and cannot be attached.", zh: "这个文件超过 20 MB，无法附加。" }, { bytes: bytes.byteLength, max: MAX_PRIVATE_FILE_BYTES });
     const copy = new Uint8Array(bytes), name = await sha256Hex(copy), rel = "private/files/" + name + ".bin", dest = await this.destination();
     const write = dest.writeBytes?.bind(dest);
-    if (!write || !dest.readBytes) throw new Refusal("off", { en: "This device can’t keep private files yet.", zh: "这台设备暂时不能保存私密文件。" });
+    if (!write || !dest.readBytes) throw new Refusal("off", { en: "This device cannot save private files yet.", zh: "这台设备暂时无法保存私密文件。" });
     return this.#exclusive(name, async () => {
       const now = this.#host.clock.now();
       try {

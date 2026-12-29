@@ -198,7 +198,7 @@ export const openPlace = operation({
       here: { zh: "当前标签页", en: "In the present tab" }, tab: { zh: "新标签页", en: "In a new tab" }, split: { zh: "并排", en: "Side by side" }, window: { zh: "新窗口", en: "In a new window" },
     }, { zh: "在哪里打开，不写就是当前标签页", en: "Where to open it; without it in the present tab" })),
   }),
-  output: shape({ ...shown.fields, exact: flag({ zh: "是否停在了原处；false 表示那段文字已经改动，只打开了文件", en: "Whether it stopped at the place; false: the words have changed, so only the file was opened" }) }),
+  output: shape({ ...shown.fields, exact: flag({ zh: "是否停在了原处；false 表示那段文字已被修改，只打开了文件", en: "Whether it stopped at the place; false: the words have changed, so only the file was opened" }) }),
   refuses: { "no-file": { zh: "没有这个文件", en: "There is no such file" } },
   example: { input: { file: "Projects/Delta.md", at: "/k3f9x2ab", mark: "sediment core" }, output: { shown: "here", exact: true } },
 });
@@ -206,7 +206,7 @@ export const openPlace = operation({
 export const copyFound = operation({
   id: "search.copy", feature: "search.copy", does: "reach", agent: "may", uses: [files, workers, clipboard],
   name: { zh: "复制搜索结果", en: "Copy what was found" },
-  what: { zh: "在本人窗口中，把找到的笔记和条目复制为链接。Agent 只能拿到有权查看的链接，不会改动剪贴板。", en: "Copies links in the person's window. Agents receive only links they may see, without changing the clipboard." },
+  what: { zh: "在本人窗口中，把找到的笔记和条目复制为链接。Agent 只能拿到有权查看的链接，不会修改剪贴板。", en: "Copies links in the person's window. Agents receive only links they may see, without changing the clipboard." },
   input: shape({ ...asked, after: find.input.fields.after }),
   output: shape({
     copied: count({ zh: "复制了几条", en: "How many were copied" }),
@@ -330,7 +330,7 @@ export const closedFolders = setting({
   words: [{ zh: "排除 忽略 隐藏 文件夹 搜不到 隐私", en: "exclude ignore hide folder private not found" }],
   says: {
     none: { zh: "搜索 {所有文件夹}。", en: "Search looks through {all folders}." },
-    one: { zh: "搜索不包括{一个文件夹}。", en: "Search leaves out {1 folder}." },
+    one: { zh: "搜索不包括{一个文件夹}。", en: "Search leaves out {one folder}." },
     some: { zh: "搜索不包括{这些文件夹}。", en: "Search leaves out {these folders}." },
   },
 });
@@ -446,7 +446,7 @@ export const searchModule = contract({
     way("menu", openSearch, { id: "search.selection", at: "editor", group: "open", icon: "search", name: { zh: "搜索选中的文字", en: "Search selected text" } }),
   ],
   skill: {
-    zh: "找资料先用 search.find：words 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 file、at 和 since（即 version）读原文。被拒绝为 unsure 说明笔记已经改动，重新搜索即可。complete 为 false 或 left 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
+    zh: "找资料先用 search.find：words 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 file、at 和 since（即 version）读原文。被拒绝为 unsure 说明笔记已被修改，重新搜索即可。complete 为 false 或 left 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
     en: "Begin with search.find: write words as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing file, at, and version as since. If that is refused as `unsure`, the note has changed `since`: search again. While complete is false or left isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
   },
 });

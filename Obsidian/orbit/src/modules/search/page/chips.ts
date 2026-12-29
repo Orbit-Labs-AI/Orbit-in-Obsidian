@@ -15,7 +15,7 @@ const recent = {
 
 function when(changed: Changed): Words {
   if ("ref" in changed) return changed.ref === "last-days"
-    ? fill(["最近 {n} 天", "Last {n} days"], { n: changed.days }) : recent[changed.ref];
+    ? fill(["最近 {n} 天", changed.days === 1 ? "Last 1 day" : "Last {n} days"], { n: changed.days }) : recent[changed.ref];
   if (changed.from && changed.to) return asWritten(`${changed.from} – ${changed.to}`);
   return changed.from ? fill(["自 {day} 起", "Since {day}"], { day: changed.from })
     : fill(["截至 {day}", "Through {day}"], { day: changed.to! });

@@ -132,8 +132,10 @@ export const List = component({
     const guard = (ref: typeof steps.before) => createElement("i", { ...ui.at("guard"), ref, tabIndex: list.length ? 0 : -1, "aria-hidden": "true", onFocus: steps.onGuard });
     const join = (at: 0 | 1) => hidden.map(fact => fact.name[at]).join(at ? ", " : "、");
     return createElement("div", {
-      ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense }), "orbit-stems"), ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, slim: slim.value }), ref: root, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-multiselectable": chosen ? true : undefined,
-      style: { "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`)].join(" ") },
+      ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense }), "orbit-stems"),
+      ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, slim: slim.value },
+        { "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`)].join(" ") }),
+      ref: root, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-multiselectable": chosen ? true : undefined,
       ...set.on,
     },
     createElement("span", { ...ui.at("label"), id: ui.id("label"), hidden: true }, ui.say(label)),

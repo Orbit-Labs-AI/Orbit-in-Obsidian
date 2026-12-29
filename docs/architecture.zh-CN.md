@@ -6,7 +6,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture.zh-CN-dark.svg">
-  <img src="assets/architecture.zh-CN-light.svg" alt="Orbit in Obsidian 代码分层与 scripts/policy.ts 强制检查的依赖方向">
+  <img src="assets/architecture.zh-CN-light.svg" alt="Orbit in Obsidian 代码分层。scripts/policy.ts 定义导入规则，运行 npm run check:boundaries 时由 scripts/boundaries.ts 检查。">
 </picture>
 
 ## 目录分层

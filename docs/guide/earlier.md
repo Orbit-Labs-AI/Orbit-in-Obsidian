@@ -30,4 +30,4 @@ When earlier records only carry a local placeholder author or predate a reset on
 
 Before Orbit replaces `community-plugins.json` or `hotkeys.json` on a computer, it saves a copy of the original file on that device. Earlier plugin files, settings, and drafts stay in place.
 
-To use the earlier plugins again, enable them in Settings → Community plugins. Orbit pauses automatically. New records stay in `Orbit/`, but the earlier plugins cannot display them.
+To use the earlier plugins again, enable them in Settings → Community plugins. Orbit pauses automatically. New records stay in `Orbit-Ob/`, but the earlier plugins cannot display them.
