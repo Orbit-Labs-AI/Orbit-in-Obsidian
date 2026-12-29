@@ -266,7 +266,7 @@ export const Dialog = component({
     const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
-      createElement("section", { ...ui.at(undefined, { page: page.value, sheet: page.value && room.value.top > 0, short, tablet: layer.hands.value.form === "tablet", "pull-surface": true }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
+      createElement("section", { ...ui.at(undefined, { page: page.value, short, tablet: layer.hands.value.form === "tablet", "pull-surface": true }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },
         createElement("div", { ...ui.at("inside"), ref: inside },
           createElement("header", { ...ui.at("head", { leads }), ref: head, onDblClick: (event: MouseEvent) => { if (isFree(event)) grow(); } },
             back && createElement("div", ui.at("path"), h(Button, { icon: "arrow-left", label: fill(ui.words("back"), { title: back.title }), onPress: back.onPress })),

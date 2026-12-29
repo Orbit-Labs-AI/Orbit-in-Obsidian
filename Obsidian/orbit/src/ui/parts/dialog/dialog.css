@@ -28,25 +28,6 @@
     container: orbit / inline-size;
   }
 
-  .orbit-dialog[data-page] {
-    border: 0;
-    border-radius: 0;
-  }
-
-  /* Below the clock of a phone it stands like the sheets of Obsidian. */
-  .orbit-dialog[data-sheet] {
-    border-radius: var(--modal-radius) var(--modal-radius) 0 0;
-  }
-
-  /* Its ground goes on behind what Obsidian or the keyboard keeps for itself below. */
-  .orbit-dialog[data-page]::after {
-    content: "";
-    position: absolute;
-    inset: 100% 0 auto;
-    block-size: 100vh;
-    background: inherit;
-  }
-
   .orbit-dialog-inside {
     flex: 1 1 auto;
     min-block-size: 0;
@@ -302,11 +283,6 @@
 
   .orbit-dialog[data-short][data-page] .orbit-dialog-controls {
     padding-inline-end: 10px;
-    border-radius: 0;
-  }
-
-  .orbit-dialog[data-short][data-sheet] .orbit-dialog-controls {
-    border-radius: var(--modal-radius) var(--modal-radius) 0 0;
   }
 
   .orbit-dialog[data-short] .orbit-dialog-pages,
@@ -392,4 +368,16 @@
   .orbit-dialog[data-tablet] > .orbit-dialog-edge:is([data-edge="se"], [data-edge="sw"]) { block-size: 44px; inline-size: 44px; bottom: -24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"] { right: -24px; }
   .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="sw"] { left: -24px; }
+
+  /* Where a finger changes the size, as on the windows of a tablet. The other corner does the same. */
+  .orbit-dialog[data-tablet] > .orbit-dialog-edge[data-edge="se"]::after {
+    content: "";
+    position: absolute;
+    inset: 2px auto auto 2px;
+    inline-size: 13px;
+    block-size: 13px;
+    border: solid var(--text-faint);
+    border-width: 0 2.5px 2.5px 0;
+    border-end-end-radius: 10px;
+  }
 }
