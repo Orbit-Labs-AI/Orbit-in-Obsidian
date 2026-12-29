@@ -110,12 +110,7 @@ export class Journal {
   }
 
   async saved<I>(step: Step, work: ManagedWork<I>, shared: boolean) {
-    const vault = this.context.use(files, work.turn);
-    const onDisk = async () => digest(new FileText(await vault.read(step.path)).text);
     if (!this.valid(step, work.turn, shared)) return false;
-    const was = await onDisk();
-    if (was === step.before) return true;
-    if (was !== step.after) return false;
     const notes = await this.notes;
     const result = await notes.write({
       file: step.path, undo: "none", key: "saved:" + step.key,
@@ -124,7 +119,7 @@ export class Journal {
         return [];
       },
     }, work);
-    return result.saved && await onDisk() === step.before;
+    return result.saved && await this.side(step, work.turn) === "before";
   }
 
   async write<I>(step: Step, work: ManagedWork<I>, shared: boolean, reverse = false, guard?: () => boolean): Promise<Step> {
@@ -150,7 +145,7 @@ export class Journal {
     if (await this.side(step, turn) !== (reverse ? "before" : "after")) refused("changed");
     if (reverse && step.does === "make") {
       const vault = this.context.use(files, turn);
-      if (await vault.read(path) !== "") refused("changed");
+      if (vault.get(path)?.bytes !== 0) refused("changed");
       check();
       await vault.trash(path);
       if (vault.get(path)) refused("changed");

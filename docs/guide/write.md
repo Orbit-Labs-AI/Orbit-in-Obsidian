@@ -33,7 +33,7 @@ Rendered titles and descriptions stay interactive where they stand: follow a lin
 
 Unsent words stay on this device until you send or discard them, so closing a window or restarting Obsidian keeps them. When you return to an unsaved field, Orbit shows **Save** and **Throw away**. Only confirmed drafts count as kept; if this device cannot store drafts, Orbit warns you to send before closing Obsidian.
 
-## Move a passage between notes
+## Move, split and reuse blocks
 
 Ask Orbit to move a paragraph or section to another note, or to make it a note of its own. Footnotes and link definitions go with the text. If a reference elsewhere cannot be updated, a link stays at the old location even if you usually leave nothing there.
 

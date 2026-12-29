@@ -67,7 +67,7 @@ Submit a note with `review.submit` (by an agent or via command/menu). A single h
 
 ## Move a passage between notes
 
-Ask Orbit to move a block or section to another note (`compose.move`), or to make a new note of it (`compose.take-out`). Select blocks by the places and version returned by `docmodel.get`. For a new note, Orbit checks the title as it does for **New note**, including names Windows reserves and existing names with different capitalization. Choose **After taking text out, leave** in **General** to keep a link, show the original text from its new location or leave nothing.
+Ask Orbit to move a block or section to another note (`compose.move`), or to make a new note of it (`compose.take-out`). Select blocks by the places and version returned by `docmodel.get`. For a new note, Orbit checks the title as it does for **New note**, including names Windows reserves and existing names with different capitalization. In the general settings, choose whether to leave a link, show the original text from its new location or leave nothing.
 
 Orbit writes to the destination first. It carries footnotes and link definitions, updates references to the moved heading or block, and leaves a link when another reference cannot be updated or the index is incomplete. If the source changes during the move, Orbit leaves it alone. The passage may appear in both notes.
 

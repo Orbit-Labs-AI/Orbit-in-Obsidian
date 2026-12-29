@@ -268,7 +268,7 @@ export async function undoing(journal: Journal, job: ManagedWork<Of<typeof undoW
     const side = await journal.side(step, job.turn);
     let next: WorkStep | undefined;
     if (side === "before" && await journal.saved(step, job, row.shared) || step.does === "make" && side === "missing") next = { ...step, is: "reverted" };
-    else if (side === "after" && (step.path === source.path || restored && await journal.side(source, job.turn) === "before" && await journal.saved(source, job, row.shared))) {
+    else if (side === "after" && (step.path === source.path || restored && await journal.side(source, job.turn) === "before" && journal.valid(source, job.turn, row.shared))) {
       try { next = await journal.write(step, job, row.shared, true); }
       catch (error) { if (terminal(error) || error instanceof Refusal && error.code === "private") throw error; }
     }
