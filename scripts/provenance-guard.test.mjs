@@ -293,6 +293,40 @@ test("Adapted-File Ledger accepts explicit zero-Beaver confirmations and rejects
   }
 });
 
+test("Adapted-File Ledger rejects negation, pending, extra-text and unclosed-paren bypasses in Beaver confirmation cells", () => {
+    const header = [
+      "## 7. Adapted-File Ledger",
+      "| Target Path in `Obsidian/orbit/` | Source Path in `AlphainO` | Source Commit | Provenance Class | Beaver Imports Stripped? | PR / Branch | MIT Consent Recorded? |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+    ];
+    const ledgerWith = cell => [...header, `| \`Obsidian/orbit/src/shared/rewrite.ts\` | \`plugin/src/edits/review.ts\` | \`268481163\` | Alphainfix-original | ${cell} | \`agent/own-tools\` | Yes (\`PR #23 #issuecomment-8173720791\`, 2026-12-29) |`].join("\n");
+    const bypasses = [
+      "no Beaver imports stripped",
+      "No Beaver code stripped",
+      "0 Beaver imports stripped",
+      "zero Beaver imports stripped",
+      "N/A (no Beaver imports stripped)",
+      "N/A (zero Beaver code; still imports @beaver/ui)",
+      "N/A (zero Beaver code, pending review)",
+      "N/A (no Beaver code — not stripped)",
+      "N/A (zero Beaver code",
+      "Yes (not stripped)",
+      "Yes, pending",
+      "N/A (still uses Beaver)",
+      "no Beaver stripped",
+      "not stripped",
+    ];
+    for (const cell of bypasses) {
+      const res = checkAdaptedLedger(ledgerWith(cell));
+      assert.equal(res.ok, false, `${cell} must be rejected`);
+      assert.ok(res.errors.some(e => /Beaver Imports Stripped/.test(e)), cell);
+    }
+    for (const clean of ["Yes", "Stripped", "Verified", "True", "Yes (checked)", "N/A (zero Beaver code)"]) {
+      const res = checkAdaptedLedger(ledgerWith(clean));
+      assert.equal(res.ok, true, `${clean}: ${res.errors.join("; ")}`);
+    }
+  });
+
 test("Adapted-File Ledger accepts the real round provenance.md section 7 rows with zero-Beaver wording", () => {
   const realRows = [
     "## 7. Adapted-File Ledger (Dev.24 Active Tracking)",

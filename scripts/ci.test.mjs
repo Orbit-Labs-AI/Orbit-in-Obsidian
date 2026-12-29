@@ -490,6 +490,13 @@ test("parseCli supports default, fast, changed, windows, daily, group:<name>, CI
   assert.deepEqual(parseCli(["--ledger=ledger.md", "--phase", "fast"], {}), { ref: "origin/next", phase: "fast", group: null, mode: null, ledgerPath: "ledger.md" });
   assert.deepEqual(parseCli([], { ORBIT_PROVENANCE_LEDGER: "env-ledger.md" }), { ref: "origin/next", phase: "all", group: null, mode: null, ledgerPath: "env-ledger.md" });
   assert.deepEqual(parseCli(["--ledger", "cli.md"], { ORBIT_PROVENANCE_LEDGER: "env.md" }), { ref: "origin/next", phase: "all", group: null, mode: null, ledgerPath: "cli.md" });
+  assert.throws(() => parseCli(["--ledger", ""], { ORBIT_PROVENANCE_LEDGER: "env.md" }), /--ledger/);
+  assert.throws(() => parseCli(["--ledger="], { ORBIT_PROVENANCE_LEDGER: "env.md" }), /--ledger/);
+  for (const phase of ["changed", "windows", "daily", "coverage", "group:kernel"]) {
+    assert.throws(() => parseCli(["--phase", phase, "--ledger", "ledger.md"], {}), /--ledger is only valid/);
+  }
+  assert.throws(() => parseCli(["--phase", "group", "--ledger", "ledger.md"], { CI_TEST_GROUP: "kernel" }), /--ledger is only valid/);
+  assert.throws(() => parseCli(["--phase", "changed"], { ORBIT_PROVENANCE_LEDGER: "env.md" }), /--ledger is only valid/);
   assert.throws(() => parseCli(["a", "b"], {}), /Usage:/);
 });
 
@@ -578,6 +585,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
     "checkTitle:fix(core): keep check order",
     "checkRange:base123..HEAD",
     "checkLicenses:package.json",
+    "checkProvenance",
     "run:node --check kit/alpha/src/input.js",
     "run:node kit/tools/build.mjs --check",
     "reproduce:begin",
@@ -633,11 +641,22 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
   const ledgerFile = join(ledgerDir, "provenance.md");
   writeFileSync(ledgerFile, "## 7. Adapted-File Ledger\n");
   try {
-    const withCliLedger = runRecorded(["Obsidian/orbit/registry/words.jsonl"], { ...fastInputs, ledgerPath: ledgerFile });
+    const words = ["Obsidian/orbit/registry/words.jsonl"];
+    const withCliLedger = runRecorded(words, { ...fastInputs, ledgerPath: ledgerFile });
     assert.ok(withCliLedger.steps.includes("checkProvenance:" + ledgerFile));
-    const withEnvLedger = runRecorded(["Obsidian/orbit/registry/words.jsonl"], { phase: "fast", env: { ...fastInputs.env, ORBIT_PROVENANCE_LEDGER: ledgerFile } });
+    const withEnvLedger = runRecorded(words, { phase: "fast", env: { ...fastInputs.env, ORBIT_PROVENANCE_LEDGER: ledgerFile } });
     assert.ok(withEnvLedger.steps.includes("checkProvenance:" + ledgerFile));
-    assert.throws(() => runRecorded(["Obsidian/orbit/registry/words.jsonl"], { ...fastInputs, ledgerPath: join(ledgerDir, "missing.md") }), /Ledger file not found/);
+    const withAllLedger = runRecorded(words, { phase: "all", env: fastInputs.env, ledgerPath: ledgerFile });
+    assert.ok(withAllLedger.steps.includes("checkProvenance:" + ledgerFile));
+    const withAllEnvLedger = runRecorded(words, { phase: "all", env: { ...fastInputs.env, ORBIT_PROVENANCE_LEDGER: ledgerFile } });
+    assert.ok(withAllEnvLedger.steps.includes("checkProvenance:" + ledgerFile));
+    assert.throws(() => runRecorded(words, { ...fastInputs, ledgerPath: join(ledgerDir, "missing.md") }), /Ledger file not found/);
+    assert.throws(() => runRecorded(words, { phase: "all", env: fastInputs.env, ledgerPath: join(ledgerDir, "missing.md") }), /Ledger file not found/);
+    assert.throws(() => runRecorded(words, { ...fastInputs, ledgerPath: ledgerDir }), /Ledger file not found/);
+    assert.throws(() => runRecorded(words, { phase: "all", env: fastInputs.env, ledgerPath: ledgerDir }), /Ledger file not found/);
+    assert.throws(() => runRecorded(words, { ...fastInputs, ledgerPath: "" }), /--ledger/);
+    assert.throws(() => runRecorded([], { phase: "changed", ledgerPath: ledgerFile }), /--ledger is only valid/);
+    assert.throws(() => runRecorded([], { phase: "daily", env: { ...fastInputs.env, ORBIT_PROVENANCE_LEDGER: ledgerFile } }), /--ledger is only valid/);
   } finally {
     rmSync(ledgerDir, { recursive: true, force: true });
   }
@@ -859,6 +878,7 @@ test("verify executes title, range, license, syntax, build, docs, registry, type
       "checkTitle:ci(repo): run full suite",
       "checkRange:base123..HEAD",
       "checkLicenses:package.json",
+      "checkProvenance",
       "run:node --check scripts/ci.mjs",
       "run:node kit/tools/build.mjs --check",
       "reproduce:begin",

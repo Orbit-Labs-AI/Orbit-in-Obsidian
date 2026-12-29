@@ -171,21 +171,33 @@ export function parseCli(argv, env = process.env) {
     throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|coverage|group:<name>|group] [--mode full|changed] [--ledger FILE] [ref]");
   }
   const ref = positionals[0] ?? env.PR_BASE ?? "origin/next";
-  const ledgerPath = values.ledger ?? (env.ORBIT_PROVENANCE_LEDGER || undefined);
-  const withLedger = result => ledgerPath ? { ...result, ledgerPath } : result;
+  let ledgerPath;
+  if (values.ledger !== undefined) {
+    if (!values.ledger.trim()) throw new Error("--ledger requires a non-empty file path");
+    ledgerPath = values.ledger;
+  } else if (env.ORBIT_PROVENANCE_LEDGER?.trim()) {
+    ledgerPath = env.ORBIT_PROVENANCE_LEDGER;
+  }
+  const withLedger = result => ledgerPath !== undefined ? { ...result, ledgerPath } : result;
   const raw = values.phase ?? "all";
-  if (raw === "all" || raw === "fast" || raw === "changed" || raw === "windows" || raw === "daily" || raw === "coverage") {
+  if (raw === "all" || raw === "fast") {
     if (values.mode) throw new Error("--mode is only valid with --phase group");
     return withLedger({ ref, phase: raw, group: null, mode: null });
   }
+  if (raw === "changed" || raw === "windows" || raw === "daily" || raw === "coverage") {
+    if (values.mode) throw new Error("--mode is only valid with --phase group");
+    if (ledgerPath !== undefined) throw new Error("--ledger is only valid with --phase all or fast");
+    return { ref, phase: raw, group: null, mode: null };
+  }
   if (raw === "group" || raw.startsWith("group:")) {
+    if (ledgerPath !== undefined) throw new Error("--ledger is only valid with --phase all or fast");
     const group = raw === "group" ? (env.CI_TEST_GROUP ?? "") : raw.slice("group:".length);
     checkGroup(group, env.GITHUB_EVENT_NAME === "push");
     const mode = values.mode ?? (env.CI_TEST_MODE || "full");
     if (!GROUP_MODES.includes(mode)) {
       throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
     }
-    return withLedger({ ref, phase: "group", group, mode });
+    return { ref, phase: "group", group, mode };
   }
   throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, windows, daily, coverage, or group:<name>)`);
 }
@@ -243,6 +255,16 @@ export function verify(ref, io = {}) {
 
   if (!["all", "fast", "changed", "windows", "daily", "coverage", "group"].includes(phase)) {
     throw new Error(`Unknown phase: ${phase}`);
+  }
+  if (io.ledgerPath !== undefined && (typeof io.ledgerPath !== "string" || !io.ledgerPath.trim())) {
+    throw new Error("--ledger requires a non-empty file path");
+  }
+  const provenanceLedger = io.ledgerPath !== undefined
+    ? io.ledgerPath
+    : (env.ORBIT_PROVENANCE_LEDGER?.trim() ? env.ORBIT_PROVENANCE_LEDGER : undefined);
+  const provenancePhase = phase === "all" || phase === "fast";
+  if (provenanceLedger !== undefined && !provenancePhase) {
+    throw new Error("--ledger is only valid with --phase all or fast");
   }
 
   if (phase === "coverage") {
@@ -382,12 +404,11 @@ export function verify(ref, io = {}) {
   }
   const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
   verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
-  if (phase === "fast") {
-    const provenanceLedger = io.ledgerPath ?? env.ORBIT_PROVENANCE_LEDGER;
-    if (provenanceLedger && (!existsSync(provenanceLedger) || !statSync(provenanceLedger).isFile())) {
+  if (provenancePhase) {
+    if (provenanceLedger !== undefined && (!existsSync(provenanceLedger) || !statSync(provenanceLedger).isFile())) {
       throw new Error(`Ledger file not found: ${provenanceLedger}`);
     }
-    const result = (io.checkProvenance ?? checkProvenance)(provenanceLedger ? { ledgerPath: provenanceLedger } : undefined);
+    const result = (io.checkProvenance ?? checkProvenance)(provenanceLedger !== undefined ? { ledgerPath: provenanceLedger } : undefined);
     if (!result.ok) throw new Error(`Provenance check failed:\n${result.errors.join("\n")}`);
   }
   const hostedRound = phase === "fast" && push;
@@ -472,7 +493,7 @@ export function verify(ref, io = {}) {
 if (import.meta.main) {
   try {
     const cli = parseCli(process.argv.slice(2), process.env);
-    verify(cli.ref, { phase: cli.phase, group: cli.group, mode: cli.mode ?? "full", ...(cli.ledgerPath ? { ledgerPath: cli.ledgerPath } : {}) });
+    verify(cli.ref, { phase: cli.phase, group: cli.group, mode: cli.mode ?? "full", ...(cli.ledgerPath !== undefined ? { ledgerPath: cli.ledgerPath } : {}) });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -434,10 +434,26 @@ function isPlaceholder(value) {
   return !clean || /^(?:\(none(?:\s+yet)?\)|none|n\/a|—|-+|tbd|todo|\?)$/i.test(clean);
 }
 
+function hasBalancedParens(value) {
+  let depth = 0;
+  for (const char of value) {
+    if (char === "(") depth += 1;
+    else if (char === ")") {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+const zeroBeaverClause = /^(?:(?:n\/a\s*\(\s*(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies)\s*\))|(?:n\/a\s*[—–:-]\s*(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies))|(?:(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?@?beaver\s+(?:code|imports?|files?|dependencies)))$/i;
+const beaverNegation = /\b(?:not|never|no|none|pending|tbd|todo|unstripped|unverified|missing|still|remain|remains|remaining|left|keep|keeps|kept|present|unremoved|awaiting|waiting|except|but|unless|imported)\b|@(?:beaver|alphainz)/i;
+
 function confirmsBeaverStripped(value) {
   const clean = stripCell(value);
-  return /^(?:yes|true|verified|stripped)\b/i.test(clean)
-    || /^(?:n\/a\b[\s(—–-]*)?(?:zero|no|none|without|0)\s+(?:third[- ]party\s+)?beaver\s+(?:code|imports?|files?|dependencies)\b/i.test(clean);
+  if (!hasBalancedParens(clean)) return false;
+  if (/^(?:yes|true|verified|stripped)\b/i.test(clean)) return !beaverNegation.test(clean);
+  return zeroBeaverClause.test(clean);
 }
 
 function hasArchivedConsentReference(cell) {
