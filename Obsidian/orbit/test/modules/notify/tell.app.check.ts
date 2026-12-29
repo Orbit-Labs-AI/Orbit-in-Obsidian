@@ -28,6 +28,11 @@ const call = (id: string, input: object, agent = false) => hand.run(async (id, i
 }, id, input, agent);
 const front = (value: boolean) => hand.run(value => { (window as any).inFront = value; }, value);
 const notices = () => hand.run(() => (window as any).notes.map((note: any) => [note.title, note.options.body]));
+const settingsHelp = process.platform === "win32"
+  ? "Open Settings → System → Notifications and enable Obsidian. Check Do not disturb as well."
+  : process.platform === "darwin"
+    ? "Open System Settings → Notifications → Obsidian, turn on Allow notifications and choose Banners. Check Focus as well."
+    : "Allow Obsidian in system notification settings and check Do not disturb.";
 const answer = async (item: string, text: string) => {
   await hand.run(() => { const w = window as any; w.previous = w.notes.length; });
   const result = await call("comment.create", { on: { item }, text }, true);
@@ -104,8 +109,11 @@ await walk(session, hand, "notify", ready, [["Inbox, foreground toast, backgroun
   assert.equal((await call("notify.check", {})).state, "sent");
   await hand.picture("acknowledge");
   await hand.press("missed", "I didn’t see it");
-  await hand.until("notification settings", () => document.body.innerText.includes("Focus"));
-  assert.equal((await call("notify.check", {})).state, "missed");
+  await hand.until("notification settings", text => document.body.innerText.includes(text), "You didn’t see the test banner. " + settingsHelp);
+  await hand.until("system notification settings button", () => [...document.querySelectorAll<HTMLButtonElement>("button")].some(button => button.innerText.trim() === "Open the notification settings of the system" && !button.disabled));
+  const missed = await call("notify.check", {});
+  assert.equal(missed.state, "missed");
+  assert.equal(missed.helps, settingsHelp);
   for (const [width, dark] of [[1100, false], [390, true]] as const) {
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: false });
     await hand.run(dark => {

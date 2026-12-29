@@ -132,8 +132,7 @@ const start = async (first: boolean) => {
 };
 const stop = async (kill: boolean) => {
   runs = false;
-  if (kill) process.kill(session.host.pid, "SIGKILL");
-  const { gone, portClosed } = await session.quit();
+  const { gone, portClosed } = kill ? await session.crash() : await session.quit();
   assert.ok(gone && portClosed, "Obsidian did not end");
   if (await disk() !== kept.note) wrong.push("the note on disk changed while Obsidian closed");
   const folder = join(session.vault, "Orbit-Ob", "log"), files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl")).sort(), acts = new Map<string, Record<string, unknown>>();

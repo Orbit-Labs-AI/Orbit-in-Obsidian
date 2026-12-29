@@ -251,7 +251,12 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
+    color: var(--orbit-soft);
     font-size: var(--orbit-side);
+  }
+
+  .orbit-thread-entry-head .orbit-person-mark-name {
+    color: var(--orbit-soft);
   }
 
   @media (hover: none) {
@@ -314,8 +319,7 @@
 
   .orbit-thread-writing {
     color: var(--orbit-ai);
-    font-size: var(--orbit-small);
-    font-weight: 600;
+    font-size: var(--orbit-text);
   }
 
   .orbit-thread-entry-body {

@@ -177,7 +177,6 @@
   .orbit-picker-list-body > .orbit-picker-list-note {
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
-    white-space: normal;
   }
 
   .orbit-picker-list-note,
@@ -195,6 +194,7 @@
 
   .orbit-picker-list-note[data-refused] {
     color: var(--orbit-crit);
+    white-space: normal;
   }
 
   .orbit-picker-list-empty,
