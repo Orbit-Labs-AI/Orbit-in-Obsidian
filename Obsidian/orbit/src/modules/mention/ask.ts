@@ -84,8 +84,20 @@ export class Asking implements Omit<Asker, "line" | "box"> {
       await this.#kept.store(sending);
       const after = this.#standing(sending);
       if (typeof after === "object") return after;
-      if (signal.aborted && after === "draft") { await this.#clear(key); return { stopped: "closed" }; }
+      if (signal.aborted) {
+        if (after === "draft") await this.#clear(key);
+        else if (source === null) {
+          try {
+            for (const { request } of sending.asks) {
+              if (this.#around.known(request) === "never") await this.#around.stop(request);
+            }
+            await this.#clear(key);
+          } catch {}
+        }
+        return { stopped: "closed" };
+      }
       await from.leave();
+      if (signal.aborted) return { stopped: "closed" };
       return this.#dispatch(sending, agreed);
     });
   }

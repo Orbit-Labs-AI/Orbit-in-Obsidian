@@ -47,7 +47,7 @@ interface ChatBoxOptions {
 
 async function chatBox(t: TestContext, otherwise: Recipient = here, options: ChatBoxOptions = {}) {
   const { win, host, life, dispose } = domHost();
-  const fakeModels = options.models && contract({ id: modelModule.id, operations: { listModels, listAccounts } });
+  const fakeModels = options.models && contract({ id: modelModule.id, uses: [workers], operations: { listModels, listAccounts } });
   const more = [
     { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
     { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
@@ -79,6 +79,7 @@ async function chatBox(t: TestContext, otherwise: Recipient = here, options: Cha
     const base = setup();
     return {
       ...base,
+      ...(fakeModels && { environment: { device: "computer" as const } }),
       services: [...base.services ?? [], offer(screens, seat), ...(fakeModels ? [offer(workers, {} as never)] : [])],
     };
   };
@@ -405,10 +406,11 @@ test("aborting stay right after storing an again sending halts before dispatch a
   await show();
   press();
   assert.deepEqual(await write("How many?"), { done: true, made: source });
-  const stopWatch = me.live(sendings, {}, rows => {
-    if (rows.some(row => row.key.startsWith("again:"))) closeStay.abort();
-  });
-  t.after(stopWatch);
+  const origWrite = bench.device.local.write.bind(bench.device.local);
+  bench.device.local.write = async (path, text) => {
+    await origWrite(path, text);
+    if (text.includes("again:") && !closeStay.signal.aborted) closeStay.abort();
+  };
   const refused = await bench.soon(box.again(source, here, new win.Event("click")));
   assert.deepEqual(refused, whyNot("closed"));
   assert.equal(bench.program.runs.length, 1);
@@ -470,8 +472,14 @@ test("without pre-starting alphaino, box.under, box.send and box.again log zero 
   assert.doesNotMatch(missing!.en, /Unopened|not open here/i);
   assert.deepEqual(bench.orbit.problems, []);
 
-  bench.program.terms = async () => { throw cannot("unavailable"); };
+  const normalTerms = bench.program.terms;
+  let reads = 0;
+  bench.program.terms = async (...args) => {
+    if (args[0].ask.words === "Before alphaino starts" && ++reads === 2) throw cannot("unavailable");
+    return normalTerms(...args);
+  };
   assert.ok(await bench.soon(box.again(source, here, new win.Event("click"))));
+  assert.equal([...me.all(sendings)].length, 1);
   await bench.again();
   const restarted = await loadAsker();
   const pane = win.document.createElement("div");

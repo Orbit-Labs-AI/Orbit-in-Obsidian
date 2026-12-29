@@ -144,11 +144,18 @@ test("why the agent can't work is said in the words of whoever refused, and noth
   assert.deepEqual([bench.said(), bench.program.runs.length, bench.stored()], [[], 0, 0]);
 });
 
-test("a press before the line has shown its terms writes nothing; once they stand there the next press goes out", { tags: ["mention.recipients"] }, async () => {
-  const bench = await new Window().open(), pick = await bench.pick("@AlphainO");
+test("a press before the line has shown its terms writes nothing; once they stand there the next press goes out", { tags: ["mention.recipients"] }, async t => {
+  const { win, host, dispose } = domHost();
+  t.after(dispose);
+  const bench = await new Window(1, host).open(), pick = await bench.pick("@AlphainO");
   const send = (terms: TermsShown) => bench.soon(startOn(bench.orbit.me, NOTE, () => {}, bench.withTerms(() => terms)).send("@AlphainO boats?", { key: "k1", picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" }));
   assert.equal(failed(await send(bench.asker.terms())), stops.terms.zh);
   assert.deepEqual([bench.said(), bench.program.runs.length, bench.stored()], [[], 0, 0]);
+  assert.deepEqual(bench.asker.terms(), new Map());
+  const place = win.document.createElement("div");
+  win.document.body.append(place);
+  bench.list.strip!([pick], place, () => {}, { text: "@AlphainO boats?", picks: [pick], lapsed: [] });
+  await bench.pass();
   assert.deepEqual(bench.asker.terms(), bench.terms);
   assert.ok("done" in await send(bench.asker.terms()));
   assert.equal(bench.program.runs.length, 1);
@@ -237,9 +244,11 @@ test("under a posted comment stand both facts, that it is posted and why the age
   dispose();
 });
 
-test("Ask now after a restart is held to the terms beside it: unread or changed meanwhile, nothing goes out until they were shown", { tags: ["mention.unasked", "mention.recipients"] }, async () => {
+test("Ask now after a restart is held to the terms beside it: unread or changed meanwhile, nothing goes out until they were shown", { tags: ["mention.unasked", "mention.recipients"] }, async t => {
   for (const isRead of [false, true]) {
-    const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), was = bench.terms;
+    const { win, host, dispose } = domHost();
+    t.after(dispose);
+    const bench = await new Window(1, host).open(), pick = await bench.pick("@AlphainO"), was = bench.terms;
     bench.presses = false;
     await bench.write("@AlphainO boats?", [pick]);
     await bench.device.close();
@@ -249,6 +258,12 @@ test("Ask now after a restart is held to the terms beside it: unread or changed 
     const out = await press(isRead ? was : bench.asker.terms());
     assert.equal("stopped" in out && out.stopped, "terms");
     assert.deepEqual([bench.program.runs.length, bench.stored()], [0, 1]);
+    const [left] = await bench.soon(bench.asker.unfinished());
+    const place = win.document.createElement("div");
+    win.document.body.append(place);
+    const stopLine = bench.asker.line(left!.open, place);
+    t.after(stopLine);
+    await bench.pass();
     const next = await press(bench.asker.terms());
     assert.ok("asked" in next && next.asked.length === 1, JSON.stringify(next));
     assert.deepEqual([bench.program.runs.map(({ terms }) => terms.account), bench.stored()], [["account-2"], 0]);
