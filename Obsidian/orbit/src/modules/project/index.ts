@@ -1,9 +1,10 @@
-import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projectRights, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
+import { createProject, noPerson, noProject, oldProjectWriter, projectModule, projects, type Project, type ProjectKey } from "../../contracts/project.ts";
 import { implement, Refusal, type Look, type Tx } from "../../kernel/index.ts";
 import { identities, people } from "../../shared/held.ts";
+import { mayChangeProject, projectReferences } from "./reference.ts";
 import { oldProjects } from "./old/import.ts";
 import { page } from "./page.ts";
-import { leadOf, lets, membersOf, rolesOf, type Action } from "./rights.ts";
+import { leadOf, membersOf, type Action } from "./rights.ts";
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
 
@@ -44,13 +45,12 @@ export default implement(projectModule, context => {
     const deleted = action === "restore";
     const row = deleted ? (tx.visible.deleted(projects, key) ? tx.deleted(projects, key) : undefined) : (tx.visible.get(projects, key) ? tx.get(projects, key) : undefined);
     if (!row) throw missing();
-    const rule = projectRights[action], state = deleted ? "deleted" : row.archived ? "archived" : "live";
-    if (!lets(action, rolesOf(tx, row, tx.by.person, asked))) throw new Refusal("not-allowed", { zh: "无法更改这个项目", en: "You cannot change this project." });
-    if (rule.state !== "any" && rule.state !== state) throw new Refusal("unavailable", { zh: "当前状态下不能执行此操作", en: "Not available in this state" });
+    const allowed = mayChangeProject(context, tx, row, action, deleted);
+    if (!allowed.yes) throw new Refusal(allowed.code, allowed.says);
     return row;
   }
 
-  return { gives: { "project.item": page(context, asked), "project.old": oldProjects(context) }, operations: {
+  return { gives: { "project.item": page(context, asked), "project.reference": projectReferences(context), "project.old": oldProjects(context) }, operations: {
     importTeamProjects: oldProjectWriter.take, importSoloProjects: oldProjectWriter.take,
     createProject(tx, { name, again, about, note, files }) {
       checkName(tx, name, undefined, again);

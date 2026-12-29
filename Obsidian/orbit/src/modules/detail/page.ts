@@ -3,7 +3,6 @@ import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, ty
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
 import { draftActKey } from "./drafts.ts";
-import { controlOf } from "./rules.ts";
 
 export interface Note { readonly key: string; readonly title: string; readonly says: Name; readonly tone?: "warn"; readonly lasting?: true; readonly item?: Key; readonly undo?: (event: unknown) => Promise<unknown> }
 export interface Ports {
@@ -434,5 +433,3 @@ export class Page {
     else this.troubles.value = new Map(this.troubles.peek()).set(spot, { says, ...(wanted && error instanceof Refusal && error.code === "changed" && { wanted }) });
   }
 }
-
-export const listOf = (data: ItemData, name: string): boolean => ["many", "words"].includes(controlOf(data.fields[name]!.type));
