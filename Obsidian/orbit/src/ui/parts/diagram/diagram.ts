@@ -63,6 +63,12 @@ const SAFE_HTML_TAGS = new Set([
 ]);
 
 const UNSAFE_ATTRS = new Set(["src", "srcdoc", "srcset", "action", "formaction", "background", "poster", "ping", "dynsrc", "lowsrc"]);
+const MERMAID_FLOWCHART = `
+  .edgeLabel, .edgeLabel p, .edgeLabel .labelBkg { background-color: var(--orbit-ground); }
+  .edgeLabel rect { fill: var(--orbit-ground); opacity: 1; }
+  [data-look="neo"]:is(.node, .cluster) > :is(rect, polygon, circle, ellipse, path),
+  [data-look="neo"].node .outer-path { stroke: var(--orbit-pen); filter: none; }
+`;
 const PAINT_URL_ATTRS = new Set(["fill", "stroke", "clip-path", "mask", "filter", "marker-start", "marker-mid", "marker-end", "cursor"]);
 const XLINK_NS = "http://www.w3.org/1999/xlink";
 
@@ -227,6 +233,11 @@ function mountSafeSvg(holder: HTMLElement, svgText: string, tag: string): Mounte
     }
   }
 
+  if (root.classList.contains("flowchart") && root.querySelector('[data-look="neo"]')) {
+    const theme = view.createElementNS("http://www.w3.org/2000/svg", "style");
+    theme.textContent = scopeSvgCss(MERMAID_FLOWCHART, scopeSel);
+    root.append(theme);
+  }
   const adopted = view.adoptNode(root) as unknown as SVGSVGElement;
   adopted.classList.add("orbit-diagram-svg");
   const size = parseIntrinsicSize(adopted);
