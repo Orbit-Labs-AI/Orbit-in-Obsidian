@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { assertLocalBudget } from "../../kit/timing.ts";
 import type { Json, ModuleState, Setting } from "../../../src/contracts/config.ts";
 import { entriesOf, finder, judge, type Scope } from "../../../src/modules/config/finder.ts";
 import { FINDS, type Trouble } from "../../../src/modules/config/finds.ts";
@@ -70,13 +71,13 @@ test("a check of the module is asked last and may name the cause; one that this 
   assert.deepEqual([found.cause?.says.en, found.cause?.fix.en, found.fine.at(-1)?.en], ["refused", "Again", "fine"]);
 });
 
-test("the index stands in 20 ms with less than 200 KB of words, and a key takes less than 4 ms", () => {
+test("the index stands in 20 ms with less than 200 KB of words, and a key takes less than 4 ms", t => {
   finder(scope())("warm");
   const least = (work: () => void) => Math.min(...Array.from({ length: 5 }, () => { const began = performance.now(); work(); return performance.now() - began; }));
   const built = least(() => { finder(scope()); }), ask = finder(scope());
-  assert.ok(built < 20, `${built} ms`);
+  assertLocalBudget(t, built, 20, "settings finder index build");
   assert.ok(JSON.stringify(entriesOf(scope()).map(({ data: _, ...words }) => words)).length < 200_000);
-  for (const words of ["f", "fenzhi", "网页卡片不出来", "notification sound"]) { const one = least(() => { ask(words); }); assert.ok(one < 4, `${words}: ${one} ms`); }
+  for (const words of ["f", "fenzhi", "网页卡片不出来", "notification sound"]) { const one = least(() => { ask(words); }); assertLocalBudget(t, one, 4, `settings finder query "${words}"`); }
 });
 
 test("the topic keeps its settings, even where the complaint is a better prefix match", () => {
