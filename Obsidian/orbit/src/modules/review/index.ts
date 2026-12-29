@@ -31,7 +31,7 @@ export default implement(reviewModule, context => {
   }
 
   return {
-    operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(reads) },
+    operations: { ...asking(context, reads), ...deciding(context, reads), ...listing(context, reads) },
     gives: {
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads),

@@ -46,6 +46,8 @@ export function problemOf(setting: Setting, raw: string): Words | undefined {
     if (!Number.isInteger(value) || value < min || value > max) return [`请填 ${min} 到 ${max} 之间的整数。`, `Enter a whole number from ${min} to ${max}.`];
     return undefined;
   }
+  const type = setting.type;
+  if ("check" in type && type.says && !type.check(raw).ok) return [type.says.zh, type.says.en];
   const text = String(readTyped(setting, raw)), max = lengthOf(setting);
   if (!text && !mayBeEmpty(setting)) return ["不能留空，所以没有保存。", "This can't be empty, so it wasn't saved."];
   if (text.length > max) return [`最多 ${max} 个字符，现在有 ${text.length} 个，所以没有保存。`, `At most ${max} characters. This has ${text.length}, so it wasn't saved.`];

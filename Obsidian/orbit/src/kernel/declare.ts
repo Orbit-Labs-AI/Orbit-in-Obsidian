@@ -164,13 +164,20 @@ export interface ViewData extends Surface { readonly place: "main" | "side"; rea
 export interface DialogData extends Surface { readonly size: "small" | "medium" | "large"; readonly input?: Type<unknown>; readonly main?: AnyOperation }
 export interface PageData extends Surface { readonly at?: string; readonly order?: number; readonly first?: number }
 export type Press = { readonly input?: Json; readonly name?: Words; readonly icon?: string } & ({ readonly by: AnyOperation } | { readonly opens: Given });
+/** What a window with this choice looks like: colors by their names in Obsidian. `now` is the window as it stands. */
+export type Sample = "now" | Readonly<Record<`--${string}`, string>>;
 export type LineWord =
   | { readonly words: Words; readonly act?: Press }
-  | { readonly now: string; readonly name: Words; readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press }[] };
+  | {
+      readonly now: string; readonly name: Words;
+      /** Marked beforehand on the first page, and done by the button that ends it. Until then nothing has changed. */
+      readonly offer?: string;
+      readonly choose: readonly { readonly id: string; readonly words: Words; readonly caption: Words; readonly act: Press; readonly sample?: Sample }[];
+    };
 export type Line =
   | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
   | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press; readonly or?: readonly Press[] }
   | { readonly kind: "act"; readonly id: string; readonly act: Press };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
@@ -181,6 +188,9 @@ export interface Way {
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** `note`: offered only while a note is open; its operation gets the note as `path` if it takes one. `link`: only while the cursor is in a line of the note that is one link; it gets `path` and `line`, from 1. */
   readonly needs?: "note" | "link";
+  readonly readOld?: (params: Readonly<Record<string, string>>, workspace: "solo" | "team") => Readonly<Record<string, string>> | null;
+  /** In the menu of a file or of several: offered only if one of them is such a thing. */
+  readonly only?: readonly ("note" | "folder" | "other")[];
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
   readonly hotkey?: string;
 }
@@ -212,6 +222,7 @@ export function command<const O extends Operation>(invokes: O, more?: CommandSam
 export function way<const K extends Exclude<Way["kind"], "command">, const O extends Operation, const M extends WayMore = {}>(
   kind: K, invokes: O, more?: M,
 ): Given<never, K> & { readonly id: WayId<O, M>; readonly feature: O["feature"]; readonly name?: Words; readonly data: Way & { readonly kind: K; readonly invokes: O } } {
+  if (kind === "link" && invokes.does !== "read") throw new Error("A link can only open a read operation");
   const id = (more?.id ?? invokes.id) as WayId<O, M>;
   const { order, when, replaces, name } = more ?? {};
   const data = { kind, invokes, ...more } as Way & { readonly kind: K; readonly invokes: O };
@@ -301,7 +312,7 @@ export interface Contract {
   readonly what?: Words;
   readonly when?: When;
   readonly fixed?: true;
-  readonly guards?: true;
+  readonly guards?: true | "shared";
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];

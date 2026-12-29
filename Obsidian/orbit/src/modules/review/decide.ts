@@ -11,7 +11,7 @@ type Ops = Implementation<typeof reviewModule>["operations"];
 
 /** The text that a verdict was about, under any key that the note has had. A text that doesn't fit its version counts as missing. */
 export async function reviewedText(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<string | null> {
-  for (const key of new Set([file, ...register?.keysOf(file) ?? []])) {
+  for (const key of new Set([file, ...register?.keysOf(file, eye) ?? []])) {
     const kept = reviewTextKeyOf(key, version);
     if (!eye.get(reviewTexts, kept)?.text.length) continue;
     const { text } = await eye.text(reviewTexts, kept, "text");
