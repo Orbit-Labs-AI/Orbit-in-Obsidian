@@ -1,4 +1,4 @@
-import { collection, contract, event, files, flag, key, list, maybe, one, operation, orNull, shape, text, writes, type Of, type Revision } from "../kernel/index.ts";
+import { collection, contract, dialog, event, files, flag, key, list, maybe, one, operation, shape, text, way, writes, type Of, type Revision } from "../kernel/index.ts";
 import { documentModule, ensureFile, fileKey } from "./document.ts";
 import { reference, type Action } from "./reference.ts";
 import { archiveTask, deleteTask } from "./task.ts";
@@ -14,7 +14,7 @@ export const moves = collection({
   id: "lifecycle.moves", feature: "lifecycle.crash-safe",
   name: { en: "Note archive and deletion history", zh: "笔记归档与删除记录" },
   key: { ticket }, shownAs: "path",
-  fields: { file: orNull(fileKey), path, action, destination: path, evidence: text(100), taken: list(id, 5000), state: one("pending", "applied", "cancelled") },
+  fields: { file: maybe(fileKey), path, action, destination: path, evidence: text(100), taken: list(id, 5000), state: one("pending", "applied", "cancelled") },
 });
 
 export const impact = operation({
@@ -60,11 +60,27 @@ export const receipt = operation({
   says: (_, language) => language === "zh" ? "记录笔记操作结果" : "Record the result of the note change",
 });
 
+const note = shape({ path });
+export const archiveDialog = dialog({
+  id: "lifecycle.archive-dialog", feature: archiveNote.feature, main: archiveNote, input: note,
+  name: { zh: "归档笔记", en: "Archive note" }, icon: "archive", size: "medium",
+});
+export const deleteDialog = dialog({
+  id: "lifecycle.delete-dialog", feature: deleteNote.feature, main: deleteNote, input: note,
+  name: { zh: "删除笔记", en: "Delete note" }, icon: "trash-2", size: "medium",
+});
+
 export const lifecycleModule = contract({
   id: "lifecycle", name: { en: "Archive and delete", zh: "归档与删除" },
   what: { en: "See what belongs to a note and choose what goes with it.", zh: "查看与笔记关联的内容，选择哪些随笔记一起处理。" },
   needs: [documentModule], collections: [moves], points: [reference], events: [requested],
   operations: { archiveNote, deleteNote, impact, receipt },
+  gives: [
+    archiveDialog,
+    way("menu", archiveNote, { id: "lifecycle.archive-menu", at: "file", group: "change", icon: "archive" }),
+    deleteDialog,
+    way("menu", deleteNote, { id: "lifecycle.delete-menu", at: "file", group: "danger", icon: "trash-2" }),
+  ],
   follows: { move: { event: requested, runs: "once", feature: "lifecycle.crash-safe" } },
   skill: {
     en: "Call lifecycle.impact first. Show what will go, what stays and the unknown modules. Use the same path, stamp and expect to request lifecycle.archive or lifecycle.delete. Always ask for confirmation.",

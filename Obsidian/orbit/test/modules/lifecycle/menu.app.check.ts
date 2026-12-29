@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, pastFirstPage } from "../../e2e/hand.ts";
+
+const path = "Launch.md", archived = "Archive/" + path;
+const app = await openOrbitApp({
+  name: "lifecycle-menu",
+  seedFiles: {
+    [path]: "# Launch\n\n![[map.png]]",
+    "map.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2WQAAAAASUVORK5CYII=", "base64"),
+  },
+});
+const hand = new Hand((method, params) => app.host.cdp!.send(method, params), process.env["ORBIT_LIFECYCLE_SHOTS"]);
+const ready = () => hand.until("Orbit", () => !!(window as any).app.plugins.plugins.orbit?.running);
+const call = (op: string, input: unknown) => hand.run(async (id: string, input: unknown) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  return (await orbit.me.call(orbit.named(id), input)).out;
+}, op, input);
+try {
+  const first = await app.launch({ enableOrbit: true });
+  await ready();
+  await pastFirstPage(hand);
+  const { file } = await call("document.ensure-key", { path });
+  const { tasks: [task] } = await call("task.create", { title: "Pack the charts", files: [file] });
+  const { thread } = await call("comment.create", { on: { item: file }, text: "Is the map ready?" });
+  await call("comment.reply", { thread, text: "Ready to ship." });
+  await hand.press("note menu", "Launch", "right");
+  await hand.until("archive in the file menu", () => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => /^(Archive|归档)$/.test(el.innerText.trim())));
+  const label = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => el.innerText.trim() === "归档") ? "归档" : "Archive");
+  await hand.press("preview", label);
+  await hand.until("selected task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Pack the charts"));
+  await hand.picture("archive");
+  await hand.press("confirm", label);
+  await hand.until("note moved", (path: string) => !!(window as any).app.vault.getFileByPath(path), archived);
+  await hand.until("receipt", () => !document.querySelector(".orbit-dialog"));
+  const { launch, quit } = await app.relaunch({ enableOrbit: false });
+  assert.ok(quit.gone && first.pid !== launch.pid);
+  await ready();
+  const registered = await call("document.get-key", { file });
+  assert.equal(registered.path, archived);
+  const profile = await call("task.get", { task });
+  assert.equal(profile.fields.archived, true);
+  assert.ok(await hand.run(() => !!(window as any).app.vault.getFileByPath("map.png")));
+  await hand.picture("restart");
+  console.log(JSON.stringify({ path: registered.path, archived: profile.fields.archived, first: first.pid, next: launch.pid }));
+  assert.equal(app.host.consoleErrors.length, 0, app.host.consoleErrors.slice(0, 2).join("\n"));
+} catch (error) {
+  if (app.host.cdp) await hand.picture("failed");
+  throw error;
+} finally {
+  const cleanup = await app.close();
+  assert.ok(cleanup.dirGone && cleanup.allPidsGone);
+}

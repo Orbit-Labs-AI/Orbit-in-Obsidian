@@ -66,6 +66,10 @@ export default implement(lifecycleModule, async context => {
 
   const results = new Map<string, "applied" | "cancelled">();
   return {
+    gives: {
+      "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
+      "lifecycle.delete-dialog": async (screen, stay) => (await import("./dialog.ts")).show("delete", screen, stay),
+    },
     operations: {
       impact: async ({ path, action }, eye) => (await preview(path, action, eye)).answer,
       archiveNote: confirm("archive"),
