@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ensureFile } from "../../../src/contracts/document.ts";
-import { archiveNote, deleteNote, impact, lifecycleModule, moves } from "../../../src/contracts/lifecycle.ts";
+import { archiveNote, deleteNote, impact, lifecycleModule, moves, result } from "../../../src/contracts/lifecycle.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
+import { undo } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 import { only, taskModules } from "../task/fixture.ts";
@@ -23,6 +24,24 @@ async function start() {
   const preview = async (action: "archive" | "delete") => (await world.finish(me.call(impact, { path, action }))).out;
   return { world, device, vault, me, task, add, preview };
 }
+
+test("an unregistered note gets a key on approval and an absent task module stays unknown", { tags: ["lifecycle.archive", "lifecycle.reference-registry"] }, async () => {
+  const world = new World(2), device = new VaultDevice(world, [lifecycle]);
+  device.vault.seed(path, "New note");
+  device.vault.seed(to, "Already archived");
+  const { me } = await device.open();
+  const register = await device.register();
+  const { out: { stamp, unknown, destination } } = await world.finish(me.call(impact, { path, action: "archive" }));
+  assert.ok(unknown.includes("task"));
+  assert.equal(register.keyOf(path), undefined);
+  assert.equal(destination, "Archive/Plans/Launch 1.md");
+  const { out, act } = await world.finish(me.call(archiveNote, { path, stamp }));
+  await world.run();
+  assert.deepEqual((await world.finish(me.call(result, out))).out, { state: "applied", destination, act });
+  assert.ok(register.keyOf(destination));
+  assert.equal(await device.vault.service.read(to), "Already archived");
+  await device.close();
+});
 
 test("only the tasks shown go with their note; keeping one leaves it alone and absent providers are named", { tags: ["lifecycle.preview-impact", "lifecycle.reference-registry", "lifecycle.archive", "task.follows-page"] }, async () => {
   const { world, device, vault, me, task, add, preview } = await start();
@@ -93,32 +112,44 @@ test("an agent needs the person's agreement and deleting uses Obsidian's trash o
   await device.close();
 });
 
-test("an archive collision after consent rolls the task back instead of overwriting either file", { tags: ["lifecycle.crash-safe", "lifecycle.archive"] }, async () => {
+test("an archive collision after consent uses the next free destination and records the actual path", { tags: ["lifecycle.crash-safe", "lifecycle.archive"] }, async () => {
   const { world, device, vault, task, me, preview } = await start();
   const { stamp, expect } = await preview("archive");
-  vault.service.move = async () => { vault.seed(to, "rival"); return false; };
+  const move = vault.service.move;
+  vault.service.move = async (from, target) => {
+    if (target === to) vault.seed(to, "rival");
+    return move(from, target);
+  };
   const { out: { ticket } } = await world.finish(me.call(archiveNote, { path, stamp }, { expect }));
   await world.run();
   assert.equal(await vault.service.read(to), "rival");
-  assert.ok(vault.service.get(path));
-  assert.equal(me.get(moves, ticket)?.state, "cancelled");
-  assert.equal(me.get(tasks, task)?.archived, false);
+  const actual = "Archive/Plans/Launch 1.md";
+  assert.equal(await vault.service.read(actual), "![[map.png]]");
+  assert.equal(me.get(moves, ticket)?.destination, actual);
+  assert.equal(me.get(moves, ticket)?.state, "applied");
+  assert.equal(me.get(tasks, task)?.archived, true);
   await device.close();
 });
 
-test("after consent a replaced note stays, with its task, even on restart", { tags: ["lifecycle.crash-safe", "lifecycle.delete"] }, async () => {
+for (const byAgent of [false, true]) test(`after ${byAgent ? "agent" : "human"} consent a replacement stays and only a person takes the approved edits back`, { tags: ["lifecycle.crash-safe", "lifecycle.delete"] }, async () => {
   const { world, device, vault, task, me, preview } = await start();
   const { stamp, expect } = await preview("delete");
+  const actor = byAgent ? device.orbit.as({ person: me.by.person, agent: { id: "alphaino" } }, "agent") : me;
+  const options = { expect, key: "confirmed" };
+  const { plan } = await world.finish(actor.call(deleteNote, { path, stamp }, { ...options, dry: true }));
   const read = vault.service.read;
   let reads = 0;
   vault.service.read = async name => {
     if (++reads === 2) vault.seed(path, "![[dog.png]]", vault.service.get(path)!.changed);
     return read(name);
   };
-  const { out: { ticket } } = await world.finish(me.call(deleteNote, { path, stamp }, { expect }));
+  const { out: { ticket } } = await world.finish(actor.call(deleteNote, { path, stamp }, { ...options, plan: plan!.seal, press: device.orbit.press(plan!.seal) }));
   await world.run();
   assert.equal(await read(path), "![[dog.png]]");
-  assert.equal(me.get(moves, ticket)?.state, "cancelled");
+  const row = me.get(moves, ticket)!;
+  assert.equal(row.state, "changed");
+  assert.equal(me.fate(tasks, task), "deleted");
+  await world.finish(me.call(undo, { act: row.$.made.act }, { press: device.orbit.press() }));
   assert.equal(me.fate(tasks, task), "here");
   device.cut("killed");
   const after = await device.open();
@@ -126,6 +157,24 @@ test("after consent a replaced note stays, with its task, even on restart", { ta
   await world.run();
   assert.equal(await read(path), "![[dog.png]]");
   assert.equal(after.me.fate(tasks, task), "here");
+  await device.close();
+});
+
+for (const locked of [1, Infinity]) test(`a file held for ${locked} attempts retries without losing its approved edits`, { tags: ["lifecycle.crash-safe"] }, async () => {
+  const { world, device, vault, task, me, preview } = await start();
+  const { stamp, expect } = await preview("delete");
+  const trash = vault.service.trash;
+  let calls = 0;
+  vault.service.trash = async name => {
+    if (++calls <= locked) throw new Error("file in use");
+    return trash(name);
+  };
+  const { out: { ticket } } = await world.finish(me.call(deleteNote, { path, stamp }, { expect }));
+  await world.run();
+  assert.ok(calls >= 2);
+  assert.equal(me.get(moves, ticket)?.state, locked === 1 ? "applied" : "blocked");
+  assert.equal(!!vault.service.get(path), locked !== 1);
+  assert.equal(me.fate(tasks, task), "deleted");
   await device.close();
 });
 

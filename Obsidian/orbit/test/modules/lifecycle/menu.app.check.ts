@@ -7,6 +7,7 @@ const app = await openOrbitApp({
   name: "lifecycle-menu",
   seedFiles: {
     [path]: "# Launch\n\n![[map.png]]",
+    "Draft.md": "# Draft",
     "map.png": Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2WQAAAAASUVORK5CYII=", "base64"),
   },
 });
@@ -33,6 +34,12 @@ try {
   await hand.press("confirm", label);
   await hand.until("note moved", (path: string) => !!(window as any).app.vault.getFileByPath(path), archived);
   await hand.until("receipt", () => !document.querySelector(".orbit-dialog"));
+  await hand.run(() => {
+    localStorage.setItem("language", "zh");
+    const { vault } = (window as any).app;
+    vault.setConfig("theme", "obsidian");
+    return vault.saveConfig?.();
+  });
   const { launch, quit } = await app.relaunch({ enableOrbit: false });
   assert.ok(quit.gone && first.pid !== launch.pid);
   await ready();
@@ -41,7 +48,23 @@ try {
   const profile = await call("task.get", { task });
   assert.equal(profile.fields.archived, true);
   assert.ok(await hand.run(() => !!(window as any).app.vault.getFileByPath("map.png")));
+  await hand.until("dark theme", () => document.body.classList.contains("theme-dark"));
   await hand.picture("restart");
+  const draft = await call("document.ensure-key", { path: "Draft.md" });
+  const keep = await call("task.create", { title: "复核图表", files: [draft.file] });
+  await hand.press("note menu", "Draft", "right");
+  await hand.press("preview deletion", "删除");
+  await hand.until("linked task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("复核图表"));
+  await hand.clickOn(".orbit-dialog label:has(input[type=checkbox])");
+  await hand.until("leave task", () => !!document.querySelector(".orbit-dialog input[type=checkbox]:not(:checked)"));
+  await hand.picture("delete");
+  await hand.press("confirm deletion", "删除");
+  await hand.until("note removed", () => !(window as any).app.vault.getFileByPath("Draft.md"));
+  await hand.until("receipt", () => !document.querySelector(".orbit-dialog"));
+  const left = await call("task.get", { task: keep.tasks[0] });
+  assert.equal(left.fields.title, "复核图表");
+  assert.equal(left.fields.archived, false);
+  assert.equal(await hand.run(() => (window as any).app.vault.adapter.read(".trash/Draft.md")), "# Draft");
   console.log(JSON.stringify({ path: registered.path, archived: profile.fields.archived, first: first.pid, next: launch.pid }));
   assert.equal(app.host.consoleErrors.length, 0, app.host.consoleErrors.slice(0, 2).join("\n"));
 } catch (error) {

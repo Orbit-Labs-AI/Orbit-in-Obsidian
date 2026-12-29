@@ -10,11 +10,14 @@ const stamp = text(40, { en: "The stamp from lifecycle.impact for this particula
 const ticket = key("move", { en: "Note operation key", zh: "笔记操作编号" });
 const archive = { en: "Archive", zh: "归档" }, remove = { en: "Delete", zh: "删除" };
 
+const state = one("pending", "retrying", "applied", "changed", "blocked");
+export type MoveState = Of<typeof state>;
+
 export const moves = collection({
   id: "lifecycle.moves", feature: "lifecycle.crash-safe",
   name: { en: "Note archive and deletion history", zh: "笔记归档与删除记录" },
   key: { ticket }, shownAs: "path",
-  fields: { file: maybe(fileKey), path, action, destination: path, evidence: text(100), taken: list(id, 5000), state: one("pending", "applied", "cancelled") },
+  fields: { file: maybe(fileKey), path, action, destination: path, evidence: text(100), taken: list(id, 5000), state },
 });
 
 export const impact = operation({
@@ -56,8 +59,15 @@ export const receipt = operation({
   name: { en: "Record the file result", zh: "记录文件操作结果" },
   what: { en: "Only the device that handled the note can report the result.", zh: "只有处理笔记的设备能记录结果。" },
   input: shape({ ticket }), output: shape({}),
-  writes: [writes(moves, { only: { state: ["applied", "cancelled"] } })],
+  writes: [writes(moves, { fields: ["state", "destination"] })],
   says: (_, language) => language === "zh" ? "记录笔记操作结果" : "Record the result of the note change",
+});
+
+export const result = operation({
+  id: "lifecycle.result", feature: "lifecycle.crash-safe", does: "read", agent: "may",
+  name: { en: "Check a note change", zh: "查询笔记操作结果" },
+  what: { en: "After approval, check the actual destination or why the note stayed. A person may undo the record edits by their act ID.", zh: "确认后，查看实际去向或笔记未移动的原因。本人可以按操作编号撤销关联记录的更改。" },
+  input: shape({ ticket }), output: shape({ state, destination: path, act: text(100) }),
 });
 
 const note = shape({ path });
@@ -74,7 +84,7 @@ export const lifecycleModule = contract({
   id: "lifecycle", name: { en: "Archive and delete", zh: "归档与删除" },
   what: { en: "See what belongs to a note and choose what goes with it.", zh: "查看与笔记关联的内容，选择哪些随笔记一起处理。" },
   needs: [documentModule], collections: [moves], points: [reference], events: [requested],
-  operations: { archiveNote, deleteNote, impact, receipt },
+  operations: { archiveNote, deleteNote, impact, receipt, result },
   gives: [
     archiveDialog,
     way("menu", archiveNote, { id: "lifecycle.archive-menu", at: "file", group: "change", icon: "archive" }),
@@ -83,7 +93,7 @@ export const lifecycleModule = contract({
   ],
   follows: { move: { event: requested, runs: "once", feature: "lifecycle.crash-safe" } },
   skill: {
-    en: "Call lifecycle.impact first. Show what will go, what stays and the unknown modules. Use the same path, stamp and expect to request lifecycle.archive or lifecycle.delete. Always ask for confirmation.",
-    zh: "先调用 lifecycle.impact，展示随行、保留及未知的内容。使用相同路径、stamp 和 expect 请求 lifecycle.archive 或 lifecycle.delete。必须先征得确认。",
+    en: "Call lifecycle.impact first. Show what will go, what stays and the unknown modules. Use the same path, stamp and expect to request lifecycle.archive or lifecycle.delete. Always ask for confirmation. Check the ticket with lifecycle.result.",
+    zh: "先调用 lifecycle.impact，展示随行、保留及未知的内容。使用相同路径、stamp 和 expect 请求 lifecycle.archive 或 lifecycle.delete。必须先征得确认。用返回的 ticket 调用 lifecycle.result 查看结果。",
   },
 });

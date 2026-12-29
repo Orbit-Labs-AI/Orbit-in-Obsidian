@@ -1,6 +1,6 @@
-import { digest, files, implement, Refusal, undo, type Eye, type Files, type Item, type Tx } from "../../kernel/index.ts";
+import { digest, files, implement, Refusal, type Eye, type Files, type Item, type Tx } from "../../kernel/index.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
-import { archiveNote, deleteNote, lifecycleModule, moves, receipt, type Confirmation } from "../../contracts/lifecycle.ts";
+import { archiveNote, deleteNote, lifecycleModule, moves, receipt, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
 import { reference, type Action, type References } from "../../contracts/reference.ts";
 
 const expected = ["task", "comment", "decision", "review", "message", "card", "citation", "attachments"];
@@ -19,9 +19,12 @@ function target(vault: Files, path: string, action: Action) {
   if (!/\.md$/i.test(path) || /[\\\0]/.test(path) || path.split("/").some(part => !part || part.startsWith(".") || /^(?:archives?|archived|归档|private|私人|私有|Collaboration|Orbit)$/i.test(part)))
     throw new Refusal("invalid", { en: "Select a note outside the archive and protected folders.", zh: "请选择归档和受保护文件夹之外的笔记。" });
   if (action === "delete") return "";
-  const to = "Archive/" + path;
-  if (vault.get(to)) throw new Refusal("conflict", { en: "A file already exists at the archive destination.", zh: "归档目标位置已有文件。" });
-  return to;
+  const base = "Archive/" + path;
+  for (let i = 0; i < 1000; i++) {
+    const to = i ? base.slice(0, -3) + " " + i + base.slice(-3) : base;
+    if (!vault.get(to)) return to;
+  }
+  throw new Refusal("conflict", { en: "No free archive name was found.", zh: "找不到可用的归档文件名。" });
 }
 
 export default implement(lifecycleModule, async context => {
@@ -64,7 +67,7 @@ export default implement(lifecycleModule, async context => {
     },
   });
 
-  const results = new Map<string, "applied" | "cancelled">();
+  const results = new Map<string, { state: MoveState; destination: string }>();
   return {
     gives: {
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
@@ -75,32 +78,65 @@ export default implement(lifecycleModule, async context => {
       archiveNote: confirm("archive"),
       deleteNote: confirm("delete"),
       receipt(tx, { ticket }) {
-        const state = results.get(ticket);
-        if (!state || tx.need(moves, ticket).$.made.device !== context.device) throw changed();
-        tx.change(moves, ticket, { state });
+        const outcome = results.get(ticket);
+        if (!outcome || tx.need(moves, ticket).$.made.device !== context.device) throw changed();
+        tx.change(moves, ticket, outcome);
         return {};
+      },
+      result({ ticket }, eye) {
+        const row = eye.get(moves, ticket);
+        if (!row) throw new Refusal("missing", { en: "This note change is not here.", zh: "找不到这次笔记操作。" });
+        return { state: row.state, destination: row.destination, act: row.$.made.act };
       },
     },
     follows: {
       async move(event, caller) {
         if (event.by.person !== context.me || (event.operation !== archiveNote.id && event.operation !== deleteNote.id)) return;
         const row = event.now();
-        if (!row || row.$.made.act !== event.act.act || row.state === "applied") return;
-        const { path, destination, evidence, ticket } = row;
+        if (!row || row.$.made.act !== event.act.act || !["pending", "retrying"].includes(row.state)) return;
+        const { path, ticket, evidence, action } = row;
+        if (row.$.open.length || path !== event.set.path || evidence !== event.set.evidence || action !== event.set.action) throw changed();
         const vault = context.use(files, caller);
-        if (row.state === "pending") {
-          if (row.$.last.act !== event.act.act || row.$.open.length) throw changed();
-          let applied = !vault.get(path);
-          if (!applied && (!destination || !vault.get(destination)) && await proof(vault, path) === evidence) {
-            if (destination) applied = await vault.move(path, destination);
-            else { await vault.trash(path); applied = !vault.get(path); }
-          }
-          results.set(ticket, applied ? "applied" : "cancelled");
-          try { await caller.call(receipt, { ticket }); }
+        const save = async (state: MoveState, destination: string) => {
+          results.set(ticket, { state, destination });
+          try { await caller.call(receipt, { ticket }, { key: JSON.stringify([state, destination]) }); }
           finally { results.delete(ticket); }
-          if (applied) return;
+        };
+        const attempt = async (): Promise<MoveState> => {
+          if (!vault.get(path)) {
+            if (action === "delete") return "applied";
+            return vault.get(row.destination) && await proof(vault, row.destination) === evidence ? "applied" : "changed";
+          }
+          if (await proof(vault, path) !== evidence) return "changed";
+          if (action === "delete") {
+            await vault.trash(path);
+            if (!vault.get(path)) return "applied";
+          } else {
+            const destination = target(vault, path, action);
+            if (destination !== row.destination) {
+              await save(row.state, destination);
+              if (await proof(vault, path) !== evidence) return "changed";
+            }
+            if (await vault.move(path, destination)) return "applied";
+          }
+          return "blocked";
+        };
+        let outcome: MoveState;
+        try { outcome = await attempt(); }
+        catch (error) {
+          if (caller.signal.aborted) throw error;
+          if (error instanceof Refusal && error.code === "changed") outcome = "changed";
+          else if (row.state === "retrying") outcome = "blocked";
+          else {
+            await save("retrying", event.now()!.destination);
+            throw error;
+          }
         }
-        await caller.call(undo, { act: event.act.act });
+        if (outcome === "blocked" && row.state === "pending") {
+          await save("retrying", event.now()!.destination);
+          throw new Refusal("busy", { en: "The note could not be moved. Retrying.", zh: "无法移动笔记，正在重试。" });
+        }
+        await save(outcome, event.now()!.destination);
       },
     },
   };
