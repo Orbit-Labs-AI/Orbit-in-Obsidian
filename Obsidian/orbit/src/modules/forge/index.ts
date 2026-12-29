@@ -11,6 +11,7 @@ import { detail } from "./item/page.ts";
 import { view } from "./view.ts";
 import { empty } from "./client.ts";
 import { doings } from "./once.ts";
+import { others } from "./asked.ts";
 import { makePlan } from "./publish/plan.ts";
 import { listPublishedNotes, recordPublicationWrite } from "./publish/records.ts";
 import { publishNoteReach } from "./publish/send.ts";
@@ -29,12 +30,15 @@ export default implement(forgeModule, ctx => {
   const getRepoReader = () => (repoInstance ??= new RepositoryReader(ctx, getSession()));
   const getDetail = () => (detailInstance ??= detail(ctx, getSession()));
   const observers = new Set<() => void>();
+  const extra = others(ctx, getSession());
   const lineOf: Session["lineOf"] = confirmed => getSession().lineOf(confirmed);
   const afterAct = (repo: string, number?: number) => getSession().refreshAfterAct(repo, number);
   ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
   return {
+    alarms: extra.alarms,
     operations: {
       ...doings,
+      ...extra.operations,
       ...wordsActs(lineOf, afterAct),
       ...stateActs(lineOf, afterAct),
       checkNote: async (input, eye) => (await makePlan(ctx, getSession(), input, eye, { forAgent: !!eye.by.agent })).plan,
@@ -107,6 +111,7 @@ export default implement(forgeModule, ctx => {
       },
     },
     gives: {
+      ...extra.gives,
       "forge.entry": { change: (token, caller, press) => getSession().change(token, caller, press) },
       "forge.github": (screen, stay) => view(ctx, getSession())(screen, stay),
       "forge.item": {
