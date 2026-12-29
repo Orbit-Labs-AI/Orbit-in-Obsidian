@@ -44,7 +44,7 @@ export const EMBEDS = "embeddinggemma-2:270m", RANKS = "bge-reranker-v2-m3";
 const firstKey = "own-server-sample-key-not-real";
 
 /** The whole of Orbit on one device with its real search, model and account modules. Only the disk, the clock and the model server are stand-ins. */
-export async function openSenses(t: TestContext, { notes = {} as Readonly<Record<string, string>>, form = "computer" as "computer" | "phone", server = new StandInServer(), disk = new VectorDisk() } = {}) {
+export async function openSenses(t: TestContext, { notes = {} as Readonly<Record<string, string>>, form = "computer" as "computer" | "phone", server = new StandInServer(), disk = new VectorDisk(), person = "me" } = {}) {
   const world = new World(5);
   /** The keychain of the computer. While it `waits`, as behind a question for a password, no key is read. */
   const raw = new Map<string, string>(), keychain = { asks: 0, waits: Promise.resolve() as Promise<unknown> };
@@ -73,7 +73,7 @@ export async function openSenses(t: TestContext, { notes = {} as Readonly<Record
             for (const row of eye.all(secretRows, scope === "shared" ? scope : undefined)) yield { item: row.key, title: row.title };
           }) },
         })) }) },
-      ]);
+      ], person);
       this.kit = kit;
     }
     override setup() {
