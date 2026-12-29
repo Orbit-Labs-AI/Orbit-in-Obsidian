@@ -32,7 +32,7 @@ export const noteEdit = shape({
   }, { en: "What happens", zh: "做什么" }),
   at: maybe(place({ en: "The block, exactly as docmodel.get or docmodel.get-outline named it, such as /k3f9x2ab. To replace or remove a section, use section from a complete read", zh: "目标块，照抄 docmodel.get 或 docmodel.get-outline 给出的位置，如 /k3f9x2ab；替换或删除整节时，用完整读取后返回的 section" })),
   text: maybe(text(TEXT, { en: "Markdown as if the block stood alone: no `> ` of a quote around it, no indent of a list around it", zh: "按这个块单独存在来写 Markdown，不带外层引用的 > 和外层列表的缩进" })),
-  find: maybe(text(TEXT, { en: "For `words`: letters that stand in the block exactly once", zh: "用于 words：在块中恰好出现一次的原文" })),
+  find: maybe(text(TEXT, { en: "For `words`: exact text that appears in the block once", zh: "用于 words：在块中恰好出现一次的原文" })),
   to: maybe(place({ en: "For `move`: the block beside which it goes", zh: "用于 move：移到哪个块旁边" })),
   where: maybe(one({
     before: { en: "Before the block", zh: "块之前" },
@@ -448,6 +448,6 @@ export const docmodelModule = contract({
   ],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",
-    zh: "修改笔记时：笔记较长先用 docmodel.get-outline，再用 docmodel.get 读需要的部分，然后调用 docmodel.patch，since 填读到的 version，at 照抄得到的位置，不要自己编造。小改动优先用 words。被拒绝表示什么都没有写入，提示中会给出最新的版本、位置和文字，据此重新判断后再调用一次。不要为了改一处而重写整篇笔记。",
+    zh: "修改笔记时：笔记较长先用 docmodel.get-outline，再用 docmodel.get 读需要的部分，然后调用 docmodel.patch，since 填读到的 version，at 照抄得到的位置，不要自己编造。小幅修改优先用 words。被拒绝表示什么都没有写入，提示中会给出最新的版本、位置和文字，据此重新判断后再调用一次。不要为了改一处而重写整篇笔记。",
   },
 });

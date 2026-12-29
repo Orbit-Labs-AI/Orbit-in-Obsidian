@@ -39,7 +39,7 @@ const icons = {
 } as const satisfies Record<Doing, string>;
 const after = {
   plan: statuses.todo, start: statuses["in-progress"], pause: { zh: "已暂停", en: "Paused" }, submit: { zh: "已提交，等待验收", en: "Submitted for acceptance" }, finish: statuses.done, accept: { zh: "已验收", en: "Accepted" }, "accept-again": { zh: "已再次验收", en: "Accepted again" },
-  "send-back": { zh: "已退回", en: "Sent back" }, "put-off": { zh: "已放回待规划", en: "Put off" }, cancel: statuses.canceled, reopen: { zh: "已重新打开", en: "Opened again" },
+  "send-back": { zh: "已退回", en: "Sent back" }, "put-off": { zh: "已放回待规划", en: "Moved to backlog" }, cancel: statuses.canceled, reopen: { zh: "已重新打开", en: "Reopened" },
 } as const satisfies Record<Doing, Name>;
 const inSight: Readonly<Record<Status, readonly Doing[]>> = {
   backlog: ["plan", "start"], todo: ["start", "finish"], "in-progress": ["finish", "submit"], "in-review": ["accept", "send-back"], done: ["accept-again", "reopen"], canceled: ["reopen"],
@@ -66,11 +66,11 @@ const says = {
   waitsMore: { zh: "等“{name}”和另外 {n} 项完成后才能继续。", en: "It waits until {name} and {n} more are finished." },
   until: { zh: "{day}起才能开始。", en: "It can begin on {day}." },
   notHere: { zh: "它等待的内容还没到这台设备。", en: "What it waits for isn’t on this device yet." },
-  circle: { zh: "这些任务互相等待，或互相放到了对方下面。改动其中一处就能继续。", en: "These tasks wait for each other, or each was put below the other. Change one of them to go on." },
-  yours: { zh: "等你验收。", en: "It waits for you to accept it." }, theirs: { zh: "等待 {person} 验收。", en: "It waits for {person} to accept it." }, unknownAcceptor: { zh: "等待验收，但验收人未知。", en: "It waits for acceptance; the acceptor is unknown." },
-  again: { zh: "验收之后又有改动。", en: "It was changed after it was accepted." },
-  partial: { zh: "它的一部分改动还没到这台设备。", en: "Some of its changes aren’t on this device yet." },
-  broken: { zh: "这台设备读不出它的{fields}，所以只能查看。更新 Orbit 后再打开。", en: "This device can’t read its {fields}, so it can only be looked at. Update Orbit and open it again." },
+  circle: { zh: "这些任务互相等待，或互相设为彼此的上级。修改其中一处即可继续。", en: "These tasks wait for each other, or each was placed under the other. Change one to continue." },
+  yours: { zh: "等你验收。", en: "Waiting for you to accept." }, theirs: { zh: "等待 {person} 验收。", en: "Waiting for {person} to accept." }, unknownAcceptor: { zh: "等待验收，但验收人未知。", en: "Waiting for acceptance; acceptor unknown." },
+  again: { zh: "验收之后又有修改。", en: "Changed after it was accepted." },
+  partial: { zh: "它的一部分修改还没到这台设备。", en: "Some of its changes haven’t reached this device yet." },
+  broken: { zh: "这台设备无法读取它的{fields}，目前只能查看。请更新 Orbit 后重新打开。", en: "This device can’t read its {fields}, so it is read-only for now. Update Orbit and open it again." },
   archivedNote: { zh: "已归档", en: "Archived" },
   deletedNote: { zh: "已删除的笔记", en: "Deleted note" },
   noteDeleted: { zh: "已删除", en: "Deleted" },
