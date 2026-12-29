@@ -52,10 +52,10 @@ export function page(context: Context, asked: Asked): ItemCode {
   };
   const here = (folder: string) => !folder || !vault || vault.get(folder)?.folder === true || [...vault.all()].some(one => one.folder && folderKey(one.path) === folderKey(folder));
   const linesOf = (row: Project, stay: Stay): Line[] => {
-    const own = Object.values(row.folders).sort(), homes = own.length ? new Homes(stay.all(projects)) : null;
+    const own = Object.values(row.folders).sort(), homes = own.length && !row.archived ? new Homes(stay.all(projects)) : null;
     const away = own.filter(folder => !here(folder)).map((folder): Line => ({ tone: "warn", words: says.away, with: { folder }, mends: { field: "folders", name: says.another } }));
-    const shared = own.flatMap((folder): Line[] => {
-      const claim = homes!.of(folder), other = [claim.home, ...claim.rivals].find(key => key && key !== row.key);
+    const shared = !homes ? [] : own.flatMap((folder): Line[] => {
+      const claim = homes.of(folder), other = [claim.home, ...claim.rivals].find(key => key && key !== row.key);
       return other && claim.folder !== null && folderKey(claim.folder) === folderKey(folder) ? [{ tone: "warn", words: says.shared, with: { folder, other: { item: other, title: stay.nameOf(other) } }, mends: { field: "folders", name: says.change } }] : [];
     });
     return [...away, ...shared];

@@ -7,7 +7,7 @@ export interface Note { readonly path: string; readonly changed: number }
 export const nameOfFile = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
-/** The notes of a project, from the list of files alone: those whose home it is, and the files that it names itself. No note is opened for it. */
+/** The notes of a project, from the list of files alone: those whose home it is, and the files that it names itself. No note is opened for it. Archived it still shows them, as long as no other project has the folder. */
 export class ProjectNotes {
   readonly #key: ProjectKey;
   readonly #stay: Stay;
@@ -16,6 +16,7 @@ export class ProjectNotes {
   readonly #hear = new Set<() => void>();
   readonly #found = new Map<string, number>();
   #homes = new Homes([]);
+  #archived = false;
   #folders: readonly string[] = [];
   #named: ReadonlySet<string> = new Set();
   #sorted: readonly Note[] | null = null;
@@ -46,7 +47,8 @@ export class ProjectNotes {
 
   read(): void {
     const row = this.#stay.get(projects, this.#key), register = this.#register();
-    this.#homes = new Homes(this.#stay.all(projects));
+    this.#archived = row?.archived === true;
+    this.#homes = new Homes([...this.#stay.all(projects)].map(one => one.key === this.#key ? { ...one, archived: false } : one));
     this.#folders = Object.values(row?.folders ?? {}).map(folderKey);
     this.#named = new Set([...row?.note ? [row.note] : [], ...row?.files ?? []].flatMap((key: FileKey) => { const file = register?.about(key, this.#stay); return file?.is === "here" ? [file.path] : []; }));
     this.#found.clear();
@@ -59,7 +61,9 @@ export class ProjectNotes {
     const at = folderKey(path);
     if (!this.#folders.some(folder => !folder || at.startsWith(`${folder}/`))) return false;
     const never = whyNoProject(folderOf(path), this.#stay.workspace.kind);
-    return never !== "hidden" && never !== "kept" && this.#homes.of(path).home === this.#key;
+    if (never === "hidden" || never === "kept") return false;
+    const { home, rivals } = this.#homes.of(path);
+    return home === this.#key && !(this.#archived && rivals.length);
   }
   #take({ files, moved }: FileChange): void {
     if (moved.some(({ folder }) => folder)) { this.read(); return; }

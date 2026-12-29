@@ -116,6 +116,7 @@ await walk(session, hand, "project", ready, [
     assert.equal(await marked(), say("归档", "Archive"));
     await enter();
     await stands(say("取消归档", "Take out of the archive"));
+    await stands(say("24 篇笔记", "24 notes"));
     await picture("3-archived");
     await toMain();
     await enter(MOD);

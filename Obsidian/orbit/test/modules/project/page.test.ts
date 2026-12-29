@@ -187,6 +187,18 @@ describe("the notes of a project", () => {
     assert.deepEqual([list.all.length, list.all[0]?.path, before, walks, at.vault.counts.reads], [2_000, "Guides/N7.md", 1, 1, 0]);
   });
 
+  test("archived it keeps its notes in sight, until another project has taken the folder", { tags: ["project.page", "project.end"] }, async () => {
+    const at = await open({ notes: { "Guides/": 0, "Guides/One.md": 1, "Guides/Two.md": 2 } }), project = await make(at);
+    await at.folders(project, "Guides");
+    const page = await at.show(project);
+    await at.call(archiveProject, { project }, { expect: at.me.get(projects, project)!.$.revision });
+    await at.world.run();
+    assert.equal(says(page, "notes"), "2 notes");
+    const next = await make(at, "Next");
+    await at.folders(next, "guides");
+    assert.deepEqual([says(page, "notes") ?? null, now(page).lines, says(await at.show(next), "notes")], [null, [], "2 notes"]);
+  });
+
   test("a folder that isn't on this device is named, never taken for an empty project", { tags: ["project.page"] }, async () => {
     const at = await open({ notes: { "Guides/": 0 } }), project = await make(at);
     await at.folders(project, "Guides", "Guides/Harbour");
