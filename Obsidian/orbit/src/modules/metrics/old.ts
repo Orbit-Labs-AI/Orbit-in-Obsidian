@@ -1,6 +1,6 @@
 import { countKey, days, limits, noteKey, oldCountWriter, type CountKey, type NoteDay } from "../../contracts/metrics.ts";
 import type { OldKind, Reading } from "../../contracts/old-records.ts";
-import { day, type Day, type Values } from "../../kernel/index.ts";
+import { day, digest, type Day, type Values } from "../../kernel/index.ts";
 import { oldChanges, taskHistory } from "../../shared/old-history.ts";
 import { plain } from "../../shared/old.ts";
 
@@ -43,7 +43,7 @@ export const oldCounts: OldKind<typeof days> = {
       if (!row) { row = { day, person, path, counts: {} }; rows.set(key, row); }
       return row;
     };
-    for await (const change of oldChanges(source)) {
+    for await (const change of oldChanges(source, digest)) {
       if (!("task" in change) || !change.person || change.event === "initial-index" || change.event.endsWith("-intent")) continue;
       const made = change.event === "created" || change.event === "task-created";
       const done = change.after?.status === "done" && change.before?.status !== "done" && (!!change.before || made);
