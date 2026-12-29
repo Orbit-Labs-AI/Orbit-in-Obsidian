@@ -94,10 +94,10 @@ export class Note {
   readonly #picks: { readonly from: number; readonly to: number }[] = [];
   #whole = false;
 
-  static async read(as: Speaker, file: FileKey, path: string, privateNote: boolean): Promise<Note> {
+  static async read(call: Speaker["call"], file: FileKey, path: string, privateNote: boolean): Promise<Note> {
     const parts: string[] = [];
     const cut: CutBlock[] = [];
-    const page = (after?: string) => as.call(getBlocks, { file, budget: 200_000, ...(after && { after }) });
+    const page = (after?: string) => call(getBlocks, { file, budget: 200_000, ...(after && { after }) });
     let { out } = await page();
     const version = out.version;
     let prevKind: string | null = null;

@@ -168,15 +168,8 @@ export interface TextOptions extends WritingOptions {
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
 
-export interface ShownName {
-  readonly from: number;
-  readonly to: number;
-  readonly title: string;
-}
-
 export interface ShowOptions extends Pick<FieldOptions, "shape" | "note"> {
   readonly text: string;
-  readonly names?: readonly ShownName[];
   readonly onTick?: (tick: Tick) => Promise<Ticked>;
 }
 

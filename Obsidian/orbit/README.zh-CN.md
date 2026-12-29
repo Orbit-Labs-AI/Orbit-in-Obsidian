@@ -77,6 +77,21 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 模块可以通过[编辑器契约](src/contracts/editor.ts)在段落下方显示面板。编辑笔记时，面板按 `id` 保留输入内容；如需重新绘制，请更改 `key`。绘制失败时，原处会显示一句简短提示，笔记内容不变。在编辑器更新期间调用的 `set()` 会在本次更新后生效。
 
+## 使用数据服务器
+
+[`server/telemetry/`](server/telemetry/pulse.ts) 是在维护者的机器上单独运行的程序，从不属于插件。两者只共用 `src/shared/usage.ts`，即每条消息在两端都要通过的同一个检查。它需要 macOS、Node.js 26 和一块专门存放消息的磁盘，并且只监听 `127.0.0.1`。
+
+```sh
+node Obsidian/orbit/server/telemetry/pulse.ts init /Volumes/<disk>/orbit-pulse
+node Obsidian/orbit/server/telemetry/pulse.ts password
+node Obsidian/orbit/server/telemetry/pulse.ts build <version>.json <version>.map
+node Obsidian/orbit/server/telemetry/pulse.ts serve
+```
+
+前两个命令只需运行一次：建立存储，并为维护者页面生成口令，口令只显示这一次。`build` 在版本发布之前登记它，`serve` 开始接收。不带命令运行时，程序会列出全部命令。
+
+`npm test -- telemetry` 运行它的测试。另有三项较重的检查，用 `node --test` 按文件名运行：[`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) 会拔出、调换并写满一个磁盘映像，[`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) 用大量请求冲击服务器，[`day.load.check.ts`](test/server/telemetry/day.load.check.ts) 汇总数据最多的日子。
+
 ## 第三方数据许可声明
 
 `src/shared/match/` 中内置的语言数据表不引入任何 npm 依赖，数据源自以下两个上游项目，完整英文许可证原文见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)：

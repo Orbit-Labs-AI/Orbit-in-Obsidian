@@ -1,3 +1,4 @@
+import type { ModelAnswer, WorkerModelSend } from "../../src/contracts/door.ts";
 import { supplies, type AccountFacts } from "../../src/contracts/model.ts";
 import { collection, contract, flag, give, implement, key, maybe, one, operation, shape, text, whole, writes, type Module } from "../../src/kernel/index.ts";
 import { createWorker } from "../../src/workers/alphaino/owner.ts";
@@ -52,3 +53,6 @@ export const listsModels: FakeWorkerBehavior = ({ post, onMessage }) => {
   const nothingOpens = () => Promise.reject(new Error("this worker only lists"));
   onMessage(createWorker({ send: post, open: nothingOpens, own: nothingOpens }) as (message: unknown) => void);
 };
+
+/** Hands an event to the door as the worker made it: what it holds is what leaves. */
+export const passOn = (answer: Pick<ModelAnswer, "take">, event: Parameters<ModelAnswer["take"]>[0]): void => answer.take(event, async () => () => (event as WorkerModelSend).body);

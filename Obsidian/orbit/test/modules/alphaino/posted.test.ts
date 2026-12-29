@@ -3,9 +3,10 @@ import { test } from "node:test";
 import { BUILT_IN } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, deleteComment, replyTo } from "../../../src/contracts/comment.ts";
 import { readDiscussion } from "../../../src/contracts/context.ts";
-import { TRIGGER, type Sending } from "../../../src/contracts/mention.ts";
+import { TRIGGER, noWish, type Sending } from "../../../src/contracts/mention.ts";
 import { contract, implement, type Key } from "../../../src/kernel/index.ts";
 import { replyIn, startOn } from "../../../src/modules/comment/window/sending.ts";
+import { Offers } from "../../../src/modules/mention/offers.ts";
 import { Asking } from "../../../src/modules/mention/ask.ts";
 import { harbour, taskIn } from "./harbour.ts";
 
@@ -20,8 +21,11 @@ async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
   const { me } = lab.orbit, task = await taskIn(lab), start = async (text: string) => (await lab.soon(me.call(createComment, { on: { item: task }, text }))).out.thread;
   const other = await start("Elsewhere"), thread = isFirst ? null : await start("Old paint");
   let stored: readonly Sending[] = [], looks = 0;
+  const offers = new Offers({ offer: request => lab.port().offer(request), me: () => me.me, now: () => lab.world.now, report: error => { throw error; } });
+  offers.of({ person: me.me, agent: BUILT_IN }, noWish);
+  await lab.pass();
   const asker = new Asking(
-    { ...lab.port(), me: () => me.me, shares: () => true, stands: () => true, watch: () => {}, outside: () => null, question: async () => true, made: (key: Key) => me.get(comments, key as typeof SOURCE) ? "here" : "never" },
+    { terms: () => offers.now(), isShown: (ask, offer, terms) => offers.isShown(ask, offer, terms), ...lab.port(), me: () => me.me, shares: () => true, stands: () => true, watch: () => {}, outside: () => null, question: async () => true, made: (key: Key) => me.get(comments, key as typeof SOURCE) ? "here" : "never" },
     { sendings: () => stored, store: async one => { stored = [...stored, one]; }, settle: async key => { stored = stored.filter(one => one.key !== key); } },
   );
   const { terms } = lab.door;
@@ -34,7 +38,7 @@ async function sendWhile(meanwhile: Meanwhile, isFirst: boolean) {
     }
     return terms(...input);
   };
-  const asks = { asker, fileOf: async () => { throw new Error("no notes here"); }, now: () => lab.world.now, press: () => lab.orbit.press() };
+  const asks = { asker, fileOf: async () => { throw new Error("no notes here"); }, now: () => lab.world.now, press: () => ({ press: lab.orbit.press(), terms: offers.now() }) };
   const pick = { id: "p", trigger: TRIGGER, text: "@AlphainO", from: 0, to: 9, value: JSON.stringify({ target: { to: "agent", person: me.me, agent: BUILT_IN }, wish: { model: null, thinking: null }, ask: true }) };
   const out = await lab.soon((thread ? replyIn(me, thread, asks) : startOn(me, task, () => {}, asks)).send(WORDS, { key: KEY, picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" }));
   deepStrictEqual([out, looks, (await lab.soon(asker.unfinished())).length], [{ done: true, made: SOURCE }, 2, 0]);

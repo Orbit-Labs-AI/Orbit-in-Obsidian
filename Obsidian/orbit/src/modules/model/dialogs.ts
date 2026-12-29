@@ -3,7 +3,8 @@ import { Refusal, type Draw, type Of, type Screen, type Stay, type Words } from 
 import {
   AlertBar, asWritten, Button, component, Disclosure, fill, h, LoadingState, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
 } from "../../ui/index.ts";
-import { levelName, money } from "./words.ts";
+import { levelName } from "../../shared/model/levels.ts";
+import { money } from "./words.ts";
 
 type Option = Of<typeof listModels.output>["models"][number];
 type Usage = Of<typeof listUsage.output>;

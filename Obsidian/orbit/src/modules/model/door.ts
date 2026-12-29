@@ -1,5 +1,5 @@
 import { checkAccount, type Keys } from "../../contracts/auth.ts";
-import type { HostRefusalReason, ModelAnswer, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
+import type { HostRefusalReason, LastBody, ModelAnswer, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
 import { consents, exchanges, reserveRequest, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
 import { net } from "../../contracts/services.ts";
 import { digest, leaving, Refusal, type Context, type Look, type Of, type Rec, type Tx } from "../../kernel/index.ts";
@@ -8,7 +8,7 @@ import { DEFAULT_MAX_REQUEST_BYTES, isHostRefusalReason } from "../../shared/mod
 import type { Plan, Wanted } from "./selection.ts";
 import { Flow, formats, outgoing } from "./transport.ts";
 
-const MOST_ANSWER_BYTES = 64_000_000;
+const MOST_ANSWER_BYTES = 64_000_000, TURNS = 20;
 const utf8 = new TextEncoder();
 const wholeCount = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
@@ -139,14 +139,13 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
         return done;
       };
 
-      const send = async ({ exchangeId, ...event }: WorkerModelSend, flow: Flow) => {
+      const send = async ({ exchangeId, bytes, ...event }: WorkerModelSend, flow: Flow, last: LastBody | undefined) => {
         const scope = AbortSignal.any([until, flow.stop.signal]);
         const say = (message: WorkerStreamReply) => { if (!flow.silent) reply(message); };
         let asksKey = false, reserved = false, left = false, cut = () => {};
         try {
           const body = event.handle === route.handle && event.model === route.model && event.api === handle.api ? outgoing(format, event.body, handle.modelId) : null;
-          if (!body || /server-side-fallback/i.test(event.headers["anthropic-beta"] ?? "")) throw ended("not-allowed");
-          const bytes = utf8.encode(event.body).byteLength;
+          if (!last || !body || /server-side-fallback/i.test(event.headers["anthropic-beta"] ?? "")) throw ended("not-allowed");
           if (bytes > (handle.inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)) throw ended("too-large");
           if (!keys) throw ended("no-keychain");
           asksKey = true;
@@ -169,15 +168,18 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
               }
               live.throwIfAborted();
               const headers = Object.fromEntries(format.headers.flatMap(name => event.headers[name] === undefined ? [] : [[name, event.headers[name]]]));
-              const outgoingBody = body.within(longest);
               await context.work.run({ keys: ["reserve"], lane: "now" }, async caller => {
                 live.throwIfAborted();
                 await caller.call(settleRequest, { request, exchange: exchangeId, sending: true, used: null });
               });
+              let text: string | null = null;
+              for (let turn = 0; text === null && turn < TURNS; turn++) text = (await last())();
               live.throwIfAborted();
+              const final = text !== null && utf8.encode(text).byteLength <= bytes && outgoing(format, text, handle.modelId);
+              if (!final) throw ended("changed");
               left = true;
               const answer = await web.open({
-                url: terms.destination + format.query, method: "POST", body: outgoingBody, most: MOST_ANSWER_BYTES, why: reserveRequest.id,
+                url: terms.destination + format.query, method: "POST", body: final.within(longest), most: MOST_ANSWER_BYTES, why: reserveRequest.id,
                 headers: { "content-type": "application/json", accept: "text/event-stream", ...headers, ...signIn },
               }, live).catch((error: unknown) => {
                 left = (error as { readonly sent?: unknown }).sent !== false;
@@ -209,12 +211,12 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
 
       const answer: ModelAnswer = {
         route,
-        take(event) {
+        take(event, last) {
           const flow = flows.get(event.exchangeId);
           switch (event.kind) {
             case "send": {
               if (closed || draining > 0 || flow) return;
-              const next = new Flow(), done = send(event, next);
+              const next = new Flow(), done = send(event, next, last);
               flows.set(event.exchangeId, next);
               open.add(done);
               done.then(() => open.delete(done), () => undefined);

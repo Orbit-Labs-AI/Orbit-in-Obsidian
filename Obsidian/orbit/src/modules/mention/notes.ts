@@ -28,8 +28,9 @@ export class Notes {
 
   async fill(breathe: () => Promise<void>): Promise<void> {
     let taken = 0;
-    for (const file of [...this.#files.all()]) {
-      this.#take(file);
+    for (const { path } of [...this.#files.all()]) {
+      const file = this.#files.get(path);
+      if (file) this.#take(file);
       if (++taken % SLICE === 0) await breathe();
     }
     this.#order();
@@ -66,8 +67,9 @@ export class Notes {
         above.push(row);
         rows.push(row);
       }
-      const times = (title: string): number => rows.filter(one => one.title === title).length;
-      const shown = rows.map(row => times(row.title) === 1 ? { ...row, way: [row.title] } : row);
+      const times = new Map<string, number>();
+      for (const { title } of rows) times.set(title, (times.get(title) ?? 0) + 1);
+      const shown = rows.map(row => times.get(row.title) === 1 ? { ...row, way: [row.title] } : row);
       if (file) this.#read = { path: note.path, changed: file.changed, rows: shown };
       return this.#within(shown, query);
     });

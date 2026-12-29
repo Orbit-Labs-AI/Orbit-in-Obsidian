@@ -128,9 +128,11 @@ export class OrbitComposer extends Writer implements Composer {
     if (all === this.#drawn) return;
     this.#drawn = all;
     this.#strip.empty();
-    for (const { trigger, now } of lines) {
-      trigger.strip!(now.picks, this.#strip.createDiv(), (id, value) => this.revalue(this.field.view, id, value), now);
-    }
+    const change = (id: string, value: string): void => {
+      this.revalue(this.field.view, id, value);
+      this.life.after(0, () => { if (this.el.doc.activeElement === this.el.doc.body) this.field.view.focus(); });
+    };
+    for (const { trigger, now } of lines) trigger.strip!(now.picks, this.#strip.createDiv(), change, now);
     if (lines.length && this.field.view.hasFocus) this.life.after(0, () => this.#send.scrollIntoView({ block: "nearest" }));
   }
 

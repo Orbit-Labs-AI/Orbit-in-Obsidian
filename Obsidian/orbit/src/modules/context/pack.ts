@@ -1,15 +1,15 @@
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason, type Packer,
+  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason, type Takes,
 } from "../../contracts/context.ts";
 import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
-import { getDescription, getTask, parts, taskModule, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
+import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Key, type Speaker } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
-import { taskHeader } from "./format.ts";
+import { recordOf, revisionNow, taskHeader } from "./format.ts";
 import { Note, type Picked } from "./notes.ts";
 
 const reason = (error: unknown): OmissionReason => {
@@ -32,11 +32,36 @@ const different = (seen: string | null, revision: string) => !!seen && seen !== 
 const denied = () => new Refusal("not-allowed", "Not allowed");
 type Classify = (key: Key, path?: string) => Promise<boolean>;
 
-export async function pack(context: Context, as: Speaker, ask: Ask, limit: number, classify: Classify, takes: Parameters<Packer["pack"]>[3] = () => true): Promise<ContextPacket> {
+export interface Moments { of(path: string): unknown }
+/** What can be asked at once about what was read: what a note is at this moment, and how often rights have changed. */
+export interface Sights { notes(): Promise<Moments>; rights(): number }
+type Checks = (() => boolean)[];
+const TURNS = 20;
+const current = new WeakMap<ContextPacket, Checks>();
+export const isCurrent = (packet: ContextPacket): boolean => current.get(packet)?.every(check => check()) ?? false;
+
+export async function pack(...given: Given): Promise<ContextPacket> {
+  for (let turn = 0; turn < TURNS; turn++) {
+    const checks: Checks = [], packet = await compose(checks, ...given);
+    current.set(packet, checks);
+    if (isCurrent(packet)) return packet;
+  }
+  throw new Refusal("changed", contextRefusals.changed);
+}
+
+type Given = readonly [context: Context, as: Speaker, ask: Ask, limit: number, classify: Classify, sights: Sights, takes?: Takes];
+async function compose(checks: Checks, ...[context, as, ask, limit, classify, sights, takes = () => () => true]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
-  const packet = new Packet(ask, limit);
+  const packet = new Packet(ask, limit), isTaken = takes();
+  const holds = <T>(now: () => T, was: T): void => { checks.push(() => now() === was); };
+  const call: Speaker["call"] = (operation, input, options) => {
+    const may = () => as.may(operation, input).yes;
+    holds(may, may());
+    return as.call(operation, input, options);
+  };
+  holds(sights.rights, sights.rights());
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
@@ -45,7 +70,7 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
 
   async function privacy(key: FileKey | TaskKey | ProjectKey, path?: string): Promise<boolean> {
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
-    const { out } = await as.call(recordPrivacy, { keys: [key] });
+    const { out } = await call(recordPrivacy, { keys: [key] });
     if (out[0] == null) throw new Refusal("missing", "Not found");
     return out[0] || await classify(key, path);
   }
@@ -54,7 +79,7 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
     const cached = notes.get(file);
     if (cached) return cached.add(packet, pick);
     if (!context.isOn(documentModule)) throw denied();
-    const { out } = await as.call(getFile, { file });
+    const { out } = await call(getFile, { file });
     if (out.is !== "here") throw new Refusal("missing", "Not found");
     const privateNote = await privacy(out.key, out.path);
     if (privateNote && !own) throw denied();
@@ -65,14 +90,17 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
       return;
     }
     if (packet.full) return packet.omit("note", pick.address, "too-long");
-    const value = await Note.read(as, file, out.path, privateNote);
+    const moments = await sights.notes();
+    holds(() => moments.of(out.path), moments.of(out.path));
+    const value = await Note.read(call, file, out.path, privateNote);
     notes.set(file, value);
     value.add(packet, pick);
   }
 
   async function project(pick: Picked, project: ProjectKey) {
     if (!context.isOn(projectModule)) throw denied();
-    const { out } = await as.call(getProject, { project });
+    const { out } = await call(getProject, { project });
+    holds(() => recordOf(context, project)?.$.revision as string | undefined, out.revision);
     const hidden = await privacy(project);
     if (hidden && !own) throw denied();
     const team = context.workspace.kind === "team";
@@ -91,17 +119,18 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
     const { address, seen, why } = pick;
     if (row.key !== address && done.has(row.key)) return;
     done.add(row.key);
+    holds(() => revisionNow(context, row), row.revision);
     let hidden = row.private || await classify(row.key);
     for (const line of row.lines) hidden ||= line.private || await classify(line.key);
     if (row.on?.startsWith("task:")) hidden ||= await privacy(row.on as TaskKey);
     if (row.on?.startsWith("file:")) {
-      const { out } = await as.call(getFile, { file: row.on as FileKey });
+      const { out } = await call(getFile, { file: row.on as FileKey });
       if (out.is !== "here") throw new Refusal("missing", "Not found");
       hidden ||= await privacy(out.key, out.path);
     }
     if (hidden && !own) throw denied();
     if (!row.lines.length) throw new Refusal("missing", "Not found");
-    const lines = row.lines.filter(takes);
+    const lines = row.lines.filter(isTaken);
     const focusIndex = lines.findIndex(line => line.key === address);
     const picked = new Set<number>();
     const order: number[] = [];
@@ -144,7 +173,8 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
       else if (r.on === "circle") for (const key of r.tasks) rows.push({ key, text: "Cycle: " + key });
     }
     const keys = [...new Set(rows.flatMap(r => r.key.startsWith("task:") ? [r.key as TaskKey] : []))];
-    const flags = keys.length ? (await as.call(recordPrivacy, { keys })).out : [];
+    const flags = keys.length ? (await call(recordPrivacy, { keys })).out : [];
+    for (const part of ["related", "subtasks", "dependents"] as const) for (const { key, title } of profile[part].rows) if (key.startsWith("task:")) holds(() => context.get(tasks, key as TaskKey)?.title, title);
     const text: string[] = [];
     for (const { key, text: line } of rows) {
       const index = keys.indexOf(key as TaskKey);
@@ -158,7 +188,8 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
 
   async function task(pick: Picked, task: TaskKey) {
     if (!context.isOn(taskModule)) throw denied();
-    const { out } = await as.call(getTask, { task });
+    const { out } = await call(getTask, { task });
+    holds(() => recordOf(context, task)?.$.revision as string | undefined, out.revision);
     const fields = out.fields;
     if (!fields) throw new Refusal("missing", "Not found");
     const hidden = fields.private || await classify(task);
@@ -167,7 +198,7 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
     let description = fields.description.text;
     if (fields.description.more) {
       try {
-        const full = (await as.call(getDescription, { task })).out;
+        const full = (await call(getDescription, { task })).out;
         if (full.revision !== out.revision) throw new Refusal("changed", "Description changed");
         description = full.text;
       } catch (error) {
@@ -215,7 +246,7 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
         await project(pick, address as ProjectKey);
       } else if (address.startsWith("comment:") || address.startsWith("thread:")) {
         kind = "thread";
-        const { out } = await as.call(readDiscussion, { on: address as Key<"thread" | "comment"> });
+        const { out } = await call(readDiscussion, { on: address as Key<"thread" | "comment"> });
         if (!out[0]) throw new Refusal("missing", "Not found");
         await thread(pick, out[0]);
       } else packet.omit("unknown", address, "unsupported");
@@ -230,7 +261,7 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
   for (const note of notes.values()) note.around(packet);
   for (const on of discussions) {
     try {
-      const { out } = await as.call(readDiscussion, { on });
+      const { out } = await call(readDiscussion, { on });
       for (const row of out) {
         if (done.has(row.key)) continue;
         try {

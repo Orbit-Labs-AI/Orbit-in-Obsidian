@@ -4,12 +4,13 @@ import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
-import { asking, linkTo, mentionModule, sendings, stops, TRIGGER, type Asker } from "../../../src/contracts/mention.ts";
-import { offer, type Gesture, type Key, type Point } from "../../../src/kernel/index.ts";
+import { asking, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
+import { offer, type Key, type Point } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { replyIn, startOn, type Asks } from "../../../src/modules/comment/window/sending.ts";
 import { unaskedIn } from "../../../src/modules/comment/window/unasked.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
+import { runsOf, termsKey } from "../../../src/modules/mention/offers.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { mount } from "../../../src/ui/mount.ts";
@@ -22,13 +23,14 @@ class Window extends Bench {
   asker!: Asker;
   list!: TriggerCode<Row>;
   presses = true;
-  constructor(programs: 0 | 1 | 2 = 1) {
+  get terms(): TermsShown { return new Map([[termsKey({ person: this.orbit.me.me, agent: BUILT_IN }, noWish), runsOf(this.program.current)]]); }
+  constructor(programs: 0 | 1 | 2 = 1, host?: Screens["host"]) {
     super({ programs, more: [
       { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
       { of: mentionModule, load: () => import("../../../src/modules/mention/index.ts") },
     ] });
-    const bench = this, seat = { host: { language: state("en" as const) }, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
+    const bench = this, seat = { host: host ?? { language: state("en" as const) }, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
     const { device } = this, setup = device.setup.bind(device);
     device.setup = () => { const has = setup(); return { ...has, services: [...has.services ?? [], offer(screens, seat)] }; };
   }
@@ -49,7 +51,7 @@ class Window extends Bench {
     return await found!;
   }
   async rowsFor(query = ""): Promise<readonly Row[]> { return await this.list.find({ query, note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal }) as readonly Row[]; }
-  get asks(): Asks { return { asker: this.asker, fileOf: async () => NOTE as Key<"file">, press: (): Gesture | undefined => this.presses ? this.orbit.press() : undefined, now: () => this.world.now }; }
+  get asks(): Asks { return { asker: this.asker, fileOf: async () => NOTE as Key<"file">, press: () => ({ press: this.presses ? this.orbit.press() : undefined, terms: this.terms }), now: () => this.world.now }; }
   async pick(text: string, from = 0): Promise<PickedItem> {
     const [row] = await this.rowsFor();
     return { id: "p", trigger: TRIGGER, value: this.list.value!(row!)!, text, from, to: from + text.length };
@@ -120,6 +122,16 @@ test("why the agent can't work is said in the words of whoever refused, and noth
   assert.deepEqual([bench.said(), bench.program.runs.length, bench.stored()], [[], 0, 0]);
 });
 
+test("a press before the line has shown its terms writes nothing; once they stand there the next press goes out", { tags: ["mention.recipients"] }, async () => {
+  const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), press = bench.asks.press;
+  const send = (terms: TermsShown) => bench.soon(startOn(bench.orbit.me, NOTE, () => {}, { ...bench.asks, press: () => ({ ...press(), terms }) }).send("@AlphainO boats?", { key: "k1", picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" }));
+  assert.equal(failed(await send(bench.asker.terms())), stops.terms.zh);
+  assert.deepEqual([bench.said(), bench.program.runs.length, bench.stored()], [[], 0, 0]);
+  assert.deepEqual(bench.asker.terms(), bench.terms);
+  assert.ok("done" in await send(bench.asker.terms()));
+  assert.equal(bench.program.runs.length, 1);
+});
+
 test("a second Send of the same draft while the first is leaving is refused in words", { tags: ["mention.ask"] }, async () => {
   const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), { terms } = bench.program;
   let go = (): void => {};
@@ -140,16 +152,16 @@ test("without a real press the words go out, nobody is asked, and one press on A
   assert.deepEqual([bench.said().length, bench.program.runs.length, bench.stored()], [1, 0, 1]);
   const [left] = await bench.soon(bench.asker.unfinished());
   assert.deepEqual([left!.sending.source, left!.open.length], [commentOf("k1"), 1]);
-  const out = await bench.soon(bench.asker.again("k1", undefined, bench.orbit.press()));
+  const out = await bench.soon(bench.asker.again("k1", bench.terms, undefined, bench.orbit.press()));
   assert.ok("asked" in out && out.asked.length === 1, JSON.stringify(out));
   assert.deepEqual([bench.program.runs.length, bench.stored()], [1, 0]);
 });
 
 test("under a posted comment stand both facts, that it is posted and why the agent wasn't asked, and the reason follows each further try", { tags: ["mention.unasked", "model.why-not"] }, async () => {
-  const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), { terms } = bench.program, { host, life, win, dispose } = domHost(), at = commentOf("k1");
+  const { host, life, win, dispose } = domHost(), bench = await new Window(1, host).open(), pick = await bench.pick("@AlphainO"), { terms } = bench.program, at = commentOf("k1");
   let looks = 0;
   const reasons = [{ zh: "这个密钥刚刚失效。", en: "This key has just expired." }, { zh: "这个模型已停用", en: "This model has been retired" }];
-  bench.program.terms = async (...of) => { if (++looks % 2 === 0) throw cannot("unavailable", reasons[looks / 2 - 1]); return terms(...of); };
+  bench.program.terms = async (...of) => { if (of[0].ask.about[0].on.to === "item" && of[0].ask.about[0].on.item === at && ++looks % 2 === 0) throw cannot("unavailable", reasons[looks / 2 - 1]); return terms(...of); };
   assert.ok("done" in await bench.write("@AlphainO boats?", [pick]));
   assert.deepEqual([bench.said().length, bench.program.runs.length], [1, 0]);
   const asker = state<Asker | null>(bench.asker), unasked = unaskedIn(bench.orbit.stay(bench.orbit.me, life.signal), life, asker, () => bench.orbit.press()), el = win.document.createElement("div");
@@ -163,12 +175,41 @@ test("under a posted comment stand both facts, that it is posted and why the age
     }
   };
   await reads(/Your comment is posted\. AlphainO: not asked yet\. This key has just expired\.(?!\.)/, /评论已发表，还没有请求 AlphainO：这个密钥刚刚失效。(?!。)/);
-  await bench.soon(bench.asker.again("k1", undefined, bench.orbit.press()));
+  await bench.soon(bench.asker.again("k1", bench.terms, undefined, bench.orbit.press()));
   unasked.look();
   await reads(/not asked yet\. This model has been retired\./, /这个模型已停用。/);
   bench.program.terms = terms;
-  await bench.soon(bench.asker.again("k1", undefined, bench.orbit.press()));
+  await bench.soon(bench.asker.again("k1", bench.terms, undefined, bench.orbit.press()));
   await bench.pass();
   assert.deepEqual([el.textContent, bench.program.runs.length], ["", 1]);
   dispose();
+});
+
+test("Ask now after a restart is held to the terms beside it: unread or changed meanwhile, nothing goes out until they were shown", { tags: ["mention.unasked", "mention.recipients"] }, async () => {
+  for (const isRead of [false, true]) {
+    const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), was = bench.terms;
+    bench.presses = false;
+    await bench.write("@AlphainO boats?", [pick]);
+    await bench.device.close();
+    await bench.open();
+    bench.program.current = { ...bench.program.current, account: "account-2" };
+    const press = (terms: TermsShown) => bench.soon(bench.asker.again("k1", terms, undefined, bench.orbit.press()));
+    const out = await press(isRead ? was : bench.asker.terms());
+    assert.equal("stopped" in out && out.stopped, "terms");
+    assert.deepEqual([bench.program.runs.length, bench.stored()], [0, 1]);
+    const next = await press(bench.asker.terms());
+    assert.ok("asked" in next && next.asked.length === 1, JSON.stringify(next));
+    assert.deepEqual([bench.program.runs.map(({ terms }) => terms.account), bench.stored()], [["account-2"], 0]);
+  }
+});
+
+test("a Send that is repeated for a comment that already stands is held to the terms as well", { tags: ["mention.unasked", "mention.recipients"] }, async () => {
+  const bench = await new Window().open(), pick = await bench.pick("@AlphainO");
+  bench.presses = false;
+  await bench.write("@AlphainO boats?", [pick]);
+  bench.presses = true;
+  const { terms } = bench.program;
+  bench.program.terms = async (...all) => ({ ...await terms(...all), account: "account-2" });
+  assert.equal(failed(await bench.write("@AlphainO boats?", [pick])), stops.terms.zh);
+  assert.deepEqual([bench.said().length, bench.program.runs.length, bench.stored()], [1, 0, 1]);
 });

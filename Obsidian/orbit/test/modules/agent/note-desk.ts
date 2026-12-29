@@ -1,7 +1,7 @@
 import { docmodelModule, getBlocks } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import type { AnswerPlace, NewRequest } from "../../../src/contracts/mention.ts";
-import type { Module } from "../../../src/kernel/index.ts";
+import { filesChanged, type FileChange, type Module } from "../../../src/kernel/index.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
 import { Desk, TEXT } from "./desk.ts";
 
@@ -22,6 +22,13 @@ export class NoteDesk extends Desk {
     super({ notes, more: modules, hasSecret });
     this.notes = notes;
     if (!notes.files.size) notes.files.set(NOTE, NOW);
+    const { files } = notes, put = files.set.bind(files), remove = files.delete.bind(files);
+    const tell = (path: string, is: FileChange["files"][number]["is"]) => {
+      const { context } = this.program;
+      if (context && !context.signal.aborted) context.emit(filesChanged, { files: [{ path, is, origin: { is: "other" } }], moved: [] });
+    };
+    files.set = (path, raw) => { const had = files.has(path); put(path, raw); tell(path, had ? "changed" : "created"); return files; };
+    files.delete = path => { const had = remove(path); if (had) tell(path, "deleted"); return had; };
     this.program.work = async handoff => {
       const draft = this.begin(handoff);
       draft.say(this.words);

@@ -4,7 +4,8 @@ import {
   choose, chooseAccount, choosing, listAccounts, listModels, listUsage, longestAnswer, monthLimit, reading, spending, status,
 } from "../../contracts/model.ts";
 import type { AnyOperation, Line, LineWord, Lines, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
-import { levelName, money } from "./words.ts";
+import { levelName } from "../../shared/model/levels.ts";
+import { money } from "./words.ts";
 
 /** More than so many are no choice in one word. */
 const FEW = 6;

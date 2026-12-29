@@ -18,12 +18,13 @@ The point `model.door` hands other modules a `ModelDoor`. It isn't an operation,
 const terms = await door.terms({ model, level }, signal);
 const answer = await door.open({ request, model, level, seal: terms.seal, signal, reply: message => worker.post(message) });
 worker.post({ kind: "submit", route: answer.route, … });
-answer.take(event);
+answer.take(event, last);
 await answer.close();
 ```
 
 - `take` gets what the worker says about its exchanges: `send`, `read`, `used` and `abort`. The worker never names an address, an account or a key.
 - Before each sending the terms are checked again while the most that the request can cost is written down. The key comes from `auth.key-users` at that moment. Taking back the consent or changing the account ends a running stream.
+- A `send` leaves only with `last`. The door asks it for the body when it has the key and both writes are done, and calls the function that it gets right before the network opens, with nothing awaited in between. `null` means that something has changed just now, and the door asks again. If `last` throws, if the body has more bytes than `event.bytes`, for which the cost was reserved, or if it is another kind of request, nothing leaves and the reservation is given back. The door never learns what the body rests on.
 - Only the kinds of request in [transport.ts](transport.ts) leave, with the parts listed there. Redirects are not followed.
 - At most 64 KiB wait unread in the worker.
 - A refusal is a `no` with one of the reasons in `HostRefusalReason`. It never repeats what the provider wrote.

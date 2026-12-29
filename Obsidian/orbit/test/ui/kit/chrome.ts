@@ -106,7 +106,8 @@ export async function openChrome({ patience = 20_000 } = {}) {
   return {
     logs, close, pid: chrome.pid!,
     async page(url: string): Promise<Screen> {
-      const { targetId } = await call("Target.createTarget", { url: "about:blank" }) as { targetId: string };
+      /** A window of its own: as a tab it would take the focus from the others, which ends what an input method composes there, and slow their clocks. */
+      const { targetId } = await call("Target.createTarget", { url: "about:blank", newWindow: true }) as { targetId: string };
       const screen = await attach(targetId);
       try { await screen.send("Page.navigate", { url }); } catch (error) { await screen.close(); throw error; }
       return screen;
