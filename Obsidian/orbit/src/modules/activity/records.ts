@@ -5,11 +5,11 @@ import { authorOf, writtenAt } from "../../shared/author.ts";
 import { inOrder } from "./merge.ts";
 import { opens, seeing, type Row, type Things } from "./things.ts";
 
-interface Told { readonly of: AnyCollection; readonly key: string; readonly row: Row; readonly event: Event<any>; readonly stamp: Stamp; readonly at: string; readonly line: string }
+interface Told { readonly of: AnyCollection; readonly key: string; readonly row: Row; readonly event: Event; readonly stamp: Stamp; readonly at: string; readonly line: string }
 
 const moment = (stamp: Stamp): string | null => { const at = Date.parse(writtenAt(stamp) ?? ""); return Number.isNaN(at) ? null : new Date(at).toISOString(); };
 /** The old version kept only the last change, not what it was. So a state is named only by an owner that has no other word for a change, and only while it holds. */
-const lastOf = (events: readonly Event<any>[], row: Row): Event<any> | undefined => {
+const lastOf = (events: readonly Event[], row: Row): Event | undefined => {
   const changes = events.filter(one => one.is === "changed");
   return changes.find(one => !one.to && !one.fields) ?? changes.find(one => !one.to) ?? changes.find(one => Object.entries(one.to!).every(([field, values]) => (values as readonly unknown[]).includes(row[field])));
 };
@@ -24,7 +24,7 @@ export const recordsSource = (context: Context, things: Things): HappenedSource 
       const row = one as unknown as Row, { made, last } = row.$, key = String(Object.values(row)[0]);
       if (!made.old || record && key !== record && row["thread"] !== record) continue;
       const began = moment(made), changed = last.old ? moment(last) : null;
-      const add = (event: Event<any> | undefined, stamp: Stamp, at: string | null) => {
+      const add = (event: Event | undefined, stamp: Stamp, at: string | null) => {
         const line = event && `old/${key}/${event.is}`;
         if (line && at && !(until && at < until) && !(before && inOrder(before, { at, line }) >= 0)) told.push({ of, key, row, event, stamp, at, line });
       };

@@ -32,7 +32,7 @@ export class Things {
   #identity: { readonly code: IdentityReads | undefined; load(): Promise<IdentityReads> } | undefined;
   #register: { readonly code: FileRegister | undefined; load(): Promise<FileRegister> } | undefined;
   #mine: ReadonlySet<string>;
-  events: ReadonlyMap<string, Event<any>> = new Map();
+  events: ReadonlyMap<string, Event> = new Map();
 
   constructor(context: Context) {
     this.#context = context;
@@ -51,7 +51,7 @@ export class Things {
   }
 
   /** What has a name of its own is told of, and the comments on it. The rest are records behind the scenes, such as the tabs of another device. */
-  tells({ of }: Event<any>): boolean { return of === comments || of === threads || of.shownAs !== undefined; }
+  tells({ of }: Event): boolean { return of === comments || of === threads || of.shownAs !== undefined; }
   isMine(person: string): boolean { return this.#mine.has(person); }
   knows(person: string): boolean { return this.isMine(person) || (this.#identity?.code?.byline({ by: { person }, device: null }).person ?? null) !== null; }
   /** Files that Orbit keeps for itself and folders that somebody has left out are told of nowhere. */

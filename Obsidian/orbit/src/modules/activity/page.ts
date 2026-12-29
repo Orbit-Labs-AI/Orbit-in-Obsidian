@@ -38,13 +38,19 @@ const isPeriod = (id: unknown): id is Period => typeof id === "string" && Object
 const isGrouping = (id: unknown): id is Grouping => typeof id === "string" && Object.hasOwn(groupings, id);
 /** In a team he sees what the others and the agents did, and his own hands only when he asks for them. Alone there is nobody to tell them from. */
 export const asksFor = ({ own, ...filters }: Filters, team: boolean): Filters => team && !own && !filters.who?.length ? { ...filters, own: false } : filters;
+export const cleanFilters = (kept: Filters | undefined): Filters => {
+  if (!kept || kept.period === undefined || isPeriod(kept.period)) return kept ?? {};
+  const { period: _, ...rest } = kept;
+  return rest;
+};
 
-export const page = (context: Context, things: Things): Draw => (screen, stay) => {
+export const page = (context: Context, things: Things, onMount?: () => void): Draw => (screen, stay) => {
+  onMount?.();
   mount(screen, stay, surface => {
     const { life, ground } = surface, { language } = ground.host, { el } = screen, team = stay.workspace.kind === "team";
     surface.title(words.title);
     const kept = (screen.look ?? {}) as { readonly filters?: Filters; readonly group?: unknown }, given = (screen.input ?? {}) as Filters;
-    const filters = state<Filters>(Object.keys(given).length ? given : kept.filters ?? {}), search = state(filters.peek().search ?? ""), group = state<Grouping>(isGrouping(kept.group) ? kept.group : "day");
+    const filters = state<Filters>(cleanFilters(Object.keys(given).length ? given : kept.filters)), search = state(filters.peek().search ?? ""), group = state<Grouping>(isGrouping(kept.group) ? kept.group : "day");
     const problem = state<Words | null>(null), turn = state(0), tick = state(0), identity = state<IdentityReads | undefined>(undefined);
     /** Without reading them, so that an effect which draws anew doesn't wait for itself. */
     const redraw = () => { tick.value = tick.peek() + 1; }, askAgain = () => { turn.value = turn.peek() + 1; };
