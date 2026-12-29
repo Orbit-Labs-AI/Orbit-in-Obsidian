@@ -14,7 +14,7 @@ import { Device, World } from "../../kit/world/world.ts";
 
 function memoryAdapter() {
   const files = new Map<string, { text: string; mtime: number }>();
-  const folders = new Set<string>(["Orbit"]);
+  const folders = new Set<string>(["Orbit-Ob"]);
   return {
     files,
     async stat(path: string) {
@@ -103,7 +103,7 @@ test("a phone keeps its device identity, key and drafts after log compaction ret
   await run2.orbit.store.saveNow();
   await run2.orbit.close();
 
-  const remainingSmall = [...adapter.files.keys()].filter(path => path.startsWith("Orbit/log/" + run1.deviceId + "/") && !path.includes("/joined."));
+  const remainingSmall = [...adapter.files.keys()].filter(path => path.startsWith("Orbit-Ob/log/" + run1.deviceId + "/") && !path.includes("/joined."));
   assert.equal(remainingSmall.length, 0);
 
   const run3 = await openPhone();

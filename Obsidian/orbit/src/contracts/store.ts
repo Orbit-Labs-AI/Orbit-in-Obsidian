@@ -1,4 +1,5 @@
 import {
+  orbitFolder, orbitRoot,
   contract,
   dialog,
   flag,
@@ -246,10 +247,10 @@ export const ensureStoreReadme = operation({
   uses: [storeInspection],
   name: { zh: "生成存储文件夹说明", en: "Create store folder guide" },
   what: {
-    zh: "在 Orbit 文件夹中创建说明笔记，避免手动误改原始记录文件。",
-    en: "Create an explanatory guide note in Orbit/ without overwriting an existing README.",
+    zh: `在 ${orbitRoot} 文件夹中创建说明笔记，避免手动误改原始记录文件。`,
+    en: `Create an explanatory guide note in ${orbitFolder} without overwriting an existing README.`,
   },
-  says: (_, language) => language === "zh" ? "生成 Orbit 文件夹说明" : "Create the Orbit folder guide",
+  says: (_, language) => language === "zh" ? `生成 ${orbitRoot} 文件夹说明` : `Create the ${orbitRoot} folder guide`,
   input: shape({}),
   output: storeReadmeOutput,
   example: { input: {} },

@@ -87,7 +87,7 @@ test("obsidian-sync module renders truthful settings line and updates live when 
       assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.zh : "", /本机.*已连接/);
     }
 
-    fake.instance.filter.ignoreFolders = ["Orbit/log"];
+    fake.instance.filter.ignoreFolders = ["Orbit-Ob/log"];
     fake.instance.filter.allowTypes.clear();
     fake.emit("status-change");
     await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });

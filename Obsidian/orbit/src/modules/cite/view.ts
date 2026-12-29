@@ -100,7 +100,7 @@ function form(context:Context):Draw {
       if(key==="kind") return {id:key,name,value:pair(c.referenceKinds[value.value as c.ReferenceKind]),change:{options:Object.entries(c.referenceKinds).map(([id,val])=>({id,label:pair(val)})),value}};
       const person=key==="authors"||key==="editors";
       return {id:key,name,value:asWritten(value.value),missing:["未填写","Not set"],change:{slip:close=>h(PlainField,{label:name,value,kind:"literal",first:true,onCommit:close,
-        ...person?{placeholder:["姓, 名; 机构名称","Family, Given; Organisation"] as Words}:{}})}};
+        ...person?{placeholder:["姓, 名; 机构名称","Family, Given; Organization"] as Words}:{}})}};
     }
     async function submit() {
       const change:Record<string,unknown>={};
