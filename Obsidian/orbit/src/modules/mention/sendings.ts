@@ -6,22 +6,23 @@ import type { Key, Look, Rec, Speaker } from "../../kernel/index.ts";
 export interface Evidence {
   me(): string | null;
   known(request: RequestKey): Known;
-  made(source: Key): Known;
+  made(source: Key): Known | "hidden";
 }
 
-export type Standing = "draft" | "committed" | "finished" | "unsure";
+export type Standing = "draft" | "committed" | "finished" | "unsure" | "hidden";
 type Exact = Pick<Sending, "source"> & { readonly asks: readonly Pick<Sending["asks"][0], "request">[] };
 
 export function standing({ asks, source }: Exact, evidence: Evidence): Standing {
   const known = asks.map(({ request }) => evidence.known(request)), made = source === null ? "here" : evidence.made(source);
   if (asks.length && known.every(one => one === "here")) return "finished";
+  if (made === "hidden") return "hidden";
   if (made === "unsure" || known.includes("unsure")) return "unsure";
   return made === "here" || known.includes("here") ? "committed" : "draft";
 }
 
 export function gone({ asks, source }: Exact, evidence: Evidence): "sent" | "unsure" | null {
   const all = [...asks.map(({ request }) => evidence.known(request)), ...(source === null ? [] : [evidence.made(source)])];
-  return all.includes("here") ? "sent" : all.includes("unsure") ? "unsure" : null;
+  return all.includes("here") ? "sent" : all.includes("unsure") || all.includes("hidden") ? "unsure" : null;
 }
 
 export const sendingOf = ({ key, asks, source, at, until }: Rec<typeof sendings>): Sending =>

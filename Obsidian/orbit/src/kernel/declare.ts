@@ -170,7 +170,7 @@ export type LineWord =
 export type Line =
   | { readonly kind: "says"; readonly id: string; readonly says: Words; readonly places: Readonly<Record<string, LineWord>> }
   | { readonly kind: "item"; readonly id: string; readonly icon?: string; readonly name: Words; readonly beside?: Words; readonly waits?: true; readonly opens?: Press; readonly acts?: readonly Press[] }
-  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press }
+  | { readonly kind: "todo"; readonly id: string; readonly says: Words; readonly act?: Press; readonly or?: readonly Press[] }
   | { readonly kind: "act"; readonly id: string; readonly act: Press };
 export type Lines = (stay: Stay, show: (lines: readonly Line[]) => void) => (() => void) | void;
 export interface StatusData extends Surface { readonly opens?: Given }
@@ -181,6 +181,8 @@ export interface Way {
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
   readonly needs?: "note";
+  /** In the menu of a file or of several: offered only if one of them is such a thing. */
+  readonly only?: readonly ("note" | "folder" | "other")[];
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
   readonly hotkey?: string;
 }
@@ -301,7 +303,7 @@ export interface Contract {
   readonly what?: Words;
   readonly when?: When;
   readonly fixed?: true;
-  readonly guards?: true;
+  readonly guards?: true | "shared";
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];

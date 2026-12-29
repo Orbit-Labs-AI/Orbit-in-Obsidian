@@ -17,7 +17,7 @@ While Orbit runs solo, an arriving Team path pauses vault writes immediately, in
 
 [Desktop](../desktop/disk.ts) flushes the file, renames it and flushes its folder where supported. If the filesystem does not support flushing a folder, Orbit uses the same recovery copies as on Windows and phones. On these devices the guarantee covers an app exit, not a power cut. Orbit retries other folder flush errors once before reporting a failed save. [Recovery](storage.ts) checks a local copy of each new log file on the next start. It restores a missing file. It replaces a damaged file only when the copy matches the digest in the name and the file does not. Otherwise it keeps both and tells you. Reading a file locally never proves delivery to another device. Unless the sync method is known, small files stay.
 
-[IndexedDB](local.ts) stores the local image, drafts, author ID and device key outside the vault. If the database cannot open, Orbit reads files without allowing changes. Shared files cannot restore a missing local draft or key. A device without Ed25519 support has no signing key.
+[IndexedDB](local.ts) stores the local image, drafts, author ID and device key outside the vault. If the database cannot open, Orbit reads files without allowing changes. Shared files cannot restore a missing local draft or key. Each person has a separate set of kept file versions. Only the original profile can reopen copies kept before startup. A device without Ed25519 support has no signing key.
 
 ## Private work
 
@@ -33,9 +33,9 @@ A new location gets a separate image and key. When the log identifies one previo
 
 ## Starting this device anew
 
-In **Identity and devices**, open **Advanced** and choose **Start anew…**. Orbit gives this device a new ID, signing key and comparison code. Your author ID and drafts stay here. After Orbit restarts, compare codes again on your other devices. You can give an unnamed profile its first name, but you can’t switch to another person on this device yet.
+In “Identity and devices”, open “Advanced” and choose “Start anew…”. Orbit gives this device a new ID, signing key and comparison code. Your author ID and drafts stay here. After Orbit restarts, compare codes again on your other devices. You can give an unnamed profile its first name, but you can’t switch to another person on this device yet.
 
-The [device service](kernel.ts) gives only `identity` and `delivery` the public key and a way to sign for their own purpose. Neither can sign a log entry or read the private key. Signing stops when the module ends or renewal starts. Only `identity` can request renewal. Only after you choose **Start anew…** does it receive the preceding public key with the new one. A copy carries no such link.
+The [device service](kernel.ts) gives only `identity` and `delivery` the public key and a way to sign for their own purpose. Neither can sign a log entry or read the private key. Signing stops when the module ends or renewal starts. Only `identity` can request renewal. Only after you choose “Start anew…” does it receive the preceding public key with the new one. A copy carries no such link.
 
 ## When work runs
 

@@ -14,6 +14,7 @@ import { standIn } from "../../detail/page/fields.ts"
 import { rights } from "../../detail/page/rights.ts"
 import solo from "../solo.json" with { type: "json" }
 import type { Data, Raw } from "../world.ts"
+import { named } from "../../identity/named.ts"
 import { fill } from "./fill.ts"
 import { guests, lines, stays } from "./guests.ts"
 
@@ -68,7 +69,9 @@ export async function start() {
     await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, orbit.stay(orbit.me, signal))
   }
   const guard = rights()
-  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
+  const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
+  const names = new Map([...data?.people ?? [], ...data?.agents ?? []].map(one => [one.id, one.name]))
+  orbit = await Orbit.open(kernel(), [...modules, named(names, me), ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
       offer(screens, { host, here: host.home, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), again: (module: string) => { retry(orbit, module) }, pressed, lines: asked.has("guests") ? lines(about => { opened.push(about) }) : () => [], open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) } } as never),
@@ -76,7 +79,6 @@ export async function start() {
     ],
   })
   await orbit.caughtUp()
-  const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
   const keys = data ? await fill(orbit, data, me) : new Map<string, TaskKey>()
   const view = asked.get("view"), startParam = asked.get("start")
   const initialInput: Record<string, unknown> = {}

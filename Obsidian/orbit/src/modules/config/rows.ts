@@ -317,7 +317,9 @@ export const SettingRowView = component({
             return true;
           },
         }
-      : undefined;
+      : setting.normal === null && kind === "text" && setting.says?.none
+        ? { label: splitSentence(setting, "", mod).word, icon: exp.value === "" ? "check" : "circle", onPress: () => commit("") }
+        : undefined;
     const onDefault = resettable ? () => commit(setting.normal as Json, true) : undefined;
     const defaultLabel = exp.team !== undefined && setting.for !== "team" ? REMOVE_CHOICE : undefined;
 
@@ -421,9 +423,9 @@ const PartChoiceWord = component({
           along: "column",
           value: active,
           options: word.choose.map(c => ({ id: c.id, label: toWords(c.caption) })),
-          onPick: id => {
+          onPick: (id, event) => {
             const picked = word.choose.find(c => c.id === id);
-            if (picked) void attempt(ui.ground, () => stay.invoke?.(picked.act));
+            if (picked) void attempt(ui.ground, () => stay.invoke?.(picked.act, { event }));
             close();
           },
         }),
@@ -438,6 +440,7 @@ function renderLineWord(word: LineWord, stay: SettingsStay, ground: Ground): Pla
   }
   if (word.act) {
     const act = word.act;
+    if ("opens" in act) return h(EditableWord, { name: toWords(act.name ?? word.words), value: toWords(word.words), change: { turn: () => attempt(ground, () => stay.invoke?.(act)) } });
     return h(UnfoldingAction, {
       icon: act.icon ?? "chevron-right",
       label: toWords(word.words),
@@ -466,9 +469,11 @@ export const PartRowView = component({
   const failed = state(false);
   const { part, stay } = ui.props.peek();
 
+  const waited = ui.life.after(300, () => { slow.value = lines.peek() === null && !failed.peek(); });
   const attach = (fn: NonNullable<SettingsPartItem["code"]>) => {
     try {
       const stop = fn(stay, next => {
+        waited();
         lines.value = next;
         slow.value = false;
       });
@@ -483,19 +488,11 @@ export const PartRowView = component({
     attach(part.code);
   } else {
     let alive = true;
-    const timer = ui.life.after(300, () => {
-      if (alive && lines.value === null && !failed.value) slow.value = true;
-    });
-    ui.life.own(() => {
-      alive = false;
-      timer();
-    });
+    ui.life.own(() => { alive = false; });
     void part.load().then(fn => {
-      timer();
       if (!alive) return;
       attach(fn);
     }, error => {
-      timer();
       if (!alive) return;
       failed.value = true;
       ui.ground.report(error);
@@ -510,11 +507,10 @@ export const PartRowView = component({
     const rest = current.filter(line => line.kind !== "act");
     const nodes: Child[] = rest.map(line => {
       if (line.kind === "todo") {
-        const act = line.act;
         return h(SettingTodoRow, {
           key: line.id,
           says: toWords(line.says),
-          ...(act?.name ? { actionLabel: toWords(act.name), onAction: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) } : {}),
+          actions: [...line.act ? [line.act] : [], ...line.or ?? []].flatMap(act => act.name ? [{ label: toWords(act.name), onPress: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) }] : []),
         });
       }
       if (line.kind === "says") {

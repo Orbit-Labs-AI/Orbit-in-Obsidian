@@ -144,7 +144,7 @@ export interface Running {
 async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "workspace">, tell: Tell, options: Options, signal: AbortSignal): Promise<Running> {
   signal.throwIfAborted();
   const place = await location(app, tell, options.desktop);
-  const memory = await owner(place, signal, tell);
+  const memory = await owner(place, signal, tell, (app as App & { appId?: string }).appId);
   const lifetime = new AbortController();
   let orbit: Orbit | undefined;
   async function close() {
@@ -223,6 +223,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       disk, carrier: forRecords(carrier, sync),
       local, device: identity, clock: time,
       privacy: { tell },
+      ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();

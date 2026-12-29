@@ -355,6 +355,7 @@ const steps: [string, () => Promise<void>][] = [
         },
         L.statusWaitingOne,
       );
+      assert.equal(await hand.run(words => [...document.querySelectorAll<HTMLElement>(".orbit-status-item")].filter(one => one.textContent?.includes(words)).length, L.statusWaitingOne), 1, "the status bar says it once");
       await hand.until(
         "identity page shows waiting iPad with its code",
         () => {

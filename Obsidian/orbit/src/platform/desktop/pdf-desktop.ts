@@ -7,7 +7,7 @@ import type {
   PdfDesktopBackend,
   PrintWindowHandle,
 } from "../export-adapter.ts";
-import { replaceFile } from "./replace-file.ts";
+import { desktopExportFiles } from "./export-files.ts";
 
 export interface DesktopPdfBackendDeps {
   readonly requireApiVersion?: (version: string) => boolean;
@@ -22,10 +22,6 @@ interface PopupElectronIpc {
 
 interface PopupWindow extends Window {
   require?: (name: string) => { ipcRenderer?: PopupElectronIpc };
-}
-
-interface ActiveWindowOwner {
-  activeWindow?: { electronWindow?: unknown };
 }
 
 const PRINT_TIMEOUT_MS = 180_000;
@@ -44,10 +40,6 @@ function removeDirQuietly(dir: string): void {
     fs.rmSync(dir, { recursive: true, force: true });
   } catch {
   }
-}
-
-function cleanFileName(name: string): string {
-  return String(name).replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
 }
 
 export function createDesktopPdfBackend(deps: DesktopPdfBackendDeps = {}): PdfDesktopBackend {
@@ -197,65 +189,6 @@ export function createDesktopPdfBackend(deps: DesktopPdfBackendDeps = {}): PdfDe
       return handle;
     },
 
-    async pickSavePath(defaultName: string, lastDir?: string): Promise<string | null> {
-      const electron = await loadElectron();
-      const remote = electron.remote;
-      if (!remote) {
-        throw new Error("The save dialog is not available.");
-      }
-      const owner = (window as unknown as ActiveWindowOwner).activeWindow?.electronWindow || remote.getCurrentWindow();
-      const dir = lastDir && fs.existsSync(lastDir) ? lastDir : undefined;
-      const filename = cleanFileName(defaultName) + ".pdf";
-      const res = await remote.dialog.showSaveDialog(owner, {
-        defaultPath: dir ? path.join(dir, filename) : filename,
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
-        properties: ["showOverwriteConfirmation", "createDirectory"],
-      });
-      if (res.canceled || !res.filePath) return null;
-      return /\.pdf$/i.test(res.filePath) ? res.filePath : res.filePath + ".pdf";
-    },
-
-    async pickFolder(lastDir?: string): Promise<string | null> {
-      const electron = await loadElectron();
-      const remote = electron.remote;
-      if (!remote) {
-        throw new Error("The folder dialog is not available.");
-      }
-      const owner = (window as unknown as ActiveWindowOwner).activeWindow?.electronWindow || remote.getCurrentWindow();
-      const dir = lastDir && fs.existsSync(lastDir) ? lastDir : undefined;
-      const res = await remote.dialog.showOpenDialog(owner, {
-        defaultPath: dir,
-        properties: ["openDirectory", "createDirectory"],
-      });
-      return res.canceled || !res.filePaths?.length ? null : (res.filePaths[0] ?? null);
-    },
-
-    openPath(targetPath: string): void {
-      void loadElectron()
-        .then(electron => { void electron.shell.openPath(targetPath); })
-        .catch(err => console.error("Orbit PDF", err));
-    },
-
-    writeFile: (targetPath: string, bytes: Uint8Array): Promise<void> => replaceFile(targetPath, bytes),
-
-    async listDirNames(dirPath: string): Promise<string[]> {
-      return fs.promises.readdir(dirPath);
-    },
-
-    isAbsolutePath(targetPath: string): boolean {
-      return path.isAbsolute(targetPath);
-    },
-
-    normalizePath(targetPath: string): string {
-      return path.normalize(targetPath);
-    },
-
-    joinPath(...parts: string[]): string {
-      return path.join(...parts);
-    },
-
-    dirnamePath(targetPath: string): string {
-      return path.dirname(targetPath);
-    },
+    ...desktopExportFiles(loadElectron),
   };
 }
