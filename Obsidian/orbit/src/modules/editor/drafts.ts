@@ -14,7 +14,7 @@ import {
 import { digest, Refusal, type Context, type Day, type Look, type Rec, type Speaker } from "../../kernel/index.ts";
 
 const DAYS_KEPT = 90;
-export const DAY_MS = 86_400_000;
+const DAY_MS = 86_400_000;
 const MAX_KEY_LENGTH = 200;
 const MAX_PREVIEW_LENGTH = 240;
 
@@ -74,23 +74,26 @@ export function oldestClosed(look: Look, isOpen: (key: DraftKey) => boolean) {
   return oldest;
 }
 
-export const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10) as Day;
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10) as Day;
 
-export function idleToday(look: Look, row: Rec<typeof drafts>, now: number) {
-  const on = dayOf(now), days = row.idle?.on === on ? row.idle.days : (row.idle?.days ?? 0) + 1;
-  const edited = Date.parse(draftAt(look, row) ?? "");
-  return { on, days, over: days >= DAYS_KEPT && edited < now - DAYS_KEPT * DAY_MS };
+export const uncounted = (look: Look, isOpen: (key: DraftKey) => boolean, now: number) =>
+  [...look.all(drafts)].filter(row => row.idle?.on !== dayOf(now) && !isOpen(draftPartsOf(row)));
+
+export function idleAfter(look: Look, row: Rec<typeof drafts>, now: number) {
+  const days = (row.idle?.days ?? 0) + 1, edited = Date.parse(draftAt(look, row) ?? "");
+  return days >= DAYS_KEPT && edited < now - DAYS_KEPT * DAY_MS ? null : { days, on: dayOf(now) };
 }
 
 const inTurn = (context: Context, run: (caller: Speaker) => Promise<void>) =>
   context.work.run({ keys: ["drafts"], lane: "now", from: context.own }, run);
 
 export async function sweepDrafts(context: Context, isOpen: (key: DraftKey) => boolean): Promise<void> {
-  const now = context.now(), on = dayOf(now);
-  if (![...context.all(drafts)].some(row => row.idle?.on !== on && !isOpen(draftPartsOf(row)))) return;
+  const due = () => uncounted(context, isOpen, context.now()).map(row => row.$.revision);
+  if (!due().length) return;
   let removed: readonly { readonly draft: string; readonly module: string }[] = [];
   await inTurn(context, async caller => {
-    removed = (await caller.call(ageDrafts, {})).out.removed;
+    const expect = due();
+    if (expect.length) ({ removed } = (await caller.call(ageDrafts, {}, { expect })).out);
   });
   for (const gone of removed) if (!context.signal.aborted) context.emit(draftChanged, { ...gone, kind: "deleted" });
 }

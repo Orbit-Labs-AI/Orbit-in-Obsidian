@@ -22,7 +22,7 @@ import {
   type TriggerData,
 } from "../../contracts/editor.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
-import { createKernelDraftPort, DAY_MS, dayOf, draftAt, draftPartsOf, idleToday, oldestClosed, sweepDrafts } from "./drafts.ts";
+import { createKernelDraftPort, draftAt, idleAfter, oldestClosed, sweepDrafts, uncounted } from "./drafts.ts";
 
 function sortByOrder<T extends { readonly id: string; readonly data: { readonly order?: number } }>(
   entries: Iterable<T>,
@@ -131,12 +131,7 @@ export default implement(editorModule, context => {
 
   return {
     alarms() {
-      const sweep = () => context.work.once("tidy-drafts", "idle", async () => {
-        const now = context.now();
-        context.work.at(new Date(Date.parse(dayOf(now)) + DAY_MS).toISOString(), "tidy-drafts:tomorrow", sweep);
-        await sweepDrafts(context, isOpen);
-      });
-      sweep();
+      context.work.once("tidy-drafts", "idle", () => sweepDrafts(context, isOpen));
     },
     operations: {
       setDraft(tx, input) {
@@ -168,13 +163,13 @@ export default implement(editorModule, context => {
       },
       ageDrafts(tx) {
         const now = context.now(), removed: { draft: string; module: string }[] = [];
-        for (const row of [...tx.all(drafts)]) {
-          if (isOpen(draftPartsOf(row))) continue;
-          const { on, days, over } = idleToday(tx, row, now);
-          if (over) {
+        for (const row of uncounted(tx, isOpen, now)) {
+          const idle = idleAfter(tx, row, now);
+          if (idle) tx.change(drafts, row.key, { idle });
+          else {
             tx.delete(drafts, row.key);
             removed.push({ draft: row.key, module: row.module });
-          } else if (row.idle?.on !== on) tx.change(drafts, row.key, { idle: { days, on } });
+          }
         }
         return { removed };
       },

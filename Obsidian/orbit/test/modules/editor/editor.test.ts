@@ -481,8 +481,9 @@ test("editor.composer: replacement validates first and commits both drafts or ne
   assert.equal((await world.finish(store.get(["comment", "0"])))?.text, "Edited again");
   assert.equal(await world.finish(store.get(["comment", "200"])), undefined);
   reopened.orbit.me.on(draftChanged, event => { changes.push(event.kind); });
+  const before = attempts();
   await world.finish(store.put({ key: ["comment", "200"], text: "new", at: new Date(world.now).toISOString() }));
-  assert.equal(attempts(), 2, "one refused and one successful device write");
+  assert.equal(attempts() - before, 1, "both drafts change in one device write");
   assert.deepEqual(changes, ["deleted", "saved"]);
   assert.equal([...reopened.orbit.me.all(drafts)].length, 200);
   assert.equal(await world.finish(store.get(["comment", "0"])), undefined);
@@ -554,25 +555,32 @@ test("editor.composer: recording a send does not date an undated draft or expire
 const DAY = 86_400_000;
 const previews = async (world: World, orbit: Orbit) =>
   (await world.finish(orbit.me.call(listDrafts, {}))).out.drafts.map(draft => draft.preview).sort();
+const daysOfUse = async (world: World, device: Device, days: number) => {
+  for (let day = 0; day < days; day++) {
+    device.skew += DAY;
+    device.wake();
+    await world.run(world.now + 50);
+  }
+};
 
 test("editor.composer: a closed draft goes after 90 days of use without a change, an open or edited one stays", { tags: ["editor.composer"] }, async () => {
   const world = new World(4);
   const { seen, talkProbe, talkModule } = consumerPair();
   const { device, orbit, fake } = await openDevice(world, [editor, talkModule]);
   await world.finish(orbit.me.call(talkProbe, {}));
-  const write = (name: string, text: string, days = 0) =>
-    fake.store().put({ key: ["comment", name], text, at: new Date(world.now - days * DAY).toISOString() });
-  await world.finish(write("old", "Old words"));
-  await world.finish(write("edited", "First words"));
+  const write = (name: string, text: string) =>
+    world.finish(fake.store().put({ key: ["comment", name], text, at: new Date(world.now + device.skew).toISOString() }));
+  await write("old", "Old words");
+  await write("edited", "First words");
   const box = seen.talk!(createFakeLife()).composer(fake.parent(), { label: "Comment", draft: ["comment", "open"], send: async () => ({ done: true }) });
   await world.run(world.now + 20);
   fake.typeIn(box, "Open words");
 
-  await world.run(world.now + 60 * DAY);
-  await world.finish(write("edited", "Newer words"));
-  await world.run(world.now + 25 * DAY);
+  await daysOfUse(world, device, 60);
+  await write("edited", "Newer words");
+  await daysOfUse(world, device, 25);
   assert.deepEqual(await previews(world, orbit), ["Newer words", "Old words", "Open words"]);
-  await world.run(world.now + 10 * DAY);
+  await daysOfUse(world, device, 10);
   assert.deepEqual(await previews(world, orbit), ["Newer words", "Open words"]);
   await device.close();
 });
@@ -584,6 +592,8 @@ test("editor.composer: a clock that jumps removes no draft, whether it is put ri
   await device.close();
   const start = async () => {
     const opened = await openDevice(world, [editor], { device });
+    await world.run(world.now + 100);
+    device.wake();
     await world.run(world.now + 100);
     const left = await previews(world, opened.orbit);
     await opened.device.close();
@@ -606,31 +616,28 @@ test("editor.composer: a clock that jumps removes no draft, whether it is put ri
   assert.deepEqual(await start(), ["Words of today", "Written before the clock was set"]);
 });
 
-test("editor.composer: a draft that is due but was changed since stays, and a field never opens on words that are going", { tags: ["editor.composer"] }, async () => {
+test("editor.composer: words saved while old drafts are cleared out stay, and a field never opens on words that are going", { tags: ["editor.composer"] }, async () => {
   const world = new World(45);
   const { device, orbit, fake } = await openDevice(world, [editor]);
-  const due: DraftKey = ["comment", "due"], other: DraftKey = ["comment", "other"];
-  const at = new Date(world.now - 200 * DAY).toISOString();
-  await world.finish(fake.store().put({ key: due, text: "Due", at }));
-  await world.finish(fake.store().put({ key: other, text: "Due as well", at }));
-  await world.run(world.now + 88 * DAY);
-  assert.deepEqual(await previews(world, orbit), ["Due", "Due as well"]);
+  const put = (name: string, text: string, days = 0) =>
+    fake.store().put({ key: ["comment", name], text, at: new Date(world.now + device.skew - days * DAY).toISOString() });
+  for (const name of ["before", "during", "opened"]) await world.finish(put(name, "Due: " + name, 200));
+  await daysOfUse(world, device, 89);
+  assert.deepEqual(await previews(world, orbit), ["Due: before", "Due: during", "Due: opened"]);
 
-  const write = device.local.write.bind(device.local), under = Promise.withResolvers<void>();
-  let sweeping = false;
+  const write = device.local.write.bind(device.local);
+  let during: Promise<unknown[]> | undefined;
   device.local.write = async (path, text) => {
-    if (path.includes("device.editor.drafts") && !text.includes("Due as well") && !sweeping) { sweeping = true; under.resolve(); }
+    if (path.includes("device.editor.drafts") && !text.includes("Due: opened")) during ??= Promise.all([put("during", "Typed during it"), fake.store().get(["comment", "opened"])]);
     return write(path, text);
   };
-  const edited = under.promise.then(() => Promise.all([
-    fake.store().put({ key: due, text: "Changed at the last moment", at: new Date(world.now).toISOString() }),
-    fake.store().get(other),
-  ]));
-  await world.run(world.now + 3 * DAY);
-  assert.equal(sweeping, true, "the sweep ran");
-  const [, opened] = await world.finish(edited);
-  assert.equal(opened, undefined, "the field opens empty, as the disk will be");
-  assert.deepEqual(await previews(world, orbit), ["Changed at the last moment"]);
+  const before = put("before", "Typed just before");
+  await daysOfUse(world, device, 1);
+  await world.finish(before);
+  assert.ok(during, "the old drafts were cleared out");
+  const [, opened] = await world.finish(during);
+  assert.equal(opened, undefined, "the field opens empty, as the disk is");
+  assert.deepEqual(await previews(world, orbit), ["Typed during it", "Typed just before"]);
   await device.close();
 });
 
