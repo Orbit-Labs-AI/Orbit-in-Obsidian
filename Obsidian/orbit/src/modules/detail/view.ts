@@ -1,4 +1,6 @@
 import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
+import { repeatWords } from "../../shared/days/repeat.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
@@ -7,6 +9,7 @@ import {
   ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type Opens, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
+import { RepeatEditor } from "./repeat.ts";
 import { Blank } from "./blank.ts";
 import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
 import { arrange, controlOf, hasValue, nameOfField, ticked } from "./rules.ts";
@@ -91,6 +94,7 @@ abstract class View {
   said(name: string, value: unknown): Words | undefined {
     if (!hasValue(value)) return undefined;
     const field = this.source.data.fields[name]!, { type, unit } = field, control = controlOf(type);
+    if (control === "repeat") return both(language => repeatWords(value as StoredRepeat, language, this.source.values()["due"] as string | null));
     if (control === "day") return both(language => formatDay(value as Day, language, { relative: !this.source.values()["closed"] && Boolean(field.write) }));
     if (control === "choice") return pair(this.options(type)[String(value)] ?? { zh: String(value), en: String(value) });
     if (control === "many") { const all = (value as readonly unknown[]).map(one => this.source.nameOf(name, one)); return [all.join("、"), all.join(", ")]; }
@@ -145,6 +149,10 @@ abstract class View {
   control(name: string, close: () => void, held = this.hold(name)): Child {
     const field = this.source.data.fields[name]!, { type, unit } = field, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
     if (control === "choice") return h(Segmented, { label, along: "column", value: held.typed, options: Object.entries(this.options(type)).map(([id, one]) => ({ id, label: pair(one) })), onPick: (id: string, event: Event) => { void this.apply(name, () => this.commit(name, id, event, held.seen), held, close); } });
+    if (control === "repeat") return h(RepeatEditor, {
+      saved: (held.value ?? null) as StoredRepeat | null, due: (this.source.values()["due"] ?? null) as string | null,
+      save: (repeat: Repeat | null, event: Event) => { void this.apply(name, () => this.commit(name, repeat, event, held.seen), held, close); },
+    });
     if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { void this.apply(name, () => this.commit(name, day || null, undefined, held.seen), held, close); }, onClose: reason => { if (reason !== "done") close(); } });
     if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => this.commit(name, had ? null : one, event, held.seen), close,
       { held, ...(this.source.mayMake(name) && { make: (words, event) => this.source.make(name, words, event, held.seen) }) });
@@ -392,7 +400,7 @@ export class PageView extends View {
   }
   rare(): readonly MenuLine[] {
     const { page, screen: { ui } } = this, now = page.now.value;
-    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: step.destroys && !step.words ? this.destroying(step) : (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
+    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: step.destroys && !step.words ? this.destroying(step) : (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key })];
   }
 
   fieldNames(names: readonly string[]): Words { const all = names.map(name => name === "state" ? words.state : this.nameOf(name)); return [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]; }
@@ -468,7 +476,7 @@ export class PageView extends View {
   }
   add(part: Part, close: () => void): Child {
     const { page } = this, { data, name } = part, can = data.add as { readonly typed?: unknown; readonly chosen?: unknown };
-    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => { void page.add(name, { one: value as Seen }, event); }, close, can.typed ? { make: (typed, event) => { void page.add(name, { words: typed }, event); } } : {});
+    return this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => { void page.add(name, { all: [value as Seen] }, event); }, close, can.typed ? { make: (typed, event) => { void page.add(name, { words: typed }, event); } } : {});
   }
   mark(name: string): Child {
     return h(Native, { key: "mark", mount: (element: HTMLElement, life: Life) => {

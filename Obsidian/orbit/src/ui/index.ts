@@ -1,7 +1,7 @@
 /** All that a module gets from the interface. Neither tags nor the library below are among it. */
 export { component, derived, h, state, together, type Child, type Declaration, type Example, type Ground, type Live, type State, type Ui } from "./component.ts";
 export type { Clock, Keep, Plain, Values } from "./draft.ts";
-export type { Entries, Fact, Group } from "./entries.ts";
+export type { Entries, Fact, Group, Moves, Spot, Verdict } from "./entries.ts";
 export { screens, type Host, type Screens } from "./host.ts";
 export { Life, type End } from "./life.ts";
 export { mount, type Mounted } from "./mount.ts";
@@ -21,7 +21,7 @@ export { dialog, openDialog, type DialogSpec, type Form } from "./parts/dialog/m
 export { Diff } from "./parts/diff/diff.ts";
 export { applyDecisions, type Decision, type Passage } from "./parts/diff/engine.ts";
 export { Disclosure } from "./parts/disclosure/disclosure.ts";
-export { columns, type ColumnsProps, type Lane, type Verdict, type Widths } from "./parts/columns/columns.ts";
+export { columns, type ColumnsProps, type Lane, type Widths } from "./parts/columns/columns.ts";
 export { describedOf, Field, FieldContext, fieldIds, type FieldIds, type FieldPlace, type ForeignEdit } from "./field/index.ts";
 export { EditableWord, type Change, type SlipAction } from "./parts/editable-word/editable-word.ts";
 export { EmptyState, type EmptyExit } from "./parts/empty-state/empty-state.ts";
