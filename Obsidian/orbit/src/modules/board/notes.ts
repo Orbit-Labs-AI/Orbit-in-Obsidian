@@ -12,7 +12,7 @@ export interface NoteFiles {
   pathOf(note: string): string | null
   is(note: string): FileState["is"] | "unregistered"
   /** Whether everybody may know of this note or folder. What isn't certain isn't shared. */
-  isShared(noteOrFolder: string, folder?: boolean): boolean
+  isShared(noteOrFolder: string): boolean
 }
 
 const isKey = (note: string): note is FileKey => note.startsWith("file:")
@@ -24,9 +24,9 @@ export function noteFiles(register: FileRegister | undefined, eye: Look): NoteFi
   return {
     keyOf, pathOf,
     is: note => stateOf(note)?.is ?? (isKey(note) ? "unknown" : "unregistered"),
-    isShared: (note, folder) => {
+    isShared: note => {
       const path = pathOf(note)
-      return path !== null && register?.privacy(path, eye) === "shared" && (!folder || register.privacy(path + "/index.md", eye) === "shared")
+      return path !== null && register?.privacy(path, eye, "existing") === "shared"
     },
   }
 }

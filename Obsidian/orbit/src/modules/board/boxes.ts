@@ -53,5 +53,5 @@ export function shownOf(rows: readonly BoxRow[], ticked: ReadonlySet<string>, is
   })
 }
 /** A line gets another fingerprint with its tick, so it is known by its words. */
-export const tickOf = ({ file, title }: Pick<Box, "file" | "title">) => `${file}\n${title}`
+export const tickOf = ({ file, position, at }: Pick<Box, "file" | "position" | "at">) => `${file}\n${position}\n${at}`
 export const countOf = (rows: readonly BoxRow[]) => { const open = rows.filter(({ box }) => !box.ticked); return { boxes: open.length, notes: new Set(open.map(({ box }) => box.file)).size } }

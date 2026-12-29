@@ -18,7 +18,7 @@ const words = {
   label: ["笔记中的复选框", "Checkboxes in notes"], all: ["{notes}中有{boxes}", "{boxes} in {notes}"], some: ["已读的{notes}中有{boxes}", "{boxes} in {notes} so far"], none: ["这里的笔记中没有要显示的复选框", "No checkboxes to show in the notes here"],
   reading: ["正在读取笔记", "Reading notes"], again: ["重试", "Try again"], open: ["打开这篇笔记", "Open the note"], repeats: ["重复项请在笔记中勾选", "Tick a repeating one in its note"],
   day: ["安排日期，变成任务", "Make it a task with a due date"], who: ["交给别人，变成任务", "Make it a task for somebody"], agent: ["交给 Agent，变成任务", "Make it a task for an agent"], due: ["截止日期", "Due date"], names: ["负责人", "Assignee"], agents: ["Agent", "Agent"],
-  ticked: ["已勾选“{title}”", "{title} is ticked"], unticked: ["已取消勾选“{title}”", "{title} is no longer ticked"], made: ["“{title}”现在是任务", "{title} is a task now"], moved: ["这一行刚被改过，请再看一眼", "This line has just been changed; look at it again"],
+  ticked: ["已勾选“{title}”", "{title} is ticked"], unticked: ["已取消勾选“{title}”", "{title} is no longer ticked"], made: ["“{title}”现在是任务", "{title} is a task now"],
 } as const satisfies Record<string, Words>
 const KEY = "board.boxes"
 
@@ -128,18 +128,18 @@ export class BoxReading {
   }
 
   async tick({ id, box }: BoxRow, ticked: boolean, event?: Event) {
-    this.#ticked.value = new Set([...this.#ticked.peek(), tickOf(box)])
+    if (ticked === box.ticked) return
+    const { file, position, flipped: at } = box
     if (!await this.#write(box, ticked, event)) return
+    this.#ticked.value = new Set([...this.#ticked.peek(), tickOf({ file, position, at })])
     const back = async (event: Event) => {
-      const line = this.boxes.peek().find(one => tickOf(one) === tickOf(box) && one.ticked === ticked)
-      if (!line) throw new Refusal("changed", { zh: words.moved[0], en: words.moved[1] })
-      await this.board.send(act(updateCheckbox, { file: line.file, at: line.at, ticked: !ticked }, []), event)
-      await this.again(line.file)
+      try { await this.board.send(act(updateCheckbox, { file, at, position, ticked: !ticked }, []), event) }
+      finally { await this.again(file) }
     }
     this.board.did(id, fill(ticked ? words.ticked : words.unticked, { title: box.title }), { run: back })
   }
-  async #write({ file, at }: Box, ticked: boolean, event?: Event) {
-    try { await this.board.send(act(updateCheckbox, { file, at, ticked }, []), event); return true } catch (error) { return this.#refused(error) } finally { await this.again(file) }
+  async #write({ file, at, position }: Box, ticked: boolean, event?: Event) {
+    try { await this.board.send(act(updateCheckbox, { file, at, position, ticked }, []), event); return true } catch (error) { return this.#refused(error) } finally { await this.again(file) }
   }
   /** A day or a name makes a task of it; the line in the note stays and gets the mark of the task. */
   async make({ id, box }: BoxRow, given: { readonly due?: string; readonly assignees?: readonly Assignee[] }, event?: Event) {

@@ -7,7 +7,7 @@ import { filesChanged, rereading, type Eye, type Implementation, type Of, type R
 import { editYaml } from "../../shared/markdown/yaml.ts";
 import { minimalChange } from "../../shared/markdown/tree.ts";
 import { readNote } from "./old/note.ts";
-import { boxes, change, different, hasSigns, plain } from "./checkbox.ts";
+import { boxes, change, different, flipped, hasSigns, plain } from "./checkbox.ts";
 import { path as readable } from "./readable.ts";
 import { requireResolved, type Work } from "./work.ts";
 
@@ -50,9 +50,10 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
     if (!entries) {
       const started = generation;
       const page = await (await open()).read({ file }, turn);
-      entries = boxes(page.text).filter(box => !box.task).map(({ at, title, ticked, repeats, names, priority, due, parent }) => ({
-        file, at, title, ticked, repeats, names, priority, due, parent,
-      }));
+      entries = boxes(page.text).filter(box => !box.task).map(box => {
+        const { at, from, title, ticked, repeats, names, priority, due, parent } = box;
+        return { file, at, position: from, flipped: flipped(box), title, ticked, repeats, names, priority, due, parent };
+      });
       if (share && started === generation && entries.length <= 1_000) {
         const cost = size(entries);
         forget(file);
@@ -142,7 +143,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
       const { file, at, words, ticked } = input;
       await (await open()).write({
         file, key: turn.key, undo: "own step",
-        make: ({ text }) => change(plain(text, at), ticked, words),
+        make: ({ text }) => change(plain(text, at, input.position), ticked, words),
       }, { operation: updateCheckbox, input, turn });
       forget(file);
     } },

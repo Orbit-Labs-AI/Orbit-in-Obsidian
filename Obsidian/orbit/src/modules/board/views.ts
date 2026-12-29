@@ -115,7 +115,7 @@ function shareableView(look: Look, notes: NoteFiles, view: BoardView | null, omi
   for (const [field, entry] of Object.entries(view.filters)) {
     const shared = (value: unknown) => {
       if (typeof value !== "string") return true
-      if (field === "files" || field === "folder" || value.startsWith("file:") || /[\\/]|\.md$/i.test(value)) return notes.isShared(value, field === "folder")
+      if (field === "files" || field === "folder" || value.startsWith("file:") || /[\\/]|\.md$/i.test(value)) return notes.isShared(value)
       if (value.startsWith("task:")) return look.get(tasks, value as TaskKey)?.$.private === false
       if (value.startsWith("project:")) return look.get(projects, value as ProjectKey)?.$.private === false
       return true

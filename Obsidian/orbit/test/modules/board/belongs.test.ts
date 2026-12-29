@@ -12,7 +12,7 @@ import { foldersOf, loadsOf, placed, placeOf, pressed } from "../../../src/modul
 import { belongsLines } from "../../../src/modules/board/view/belongs.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { createSavedView } from "../../../src/modules/board/views.ts"
-import { calledOf } from "../../../src/modules/board/notes.ts"
+import { calledOf, noteFiles } from "../../../src/modules/board/notes.ts"
 import { notesOf } from "../../../src/shared/tasks.ts"
 import { screens } from "../../../src/ui/host.ts"
 import { readLink, type Ground } from "../../../src/ui/index.ts"
@@ -228,6 +228,7 @@ test("board.copy-link leaves private notes, folders and unknown keys out of incl
   t.after(() => device.close())
   const folder = "Guide/Private", path = folder + "/Diary.md"
   device.vault.seedFolder(folder)
+  device.vault.seedFolder("Private")
   device.vault.seed(path, "Personal")
   const mine = await file(path), shared = await file("Guide/Rings.md")
   const copy = async (filters: object) => {
@@ -247,14 +248,21 @@ test("board.copy-link leaves private notes, folders and unknown keys out of incl
       await copy({ folder: values(folder) }),
       await copy({ folder: values("Guide"), files: values(shared, mine, path) }),
       await copy({ files: values("file:missing"), folder: values(".hidden") }),
-      await copy({ another: values(mine, path) }),
+      await copy({ files: values(folder, "Private", "Absent") }),
+      await copy({ another: values(mine, path, folder) }),
       await copy(mixed),
     ]
     deepStrictEqual(results, [
-      empty, empty, [{ view: { layout: "list", filters: mixed } }, omitted], empty, empty,
+      empty, empty, [{ view: { layout: "list", filters: mixed } }, omitted], empty, empty, empty,
       [{ view: { layout: "list", filters: mixed } }, ["View link copied"]],
     ])
   })
+  const register = await device.register()
+  const tx = { by: orbit.me.by, all: () => [], create: () => "view:1" }
+  const privateFilters: NonNullable<BoardView["filters"]>[] = [{ files: [folder] }, { files: { not: ["Private"] } }, { another: { not: [folder] } }]
+  for (const filters of privateFilters) {
+    throws(() => createSavedView(tx as never, { workspace: "team", me: "ada", device: "mac", notes: noteFiles(register, orbit.me) }, { name: "Team", shared: true, view: { filters } }), code("private"))
+  }
   deepStrictEqual(await copy({ files: { from: path, to: "Guide/Rings.md" } }), [{ view: { layout: "list" } }, omitted])
 })
 

@@ -6,7 +6,7 @@ import { ensureFile, type FileKey } from "../../../src/contracts/document.ts"
 import { createProject } from "../../../src/contracts/project.ts"
 import { createTask, tasks } from "../../../src/contracts/task.ts"
 import type { Module } from "../../../src/kernel/index.ts"
-import { boxesOf, countOf, rowsOf, shownOf, type Box } from "../../../src/modules/board/boxes.ts"
+import { boxesOf, countOf, rowsOf, shownOf, tickOf, type Box } from "../../../src/modules/board/boxes.ts"
 import { BoxReading } from "../../../src/modules/board/view/boxes.ts"
 import { desk } from "../docmodel/desk.ts"
 import { taskModules } from "../task/fixture.ts"
@@ -14,7 +14,7 @@ import { boardOn } from "./stand.ts"
 
 const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
 const tagged = { tags: ["board.checkboxes"] }
-const box = (file: string, title: string, more: Partial<Box> = {}): Box => ({ file: `file:${file}` as FileKey, at: `at ${title}`, title, ticked: false, repeats: false, priority: "none", due: null, names: [], parent: null, ...more })
+const box = (file: string, title: string, more: Partial<Box> = {}): Box => ({ file: `file:${file}` as FileKey, at: `at ${title}`, position: 0, flipped: `next ${title}`, title, ticked: false, repeats: false, priority: "none", due: null, names: [], parent: null, ...more })
 
 async function look(texts: Readonly<Record<string, string>>, view: BoardView, registered: readonly string[] = Object.keys(texts)) {
   const one = await desk(texts, true, [...taskModules, board]), { orbit, world, pages } = one, { me } = orbit, stops: (() => void)[] = []
@@ -36,12 +36,12 @@ test("alone no checkbox is listed until one asks for it, in a team those that ca
 test("two lines that read the same are two rows; ticked ones are left out unless they were ticked just now; a search keeps what holds all its words", tagged, () => {
   const rows = rowsOf([box("a", "Buy seeds"), box("a", "Buy seeds"), box("a", "Water", { ticked: true }), box("b", "Sow the seeds")])
   strictEqual(new Set(rows.map(row => row.id)).size, 4)
-  const all = () => true, names = (some: ReturnType<typeof shownOf>) => some.map(row => row.box.title)
+  const ticked = new Set([tickOf(rows[2]!.box)]), all = () => true, names = (some: ReturnType<typeof shownOf>) => some.map(row => row.box.title)
   deepStrictEqual(names(shownOf(rows, new Set(), all)), ["Buy seeds", "Buy seeds", "Sow the seeds"])
-  deepStrictEqual(names(shownOf(rows, new Set(["file:a\nWater"]), all)), ["Buy seeds", "Buy seeds", "Water", "Sow the seeds"])
+  deepStrictEqual(names(shownOf(rows, ticked, all)), ["Buy seeds", "Buy seeds", "Water", "Sow the seeds"])
   deepStrictEqual(names(shownOf(rows, new Set(), file => file === "file:b")), ["Sow the seeds"])
   deepStrictEqual(names(shownOf(rows, new Set(), all, "SEEDS sow")), ["Sow the seeds"])
-  deepStrictEqual(countOf(shownOf(rows, new Set(["file:a\nWater"]), all)), { boxes: 3, notes: 2 })
+  deepStrictEqual(countOf(shownOf(rows, ticked, all)), { boxes: 3, notes: 2 })
 })
 
 test("notes are read a page at a time and only when somebody looks, and it says how far it has come", tagged, async () => {
@@ -93,6 +93,28 @@ test("a tick is written into the note, stays in sight, and is taken back by Undo
   await world.finish(shown.undo({} as Event))
   deepStrictEqual([pages.files.get("Plan.md"), titles()], ["# Plan\n- [ ] Buy seeds\n- [ ] Water\n", ["Buy seeds", "Water"]])
   await close()
+})
+
+test("Undo only unticks the exact line that was ticked, even beside a ticked twin", tagged, async t => {
+  const original = "- [x] Buy seeds 📅 2027-04-01\n- [ ] Buy seeds 📅 2027-04-02\n"
+  const { world, pages, reading, next, shown, close } = await look({ "Plan.md": original }, { layout: "list", checkboxes: "all" })
+  t.after(close)
+  await next()
+  await world.finish(reading.tick(reading.rows.value[0]!, true))
+  await world.finish(shown.undo({} as Event))
+  strictEqual(pages.files.get("Plan.md"), original)
+})
+
+test("Undo keeps a newly assigned person and changed date on a ticked checkbox", tagged, async t => {
+  const { world, pages, reading, keys, next, shown, close } = await look({ "Plan.md": "- [ ] Water @ada 📅 2027-04-02\n" }, { layout: "list", checkboxes: "all" })
+  t.after(close)
+  await next()
+  await world.finish(reading.tick(reading.rows.value[0]!, true))
+  const changed = "- [x] Water @ben 📅 2027-04-03\n"
+  pages.files.set("Plan.md", changed)
+  await world.finish(reading.again(keys.get("Plan.md")!))
+  await world.finish(shown.undo({} as Event))
+  strictEqual(pages.files.get("Plan.md"), changed)
 })
 
 test("a line that was changed meanwhile isn't ticked, and the list shows how it is now", tagged, async () => {

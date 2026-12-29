@@ -10,8 +10,9 @@ export const writePage = operation({
 
 export const file = key("file", { zh: "笔记编号", en: "The lasting key of the note" });
 export const at = text(40, { zh: "读取时这一行的指纹", en: "Fingerprint of the line as read" });
+const position = whole(0, 1_000_000_000, { en: "Start of the line in the note", zh: "这一行在笔记中的起始位置" });
 const checkbox = {
-  at, title: text(2_000), ticked: flag(), repeats: flag(), priority: one(["none", "low", "medium", "high", "urgent"]),
+  at, position, flipped: text(40, { en: "Fingerprint after toggling only the checkbox", zh: "只切换勾选状态后的行指纹" }), title: text(2_000), ticked: flag(), repeats: flag(), priority: one(["none", "low", "medium", "high", "urgent"]),
   due: orNull(day()), names: list(text(80), 100), parent: orNull(key("task")),
 } as const;
 const box = shape(checkbox);
@@ -38,7 +39,7 @@ export const updateCheckbox = operation({
   id: "task.update-checkbox", feature: "task.checkbox", does: "reach", agent: "may", resumes: true,
   name: { zh: "修改复选框", en: "Change a checkbox" },
   what: { zh: "只改一个普通复选框的勾选或文字。重复项交给 Tasks 插件。", en: "Tick or reword one plain checkbox. The Tasks plugin alone handles repetition." },
-  input: shape({ file, at, ticked: maybe(flag()), words: maybe(text(2_000)) }),
+  input: shape({ file, at, position: maybe(position), ticked: maybe(flag()), words: maybe(text(2_000)) }),
   says: ({ file, words }, language, name) => (language === "zh" ? "修改复选框：" : "Change a checkbox in ") + name(file) + (words ? ": " + words : ""),
 });
 const task = key("task");

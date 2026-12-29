@@ -361,9 +361,14 @@ export default implement(documentModule, async context => {
     startupMoves(eye) {
       return startupMoves.filter(({ key, from, to }) => register.privacy(from, eye) === "shared" && register.privacy(to, eye) === "shared" && eye.get(registeredFiles, key)?.path === to);
     },
-    privacy(path, eye) {
+    privacy(path, eye, require) {
       const scope = privacy(path);
       if (scope === "unknown") return scope;
+      if (require === "existing" && !findFileInfo(vault, path)) {
+        if (!isFolderOnDisk(vault, path)) return "unknown";
+        const inside = privacy(path + "/index.md");
+        if (inside !== "shared") return eye.readPrivate() ? inside : "unknown";
+      }
       const key = originalAt(path) ?? index.keyOf(path, scope === "private");
       if (key) return eye.get(registeredFiles, key) ? scope : "unknown";
       return scope === "private" && !eye.readPrivate() ? "unknown" : scope;
