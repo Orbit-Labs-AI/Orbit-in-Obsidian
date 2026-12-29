@@ -85,7 +85,8 @@ function facts(session: ExportSession, module: ExportModule): Child {
   const { options, isWord, separate } = session, { pageSize, landscape } = options.now.value, printed = session.printed.value, flag = options.flag("landscape");
   const several = session.files.length > 1 ? [word("several", words.several, { options: [{ id: "merge", label: words.merge }, { id: "separate", label: words.separate }], value: options.text("multiMode") })] : [];
   if (isWord) {
-    return several.length ? listed(several) : module.wordAdapter.isMobile && sentence(module.canPrint ? words.vaultCanPdf : words.vault, {}, "side");
+    const mobileNote = module.wordAdapter.isMobile && sentence(module.canPrint ? words.vaultCanPdf : words.vault, {}, "side");
+    return several.length ? (mobileNote ? [listed(several), mobileNote] : listed(several)) : mobileNote;
   }
   if (session.isMobilePdf) {
     if (session.files.length > 1) return null;

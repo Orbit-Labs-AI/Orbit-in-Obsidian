@@ -1,5 +1,6 @@
 import type { NativePdfRequest } from "../../../contracts/services.ts";
 import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
+import { MOBILE_PAPER_CHOICES } from "../options.ts";
 import { PrintDocument, type PdfEngineHost } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
 import { defaultPaperForLanguage } from "../word/themes.ts";
@@ -91,7 +92,11 @@ export class ExportPdfModule {
     if (!file) throw new Error("There are no notes to export.");
     const mobile = await this.adapter.mobilePdf?.();
     if (!mobile) throw new Error(CLOSED);
-    const options: PdfPrintOptions = { ...this.settings, ...overrides };
+    const raw: PdfPrintOptions = { ...this.settings, ...overrides };
+    const options: PdfPrintOptions = {
+      ...raw,
+      pageSize: Object.hasOwn(MOBILE_PAPER_CHOICES, raw.pageSize) ? raw.pageSize : defaultPaperForLanguage(this.adapter.getLanguage()),
+    };
     const job = this.createDocument([file], title || file.basename);
     this.activeJobs.add(job);
     try {

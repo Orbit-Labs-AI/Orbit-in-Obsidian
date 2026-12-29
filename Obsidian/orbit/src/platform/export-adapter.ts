@@ -284,9 +284,7 @@ export function createObsidianExportAdapter(plugin: Plugin): Omit<ExportHostAdap
   let desktopPromise: Promise<PdfDesktopBackend> | null = null;
 
   const isMobileHost = (): boolean => Boolean(Platform.isMobile || appInternals.isMobile);
-  const probeMobile = (): MobilePdfBackend | null => createMobilePdfBackend({
-    platform: Platform as unknown as { readonly canExportPdf?: boolean },
-  });
+  const probeMobile = (): MobilePdfBackend | null => createMobilePdfBackend({ platform: Platform });
 
   const availability = (): ExportAvailability => {
     if (isMobileHost()) {

@@ -573,8 +573,11 @@ export class PrintDocument {
     rp(root, "width");
 
     if (this.pageS) {
+      const pageSettings = this.mobile
+        ? { ...settings, headerLeft: "", headerCenter: "", headerRight: "", footerLeft: "", footerCenter: "", footerRight: "" }
+        : settings;
       this.pageS.textContent = buildPageRuleCss(
-        { ...settings, pageBackground: settings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
+        { ...pageSettings, pageBackground: pageSettings.pageBackground || this.doc!.body.classList.contains("theme-dark") },
         geom,
         this.title,
         this.host,

@@ -86,11 +86,14 @@ function createFakeMobileBackend(
 describe("mobile native PDF port and printing service border", () => {
   it("probes Obsidian 1.16+ native printToPdf on mobile and refuses older Obsidian without it", { tags: ["export.pdf-engine"] }, async () => {
     const calls: NativePdfRequest[] = [];
+    const cap116Proxy = new Proxy({}, {
+      get: (_t, prop) => prop === "printToPdf" ? async (req: NativePdfRequest) => { calls.push(req); } : undefined,
+    });
     const cap116 = {
       getPlatform: () => "ios",
       isNativePlatform: () => true,
       PluginHeaders: [{ name: "App", methods: [{ name: "getInfo", rtype: "promise" }, { name: "printToPdf", rtype: "promise" }] }],
-      Plugins: { App: { printToPdf: async (req: NativePdfRequest) => { calls.push(req); } } },
+      Plugins: { App: cap116Proxy },
     };
     const port = probeMobilePdf({ platform: { canExportPdf: true }, win: { Capacitor: cap116, location: { href: "capacitor://localhost/index.html" } } as never });
     assert.ok(port);
@@ -175,8 +178,9 @@ describe("mobile native PDF port and printing service border", () => {
     doc.head.innerHTML = `
       <base href="file:///Users/alice/Vault/index.html">
       <script>window.__bad = 1;</script>
-      <style id="MJX-CHTML-styles">.mjx-math{font-size:110%}</style>
+      <style id="MJX-CHTML-styles"></style>
       <style>
+        @import "file:///Users/alice/Vault/secret.css";
         .bg { background-image: url("app://9a8b7c6d/Users/alice/Vault/bg.png"); }
         .ios { background-image: url("capacitor://localhost/_capacitor_file_/var/mobile/Containers/app/bg.png"); }
         .ok { color: #222; }
@@ -192,15 +196,23 @@ describe("mobile native PDF port and printing service border", () => {
         <img id="pic-ok" src="capacitor://localhost/_capacitor_file_/var/mobile/Containers/Vault/photo.png" alt="harbour">
         <img id="pic-miss" src="file:///Users/alice/Vault/missing.png" data-src="/Users/alice/Vault/missing.png" alt="missing">
         <a id="local-file" href="file:///Users/alice/Secret.pdf">local</a>
+        <svg><image xlink:href="file:///Users/alice/secret.svg"></image></svg>
+        <object data="/Users/alice/secret.bin"></object>
       </div>
     `;
     const root = doc.getElementById("p")!;
     const settings = { ...DEFAULT_SETTINGS, pageSize: "A5" as const, landscape: true, margin: "narrow" as const, scale: 90 };
     const geometry = computeGeometry(settings, 700);
+    const hostDom = createDom({ clock, language: "zh-CN" });
+    const hostMjx = hostDom.document.createElement("style");
+    hostMjx.id = "MJX-CHTML-styles";
+    Object.defineProperty(hostMjx, "sheet", { value: { cssRules: [{ cssText: ".mjx-math{font-size:110%}" }] } });
+    hostDom.document.head.appendChild(hostMjx);
     const req = await serializePreparedPageForNative(
       { title: "Harbour", document: doc, root, geometry },
       settings,
       {
+        hostDocument: hostDom.document,
         baseUrl: "file:///Users/alice/Vault/index.html",
         readImageDataUrl: async src => src.includes("photo.png") ? "data:image/png;base64,iVBORw0KGgo=" : null,
       },
@@ -341,8 +353,13 @@ describe("mobile native PDF port and printing service border", () => {
         () => world.exports.run({ files: ["One.md"], format: "pdf", pageRange: "1-2" }),
         err => err instanceof ExportRefusalError && err.code === "bad-range",
       );
+      world.module.settings.pageSize = "Single";
+      world.module.settings.headerLeft = "{{title}}";
       const single = await world.clock.until(world.exports.run({ files: ["One.md"], format: "pdf" }));
       assert.equal(sent.length, 1);
+      assert.equal(sent[0]!.pageSize, "A4");
+      assert.ok(!sent[0]!.html.includes(' sg"') && !sent[0]!.html.includes(" sg "));
+      assert.ok(!sent[0]!.html.includes("@top-left"));
       assert.ok(single.bytes > 0);
       assert.equal(counters.openSurfaces, 0);
     } finally {
