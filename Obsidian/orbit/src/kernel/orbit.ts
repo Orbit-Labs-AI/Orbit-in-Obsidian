@@ -62,7 +62,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
-  look(from: Speaker): Look & { readonly sharedAnswer: boolean };
+  look(from: Speaker): Look & { readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -699,7 +699,8 @@ export class Orbit {
         return false;
       };
       return {
-        by, readPrivate, nameOf, deleted, deletedOf, fate, wrote, sharedAnswer: turn.run?.shared === true,
+        by, readPrivate, nameOf, deleted, deletedOf, fate, wrote,
+        sharedAnswer: turn.run?.shared === true, confine: readers => this.#gate.confine(turn, readers),
         get: (of, id) => known(of) ? get(of, id) : undefined,
         all: (of, scope) => known(of) ? all(of, scope) : [],
       };
