@@ -157,3 +157,90 @@ test("component.to-text replaces an interactive block with frozen Markdown in on
     await one.close();
   }
 });
+
+test("component.to-text refuses changed live blocks edited during the second read both with and without a block ID", { tags: ["component.to-text"] }, async () => {
+  let onReadItems: (() => void) | null = null;
+  const racingDemoModule: Module = {
+    of: demoContract,
+    async load() {
+      return {
+        default: implement(demoContract, () => ({
+          operations: {
+            readItems: () => {
+              const hook = onReadItems;
+              onReadItems = null;
+              hook?.();
+              return {
+                items: [
+                  { id: "task:1", title: "Confirm print run", status: "open" },
+                  { id: "task:2", title: "Ship proofs", status: "done" },
+                ],
+              };
+            },
+          },
+          gives: { "demo.to-text-items": demoCode },
+        })),
+      };
+    },
+  };
+
+  const withoutId = [
+    "# Live without ID",
+    "",
+    "```orbit",
+    "items: Release checklist",
+    "```",
+    "",
+    "Trailing prose.",
+  ].join("\n") + "\n";
+
+  const withId = [
+    "# Live with ID",
+    "",
+    "```orbit",
+    "items: Release checklist",
+    "```",
+    "",
+    "^live-items",
+    "",
+    "Trailing prose.",
+  ].join("\n") + "\n";
+
+  const one = await desk(
+    {
+      "Notes/LiveNoId.md": withoutId,
+      "Notes/LiveWithId.md": withId,
+    },
+    true,
+    [compMod, racingDemoModule],
+  );
+  await one.world.finish(one.orbit.part("component").start());
+  await one.world.finish(one.orbit.part("demo-to-text").start());
+
+  try {
+    for (const path of ["Notes/LiveNoId.md", "Notes/LiveWithId.md"] as const) {
+      const pane = one.pages.open(path);
+      const checked = (await one.world.finish(one.orbit.me.call(checkBlocks, { file: path }))).out;
+      assert.equal(checked.blocks.length, 1);
+      const at = checked.blocks[0]!.at!;
+
+      const marker = "items: Release checklist";
+      const insertAt = pane.text.indexOf(marker) + marker.length;
+      assert.ok(insertAt >= marker.length);
+      onReadItems = () => {
+        pane.type({ from: insertAt, to: insertAt, insert: " — typed mid-flight" });
+      };
+
+      await assert.rejects(
+        () => one.world.finish(one.orbit.me.call(toText, { file: path, at, ...(checked.since ? { since: checked.since } : {}) })),
+        (error: unknown) => error instanceof Refusal && error.code === "changed",
+        `${path} should refuse stale render after live edit`,
+      );
+
+      assert.ok(pane.text.includes("items: Release checklist — typed mid-flight"), `${path} must keep the newly typed text`);
+      assert.ok(pane.text.includes("```orbit"), `${path} must keep the live interactive block`);
+    }
+  } finally {
+    await one.close();
+  }
+});

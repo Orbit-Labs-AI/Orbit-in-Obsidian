@@ -169,7 +169,7 @@ test("pressing a card opens the full thread in place; new comments open as a car
   assert.match(openBox.textContent ?? "", /Open in place/);
 });
 
-test("head shows open count, Unresolved/All toggle, Everywhere, comment.margin menu lines, and jump to unlocated threads", { tags: ["comment.margin"] }, async t => {
+test("head shows open count, resolved filter in More, Everywhere, comment.margin menu lines, and jump to unlocated threads", { tags: ["comment.margin"] }, async t => {
   const h = await withMargin(t);
   const file = await h.keyOf(A);
   const openThreadId = await h.sayOn(A, "40 crowns", "Open question");
@@ -192,7 +192,9 @@ test("head shows open count, Unresolved/All toggle, Everywhere, comment.margin m
   const footBox = h.renderPart(content.foot!);
   await h.settle();
   assert.match(headBox.textContent ?? "", /2 open/);
-  assert.match(headBox.textContent ?? "", /Unresolved/);
+  assert.doesNotMatch(headBox.textContent ?? "", /Unresolved/);
+  assert.equal(headBox.querySelectorAll(".orbit-action-row").length, 2);
+  assert.equal(headBox.querySelectorAll('.orbit-action-row-end [data-words="icon"]').length, 3);
   assert.match(headBox.textContent ?? "", /1 passage not found/);
   assert.match(footBox.textContent ?? "", /Where did the eels go?/);
 
@@ -201,16 +203,21 @@ test("head shows open count, Unresolved/All toggle, Everywhere, comment.margin m
   await h.settle();
   assert.deepEqual(h.scrolled, ["foot:"], "jump button scrolls to the unlocated foot");
 
-  const filterBtn = [...headBox.querySelectorAll("button")].find(b => b.textContent?.trim() === "Unresolved")!;
-  filterBtn.click();
-  await h.settle();
-  assert.equal(h.me.setting(showResolved), true);
-  assert.equal(h.content()!.cards.some(c => c.id === resolvedId), true);
-
   const moreBtn = [...headBox.querySelectorAll("button")].find(b => b.textContent?.includes("More"))!;
   moreBtn.click();
   await h.settle();
   assert.match(h.dom.win.document.body.textContent ?? "", /Note history/);
+  const filter = [...h.dom.win.document.querySelectorAll<HTMLElement>('[role^="menuitem"]')].find(b => b.textContent?.includes("Show resolved threads too"));
+  assert.ok(filter);
+  filter.click();
+  await h.settle();
+  assert.equal(h.me.setting(showResolved), true);
+  assert.equal(h.content()!.cards.some(c => c.id === resolvedId), true);
+  const chip = headBox.querySelector<HTMLButtonElement>(".orbit-filter-chip[data-removable]");
+  assert.ok(chip);
+  chip.click();
+  await h.settle();
+  assert.equal(h.me.setting(showResolved), false);
 
   const lostRow = footBox.querySelector<HTMLElement>(`[data-id="${lostThread}"]`)!;
   lostRow.click();
@@ -325,4 +332,43 @@ test("pointer rest expands collapsed margin when auto-collapse is on, never coll
   await view.close();
   await h.settle();
   assert.equal(h.content()?.collapsed, false, "cards return when sidebar closes");
+});
+test("the command puts the keyboard into the new comment box in the margin; a card drawn again and an opened thread never do", { tags: ["comment.margin", "comment.write"] }, async t => {
+  const h = await withMargin(t);
+  const file = await h.keyOf(A);
+  const note = h.dom.win.document.createElement("input");
+  h.dom.win.document.body.append(note);
+  t.after(() => note.remove());
+  note.focus();
+
+  await h.world.finish(h.me.call(openNew, {}));
+  await h.settle();
+  assert.equal(h.content()?.open, "new", "the command opens the new comment in the margin");
+  h.renderPart(h.content()!.cards[0]!.draw);
+  await h.settle();
+  assert.equal(h.write.here.length, 1, "the box for the new comment stands in the card");
+  assert.deepEqual(h.write.here[0]!.options.draft, draftOf(h.me.me, { on: file }));
+  assert.equal(h.dom.win.document.activeElement === h.write.here[0]!.area, true, "the command puts the keyboard into the box");
+
+  note.focus();
+  await h.world.finish(h.me.call(openNew, {}));
+  await h.settle();
+  assert.equal(h.write.here.length, 1, "the box that stands open stays the one of the note");
+  assert.equal(h.dom.win.document.activeElement === h.write.here[0]!.area, true, "the command again puts the keyboard into the box that stands open");
+
+  note.focus();
+  const thread = await h.sayOn(A, null, "Something else entirely");
+  h.renderPart(h.content()!.cards.find(c => c.id === "new")!.draw);
+  await h.settle();
+  assert.deepEqual(h.write.here.at(-1)!.options.draft, draftOf(h.me.me, { on: file }), "the box drawn again keeps the draft of the note");
+  assert.equal(h.write.here.at(-1)!.focused, 0, "a card drawn again takes no keyboard");
+  assert.equal(h.dom.win.document.activeElement === note, true, "the keyboard stays in the note");
+
+  h.owner.onOpen(thread, { at: h.dom.win.document.body, event: new h.dom.win.Event("click"), ground: h.dom.host.home, life: h.dom.host.life });
+  await h.settle();
+  h.renderPart(h.content()!.cards.find(c => c.id === thread)!.draw);
+  await h.settle();
+  assert.deepEqual(h.write.here.at(-1)!.options.draft, draftOf(h.me.me, { reply: thread }));
+  assert.equal(h.write.here.at(-1)!.focused, 0, "an opened thread takes no keyboard");
+  assert.equal(h.dom.win.document.activeElement === note, true, "the keyboard stays in the note");
 });

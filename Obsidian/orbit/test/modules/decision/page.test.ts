@@ -355,6 +355,46 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     ok(!/p-(lin|max|ouyang)|undefined|null/.test(told), told);
   }, { language: "zh", width: 360, height: 780, touch: true }));
 
+  test("two versions of the question stop the vote for everybody; its owner chooses one in the dialog, and people vote again", { tags: ["decision.conflict"] }, t => use(t, async ({ screen, open, answer, press, shows, until, picture }) => {
+    const key = await screen.run(async (paper: object) => {
+      const key = await votes.make(paper as never), { orbit } = votes, made = votes.row(key).$.made.act;
+      await votes.cast("p-marta", key, [0]);
+      for (const question of ["Which paper for the cover?", "Which paper for the plates?"]) await orbit.store.commit({
+        op: "decision.correct-wording", via: "window", by: { person: orbit.me.me }, do: [{ in: "decision.decisions", id: key, set: { question }, seen: [made], over: { question: [made] } }],
+      } as never);
+      return key;
+    }, PAPER);
+    await open(key);
+    await shows("Question has two versions");
+    await picture("two-versions");
+    const [here, other] = await screen.run((key: DecisionKey) => { const row = votes.row(key); return [row.question, (row.$.open[0] as unknown as { value: string }).value]; }, key);
+    deepStrictEqual([here, other].toSorted(), ["Which paper for the cover?", "Which paper for the plates?"]);
+    deepStrictEqual(await screen.run(() => document.querySelectorAll(".orbit-dialog button.orbit-answers-press:not([aria-disabled=true])").length), 0, "no answer can be pressed");
+    await press("Take the other one");
+    await until((key: DecisionKey) => votes.row(key).$.open.length === 0, key);
+    strictEqual(await screen.run((key: DecisionKey) => votes.row(key).question, key), other);
+    await shows("Voting");
+    await answer(1);
+    await until((key: DecisionKey) => votes.row(key).ballots["p-lin"]?.length === 1, key);
+    await picture("one-version");
+  }));
+
+  test("a voter reads the two versions of an option, and only its owner is offered the choice", { tags: ["decision.conflict", "decision.rights"] }, t => use(t, async ({ screen, open, shows }) => {
+    const key = await screen.run(async (paper: object) => {
+      const { orbit } = votes, own = await votes.make(paper as never), { asked, options: [first], $: { made } } = votes.row(own), theirs = "decision:00000000-0000-4000-8000-000000000001" as DecisionKey;
+      const [created] = (await orbit.store.log.find(made.act))!.do, by = { person: "p-marta" };
+      const { act } = await orbit.store.commit({ op: "decision.create", via: "sync", by, do: [{ ...created!, id: theirs, set: { ...created!.set, asked } }] } as never) as unknown as { act: string };
+      const root = votes.row(theirs).$.made.act ?? act, field = "options/" + first!.id;
+      for (const words of ["130 g lightweight paper", "110 g lightweight paper"]) await orbit.store.commit({
+        op: "decision.correct-wording", via: "sync", by, do: [{ in: "decision.decisions", id: theirs, set: { [field]: { ...first, words } }, seen: [root], over: { [field]: [root] } }],
+      } as never);
+      return theirs;
+    }, PAPER);
+    await open(key);
+    await shows("130 g lightweight paper"); await shows("110 g lightweight paper"); await shows("has two versions");
+    deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].map(one => one.innerText.trim()).filter(words => /Keep the one here|Take the other one/.test(words))), []);
+  }));
+
   test("at rest one thing stands out: while a vote runs at most four quiet actions, one folded line and no open field, for the act is the press on an answer", { tags: ["decision.details"] }, t => use(t, async ({ screen, open, answer, until }) => {
     const key = await screen.run(async (paper: object) => { const key = await votes.make(paper as never); await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]); await votes.cast("p-jonas", key, [1]); return key; }, PAPER);
     await open(key);

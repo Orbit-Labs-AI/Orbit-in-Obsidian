@@ -4,6 +4,7 @@ import { repeatWords } from "../../../shared/days/repeat.ts"
 import { privateBadge } from "../../../shared/private.ts"
 import { asWritten, Button, Chip, DEEPEST, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
+import { isProject, loadsOf, type Load } from "../belongs.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
 import { actionsOf, mark } from "./change.ts"
@@ -23,32 +24,20 @@ export class Rows {
   readonly board: Board
   readonly facts: Live<readonly Fact<Row>[]>
   readonly late: Live<ReadonlyMap<unknown, number>>
-  readonly #projectTotals: Live<ReadonlyMap<unknown, { all: number; done: number; overdue: number }> | null>
+  readonly #projectTotals: Live<ReadonlyMap<string | null, Load>>
+  readonly #aboutNotes: Live<ReadonlyMap<string, Load>>
   readonly projects: Live<readonly Group[]>
   readonly moves: Moves<Row>
   constructor(board: Board) {
     this.board = board
     this.moves = movesOf(board)
     this.projects = derived(() => board.projects.value.map(one => ({ id: one.key as string, name: asWritten(one.name) })))
+    this.#aboutNotes = derived(() => loadsOf(board.tasks.value?.items ?? [], item => board.source.value.fields["files"]!.read(item) as readonly string[]))
     this.facts = derived(() => factsOf(board, board.fields.value, board.layout.value))
-    this.#projectTotals = derived(() => {
-      const all = board.tasks?.value?.items
-      if (!all) return null
-      const found = new Map<unknown, { all: number; done: number; overdue: number }>()
-      for (const item of all) {
-        if (item.status === "archived" || item.status === "canceled") continue
-        const key = item.project
-        let counts = found.get(key)
-        if (!counts) found.set(key, counts = { all: 0, done: 0, overdue: 0 })
-        counts.all += 1
-        if (item.status === "done") counts.done += 1
-        if (item.overdue) counts.overdue += 1
-      }
-      return found
-    })
+    this.#projectTotals = derived(() => loadsOf(board.tasks?.value?.items ?? [], item => [item.project]))
     this.late = derived(() => {
       const found = new Map<unknown, number>()
-      if (board.asked.value.group === "project" && this.#projectTotals.value) {
+      if (board.asked.value.group === "project") {
         for (const [key, { overdue }] of this.#projectTotals.value) if (overdue > 0) found.set(key, overdue)
         return found
       }
@@ -65,7 +54,8 @@ export class Rows {
     const progress = item.subtasks.all ? fill(item.subtasks.all === 1 ? words.child : words.children, item.subtasks) : null
     const layout = this.board.layout.value, comments = this.board.commentCounts.value.get(item.key) ?? 0
     const waits = layout !== "table" && layout !== "columns" && !this.board.fields.value.includes("waits") && about(this.board, item)
-    if (!repeat && !waits && !comments && !priv) return progress
+    const holds = this.#holds(item)
+    if (!repeat && !waits && !comments && !priv && !holds) return progress
     const parts: Child[] = []
     if (priv) parts.push(h(Tooltip, { key: "private", says: privateBadge }, h(Chip, { icon: "lock", label: privateBadge, words: "hidden" })))
     if (progress) parts.push(sentence(progress, {}))
@@ -74,8 +64,15 @@ export class Rows {
       const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
       parts.push(h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })))
     }
+    if (holds) parts.push(holds)
     if (waits) parts.push(waits)
     return parts.length === 1 ? parts[0] : parts
+  }
+  /** A note that is a task as a whole says how many open tasks there are besides, and leads to them. */
+  #holds({ row: { home } }: Item) {
+    if (home?.as !== "note") return null
+    const note = this.board.notes.value.keyOf(home.file), load = this.#aboutNotes.value.get(note), n = load ? load.all - load.done - 1 : 0
+    return n > 0 && h(Button, { key: "holds", label: counted(n, "项任务在其中", "task in it", "tasks in it"), onPress: () => this.board.narrow({ note }) })
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row, beside = false) => this.board.open(row.item, beside)
@@ -106,7 +103,7 @@ export class Rows {
 
   /** The way down to a task: whatever of it neither its heading, a column nor the row above it says. */
   belongs = ({ item, level }: Row, apart: boolean): Child => {
-    const { board } = this, { layout, group, levels } = board.asked.value, own = apart || levels === false, named = layout === "columns" || layout !== "today" && (group === "project" || board.fields.value.includes("project"))
+    const { board } = this, { layout, group, levels } = board.asked.value, own = apart || levels === false, named = layout === "columns" || isProject(board.at.value) || layout !== "today" && (group === "project" || board.fields.value.includes("project"))
     const project = !named && (own || item.project !== (item.path.at(-1)?.project ?? null)) ? board.projects.value.find(one => one.key === item.project) : undefined
     const deepest = (board.slim?.value ?? board.phone?.value) ? DEEPEST.slim : DEEPEST.wide
     const clamped = !own && (layout === "list" || layout === "table") && level > deepest
@@ -140,7 +137,7 @@ export class Rows {
       if (row.item.concerns.includes(board.stay.me)) mine.add(row.group)
     }
     return groups.filter(head => !head.empty).map(head => {
-      const own = projectTotals?.get(head.value), all = own?.all ?? head.all, done = own?.done ?? head.done, overdue = own?.overdue ?? late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
+      const own = projectTotals?.get(head.value as string | null), all = own?.all ?? head.all, done = own?.done ?? head.done, overdue = own?.overdue ?? late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
       const id = String(head.value ?? ""), project = by === "project" && board.projects.value.find(one => one.key === id)
       return { id, name, ...(board.phone.value || !this.defaults(id)) && { adds: false as const },
         ...project && !board.phone.value && { actions: [{ id: "open-project", label: words.openProject, icon: "external-link", onPress: () => board.stay.call(openItem, { item: project.key }) }] },

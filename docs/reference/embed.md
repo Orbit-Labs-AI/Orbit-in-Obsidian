@@ -185,6 +185,13 @@ Chooses an item at the cursor and writes it as a link.
 
 No output.
 
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-cursor` | Place the cursor in an open editable note first. |
+| `no-item` | This item cannot be inserted into this note. |
+
 ### Change how an item stands in a note (`embed.update`)
 
 Turns an item in a note into a link, a card or a live block. Nothing else in the note changes, and one undo reverts it.

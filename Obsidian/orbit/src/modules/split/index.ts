@@ -1,5 +1,5 @@
 import {
-  restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, dialogMoveTo, followPaths, importRules, listHost, markKind, panes, places,
+  newItemPath, touchesOf, restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, dialogMoveTo, followPaths, importRules, listHost, markKind, panes, places,
   applyLocalRules, snapshots, splitHost, splitModule, switchSection, updatePane, updateRules, vaultRules, toggleKindVisibility, togglePane,
   settingShowHidden, settingHiddenExceptions, settingLayout, toggleUnified, openFiles,
   type FolderEntry, type ListHost, type PaneConfig, type PlaceEntry,
@@ -8,13 +8,13 @@ import {
 import type { MayChange } from "../../contracts/access.ts";
 import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
-import { guardModule, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
+import { policyChanged } from "../../contracts/guard.ts";
+import { destinationIn } from "../../shared/home.ts";
 import { maintainerRefusal, mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { previousSplit } from "./old.ts";
 import { fileMoves } from "./moves/run.ts";
-import { refused } from "./moves/plan.ts";
 import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces } from "./records.ts";
@@ -31,11 +31,7 @@ function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
 export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(splitModule, context => {
   const vaultFiles = optionalService<Files>(context, files);
   const host = optionalService<SplitHostAdapter>(context, splitHost);
-  let guard: Guard | undefined;
-  if (context.workspace.kind === "team" && context.isOn(guardModule)) {
-    context.items(transferGuard, items => { guard = items.find(item => item.module === guardModule.id)?.code; });
-  }
-  const engine = new SplitEngine(context, vaultFiles, host, (space, path) => privacy(space, path, guard));
+  const engine = new SplitEngine(context, vaultFiles, host, privacy);
   const { gate } = engine;
   const { review } = gate;
 
@@ -250,6 +246,10 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
       sees: () => true,
       may(asked) {
         if (team) {
+          for (const touch of touchesOf(asked)) {
+            if (touch.does === "create") gate.checkPath(touch.path);
+            else gate.checkPath(destinationIn(touch.path, touch.into), touch.path);
+          }
           const op = asked.operation, input = asked.input as { scope?: string; action?: string; stage?: string } | undefined;
           const shared = op === restoreSnapshot || op === splitModule.operations.moveDeviceRulesToVault ||
             op === splitModule.operations.updatePane && !(input?.scope === "device" && (input.action === "hide" || input.action === "show")) ||
@@ -399,22 +399,16 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           if (/[/\\]/.test(itemName) || itemName === "." || itemName === "..") {
             throw new Refusal("invalid", { zh: "请输入文件名而不是路径。", en: "Enter a name, not a path." });
           }
-          const prefix = targetFolder ? targetFolder + "/" : "";
-          const suffix = kind === "note" && !itemName.includes(".") ? ".md" : "";
-          let outPath = prefix + itemName + suffix;
+          let outPath = newItemPath(targetFolder, kind, name);
           if (!name?.trim()) {
-            for (let n = 1; vaultFiles?.get(outPath); n++) outPath = prefix + itemName + " " + n + suffix;
+            for (let n = 1; vaultFiles?.get(outPath); n++) outPath = newItemPath(targetFolder, kind, name, n);
           }
           if (engine.isStoreRoot(outPath) || engine.isProtected(outPath) || protectedPath(outPath, engine.configDir()) ||
               outPath.split("/").some(part => !part || part === "." || part === ".." || /[\\:\x00-\x1f]/.test(part))) {
             throw new Refusal("protected", { zh: "不能在此处新建文件或文件夹。", en: "Files and folders cannot be created here." });
           }
-          if (team) {
-            const allowed = guard?.mayCreate?.(outPath, caller.by);
-            if (!allowed) throw refused("rights-unknown");
-            if (!allowed.yes) throw new Refusal(allowed.code, allowed.says);
-          }
-          const may = caller.may(splitModule.operations.createInPane, { ...input, folder: targetFolder });
+          gate.checkPath(outPath, undefined, caller);
+          const may = caller.may(splitModule.operations.createInPane, { ...input, folder: targetFolder, name: outPath.slice(outPath.lastIndexOf("/") + 1) });
           if (!may.yes) throw new Refusal(may.code, may.says);
           if (host?.createFile) return { path: await host.createFile(outPath, kind), pane: targetPane.id };
           if (kind !== "note" || !vaultFiles || vaultFiles.get(outPath) || !await vaultFiles.write(outPath, null, "")) {

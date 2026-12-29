@@ -9,7 +9,7 @@ Gives a file a lasting key when its sharing scope is known. A private path never
 | Module | `document` |
 | Needs | [`docmodel`](docmodel.md), [`store`](store.md) |
 | Availability | Always on |
-| Platforms | 10 not stated |
+| Platforms | 9 all, 1 different ([details](platforms.md)) |
 
 ## Commands
 

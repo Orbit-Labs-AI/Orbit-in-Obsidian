@@ -243,15 +243,6 @@ export function verify(ref, io = {}) {
     throw new Error(`Unknown phase: ${phase}`);
   }
 
-  if (push && phase === "fast" && env.GITHUB_REF === "refs/heads/ci/next") {
-    const newest = execGit("rev-parse", "--verify", "refs/remotes/origin/next").trim();
-    if (newest !== execGit("rev-parse", "HEAD").trim()) {
-      log("A newer next has superseded this marker; no checks started.");
-      writeOutput("stale", "true");
-      return;
-    }
-  }
-
   if (phase === "coverage") {
     const dir = env.CI_ROUND_DIR;
     if (!dir) throw new Error("Missing CI_ROUND_DIR");

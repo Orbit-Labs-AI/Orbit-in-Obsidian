@@ -4,7 +4,7 @@ import { fromNote } from "./note.ts";
 import { protectExports } from "./prepare-word.ts";
 import { fields } from "../../contracts/editor.ts";
 import { exportHost, exportMemory, exportModule, exportNotes, type ExportNotes, noNotes, rememberExport } from "../../contracts/export.ts";
-import { implement, Refusal, type Json } from "../../kernel/index.ts";
+import { implement, Refusal, type Item, type Json } from "../../kernel/index.ts";
 import type { ExportHostAdapter } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { outgo } from "../../shared/outgoing.ts";
@@ -22,12 +22,23 @@ export default implement(exportModule, async context => {
   const host = context.use(exportHost), ui = context.use(screens), me = ui.stay(context.signal), row = "last";
   const { adapter: raw, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
   const adapter = protectExports(context, me, raw);
+  let prepareItems: readonly Item<null, ExportNotes>[] = [];
+  context.defer(context.items(exportNotes, items => { prepareItems = items; }));
+  const prepareText = async (path: string, text: string): Promise<string> => {
+    let out = text;
+    for (const item of prepareItems) {
+      const draw = item.code ?? await item.load();
+      out = await draw(path, out);
+    }
+    return out;
+  };
   const markdown = markdownFor(context, {
     ...adapter,
     language: () => ui.host.language.peek(),
     getBlock,
     stay: me,
     picked: () => ui.notes?.picked?.() ?? null,
+    prepare: prepareText,
     ...word.drawDiagram ? { drawDiagram: word.drawDiagram } : {},
   }, { outgo, travel, slugs, join });
   const show: ShowMarkdown = (parent, life, text, note) => {
@@ -44,10 +55,8 @@ export default implement(exportModule, async context => {
       };
     }
   };
-  let prepare: readonly ExportNotes[] = [];
-  context.defer(context.items(exportNotes, items => { prepare = items.flatMap(item => item.code ?? []); }));
   const module = new ExportModule({ ...adapter, async readNoteMarkdown(note) {
-    return prepare.reduce((text, draw) => draw(note.path, text), await adapter.readNoteMarkdown(note));
+    return prepareText(note.path, await adapter.readNoteMarkdown(note));
   } }, word, ui, {
     read: () => (context.get(exportMemory, row)?.options ?? null) as Record<string, unknown> | null,
     write: async options => {

@@ -142,7 +142,7 @@ function decideDrop(engine: SplitEngine, actor: Stay, paneId: PaneId, place: Lis
 
   if (what.from === "outside") {
     if (target === null) return refuse({ zh: "请放到文件夹上。", en: "Drop onto a folder." });
-    if (engine.gate.team) return refuse(refusals["rights-unknown"]);
+    if (engine.gate.waitingForRights) return refuse(refusals["rights-unknown"]);
     if (badPath(engine, target)) return refuse(refusals["not-allowed-here"]);
     for (const name of what.names) {
       if (!name || name.includes("/") || name.includes("\\") || badPath(engine, join(target, name))) {
@@ -206,7 +206,7 @@ function decideDrop(engine: SplitEngine, actor: Stay, paneId: PaneId, place: Lis
   }
 
   if (toMove.length) {
-    if (engine.gate.team) return refuse(refusals["rights-unknown"]);
+    if (engine.gate.waitingForRights) return refuse(refusals["rights-unknown"]);
     if (badPath(engine, target) || toMove.some(path => badPath(engine, path))) {
       return refuse(refusals["not-allowed-here"]);
     }

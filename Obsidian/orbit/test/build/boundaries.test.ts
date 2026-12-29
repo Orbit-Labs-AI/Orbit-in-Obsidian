@@ -14,6 +14,24 @@ test("only the usage data contract can use the network outside an operation", ()
     ["other: only telemetry may declare net outside an operation"]);
 });
 
+test("contract points need a production give provider and a connected point passes", t => {
+  const root = fixture(t, {
+    "src/contracts/a.ts": [
+      'declare function point<T>(spec: { readonly id: string; readonly feature: string }): T;',
+      'export const wired = point({ id: "test.wired", feature: "test.wired" });',
+      'export const orphan = point({ id: "test.orphan", feature: "test.orphan" });',
+    ].join("\n"),
+    "src/contracts/b.ts": [
+      'import { wired } from "./a.ts";',
+      "declare function give<T>(to: T, spec: object): unknown;",
+      'export const gift = give(wired, { id: "test.gift", feature: "test.wired" });',
+    ].join("\n"),
+  });
+  const errors = boundaryErrors(root).filter(error => error.includes("no production give provider"));
+  assert.equal(errors.length, 1);
+  assert.match(errors[0]!, /src\/contracts\/a\.ts: orphan \(test\.orphan\)/);
+});
+
 test("each forbidden edge names the importer, import and broken rule, including type-only and dynamic edges", t => {
   const violations: [string, string, string, string][] = [
     ["shared/host", 'import type { Plugin } from "obsidian"', "obsidian", "shared"],

@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { basename } from "node:path/posix";
 import { describe, it, type TestContext } from "node:test";
 import type { App, TAbstractFile } from "obsidian";
-import { splitHost } from "../../../src/contracts/split.ts";
+import { enforceRules, protectPlace, updateRule } from "../../../src/contracts/access.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
+import { createInPane, splitHost } from "../../../src/contracts/split.ts";
 import { continueMove, copyFiles, linkHost, moveFiles, moveHost, moves, undoMove } from "../../../src/contracts/split-moves.ts";
-import { files, offer, Orbit } from "../../../src/kernel/index.ts";
+import { files, offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
 import { acceptClipboard } from "../../../src/platform/services/explorer-paste.ts";
 import { createLinkHost, createMoveHost } from "../../../src/platform/services/split-moves.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
@@ -19,9 +22,10 @@ const first = "Port/one.md", second = "Port/two.md";
 const pair = { [one]: "one", [two]: "two" };
 type Cut = { world: World; disk: Device["disk"]; local: Device["local"]; notes: Record<string, string> };
 
-async function open(t: TestContext, notes: Record<string, string>, previous?: Cut, team = false) {
+async function open(t: TestContext, notes: Record<string, string>, previous?: Cut, team: boolean | "ready" = false) {
   const world = previous?.world ?? new World(824);
-  const device = new Device(world, [splitMod], "alice");
+  const parts = team === "ready" ? [splitMod, ...modules.filter(m => ["access", "guard", "document", "docmodel"].includes(m.of.id))] : [splitMod];
+  const device = new Device(world, parts, "alice");
   if (previous) {
     device.disk = previous.disk.after("killed", device.fuse);
     device.local = previous.local.after("killed", device.fuse);
@@ -66,13 +70,14 @@ async function open(t: TestContext, notes: Record<string, string>, previous?: Cu
     stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal),
     host: { report: (error: unknown) => errors.push(error) },
   } as unknown as Screens;
-  const orbit: Orbit = await world.finish(Orbit.open(device.host(), [splitMod], {
+  const orbit: Orbit = await world.finish(Orbit.open(device.host(), parts, {
     ...device.setup(),
     workspace: team ? { kind: "team", name: "Team" } : { kind: "solo", name: "Solo" },
     services: [offer(files, service), offer(splitHost, makeHost()), offer(moveHost, createMoveHost(app)),
       offer(linkHost, createLinkHost(app)), offer(screens, ui)],
   }));
   t.after(async () => { await world.finish(orbit.close()); });
+  if (team === "ready") await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("split").start());
   await world.finish(orbit.settled);
   await world.finish(orbit.still());
@@ -191,6 +196,75 @@ describe("split moves across an interruption or a reused name", { tags: ["split.
     assert.equal(d.map.has(first), false);
     assert.equal(d.map.get("Desk/renamed.md"), "original");
     assert.equal(d.errors.length, 1);
+  });
+
+  it("a team checks the source, target and descendants before moving, copying or creating", { tags: ["access.explorer-changes"] }, async t => {
+    const closed = "Desk/Closed/note.md", child = "Desk/Nested/child.md";
+    const notes = { [one]: "one", [closed]: "closed", [child]: "child" };
+    const { orbit, world, map } = await open(t, notes, undefined, "ready");
+    const { me } = orbit;
+    const into = "Port/New", outside = { paths: [one], into };
+    orbit.setRole("maintainer");
+    await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "", [enforceRules.id]: true } }));
+    for (const path of [into, "Desk/Closed", child]) {
+      await world.finish(me.call(updateRule, { path, edits: "owners", owners: { add: ["bob"] } }));
+    }
+    await world.finish(me.call(protectPlace, { path: "Port", agents: "never" }, { press: orbit.press() }));
+    const member = orbit.as({ person: "sam" }, "window");
+    await world.finish(orbit.still());
+    for (const input of [outside, { paths: [closed], into: "Port" }, { paths: ["Desk/Nested"], into: "Port" }]) {
+      const answer = member.may(moveFiles, input);
+      assert.equal(!answer.yes && answer.code, "in-charge", JSON.stringify({ input, answer }));
+      assert.deepEqual("ask" in answer && answer.ask, ["bob"]);
+      await assert.rejects(world.finish(member.call(moveFiles, input)), { code: "in-charge" });
+    }
+    await assert.rejects(world.finish(member.call(copyFiles, outside)), { code: "in-charge" });
+    await assert.rejects(world.finish(member.call(createInPane, { folder: into, name: "Closed", kind: "note" })), { code: "in-charge" });
+    const agent = orbit.as({ person: "sam", agent: { id: "assistant" } }, "agent");
+    await assert.rejects(world.finish(agent.call(moveFiles, { paths: [one], into: "Port" })), { code: "agents" });
+    assert.deepEqual(Object.fromEntries(map), notes);
+    await world.finish(me.call(protectPlace, { path: one, locked: true }, { press: orbit.press() }));
+    await assert.rejects(world.finish(member.call(moveFiles, { paths: [one], into: "Port" })), { code: "locked" });
+    assert.equal(map.get(one), "one");
+    await world.finish(me.call(protectPlace, { path: one, locked: false }, { press: orbit.press() }));
+    const result = await world.finish(member.call(moveFiles, { paths: [one], into: "Port" }));
+    assert.deepEqual(result.out.moved, [{ from: one, to: first }]);
+    assert.equal(map.get(first), "one");
+  });
+
+  it("a team does not move or copy until its private folder is known", { tags: ["access.explorer-changes"] }, async t => {
+    const notes = { "Unsettled/note.md": "private", "Port/public.md": "public" };
+    const { orbit, world, map } = await open(t, notes, undefined, "ready");
+    const member = orbit.as({ person: "sam" }, "window");
+    await assert.rejects(world.finish(member.call(moveFiles, { paths: ["Unsettled/note.md"], into: "Port" })), { code: "rights-unknown" });
+    await assert.rejects(world.finish(member.call(copyFiles, { paths: ["Port/public.md"], into: "Unsettled" })), { code: "rights-unknown" });
+    assert.deepEqual(Object.fromEntries(map), notes);
+  });
+
+  it("an agent cannot read, relocate or create private files through the split view", { tags: ["access.explorer-changes"] }, async t => {
+    const secret = "Private/secret.md", hidden = "Desk/Sub/Private/nested.md", publicNote = "Port/open.md";
+    const notes = { [secret]: "secret", [hidden]: "nested", [publicNote]: "public" };
+    const { orbit, world, map } = await open(t, notes, undefined, "ready");
+    orbit.setRole("maintainer");
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+    const agent = orbit.as({ person: "alice", agent: { id: "assistant" } }, "agent");
+    for (const input of [{ paths: [secret], into: "Port" }, { paths: ["Desk/Sub"], into: "Port" }, { paths: [publicNote], into: "Private" }]) {
+      await assert.rejects(world.finish(agent.call(moveFiles, input)), { code: "not-allowed-here" });
+      await assert.rejects(world.finish(agent.call(copyFiles, input)), { code: "not-allowed-here" });
+    }
+    await assert.rejects(world.finish(agent.call(createInPane, { folder: "Private", name: "Added", kind: "note" })), { code: "not-allowed-here" });
+    assert.deepEqual(Object.fromEntries(map), notes);
+  });
+
+  it("creating an item checks the final child path and the root, not only the parent", { tags: ["access.explorer-changes"] }, async t => {
+    const { orbit, world } = await open(t, pair, undefined, "ready");
+    orbit.setRole("maintainer");
+    await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "", [enforceRules.id]: true } }));
+    await world.finish(orbit.me.call(updateRule, { path: "Port/New", edits: "owners", owners: { add: ["bob"] } }));
+    const member = orbit.as({ person: "sam" }, "window");
+    const answer = member.may(createInPane, { folder: "Port", name: "New", kind: "folder" });
+    assert.equal(!answer.yes && answer.code, "in-charge");
+    assert.equal(member.may(createInPane, { folder: "", name: "RootNote", kind: "note" }).yes, false);
   });
 
   it("a team awaiting access and guard refuses both operations without changing either file", async t => {

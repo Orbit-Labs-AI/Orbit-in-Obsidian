@@ -136,11 +136,12 @@ test("legacy projectRoot is read safely, filters disallowed folders via whyNoPro
   assert.equal(langEntry?.entry.to, "ui.language");
 
   const dataDir = path.resolve(import.meta.dirname, "../../../scripts/settings");
-  const expand = (edition: string) => edition === "both" ? 2 : 1;
-  const oldExpanded = OLD_SETTINGS.reduce((sum, row) => sum + expand(row.edition), 0);
-  const expectedMapped = allSettings().reduce((sum, row) => sum + (row.replaces ?? []).reduce((n, r) => n + expand(r.edition), 0), 0);
+  const expand = (row: { edition: string; plugin: string; key: string }, to: string) =>
+    (row.edition === "both" ? ["team", "personal"] : [row.edition]).map(edition => [edition, row.plugin, row.key, to].join("/"));
+  const oldExpanded = OLD_SETTINGS.flatMap(row => expand(row, row.to));
+  const expectedMapped = allSettings().flatMap(row => row.replaces.flatMap(key => expand(key, row.id)));
   const droppedLines = fs.readFileSync(path.join(dataDir, "dropped.csv"), "utf8").trim().split(/\r?\n/).slice(1).filter(Boolean).length;
-  assert.equal(oldExpanded, expectedMapped);
+  assert.deepEqual(oldExpanded.sort(), expectedMapped.sort());
   assert.equal(DROPPED_SETTINGS.length, droppedLines);
 });
 

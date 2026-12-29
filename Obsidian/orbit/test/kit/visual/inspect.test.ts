@@ -965,7 +965,7 @@ test("expected overflow never grants a blanket exemption to overlap or small tar
   assert.ok(findings.some(f => f.code === "target-too-small"));
 });
 
-test("boundary tolerances, line-clamp reveal, editable input value vs crushed height, and disconnected root", () => {
+test("boundary tolerances, line-clamp reveal, editable input value vs crushed height, and a root that is not attached is refused", () => {
   const doc = new FakeDocument(420, 640, false);
   const root = doc.el({ rect: { left: 0, top: 0, width: 420, height: 320 } });
   const touchA = doc.el({
@@ -1048,7 +1048,39 @@ test("boundary tolerances, line-clamp reveal, editable input value vs crushed he
   assert.equal(findings.some(f => f.target.selector.includes("ignored-btn")), false);
 
   const detached = doc.el({ rect: { left: 0, top: 0, width: 100, height: 100 } });
-  assert.deepEqual(runInspect(detached), []);
+  assert.throws(() => runInspect(detached), /not attached/);
+});
+
+test("a scan that stops at its budget says so, whatever else it found", () => {
+  const doc = new FakeDocument(300, 400, false);
+  const root = doc.el({ classes: ["orbit-root"], rect: { left: 0, top: 0, width: 300, height: 400 } });
+  const first = doc.el({ tag: "button", classes: ["orbit-first"], rect: { left: 0, top: 0, width: 200, height: 40 } });
+  const second = doc.el({ tag: "button", classes: ["orbit-second"], rect: { left: 100, top: 0, width: 200, height: 40 } });
+  const far = doc.el({ tag: "button", classes: ["orbit-far"], rect: { left: 0, top: 200, width: 200, height: 40 } });
+  root.append(first, second, far);
+  doc.body.append(root);
+
+  const whole = runInspect(root, { checks: ["overlap"] });
+  assert.deepEqual(whole.map(f => f.code), ["control-overlap"]);
+  assert.deepEqual(runInspect(root, { checks: ["overlap"], maxElements: 2 }).map(f => f.code), ["scan-truncated"]);
+  const cut = runInspect(root, { checks: ["overlap"], maxElements: 3 });
+  assert.deepEqual(cut.map(f => f.code), ["scan-truncated", "control-overlap"]);
+  const mark = cut[0]!;
+  assert.equal(mark.kind, "scan");
+  assert.equal(mark.target.selector, "div.orbit-root");
+  assert.deepEqual(mark.metrics, { maxElements: 3 });
+  assert.deepEqual(runInspect(root, { maxElements: 2, maxFindings: 0 }).map(f => f.code), ["scan-truncated"]);
+
+  const lines = doc.el({ classes: ["orbit-lines"], rect: { left: 0, top: 0, width: 300, height: 300 } });
+  for (const n of [1, 2, 3]) {
+    const line = doc.el({ classes: ["orbit-line"], rect: { left: 0, top: n * 40, width: 300, height: 30 } });
+    line.appendText(`First words of line ${n}`, [{ left: 0, top: n * 40, width: 100, height: 20 }]);
+    line.appendText(`Second words of line ${n}`, [{ left: 140, top: n * 40, width: 100, height: 20 }]);
+    lines.append(line);
+  }
+  doc.body.append(lines);
+  assert.deepEqual(runInspect(lines, { checks: ["overlap"], maxElements: 6 }).map(f => f.code), []);
+  assert.deepEqual(runInspect(lines, { checks: ["overlap"], maxElements: 5 }).map(f => f.code), ["scan-truncated"]);
 });
 
 test("a truncated text passes only when its reveal holds the full text, also from the control around it", () => {
